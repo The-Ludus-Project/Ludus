@@ -4,12 +4,30 @@
 #include "internal/world_document.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/foundation/base/parse_number.hpp>
 
+#include <QByteArray>
 #include <QJsonArray>
 #include <QRegularExpression>
 
 namespace ludus::editor
 {
+namespace
+{
+QString FormatMetres(const QString& token)
+{
+    const QByteArray bytes = token.toLatin1();
+    foundation::float32 metres = 0;
+    if (foundation::ParseFloat32(bytes.constData(), static_cast<foundation::usize>(bytes.size()), metres) !=
+        foundation::NumberParseStatus::Success)
+    {
+        return token;
+    }
+    constexpr int SIGNIFICANT_DIGITS = 3;
+    return QString::number(static_cast<foundation::float64>(metres), 'g', SIGNIFICANT_DIGITS);
+}
+} // namespace
+
 void WorldSwitchInspector::Begin(const QString& absoluteWorld)
 {
     mWorld = absoluteWorld;
@@ -138,8 +156,13 @@ QString WorldSwitchInspector::DescribeAttempt(const WorldDocument& world, const 
     QString decision;
     if (attempt.Decision == QStringLiteral("out-of-reach"))
     {
-        decision = QStringLiteral("Out of reach (%1 m away, %2 m allowed). Move closer, then press E again.")
-                       .arg(attempt.Distance, attempt.Reach);
+        const QString distance = FormatMetres(attempt.Distance);
+        const QString reach = FormatMetres(attempt.Reach);
+        // The player's decision still establishes the ordering when display precision hides the gap.
+        const QString measurement =
+            distance == reach ? QStringLiteral("about %1 m away, just beyond the %2 m limit").arg(distance, reach)
+                              : QStringLiteral("%1 m away, %2 m allowed").arg(distance, reach);
+        decision = QStringLiteral("Out of reach (%1). Move closer, then press E again.").arg(measurement);
     }
     else if (attempt.Decision == QStringLiteral("blocked"))
     {

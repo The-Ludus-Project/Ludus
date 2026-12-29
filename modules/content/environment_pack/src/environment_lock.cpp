@@ -10,7 +10,7 @@ constexpr uint32 HEX_DIGIT_BITS = 4;
 constexpr uint32 HEX_DIGIT_MASK = (1U << HEX_DIGIT_BITS) - 1U;
 constexpr uint8 HEX_LETTER_VALUE = 10;
 constexpr std::string_view PROJECT_SOURCE = "project";
-using DigestText = foundation::StaticString<2 * DIGEST_BYTES>;
+} // namespace
 
 [[nodiscard]] DigestText FormatDigest(const content::Digest& digest) noexcept
 {
@@ -49,6 +49,8 @@ using DigestText = foundation::StaticString<2 * DIGEST_BYTES>;
     return true;
 }
 
+namespace
+{
 [[nodiscard]] content::Digest HashBytes(const foundation::Array<uint8>& bytes) noexcept
 {
     return content::Hash({bytes.GetData(), bytes.GetSize()});
@@ -265,6 +267,12 @@ PackStatus WriteLock(const EnvironmentPlan& plan,
         inoutWriter.Key("schema");
         inoutWriter.Integer(ENVIRONMENT_LOCK_SCHEMA_VERSION);
         inoutWriter.Member("profile", plan.Profile.GetView());
+        if (plan.Recipe.IsEmpty() == false)
+        {
+            inoutWriter.Member("recipe", plan.Recipe.GetView());
+            inoutWriter.Key("seed");
+            inoutWriter.Integer(plan.Seed);
+        }
         WritePacks(plan, inoutWriter);
         WriteBindings(plan, inoutWriter);
         WriteResources(plan, inoutWriter);

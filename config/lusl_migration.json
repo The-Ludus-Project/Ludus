@@ -306,6 +306,14 @@
       "reason": "Manual texture and sampler bindings of the LUSL lit kernels (L5d wave 2): a slot's resource depends on the configuration (slot 7) and the realtime forward profile omits the bake texture at slot 3 while the later slots keep their numbers, which the renderer validates by number and LUSL bindings, numbered in declaration order, cannot express"
     },
     {
+      "path": "modules/graphics/renderer/shaders/renderer_skinning_bindings.slang",
+      "reason": "Vertex-stage storage slots of the skinned lit recipes. The lit recipes keep manual slots and LUSL numbers bindings in declaration order, so renderer_skinning.luslh reaches these through extern slang, as renderer_lit.luslh reaches renderer_lit_bindings.slang"
+    },
+    {
+      "path": "modules/graphics/renderer/shaders/renderer_skinning_motion_bindings.slang",
+      "reason": "Previous-pose palette slot of the skinned motion recipe (renderer_motion.lusl), which follows the manual slots of renderer_skinning_bindings.slang"
+    },
+    {
       "path": "modules/graphics/renderer/shaders/renderer_deferred_material.slang",
       "reason": "Differential oracle of the LUSL recipe renderer_deferred_material (renderer_deferred_material.lusl, L5d wave 2): the default-graph pixel suites cook the default graph from it and require the LUSL recipe's pixels"
     },
@@ -466,6 +474,10 @@
       "reason": "Renderer GPU test input for metropolis parity, kept independent of LUSL lowering."
     },
     {
+      "path": "modules/graphics/renderer/tests/aperture_gpu.slang",
+      "reason": "Renderer GPU test input for aperture samples, kept independent of LUSL lowering."
+    },
+    {
       "path": "modules/graphics/renderer/tests/orthonormal_basis_gpu.slang",
       "reason": "Renderer GPU test input for orthonormal basis gpu, kept independent of LUSL lowering."
     },
@@ -612,6 +624,7 @@
   ],
   "generated": [
     "modules/foundation/geometry/shaders/point_search.slang",
+    "modules/foundation/math/shaders/aperture.slang",
     "modules/foundation/math/shaders/complex.slang",
     "modules/foundation/math/shaders/double_float.slang",
     "modules/foundation/math/shaders/elliptical_cone.slang",

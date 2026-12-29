@@ -15,6 +15,8 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
+#include <ludus/graphics/renderer/world_optics.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <bit>
@@ -113,6 +115,13 @@ void MakeKnifeEdge(DetectorBench& outBench)
     outBench.Detector.Columns = COLUMNS;
     outBench.Detector.WidthWorld = 1.2F;
     outBench.Detector.HeightWorld = 0.1F;
+}
+/// The UTD edge of the bench's first screen that the detector evaluates.
+renderer::internal::UtdEdge GetUtdEdge(const DetectorBench& bench, uint32 edgeIndex)
+{
+    renderer::AnalyticEdge edge;
+    REQUIRE(renderer::TryGetAnalyticEdge({bench.Surfaces.GetData(), bench.SurfaceCount}, 0, edgeIndex, edge) == true);
+    return renderer::internal::MakeScreenEdge(edge);
 }
 /// Require one status in every cell and zero values with it.
 void CheckUnresolved(DetectorBench& inoutBench, VirtualDetectorStatus expected)
@@ -225,7 +234,7 @@ TEST_CASE("A virtual detector measures a point source behind a half-plane within
         bench.Detector.CenterWorld = {0, 0, -setup.DetectorDepth};
         bench.Detector.WidthWorld = setup.DetectorDepth;
         testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
-        const renderer::internal::UtdEdge edge = renderer::internal::MakeHalfPlaneEdge(bench.Surfaces[0]);
+        const renderer::internal::UtdEdge edge = GetUtdEdge(bench, 0);
         for (const VirtualDetectorCell& cell : bench.Measure())
         {
             const renderer::internal::UtdEdgeField field =
@@ -471,6 +480,11 @@ TEST_CASE("A scene outside the detector's model reports why and holds no field",
         }
         CheckUnresolved(bench, VirtualDetectorStatus::EdgeCapacity);
     }
+    SECTION("Too many edges of a mask and a half-plane")
+    {
+        bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+        CheckUnresolved(bench, VirtualDetectorStatus::EdgeCapacity);
+    }
     SECTION("A half-plane in another's edge path")
     {
         // The second screen, half a metre behind the first, also covers the first edge's path to every cell.
@@ -501,7 +515,23 @@ TEST_CASE("A distance field leaves a detector unmeasured instead of being ignore
     inputs.Fields = {&field, 1};
     const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(inputs);
     CHECK(source.Status == VirtualDetectorStatus::FieldGeometry);
-    CHECK(source.LightId == 0);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+}
+
+TEST_CASE("A scene with too many edges for the detector keeps its light for other estimators",
+          "[renderer][virtual-detector][planar-mask]")
+{
+    DetectorBench bench;
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 2};
+    bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+    CHECK(renderer::ResolveVirtualDetectorSource(bench.MakeInputs()).Status == VirtualDetectorStatus::Measured);
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {0, 0, -0.5F}});
+    const renderer::VirtualDetectorSource source = renderer::ResolveVirtualDetectorSource(bench.MakeInputs());
+    CHECK(source.Status == VirtualDetectorStatus::EdgeCapacity);
+    CHECK(source.LightId == testing::BENCH_LIGHT_ID);
+    CHECK(source.IsPlaneWave == false);
+    CHECK(source.PositionOrDirectionWorld == bench.Light.Position);
 }
 
 TEST_CASE("Two lit lights leave a detector without a coherence group", "[renderer][virtual-detector]")
@@ -644,4 +674,90 @@ TEST_CASE("Every detector status and error explains itself", "[renderer][virtual
         CHECK(renderer::DescribeVirtualDetectorStatus(static_cast<VirtualDetectorStatus>(status))[0] != '\0');
     }
     CHECK(renderer::DescribeVirtualDetectorError(renderer::VirtualDetectorError::Wavelength)[0] != '\0');
+}
+
+TEST_CASE("A World knife uses the visibility transform and owns only its endpoint",
+          "[renderer][virtual-detector][world]")
+{
+    DetectorBench bench;
+    MakeKnifeEdge(bench);
+    math::Affine3& frame = bench.Surfaces[0].ShapeToWorld;
+    frame = {{{0, -1, 0}, {-1, 0, 0}, {0, 0, 1}}, {2, 1, 0}};
+    renderer::RenderGraphSceneDescription scene = bench.Describe();
+    scene.SourceGeneration = 7;
+    const renderer::OpticalIdentity owner{testing::BENCH_FIRST_SURFACE_ID, scene.SourceGeneration};
+    renderer::WorldKnifeEdge edge;
+    REQUIRE(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == true);
+    CHECK(edge.OriginWorld == frame.Translation);
+    CHECK(edge.DirectionWorld == frame.Columns[1]);
+    CHECK(edge.CoveredDirectionWorld == frame.Columns[0]);
+    CHECK(edge.NormalWorld == frame.Columns[2]);
+    renderer::AnalyticSurfaceHit hit;
+    CHECK(renderer::TryTraceAnalyticSurfaces(scene.Inputs.AnalyticSurfaces, {2, 0, 1}, {0, 0, -1}, 0, 2, hit) == true);
+    CHECK(hit.SourceId == edge.Owner.SourceId);
+    CHECK(renderer::TryTraceAnalyticSurfaces(scene.Inputs.AnalyticSurfaces, {2, 2, 1}, {0, 0, -1}, 0, 2, hit) == false);
+    bool isBlocked = true;
+    REQUIRE(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == true);
+    CHECK(isBlocked == false);
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 0, 0}, isBlocked) == false);
+    bench.AddSurface(AnalyticSurfaceKind::Plane, {});
+    scene.Inputs = bench.MakeInputs();
+    REQUIRE(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == true);
+    CHECK(isBlocked == true);
+    ++scene.SourceGeneration;
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == false);
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    --scene.SourceGeneration;
+    frame.Columns[0] = {0, 2, 0};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {0.2F, 1, 0};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {};
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    frame.Columns[0] = {0, 1, 0};
+    CHECK(renderer::TryTestWorldEdgeLeg(scene, edge, 10, {-8, 1, 1}, isBlocked) == false);
+    bench.Surfaces[1].SourceId = owner.SourceId;
+    CHECK(renderer::TryGetWorldKnifeEdge(scene, owner, edge) == false);
+    CHECK(edge.CoveredDirectionWorld.Y == -1);
+}
+
+TEST_CASE("A World source and passive plane resolve separately and agree before measuring",
+          "[renderer][virtual-detector][world]")
+{
+    using renderer::VirtualDetectorError;
+    DetectorBench bench;
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 1};
+    renderer::RenderGraphSceneDescription scene = bench.Describe();
+    scene.SourceGeneration = 1;
+    renderer::DirectLight source;
+    renderer::VirtualDetector plane;
+    scene.Inputs.DetectorOrNull = nullptr;
+    REQUIRE(renderer::TryGetWorldPointSource(scene, {bench.Light.SourceId, 1}, source) == true);
+    CHECK(source.Position == bench.Light.Position);
+    scene.Inputs = bench.MakeInputs();
+    scene.Inputs.Lights = {};
+    REQUIRE(renderer::TryGetWorldSensorPlane(scene, {bench.Detector.SourceId, 1}, plane) == true);
+    CHECK(plane.CenterWorld == bench.Detector.CenterWorld);
+    CHECK(scene.Inputs.AnalyticSurfaces.IsEmpty() == true);
+    scene.Inputs = bench.MakeInputs();
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs) == VirtualDetectorError::None);
+    const float32 other = plane.WavelengthWorld * 2;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs, other) == VirtualDetectorError::WavelengthConflict);
+    bench.Light.WavelengthWorld = other;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs) == VirtualDetectorError::WavelengthConflict);
+    renderer::SceneShaderDiagnostics diagnostics;
+    scene.DiagnosticsOrNull = &diagnostics;
+    renderer::ReferenceCaptureDescription camera;
+    camera.OrthographicCamera = true;
+    core::UniquePtr<renderer::internal::ReferenceJob> job;
+    CHECK(renderer::internal::BuildMaterialGraphRayScene(scene, camera, testing::BENCH_SCENE_BYTES, job) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(diagnostics.DetectorError == VirtualDetectorError::WavelengthConflict);
+    VirtualDetectorCell cell;
+    cell.RelativePower = 2;
+    CHECK(renderer::MeasureVirtualDetector(scene, testing::BENCH_SCENE_BYTES, {&cell, 1}) != rhi::RasterStatus::Ready);
+    CHECK(cell.RelativePower == 2);
+    bench.Light.WavelengthWorld = plane.WavelengthWorld;
+    CHECK(renderer::ValidateDetectorMeasurement(scene.Inputs, plane.WavelengthWorld) == VirtualDetectorError::None);
 }

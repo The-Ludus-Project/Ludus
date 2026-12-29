@@ -25,6 +25,7 @@
 #include "internal/texture_inspection.h"
 #include "internal/viewport_statistics.h"
 #include "internal/viewport_trace.h"
+#include "internal/world_data_render_state.h"
 #include "internal/world_surface_bake.h"
 
 #include <QByteArray>
@@ -81,6 +82,9 @@ enum class RenderGraphPreviewWork : foundation::uint8
 /// The step a rejected generation failed at and its repair, as a clause that continues "Renderer generation N was
 /// rejected (Status) ...", for example "while resizing its targets to the viewport. Reduce ...". Empty for None.
 [[nodiscard]] QString DescribeRenderGraphFailureStage(graphics::renderer::RenderGraphFailureStage stage);
+/// The external World Data inputs of `graph` that read an empty placeholder because nothing publishes them in the
+/// Editor, and how a host supplies them. Empty when every input has a publication or the graph declares none.
+[[nodiscard]] QString DescribeEmptyExternalInputs(const graphics::renderer::RenderGraph& graph);
 /// Cause and repair for a candidate whose host vertex interface differs from the editor's compiled one
 /// (RenderGraphCandidateState::RestartRequired), as a clause that continues "Renderer generation N ...: ". It names
 /// the vertex schema/inputs and a recook as the repairs, because restarting the editor never changes its identity.
@@ -258,6 +262,12 @@ public:
     [[nodiscard]] RenderGraphUniformRepair GetUniformRepair() const;
     /// Replace only the camera and publication revision of the retained extraction.
     void SetCamera(const graphics::renderer::ViewDescription& view, foundation::uint64 revision);
+    /// Replace the World Data of every external input. The shown frame keeps the records it was drawn with until a
+    /// newer version is uploaded and compatible; WorldDataReady then asks for a new extraction or camera revision. An
+    /// input that is left out reads an empty set. The records survive a device change.
+    void SetWorldData(const QVector<WorldDataRecordSet>& records);
+    /// What the shown frame read for one input, and why it does not read the newest version.
+    [[nodiscard]] WorldDataRenderState GetWorldDataState(const QString& input) const;
     /// Replace the live pass values of render scripts. They take effect with the next extraction or camera revision and
     /// follow a replacement generation, which draws only once they are in place. Passes absent here use their authored
     /// inputs. No shader, resource or scene is rebuilt.
@@ -488,7 +498,8 @@ public:
     [[nodiscard]] QString GetStatus() const;
     /// World-facing progress or error text; empty after a successful frame. When pixels of a ray pass latched the
     /// graph's failure colour, it names the pass, the pixel count and the main failure reason, after any progress
-    /// text (the active graph keeps drawing while its first frame is presented or a replacement prepares).
+    /// text (the active graph keeps drawing while its first frame is presented or a replacement prepares). It also
+    /// names the external World Data inputs that the drawn frame reads as empty (DescribeEmptyExternalInputs).
     [[nodiscard]] QString GetDisplayStatus() const;
     /// Explanation of the last presented indirect-diffuse view, empty for other graph outputs.
     [[nodiscard]] QString GetPresentedIndirectDiffuseStatus() const;
@@ -546,6 +557,8 @@ Q_SIGNALS:
     void TargetsChanged();
     /// GetInspectedTexture or GetInspectionStatus changed.
     void TargetInspected();
+    /// Records of SetWorldData can be drawn. Offer a new extraction or camera revision, which binds them.
+    void WorldDataReady();
     /// The freeze, its staleness or the ray path capture's state changed.
     void RayPathCaptureChanged();
     /// ViewportSlowFrameMonitor::SLOW_FRAME_STREAK consecutive frames of the active ray generation each took at

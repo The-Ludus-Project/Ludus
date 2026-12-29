@@ -28,6 +28,12 @@ extern slang "renderer_deferred_lighting_bindings.slang"
         float32x4 TargetSizePixel;
         float32x4 Options;
         float32x4 LightingView;
+        float32x4 RainFilm;
+        float32x4 RoofBoundsWorld;
+        float32x4 ReceiverMinimumWorld;
+        float32x4 ReceiverMaximumWorld;
+        float32x4 GroundResponse;
+        float32x4 ReceiverResponse;
 #if LUDUS_ATMOSPHERE_SURFACE != 0
         float32x4 AtmosphereRadialUpWorld;
         float32x4 AtmosphereSunWorld;
@@ -53,18 +59,20 @@ extern slang "display_tone_mapping.slang"
 };
 
 #define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
+#define LUDUS_SKINNED 0
 #include "renderer_lit.luslh"
 
 extern slang "renderer_mesh_lights.slang"
 {
-    float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
-                                           in float32x3 positionWorld,
-                                           in float32x3 positionUncertaintyWorld,
-                                           in float32x2 positionPixel,
-                                           in uint32 polygonCount,
-                                           in uint32 gridWord,
-                                           in bool shouldSeparateDiffuse,
-                                           out float32x3 outDiffuse);
+    float32x3 EvaluateRasterMeshLightLobesWithF0(in SurfaceSample surface,
+                                                 in float32 dielectricF0,
+                                                 in float32x3 positionWorld,
+                                                 in float32x3 positionUncertaintyWorld,
+                                                 in float32x2 positionPixel,
+                                                 in uint32 polygonCount,
+                                                 in uint32 gridWord,
+                                                 in bool shouldSeparateDiffuse,
+                                                 out float32x3 outDiffuse);
 };
 
 // Relative uncertainty of a float32 depth after rasterization, storage and the reconstruction arithmetic:
@@ -87,7 +95,7 @@ float32x4 TransformClipToWorld(in float32x4 positionHomogeneousClip)
                      dot(deferredView.ClipToWorldRows[2], positionHomogeneousClip),
                      dot(deferredView.ClipToWorldRows[3], positionHomogeneousClip));
 }
-float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, bool isOrthographic)
+float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, bool isOrthographic, float32 dielectricF0)
 {
     // Perspective uses the far centre to recover the axis with a long baseline. In orthographic
     // views EyeWorld already holds the opposite axis, and the near centre is the spotlight origin.
@@ -115,7 +123,7 @@ float32x3 EvaluateWorkLight(in SurfaceSample surface, float32x3 positionWorld, b
     {
         return float32x3(0);
     }
-    return EvaluateBrdf(surface.BaseColor.rgb,
+    return EvaluateBrdf(surface.BaseColor.rgb, dielectricF0,
                         surface.NormalWorld,
                         surface.ViewDirectionWorld,
                         lightDirectionWorld,
@@ -250,6 +258,45 @@ struct DeferredRadiance
 #endif
     float32 Depth;
 };
+// Thanks to Taizyd Korambayil, "Rainy SurfaceShader in UE4 Part 2", DeepSpaceBanana Art, April 2018,
+// https://deepspacebanana.github.io/blog/shader/art/unreal%20engine/Rainy-Surface-Shader-Part-2
+// for orientation blending. Analytic World-space rings and falling streaks replace texture pans.
+// Water's normal-incidence linear reflectance, independent of the dry material.
+static const float32 WATER_ROUGHNESS = 0.1;
+static const float32 WATER_F0 = 0.02;
+static const float32 RING_CELLS_PER_METRE = 3;
+static const float32 RING_FREQUENCY = 30;
+static const float32 STREAK_FREQUENCY = 66;
+static const float32 WAVE_SLOPE = 0.08;
+static const float32 RAIN_CYCLES_PER_SECOND = 2;
+static const float32 ROOF_TOLERANCE_METRES = 0.001;
+
+float32x3 ComputeRainSlope(float32x3 positionWorld, float32 upWeight, float32 seconds)
+{
+    float32 phase = seconds * (2 * PI * RAIN_CYCLES_PER_SECOND);
+    float32x2 cell = positionWorld.xz * RING_CELLS_PER_METRE;
+    float32x2 delta = cell - floor(cell) - 0.5;
+    float32 radius = length(delta);
+    float32 ring = sin(radius * RING_FREQUENCY - phase) * saturate(1 - 2 * radius);
+    float32x3 ripples = float32x3(delta.x, 0, delta.y) * ring;
+    float32x3 streaks = float32x3(sin(positionWorld.x * STREAK_FREQUENCY), 0,
+                                  sin(positionWorld.z * STREAK_FREQUENCY)) * sin(positionWorld.y * RING_FREQUENCY + phase);
+    return lerp(streaks, ripples, upWeight) * WAVE_SLOPE;
+}
+
+float32 GetSurfaceWetness(float32x3 positionWorld, out float32 exposedIntensity, out float32x4 response)
+{
+    float32x4 roof = deferredView.RoofBoundsWorld;
+    float32x4 low = deferredView.ReceiverMinimumWorld;
+    float32x4 high = deferredView.ReceiverMaximumWorld;
+    bool isSheltered = positionWorld.y < low.w - ROOF_TOLERANCE_METRES &&
+        all(positionWorld.xz >= roof.xy) == true && all(positionWorld.xz < roof.zw) == true;
+    exposedIntensity = isSheltered == true ? 0 : deferredView.RainFilm.z;
+    bool isCarried = high.x > low.x && all(positionWorld >= low.xyz) == true && all(positionWorld <= high.xyz) == true;
+    response = isCarried == true ? deferredView.ReceiverResponse : deferredView.GroundResponse;
+    return isCarried == true ? high.w : (isSheltered == true ? 0 : deferredView.RainFilm.x);
+}
+
 DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSeparateSkin)
 {
     int32x2 positionPixel = int32x2(value.PositionClip.xy);
@@ -304,6 +351,31 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
     surface.Alpha = 1;
     // The G-buffer keeps no strand: a hair card resolves with its facing normal and the ordinary lobes.
     surface.StrandWorld = float32x3(0);
+    float32 dielectricF0 = DRY_DIELECTRIC_F0;
+    if (deferredView.RainFilm.x > 0 || deferredView.ReceiverMaximumWorld.w > 0)
+    {
+        float32x3 faceWorld = NormalizeOrZero(cross(ddx(input.PositionWorld), ddy(input.PositionWorld)));
+        float32 intensity;
+        float32x4 response;
+        float32 wetness = GetSurfaceWetness(positionWorld = input.PositionWorld, exposedIntensity => intensity, response => response);
+        if (wetness > 0)
+        {
+            surface.BaseColor = lerp(surface.BaseColor, surface.BaseColor * surface.BaseColor, response.x);
+            surface.Roughness = lerp(surface.Roughness, WATER_ROUGHNESS, response.y);
+            dielectricF0 = lerp(DRY_DIELECTRIC_F0, WATER_F0, response.z);
+            float32 alignment = dot(faceWorld, surface.NormalWorld);
+            faceWorld = abs(alignment) < 0.5 ? surface.NormalWorld : (alignment < 0 ? -faceWorld : faceWorld);
+            float32 upWeight = saturate(faceWorld.y);
+            float32 fade = saturate(response.w);
+            float32 puddle = saturate(response.w - 1) * smoothstep(0.5, 1, upWeight);
+            float32x3 normalWorld = lerp(lerp(surface.NormalWorld, faceWorld, fade), float32x3(0, 1, 0), puddle);
+            if (intensity > 0)
+            {
+                normalWorld += ComputeRainSlope(input.PositionWorld, upWeight, deferredView.RainFilm.w) * (intensity * wetness);
+            }
+            surface.NormalWorld = NormalizeOrZero(normalWorld);
+        }
+    }
     input.NormalWorld = surface.NormalWorld;
 #if LUDUS_DEFERRED_LIGHTING_VIEW != 0
     int32 lightingView = int32(deferredView.LightingView.x + 0.5);
@@ -319,23 +391,25 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
 #endif
     LightingTerms terms;
     float32x3 radiance = ShadeMaterialTerms(surface               = surface,
+                                            dielectricF0          = dielectricF0,
                                             input                 = input,
                                             isolatedLight         = isolatedLight,
                                             shouldSeparateDiffuse = shouldSeparate,
                                             terms                 => terms).rgb;
     float32x3 areaDiffuse;
-    float32x3 areaLights = EvaluateRasterMeshLightLobes(surface                  = surface,
-                                                        positionWorld            = input.PositionWorld,
-                                                        positionUncertaintyWorld = input.PositionUncertaintyWorld,
-                                                        positionPixel            = value.PositionClip.xy,
-                                                        polygonCount             = uint32(deferredView.TargetSizePixel.z),
-                                                        gridWord                 = uint32(deferredView.TargetSizePixel.w),
-                                                        shouldSeparateDiffuse    = shouldSeparate,
-                                                        outDiffuse               => areaDiffuse);
+    float32x3 areaLights = EvaluateRasterMeshLightLobesWithF0(surface                  = surface,
+                                                              dielectricF0             = dielectricF0,
+                                                              positionWorld            = input.PositionWorld,
+                                                              positionUncertaintyWorld = input.PositionUncertaintyWorld,
+                                                              positionPixel            = value.PositionClip.xy,
+                                                              polygonCount             = uint32(deferredView.TargetSizePixel.z),
+                                                              gridWord                 = uint32(deferredView.TargetSizePixel.w),
+                                                              shouldSeparateDiffuse    = shouldSeparate,
+                                                              outDiffuse               => areaDiffuse);
     radiance += areaLights;
     if (deferredView.LightingView.z > 0)
     {
-        radiance += EvaluateWorkLight(surface, input.PositionWorld, isOrthographic);
+        radiance += EvaluateWorkLight(surface = surface, positionWorld = input.PositionWorld, isOrthographic = isOrthographic, dielectricF0 = dielectricF0);
     }
     output.Diffuse = terms.Diffuse + areaDiffuse;
 #if LUDUS_ATMOSPHERE_SURFACE != 0

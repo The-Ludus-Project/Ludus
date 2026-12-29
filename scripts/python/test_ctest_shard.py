@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import ctest_shard
-from ctest_shard import ShardError, compute_digest, read_names, select_shard
+from ctest_shard import ShardError, compute_digest, filter_suites, read_names, read_suites, select_shard
 
 # Shape matches ctest 3.29 --show-only=json-v1 output.
 LISTING = {
@@ -75,6 +75,67 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(compute_digest(names), compute_digest(list(names)))
         self.assertNotEqual(compute_digest(names), compute_digest(names[1:]))
         self.assertNotEqual(compute_digest(names), compute_digest([*names[1:], names[0]]))
+
+
+class SuiteTests(unittest.TestCase):
+    SUITES = ["ludus_slow", "ludus_wave"]
+    TESTS = ["ludus_unit", "ludus_slow: first", "ludus_slow: second: part", "ludus_slow_unrelated: case",
+             "ludus_wave: edge", "ludus_wave", "ludus_unit: names ludus_slow: inside"]
+
+    @staticmethod
+    def make_listing(names):
+        return {"tests": [{"name": name} for name in names]}
+
+    def test_the_two_selections_hold_every_test_once(self):
+        listing = self.make_listing(self.TESTS)
+        batch, nightly = (read_names(filter_suites(listing, self.SUITES, mode)[0]) for mode in ("exclude", "only"))
+        self.assertEqual(nightly, ["ludus_slow: first", "ludus_slow: second: part", "ludus_wave: edge"])
+        self.assertEqual(sorted(batch + nightly), sorted(self.TESTS))
+        shards = [name for names, count in ((batch, 4), (nightly, 2)) for shard in range(1, count + 1)
+                  for name in select_shard(names, shard, count)]
+        self.assertEqual(sorted(shards), sorted(self.TESTS))
+
+    def test_placeholders_of_unbuilt_executables_do_not_reject_the_nightly_selection(self):
+        listing = self.make_listing([*self.TESTS, "ludus_ray_NOT_BUILT", "ludus_ray_NOT_BUILT"])
+        self.assertEqual(len(read_names(filter_suites(listing, self.SUITES, "only")[0])), 3)
+        with self.assertRaises(ShardError):
+            read_names(filter_suites(listing, self.SUITES, "exclude")[0])
+
+    def run_suites(self, directory, tests, mode, text="# why\n\nludus_slow\nludus_wave\n"):
+        (directory / "tests.json").write_text(json.dumps(self.make_listing(tests)), encoding="utf-8")
+        (directory / "suites.txt").write_text(text, encoding="utf-8")
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = ctest_shard.main([
+                str(directory), "--tests-json", str(directory / "tests.json"), "--shard", "1", "--shards", "1",
+                "--suites-file", str(directory / "suites.txt"), *mode, "--output", str(directory / "shard.txt"),
+                "--summary", str(directory / "summary.md")])
+        return status, output.getvalue()
+
+    def test_a_suite_without_tests_fails_only_the_run_that_owns_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            renamed = [name for name in self.TESTS if name.startswith("ludus_wave: ") == False]
+            status, printed = self.run_suites(directory, renamed, ["--suites", "only"])
+            self.assertEqual(status, 1)
+            self.assertIn("without a test here: ludus_wave", printed)
+            self.assertFalse((directory / "shard.txt").exists())
+            status, printed = self.run_suites(directory, renamed, ["--suites", "exclude"])
+            self.assertEqual(status, 0, printed)
+            self.assertIn("::warning", printed)
+            self.assertEqual((directory / "shard.txt").read_text(encoding="utf-8").splitlines(),
+                             ["ludus_unit", "ludus_slow_unrelated: case", "ludus_wave",
+                              "ludus_unit: names ludus_slow: inside"])
+
+    def test_incomplete_suite_requests_are_errors(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for mode, text in (([], "ludus_slow\n"), (["--suites", "only"], "# empty\n"),
+                               (["--suites", "only"], "ludus_slow\nludus_slow\n")):
+                with self.subTest(mode=mode, text=text):
+                    self.assertEqual(self.run_suites(directory, self.TESTS, mode, text)[0], 1)
+            with self.assertRaises(ShardError):
+                read_suites(directory / "absent.txt")
 
 
 class MainTests(unittest.TestCase):

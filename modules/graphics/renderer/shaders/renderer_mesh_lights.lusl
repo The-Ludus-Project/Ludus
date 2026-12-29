@@ -25,7 +25,7 @@ extern slang "renderer_shadow_depth.slang"
 };
 extern slang
 {
-    float32 ComputeFifth(float32 x);
+    float32 ComputeLitDiffuseTransmission(float32 viewCosine);
     Texture2D<float32x4> meshLightShadowAtlas;
     StructuredBuffer<float32x4> meshLightWords;
     struct SurfaceSample
@@ -328,7 +328,7 @@ MeshLightLobes EvaluateMeshLightRecord(in MeshLightReceiver receiver, uint32 fir
     return lobes;
 }
 // The receiver's tangent frame, albedos and specular LTC, built once per sample that a record can reach.
-MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 positionWorld, float32 nv)
+MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 positionWorld, float32 nv, float32 dielectricF0)
 {
     MeshLightReceiver receiver = 0;
     receiver.PositionWorld = positionWorld;
@@ -340,9 +340,9 @@ MeshLightReceiver MakeMeshLightReceiver(in SurfaceSample surface, float32x3 posi
     float32x3 viewTangent = float32x3(dot(surface.ViewDirectionWorld, receiver.TangentWorld),
                                       dot(surface.ViewDirectionWorld, receiver.BitangentWorld),
                                       nv);
-    float32x3 f0 = lerp(float32x3(MESH_LIGHT_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
-    float32x3 fresnel = f0 + (1 - f0) * ComputeFifth(1 - nv);
-    receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - fresnel);
+    float32x3 f0 = lerp(float32x3(dielectricF0), surface.BaseColor.rgb, surface.Metallic);
+    // The lobe's mean over the hemisphere stands in for its mean over the emitter (render-graph-authoring.md).
+    receiver.DiffuseAlbedo = surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - f0) * ComputeLitDiffuseTransmission(nv);
     SpecularLtc specular = LookupSpecularLtc(surface.Roughness, viewTangent, f0);
     receiver.HasSpecular = TryMakeLinearlyTransformedCosine(inverseTransform = specular.InverseTransform, outDistribution => receiver.Distribution);
     receiver.SpecularAlbedo = ComputeSpecularLtcAlbedo(specular, f0);
@@ -861,14 +861,15 @@ uint32 GetMeshLightGridEntry(uint32 entryWord, uint32 entry)
 // lie from the surface along the view ray; the shadow comparison allows for it. positionPixel, the sample's pixel
 // position, turns its shadow taps. With shouldSeparateDiffuse, the diffuse integrals go to outDiffuse and the result
 // holds only the specular ones, for a skin resolve that spreads the diffuse lighting; otherwise outDiffuse is zero.
-float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
-                                       in float32x3 positionWorld,
-                                       in float32x3 positionUncertaintyWorld,
-                                       in float32x2 positionPixel,
-                                       uint32 polygonCount,
-                                       uint32 gridWord,
-                                       bool shouldSeparateDiffuse,
-                                       out float32x3 diffuse)
+float32x3 EvaluateRasterMeshLightLobesWithF0(in SurfaceSample surface,
+                                             float32 dielectricF0,
+                                             in float32x3 positionWorld,
+                                             in float32x3 positionUncertaintyWorld,
+                                             in float32x2 positionPixel,
+                                             uint32 polygonCount,
+                                             uint32 gridWord,
+                                             bool shouldSeparateDiffuse,
+                                             out float32x3 diffuse)
 {
     diffuse = float32x3(0);
     float32 nv = max(dot(surface.NormalWorld, surface.ViewDirectionWorld), 0);
@@ -932,7 +933,7 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
         }
         if (hasReceiver == false)
         {
-            receiver = MakeMeshLightReceiver(surface, positionWorld, nv);
+            receiver = MakeMeshLightReceiver(surface = surface, positionWorld = positionWorld, nv = nv, dielectricF0 = dielectricF0);
             hasReceiver = true;
         }
         MeshLightLobes lobes;
@@ -969,6 +970,26 @@ float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
     }
     diffuse = max(diffuseSum, float32x3(0));
     return max(result, float32x3(0));
+}
+// Keep the dry entry point for installed graphs that do not resolve a wet film.
+float32x3 EvaluateRasterMeshLightLobes(in SurfaceSample surface,
+                                       in float32x3 positionWorld,
+                                       in float32x3 positionUncertaintyWorld,
+                                       in float32x2 positionPixel,
+                                       uint32 polygonCount,
+                                       uint32 gridWord,
+                                       bool shouldSeparateDiffuse,
+                                       out float32x3 diffuse)
+{
+    return EvaluateRasterMeshLightLobesWithF0(surface                  = surface,
+                                              dielectricF0             = MESH_LIGHT_DIELECTRIC_F0,
+                                              positionWorld            = positionWorld,
+                                              positionUncertaintyWorld = positionUncertaintyWorld,
+                                              positionPixel            = positionPixel,
+                                              polygonCount             = polygonCount,
+                                              gridWord                 = gridWord,
+                                              shouldSeparateDiffuse    = shouldSeparateDiffuse,
+                                              diffuse                  => diffuse);
 }
 float32x3 EvaluateRasterMeshLights(in SurfaceSample surface,
                                    in float32x3 positionWorld,

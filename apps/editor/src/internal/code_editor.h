@@ -439,6 +439,15 @@ public:
     void Undo();
     void Redo();
     void SetCanFormat(bool canFormat);
+    /// Enable Format Selection or Statement, or disable it with the reason its shortcut reports.
+    /// An empty reason enables it. Editors start disabled, because only shaders format ranges.
+    void SetFormatSelectionUnavailableReason(const QString& reason);
+    /// Highlight the code a proposed command would act on; an empty cursor clears it.
+    void SetProposedRange(const QTextCursor& range);
+    [[nodiscard]] LUDUS_INLINE const QTextCursor& GetProposedRange() const noexcept
+    {
+        return mProposedRange;
+    }
     /// Apply the language server's completion and signature capabilities: the
     /// characters that trigger each request while typing, and why a command is
     /// disabled (empty when available). The defaults allow both so the first
@@ -496,6 +505,8 @@ Q_SIGNALS:
     void EditFinished();
     void EditBoundary();
     void FormatRequested();
+    /// Format Selection or Statement ran on the current cursors.
+    void FormatSelectionRequested();
     void ChooseFormatterRequested();
     void AssistanceRequested(bool isSignature);
     void AssistanceDismissed();
@@ -716,6 +727,8 @@ private:
     bool mCanUndo = false;
     bool mCanRedo = false;
     QAction* mFormatAction;
+    QAction* mFormatSelectionAction;
+    QTextCursor mProposedRange;
     QAction* mCompleteAction;
     QAction* mSignatureAction;
     CodeAssistanceAvailability mAssistanceAvailability;

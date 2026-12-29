@@ -12,6 +12,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import batch_ci
+
 
 # Explicitly exempt documentation tooling only; unknown paths require native CI.
 DOCUMENTATION_FILES = frozenset({
@@ -33,18 +35,21 @@ NATIVE_JOBS = (
     "macos-compile", "macos-reference", "macos-sanitizers", "macos-analysis", "formatting", "debug-runtime", "development",
     "vulkan-pixels",
     "sanitizers", "filesystem-fuzz", "threading-races", "analysis", "editor",
-    "assertion-policy", "pch", "build-budget", "scripting-qualification",
+    "assertion-policy", "pch", "build-budget", "scripting-qualification", "nightly-sanitizers",
 )
 FULL_TIER = "full"
 INTEGRATION_TIER = "integration"
 NIGHTLY_TIER = "nightly"
-NIGHTLY_JOBS = ("macos-analysis",)
+NIGHTLY_JOBS = ("macos-analysis", "nightly-sanitizers")
+# The jobs with work that batches leave out: the advisory analysis and the sanitizer suites of
+# config/nightly_sanitizer_suites.txt. A night whose commit a batch validated runs only these.
+ADVISORY_JOBS = (*NIGHTLY_JOBS, "analysis")
 # Batches run main's ci.yml with this candidate script, and main wires a new job only after
 # the change adding it is promoted. A job listed here may be absent from the results; its
 # presence is still checked as usual. Remove an entry once main's ci.yml defines the job
 # (test_ci_scope.PendingPromotionJobTests warns about entries main already has; they are
 # harmless, and failing would reject the first batch after every promotion).
-PENDING_PROMOTION_JOBS: tuple[str, ...] = ()
+PENDING_PROMOTION_JOBS: tuple[str, ...] = ("nightly-sanitizers",)
 TIERS = frozenset({FULL_TIER, INTEGRATION_TIER, NIGHTLY_TIER})
 # Integration PRs check sources, compile the Editor configuration and run static
 # analysis, so a build or analysis break cannot reach develop and fail every
@@ -198,6 +203,13 @@ def gate_failures(results: dict, evidence_job: str = "") -> list[str]:
     tier = outputs.get("validation_tier")
     if tier not in TIERS:
         return ["Change classification did not report a valid validation_tier output."]
+    # A workflow from before advisory-only nights does not wire this output.
+    advisory = outputs.get("advisory_only") or "false"
+    if advisory not in {"true", "false"}:
+        return ["Change classification did not report a valid advisory_only output."]
+    is_advisory = advisory == "true"
+    if is_advisory and (required == "true" or tier != NIGHTLY_TIER or is_scoped):
+        return ["Only a nightly run without required native validation may run the jobs batches leave out alone."]
     objcxx = outputs.get("objcxx_changed")
     # Batches run main's workflow with this candidate script. A workflow from before the
     # Objective-C++ job wires neither its output nor its result; the batch analyzes .mm
@@ -226,8 +238,10 @@ def gate_failures(results: dict, evidence_job: str = "") -> list[str]:
         is_selected = not is_scoped or name == evidence_job
         if is_selected and is_scoped and (deferred or required != "true"):
             failures.append(f"Evidence job {name} does not run in the {tier} tier; dispatch with "
-                            "validation_tier=full (nightly for macos-analysis).")
-        expected = "success" if required == "true" and not deferred and is_selected else "skipped"
+                            f"validation_tier=full (nightly for {', '.join(NIGHTLY_JOBS)}).")
+        is_expected = (name in ADVISORY_JOBS if is_advisory
+                       else required == "true" and not deferred and is_selected)
+        expected = "success" if is_expected else "skipped"
         actual = results.get(name, {}).get("result")
         if actual != expected:
             failures.append(f"{name}: expected {expected}, received {actual}.")
@@ -306,8 +320,9 @@ def find_superseding_run() -> dict | None:
 def passed_nightly_run(current: dict, runs: list[dict]) -> dict | None:
     """Return an earlier passing run of the same workflow, event and head commit.
 
-    A night skipped by this rule also passes, but only after a full nightly run of the
-    same commit passed, so any match traces back to one.
+    A night skipped by this rule also passes, but only after an earlier night of the same
+    commit passed. That one ran everything, or the advisory analysis after a batch had run
+    the rest, so any match traces back to complete validation.
     """
     for run in runs:
         if (isinstance(run, dict) and isinstance(run.get("id"), int) and run["id"] < current["id"]
@@ -325,6 +340,31 @@ def find_passed_nightly_run() -> dict | None:
         found = read_same_commit_runs("schedule")
         return passed_nightly_run(*found) if found is not None else None
     except (KeyError, TypeError, ValueError, OSError, urllib.error.URLError):
+        return None
+
+
+def find_validating_batch() -> int | None:
+    """Return the batch run that validated and promoted this scheduled run's commit; any failure finds none."""
+    try:
+        if os.environ.get("GITHUB_EVENT_NAME") != "schedule" or os.environ.get("LUDUS_CI_BATCH_SHA"):
+            return None
+        sha = batch_ci.validate_sha(os.environ["GITHUB_SHA"])
+        # Thanks to GitHub, "REST API endpoints for commit statuses", Get the combined status
+        # for a specific reference: it lists the latest status of each context.
+        # https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference
+        combined = read_github(f"commits/{sha}/status?per_page=100")
+        for status in combined["statuses"]:
+            if status["context"] != batch_ci.VALIDATION_STATUS or status["state"] != "success":
+                continue
+            match = re.search(r"/actions/runs/(\d+)$", str(status.get("target_url")))
+            if match is None:
+                return None
+            run = read_github(f"actions/runs/{match.group(1)}")
+            is_batch = (str(run.get("path")).split("@")[0] == f".github/workflows/{batch_ci.BATCH_WORKFLOW}"
+                        and run.get("head_branch") == "main")
+            return int(match.group(1)) if is_batch else None
+        return None
+    except (batch_ci.BatchError, KeyError, TypeError, ValueError, OSError, urllib.error.URLError):
         return None
 
 
@@ -372,6 +412,13 @@ def main() -> int:
         reason = (f"Nightly run {passed['id']} already passed on this commit. "
                   "Dispatch ci.yml to run it again.")
         print(f"::notice title=Nightly validation skipped::{reason}")
+    # A batch runs every job except the advisory analysis and the nightly sanitizer suites, so only those are left.
+    batch = find_validating_batch() if required and tier == NIGHTLY_TIER else None
+    if batch is not None:
+        required = False
+        reason = (f"Batch {batch} already validated this commit; only the jobs batches leave out run. "
+                  "Dispatch ci.yml to run everything.")
+        print(f"::notice title=Nightly run limited to what batches leave out::{reason}")
     # Only integration PRs run the macOS Objective-C++ job; the gate expects it skipped elsewhere.
     objcxx = objcxx and required and tier == INTEGRATION_TIER
     objcxx_editor = objcxx_editor and objcxx
@@ -380,6 +427,7 @@ def main() -> int:
         output.write(f"camera_pilot={str(camera).lower()}\n")
         output.write(f"native_required={value}\n")
         output.write(f"validation_tier={tier}\n")
+        output.write(f"advisory_only={'true' if batch is not None else 'false'}\n")
         output.write(f"objcxx_changed={str(objcxx).lower()}\n")
         output.write(f"objcxx_editor={str(objcxx_editor).lower()}\n")
     message = f"Native validation required: {value}. Validation tier: {tier}. {reason}"

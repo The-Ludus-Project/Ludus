@@ -22,6 +22,7 @@ extern slang "renderer_reference_bindings.slang"
     uint32x4 SurfaceLayout;
     uint32x4 Tile;
     uint32x4 Band;
+    uint32x4 LensLayout;
     /// The scene, accumulation, status and texel buffers.
     StructuredBuffer<uint32x4> sceneWords;
     RWStructuredBuffer<float32x4> accumulation;
@@ -195,6 +196,7 @@ extern slang "renderer_reference_bindings.slang"
     WavePhaseModel GetMediumPhaseModel();
     float32 EvaluateWavePhase(in WavePhaseModel model, in float32 cosine);
     float32 ComputeDielectricIndex(in float32 indexD, in float32 abbeNumber, in float32 wavelengthNanometers);
+    float32 ComputeThinDielectricReflectance(in float32 cosine, in float32 eta);
     float32x3 ComputeDirectionalGgxWorld(in float32x2 widths,
                                          in float32x3 normalWorld,
                                          in float32x4 tangentWorld,
@@ -319,6 +321,7 @@ extern slang "renderer_reference_bindings.slang"
     float32x3 TransportSubsurfaceView(in float32x3 entryViewWorld,
                                       in float32x3 entryNormalWorld,
                                       in float32x3 exitNormalWorld);
+    float32x2 SampleUnitAperture(in uint32 bladeCount, in float32x2 unitSample);
     bool TryAddReservoirCandidate(inout WeightedReservoir inoutReservoir,
                                   in float32 weight,
                                   in float32 ticket,

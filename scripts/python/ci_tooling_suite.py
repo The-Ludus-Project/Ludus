@@ -8,6 +8,7 @@ TEST_MODULES = (
     "test_ci",
     "test_batch_ci",
     "test_batch_evidence",
+    "test_batch_replay",
     "test_batch_start",
     "test_batch_outcome",
     "test_develop_health",
@@ -29,9 +30,13 @@ TEST_MODULES = (
     "test_gpu_device_lane",
     # The host luslc that browser builds and their CI jobs lower LUSL shaders with.
     "test_host_luslc",
+    # Upgrading and rolling back the pinned browser SDK in an existing checkout.
+    "test_web_sdk",
     # GPU coverage ledger rows from ctest logs and the uniform capability skip.
     "test_gpu_coverage",
     "test_reference_targets",
+    # The generated brushed surfaces and analytic response that qualify World and SDK anisotropy.
+    "test_controlled_surfaces",
     # The open-world landscape budget baseline record (docs/architecture/world-budgets.md).
     "test_world_budget_baseline",
     # The advisory churn review pilot's history extraction and offline reports.

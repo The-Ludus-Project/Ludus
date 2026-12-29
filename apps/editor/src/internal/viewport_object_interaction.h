@@ -89,7 +89,15 @@ public:
     void SetWorld(const WorldDocument& world, const QString& selected, bool canEdit);
     [[nodiscard]] const QJsonObject& GetBasePlacement() const noexcept;
     [[nodiscard]] const QJsonObject& GetCurrentPlacement() const noexcept;
-    void SetSequenceRotation(const QJsonArray& degrees);
+    /// Authored parent frame, which a Sequencer sample does not change.
+    [[nodiscard]] const foundation::math::Affine3& GetBaseParentToWorld() const noexcept;
+    /// Put the gizmo at a Sequencer sample of the selection. The authored placement stays in GetBasePlacement.
+    /// A different pose cancels a drag, whose start it would invalidate.
+    /// @param placement Position, rotation, scale and basis relative to the sampled parent.
+    /// @param parentToWorld The parent's pose at the same sample, which the drag axes follow.
+    void SetSequencePose(const QJsonObject& placement, const foundation::math::Affine3& parentToWorld);
+    /// Return the gizmo to the authored placement.
+    void ClearSequencePose();
 
     /// Draw the Add Terrain footprint and its X/Z resize handles for the current draft selection.
     /// An empty recipe removes the draft overlay.
@@ -144,6 +152,15 @@ public:
     /// @param key Preview object of the terrain; empty removes the overlay.
     /// @param linesMesh Polylines in the terrain's local space.
     void SetTerrainRouteLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// Draw the last foliage stroke, the ground that refused plants in it and the inspected plant.
+    /// @param key Terrain entity whose transform places the lines; empty hides them.
+    /// @param linesMesh Polylines in the terrain's local space (WorldTerrainFoliageEditor::GetOverlayLines).
+    void SetTerrainFoliageLines(const QString& key, const QList<QList<foundation::math::Vector3>>& linesMesh);
+    /// @brief Number of foliage lines currently shown.
+    [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainFoliageLineCount() const noexcept
+    {
+        return static_cast<foundation::usize>(mTerrainFoliageLinesMesh.size());
+    }
     /// Number of planned-route polylines the overlay draws, for tests.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetTerrainRouteLineCount() const noexcept
     {
@@ -268,6 +285,10 @@ public:
     /// Objects whose cached mesh bounds the ray misses, or reaches only beyond the nearest hit so far,
     /// skip their triangles. The cache is rebuilt once after each scene identity change.
     [[nodiscard]] QString PickMesh(QPointF positionPixel, const QRectF& framePixel);
+    /// World position of the nearest visible surface under a point: a mesh, analytic surface, voxel or distance field,
+    /// through the displayed camera. Selection is unchanged. A miss leaves outPositionWorld unchanged.
+    [[nodiscard]] bool
+    TryPickSurfacePoint(QPointF positionPixel, const QRectF& framePixel, foundation::math::Vector3d& outPositionWorld);
     enum class ReceiverHit : foundation::uint8
     {
         Miss,
@@ -279,7 +300,8 @@ public:
     [[nodiscard]] ReceiverHit
     PickReceiver(QPointF positionPixel, const QRectF& framePixel, QString& outObjectId, foundation::float32& outZWorld);
 Q_SIGNALS:
-    void RotationGestureChanged(const QString& id, const QJsonArray& degrees);
+    /// The placement under a live transform drag, or an empty object when the drag ends or is cancelled.
+    void PlacementGestureChanged(const QString& id, const QJsonObject& placement);
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.
     void GpuOutlineChanged();
@@ -390,6 +412,8 @@ private:
         foundation::float32 ZWorld = 0;
         bool IsAligned = false;
     };
+    /// Pick the projected guide of an otherwise invisible sensor or edge-on half-plane.
+    [[nodiscard]] QString pickOpticalGuide(QPointF positionPixel);
     [[nodiscard]] QString pick(QPointF positionPixel,
                                const QRectF& framePixel,
                                foundation::math::Vector3& outHitMesh,
@@ -448,6 +472,8 @@ private:
     QList<QList<foundation::math::Vector3>> mTerrainWaterLinesMesh;
     QString mTerrainRouteKey;
     QList<QList<foundation::math::Vector3>> mTerrainRouteLinesMesh;
+    QString mTerrainFoliageKey;
+    QList<QList<foundation::math::Vector3>> mTerrainFoliageLinesMesh;
     foundation::math::Vector2 mTerrainExtent;
     foundation::float32 mTerrainBaseElevation = 0;
     foundation::float32 mTerrainDragExtent = 0;
@@ -483,6 +509,7 @@ private:
     QJsonObject mBasePlacement;
     QJsonObject mCandidate;
     foundation::math::Affine3 mParentToWorld;
+    foundation::math::Affine3 mBaseParentToWorld;
     foundation::math::Matrix4 mWorldToClip;
     foundation::math::Matrix4 mPresentedWorldToClip;
     QRectF mFramePixel;

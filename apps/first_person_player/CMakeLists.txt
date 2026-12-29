@@ -26,12 +26,12 @@ ludus_apply_project_defaults(ludus_player_fluid_surface)
 add_library(ludus_player_cloud_weather STATIC player_cloud_weather.cpp)
 target_include_directories(ludus_player_cloud_weather PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_cloud_weather
-    PUBLIC Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
+    PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
 
 add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp player_ambience_listener.cpp)
 target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather ludus_player_fluid_surface
-    Ludus::GameplayAmbience PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
+    Ludus::GameplayAmbience Ludus::GameplayWildlife PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
 # Walks a route through the player's controls and reports where it stops.
@@ -82,6 +82,15 @@ if(LUDUS_BUILD_BEHAVIOR AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(ludus_player_render_logic INTERFACE LUDUS_PLAYER_RENDER_SCRIPTS)
 endif()
 ludus_apply_project_defaults(ludus_player_render_logic)
+
+# install-sdk compares this Play trace even when local unit tests are off.
+add_executable(ludus_wildlife_player "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/wildlife_player.cpp")
+target_compile_definitions(ludus_wildlife_player PRIVATE LUDUS_WILDLIFE_PLAY=1)
+target_link_libraries(ludus_wildlife_player PRIVATE ludus_player_simulation Ludus::PhysicsCollision)
+ludus_apply_project_defaults(ludus_wildlife_player)
+if(NOT LUDUS_BUILD_TESTS)
+    set_target_properties(ludus_wildlife_player PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
@@ -220,6 +229,9 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_weather_player)
     add_test(NAME ludus_weather_play COMMAND ludus_weather_player)
     set_tests_properties(ludus_weather_play PROPERTIES LABELS "unit;weather" TIMEOUT 30)
+
+    add_test(NAME ludus_wildlife_play COMMAND ludus_wildlife_player)
+    set_tests_properties(ludus_wildlife_play PROPERTIES LABELS "unit;gameplay" TIMEOUT 30)
 
     # Seasonal climates of environment generation EG5 through the player's session, across region and season boundaries.
     add_executable(ludus_climate_player "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/climate_player.cpp")

@@ -63,7 +63,30 @@ export async function exposeEditor(page) {
   });
 }
 
+// Ask the editor to publish its World authoring state on #screen.
+export async function traceWorldActions(page) {
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+    // A new tab's about:blank document also runs this script; only the editor page has a screen.
+    const screen = document.querySelector('#screen');
+    if (screen !== null) screen.dataset.measureWorldEdits = 'true';
+  }));
+}
+
+// Run one import and wait until the World holds its scene and Save and Import scene are enabled again.
+// The viewport draws a candidate scene before the editor publishes it, and both actions stay disabled
+// until then, so neither drawn frames nor the asset catalog show that a click on them will work.
+// The page needs traceWorldActions before it opens the editor.
+export async function publishImport(page, startImport) {
+  const previous = await page.evaluate(() => Number(document.querySelector('#screen').dataset.worldImports ?? 0));
+  await startImport();
+  await page.waitForFunction(previous => {
+    const {worldImports, worldSaveEnabled, worldImportEnabled} = document.querySelector('#screen').dataset;
+    return Number(worldImports) > previous && worldSaveEnabled === 'true' && worldImportEnabled === 'true';
+  }, previous, {timeout: timeLimit});
+}
+
 async function observeEditor(page) {
+  await traceWorldActions(page);
   await exposeEditor(page);
   await page.addInitScript(({worldFile, recoveryFile}) => {
     const createWritable = FileSystemFileHandle.prototype.createWritable;
@@ -97,6 +120,27 @@ async function observeEditor(page) {
     }
     for (const method of ['draw', 'drawIndexed']) {
       observe(globalThis.GPURenderPassEncoder?.prototype, method, () => ++trace.gpu.draws);
+    }
+    // Hold GPU completion: the viewport keeps waiting for its submitted frame, so a resize stays
+    // between two images until the test releases it, independent of host speed.
+    trace.releaseCompletion = () => {
+      trace.isCompletionHeld = false;
+      for (const release of trace.heldCompletions.splice(0)) release();
+    };
+    trace.heldCompletions = [];
+    const waitForSync = gl?.clientWaitSync;
+    if (waitForSync) {
+      gl.clientWaitSync = function (...parameters) {
+        return trace.isCompletionHeld && isViewport(this) ? this.TIMEOUT_EXPIRED : waitForSync.apply(this, parameters);
+      };
+    }
+    const queue = globalThis.GPUQueue?.prototype;
+    const waitForSubmission = queue?.onSubmittedWorkDone;
+    if (waitForSubmission) {
+      queue.onSubmittedWorkDone = async function () {
+        await waitForSubmission.call(this);
+        if (trace.isCompletionHeld) await new Promise(done => trace.heldCompletions.push(done));
+      };
     }
     FileSystemFileHandle.prototype.createWritable = function (...parameters) {
       // Hold one recovery checkpoint write open: the editor stays suspended in
@@ -132,7 +176,6 @@ async function observeEditor(page) {
       // A new tab's about:blank document also runs this script; only the editor page has a screen.
       const screen = document.querySelector('#screen');
       if (screen === null) return;
-      screen.dataset.measureWorldEdits = 'true';
       const observer = new MutationObserver(records => {
         for (const record of records) {
           if (record.attributeName === 'data-editor-state' && document.body.dataset.editorState === 'ready') {
@@ -226,30 +269,38 @@ async function waitForCheckpoint(page, id, x, after) {
   {id, x, after});
 }
 
+// The marker's horizontal offset from the center of the viewport at box, or null when it is not drawn.
+function findMarker(pixels, box) {
+  // At the fixture camera's horizon the origin marker is the only mesh.
+  // Read neutral Solid pixels, excluding axes, backdrop and selection tint.
+  const row = Math.floor(box.y + box.height / 2) + 25;
+  const left = Math.ceil(box.x);
+  const right = Math.floor(box.x + box.width);
+  let count = 0;
+  let sum = 0;
+  for (let x = left; x < right; ++x) {
+    const offset = (row * pixels.width + x) * 4;
+    const [red, green, blue] = pixels.data.subarray(offset, offset + 3);
+    if (red > 100 && Math.abs(red - green) <= 2 && Math.abs(red - blue) <= 2) {
+      ++count;
+      sum += x - left;
+    }
+  }
+  return count > 25 ? sum / count - box.width / 2 : null;
+}
+
 async function readMarker(page, surface, predicate) {
   const box = await surface.boundingBox();
   assert.ok(box?.width > 0 && box.height > 0, 'the World viewport is visible');
   const deadline = Date.now() + timeLimit;
   do {
     const pixels = PNG.sync.read(await page.screenshot({clip: box}));
-    // At the fixture camera's horizon the origin marker is the only mesh.
-    // Read neutral Solid pixels, excluding axes, backdrop and selection tint.
-    const row = Math.floor(pixels.height / 2) + 25;
-    let count = 0;
-    let sum = 0;
-    for (let x = 0; x < pixels.width; ++x) {
-      const offset = (row * pixels.width + x) * 4;
-      const [red, green, blue] = pixels.data.subarray(offset, offset + 3);
-      if (red > 100 && Math.abs(red - green) <= 2 && Math.abs(red - blue) <= 2) {
-        ++count;
-        sum += x;
-      }
-    }
-    if (count > 25 && predicate(sum / count - pixels.width / 2)) {
+    const offsetPixels = findMarker(pixels, {x: 0, y: 0, width: pixels.width, height: pixels.height});
+    if (offsetPixels !== null && predicate(offsetPixels)) {
       return page.evaluate(offsetPixels => {
         const frame = window.qaWorld.frames.at(-1);
         return {offsetPixels, observedAtMilliseconds: performance.now(), frame};
-      }, sum / count - pixels.width / 2);
+      }, offsetPixels);
     }
   } while (Date.now() < deadline);
   const diagnostic = await page.locator('#screen').getAttribute('data-viewport-error');
@@ -257,7 +308,7 @@ async function readMarker(page, surface, predicate) {
 }
 
 // Where a failed step stopped: the latest published and drawn extractions, the
-// viewport canvases, and whether Qt's event loop still runs. Qt 6.10's private
+// viewport canvases, and whether Qt's event loop still runs. Qt 6.11's private
 // suspend/resume control holds the browser events that Qt has not sent yet; a
 // control with neither a waiting event loop nor sent events no longer runs.
 async function describeStall(page) {
@@ -388,14 +439,7 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
       const seed = await context.newPage();
       await configurePage(seed);
       await open(seed, query, {beforeNewWorld: () => mountProject(seed, true)});
-      const previousViewports = await seed.locator('.ludus-gpu-viewport')
-        .evaluateAll(canvases => canvases.map(viewport => viewport.id));
-      await importScene(seed);
-      // The empty World can already be drawing when the import starts. Its
-      // frames do not prove the imported scene has taken over the viewport.
-      await seed.waitForFunction(previous => [...document.querySelectorAll('.ludus-gpu-viewport')]
-        .some(viewport => !previous.includes(viewport.id) && viewport.style.display === 'block' &&
-          Number(viewport.dataset.frames) > 2), previousViewports, {timeout: timeLimit});
+      await publishImport(seed, () => importScene(seed));
       await rendered(seed);
       await click(seed, 142, 157); // Save the seed World.
       const world = JSON.parse(await waitForSavedPlacement(seed, null, 0));
@@ -446,11 +490,21 @@ export async function qualifyWorldEdits({browser, canvas, click, importScene, op
         }
         if (shouldResize) {
           const narrow = {width: 1200, height: viewport.height};
-          await page.setViewportSize(narrow);
-          await readControlPoint(page, 'worldApplyPoint');
-          await page.screenshot({path: resolve(output, `draft-narrow-${api}-${placementCount}.png`)});
-          await page.setViewportSize(viewport);
-          await page.screenshot({path: resolve(output, `draft-restored-${api}-${placementCount}.png`)});
+          // The viewport keeps its last image while the frame for the new size is pending.
+          await page.evaluate(() => { window.qaWorld.isCompletionHeld = true; });
+          for (const [name, size] of [['narrow', narrow], ['restored', viewport]]) {
+            const previous = await surface.boundingBox();
+            await page.setViewportSize(size);
+            await readControlPoint(page, 'worldApplyPoint');
+            await page.waitForFunction(({id, width}) =>
+              document.getElementById(id).getBoundingClientRect().width !== width,
+            {id: await surface.getAttribute('id'), width: previous.width}, {timeout: timeLimit});
+            const file = `draft-${name}-${api}-${placementCount}.png`;
+            const pixels = PNG.sync.read(await page.screenshot({path: resolve(output, file)}));
+            assert.notEqual(findMarker(pixels, await surface.boundingBox()), null,
+              `${file}: a resized viewport must keep its last image until the next one is drawn`);
+          }
+          await page.evaluate(() => window.qaWorld.releaseCompletion());
           sample.draftWidths = [viewport.width, narrow.width, viewport.width];
         }
         const input = await applyField(page);

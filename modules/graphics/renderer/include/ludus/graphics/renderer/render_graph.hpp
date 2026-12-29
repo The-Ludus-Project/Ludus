@@ -3,12 +3,14 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/pointer.hpp>
 
+#include <ludus/content/render_graph_format/external_input.h>
 #include <ludus/content/render_graph_format/plan.h>
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/external_input.hpp>
 #include <ludus/graphics/renderer/light_transformer_encoder.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/scene_participation.hpp>
@@ -80,6 +82,14 @@ struct RenderGraphPlan final
     // Keep partial aggregate callers warning-clean when this optional field is omitted.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const content::render_graph_format::StorageBuffer> StorageBuffers{};
+    /// Read-only external inputs in Pass::ExternalInputs index order, copied during Initialize. Empty when the graph
+    /// declares none, which then needs no publication, binding or upload.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const content::render_graph_format::ExternalInput> ExternalInputs{};
+    /// Qualified resource names, one per ExternalInputs row, copied during Initialize. Nonempty UTF-8, unique and
+    /// shorter than rhi::GPU_SCOPE_NAME_BYTES.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const foundation::BorrowedView<const char>> ExternalInputNames{};
 };
 /// Resolve one fixed or view-relative resource without GPU work. Relative dimensions
 /// use ceil(reference * numerator / denominator), with a minimum of one pixel.
@@ -234,6 +244,9 @@ struct RenderGraphPrograms final
     /// The linked "Analytic" provider intersects half-planes. Packages cooked before half-planes leave this false, and
     /// Update then rejects one with AnalyticSurfaceError::StaleProvider instead of tracing it as another shape.
     bool HasHalfPlaneQueries = false;
+    /// The linked "Analytic" provider intersects planar masks (AnalyticSurfaceKind::PlanarMask). Update rejects one
+    /// otherwise, as it rejects a half-plane without HasHalfPlaneQueries.
+    bool HasPlanarMaskQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
     /// The package declares the "Field" scene query provider, so interface v2 closest-hit and visibility queries march
@@ -590,6 +603,12 @@ struct RenderGraphItem final
     foundation::math::Vector4 SurfaceTint{1, 1, 1, 1}; ///< Instance multiplier for the scene material profile.
     /// Transparent sort override. Lower layers draw first, then farther bounds centers within each layer.
     foundation::int32 SortLayer = 0;
+    /// Optional World stand for this static mesh part. Borrowed until Update returns.
+    const foundation::SharedPtr<const FoliageStand>* FoliageOrNull = nullptr;
+    /// Optional coarse single-part mesh with the same material. Used when FoliageLodPixels is positive.
+    foundation::uint32 FoliageLodMesh = 0;
+    /// Projected diameter in pixels below which the coarse mesh is eligible. Zero disables it.
+    foundation::float32 FoliageLodPixels = 0;
 };
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///
@@ -681,7 +700,7 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// The extraction exceeds the RGBA8 identity range. Update reports the requested count in VisibilityItemCount.
     VisibilityCapacity,
     /// The scene has analytic surfaces, and this graph traces rays without the "Analytic" scene query provider, or with
-    /// one built before half-planes while the scene has a half-plane (AnalyticSurfaceError::StaleProvider).
+    /// one built before half-planes or planar masks while the scene has one (AnalyticSurfaceError::StaleProvider).
     /// RenderGraphReport::SceneDiagnostics names the first surface in ErrorSourceId with
     /// AnalyticSurfaceError::MissingProvider. Its closest-hit and visibility queries would pass through the surface.
     AnalyticSurfaceProvider,
@@ -693,6 +712,9 @@ enum class RenderGraphSceneRejection : foundation::uint8
     /// The scene has a layered terrain material that this graph cannot sample: it traces rays, or its lit programs
     /// were built before layered terrain. RenderGraphReport::SceneDiagnostics.ErrorMaterial names the material.
     TerrainLayers,
+    /// The scene has foliage items that this graph cannot draw: it lacks a forward pass with foliage programs, reads a
+    /// visibility buffer, traces rays or bakes dynamic probes. Exclude the items to draw the scene without its plants.
+    Foliage,
 };
 /// Step at which a graph operation last failed, so a host can say where a generation was rejected and what to repair.
 /// RenderGraph records the steps of Poll and Update (GetLastFailureStage); RenderGraphActivation adds Setup and Resize
@@ -714,6 +736,8 @@ enum class RenderGraphFailureStage : foundation::uint8
     LightTransformer,    ///< Update: preparing the light transformer model for the scene.
     RayScene,            ///< Update: building a ray pass's packed scene and acceleration structure.
     CapabilityAdmission, ///< Browser configuration selection found no compatible cooked configuration.
+    /// Update: an external input has no compatible publication; GetLastExternalInputRejection names it and the cause.
+    ExternalInputs,
 };
 /// Editor and shipping admission are explicit policies.
 enum class RenderGraphCoveragePolicy : foundation::uint8
@@ -1577,6 +1601,45 @@ public:
     /// uninitialized, not Ready or in a frame. Failure leaves the graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetPassInputs(foundation::uint32 pass,
                                                   const RenderGraphPassInputs& inputs) noexcept;
+    /// Bind a publication to one external input from the next Update on. The graph shares ownership of the immutable
+    /// records and only reads them; other graphs may bind the same publication. The records and their active count
+    /// change together: the drawable output keeps the previous publication until an Update that offers the scene is
+    /// Ready, and that Update prepares only new view values when the scene content is unchanged. Ray passes restart
+    /// their accumulation, as a camera change does. Call between frames after Initialize reaches Ready.
+    /// @param input Index in the plan's external input table; FindExternalInput resolves a name.
+    /// @param publication Ready publication whose target, layout, stride and capacity equal the declaration.
+    /// @param expectedRevision Nonzero revision the caller's extraction was built with; another revision is stale.
+    /// @return Ready when bound. Otherwise the previous publication stays bound and GetLastExternalInputRejection
+    /// names the cause: InvalidDescription for an unknown input, an empty owner, or a mismatched layout, capacity or
+    /// revision; Unsupported for another shader target; NotReady while the storage is validated; the device's status
+    /// for a foreign or lost device. InvalidState when uninitialized, not Ready or in a frame, without a rejection.
+    [[nodiscard]] rhi::RasterStatus SetExternalInput(foundation::uint32 input,
+                                                     const RenderGraphExternalInput& publication,
+                                                     foundation::uint64 expectedRevision) noexcept;
+    /// Bind an empty set to each external input that has no publication, for a host without a producer such as a
+    /// preview. GetActiveCount returns zero in the shader and GetExternalInputState reports IsPlaceholder; a later
+    /// SetExternalInput replaces the placeholder. A graph without external inputs does no work.
+    /// @return Ready when every input is bound; NotReady while a placeholder is validated, retry between frames;
+    /// InvalidState as for SetExternalInput; otherwise the status that creating the storage returned.
+    [[nodiscard]] rhi::RasterStatus BindEmptyExternalInputs() noexcept;
+    /// Forget the publications that the next Update would bind; the drawable output keeps the ones it was prepared
+    /// with. Each input is then missing until SetExternalInput or BindEmptyExternalInputs. Call between frames.
+    void ClearExternalInputs() noexcept;
+    /// Number of external inputs in the plan; zero when uninitialized.
+    [[nodiscard]] foundation::uint32 GetExternalInputCount() const noexcept;
+    /// Resolve an external input's qualified resource name, such as "Main/edges".
+    /// @param name Exact UTF-8 name, with or without a terminator, so a generated layout's Resource works directly.
+    /// @param outInput Table index, written only on success.
+    /// @return False when the graph declares no such input.
+    [[nodiscard]] bool FindExternalInput(foundation::BorrowedView<const char> name,
+                                         foundation::uint32& outInput) const noexcept;
+    /// Copy an external input's declaration and the publication that the next Update binds.
+    /// @return False, preserving outState, for an index out of range.
+    [[nodiscard]] bool GetExternalInputState(foundation::uint32 input,
+                                             RenderGraphExternalInputState& outState) const noexcept;
+    /// Cause of the latest rejected SetExternalInput, or of the latest Update that found an input without a
+    /// publication. None after either accepts.
+    [[nodiscard]] RenderGraphExternalInputRejection GetLastExternalInputRejection() const noexcept;
     /// Borrow the accumulation buffer of a ray pass after its producer completed, for a read-only consumer
     /// such as a frame capture's readback. The buffer holds RENDER_GRAPH_ACCUMULATION_WORDS float4 values per
     /// pixel of the pass's colour resource, in row-major order. The graph owns it; finish every use, including

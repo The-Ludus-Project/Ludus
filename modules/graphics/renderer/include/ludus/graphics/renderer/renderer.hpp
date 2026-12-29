@@ -11,10 +11,13 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/deferred_layout.h>
+#include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/gpu_preview.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
+#include <ludus/graphics/renderer/skinning.hpp>
 #include <ludus/graphics/renderer/tone_mapping.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
@@ -104,6 +107,11 @@ struct GpuPreviewGraphInvocation final
     /// One bit per bound ShaderTextures slot. Clear the full attachment to transparent black before dispatch.
     /// Each selected allocation must also support color attachment use.
     foundation::uint32 ShaderTextureClearMask = 0;
+    /// Read-only external input storage in shader slot order. Each slot that the kernel binds needs a Ready Storage
+    /// buffer that is not one of Buffers or RayPathCapture; the same buffer may fill several slots. Slots that the
+    /// kernel does not bind stay null. Keep each buffer alive through job release and submitted completion.
+    foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>
+        ExternalInputs{};
 };
 namespace internal
 {
@@ -247,6 +255,16 @@ struct MeshDescription final
     // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     ludus::foundation::BorrowedView<const ludus::foundation::math::Vector2> MaterialTexcoords1{};
+    /// Optional influences of a skinned mesh, one per vertex; an empty view creates a rigid mesh. A skinned mesh's
+    /// other vertex data is its bind pose. Creation validates and renormalizes the weights, keeps the vertex order
+    /// and skips the rigid-only terrain preparation. Requires three vertex-stage storage buffers
+    /// (rhi::RasterStorageCapabilities), and returns Unsupported without them, for a visibility program and for a
+    /// renderer with reference path tracing enabled, which has no deformed geometry.
+    // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    ludus::foundation::BorrowedView<const SkinInfluence> SkinInfluences{};
+    /// Entries of the palettes this mesh is drawn with, in [1, MAX_SKIN_PALETTE_ENTRIES]; zero for a rigid mesh.
+    ludus::foundation::uint32 SkinPaletteSize = 0;
 };
 /// Ordinary scene values; renderer has no ECS, gameplay camera or UI dependency.
 struct SceneItem final
@@ -285,6 +303,19 @@ struct SceneItem final
     ludus::foundation::uint32 InstanceIndex = 0;
     /// Lower values draw first in a transparent render graph pass. Ignored by ordinary surface and overlay draws.
     ludus::foundation::int32 SortLayer = 0;
+    /// Optional shared World roots. Transform is then identity and Geometry denotes one mesh part.
+    foundation::SharedPtr<const FoliageStand> FoliageOrNull = nullptr;
+    /// Pose of a skinned Geometry, created for exactly that mesh; null for a rigid one. A skinned item is Opaque and
+    /// needs a Surface of a skinned lit program, and its bounds follow the pose. Transform is applied once, after
+    /// skinning. Baked charts, refraction, raster water and foliage do not combine with skinning (Unsupported).
+    SkinPose Skin{};
+    /// Pose of a skinned LodGeometry, created for that mesh from its own palette; null exactly when LodGeometry is
+    /// null or rigid. Both levels are skinned or both are rigid.
+    SkinPose LodSkin{};
+    /// Transform the object had in the previously presented frame, read only by motion views.
+    ludus::foundation::math::Affine3 PreviousTransform = ludus::foundation::math::Affine3::Identity();
+    /// Whether PreviousTransform holds one. Leave false on the first frame and after a teleport or replacement.
+    bool HasPreviousTransform = false;
 };
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
@@ -343,7 +374,7 @@ struct ViewDescription final
     bool Reference = false;
     /// L5 diagnostic: evaluate all admitted lights while retaining ordinary culling/batching.
     bool DirectLighting = false;
-    /// Enable authored screen-size LOD and distance LOD on regular terrain grids.
+    /// Enable authored screen-size LOD and error-bounded LOD on regular terrain grids.
     /// Reference and shadow views retain full geometry.
     bool EnableLod = false;
     /// Physical viewport dimensions used only for LOD; both positive when EnableLod is true.
@@ -352,6 +383,13 @@ struct ViewDescription final
     ludus::foundation::uint32 LodHeight = 0;
     /// Fractional transition band [0,0.5]; previous selection comes from SceneItem::PreviousLod.
     ludus::foundation::float32 LodHysteresis = 0.1F;
+    /// Also prepare DrawMotionView's per-object transforms; requires Ready InitializeMotion.
+    bool ShouldPrepareMotion = false;
+    /// Whether PreviousWorldToClip holds the previously presented frame's camera. False on the first frame and after
+    /// a camera cut: every object then reports no motion and no usable history.
+    bool HasPreviousCamera = false;
+    /// World-to-clip matrix of the previously presented frame, in the same depth convention.
+    ludus::foundation::math::Matrix4 PreviousWorldToClip = ludus::foundation::math::Matrix4::Identity();
     /// Schedule a bounded R2 upload version instead of immediate immutable creation.
     /// PrepareView then returns Pending; poll GetStatus between frames before drawing.
     /// Caller snapshots/arrays may be released immediately; accepted GPU versions never change.
@@ -406,6 +444,8 @@ struct ViewDescription final
     /// clustered deferred programs draws what its ray kernels call World-feature functions for
     /// (GetWorldFeatureSupport) and reports the rest in RenderGraphReport::UnrenderedWorldFeatures.
     AtmosphereDescription Atmosphere{};
+    /// Fixed-tick precipitation and retained film for the clustered deferred graph. Dry by default.
+    RainDescription Rain{};
     /// Add a short-range, shadowless camera spotlight to the clustered deferred graph's final colour.
     /// Points along the centre ray. Starts at the eye in perspective and the centre of the near plane in
     /// orthographic views. Off by default. Reference views, lighting diagnostics and other entry points
@@ -431,10 +471,33 @@ struct ViewDescription final
     /// Draw the assigned material when the view cannot use the water pass. RenderGraphReport signals the fallback.
     /// This does not relax explicit clear-glass requests.
     bool ShouldAllowOpaqueWaterFallback = false;
+    /// Fraction of cosmetic roots to keep, in [0,1]. Ignored by reference and light views.
+    foundation::float32 FoliageDensity = 1;
+    /// Thin below this projected diameter in pixels, or zero to apply only FoliageDensity.
+    foundation::float32 FoliageDensityPixels = 0;
+    /// Submit intersecting foliage pages whole for culling comparisons. Density and LOD still apply.
+    bool ShouldSubmitWholePages = false;
+    /// Optional last presented view of this snapshot, for per-placement LOD hysteresis.
+    PreparedView PreviousFoliageView{};
+    /// Standalone picking with renderer_flat or renderer_material on a black linear RGBA8 target.
+    /// RGB holds the one-based index into ViewReport detail output, least significant byte first.
+    /// Preserve the color view's geometry, alpha cutoffs, LOD, hysteresis and density inputs.
+    bool ShouldEncodePicking = false;
+    /// Default five-centimetre contact allowance for regular World terrain meshes.
+    static constexpr foundation::float64 DEFAULT_TERRAIN_ERROR_METRES = 0.05;
+    /// Maximum geometric deviation in world metres from the uploaded terrain triangles.
+    /// Finite and nonnegative. Zero retains full resolution. Does not include source cooking error.
+    ludus::foundation::float64 MaximumTerrainErrorMetres = DEFAULT_TERRAIN_ERROR_METRES;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final
 {
+    /// Number of foliage runs rejected before testing any roots.
+    foundation::uint32 CulledFoliagePages = 0;
+    /// Bytes uploaded for all submitted instance rows, excluding mesh buffers.
+    foundation::usize InstanceBytes = 0;
+    /// Optional per-instance picking output, using DetailCapacity. Non-foliage entries have domain zero.
+    FoliageKey* FoliageKeysOrNull = nullptr;
     /// Number of submitted snapshot objects.
     ludus::foundation::uint32 Submitted = 0;
     /// Retained visible objects, including overlays.
@@ -466,6 +529,10 @@ struct ViewReport final
     bool* SelectedLodOutput = nullptr;
     /// Caller-provided element capacity for either nonnull output array. Failure preserves both arrays.
     ludus::foundation::usize DetailCapacity = 0;
+    /// Largest world-space deviation bound of selected terrain cuts, zero at full detail.
+    foundation::float64 TerrainErrorMetres = 0;
+    /// Largest projected terrain displacement bound over the selected objects, in physical pixels.
+    foundation::float64 TerrainErrorPixels = 0;
 };
 /// Initialization-time renderer capacities. All counts are positive and below UINT32_MAX.
 /// Metadata and per-view/snapshot workspaces are reserved once; no runtime pool growth.
@@ -481,6 +548,14 @@ struct Limits final
     ludus::foundation::uint32 Views = 8;
     /// Maximum objects and draw packets per snapshot/view; must fit RHI DrawsPerFrame.
     ludus::foundation::uint32 Objects = 256;
+    /// Default maximum submitted foliage rows per view.
+    static constexpr foundation::uint32 DEFAULT_FOLIAGE_INSTANCES = 250000;
+    /// Default foliage upload ceiling in bytes.
+    static constexpr foundation::usize DEFAULT_FOLIAGE_UPLOAD_BYTES = foundation::usize{48} * 1024 * 1024;
+    /// Per-view foliage submissions, including repeated mesh parts. Independent of draw packet capacity.
+    foundation::uint32 FoliageInstances = DEFAULT_FOLIAGE_INSTANCES;
+    /// Maximum foliage instance upload bytes per view and per deferred shadow atlas.
+    foundation::usize FoliageUploadBytes = DEFAULT_FOLIAGE_UPLOAD_BYTES;
     /// Maximum retained target presentations, each consuming RHI buffers and binding sets.
     ludus::foundation::uint32 Presentations = 4;
     /// Maximum overlapping prewarmed shader/layout incarnations for reload.
@@ -492,6 +567,11 @@ struct Limits final
     /// Maximum live/retained per-draw uniform sets of a bound flat program, each one RHI
     /// buffer and binding snapshot. Unbound programs reserve the records but never use them.
     ludus::foundation::uint32 UniformSets = 8;
+    /// Default maximum of live skin poses.
+    static constexpr foundation::uint32 DEFAULT_SKIN_POSES = 64;
+    /// Maximum live/retained skin poses, each one or two palette buffers and one binding snapshot. A character
+    /// uses one per drawn level per frame, for as long as snapshots of that frame are retained.
+    foundation::uint32 SkinPoses = DEFAULT_SKIN_POSES;
     /// Positive byte ceiling for State, registry records and all reserved CPU workspaces.
     /// Excludes allocator overhead, transient mesh upload conversion, RT1's separately budgeted
     /// CPU data, RHI resources and driver allocations. Exhaustion returns CapacityExceeded.
@@ -687,7 +767,8 @@ public:
     /// baked/atlas lighting, transmission or deformation. Target <=4096, depth <=8,
     /// pixel count <=2^24; negotiated storage limits can be tighter.
     /// RGB emissive triangles, up to 128 analytic lights and constant/HDR environment.
-    /// Only ReferenceMaterialProfile::SingleScattering; another material profile is Unsupported.
+    /// Only ReferenceMaterialProfile::SingleScattering and pinhole cameras; another material profile, or a
+    /// ReferenceCaptureDescription::Lens with a positive aperture, is Unsupported.
     /// Ready/Pending publish ownership into a null output; rejection preserves it. All caller
     /// owners may detach after success. Changing camera/content/exposure creates a
     /// new job and restarts accumulation. Setup can allocate/upload; never shades.
@@ -802,6 +883,7 @@ public:
     /// profile metadata into caller storage. Required bytes and PFM conversion are
     /// documented in the renderer guide. Capacity/other failure preserves output
     /// and written; partial images retain exact per-pixel counts. No file I/O/wait.
+    /// The RGB of each pixel holds the bits of the Radiance that CopyReferencePixels returns.
     /// Fixed-probe captures return Unsupported because the format describes a camera raster.
     [[nodiscard]] rhi::RasterStatus EncodeReferenceHdr(ReferenceCapture,
                                                        ludus::foundation::uint8* output,
@@ -951,6 +1033,19 @@ public:
     [[nodiscard]] rhi::RasterStatus GetStatus(Mesh handle) const noexcept;
     /// Detach mesh ownership and clear handle. Existing snapshots/views retain the old geometry.
     [[nodiscard]] rhi::RasterStatus Release(Mesh& handle) noexcept;
+    /// Upload one pose of a skinned mesh, between frames.
+    /// @param mesh Ready owned skinned mesh. The pose belongs to this incarnation and draws no other mesh.
+    /// @param description Palettes, borrowed for the call.
+    /// @param outPose Null pose receiving ownership on Ready/Pending; preserved on failure.
+    /// @return InvalidDescription for a rigid mesh, a palette of another size or nonfinite values;
+    /// CapacityExceeded when Limits::SkinPoses are live; NotReady while the mesh is pending.
+    [[nodiscard]] rhi::RasterStatus
+    CreateSkinPose(Mesh mesh, const SkinPoseDescription& description, SkinPose& outPose) noexcept;
+    /// Advance palette and binding creation without blocking; stale or foreign poses reject.
+    [[nodiscard]] rhi::RasterStatus GetStatus(SkinPose handle) noexcept;
+    /// Detach pose ownership and clear inoutHandle; existing snapshots/views retain the exact version, and the RHI
+    /// retires its buffers after submitted GPU work completes.
+    [[nodiscard]] rhi::RasterStatus Release(SkinPose& inoutHandle) noexcept;
     /// Copy all items and retain mesh incarnations; accepts zero count with null items.
     /// Visibility indices outside the RGBA8 identity range return CapacityExceeded.
     /// Invalid IDs, duplicate source IDs, nonfinite transforms/colors, capacity or unready meshes
@@ -1001,6 +1096,31 @@ public:
     /// @return Unsupported before recording when a packet lacks a prewarmed depth program.
     [[nodiscard]] rhi::RasterStatus DrawDepthView(PreparedView handle,
                                                   const rhi::RasterPassDescription& description) noexcept;
+    /// Enable motion views after Initialize is Ready, with the renderer_motion and renderer_motion_skinned recipes.
+    /// Ready/Pending owns setup resources; a failure before that leaves the renderer unchanged.
+    /// @param rigidVertex Vertex stage of renderer_motion.
+    /// @param fragment Fragment stage of renderer_motion.
+    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned; null when no skinned item needs motion.
+    /// @return Unsupported without HdrColor or, with a skinned stage, three vertex-stage storage buffers, and for a
+    /// renderer initialized with a visibility or transparent program.
+    [[nodiscard]] rhi::RasterStatus
+    InitializeMotion(const rhi::RasterShaderDescription& rigidVertex,
+                     const rhi::RasterShaderDescription& fragment,
+                     const rhi::RasterShaderDescription* skinnedVertexOrNull = nullptr) noexcept;
+    /// Advance motion setup on later owner turns, without blocking.
+    [[nodiscard]] rhi::RasterStatus PollMotion() noexcept;
+    /// Draw screen motion of a view prepared with ShouldPrepareMotion into an RGBA16F attachment with its own depth.
+    ///
+    /// XY is the offset in top-left UV units to add to a pixel's UV to reach the same surface point in the previous
+    /// frame, Z is zero, and W is one where the object has a usable history. Without one (SceneItem's
+    /// HasPreviousTransform, a skinned item's SkinPoseDescription::PreviousPalette or the view's HasPreviousCamera is
+    /// missing) W is zero and XY keeps the motion that is known. Pixels of the pass's clear value belong to no drawn
+    /// object. Masked materials, foliage and overlays draw nothing.
+    /// @pre Owner thread inside an acquired frame; view, attachment and PollMotion are Ready.
+    /// @return InvalidDescription for a view without motion; Unsupported before recording for another attachment
+    /// format or for a skinned item without the skinned stage.
+    [[nodiscard]] rhi::RasterStatus DrawMotionView(PreparedView handle,
+                                                   const rhi::RasterPassDescription& description) noexcept;
 
     /// Copy presentation geometry/mapping and retain the sampled linear RGBA8 attachment.
     /// Four presentation slots, one vertex buffer and binding snapshot each; shared RHI
@@ -1163,6 +1283,9 @@ private:
     {
         foundation::float32 ToneMappingExposure = 1.0F; ///< Display exposure multiplier.
         foundation::uint32 AccumulationSamples = 0;     ///< Sample limit; 0 keeps the job's current one.
+        /// Storage for each external input slot that the kernel binds, as in GpuPreviewGraphInvocation.
+        foundation::StaticArray<GpuPreviewGraphBuffer, content::render_graph_format::MAX_PASS_EXTERNAL_INPUTS>
+            ExternalInputs{};
     };
     [[nodiscard]] rhi::RasterStatus prepareGpuPreviewCamera(GpuPreview handle,
                                                             const ViewDescription& camera,

@@ -77,7 +77,7 @@ class Client:
             return {"total_count": len(run["jobs"]), "jobs": run["jobs"]} if match.group(2) else run
         if path.startswith("pulls?state=closed&base=develop&sort=updated&direction=desc"):
             self.pull_pages += 1
-            page, size = int(path.rsplit("=", 1)[1]), batch_start.PULL_REQUEST_PAGE_SIZE
+            page, size = int(path.rsplit("=", 1)[1]), batch_ci.PULL_REQUEST_PAGE_SIZE
             return self.pulls[(page - 1) * size:page * size]
         if path.startswith("check-runs/"):
             return [{"message": message, "annotation_level": "failure"} for message in self.annotations]
@@ -132,13 +132,13 @@ class DecisionTests(unittest.TestCase):
 
     def test_the_pull_request_scan_stops_at_the_capture_and_is_bounded(self):
         red = batch(42, job(SDK, "failure"))
-        size = batch_start.PULL_REQUEST_PAGE_SIZE
+        size = batch_ci.PULL_REQUEST_PAGE_SIZE
         client = Client(red, pulls=[*([merged()] * size), merged(SDK), *([merged(merged_at=BEFORE)] * 3 * size)])
         self.assertTrue(self.decide(client)[0])
         self.assertEqual(client.pull_pages, 2)
-        client = Client(red, pulls=[merged()] * size * (batch_start.MAX_PULL_REQUEST_PAGES + 5))
+        client = Client(red, pulls=[merged()] * size * (batch_ci.MAX_PULL_REQUEST_PAGES + 5))
         self.assert_waits(client, SDK)
-        self.assertEqual(client.pull_pages, batch_start.MAX_PULL_REQUEST_PAGES)
+        self.assertEqual(client.pull_pages, batch_ci.MAX_PULL_REQUEST_PAGES)
 
     def test_a_running_red_batch_gets_a_successor_once_its_failures_are_fixed(self):
         red = batch(42, job(SDK, "failure"), job(EDITOR, None), status="in_progress", conclusion=None, promotion=None)
@@ -171,7 +171,7 @@ class DecisionTests(unittest.TestCase):
         lost = batch(42, job("native / macOS", "cancelled", runner_name=""), job(GATE, "failure"), conclusion="cancelled")
         with mock.patch("batch_ci.run_awaiting_retry", return_value=42) as awaited:
             self.assert_waits(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), "about to retry", completed=42)
-            awaited.assert_called_once_with(mock.ANY, 1000)
+            awaited.assert_called_once_with(mock.ANY, 1000, now=None)
         with mock.patch("batch_ci.run_awaiting_retry", return_value=None):
             self.assertTrue(self.decide(Client(lost, annotations=[batch_ci.ACQUISITION_MESSAGE]), completed=42)[0])
             # A real failure beside the lost runner still needs its fix.

@@ -22,13 +22,15 @@ enum class WorldFeature : foundation::uint8
     Aurora,
     /// The bounded cloud layer and its lighting contribution in the native clustered deferred atmosphere.
     CloudLayer,
-    /// Analytic spheres, unbounded planes and half-planes of the World.
+    /// Analytic spheres, unbounded planes, half-planes and planar masks of the World.
     AnalyticSurfaces,
     VoxelGrids,     ///< Cooked grids drawn by v2 queries.
     DistanceFields, ///< Bounded signed-distance fields marched by v2 queries.
+    Foliage,        ///< Rigid cooked placement pages using direct raster instancing.
+    Rain,           ///< Depth-tested rain and retained surface film.
 };
 /// Number of WorldFeature values.
-inline constexpr foundation::usize WORLD_FEATURE_COUNT = 7;
+inline constexpr foundation::usize WORLD_FEATURE_COUNT = 9;
 /// One bit per WorldFeature, bit index equal to the enum value.
 using WorldFeatureMask = foundation::uint32;
 
@@ -114,7 +116,7 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
         .Function = "TraceClosestInteraction(scene, queries, ray, exclusions, outInteraction)",
         .Callback = "Add \"Analytic\" to scene_interface.scene_query_providers in the shader manifest and trace with "
                     "interface v2 in a ray graph. TestRayVisibility and TestInteractionVisibility see them too.",
-        .Omission = "The World's analytic spheres, planes and half-planes are not drawn.",
+        .Omission = "The World's analytic spheres, planes, half-planes and planar masks are not drawn.",
         .Approximation = "Interface v2 queries intersect them exactly, with constant opaque materials. Raster passes "
                          "of the same graph omit them.",
     };
@@ -139,8 +141,24 @@ inline constexpr const char* WORLD_FEATURE_WARNING_CODE = "RenderGraphFeatureNot
                          "materials; a march that runs out is a failed query, not a miss. They supply no diffracting "
                          "edges, and raster passes of the same graph omit them.",
     };
+    constexpr WorldFeatureDescription FOLIAGE
+    {
+        .Name = "Foliage",
+        .Callback = "Use the default raster graph with static species meshes and opaque or masked materials.",
+        .Omission = "This graph cannot draw cooked foliage. Select the default raster graph to display the stand.",
+    };
+    constexpr WorldFeatureDescription RAIN
+    {
+        .Name = "Rain and wet surfaces",
+        .Callback = "Use the clustered deferred raster graph and a World climate with precipitation.",
+        .Omission = "Surfaces look dry and drops are hidden. Gameplay still resolves rain and shelter.",
+    };
     switch (feature)
     {
+        case WorldFeature::Rain:
+            return RAIN;
+        case WorldFeature::Foliage:
+            return FOLIAGE;
         case WorldFeature::DistanceFields:
             return DISTANCE_FIELDS;
         case WorldFeature::AtmosphereSky:

@@ -307,7 +307,8 @@ contract and its tests.
 | BeginTick | Accepted completion batch, previous spawn outcomes, `TickInput`, due timers if used | Clear tick-local queues, apply valid owned results, consume outcomes, snapshot due timer records, capture previous transforms. |
 | Intent | Active player/AI state, input, current positions | Movement/attack intent, timers, AI state. |
 | Motion and collision | Intents, motion, transforms, level geometry | Current transforms/velocities and typed collision/trigger events. |
-| Player pose (World Demo) | Active player, prepared clip, fixed step | Advance playback and evaluate the component pose. Stage the weapon tip for this tick. |
+| Player pose (World Demo) | Active player, prepared clip, fixed step | Advance playback and evaluate the component pose. Stage the weapon tip and its radial reach through the [native modifier pipeline](skeletal-animation.md#a4-native-modifiers). |
+| Player pose (Character demo) | Accepted input, fixed step | Advance the motor, gait, upper-body layer and recoil, solve feet and the support hand, and publish the skinning palettes. Presentation uploads them after the tick. See [A5](skeletal-animation.md#a5-skinned-character-and-demo). |
 | Gameplay consequences | Collision/attack events, required joints, health, objectives | Damage, rewards, outcomes, pending-destroy flags, spawn/destroy commands, presentation requests. |
 | Commit | Recorded structural commands | Preflight then publish complete spawns/removals, invalidate destroyed handles, produce next-tick spawn outcomes. |
 | EndTick | Updated world and staged presentation requests | Validate optional debug invariants, publish completed tick number, tick trace, and this tick's presentation requests. |
@@ -422,12 +423,26 @@ bounded frame delta; gameplay collision or attack timing remains in fixed ticks.
 At pause, render current transforms without interpolation so the visible world
 matches the inspected tick exactly.
 
+The World demo's sprite clips are such an animation. After extraction, the
+application gives `SpriteAnimator` the time since the last presented frame, or
+zero while it is paused or hidden. The animator reads the `RenderFrame` and never
+writes to the World. See [Actor sprites](../examples/world-demo.md#actor-sprites).
+
 For normal interpolation, alpha is accumulator / tick duration. Interpolate
 previous-to-current transforms into `RenderFrame` without writing the result back
 to gameplay. This introduces roughly one simulation tick of visual delay, a
 chosen smoothness tradeoff. Teleports, newly spawned entities, and explicit
 discontinuities use equal previous/current values. UI and cosmetic effects may
 use separate presentation state.
+
+[World Data extraction](../development/render-graph-authoring.md#refresh-world-data-after-world-transforms)
+runs here, after interpolation and before view admission, so records use the
+same poses as visibility. It reads no clock. The host reports each presented
+pose that changed, and a paused frame reports none.
+[World Data publication](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
+follows between frames. It polls earlier uploads, starts new ones and selects the
+snapshot that every view of the frame draws. It also runs while paused, so
+pending uploads finish. It reads the monotonic clock only to measure latency.
 
 For the GameHost boundary, see the proposed
 [hosted World presentation contract](../decisions/0028-hosted-world-presentation.md).
@@ -439,9 +454,8 @@ is single-threaded, and the renderer consumes the frame before its storage is
 reused. Reserve normal scene capacity during loading; required draw overflow is
 reported rather than quietly making entities disappear.
 
-The existing RHI only supports a bounded fullscreen rendering slice. A sprite or
-mesh adapter and its asset lifetime contract must be implemented separately;
-this design does not invent unavailable public draw calls. Required textures or
+The [sprite adapter](renderer-systems.md#atlas-backed-sprites) owns its atlas
+textures and their readiness. Required textures or
 meshes need loading readiness before level activation, or an explicit placeholder
 policy for optional visuals.
 

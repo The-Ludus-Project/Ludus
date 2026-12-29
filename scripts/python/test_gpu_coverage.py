@@ -128,6 +128,32 @@ class LogParsingTests(unittest.TestCase):
         rows, _ = rows_for(log, self.IDENTITY)
         self.assertEqual([(row.capability, row.status) for row in rows], [("inline-ray-queries", gpu_coverage.GAP)])
 
+    def test_finite_slab_skin_captures_prove_compute_storage(self) -> None:
+        prefix = "ludus_renderer_reference: Reference skin "
+        for case in ("spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
+                     "slab reflection and transmission compared with plane-parallel transport at 5 mm",
+                     "slab matches plane-parallel transport at held-out albedos and 100 mm",
+                     "preserves the half-space slab control",
+                     "matches between CPU and GPU in a lit room at several depths"):
+            with self.subTest(case=case):
+                rows, _ = rows_for(f"1/1 Test #1: {prefix}{case} ...   Passed    1.00 sec", self.IDENTITY)
+                self.assertEqual([(row.capability, row.status) for row in rows],
+                                 [("compute-storage", gpu_coverage.PASSED)])
+
+        # Without compute storage these cases still check the CPU oracle and pass. That proves no GPU pair.
+        for case, warning in (("preserves the half-space slab control", "Only the CPU skin slab sweep is available"),
+                              ("spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
+                               "Only the CPU skin shadow-edge profile is available")):
+            with self.subTest(cpu_only=case):
+                cpu_only = "\n".join([
+                    f"    Start 1: {prefix}{case}",
+                    f"1:   [capability-unavailable:compute-storage] {warning}",
+                    f"1/1 Test #1: {prefix}{case} ...   Passed    1.00 sec",
+                ])
+                rows, _ = rows_for(cpu_only, self.IDENTITY)
+                self.assertEqual([(row.capability, row.status) for row in rows],
+                                 [("compute-storage", gpu_coverage.GAP)])
+
     def test_failed_mapped_test_fails_its_capability(self) -> None:
         log = "\n".join([
             "Test project /build",

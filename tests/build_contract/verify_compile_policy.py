@@ -97,14 +97,22 @@ def get_ludus_target(entry):
     return match.group(1) if match is not None else None
 
 
+# Targets shared by several test executables, with the directory that owns their sources.
+SHARED_TEST_SUPPORT = {
+    "ludus_renderer_test_oracles": ("modules", "graphics", "renderer", "tests"),
+    "ludus_world_data_test_world": ("modules", "runtime", "world_data", "tests"),
+}
+
+
 def should_enable_test_exceptions(target, source):
     if target.endswith("_tests"):
         return True
     path = Path(source)
-    # The shared renderer oracle archive contains Catch2 assertions and is used
-    # only by test executables. Limit its permission to its own test sources.
-    if target == "ludus_renderer_test_oracles":
-        return path.parent.parts[-4:] == ("modules", "graphics", "renderer", "tests")
+    # Shared test support contains Catch2 assertions and is used only by test
+    # executables. Limit its permission to its own module's test sources.
+    support_directory = SHARED_TEST_SUPPORT.get(target)
+    if support_directory is not None:
+        return path.parent.parts[-len(support_directory):] == support_directory
     # Shared Catch2 entry objects are test-only too. Keep their permission tied
     # to test source or their own generated MOC aggregator, never engine source.
     return target.endswith("_test_main") and (

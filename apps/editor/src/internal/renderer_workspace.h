@@ -11,7 +11,6 @@
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
 #include "internal/graph_bindings.h"
-#include "internal/lusl_formatting.h"
 #include "internal/render_graph_build_settings.h"
 #include "internal/render_graph_canvas.h"
 #include "internal/render_graph_code_document.h"
@@ -32,6 +31,7 @@
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_source.h"
 #include "internal/render_graph_source_watch.h"
+#include "internal/shader_formatting.h"
 #include "internal/viewport_frame_pump.h"
 #include "internal/viewport_trace.h"
 #include "internal/world_lighting_coverage.h"
@@ -41,6 +41,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QJsonObject>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QScopedPointer>
@@ -88,7 +89,6 @@ class CodeReferencesWindow;
 class CodeDocumentTab;
 class CodeDocumentController;
 class GraphBindingsDocument;
-class CodeFormatter;
 class RenderGraphShaderAssistance;
 class RenderGraphPassBindings;
 struct ErrorListEntry;
@@ -109,6 +109,11 @@ class RenderScriptActions;
 class RenderScriptController;
 class RenderScriptPanel;
 class RenderScriptPreview;
+class WorldDataDocument;
+class WorldDataEditor;
+class WorldDataGraphHost;
+class WorldDataLiveSet;
+class WorldDataWorld;
 // RG3 Renderer workspace: edits one render-graph package through the typed
 // RenderGraphDocument, and runs validation, builds and runtime cooking through
 // the shared `ludus render-graph` backend on explicit immutable draft snapshots.
@@ -133,7 +138,8 @@ class RendererWorkspace final : public QWidget,
                                 private RenderGraphShaderExplorerHost,
                                 private RenderGraphProviderLibraryHost,
                                 private RenderGraphPreviewSourceHost,
-                                private RenderGraphReferenceHost
+                                private RenderGraphReferenceHost,
+                                private ShaderFormatHost
 {
     Q_OBJECT
 public:
@@ -374,6 +380,9 @@ public:
     /// Ask to save a dirty draft, then choose a root .lurender.json in the project and open
     /// it. False when CanCreateGraph() is false, a prompt is cancelled or the graph cannot open.
     [[nodiscard]] bool PromptOpenGraph();
+    /// Commit the focused Properties or pipeline field, docked or floating, then ask to save a dirty draft.
+    /// True when the draft is clean, was saved or may be discarded; false keeps it after Cancel or a failed
+    /// save. GUI thread only.
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool IsDirty() const;
     [[nodiscard]] bool CanSave() const;
@@ -527,6 +536,32 @@ public:
     /// The project's graph bindings draft, borrowed for the window's lifetime: configuration renames and
     /// deletions it names as a starting choice are refused here with their repair. Null disables the check.
     void SetGraphBindings(const GraphBindingsDocument* bindingsOrNull);
+    /// Connect the project's World Data declarations, borrowed for the window's lifetime. The canvas then edits them,
+    /// and the graph preview draws their packed records. Call once.
+    void SetWorldData(WorldDataDocument& inoutDocument);
+    /// Follow the World draft and selection that World Data reads, after every change. The document is borrowed until
+    /// the next call; null closes the World.
+    void SetWorldDataWorld(const WorldDataWorld* worldOrNull, const QString& key, const QStringList& selection);
+    /// Services behind the World Data window, or null before SetWorldData. Element providers connect here.
+    [[nodiscard]] LUDUS_INLINE WorldDataGraphHost* GetWorldDataHostOrNull() const noexcept
+    {
+        return mWorldDataHostOrNull;
+    }
+    /// The World Data window, or null before it first opens.
+    [[nodiscard]] LUDUS_INLINE WorldDataEditor* GetWorldDataEditorOrNull() const noexcept
+    {
+        return mWorldDataEditorOrNull;
+    }
+    /// Open the World Data window on a new declaration, for an existing input or, when input is empty, for a new one.
+    /// @return False, with the reason in the status line, when the open graph cannot hold World Data.
+    bool NewWorldData(const QString& input = {});
+    /// Open the World Data window on a saved or draft declaration. False when it does not exist or the author keeps
+    /// the edits the window holds.
+    bool EditWorldData(const QString& entry);
+    /// Ask about edits that the World Data window has not applied. False keeps them.
+    [[nodiscard]] bool ConfirmLeaveWorldData();
+    /// Add New World Data and the declarations of the open graph.
+    void PopulateWorldDataMenu(QMenu& inoutMenu);
     /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
     /// built-in graph, a library file or a graph outside the project.
     [[nodiscard]] QString GetProjectRootGraphPath() const;
@@ -765,6 +800,8 @@ Q_SIGNALS:
     void NodeFieldsChanged(QWidget* editOriginOrNull);
     /// A node edit or shader navigation failed; includes the cause and repair instruction.
     void NodeOperationFailed(const QString& message);
+    /// Select World entities that a World Data input reads.
+    void WorldEntitiesRequested(const QStringList& entities);
     void JobFinished();
     /// What CanBuild, CanCreateGraph, IsJobActive or IsDirty report may have changed.
     void CommandsChanged();
@@ -785,6 +822,8 @@ private:
     [[nodiscard]] bool startBuild(bool shouldPreview, RenderGraphSource source = RenderGraphSource::Draft);
     [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;
+    /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
+    void commitFocusedField();
     [[nodiscard]] bool writeDocument();
     [[nodiscard]] bool openProjectGraph();
     void showDocument(const RenderGraphDocument& document);
@@ -829,6 +868,8 @@ private:
     void expandSceneBundle(bool isExpanded);
     void applySourceEdit();
     void setProblem(QString& inoutProblem, const QString& text);
+    /// Set mExtractionProblem for the preview source's current scene; empty text clears it.
+    void setExtractionProblem(const QString& text);
     void refreshRenderWarning(const RenderScene& scene);
     /// Declaration that the drawing graph's passes satisfy, or zero when it was not built from the selected Scene.
     [[nodiscard]] foundation::uint32 findSuggestedSceneIntent() const;
@@ -837,6 +878,15 @@ private:
     bool applySceneIntent(foundation::uint32 intent, RenderGraphSceneDomainsEditor* editOriginOrNull);
     void populateSceneDomains(const QJsonObject& node, QFormLayout& outFields, QWidget& inoutParent);
     void addSceneDomainActions(QMenu& inoutMenu, const QJsonObject& node);
+    void refreshWorldDataContext();
+    [[nodiscard]] WorldDataEditor& getWorldDataEditor();
+    /// Canvas actions for the background when node is empty, or for an external Buffer node.
+    void addWorldDataActions(QMenu& inoutMenu, const QJsonObject& node);
+    void addWorldDataEntryAction(QMenu& inoutMenu, const QString& entry, const QString& text);
+    /// Mark the canvas nodes whose input starts with prefix.
+    void addWorldDataNotes(const QString& prefix, QMap<QString, RenderGraphScriptNote>& inoutNotes) const;
+    void publishWorldData();
+    void refreshWorldDataStates();
     void setupSceneParticipation();
     /// Select the Scene node that feeds the drawing graph; false with the reason in the panel.
     [[nodiscard]] bool revealDrawingScene();
@@ -1001,8 +1051,8 @@ private:
     void openNodeShader(const QString& shaderId, QWidget* editor);
     void renderEdges();
     void renderSource();
-    /// True when the Source pane's language can be formatted now: LUSL in process, Slang by clang-format.
-    [[nodiscard]] bool canFormatSource() const;
+    // ShaderFormatHost: a file of the open package, from its tab or from the Source view.
+    [[nodiscard]] ShaderFormatContext GetShaderFormatContext(const CodeDocumentTab* tabOrNull) const override;
     void restoreSourceHistory(bool shouldFocusSource = true);
     void renderStatus();
     void updateActions();
@@ -1055,6 +1105,8 @@ private:
     [[nodiscard]] QJsonObject getDiagnosticLocation(foundation::int32 row) const;
     [[nodiscard]] QJsonObject selectedConfiguration() const;
     [[nodiscard]] QJsonObject selectedNode() const;
+    /// The selected node's stored canvas position, or the origin when its graph stores none.
+    [[nodiscard]] QPoint getSelectedNodePosition() const;
     [[nodiscard]] QString buildDirectory() const;
     [[nodiscard]] QString captureBuildDirectory() const;
     [[nodiscard]] QString manifestFile() const;
@@ -1101,6 +1153,11 @@ private:
     RenderScriptPanel* mScriptPanelOrNull = nullptr;
     RenderLogicActions* mLogicActionsOrNull = nullptr;
     RenderLogicPanel* mLogicPanelOrNull = nullptr;
+    /// Borrowed project declarations and the owned children that read them; null before SetWorldData.
+    WorldDataDocument* mWorldDataOrNull = nullptr;
+    WorldDataGraphHost* mWorldDataHostOrNull = nullptr;
+    WorldDataLiveSet* mWorldDataLiveOrNull = nullptr;
+    WorldDataEditor* mWorldDataEditorOrNull = nullptr;
     QJsonObject mScriptWorld;
     GraphBindingScope mScriptTarget;
     /// Document revision the scripts were last checked for.
@@ -1181,7 +1238,7 @@ private:
     QComboBox* mSourceFile;
     CodeEditor* mSource;
     CodeDocumentController* mSourceController;
-    CodeFormatter* mSourceFormatter;
+    ShaderFormatting* mSourceFormatting;
     LuslFormatCache mShaderFormatStyle;
     RenderGraphShaderAssistance* mSourceAssistance;
     QPlainTextEdit* mSourceInterface;
@@ -1303,9 +1360,18 @@ private:
     foundation::uint64 mProfiledDeviceSerial = 0;
     foundation::uint64 mPreviewRevision = 0;
     bool mArePreviewInputsDirty = true;
+    /// Uploaded World Data waits for a view revision that binds it.
+    bool mHasNewWorldData = false;
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
+    /// World revision whose extraction reported mExtractionProblem.
+    foundation::uint64 mExtractionProblemWorldRevision = 0;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    foundation::uint64 mPreviewWorldRevision = 0;
+    /// World revision of the extraction behind mPreviewRevision. An empty World updates
+    /// mPreviewWorldRevision without extracting, so frames still show this one.
+    foundation::uint64 mExtractedWorldRevision = 0;
+    foundation::uint64 mPreviewValidationRequest = 0;
     foundation::uint64 mSequencePreviewRevision = 0;
 #endif
     QSharedPointer<const WorldSurfaceBake> mPreviewSurfaceBake;

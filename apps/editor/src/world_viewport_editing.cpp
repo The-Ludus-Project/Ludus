@@ -6,10 +6,12 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/world_camera.h"
+#include "internal/world_camera_panel.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
-#include "internal/world_rotation_timeline.h"
+#include "internal/world_sequence_timeline.h"
 #include "internal/world_visibility.h"
 #include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
@@ -42,7 +44,9 @@ using namespace foundation;
 namespace
 {
 constexpr int32 AXIS_COUNT = ViewportObjectInteraction::AXIS_COUNT;
-}
+/// Significant digits of a picked focus distance in its status message.
+constexpr int32 FOCUS_STATUS_DIGITS = 4;
+} // namespace
 void WorldWorkspace::setSwitchLightPickOwner(const QString& entity)
 {
     if (mSwitchPickOwner == entity)
@@ -86,12 +90,12 @@ void WorldWorkspace::bindViewportInteraction()
         connect(viewport, &PreviewViewport::WorldContextMenuRequested, this, &WorldWorkspace::showEntityMenu);
         ViewportObjectInteraction& interaction = viewport->GetObjectInteraction();
         connect(&interaction,
-                &ViewportObjectInteraction::RotationGestureChanged,
+                &ViewportObjectInteraction::PlacementGestureChanged,
                 this,
-                [this](const QString& id, const QJsonArray& degrees) {
-                    if (mRotationTimelineOrNull != nullptr)
+                [this](const QString& id, const QJsonObject& placement) {
+                    if (mSequenceTimelineOrNull != nullptr)
                     {
-                        mRotationTimelineOrNull->UpdateGesture(id, degrees);
+                        mSequenceTimelineOrNull->UpdateGesture(id, placement);
                     }
                 });
         connect(&interaction,
@@ -131,7 +135,22 @@ void WorldWorkspace::bindViewportInteraction()
                 &WorldWorkspace::commitViewportPlacement);
     }
     // Only the scene viewport shows a level, so only it can store a start view.
-    connect(&Scene_->GetViewport().GetStartViewSaveAction(), &QAction::triggered, this, &WorldWorkspace::saveStartView);
+    PreviewViewport& sceneViewport = Scene_->GetViewport();
+    connect(&sceneViewport.GetStartViewSaveAction(), &QAction::triggered, this, &WorldWorkspace::saveStartView);
+    connect(&sceneViewport.GetFocusPickAction(), &QAction::triggered, this, &WorldWorkspace::beginFocusPick);
+    connect(&sceneViewport, &PreviewViewport::FocusPickFinished, this, &WorldWorkspace::finishFocusPick);
+    connect(mCameraPanel, &WorldCameraPanel::StartViewRequested, this, &WorldWorkspace::saveStartView);
+    connect(mCameraPanel, &WorldCameraPanel::FocusPickRequested, this, &WorldWorkspace::beginFocusPick);
+    connect(mCameraPanel,
+            &WorldCameraPanel::SettingsEdited,
+            this,
+            [this](const gameplay::camera::PhysicalCameraSettings& settings) {
+                applyCameraSettings(settings, QStringLiteral("Camera updated. Undo is available."));
+            });
+    RenderPreview& scenePreview = Scene_->GetRenderPreview();
+    connect(&scenePreview, &RenderPreview::DrawableSizeChanged, mCameraPanel, [this, &scenePreview]() {
+        mCameraPanel->SetViewportAspect(scenePreview.GetViewportAspect());
+    });
 }
 bool WorldWorkspace::eventFilter(QObject* watched, QEvent* event)
 {
@@ -190,8 +209,10 @@ void WorldWorkspace::frameEntity(const QString& id)
     {
         if (isFramed == false && surface.Id == id && surface.Kind != graphics::renderer::AnalyticSurfaceKind::Sphere)
         {
-            // An unbounded plane or half-plane has no extent to frame, so frame the outline that marks its Transform.
-            isFramed = preview.FrameBounds(ComputePlaneOutlineBounds(surface.ShapeToWorld));
+            // An unbounded plane or screen has no extent to frame, so frame the outline that marks its Transform.
+            isFramed = preview.FrameBounds(surface.Kind == graphics::renderer::AnalyticSurfaceKind::PlanarMask
+                                               ? ComputePlanarMaskOutlineBounds(surface.Mask, surface.ShapeToWorld)
+                                               : ComputePlaneOutlineBounds(surface.ShapeToWorld));
         }
     }
     if (isFramed == false)
@@ -237,7 +258,7 @@ void WorldWorkspace::populateTransformParents(QMenu& inoutMenu)
         action->setData(parent);
         connect(action, &QAction::triggered, this, [this, parent]() {
             if (Pending_ == true || SceneBusy() == true ||
-                (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true))
+                (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->IsPreviewing() == true))
             {
                 Changed(tr("Finish the current edit and stop Sequencer preview before changing parents."));
                 return;
@@ -344,49 +365,53 @@ void WorldWorkspace::updateEntityVisibilityAction()
                                               : QStringLiteral("Only meshes can be hidden. Switch lights in the "
                                                                "Lights list."));
 }
-void WorldWorkspace::initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
+void WorldWorkspace::initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader)
 {
     if (PreviewViewport::GetPresentation() == ViewportPresentation::BrowserCanvas ||
         PreviewViewport::CanPresent() == false)
     {
         return;
     }
-    mRotationTimelineOrNull = new WorldRotationTimeline(this);
+    mSequenceTimelineOrNull = new WorldSequenceTimeline(this);
     mSequencerToggleOrNull = new QPushButton(tr("Sequencer"), this);
     mSequencerToggleOrNull->setCheckable(true);
     mSequencerToggleOrNull->setProperty("density", QStringLiteral("compact"));
     mSequencerToggleOrNull->setObjectName(QStringLiteral("worldSequencerToggle"));
     inoutFiles.addWidget(mSequencerToggleOrNull);
-    inoutHeader.addWidget(mRotationTimelineOrNull);
-    mRotationTimelineOrNull->hide();
-    connect(mRotationTimelineOrNull,
-            &WorldRotationTimeline::BrowseSequencesRequested,
+    inoutHeader.addWidget(mSequenceTimelineOrNull);
+    mSequenceTimelineOrNull->hide();
+    connect(mSequenceTimelineOrNull,
+            &WorldSequenceTimeline::BrowseSequencesRequested,
             this,
             &WorldWorkspace::BrowseSequencesRequested);
-    connect(mRotationTimelineOrNull, &WorldRotationTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequenceTimelineOrNull, &WorldSequenceTimeline::SequenceSaved, this, &WorldWorkspace::SequenceSaved);
+    connect(mSequenceTimelineOrNull,
+            &WorldSequenceTimeline::ApplyPoseRequested,
+            this,
+            &WorldWorkspace::commitViewportPlacement);
     connect(mSequencerToggleOrNull, &QPushButton::toggled, this, [this](bool isOpen) {
-        mRotationTimelineOrNull->setVisible(isOpen);
+        mSequenceTimelineOrNull->setVisible(isOpen);
         if (isOpen == false)
         {
-            mRotationTimelineOrNull->StopPreview();
+            mSequenceTimelineOrNull->StopPreview();
         }
     });
 }
 void WorldWorkspace::OpenProjectSequence(const QString& path)
 {
-    if (mRotationTimelineOrNull == nullptr)
+    if (mSequenceTimelineOrNull == nullptr)
     {
         Q_EMIT StatusMessage(tr("Open this project in the native Editor to preview sequences."), true);
         return;
     }
     EditorSequenceSource source;
     QString error;
-    if (WorldRotationTimeline::ReadProjectSequence(Root_, path, source, error) == false)
+    if (WorldSequenceTimeline::ReadProjectSequence(Root_, path, source, error) == false)
     {
         Q_EMIT StatusMessage(tr("%1 — %2").arg(QFileInfo(path).completeBaseName(), error), true);
         return;
     }
-    if (mRotationTimelineOrNull->IsForCurrentWorld(source) == false)
+    if (mSequenceTimelineOrNull->IsForCurrentWorld(source) == false)
     {
         const std::string_view locator = source.Document.WorldPath.View();
         if (locator.empty() == false)
@@ -406,30 +431,30 @@ void WorldWorkspace::OpenProjectSequence(const QString& path)
         }
     }
     mSequencerToggleOrNull->setChecked(true);
-    static_cast<void>(mRotationTimelineOrNull->OpenSequence(path, source));
+    static_cast<void>(mSequenceTimelineOrNull->OpenSequence(path, source));
 }
 
 void WorldWorkspace::CreateProjectSequence()
 {
-    if (mRotationTimelineOrNull == nullptr || Document_.Loaded() == false)
+    if (mSequenceTimelineOrNull == nullptr || Document_.Loaded() == false)
     {
         Q_EMIT StatusMessage(tr("Open a World in the native Editor before creating a sequence."), true);
         return;
     }
     mSequencerToggleOrNull->setChecked(true);
-    mRotationTimelineOrNull->CreateSequence();
+    mSequenceTimelineOrNull->CreateSequence();
 }
 
-void WorldWorkspace::refreshRotationTimeline(bool canEdit)
+void WorldWorkspace::refreshSequenceTimeline(bool canEdit)
 {
-    if (mRotationTimelineOrNull == nullptr)
+    if (mSequenceTimelineOrNull == nullptr)
     {
         return;
     }
     RenderPreview& preview = GetRenderPreview();
     PreviewViewport& viewport =
         &preview == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
-    mRotationTimelineOrNull->SetWorld(Document_,
+    mSequenceTimelineOrNull->SetWorld(Document_,
                                       Path_,
                                       Root_,
                                       viewport,
@@ -445,14 +470,18 @@ void WorldWorkspace::updateViewportInteraction()
         // The stroke's release, cancellation or failure refreshes the interaction.
         return;
     }
-    const bool canEdit =
-        Document_.Loaded() == true && Pending_ == false && SceneBusy() == false && mSelectedEntities.size() == 1;
+    const bool isEditable = Document_.Loaded() == true && Pending_ == false && SceneBusy() == false;
+    const bool canEdit = isEditable == true && mSelectedEntities.size() == 1;
     Render_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
     Scene_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
-    refreshRotationTimeline(canEdit);
+    // Cameras, cuts and existing keys need no selected entity.
+    refreshSequenceTimeline(isEditable);
     QAction& saveStartView = Scene_->GetViewport().GetStartViewSaveAction();
     saveStartView.setVisible(Document_.Loaded() == true && Document_.Draft().contains(QStringLiteral("scene")) == true);
     saveStartView.setEnabled(Pending_ == false && SceneBusy() == false);
+    QAction& focusPick = Scene_->GetViewport().GetFocusPickAction();
+    focusPick.setVisible(saveStartView.isVisible());
+    focusPick.setEnabled(saveStartView.isEnabled());
     applyTerrainInteraction();
     const bool hasSelectedPlayer =
         mSelectedEntities.size() == 1 && HasWorldFirstPersonPlayer(Document_, Selected_) == true;
@@ -624,18 +653,9 @@ const char* WorldWorkspace::getPlacementEditName() const
 }
 void WorldWorkspace::commitViewportPlacement(const QString& id, const QJsonObject& placement)
 {
-    if (mRotationTimelineOrNull != nullptr && mRotationTimelineOrNull->IsPreviewing() == true)
+    if (mSequenceTimelineOrNull != nullptr && mSequenceTimelineOrNull->IsPreviewing() == true)
     {
-        PreviewViewport& viewport =
-            &GetRenderPreview() == &Scene_->GetRenderPreview() ? Scene_->GetViewport() : Render_->GetViewport();
-        if (viewport.GetObjectInteraction().GetTool() == ViewportObjectInteraction::Tool::Rotate)
-        {
-            mRotationTimelineOrNull->StageRotation(id, placement);
-        }
-        else
-        {
-            Changed(tr("Stop Sequencer preview before moving or scaling World entities."));
-        }
+        mSequenceTimelineOrNull->StagePlacement(id, placement);
         return;
     }
     if (tryPlaceTerrainDraft(id, placement) == true)
@@ -876,14 +896,119 @@ void WorldWorkspace::saveStartView()
                                "field of view."));
         return;
     }
+    // The new view keeps the camera's lens, focus and exposure settings; only its framing changes.
+    PreviewStartView stored;
+    if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), stored) == true &&
+        stored.HasPhysicalSettings == true)
+    {
+        SetPhysicalCamera(
+            MatchPhysicalCameraFov(stored.Physical, view.VerticalFov, Scene_->GetRenderPreview().GetViewportAspect()),
+            view);
+    }
     QString error;
     if (Document_.SetSceneStartView(MakeStartViewJson(view), error) == false)
     {
         Changed(error);
         return;
     }
+    renderCamera();
     Snapshot();
     Changed(QStringLiteral("Start view set. The World opens here; Undo restores the previous start view and Save "
                            "World keeps it."));
+}
+
+void WorldWorkspace::renderCamera()
+{
+    const QJsonObject level = Document_.SceneLevel();
+    PreviewStartView view;
+    WorldCameraAvailability availability = WorldCameraAvailability::NoScene;
+    if (Document_.Loaded() == true && level.isEmpty() == false)
+    {
+        const bool hasCamera = TryParseStartView(level.value(QStringLiteral("camera")).toObject(), view);
+        availability = hasCamera == true ? WorldCameraAvailability::Editable : WorldCameraAvailability::NoCamera;
+    }
+    mCameraPanel->SetViewportAspect(Scene_->GetRenderPreview().GetViewportAspect());
+    mCameraPanel->SetCamera(availability, view);
+}
+
+void WorldWorkspace::applyCameraSettings(const gameplay::camera::PhysicalCameraSettings& settings,
+                                         const QString& message)
+{
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        mCameraPanel->ShowError(
+            QStringLiteral("Apply or discard the pending World edits and wait for the scene, then try again."));
+        return;
+    }
+    PreviewStartView view;
+    if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), view) == false)
+    {
+        mCameraPanel->ShowError(QStringLiteral("This World's scene has no camera. Move the viewport to the view the "
+                                               "World should open at, then choose Set start view from this view in "
+                                               "its View menu."));
+        return;
+    }
+    RenderPreview& preview = Scene_->GetRenderPreview();
+    const foundation::float32 previousFov = ComputeStartViewFov(view, preview.GetViewportAspect());
+    QString error;
+    if (CheckPhysicalCamera(settings, error) == true)
+    {
+        SetPhysicalCamera(settings, view);
+        static_cast<void>(Document_.SetSceneStartView(MakeStartViewJson(view), error, "Edit Camera"));
+    }
+    if (error.isEmpty() == false)
+    {
+        mCameraPanel->ShowError(error);
+        return;
+    }
+    // Show a new field of view where the user is looking. Other settings leave navigation alone.
+    const foundation::float32 fov = ComputeStartViewFov(view, preview.GetViewportAspect());
+    if (fov != previousFov &&
+        preview.GetVisibleCameraSample().Lens.Projection != gameplay::camera::CameraProjection::OrthographicFinite)
+    {
+        preview.SetVerticalFovDegrees(foundation::math::RadiansToDegrees(fov));
+    }
+    Render();
+    Snapshot();
+    mCameraPanel->ShowStatus(message);
+    Changed(message);
+}
+
+void WorldWorkspace::beginFocusPick()
+{
+    mWorldLists->setCurrentWidget(mCameraPanel);
+    QString error;
+    PreviewStartView view;
+    if (Pending_ == true || SceneBusy() == true)
+    {
+        error = QStringLiteral("Apply or discard the pending World edits and wait for the scene, then pick again.");
+    }
+    else if (TryParseStartView(Document_.SceneLevel().value(QStringLiteral("camera")).toObject(), view) == false)
+    {
+        error = QStringLiteral("This World's scene has no camera to focus. Choose Set start view from this view in the "
+                               "viewport's View menu first.");
+    }
+    else if (Scene_->GetViewport().BeginFocusPick(error) == true)
+    {
+        mCameraPanel->ShowStatus(QStringLiteral("Click a surface in the viewport to focus on it. Esc cancels."));
+        return;
+    }
+    mCameraPanel->ShowError(error);
+    Changed(error);
+}
+
+void WorldWorkspace::finishFocusPick(foundation::float32 focusDistance, const QString& error)
+{
+    if (error.isEmpty() == false)
+    {
+        mCameraPanel->ShowError(error);
+        return;
+    }
+    gameplay::camera::PhysicalCameraSettings settings = mCameraPanel->GetSettings();
+    settings.Lens.IsFocusedAtInfinity = false;
+    settings.Lens.FocusDistance = focusDistance;
+    applyCameraSettings(settings,
+                        QStringLiteral("Focus set to %1 world units from this view. Undo is available.")
+                            .arg(static_cast<foundation::float64>(focusDistance), 0, 'g', FOCUS_STATUS_DIGITS));
 }
 } // namespace ludus::editor

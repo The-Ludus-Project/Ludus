@@ -71,6 +71,22 @@ def _write_sdk_prefix(root: Path, manifest: dict) -> Path:
     return prefix
 
 
+def _add_cmake_package(sdk: Path) -> None:
+    """Make the SDK fixture usable by the generated minimal game with real CMake and Clang."""
+    headers = sdk / "include/ludus/foundation/base"
+    headers.mkdir(parents=True)
+    (headers / "version.hpp").write_text('#pragma once\n#include <string_view>\nnamespace ludus::foundation {\n'
+        'inline std::string_view version_string() noexcept { return "fixture"; }\n}\n')
+    cmake = sdk / "lib/cmake/Ludus"
+    cmake.mkdir(parents=True)
+    (cmake / "LudusConfig.cmake").write_text('get_filename_component(_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)\n'
+        'add_library(Ludus::FoundationBase INTERFACE IMPORTED)\n'
+        'set_target_properties(Ludus::FoundationBase PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_prefix}/include")\n'
+        'set(Ludus_SDK_MANIFEST "${_prefix}/share/Ludus/LudusSdkManifest.json")\n'
+        'function(ludus_apply_app_policy target)\n'
+        'target_compile_options(${target} PRIVATE -fno-exceptions -Wall -Wextra -Werror)\nendfunction()\n')
+
+
 def _isolate_sdk_store(case: unittest.TestCase) -> Path:
     """Point the default shared SDK store at a per-test folder; tests never touch the user's store."""
     from unittest.mock import patch
@@ -901,6 +917,51 @@ class BundleDeps(unittest.TestCase):
             self.assertTrue((dep_root / "packages" / "vulka2b5ed468eaac1" / "include" / "vulkan" / "vulkan.h").is_file())
             # No producer path survives anywhere in the bundle.
             self.assertEqual(self.bundle_deps.audit_no_producer_paths(prefix, [str(vh), str(volk), str(gen)]), [])
+
+    def write_volk_generators(self, generators: Path, required: str) -> None:
+        """Write the files CMakeDeps generates for volk and VulkanHeaders."""
+        generators.mkdir()
+        (generators / "volk-config.cmake").write_text(
+            "include(CMakeFindDependencyMacro)\n"
+            "foreach(_DEPENDENCY ${volk_FIND_DEPENDENCY_NAMES} )\n"
+            "    find_dependency(${_DEPENDENCY} REQUIRED ${${_DEPENDENCY}_FIND_MODE})\n"
+            "endforeach()\n")
+        (generators / "volk-relwithdebinfo-x86_64-data.cmake").write_text(
+            "if(DEFINED volk_FIND_DEPENDENCY_NAMES)\n"
+            f"  list(APPEND volk_FIND_DEPENDENCY_NAMES {required})\n"
+            "  list(REMOVE_DUPLICATES volk_FIND_DEPENDENCY_NAMES)\n"
+            "else()\n"
+            f"  set(volk_FIND_DEPENDENCY_NAMES {required})\n"
+            "endif()\n")
+        (generators / "VulkanHeadersConfig.cmake").write_text("# VulkanHeaders\n")
+
+    def test_dependency_required_by_a_bundled_config_must_ship(self) -> None:
+        # Regression: a newer volk recipe required xorg/system. The producer
+        # resolved xorg from its Conan folder, but no installed consumer could.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.write_volk_generators(root / "generators", "xorg VulkanHeaders")
+            (root / "generators" / "xorg-config.cmake").write_text("# only the producer has this\n")
+            with self.assertRaises(ToolingError) as context:
+                self.bundle_deps.bundle_from_conan(
+                    prefix=root / "sdk", generators_dir=root / "generators", package_dirs={}, dependencies=())
+            self.assertEqual(context.exception.code, "ArchiveInvalid")
+            self.assertIn("volk-relwithdebinfo-x86_64-data.cmake requires xorg.", context.exception.message)
+            self.assertIn("git checkout -- conan.lock", context.exception.message)
+
+    def test_shipped_and_toolchain_dependencies_satisfy_the_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.write_volk_generators(root / "generators", "VulkanHeaders")
+            freetype = root / "generators" / "freetype-config.cmake"
+            freetype.write_text("find_dependency(Threads)\nfind_dependency(VulkanHeaders CONFIG)\n")
+            self.bundle_deps.bundle_from_conan(
+                prefix=root / "sdk", generators_dir=root / "generators", package_dirs={}, dependencies=())
+            self.assertEqual(self.bundle_deps.find_unshipped_dependencies(root / "sdk"), [])
+            bundled = root / "sdk/lib/cmake/Ludus/dependencies/cmake/freetype-config.cmake"
+            bundled.write_text("find_dependency(ZLIB)\n")
+            self.assertEqual(self.bundle_deps.find_unshipped_dependencies(root / "sdk"),
+                             ["freetype-config.cmake requires ZLIB"])
 
     def test_residual_root_missing_on_disk_fails(self) -> None:
         # If a config references a Conan root that no longer exists, the bundler

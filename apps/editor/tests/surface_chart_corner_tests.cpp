@@ -466,7 +466,7 @@ TEST_CASE("Native World Lit replays the fixed-mip surface chart minification bas
         {
             const uint64 frame = viewport.PresentedFrames();
             REQUIRE(preview.GoToStartView() == true);
-            preview.SetFocusDistance(distance);
+            preview.SetOrbitDistance(distance);
             const uint64 cameraRevision = preview.GetCameraRevision();
             CAPTURE(pose, distance);
             const bool hasPresented = QTest::qWaitFor(
@@ -478,7 +478,7 @@ TEST_CASE("Native World Lit replays the fixed-mip surface chart minification bas
                 FRAME_DEADLINE_MS);
             INFO(preview.Status().toStdString());
             REQUIRE(hasPresented == true);
-            CHECK(preview.GetFocusDistance() == distance);
+            CHECK(preview.GetOrbitDistance() == distance);
             CHECK(preview.GetSurfaceBake() == bake);
             const QImage image = ReadPresentedFrame();
             REQUIRE(image.isNull() == false);

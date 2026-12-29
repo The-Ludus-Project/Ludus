@@ -12,6 +12,7 @@ import unittest
 import urllib.error
 from unittest import mock
 
+import batch_ci
 import ci_scope
 import pull_request_tests
 
@@ -233,7 +234,7 @@ class GitComparisonTests(unittest.TestCase):
                 )
                 self.assertEqual(output.read_text(),
                                  f"camera_pilot=false\nnative_required={required}\nvalidation_tier={tier}\n"
-                                 "objcxx_changed=false\nobjcxx_editor=false\n")
+                                 "advisory_only=false\nobjcxx_changed=false\nobjcxx_editor=false\n")
                 self.assertIn(f"Native validation required: {required}. Validation tier: {tier}.", summary.read_text())
         # An integration PR changing Objective-C++ selects the macOS job; a full-tier PR leaves it to the batch.
         self.write("modules/platform/src/window_cocoa.mm", "Changed Cocoa")
@@ -377,6 +378,17 @@ class RequiredGateTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", macos_compile)
         self.assertNotIn("--inventory", workflow.split("\n  macos-analysis:\n", 1)[1].split("\n  formatting:\n", 1)[0])
 
+    def test_analysis_builds_only_what_clang_tidy_reads(self):
+        root = Path(__file__).resolve().parents[2] / ".github/workflows"
+        job = root.joinpath("ci.yml").read_text().split("\n  analysis:\n", 1)[1].split("\n  editor:\n", 1)[0]
+        # A full build here repeated the Editor job's compilation on every pull request.
+        self.assertEqual(re.findall(r"\./scripts/build .*", job),
+                         ["./scripts/build --generated-sources linux-clang-development"])
+        self.assertNotIn("LUDUS_TIDY_SHARD", job)
+        self.assertNotIn("matrix", job)
+        for command in ("--tidy\n", '--tidy-changed --base "$CHANGED_LINES_BASE"\n', "--analyzer\n"):
+            self.assertEqual(job.count("./scripts/check linux-clang-development " + command), 1)
+
     def test_builds_and_tidy_use_the_runner_core_counts(self):
         # Hosted runner CPUs for public repositories; a runner label not listed
         # here must be added with its core count before a job can use it.
@@ -473,6 +485,29 @@ class RequiredGateTests(unittest.TestCase):
                     self.assertRegex(step, r"(?m)^        if: (always\(\) && )?matrix\.shard == 1$")
         for writer in ("conan-cache-writer", "compiler-cache-writer"):
             self.assertIn(f"          {writer}: ${{{{ matrix.shard == 1 && 'true' || 'false' }}}}\n", sanitizers)
+
+    def test_nightly_and_batch_sanitizers_split_the_suite_with_one_list(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        batch = workflow.split("\n  sanitizers:\n", 1)[1].split("\n  scripting-qualification:\n", 1)[0]
+        nightly = workflow.split("\n  nightly-sanitizers:\n", 1)[1].split("\n  filesystem-fuzz:\n", 1)[0]
+        plan = (root / "scripts/ci/nightly_sanitizers.py").read_text()
+        # The batch leaves out exactly what the nightly job selects, from the same tree.
+        self.assertEqual(batch.count("--suites-file config/nightly_sanitizer_suites.txt --suites exclude\n"), 1)
+        self.assertEqual(plan.count("--suites-file config/nightly_sanitizer_suites.txt --suites only "), 1)
+        self.assertIn("          preset: linux-clang-asan-ubsan\n          editor: 'true'\n", nightly)
+        # A failure is a red night, not an advisory report.
+        self.assertNotIn("continue-on-error", nightly)
+        self.assertIn("nightly-sanitizers", ci_scope.ADVISORY_JOBS)
+        shards = re.search(r"(?m)^        shard: \[([^\]]+)\]$", nightly).group(1).split(", ")
+        self.assertEqual(shards, [str(index) for index in range(1, len(shards) + 1)])
+        self.assertIn("      SANITIZER_SHARD: ${{ matrix.shard }}\n"
+                      "      SANITIZER_SHARDS: ${{ strategy.job-total }}\n", nightly)
+        # native-setup picks the software Vulkan driver and its correctness profile by job ID.
+        action = (root / ".github/actions/native-setup/action.yml").read_text()
+        self.assertIn("|Linux:nightly-sanitizers:linux-clang-asan-ubsan|", action)
+        self.assertIn("(github.job == 'sanitizers' || github.job == 'nightly-sanitizers') && "
+                      "inputs.preset == 'linux-clang-asan-ubsan'", action)
 
     def test_shared_sanitizer_build_is_manual_and_reuses_the_required_shard_steps(self):
         root = Path(__file__).resolve().parents[2]
@@ -583,23 +618,37 @@ class RequiredGateTests(unittest.TestCase):
         # And the checked list of sub-second unit and Editor tests the build already produced
         # (docs/development/continuous-integration.md#quick-pull-request-tests).
         quick_tests = "Run quick unit and Editor tests"
+        early_format = "Check LUSL formatting early (advisory)"
         camera_pilot = "Run advisory RenderGraph camera pilot"
         # Reads the batch suite's JUnit report even after a failure; never a test or a gate
         # (docs/development/continuous-integration.md#ctest-timeout-headroom).
         headroom = "Report CTest timeout headroom"
+        # Only the batch saves the shader stages; see test_shader_stages_have_one_writer_and_every_compile_job_reads_them.
+        bound_stages = "Bound the shader stages before they are saved"
         titles = [title for title, _ in steps]
         self.assertIn(quick_tests, titles)
         self.assertIn(camera_pilot, titles)
+        self.assertLess(titles.index("Check that each source compiles once"), titles.index(early_format))
+        self.assertLess(titles.index(early_format), titles.index("Build every default target with the Editor and shader worker"))
         for title, body in steps:
             with self.subTest(step=title):
                 runs_tests = "ctest" in body or "ludus_editor_tests" in body or "upload-artifact" in title
-                if title == camera_pilot:
+                if title == early_format:
+                    self.assertIn("if: needs.changes.outputs.validation_tier == 'integration'", body)
+                    self.assertIn("continue-on-error: true", body)
+                    build = "cmake --build --preset linux-clang-development --target luslc"
+                    check = "tools/luslc/check_format.py --luslc out/build/linux-clang-development/tools/luslc/luslc"
+                    self.assertLess(body.index(build), body.index(check))
+                elif title == camera_pilot:
                     self.assertIn("validation_tier == 'integration' && needs.changes.outputs.camera_pilot == 'true'", body)
                     self.assertIn("continue-on-error: true", body)
                     self.assertIn("python3 scripts/python/camera_pilot.py", body)
                 elif title == headroom:
                     self.assertIn("        if: always() && needs.changes.outputs.validation_tier != 'integration'\n", body)
                     self.assertIn("scripts/python/ctest_headroom.py", body)
+                elif title == bound_stages:
+                    self.assertIn(guard, body)
+                    self.assertIn("ludus_tools.render_graph_stage_cache", body)
                 elif title == generated_sources:
                     self.assertNotIn(guard, body)
                     self.assertIn("--label-regex '^generated-source$'", body)
@@ -856,7 +905,7 @@ class CancelledRunTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         gate = workflow.split("\n  linux:\n", 1)[1]
         header = gate.split("\n    steps:", 1)[0]
-        self.assertIn("    if: always() && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))\n", header)
+        self.assertIn("    if: always() && (!inputs.batch_sha || !cancelled()) && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))\n", header)
         self.assertIn("    permissions:\n      contents: read\n      actions: read", header)
         self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n        run: python3 scripts/python/ci_scope.py gate",
                       gate)
@@ -905,6 +954,8 @@ class RepeatedNightlyTests(unittest.TestCase):
         def read(path):
             if isinstance(runs, Exception):
                 raise runs
+            if runs is None:
+                return self.read(path)
             return dict(self.CURRENT) if path == "actions/runs/900" else {"workflow_runs": runs}
 
         with tempfile.TemporaryDirectory() as directory:
@@ -948,6 +999,77 @@ class RepeatedNightlyTests(unittest.TestCase):
         for error in (urllib.error.URLError("offline"), ValueError("bounded"), KeyError("GITHUB_TOKEN")):
             with self.subTest(error=error):
                 self.assertEqual(self.classify(error)[0]["native_required"], "true")
+
+    def classify_validated(self, status=None, run=None, runs=(), **overrides):
+        """Classify a night on a commit whose combined status and linked run GitHub reports."""
+        status = {"context": batch_ci.VALIDATION_STATUS, "state": "success",
+                  "target_url": "https://github.com/The-Ludus-Project/Ludus/actions/runs/700", **(status or {})}
+        run = {"path": ".github/workflows/batch-ci.yml", "head_branch": "main", **(run or {})}
+
+        def read(path):
+            if path == f"commits/{self.SHA}/status?per_page=100":
+                return {"statuses": [{"context": "other", "state": "success"}, status]}
+            return {"actions/runs/900": dict(self.CURRENT), "actions/runs/700": run}.get(
+                path, {"workflow_runs": list(runs)})
+
+        with mock.patch.object(self, "read", read, create=True):
+            return self.classify(None, GITHUB_SHA=self.SHA, **overrides)
+
+    def test_a_commit_a_batch_validated_runs_only_the_jobs_batches_leave_out(self):
+        outputs, text, _ = self.classify_validated()
+        self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("false", "true"))
+        self.assertEqual(outputs["validation_tier"], ci_scope.NIGHTLY_TIER)
+        self.assertIn("Batch 700 already validated this commit", text)
+        results = RequiredGateTests().results(False, ci_scope.NIGHTLY_TIER)
+        results["changes"]["outputs"]["advisory_only"] = "true"
+        # Skipping the analysis too would leave the night with nothing to report.
+        self.assertTrue(ci_scope.gate_failures(results))
+        for name in ci_scope.ADVISORY_JOBS:
+            results[name]["result"] = "success"
+        self.assertEqual(ci_scope.gate_failures(results), [])
+        for name, result in (("analysis", "failure"), ("macos-analysis", "cancelled"),
+                             ("nightly-sanitizers", "skipped"), ("nightly-sanitizers", "failure"), ("editor", "success")):
+            with self.subTest(job=name):
+                changed = {**results, name: {"result": result}}
+                self.assertTrue(ci_scope.gate_failures(changed))
+        # A night that already passed on the commit leaves nothing at all.
+        outputs, _, _ = self.classify_validated(runs=[self.PASSED])
+        self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("false", "false"))
+
+    def test_only_a_batch_on_main_vouches_for_a_commit(self):
+        for options in ({"status": {"state": "failure"}}, {"status": {"context": "Another check"}},
+                        {"status": {"target_url": None}}, {"status": {"target_url": "https://example.test/700"}},
+                        {"run": {"path": ".github/workflows/ci.yml"}}, {"run": {"head_branch": "codex/topic"}},
+                        {"GITHUB_EVENT_NAME": "workflow_dispatch"}, {"LUDUS_CI_BATCH_SHA": self.SHA}):
+            with self.subTest(**options):
+                outputs, _, _ = self.classify_validated(**options)
+                self.assertEqual((outputs["native_required"], outputs["advisory_only"]), ("true", "false"))
+
+    def test_advisory_only_never_replaces_required_validation(self):
+        for required, tier, advisory in ((True, ci_scope.NIGHTLY_TIER, "true"), (False, ci_scope.FULL_TIER, "true"),
+                                         (False, ci_scope.INTEGRATION_TIER, "true"),
+                                         (False, ci_scope.NIGHTLY_TIER, "invalid")):
+            with self.subTest(required=required, tier=tier, advisory=advisory):
+                results = RequiredGateTests().results(required, tier)
+                results["changes"]["outputs"]["advisory_only"] = advisory
+                for name in ci_scope.ADVISORY_JOBS:
+                    results[name]["result"] = "success"
+                self.assertTrue(ci_scope.gate_failures(results))
+
+    def test_advisory_nights_reach_exactly_the_jobs_with_work_batches_leave_out(self):
+        workflow = self.ROOT.joinpath(".github/workflows/ci.yml").read_text()
+        selected = "needs.changes.outputs.advisory_only == 'true'"
+        for name in ci_scope.NATIVE_JOBS:
+            with self.subTest(job=name):
+                condition = re.search(r"(?m)^    if: (.*)$", workflow.split(f"\n  {name}:\n", 1)[1]).group(1)
+                self.assertEqual(selected in condition, name in ci_scope.ADVISORY_JOBS)
+        analysis = workflow.split("\n  analysis:\n", 1)[1].split("\n  editor:\n", 1)[0]
+        for title, runs in (("Analyze every project translation unit", False),
+                            ("Analyze changed lines with naming and magic-number rules", False),
+                            ("Review complete stable analyzer baseline", True)):
+            step = analysis.split(f"      - name: {title}\n", 1)[1].split("\n        run:", 1)[0]
+            with self.subTest(step=title):
+                self.assertEqual("needs.changes.outputs.advisory_only != 'true'" in step, not runs)
 
     def test_batches_manual_and_pull_request_runs_never_look_for_an_earlier_night(self):
         for overrides in ({"LUDUS_CI_BATCH_SHA": self.SHA}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
@@ -1006,6 +1128,10 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         # to the steps a pull request runs before the batch-only tests and journeys.
         compile_steps = editor.split("      - name: Verify unit and Editor tests", 1)[0]
         configure_and_build = self.runs(compile_steps)
+        # Integration builds one default target early in this same tree. No separate
+        # configuration, compiler flags or target exclusions in the warm or full build.
+        self.assertEqual(configure_and_build.pop(1),
+                         "out/host-tools/venv/bin/cmake --build --preset linux-clang-development --target luslc")
         self.assertEqual(self.runs(cache), configure_and_build)
         self.assertEqual(len(configure_and_build), 2)
         self.assertEqual(develop["configure-editor-only"], "'true'")
@@ -1015,6 +1141,41 @@ class DevelopCompilerCacheTests(unittest.TestCase):
             value = re.search(rf'(?m)^  {name}: (.*)$', ci)
             self.assertIsNotNone(value, name)
             self.assertIn(f"  {name}: {value.group(1)}\n", warm)
+
+    def test_shader_stages_have_one_writer_and_every_compile_job_reads_them(self):
+        setup = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
+        steps = {step.split("\n", 1)[0]: step for step in setup.split("\n    - name: ")[1:]}
+        save, restore = steps["Cache shader stages"], steps["Restore shader stages without saving"]
+        # The two conditions are complementary, so exactly one of the steps runs.
+        writer = "inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'"
+        reads = "inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true'"
+        self.assertIn(f"if: {reads} && {writer}\n", save)
+        self.assertIn(f"if: {reads} && !({writer})\n", restore)
+        self.assertIn("uses: actions/cache@v4\n", save)
+        self.assertIn("uses: actions/cache/restore@v4\n", restore)
+        self.assertEqual(save.split("      with:\n", 1)[1], restore.split("      with:\n", 1)[1])
+        # The store is bounded and named before setup configures or builds anything.
+        order = list(steps)
+        self.assertLess(order.index("Restore shader stages without saving"), order.index("Configure shared shader stages"))
+        self.assertLess(order.index("Configure shared shader stages"), order.index("Prepare selected locked preset"))
+        prune = "-m ludus_tools.render_graph_stage_cache "
+        self.assertIn(prune, steps["Configure shared shader stages"])
+        ci = (self.ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(ci.count("path: out/shader-stages\n"), 1)
+        self.assertIn("path: out/shader-stages\n", self.job(ci, "macos-compile"))
+        # A build adds stages after setup bounded the store, so every job that saves it bounds it
+        # again after its last build.
+        warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
+        # The macOS check plan runs before the save step and owns its prune.
+        plan = (self.ROOT / "scripts/ci/macos_native.py").read_text()
+        for name, job in (("editor", self.job(ci, "editor")), ("develop cache", self.job(warm, "editor")),
+                          ("macos plan", plan)):
+            with self.subTest(job=name):
+                self.assertEqual(job.count(f'{prune}"$LUDUS_SHADER_STAGE_CACHE"\n'), 1)
+                self.assertLess(job.rfind("cmake --build"), job.index(prune))
+        self.assertNotIn("\n    Check(", plan[plan.index(prune):])
+        macos = self.job(ci, "macos-compile")
+        self.assertLess(macos.index("scripts/ci/macos_native.py"), macos.index("path: out/shader-stages\n"))
 
     def test_warm_runs_one_at_a_time_on_develop_and_prunes_only_with_cache_privilege(self):
         warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
@@ -1096,18 +1257,20 @@ class PendingPromotionJobTests(unittest.TestCase):
 
     ROOT = Path(__file__).resolve().parents[2]
 
-    def results(self):
-        return RequiredGateTests().results(True, ci_scope.FULL_TIER)
+    def results(self, name=""):
+        # Batches skip a nightly job, so its own tier shows whether its result is checked.
+        tier = ci_scope.NIGHTLY_TIER if name in ci_scope.NIGHTLY_JOBS else ci_scope.FULL_TIER
+        return RequiredGateTests().results(True, tier)
 
     def test_main_without_a_pending_job_passes_and_a_present_job_is_still_checked(self):
         for name in {"vulkan-pixels", *ci_scope.PENDING_PROMOTION_JOBS}:
             with self.subTest(job=name), mock.patch.object(ci_scope, "PENDING_PROMOTION_JOBS", (name,)):
-                results = self.results()
+                results = self.results(name)
                 self.assertEqual(ci_scope.gate_failures(results), [])
                 del results[name]
                 self.assertEqual(ci_scope.gate_failures(results), [])
                 for status in ("failure", "cancelled", "skipped"):
-                    results = self.results()
+                    results = self.results(name)
                     results[name]["result"] = status
                     self.assertIn(f"{name}: expected success", " ".join(ci_scope.gate_failures(results)))
 

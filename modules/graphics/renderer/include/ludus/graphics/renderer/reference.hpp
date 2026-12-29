@@ -392,7 +392,8 @@ struct ReferenceRenderingOptions final
     /// True only when GpuCompute receives the renderer_reference_strand trace kernel.
     /// That kernel exclusively admits compact static strand captures.
     bool HasStrandTrace = false;
-    /// GpuCompute submissions per sample. Zero selects the measured row budget. A positive
+    /// GpuCompute row bands per sample. Strand captures submit one segment per tile per depth,
+    /// including the final escape query. Zero selects the measured row budget. A positive
     /// count overrides it, capped at the image height. One forces a full-image dispatch
     /// for comparisons and can exceed the device timeout on expensive captures.
     ludus::foundation::uint32 GpuBandCount = 0;
@@ -483,6 +484,38 @@ struct ReferenceProbeRay final
     /// Test two frozen sensor inputs for equality when deciding whether accumulation can continue.
     [[nodiscard]] friend constexpr bool operator==(const ReferenceProbeRay&, const ReferenceProbeRay&) = default;
 };
+/// Fewest blades of a polygonal ReferenceThinLens aperture.
+inline constexpr ludus::foundation::uint32 MIN_REFERENCE_APERTURE_BLADES = 3;
+/// Most blades of a polygonal ReferenceThinLens aperture.
+inline constexpr ludus::foundation::uint32 MAX_REFERENCE_APERTURE_BLADES = 32;
+/// Ideal thin lens of a perspective reference camera. Every camera ray starts at a uniformly sampled point of the
+/// aperture and passes through the point where its pinhole ray meets the plane of focus, so a committed pixel is the
+/// mean radiance over its footprint and the aperture. The lens has no vignetting, distortion, diffraction or exposure:
+/// opening the aperture changes defocus alone. GameplayCamera's CameraOptics supplies matching fields.
+///
+/// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, "Physically Based Rendering", 4th edition, section 5.2.3,
+/// "The Thin Lens Model and Depth of Field", https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models, for
+/// the aperture and focus-plane construction.
+struct ReferenceThinLens final
+{
+    /// Diameter of the circle through the blade vertices, or of the circular aperture, in world units: finite and
+    /// nonnegative. Zero, the default, is the pinhole camera, whose rays, random dimensions and output are unchanged;
+    /// the other members are then ignored.
+    ludus::foundation::float32 ApertureDiameterWorld = 0;
+    /// True focuses at infinity: every aperture point keeps its pinhole ray's direction.
+    bool IsFocusedAtInfinity = true;
+    /// Distance from the camera position to the plane of focus along the view axis, in world units: finite and
+    /// positive. Ignored while IsFocusedAtInfinity is true.
+    ludus::foundation::float32 FocusDistanceWorld = 1;
+    /// Zero for a circular aperture, otherwise the edge count of a regular polygon, in
+    /// MIN_REFERENCE_APERTURE_BLADES..MAX_REFERENCE_APERTURE_BLADES.
+    ludus::foundation::uint32 BladeCount = 0;
+    /// Finite rotation of the first blade vertex from the image's right towards its top, in radians. A circular
+    /// aperture ignores it.
+    ludus::foundation::float32 BladeRotationRadians = 0;
+    /// Test two frozen lenses for equality when deciding whether accumulation can continue.
+    [[nodiscard]] friend constexpr bool operator==(const ReferenceThinLens&, const ReferenceThinLens&) = default;
+};
 /// Immutable reference integral and stop target. Camera coordinates and matrices
 /// match raster canonical XY [-1,1], depth [0,1], Y up, top-left image rows.
 struct ReferenceCaptureDescription final
@@ -542,6 +575,11 @@ struct ReferenceCaptureDescription final
     /// Disable pixel jitter for primary-ray AOV/raster parity experiments. Recorded
     /// in the integral key; this estimates center rays rather than pixel footprints.
     bool CenterRays = false;
+    /// Thin lens of a perspective camera, evaluated by every traversal; the default is a pinhole. Recorded in the
+    /// integral key: changing it replaces the job and resets accumulation. CenterRays still samples the aperture. A
+    /// positive aperture with OrthographicCamera or ProbeRays, and members outside their documented ranges, are
+    /// rejected as InvalidDescription.
+    ReferenceThinLens Lens{};
     /// Direct-light next-event estimator. Recorded in the integral key: changing it
     /// replaces the job and resets accumulation. Values outside the enumeration are rejected.
     /// A snapshot with a positive-distance Skin material, whose subsurface transport CpuOracle and
@@ -697,7 +735,8 @@ private:
 };
 /// Raw unexposed linear means and sample count for one top-left-oriented pixel.
 /// AOVs sum to Radiance: primary visible emission/sky, first-surface direct transport,
-/// and later indirect transport. Overlays, denoising and tone mapping are excluded.
+/// and later indirect transport. With ShouldGroupByStrand, Direct includes every single-ID
+/// path and Indirect requires at least two different IDs. Overlays, denoising and tone mapping are excluded.
 struct ReferencePixel final
 {
     /// Scene-linear RGB mean, zero while Samples is zero.
@@ -807,7 +846,7 @@ struct ReferenceCaptureInfo final
     ludus::foundation::uint64 CommittedSamples = 0;
     /// Accepted primary/continuation queries, excluding visibility queries.
     ludus::foundation::uint64 ClosestQueries = 0;
-    /// Accepted opacity-filtered visibility queries.
+    /// Accepted opacity-filtered visibility queries. A shadow segment that crosses panes counts once.
     ludus::foundation::uint64 VisibilityQueries = 0;
     /// Zero-area world triangles retained for stable source primitive identity but omitted from transport.
     /// Their presence does not reject an otherwise valid scene. Matches across CPU and GPU reference paths.
@@ -816,6 +855,11 @@ struct ReferenceCaptureInfo final
     ludus::foundation::uint64 NullBsdfSamples = 0;
     /// Paths ended by compensated roulette.
     ludus::foundation::uint64 RouletteTerminations = 0;
+    /// Path samples in which solid glass blocked a directional, point, spot or analytic area light that no opaque
+    /// surface blocks. The capture misses that light: shadow rays cross thin panes, but refraction at solid glass bends
+    /// the path to the light. A segment that crosses more than 64 dielectric triangles counts too. Zero for optical and
+    /// strand captures, whose connections do not cross panes.
+    ludus::foundation::uint64 GlassBlockedLightSamples = 0;
     /// Invalid PDF/nonfinite contributions; any such event fails the uncommitted tile.
     ludus::foundation::uint64 InvalidContributions = 0;
     /// Pixel index of the last invalid contribution, meaningful only after failure.

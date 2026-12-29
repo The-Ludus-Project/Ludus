@@ -5,6 +5,8 @@
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
 #include "internal/render_scene.h"
+#include "internal/world_camera.h"
+#include "internal/world_static_groom.h"
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -27,6 +29,7 @@
 #if defined(LUDUS_EDITOR_REFERENCE_COMPUTE)
 #    include "renderer_reference.h"
 #    include "renderer_reference_reduce.h"
+#    include "renderer_reference_strand.h"
 #endif
 #if defined(LUDUS_EDITOR_REFERENCE_NATIVE_QUERIES)
 #    include "ray_query.h"
@@ -35,6 +38,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QSaveFile>
 #if !defined(Q_OS_WASM)
 #    include <QtConcurrent/QtConcurrentRun>
@@ -70,6 +74,23 @@ constexpr uint32 ATMOSPHERE_FILTER_WIDTH = 64;
 constexpr uint32 ATMOSPHERE_FILTER_SAMPLES = 16;
 /// CPU preparation budget of the Atmosphere sky, matching the viewport's imported environments.
 constexpr usize ATMOSPHERE_CPU_BYTE_BUDGET = usize{256} * 1024 * 1024;
+
+/// The aperture and focus of resolved optics; a pinhole keeps the capture's default lens.
+renderer::ReferenceThinLens MakeReferenceLens(const gameplay::camera::CameraOptics& optics) noexcept
+{
+    if (optics.ApertureDiameter == 0)
+    {
+        return {};
+    }
+    return
+    {
+        .ApertureDiameterWorld = optics.ApertureDiameter,
+        .IsFocusedAtInfinity = optics.IsFocusedAtInfinity,
+        .FocusDistanceWorld = optics.IsFocusedAtInfinity == true ? 1 : optics.FocusDistance,
+        .BladeCount = optics.ApertureBladeCount,
+        .BladeRotationRadians = optics.ApertureBladeRotation,
+    };
+}
 #endif
 
 /// Whether curve is a ToneCurve enumerator a display transform can apply.
@@ -370,7 +391,6 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
                                      const ViewportReferenceSettings& settings,
                                      QString& outError)
 {
-    Release();
     mError.clear();
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     if (extent.width() <= 0 || extent.height() <= 0 || settings.LongSide < MINIMUM_REFERENCE_LONG_SIDE ||
@@ -382,7 +402,19 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
         outError = QStringLiteral("Reference capture settings are outside their admitted ranges.");
         return false;
     }
-    if (scene.Lit == false || scene.Definition == nullptr)
+    const bool hasGroom = scene.GroomOrNull != nullptr;
+    if (hasGroom == true &&
+        (scene.Objects.isEmpty() == false || scene.Voxels.isEmpty() == false || scene.AuthoredLights.Count != 0 ||
+         scene.Luminaires.Count != 0 || scene.Medium.IsPresent() == true || scene.Atmosphere.IsEnabled == true ||
+         scene.Definition != nullptr || view.InfiniteFar == true ||
+         settings.Traversal == renderer::ReferenceTraversal::NativeQueries))
+    {
+        outError = QStringLiteral("Static groom capture needs a groom-only World with its backlight. Select the "
+                                  "Static groom camera and CPU oracle or GPU compute. Remove other geometry, "
+                                  "lights, media and Atmosphere from the capture World.");
+        return false;
+    }
+    if (hasGroom == false && (scene.Lit == false || scene.Definition == nullptr))
     {
         outError = QStringLiteral("Reference capture needs a lit scene: add a light or an emissive surface.");
         return false;
@@ -433,6 +465,14 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     {
         return false;
     }
+#    if defined(LUDUS_EDITOR_REFERENCE_COMPUTE)
+    if (hasGroom == true && settings.Traversal == renderer::ReferenceTraversal::GpuCompute)
+    {
+        setup.Options.HasStrandTrace = true;
+        setup.TraceShader = ludus::shaders::renderer_reference_strand::Compute();
+    }
+#    endif
+    Release();
     renderer::ReferenceCaptureDescription description;
     description.WorldToClip = view.WorldToClip;
     description.CameraPosition = view.CameraPosition;
@@ -443,9 +483,16 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     description.Height = static_cast<uint32>(extent.height());
     description.TargetSamples = settings.Samples;
     description.MaxDepth = settings.MaxDepth;
-    description.RouletteDepth = math::Min(REFERENCE_ROULETTE_DEPTH, settings.MaxDepth);
+    description.RouletteDepth =
+        hasGroom == true ? settings.MaxDepth : math::Min(REFERENCE_ROULETTE_DEPTH, settings.MaxDepth);
     description.Seed = settings.Seed;
     description.CenterRays = settings.ShouldCenterRays;
+    // Fixed probe rays and orthographic views have no aperture.
+    if (settings.Camera.HasPhysicalSettings == true && view.OrthographicCamera == false &&
+        settings.ProbeRays.GetSize() == 0)
+    {
+        description.Lens = MakeReferenceLens(settings.Camera.Resolution.Optics);
+    }
     if (settings.Traversal != renderer::ReferenceTraversal::NativeQueries)
     {
         for (uint32 index = 0; index < scene.AuthoredLights.Count; ++index)
@@ -475,6 +522,7 @@ bool ViewportReferenceCapture::Start(rhi::DeviceHandle device,
     description.ProbeRays = {mProbeRays.GetData(), mProbeRays.GetSize()};
     mDescription = description;
     mDisplay = settings.Display;
+    mCamera = settings.Camera;
     mExtent = extent;
     mSurface = surface;
     // The raster lights surfaces with the Atmosphere's sky and attenuates its Sun; supply RT1 the same inputs.
@@ -549,6 +597,17 @@ bool ViewportReferenceCapture::beginCapture() noexcept
         }
         mDescription.EnvironmentTextureOrNull = &mAtmosphereEnvironment;
         mDescription.Environment = {};
+    }
+    else if (generation.Source.GroomOrNull != nullptr)
+    {
+        const PreviewGroom& groom = *generation.Source.GroomOrNull;
+        mStrands.Spans = {groom.Spans.GetData(), groom.Spans.GetSize()};
+        mStrands.Absorption = groom.Settings.Absorption;
+        mStrands.BacklightDirectionWorld = {0, 0, -1};
+        mStrands.ShouldGroupByStrand = true;
+        mStrands.GeometryByteBudget -= groom.Spans.GetCapacity() * sizeof(renderer::ReferenceStrandSpan);
+        mDescription.Environment = groom.Settings.Backlight;
+        mDescription.StrandsOrNull = &mStrands;
     }
     else if (generation.HasEnvironment == true)
     {
@@ -635,6 +694,8 @@ ViewportReferencePhase ViewportReferenceCapture::Service(uint64 budgetNanosecond
     }
     if (mPhase == ViewportReferencePhase::Failed && mHasCapture == false)
     {
+        mDescription.StrandsOrNull = nullptr;
+        mStrands = {};
         mGeneration.Reset();
     }
 #else
@@ -651,6 +712,8 @@ void ViewportReferenceCapture::Release() noexcept
         static_cast<void>(mGeneration->Renderer.Release(mCapture));
     }
     mDescription.ProbeRays = {};
+    mDescription.StrandsOrNull = nullptr;
+    mStrands = {};
     mProbeRays = {};
     mHasCapture = false;
     mGeneration.Reset();
@@ -906,6 +969,12 @@ QString ViewportReferenceCapture::GetDisplayImagePath(const QString& hdrPath)
     return info.dir().filePath(info.completeBaseName() + QStringLiteral(".png"));
 }
 
+QString ViewportReferenceCapture::GetCameraReportPath(const QString& hdrPath)
+{
+    const QFileInfo info(hdrPath);
+    return info.dir().filePath(info.completeBaseName() + QStringLiteral(".camera.json"));
+}
+
 bool ViewportReferenceCapture::Save(const QString& hdrPath, QString& outError) const
 {
     QByteArray bytes;
@@ -925,6 +994,19 @@ bool ViewportReferenceCapture::Save(const QString& hdrPath, QString& outError) c
     if (png.open(QIODevice::WriteOnly) == false || image.save(&png, "PNG") == false || png.commit() == false)
     {
         outError = QStringLiteral("Could not write %1: %2").arg(pngPath, png.errorString());
+        return false;
+    }
+    if (mCamera.HasPhysicalSettings == false)
+    {
+        return true;
+    }
+    const QString cameraPath = GetCameraReportPath(hdrPath);
+    const QByteArray report =
+        QJsonDocument(MakeCameraReport(mCamera, mDescription.Lens.ApertureDiameterWorld > 0)).toJson();
+    QSaveFile camera(cameraPath);
+    if (camera.open(QIODevice::WriteOnly) == false || camera.write(report) != report.size() || camera.commit() == false)
+    {
+        outError = QStringLiteral("Could not write %1: %2").arg(cameraPath, camera.errorString());
         return false;
     }
     return true;

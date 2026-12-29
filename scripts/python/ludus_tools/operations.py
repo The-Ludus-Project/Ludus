@@ -23,16 +23,16 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from . import descriptor as desc
+from .build_inputs import BuildInputs
 from .buildlock import BuildTreeLock
 from .errors import (
-    BUSY,
     GENERATION_FAILED,
     INVALID_PROJECT,
     ToolingError,
 )
-from .lockfile import LocalSettings, parse_lock_file, parse_local_settings_file, validate_descriptor_lock_agreement
+from .lockfile import parse_lock_file, parse_local_settings_file, validate_descriptor_lock_agreement
 from .project_configuration import launch_arguments
-from .resolve import Resolution, assert_stamp_unchanged, needs_reconfigure, resolve_sdk, write_stamp
+from .resolve import Resolution, resolve_sdk
 from .sdkstore import SdkStore
 
 # Map a descriptor preset to the native flavor and CMake build type.
@@ -86,6 +86,7 @@ def locate_project(path: Path) -> ProjectPaths:
 class ResolvedProject:
     paths: ProjectPaths
     descriptor: desc.Descriptor
+    target: str
     flavor: str
     build_type: str
     resolution: Resolution
@@ -141,10 +142,6 @@ def resolve_project(
 
     requested_target = target_for_profile(preset)
     target_triple = _target_triple_for_lock(lock, flavor, requested_target) or requested_target
-    # Resolve once without the host gate to learn the SDK identity, then (when
-    # enforcing) re-resolve with a host-toolchain reference so an incompatible
-    # compiler/runtime ABI is rejected before configure. Resolving twice is cheap
-    # (metadata + a content stamp) and keeps the precedence logic in one place.
     resolution = resolve_sdk(
         target=target_triple,
         flavor=flavor,
@@ -161,8 +158,7 @@ def resolve_project(
     if missing:
         raise ToolingError(INVALID_PROJECT, f"SDK lacks required components: {sorted(missing)}")
     if enforce_host_toolchain:
-        from .identity import detect_host_toolchain
-
+        from .identity import detect_host_toolchain, require_compatible
         from .project_setup import read_object, preset_for
 
         selected = preset_for(source_dir, preset)
@@ -170,30 +166,24 @@ def resolve_project(
         compiler = next((p.get("cacheVariables", {}).get("CMAKE_CXX_COMPILER")
                          for p in entries if p.get("name") == selected), None)
         host = detect_host_toolchain(resolution.identity, cxx=compiler, strict=True)
-        resolution = resolve_sdk(
-            target=target_triple,
-            flavor=flavor,
-            lock=lock,
-            local_settings=local_settings,
-            store=store,
-            cli_prefix=cli_sdk_prefix,
-            required_features=descriptor.engine.features or None,
-            host=host,
-        )
+        require_compatible(resolution.identity, required_flavor=flavor, reference=host)
     return ResolvedProject(
         paths=paths,
         descriptor=descriptor,
+        target=target_triple,
         flavor=flavor,
         build_type=_build_type(flavor),
         resolution=resolution,
     )
 
 
+TARGET_ALIASES = {"x86_64-linux-gnu": "linux-x64", "arm64-apple-darwin": "macos-arm64",
+                  "x86_64-apple-darwin": "macos-x64"}
+
+
 def _target_triple_for_lock(lock, flavor, target: Optional[str] = None) -> Optional[str]:
-    aliases = {"x86_64-linux-gnu": "linux-x64", "arm64-apple-darwin": "macos-arm64",
-               "x86_64-apple-darwin": "macos-x64"}
     for p in lock.packages:
-        if p.flavor == flavor and (target is None or p.target in (target, aliases.get(target))):
+        if p.flavor == flavor and (target is None or p.target in (target, TARGET_ALIASES.get(target))):
             return p.target
     return None
 
@@ -221,32 +211,6 @@ def _project_cmake(resolved: ResolvedProject) -> str:
 def configure_argv(cmake: str, preset: str, source_dir: Path, build_dir: Path) -> list[str]:
     from .project_setup import preset_for
     return [cmake, "--preset", preset_for(source_dir, preset), "-S", str(source_dir), "-B", str(build_dir)]
-
-
-def _project_configure_argv(cmake: str, resolved: ResolvedProject) -> list[str]:
-    paths = resolved.paths
-    argv = configure_argv(cmake, resolved.descriptor.preset, paths.source_dir, paths.build_dir)
-    if is_visual_studio_profile(resolved.descriptor.preset):
-        # Explicit SDK resolution also takes precedence over a repaired local preset.
-        prefix = resolved.resolution.prefix
-        argv.extend((f"-DCMAKE_PREFIX_PATH={prefix.as_posix()}",
-                     f"-DLudus_DIR={(prefix / 'lib/cmake/Ludus').as_posix()}"))
-    return argv
-
-
-def _project_needs_reconfigure(resolved: ResolvedProject) -> bool:
-    build_dir = resolved.paths.build_dir
-    if needs_reconfigure(build_dir, resolved.resolution):
-        return True
-    if is_visual_studio_profile(resolved.descriptor.preset):
-        from .project_setup import cache_value
-
-        cache = build_dir / "CMakeCache.txt"
-        if not cache.is_file():
-            return True
-        configured_sdk = cache_value(cache, "Ludus_DIR")
-        return not configured_sdk or Path(configured_sdk) != resolved.resolution.prefix / "lib/cmake/Ludus"
-    return False
 
 
 def build_argv(cmake: str, build_dir: Path, target: str, *, configuration: str | None = None) -> list[str]:
@@ -303,91 +267,70 @@ def _validate_selected_presets(cmake: str, resolved: ResolvedProject, env: dict)
 # --- Public operations -------------------------------------------------------
 
 
-def op_configure(resolved: ResolvedProject) -> int:
+def _configure(resolved: ResolvedProject, inputs: BuildInputs, cmake: str, env: dict) -> int:
+    from cmake_targets import query_codemodel
+
+    paths = resolved.paths
+    query_codemodel(paths.build_dir, "ludus-cli")
+    argv = configure_argv(cmake, resolved.descriptor.preset, paths.source_dir, paths.build_dir)
+    argv.extend(inputs.configure_options())
+    code = _run(argv, cwd=paths.source_dir, env=env)
+    if code == 0:
+        inputs.configured(fresh="--fresh" in argv)
+    return code
+
+
+def _operate(resolved: ResolvedProject, *, configure_only: bool = False, run: bool = False) -> int:
     cmake = _project_cmake(resolved)
     env = _sdk_env(resolved.resolution)
     _validate_selected_presets(cmake, resolved, env)
     print(resolved.resolution.describe(), file=sys.stderr)
-    with BuildTreeLock(resolved.paths.build_dir):
-        try:
-            from cmake_targets import query_codemodel  # type: ignore
+    paths = resolved.paths
+    with BuildTreeLock(paths.build_dir):
+        inputs = BuildInputs.select(paths.source_dir, paths.build_dir, resolved.descriptor.preset, resolved.resolution)
+        if configure_only or inputs.stale():
+            if not configure_only:
+                print("SDK inputs changed; reconfiguring", file=sys.stderr)
+            code = _configure(resolved, inputs, cmake, env)
+            if configure_only or code != 0:
+                return code
+        else:
+            inputs.verify()
+        argv = build_argv(cmake, paths.build_dir, resolved.descriptor.target,
+                          configuration=_project_configuration(resolved))
+        code = _run(argv + inputs.build_options(), cwd=paths.source_dir, env=env)
+        if code != 0:
+            if run:
+                print("build failed or was cancelled; refusing to launch a stale binary", file=sys.stderr)
+            return code
+        inputs.built()
+        if not run:
+            return 0
 
-            query_codemodel(resolved.paths.build_dir, "ludus-cli")
-        except Exception:
-            pass  # File API query is best-effort before first configure
-        code = _run(
-            _project_configure_argv(cmake, resolved),
-            cwd=resolved.paths.source_dir,
-            env=env,
-        )
-        if code == 0:
-            write_stamp(resolved.paths.build_dir, resolved.resolution)
-        return code
+        artifact = resolve_artifact(resolved)
+        if not artifact.is_file():
+            raise ToolingError(GENERATION_FAILED, f"Built executable is missing: {artifact}; reconfigure and rebuild")
+        if not os.access(artifact, os.X_OK):
+            raise ToolingError(GENERATION_FAILED, f"resolved artifact is not executable: {artifact}")
+        run_cwd = (paths.project_dir / resolved.descriptor.run_cwd).resolve()
+        try:
+            arguments = launch_arguments(paths.project_dir, resolved.descriptor.run_args)
+        except ValueError as error:
+            raise ToolingError(INVALID_PROJECT, str(error)) from error
+        inputs.verify()
+        return _run([str(artifact), *arguments], cwd=run_cwd, env=env)
+
+
+def op_configure(resolved: ResolvedProject) -> int:
+    return _operate(resolved, configure_only=True)
 
 
 def op_build(resolved: ResolvedProject) -> int:
-    cmake = _project_cmake(resolved)
-    env = _sdk_env(resolved.resolution)
-    _validate_selected_presets(cmake, resolved, env)
-    print(resolved.resolution.describe(), file=sys.stderr)
-    with BuildTreeLock(resolved.paths.build_dir):
-        # Reconfigure if the SDK inputs changed since last configure (mutable
-        # local prefixes). Path equality is insufficient; we compare the stamp.
-        if _project_needs_reconfigure(resolved):
-            print("SDK inputs changed; reconfiguring", file=sys.stderr)
-            try:
-                from cmake_targets import query_codemodel  # type: ignore
-
-                query_codemodel(resolved.paths.build_dir, "ludus-cli")
-            except Exception:
-                pass
-            code = _run(
-                _project_configure_argv(cmake, resolved),
-                cwd=resolved.paths.source_dir,
-                env=env,
-            )
-            if code != 0:
-                return code
-            write_stamp(resolved.paths.build_dir, resolved.resolution)
-        # The SDK must not change under us mid-operation.
-        assert_stamp_unchanged(resolved.paths.build_dir, resolved.resolution)
-        code = _run(
-            build_argv(cmake, resolved.paths.build_dir, resolved.descriptor.target,
-                       configuration=_project_configuration(resolved)),
-            cwd=resolved.paths.source_dir,
-            env=env,
-        )
-        return code
+    return _operate(resolved)
 
 
 def op_run(resolved: ResolvedProject) -> int:
-    # run ensures a successful current build first (E0 build-and-run semantics).
-    with BuildTreeLock(resolved.paths.build_dir):
-        pass  # ensure the tree is free before we start (lock re-taken per op)
-    # A failed OR cancelled build must never launch an older binary (P10). A
-    # nonzero code covers a compile failure; a signal-terminated build yields a
-    # negative (nonzero) code; and a Ctrl-C raises KeyboardInterrupt out of
-    # op_build before we reach here — in every case we return/propagate without
-    # launching.
-    build_code = op_build(resolved)
-    if build_code != 0:
-        print("build failed or was cancelled; refusing to launch a stale binary", file=sys.stderr)
-        return build_code
-
-    artifact = resolve_artifact(resolved)
-    if not artifact.is_file():
-        raise ToolingError(GENERATION_FAILED, f"Built executable is missing: {artifact}; reconfigure and rebuild")
-    if not os.access(artifact, os.X_OK):
-        raise ToolingError(GENERATION_FAILED, f"resolved artifact is not executable: {artifact}")
-
-    run_cwd = (resolved.paths.project_dir / resolved.descriptor.run_cwd).resolve()
-    try:
-        arguments = launch_arguments(resolved.paths.project_dir, resolved.descriptor.run_args)
-    except ValueError as error:
-        raise ToolingError(INVALID_PROJECT, str(error)) from error
-    argv = [str(artifact), *arguments]
-    env = _sdk_env(resolved.resolution)
-    return _run(argv, cwd=run_cwd, env=env)
+    return _operate(resolved, run=True)
 
 
 def resolve_artifact(resolved: ResolvedProject) -> Path:

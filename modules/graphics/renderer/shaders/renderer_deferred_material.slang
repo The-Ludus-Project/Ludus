@@ -24,9 +24,9 @@ GBufferOutput PackDeferredMaterial(in SurfaceSample surface)
     return output;
 }
 #if defined(LUDUS_GRAPH_PROBE_GI) || defined(LUDUS_GRAPH_SURFACE_CHART)
-// Normal-incidence reflectance of dielectrics, as in ShadeMaterial's diffuse Fresnel weight.
+// Normal-incidence reflectance of dielectrics, as in ShadeMaterial's diffuse weight.
 static const float DEFERRED_DIELECTRIC_F0 = 0.04;
-// ShadeMaterial's weight of a baked irradiance in reflected radiance: its Fresnel-weighted Lambert term, or zero when
+// ShadeMaterial's weight of a baked irradiance in reflected radiance: its hemispherical diffuse weight, or zero when
 // the surface faces away from the eye. The resolve adds emission once, so storing a baked term there as this weight
 // keeps the deferred and forward paths' radiance equal while live direct, specular and environment terms still come
 // from the resolve.
@@ -36,8 +36,7 @@ float3 ComputeDeferredBakedDiffuseWeight(in SurfaceSample surface)
     if (nv <= 0)
         return float3(0);
     float3 f0 = lerp(float3(DEFERRED_DIELECTRIC_F0), surface.BaseColor.rgb, surface.Metallic);
-    float3 f = f0 + (1 - f0) * ComputeFifth(1 - nv);
-    return surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - f) / PI;
+    return surface.BaseColor.rgb * (1 - surface.Metallic) * (1 - f0) * ComputeLitDiffuseTransmission(nv) / PI;
 }
 #endif
 #ifdef LUDUS_GRAPH_PROBE_GI
@@ -69,4 +68,7 @@ GBufferOutput PackDeferredSurfaceChartMaterial(in SurfaceSample surface, in Vary
     return output;
 }
 #endif
-[shader("fragment")] GBufferOutput GBufferMain(in Varying input) { return PackDeferredMaterial(SampleMaterial(input)); }
+[shader("fragment")] GBufferOutput GBufferMain(in Varying input)
+{
+    return PackDeferredMaterial(SampleMaterial(input));
+}

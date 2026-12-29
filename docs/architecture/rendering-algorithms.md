@@ -326,6 +326,14 @@ geometry and transport pair. Account for null outcomes and verify density
 replay. An unavailable map rejects that proposal. Ordinary integration can
 remain a separate authored choice.
 
+The [knife-edge slice experiment](../development/render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+audits a proposed replacement with `CheckOpticalOwnership`. The selected
+emitter, detector centre and direct event would require removing both camera
+NEE and continuation hits. Every other connection retains the camera pair.
+Even a disjoint assignment fails the unit check. The detector has no camera
+response, and the relative field model has no equivalent RGB estimator.
+The camera keeps all its paths and the experiment exports power separately.
+
 ### Camera aperture diffraction in Wave Tracing
 
 **Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
@@ -414,11 +422,11 @@ Keep the existing finite scenes available throughout.
 | Viewer | Inspection camera, exposure and displayed quantity | A view of an existing result |
 
 Start with one coherent point light, one wavelength, a thin absorbing mask
-and a passive planar detector. The virtual detector control stores the
-wavelength on the detector. In the proposed [World Data experiment](rendering-workflows.md#send-tagged-knife-edges-to-lusl),
-take it from the monochromatic source and record the resolved wavelength
-with the measurement. Bind it to the incident field and every path. Reject
-conflicting source, detector or graph values and name the fields to reconcile.
+and a passive planar detector. The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
+use the detector control in metres. A source or graph wavelength of zero
+inherits it. Reject a conflicting explicit wavelength before measuring. The
+measured wavelength applies to the incident field and every path and stays
+with the result.
 For relative power use the same medium in both fields. An absolute electric
 field conversion must declare the medium's wave impedance and amplitude
 convention. A soft conducting screen has a different coefficient and reference.
@@ -561,8 +569,9 @@ independently after the same simple scenes pass.
 ## Planar CSG for slit screens
 
 [FoundationGeometry evaluates parallel strips](../modules/foundation/geometry.md#evaluate-a-parallel-slit-screen)
-in plane coordinates. World persistence, viewport editing, provider integration
-and bounded contours remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
+and [rectangular openings](../modules/foundation/geometry.md#evaluate-a-rectangular-opening)
+in plane coordinates. World persistence, viewport editing and provider
+integration remain separate steps in [#4213](https://github.com/The-Ludus-Project/Ludus/issues/4213).
 
 The [slit workflow](rendering-workflows.md#build-single-and-double-slits-in-the-viewport)
 uses constructive solid geometry (CSG) operations on regions of a common
@@ -689,7 +698,8 @@ are outside the parallel-strip evaluator.
 
 #### Boundary topology for rectangular openings
 
-**Proposed in [#4219](https://github.com/The-Ludus-Project/Ludus/issues/4219).**
+[FoundationGeometry evaluates these contours](../modules/foundation/geometry.md#evaluate-a-rectangular-opening).
+The generated World and LUSL sources that expose them are still proposed.
 A rectangular cut varies along both screen axes. Evaluate membership in
 the supporting plane and keep the **oriented contours of the result**.
 The [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
@@ -745,7 +755,8 @@ higher diffraction orders separately. A model that includes endpoint
 effects must identify any overlap before adding a separate corner term.
 Reject an incompatible complete measurement. Label intentional omissions
 in a partial experiment. A corner can still be inspected with no corner
-solver. A checked visibility query may exclude only the owned contact
+solver. `CheckPlanarConsumer` compares declared finite-side and corner support
+with an evaluated boundary. A checked visibility query may exclude only the owned contact
 in the frozen generation, leaving unrelated blockers in force.
 
 ### Planar geometry delivery

@@ -6,6 +6,7 @@
 #include "internal/render_graph_resource_repair.h"
 #include "internal/render_graph_shader_edits.h"
 #include "internal/render_graph_shader_language.h"
+#include "internal/render_graph_shader_structs.h"
 #include "internal/renderer_workspace.h"
 
 #include <ludus/content/render_graph_format/plan.h>
@@ -29,7 +30,6 @@
 #include <QObject>
 #include <QPointer>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QString>
@@ -241,40 +241,6 @@ private:
     RenderGraphJob mJob;
 };
 
-QStringList FindDeclaredStructs(const QByteArray& source)
-{
-    // The picker lists local declarations. Compile Shaders preprocesses the source and verifies its storage layout.
-    static const QRegularExpression COMMENTS_AND_STRINGS(
-        QStringLiteral(R"expression(/\*[\s\S]*?(?:\*/|\z)|//[^\r\n]*|"(?:\\.|[^"\\])*")expression"));
-    static const QRegularExpression STRUCTURE_OR_BRACE(
-        QStringLiteral("\\bstruct\\s+([A-Za-z][A-Za-z0-9_]{0,%1})\\s*\\{|[{}]")
-            .arg(RenderGraphDocument::MAX_IDENTIFIER_LENGTH - 1));
-    QString text = QString::fromUtf8(source);
-    text.replace(COMMENTS_AND_STRINGS, QStringLiteral(" "));
-    QStringList names;
-    foundation::int32 depth = 0;
-    QRegularExpressionMatchIterator tokens = STRUCTURE_OR_BRACE.globalMatch(text);
-    while (tokens.hasNext() == true)
-    {
-        const QRegularExpressionMatch token = tokens.next();
-        if (token.capturedView(0).endsWith(QLatin1Char('{')) == true)
-        {
-            const QString name = token.captured(1);
-            if (depth == 0 && name.isEmpty() == false)
-            {
-                names.append(name);
-            }
-            ++depth;
-        }
-        else if (depth > 0)
-        {
-            --depth;
-        }
-    }
-    names.removeDuplicates();
-    return names;
-}
-
 QStringList FindSharedShaderIncludes(const RenderGraphDocument& document, const QString& target)
 {
     QStringList headers;
@@ -317,7 +283,7 @@ bool ReadBufferDeclaration(CodeEditor& inoutEditor, QLabel& outProblem, QByteArr
     {
         outProblem.setText(DescribePackageCapacity());
     }
-    else if (FindDeclaredStructs(source).isEmpty() == true)
+    else if (FindDeclaredShaderStructs(source).isEmpty() == true)
     {
         outProblem.setText(QStringLiteral("Add a top-level struct definition with a body to use for buffer sizing."));
     }
@@ -769,7 +735,7 @@ void RendererWorkspace::editBufferSizing(QWidget& inoutParent, const BufferSizin
         const QSignalBlocker blocker(type);
         type->clear();
         const QString file = source->currentText();
-        type->addItems(FindDeclaredStructs(mDocument.GetDraft(file)));
+        type->addItems(FindDeclaredShaderStructs(mDocument.GetDraft(file)));
         const foundation::int32 index = type->findText(preferredType);
         type->setCurrentIndex(index < 0 && type->count() == 1 ? 0 : index);
         refresh();
@@ -871,6 +837,12 @@ void RendererWorkspace::editBufferSizing(QWidget& inoutParent, const BufferSizin
                             return;
                         }
                         shaderStruct.insert(QStringLiteral("world_data"), true);
+                        if (previous.contains(QStringLiteral("external_input")) == true)
+                        {
+                            // Dropping the declaration would turn the host's records into an unwritten graph Buffer.
+                            shaderStruct.insert(QStringLiteral("external_input"),
+                                                previous.value(QStringLiteral("external_input")));
+                        }
                     }
                     candidate.insert(QStringLiteral("shader_struct"), shaderStruct);
                 }

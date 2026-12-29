@@ -3,6 +3,7 @@
 
 #include <ludus/content/render_graph_format/plan.h>
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/runtime/resources/scene.h>
 
@@ -58,6 +59,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     extraction.Scene = scene;
     extraction.View = view;
     extraction.View.Atmosphere = scene.GetAtmosphereForView();
+    extraction.View.Rain = scene.Rain;
     extraction.Revision = revision;
     // Authored mesh documents carry no normals, and the forward renderer rejects a mesh without them
     // (issue 3005). Derive them before any geometry is borrowed; the extraction's scene copy owns them.
@@ -172,14 +174,8 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         untexturedMaterial = static_cast<uint32>(extraction.Materials.size());
         extraction.Materials.append(tintMaterial);
     }
-    extraction.MaterialOverrides.reserve(extraction.Scene.Objects.size());
-    for (qsizetype i = 0; i < extraction.Scene.Objects.size(); ++i)
-    {
-        const PreviewObject& object = extraction.Scene.Objects.at(i);
-        if (shouldOmitVoxelChunkMeshes == true && object.IsVoxelChunkMesh == true)
-        {
-            continue;
-        }
+    extraction.MaterialOverrides.reserve(extraction.Scene.Objects.size() + extraction.Scene.FoliageParts.size());
+    const auto appendItem = [&](const PreviewObject& object, uint64 sourceId) -> bool {
         if (object.Mesh < 0 || object.Mesh >= extraction.Scene.Meshes.size())
         {
             outError = QStringLiteral("World object %1 names a missing mesh.").arg(object.Id);
@@ -196,9 +192,25 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
             color = {color.X * tint.X, color.Y * tint.Y, color.Z * tint.Z, color.W * tint.W};
         }
         renderer::RenderGraphItem item;
-        item.SourceId = static_cast<uint64>(i) + 1;
+        item.SourceId = sourceId;
         item.MeshIndex = static_cast<uint32>(object.Mesh);
         item.MeshToWorld = object.Transform;
+        if (object.FoliageOrNull.Get() != nullptr)
+        {
+            if (object.Transform != math::Affine3::Identity() || math::IsFinite(object.FoliageLodPixels) == false ||
+                object.FoliageLodPixels < 0 ||
+                (object.FoliageLodPixels > 0 && object.FoliageLodMesh >= static_cast<uint32>(extraction.Meshes.size())))
+            {
+                outError = QStringLiteral("Foliage part %1 has an invalid transform or LOD. Use the identity transform "
+                                          "and choose an existing coarse mesh or set the pixel threshold to zero.")
+                               .arg(object.Id);
+                return false;
+            }
+            // Borrow the owner from the retained scene copy, never from the caller's draft.
+            item.FoliageOrNull = &object.FoliageOrNull;
+            item.FoliageLodMesh = object.FoliageLodMesh;
+            item.FoliageLodPixels = object.FoliageLodPixels;
+        }
         item.Material.Color = color;
         // An authored masked renderable asks for DefaultStaticMasked techniques whatever its tint.
         const bool isMasked = object.Coverage.Mode == WorldCoverageMode::Masked;
@@ -287,6 +299,30 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         }
         extraction.MaterialOverrides.append(resolvedMaterial);
         extraction.Items.append(item);
+        return true;
+    };
+    for (qsizetype i = 0; i < extraction.Scene.Objects.size(); ++i)
+    {
+        const PreviewObject& object = extraction.Scene.Objects.at(i);
+        if (object.IsSequenceHidden == true || (shouldOmitVoxelChunkMeshes == true && object.IsVoxelChunkMesh == true))
+        {
+            continue;
+        }
+        if (appendItem(object, static_cast<uint64>(i) + 1) == false)
+        {
+            return false;
+        }
+    }
+    // Plants follow every object, so object source IDs and baked charts keep their positions.
+    const qsizetype objectItemCount = extraction.Items.size();
+    for (qsizetype i = 0; i < extraction.Scene.FoliageParts.size(); ++i)
+    {
+        const PreviewObject& plants = extraction.Scene.FoliageParts.at(i).Draw;
+        if (plants.IsSequenceHidden == false &&
+            appendItem(plants, static_cast<uint64>(extraction.Scene.Objects.size() + i) + 1) == false)
+        {
+            return false;
+        }
     }
     // Complete all Qt mutations before publishing views into their shared storage.
     for (qsizetype i = 0; i < extraction.Items.size(); ++i)
@@ -302,6 +338,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
         renderer::AnalyticSurface surface;
         surface.SourceId = source.SourceId;
         surface.Kind = source.Kind;
+        surface.Mask = source.Mask;
         surface.ShapeToWorld = source.ShapeToWorld;
         surface.MaterialIndex = static_cast<uint32>(extraction.Materials.size());
         extraction.Materials.append(material);
@@ -356,8 +393,9 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     }
     // Moving keeps the shared geometry storage the borrowed pointers name.
     if (surfaceBake.isNull() == false && definitionOrNull != nullptr &&
-        definitionOrNull->Objects.GetSize() == static_cast<usize>(extraction.Items.size()) &&
-        surfaceBake->Charts.size() == extraction.Items.size() && extraction.Scene.AlwaysOnLightIds.isEmpty() == false &&
+        definitionOrNull->Objects.GetSize() == static_cast<usize>(extraction.Scene.Objects.size()) &&
+        surfaceBake->Charts.size() == extraction.Scene.Objects.size() &&
+        extraction.Scene.AlwaysOnLightIds.isEmpty() == false &&
         surfaceBake->LightingKey == preview_lighting::MakeKey(scene))
     {
         extraction.SurfaceBake = surfaceBake;
@@ -378,10 +416,12 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                             atlas.Height,
                             rhi::RasterFormat::Rgba8Unorm};
         }
-        for (qsizetype index = 0; index < extraction.Items.size(); ++index)
+        for (qsizetype index = 0; index < objectItemCount; ++index)
         {
             const renderer::RenderGraphItem& item = extraction.Items.at(index);
-            const resources::SceneObject& sourceObject = definitionOrNull->Objects[static_cast<usize>(index)];
+            // Skipped objects draw no item, so find each draw's bake record through its object index.
+            const qsizetype objectIndex = static_cast<qsizetype>(item.SourceId) - 1;
+            const resources::SceneObject& sourceObject = definitionOrNull->Objects[static_cast<usize>(objectIndex)];
             if (scene.GiProbeReceiverIds.contains(sourceObject.SourceId) == true)
             {
                 // Keep the chart table aligned with the draw list. Deferred Baked Lighting passes sample the probe
@@ -393,7 +433,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                 }
                 continue;
             }
-            const WorldSurfaceChart& source = surfaceBake->Charts.at(index);
+            const WorldSurfaceChart& source = surfaceBake->Charts.at(objectIndex);
             renderer::SceneSurfaceChart chart;
             chart.SourceId = item.SourceId;
             chart.MeshToWorld = item.MeshToWorld;
@@ -406,8 +446,26 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                                 source.Format};
             extraction.SurfaceCharts.append(chart);
         }
+        // Bakes hold no plants. An empty chart keeps the table aligned and shades them in realtime.
+        extraction.SurfaceCharts.resize(extraction.Items.size());
     }
     outExtraction = Move(extraction);
     return true;
+}
+bool ExcludeFoliageItems(QVector<renderer::RenderGraphItem>& inoutItems)
+{
+    bool hasFoliage = false;
+    for (renderer::RenderGraphItem& item : inoutItems)
+    {
+        if (item.FoliageOrNull != nullptr)
+        {
+            item.FoliageOrNull = nullptr;
+            item.FoliageLodMesh = 0;
+            item.FoliageLodPixels = 0;
+            item.IsIntentionallyExcluded = true;
+            hasFoliage = true;
+        }
+    }
+    return hasFoliage;
 }
 } // namespace ludus::editor

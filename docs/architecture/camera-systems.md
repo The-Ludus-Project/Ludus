@@ -7,11 +7,11 @@ C0, C1 and C2 have initial runtime implementations, described under
 [C1 runtime and usage](#c1-runtime-and-usage) and
 [C2 runtime and usage](#c2-runtime-and-usage). C4 implements the prepared rail
 and cinematic track adapter. C3 adds [composition and presentation effects](#c3-runtime-and-usage).
-C5 remains proposed, including camera
-effects, optional target-visibility scoring and renderer temporal history.
-C6 to C9 propose the [camera authoring tiers](#camera-authoring-tiers): a
-physical camera model, camera support gear, a cinematography grammar of shot
-resources and context-aware direction.
+C2 also includes optional [target-visibility scoring](#target-visibility-and-scored-recovery).
+C5 remains proposed, including camera effects and renderer temporal history.
+C6 adds the [physical camera model](#physical-camera-model). C7 to C9 propose the
+remaining [camera authoring tiers](#camera-authoring-tiers): camera support gear,
+a cinematography grammar of shot resources and context-aware direction.
 The [World Demo](../examples/world-demo.md) drives one `CameraDirector` in
 [presentation](frame-update.md#presentation-and-rendering) after interpolating the
 player and before extracting the render view. It passes the tick driver's
@@ -364,7 +364,9 @@ region requires an authored zoom-in/letterbox/center policy and a quality flag.
 Arbitrary polygon confinement is a later cook/query service, not a per-frame
 point-in-polygon clamp that ignores the camera footprint. Pixel snapping, when
 requested for pixel art, is a final renderer mapping using actual drawable
-pixels and zoom; it must not quantize nominal follow history.
+pixels and zoom; it must not quantize nominal follow history. `TryPlaceSprite` in
+the [sprite adapter](renderer-systems.md#atlas-backed-sprites) is that mapping: it
+rounds the projected pivot and leaves the camera and actor positions fractional.
 
 ## Damping and continuity
 
@@ -552,7 +554,9 @@ do not guarantee safety against geometry changing after evaluation.
 Target visibility is a separate optional stage. Sample a bounded set of authored
 target points/radii, such as head and torso, and report visible weight. Do not
 confuse scene occlusion with renderer occlusion culling. A brief visibility loss
-can be tolerated without delaying an immediate penetration correction.
+can be tolerated without delaying an immediate penetration correction. The
+implemented stage is described under
+[Target visibility and scored recovery](#target-visibility-and-scored-recovery).
 
 When a game enables recovery, try a small deterministic candidate list: current
 shot, compressed arm, preferred shoulder, alternate shoulder, bounded yaw/pitch
@@ -746,8 +750,9 @@ an explicit XR design and device validation before this path is offered.
 
 ## Camera authoring tiers
 
-Status: proposed (C6 to C9). The rigs, director, rails and Sequencer tracks
-above are the shared base; nothing new in this section is implemented yet.
+Status: the [physical camera model](#physical-camera-model) (C6) is implemented;
+C7 to C9 are proposed. The rigs, director, rails and Sequencer tracks above are
+the shared base.
 
 The camera must be easy for someone who only picks a template and deep enough
 for a cinematographer. Each tier adds capability on top of the tier below it,
@@ -776,8 +781,12 @@ never feed nominal state.
 
 ## Physical camera model
 
-Status: proposed (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)).
-Nothing in this section is implemented yet.
+Status: implemented (C6, [#2939](https://github.com/The-Ludus-Project/Ludus/issues/2939)),
+except for the effects its other [consumers](#consumers) own. The settings,
+validation, derivation and presets are in
+`<ludus/gameplay/camera/physical_camera.hpp>`. Scene sources, Sequencer and the
+Editor author them, and reference captures trace their aperture and focus. The
+viewport does not yet draw their defocus, motion blur, exposure or white balance.
 
 `CameraLens` states only what projection needs: a field of view or visible span
 and the clip planes. Exposure is a separate EV100 value, the reference integrator
@@ -899,7 +908,8 @@ Reference consumers follow the
 [CPU and GPU reference requirement](renderer-systems.md#cpu-and-gpu-reference-implementation-requirement):
 both paths estimate the same lens and shutter integral from the same resolved
 values. Capture output records the settings record, its resolved values and the
-world unit scale beside each image.
+world unit scale beside each image; the Editor writes them as
+[`<base>.camera.json`](../development/editor-workspace.md#capture-through-the-worlds-camera).
 
 For diffraction, extend the resolved optics with the pupil shape, focal
 length and fitted sensor dimensions needed by the renderer. Derive the
@@ -957,15 +967,18 @@ camera when applied; editing the camera afterwards does not change the preset.
 
 ### Editor and authoring
 
-The camera inspector offers Simple and Physical modes. Physical shows the
+The World's [Camera tab](../development/editor-workspace.md#edit-the-worlds-camera)
+offers Simple and Physical modes and shows the
 derived values read-only beside the authored ones: field of view, aperture
-diameter, EV100, exposure time or shutter angle, hyperfocal distance and the
+diameter, EV100, exposure time and shutter angle, hyperfocal distance and the
 near and far limits of acceptable focus. A viewport gesture sets focus distance
-to the picked surface. The viewport's navigation "Focus distance" is the orbit
-distance, not optical focus; rename it to "Orbit distance" in the same change
-that adds optical focus, so the two cannot be confused.
+to the picked surface. The viewport's navigation distance is named "Orbit
+distance", because it is not optical focus. The tab edits the imported scene's
+camera. Camera entities that a project's component schema binds have a field of
+view but no physical settings.
 
-The scene source `camera` object gains an optional `physical` block. A camera
+The scene source `camera` object has an optional
+[`physical` block](scene-source-format.md#physical-camera). A camera
 supplies either `vertical_fov_degrees` or a physical focal length with a sensor,
 not both; import rejects a camera that has both and names the two fields.
 
@@ -1232,11 +1245,11 @@ of unimplemented extension interfaces at phase zero.
 | --- | --- | --- |
 | C0 | Pose/lens/sample contract, fixed and orthographic follow, checked renderer adapter | Projection/viewport agreement, interpolation cadence, no warm update allocations and usable traces |
 | C1 | Orbit/third-person placement, control aim, damping and bounded transitions | Response at multiple rates, selection/override lifecycle, interruption, pause, hitches, target loss and cuts |
-| C2 | Query adapter, boom/movement sweeps, final safety and bounded recovery | Walls/corners/doors, near-plane protection, initial overlap, infeasible regions and failures without publishing invalid poses |
+| C2 | Query adapter, boom/movement sweeps, final safety, bounded recovery and optional target-visibility scores | Walls/corners/doors, near-plane protection, initial overlap, infeasible regions and failures without publishing invalid poses |
 | C3 | Impulses/comfort, group framing and transactional live parameters | Effects independent of gameplay, no accumulated drift, capacities, final effect safety and editor error feedback |
 | C4 (implemented) | Prepared rail and cinematic track adapter | Constant-distance travel, quaternion continuity limits, cuts/seeks/loops and immutable revision lifetime |
 | C5 | Optional shot-quality search and renderer temporal integration | Stable automatic selection, query accounting, split-screen/history isolation and actual temporal image tests |
-| C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics` |
+| C6 | [Physical camera model](#physical-camera-model): settings record, derivation into `CameraLens` and `CameraOptics`, presets, scene source and Sequencer tracks | Derivations against hand-computed values, Game default reproducing current images, validation errors naming the setting, presets passing their own limits, and one consumer reading `CameraOptics`. Implemented |
 | C7 | [Camera support gear](#camera-support-gear): typed supports as placement constraints with dynamics | Limits and dynamics per support, collision and final safety unchanged, nearest-point dolly stability on an arc, Editor previsualization |
 | C8 | [Cinematography grammar](#cinematography-grammar): shot resources, shot sizes from landmarks, typed moves, coverage-rule checks and blocking marks | Shot size against hand-computed distances, dolly zoom holding frame height, 180° and 30° checks with offered fixes, the same shot as a Sequencer clip and a director candidate |
 | C9 | [Context-aware direction](#context-aware-direction): idiom state machines over shot resources driven by game context | Explicit control priority, dwell and score margin, coverage rules across automatic cuts, traced decisions, a third-person exploring/approach/dialogue fixture |
@@ -1569,7 +1582,8 @@ has a shoulder offset.
 If every candidate fails, the last safe eye is held (`HeldPose`) if it passes the
 current region and overlap checks. Otherwise the update fails with `NoValidPose`.
 Shortening toward the anchor keeps the anchor at the same image position and
-preserves the C1 control aim. Target visibility remains separate (issue #2622).
+preserves the C1 control aim. The first candidate accepted here is the base for
+the optional [visibility stage](#target-visibility-and-scored-recovery).
 
 **Movement detour.** The solver backs off from the proposed eye along the
 movement by one guard radius, capped at half the movement. It offsets this
@@ -1608,6 +1622,80 @@ solve keeps the last publication and reports `NoValidPose`, so the game can
 select a fallback or cut to an admissible eye. A later translation impulse that
 would leave the region is suppressed by the director.
 
+### Target visibility and scored recovery
+
+A clear boom does not mean the target is visible: a crate under the boom can hide
+the torso while the anchor stays in view. Enable
+`CameraRigDefinition::Collision.Visibility` and supply up to four target regions
+per update to measure this and let a clearer shoulder win. The stage is off by
+default and needs collision enabled on the same rig.
+
+```cpp
+chase.Definition.Collision.ShouldTryAlternateShoulder = true;
+chase.Definition.Collision.ShouldTryCenteredBoom = true;
+chase.Definition.Collision.Visibility = { .IsEnabled = true, .TargetVisibleWeight = 0.75F };
+director.SetBaseRig(chase);
+// Every update, posed like the followed target and excluded from the query filter:
+const CameraVisibilityTarget body[] = {
+    { .CenterWorld = headWorld, .Radius = 0.13F, .Weight = 0.4F },
+    { .CenterWorld = torsoWorld, .Radius = 0.3F, .Weight = 0.6F },
+};
+frameInput.VisibilityTargets = body;
+director.TryUpdate(frameInput, sample, &trace);
+const CameraVisibilityTrace& visibility = trace.Collision.Visibility;
+```
+
+**Measurement.** A region with a radius takes four thin casts, one to the area
+centroid of each quadrant of the disc facing the eye. The quadrants are turned
+22.5 degrees from the image axes, so a horizontal or vertical blocker edge crosses
+one sample at a time. A region with zero radius takes one cast. Weights are relative
+and `VisibleWeight` is the visible fraction of their sum. Samples outside the image
+still count as visible; the composition component covers framing. The casts use the
+collision adapter and its filter, so glass that stops the camera also hides the
+target. `TryMeasureCameraVisibility` runs the same measurement from any eye.
+
+**Choice.** The mandatory solve above accepts its base first. If the base reaches
+`TargetVisibleWeight`, the stage ends there. Otherwise the remaining enabled
+candidates go through the same boom, movement, region and overlap checks, and each
+safe one gets a `CameraCandidateScore` with separate components:
+
+| Component | Unit |
+| --- | --- |
+| `VisibleWeight` | Fraction of the total region weight |
+| `CompositionError` | Image heights between the weighted target center and its place in the desired shot, at most 1 |
+| `ControlDeviation` | Desired boom lengths from the controlled eye |
+| `Travel` | Desired boom lengths from the last accepted eye |
+
+`Cost` adds the components with the authored `Visibility.Costs`, charging visibility
+only for weight missing below the target. The lowest cost wins and ties keep the
+earlier candidate. The default costs mostly rank views that see equally much. Raise
+the composition, deviation and travel costs to hold the controlled shot through a
+larger loss. The controlled shot returns on the first update in which it reaches the
+target again. There is no switch margin or dwell time yet
+([#2623](https://github.com/The-Ludus-Project/Ludus/issues/2623)), so a choice can
+move the eye by a full shoulder width in one update.
+
+**Safety and capacity.** Visibility never overrides clearance. It cannot accept an
+eye that failed a check, delay a boom shortening or introduce a cut. Its casts have
+their own allowance, `Visibility.MaximumCasts` (at most 48,
+`MAX_CAMERA_VISIBILITY_CASTS`), and never draw on the 16 mandatory queries. When the
+allowance runs out, `Status` is `Exhausted`; when the adapter fails a cast or an
+optional candidate's check, it is `Unavailable`. Both keep the best completely
+measured candidate, or the base, and the update still succeeds. Unmeasured weight is
+reported as `UnknownWeight` and never counts toward `IsTargetMet`. Malformed regions
+are invalid input and fail the update like any other malformed target.
+
+**Evidence.** `ludus_gameplay_camera_tests` compares the sample pattern with the
+analytic coverage of a disc behind a sliding edge (largest error 0.16, against 0.5
+for a center ray) and covers score components, every cast allowance from 0 to 24,
+failed and malformed casts, unsafe alternates, held poses and director publication.
+`ludus_gameplay_camera_physics_tests` replays the chase route with an occluder that
+hides the torso and then the head, judged by a silhouette oracle built from the known
+boxes. The installed SDK consumer repeats that route. See the
+[measurements](camera-systems-gems-review.md#c2-target-visibility-probes).
+
+### Publication and evidence
+
 **Publication.** The constrained pose is published, captured by interrupted
 blends and retained as the last safe eye. A collision cut increments the revision
 with `CameraCutReason::CollisionCorrection`; every other cut re-primes the
@@ -1615,7 +1703,7 @@ collision history. Failures preserve the publication, requests and history, and
 the next accepted update is a `Recovery` cut. `CameraDirectorTrace::Collision`
 records the desired eye, guard radius, scene revision, candidate, safe and
 accepted boom fractions, compression, movement, anchor-obstruction and cut flags,
-the constraining blocker and the query count.
+the constraining blocker, the query count and the visibility stage.
 
 **Evidence.** `ludus_gameplay_camera_tests` checks the solve against exact
 half-space blockers: the guard against rotated near-plane corners for fields of

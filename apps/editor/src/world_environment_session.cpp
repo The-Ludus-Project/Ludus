@@ -9,6 +9,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
 namespace ludus::editor
@@ -43,13 +44,13 @@ QString FormatWind(const math::Vector3d& windWorld)
         .arg(windWorld.Z, 0, 'f', VALUE_DECIMALS);
 }
 
-/// Where a state's weather is read: the centre of its region, or the position clouds are sampled for the whole World.
+/// Where a state's weather is read: the centre of its region, or the reference point for the shared cloud base.
 struct ReadingPosition final
 {
     float64 XWorld = 0;
     float64 ZWorld = 0;
-    /// Whether the clouds the viewport draws are sampled inside the region.
-    bool HasClouds = true;
+    /// Clouds use the regional map, but visual rain still uses the shared reference point.
+    bool HasRainSample = true;
 };
 
 ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
@@ -66,8 +67,8 @@ ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
         const float64 minimumZ = static_cast<float64>(region.BoundsWorld.MinimumZ) / MILLIMETRES_PER_METRE;
         const float64 maximumX = static_cast<float64>(region.BoundsWorld.MaximumX) / MILLIMETRES_PER_METRE;
         const float64 maximumZ = static_cast<float64>(region.BoundsWorld.MaximumZ) / MILLIMETRES_PER_METRE;
-        position.HasClouds = position.XWorld >= minimumX && position.XWorld <= maximumX &&
-                             position.ZWorld >= minimumZ && position.ZWorld <= maximumZ;
+        position.HasRainSample = position.XWorld >= minimumX && position.XWorld <= maximumX &&
+                                 position.ZWorld >= minimumZ && position.ZWorld <= maximumZ;
         position.XWorld = (minimumX + maximumX) / 2;
         position.ZWorld = (minimumZ + maximumZ) / 2;
     }
@@ -77,6 +78,11 @@ ReadingPosition LocateReading(const weather::Climate& climate, uint32 regionId)
 
 bool WorldEnvironmentSession::TryOpen(const QJsonObject& world, const WorldEnvironmentState& state, QString& outError)
 {
+    first_person::PlayableRain rain;
+    if (TryReadWorldRain(world.value(WORLD_RAIN), rain, outError) == false)
+    {
+        return false;
+    }
     weather::WeatherSimulation simulation;
     QString climateProblem;
     if (world.contains(WORLD_CLIMATE) == true)
@@ -103,6 +109,7 @@ bool WorldEnvironmentSession::TryOpen(const QJsonObject& world, const WorldEnvir
                             : 0;
     mState = state;
     mSimulation = foundation::Move(simulation);
+    mRain = rain;
     mClimateProblem = foundation::Move(climateProblem);
     mTick = state.Weather.Tick;
     mIsOpen = true;
@@ -178,9 +185,10 @@ PreviewEnvironment WorldEnvironmentSession::MakeEnvironment() const
     }
     environment.HasCalendar = true;
     environment.UtcDays = GetUtcDays();
-    if (HasWeather() == true && TryResolvePreviewCloudDeck(mSimulation, environment.CloudDeck) == true)
+    if (HasWeather() == true && first_person::TrySamplePlayableClouds(mSimulation, environment.CloudDeck) == true)
     {
         environment.HasWeather = true;
+        environment.Rain = first_person::MakePlayableRain(mRain, mSimulation);
         if (mClimateProblem.isEmpty() == true)
         {
             environment.CloudDisplacementWorld = mSimulation.GetCloudDisplacementWorld();
@@ -221,8 +229,12 @@ QList<EnvironmentChannel> WorldEnvironmentSession::DescribeChannels(const Render
     channels.append(
     {
         .Name = QStringLiteral("Wet surfaces"),
-        .Support = Support::NotSimulated,
-        .Detail = QStringLiteral("Rain does not accumulate on surfaces."),
+        .Value =
+            FormatNumber(static_cast<float64>(mSimulation.GetState().Wetness) * PERCENT / weather::SATURATED_WETNESS,
+                         "%"),
+        .Support = HasWeather() == true ? Support::Shown : Support::Unavailable,
+        .Detail = QStringLiteral(
+            "Exposed film at the cloud sample. Use the default raster graph to see drying. Covered ground stays dry."),
     });
     channels.append(
     {
@@ -258,9 +270,9 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
     }
     const ReadingPosition reading = LocateReading(mSimulation.GetClimate(), mState.Weather.RegionId);
     weather::WeatherSample sample;
-    weather::CloudDeck deck;
+    first_person::PlayableClouds clouds;
     if (mSimulation.TrySample(reading.XWorld, reading.ZWorld, sample) != weather::WeatherSimulationStatus::Success ||
-        TryResolvePreviewCloudDeck(mSimulation, deck) == false)
+        first_person::TrySamplePlayableClouds(mSimulation, clouds) == false)
     {
         inoutChannels.append(
         {
@@ -275,15 +287,16 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
     const Support cloudSupport = canDrawClouds == true ? Support::Shown : Support::Unavailable;
     const QString cloudDetail =
         canDrawClouds == false ? QStringLiteral("Add an Atmosphere to the World to draw its clouds.")
-        : reading.HasClouds == false
-            ? QStringLiteral("Clouds use the weather at the World origin, which is outside this region.")
+        : clouds.Map.IsEnabled == true
+            ? QStringLiteral("The viewport blends a 3 × 3 weather grid. Coverage here is the local reading. "
+                             "The cloud base is shared across the World.")
             : QString();
     inoutChannels.append(
     {
         .Name = QStringLiteral("Clouds"),
         .Value = QStringLiteral("%1% cover, base %2 m")
-                     .arg(deck.Coverage * PERCENT, 0, 'f', 0)
-                     .arg(deck.BaseAboveReferenceMetres, 0, 'f', 0),
+                     .arg(conditions.CloudCoverage * PERCENT, 0, 'f', 0)
+                     .arg(clouds.Deck.BaseAboveReferenceMetres, 0, 'f', 0),
         .Support = cloudSupport,
         .Detail = cloudDetail,
     });
@@ -316,8 +329,10 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
     {
         .Name = QStringLiteral("Rain"),
         .Value = FormatNumber(conditions.PrecipitationMillimetresPerHour, "mm/h"),
-        .Support = Support::SimulatedOnly,
-        .Detail = QStringLiteral("Falling rain is not drawn."),
+        .Support = mRain.ParticleBudget > 0 && reading.HasRainSample == true ? Support::Shown : Support::SimulatedOnly,
+        .Detail = QStringLiteral("The default raster graph draws up to %1 drops using rainfall at the World reference "
+                                 "point. The roof blocks rain below it.")
+                      .arg(mRain.ParticleBudget),
     });
     inoutChannels.append(
     {

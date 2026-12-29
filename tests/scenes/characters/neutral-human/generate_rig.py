@@ -516,6 +516,186 @@ def make_reach():
     }
 
 
+IDLE_RATE, IDLE_SAMPLES = 16, 32
+IDLE_DROP = -0.02  # leg lengths; keeps the knees off their straight limit
+
+
+def level_feet(sample, shift, goals, pitches=None):
+    """Bend each leg so its ankle reaches a component-space goal, then turn the foot to its rest attitude."""
+    for side, guess in (("left", (0.4, 0.0, -0.7)), ("right", (0.4, 0.0, -0.7))):
+
+        def residual(angles, side=side):
+            trial = dict(sample)
+            trial[f"{side}-hip"] = turn(x=angles[0], z=angles[1])
+            trial[f"{side}-knee"] = turn(x=angles[2])
+            return subtract(pose(trial, shift)[f"{side}-ankle"][1], goals[side])
+
+        hip_x, hip_z, knee_x = solve(residual, guess)
+        sample[f"{side}-hip"] = turn(x=hip_x, z=hip_z)
+        sample[f"{side}-knee"] = turn(x=knee_x)
+        frames = pose(sample, shift)
+        attitude = rotate_about(X_AXIS, pitches[side] if pitches else 0.0)
+        wanted = multiply(transpose(frames[f"{side}-knee"][0]), multiply(attitude, REST[f"{side}-ankle"][0]))
+        sample[f"{side}-ankle"] = multiply(transpose(LOCAL[f"{side}-ankle"][0]), wanted)
+
+
+def make_document(name, clip, samples, pelvis, rate, count, wrap="loop", travel=0, contacts=()):
+    return {
+        "schema": 1,
+        "motion": f"ludus/neutral-adult/{name}",
+        "revision": 1,
+        "clipId": clip,
+        "rig": "ludus/neutral-adult/rig",
+        "rigRevision": 1,
+        "attribution": ATTRIBUTION,
+        "license": LICENSE,
+        "wrap": wrap,
+        "durationSeconds": count / rate,
+        "sampleRateHertz": rate,
+        "travel": [0, travel],
+        "contacts": list(contacts),
+        "rootOffsets": pelvis,
+        "trackOrder": list(samples[0]),
+        "tracks": make_track(samples),
+    }
+
+
+def make_idle():
+    """Quiet standing with one breath per loop and both soles planted."""
+    samples, pelvis = [], []
+    for index in range(IDLE_SAMPLES):
+        breath = math.sin(2 * math.pi * index / IDLE_SAMPLES)
+        offset = (0.0, IDLE_DROP + 0.003 * breath, 0.0)
+        pelvis.append([round(v, 7) for v in offset])
+        sample = {
+            "spine": turn(x=0.01 + 0.008 * breath),
+            "left-shoulder": turn(z=0.03),
+            "left-elbow": turn(x=0.2),
+            "right-shoulder": turn(z=-0.03),
+            "right-elbow": turn(x=0.2),
+        }
+        level_feet(sample, scale(offset, LEG), {side: REST[f"{side}-ankle"][1] for side in ("left", "right")})
+        samples.append(sample)
+    seconds = IDLE_SAMPLES / IDLE_RATE
+    contacts = [
+        {"socket": f"{side}-sole", "beginSeconds": 0, "endSeconds": seconds, "ground": True}
+        for side in ("left", "right")
+    ]
+    return make_document("idle", 203, samples, pelvis, IDLE_RATE, IDLE_SAMPLES, contacts=contacts)
+
+
+RUN_RATE, RUN_SAMPLES = 64, 40
+RUN_TRAVEL = 1.9  # leg lengths per cycle
+RUN_DROP = -0.1  # leg lengths; the planted leg stays bent at the ends of its stance
+RUN_STANCE = 0.35  # below one half, so both feet leave the ground between steps
+
+
+def make_run():
+    """A run whose stance and swing follow the walk's construction, with a flight phase and a toe-down recovery."""
+    travel = RUN_TRAVEL * LEG
+    samples, pelvis = [], []
+    for index in range(RUN_SAMPLES):
+        phase = index / RUN_SAMPLES
+        # Lowest in the middle of each stance and highest in flight.
+        bounce = -0.025 * math.cos(4 * math.pi * (phase - RUN_STANCE / 2))
+        offset = (0.0, RUN_DROP + bounce, 0.0)
+        pelvis.append([round(v, 7) for v in offset])
+        twist = math.sin(2 * math.pi * (phase + 0.08))
+        sample = {
+            "pelvis": turn(x=0.05, y=0.10 * twist),
+            "spine": turn(x=0.12, y=-0.09 * twist),
+            "chest": turn(x=0.03, y=-0.13 * twist),
+        }
+        goals, pitches = {}, {}
+        for side, start, sign in (("left", 0.0, 1), ("right", 0.5, -1)):
+            sample[f"{side}-shoulder"] = turn(x=-0.7 * twist * sign)
+            sample[f"{side}-elbow"] = turn(x=1.35 - 0.25 * twist * sign)
+            local = (phase - start) % 1
+            if local <= RUN_STANCE:
+                along, lift, pitch = travel * (RUN_STANCE / 2 - local), 0.0, 0.0
+            else:
+                t = (local - RUN_STANCE) / (1 - RUN_STANCE)
+                along = travel * (-RUN_STANCE / 2 + RUN_STANCE * smooth(t))
+                rise = math.sin(math.pi * t) ** 2
+                lift = 0.24 * rise * (1.25 - 0.5 * t)
+                pitch = rise * (1.1 - 1.5 * t)
+            goals[side] = add(REST[f"{side}-ankle"][1], (0.0, lift, along))
+            pitches[side] = pitch
+        level_feet(sample, scale(offset, LEG), goals, pitches)
+        samples.append(sample)
+    seconds = RUN_SAMPLES / RUN_RATE
+    contacts = [
+        {"socket": f"{side}-sole", "beginSeconds": start * seconds, "endSeconds": (start + RUN_STANCE) * seconds, "ground": True}
+        for side, start in (("left", 0.0), ("right", 0.5))
+    ]
+    return make_document("run", 204, samples, pelvis, RUN_RATE, RUN_SAMPLES, travel=RUN_TRAVEL, contacts=contacts)
+
+
+HOLD_RATE, HOLD_SAMPLES = 16, 32
+# The main grip and the pointing direction of a two-handed tool, in component metres and radians.
+CARRY_GRIP, CARRY_YAW, CARRY_PITCH = (-0.16, 1.12, 0.20), 0.62, -0.62
+AIM_GRIP = (-0.13, 1.29, 0.27)
+FORE_GRIP = 0.23  # metres from the main grip along the tool
+HAND_ARMS = {"right": {"twist": -0.7, "guess": (0.4, -0.3, 1.9)}, "left": {"twist": 0.2, "guess": (0.7, -0.35, 1.2)}}
+
+
+def rest_socket(name):
+    joint, vertices, offset = SOCKETS[name][1:]
+    centre = scale([sum(POSITIONS[vertex][axis] for vertex in vertices) for axis in range(3)], 1 / len(vertices))
+    return joint, add(centre, offset)
+
+
+def hold_tool(sample, grip, rotation, hands):
+    """Place both hands on a tool. Without hand frames the wrists stay straight and define them."""
+    reached = {}
+    for side in ("right", "left"):
+        joint, socket = rest_socket(f"{side}-grip")
+        goal = grip if side == "right" else add(grip, apply(rotation, (0.0, 0.0, FORE_GRIP)))
+        arm = HAND_ARMS[side]
+
+        def place_arm(angles, side=side, arm=arm):
+            trial = dict(sample)
+            trial[f"{side}-shoulder"] = turn(x=angles[0], y=arm["twist"], z=angles[1])
+            trial[f"{side}-elbow"] = turn(x=angles[2])
+            if hands:
+                elbow = pose(trial, (0, 0, 0))[f"{side}-elbow"][0]
+                trial[f"{side}-wrist"] = multiply(
+                    transpose(LOCAL[f"{side}-wrist"][0]), multiply(transpose(elbow), multiply(rotation, hands[side]))
+                )
+            return trial
+
+        angles = solve(
+            lambda angles: subtract(place(pose(place_arm(angles), (0, 0, 0)), joint, socket), goal), arm["guess"]
+        )
+        sample.update(place_arm(angles))
+        reached[side] = pose(sample, (0, 0, 0))[f"{side}-wrist"][0]
+    return reached
+
+
+def make_holds():
+    """The two-handed carry and aim. Both keep the hands' frames fixed to the tool."""
+    aim, carry = [], []
+    hands = None
+    for index in range(HOLD_SAMPLES):
+        breath = math.sin(2 * math.pi * index / HOLD_SAMPLES)
+        sample = {"chest": turn(x=0.05 + 0.006 * breath, y=-0.30), "neck": turn(x=-0.03, y=0.28)}
+        straight = hold_tool(sample, AIM_GRIP, rotate_about(X_AXIS, 0.0), hands)
+        if hands is None:
+            hands = straight
+            sample = {"chest": sample["chest"], "neck": sample["neck"]}
+            hold_tool(sample, AIM_GRIP, rotate_about(X_AXIS, 0.0), hands)
+        aim.append(sample)
+        sample = {"chest": turn(x=0.02 + 0.012 * breath, y=-0.12), "neck": turn(y=0.10)}
+        direction = multiply(rotate_about(Y_AXIS, CARRY_YAW), rotate_about(X_AXIS, CARRY_PITCH))
+        hold_tool(sample, add(CARRY_GRIP, (0.0, 0.003 * breath, 0.0)), direction, hands)
+        carry.append(sample)
+    pelvis = [[0, 0, 0]] * HOLD_SAMPLES
+    return (
+        make_document("carry", 205, carry, pelvis, HOLD_RATE, HOLD_SAMPLES),
+        make_document("aim", 206, aim, pelvis, HOLD_RATE, HOLD_SAMPLES),
+    )
+
+
 def format_motion(motion):
     rows = {name: motion["tracks"][name] for name in motion["trackOrder"]}
     head = {key: value for key, value in motion.items() if key not in ("tracks", "rootOffsets")}
@@ -526,7 +706,7 @@ def format_motion(motion):
         value, end = json.JSONDecoder().raw_decode(text, begin)
         compact = (
             "[\n    " + ",\n    ".join(json.dumps(item) for item in value) + "\n  ]"
-            if key == "contacts"
+            if key == "contacts" and value
             else json.dumps(value)
         )
         text = text[:begin] + compact + text[end:]
@@ -627,11 +807,16 @@ def main():
     parser.add_argument("--check", action="store_true", help="fail when a stored document is stale; write nothing")
     arguments = parser.parse_args()
     skin = format_skin()
+    carry, aim = make_holds()
     documents = {
         "rig-skin.json": skin,
         "rig.json": format_rig(make_rig(hashlib.sha256(skin.encode("utf-8")).hexdigest())),
         "motions/walk.json": format_motion(make_walk()),
         "motions/reach.json": format_motion(make_reach()),
+        "motions/idle.json": format_motion(make_idle()),
+        "motions/run.json": format_motion(make_run()),
+        "motions/carry.json": format_motion(carry),
+        "motions/aim.json": format_motion(aim),
     }
     if arguments.check:
         stale = [name for name, text in documents.items() if (HERE / name).read_bytes() != text.encode("utf-8")]

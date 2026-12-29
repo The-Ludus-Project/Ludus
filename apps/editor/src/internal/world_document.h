@@ -78,6 +78,17 @@ public:
     [[nodiscard]] bool Load(const QByteArray& bytes, QString& error);
     [[nodiscard]] bool New(QString& error);
     void Clear();
+    /// Name the directory that files a World refers to are relative to: the one that holds, or will hold, its file.
+    /// Not part of the document; copies keep it.
+    LUDUS_INLINE void SetDirectory(const QString& directory)
+    {
+        mDirectory = directory;
+    }
+    /// Directory passed to SetDirectory; empty for a World without a file.
+    [[nodiscard]] LUDUS_INLINE const QString& GetDirectory() const noexcept
+    {
+        return mDirectory;
+    }
     [[nodiscard]] bool Loaded() const noexcept
     {
         return Loaded_;
@@ -186,6 +197,11 @@ public:
     [[nodiscard]] QString GetHierarchyParent(const QJsonObject& entity) const;
     /// Resolve an accepted transform-only hinge chain. An empty key gives identity.
     [[nodiscard]] foundation::math::TransformTRS GetHingeToWorld(QString key) const;
+    /// Placement of an entity whose transform component the World's preview descriptor names.
+    /// @param binding The descriptor's transform binding: its `component` and semantic `properties` names.
+    /// @param components The entity's component values.
+    /// @return Position, rotation, scale and an identity basis, or an empty object when either input has none.
+    [[nodiscard]] static QJsonObject MakeBoundPlacement(const QJsonObject& binding, const QJsonObject& components);
     /// Local gizmo and sequence placement for a scene slot, built-in primitive or hinge.
     [[nodiscard]] QJsonObject GetObjectPlacement(const QJsonObject& entity) const;
     [[nodiscard]] static QJsonArray MakeGizmoDegrees(foundation::math::Quaternion rotationMesh);
@@ -219,9 +235,16 @@ public:
     /// @param generatedEntities Complete authored entity records the import adds beside the cooked
     /// objects in the same transaction, such as MakeImportedApertures' apertures. A record whose ID
     /// an entity already has is skipped, so a reimport keeps that entity and its edits.
-    [[nodiscard]] bool
-    ImportScene(const QJsonObject& level, QString& outError, const QJsonArray& generatedEntities = {});
+    /// @param importPlan SceneCook's import_plan for a glTF source, or empty. It refreshes the mesh, material and
+    /// source record of the entities it matched, hidden ones included, and adds the components the source declares;
+    /// see ApplyImportPlan.
+    [[nodiscard]] bool ImportScene(const QJsonObject& level,
+                                   QString& outError,
+                                   const QJsonArray& generatedEntities = {},
+                                   const QJsonObject& importPlan = {});
     [[nodiscard]] QJsonObject SceneLevel() const;
+    /// Level objects of the hidden instances that SceneLevel() leaves out, so an import can match them too.
+    [[nodiscard]] QJsonArray GetHiddenSceneObjects() const;
     /// Map all current and future slots of a logical source material in one World history entry.
     [[nodiscard]] bool MapSceneMaterial(const QString& source, const QString& replacement, QString& outError);
     /// Create or replace the material that stands in for an imported material in every current and future slot that
@@ -244,10 +267,12 @@ public:
     [[nodiscard]] QJsonObject GetSharedCoating(const QString& material) const;
     /// Set the World-owned instance shared by inherited slots of this material as one undo step.
     [[nodiscard]] bool SetSharedCoating(const QString& material, const QJsonObject& coating, QString& outError);
-    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov) as one undo
+    /// Replace the scene level's start view (`scene.camera`: eye, target, up, fov and physical) as one undo
     /// step. Fails without a scene level or when the World's validation rejects the camera;
     /// failure preserves the draft and history, and an unchanged camera adds no history.
-    [[nodiscard]] bool SetSceneStartView(const QJsonObject& camera, QString& outError);
+    /// @param commandName Static text naming the step in Undo.
+    [[nodiscard]] bool
+    SetSceneStartView(const QJsonObject& camera, QString& outError, const char* commandName = "Set Start View");
     /// Imported light sources this World switches off (the root `disabled_lights` list), in
     /// canonical order. Empty for Worlds without a scene level or without disabled sources.
     [[nodiscard]] LightSwitchSet GetLightSwitches() const;
@@ -293,6 +318,8 @@ public:
     /// @param shouldRemoveWeatherStart Also remove the starting weather in the same step, for a climate it does not fit
     /// (CanKeepWeatherStart).
     [[nodiscard]] bool SetClimate(const QJsonValue& climate, QString& outError, bool shouldRemoveWeatherStart = false);
+    /// Commit validated rain controls independently of the climate and starting weather.
+    [[nodiscard]] bool SetRain(const QJsonObject& settings, QString& outError);
     /// Whether the World's starting weather, if any, still names a preset and region of climate.
     [[nodiscard]] bool CanKeepWeatherStart(const QJsonValue& climate) const;
     /// Start Play in an environment, as one undoable "Set Starting Environment" step: its weather, and its date and
@@ -355,6 +382,7 @@ private:
                                        QJsonObject& outCandidate,
                                        QString& outError) const;
     QSharedPointer<const WorldPropertySession> mPropertySession;
+    QString mDirectory;
     QStringList mProjectTags;
     QJsonObject Schema_;
     QJsonObject Draft_;

@@ -6,17 +6,25 @@
 #include "internal/voxel_edit_session.h"
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_aperture.h"
+#include "internal/world_camera.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_document.h"
+#include "internal/world_foliage.h"
+#include "internal/world_foliage_cook.h"
+#include "internal/world_foliage_scene.h"
+#include "internal/world_planar_mask.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
+#include "internal/world_static_groom.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_layers.h"
 #include "internal/world_virtual_detector.h"
 #include "internal/world_visibility.h"
 #include "internal/world_weather_start.h"
+
+#include <ludus/gameplay/playable_world/playable_rain.h>
 
 #include <ludus/content/scene_format/limits.h>
 #include <ludus/content/scene_format/luscn.h>
@@ -40,8 +48,8 @@
 #include <ludus/foundation/memory/owned_object.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/parsing/json.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/weather/climate.h>
-#include <ludus/gameplay/weather/cloud_deck.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
@@ -246,15 +254,61 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
         }
         object.Surface = object.Surface >= 0 ? retainedIndices[object.Surface] : -1;
     }
+    // Plant surfaces are always textured.
+    for (PreviewFoliagePart& part : inoutScene.FoliageParts)
+    {
+        part.Draw.Surface = retainedIndices[part.Draw.Surface];
+    }
     inoutScene.Surfaces = foundation::Move(retained);
 }
 
+/// Cook a terrain's foliage at its World scale. A terrain without layers leaves an empty build.
+[[nodiscard]] bool CookTerrainFoliage(const QJsonObject& recipe,
+                                      const math::TransformTRS& localToParent,
+                                      const math::Affine3& parentToWorld,
+                                      const TerrainBuild& terrain,
+                                      WorldFoliageBuild& inoutBuild,
+                                      QString& outError)
+{
+    WorldFoliageSettings settings;
+    if (ReadWorldFoliage(recipe, settings, outError) == false)
+    {
+        return false;
+    }
+    float32 scale = 1;
+    if (settings.Layers.isEmpty() == false)
+    {
+        math::Affine3 terrainToWorld;
+        if (math::TryToAffine3(localToParent, WORLD_TRANSFORM_TOLERANCE, terrainToWorld) != math::MathStatus::Success)
+        {
+            outError = QStringLiteral("Enter a finite terrain transform with nonzero scales.");
+            return false;
+        }
+        terrainToWorld = math::Compose(parentToWorld, terrainToWorld);
+        if (TryGetWorldFoliageScale(terrainToWorld, scale, outError) == false)
+        {
+            return false;
+        }
+    }
+    return RefreshWorldFoliage(terrain, settings, scale, inoutBuild, outError);
+}
 /// Carry the authored snapshot's bindings, cameras, luminaires and medium into a composed scene, and fold the authored
 /// identities into its own so that an authored edit is a new scene.
 void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
 {
     inoutScene.TerrainMaterials = authored.TerrainMaterials;
     inoutScene.TerrainWaterLines = authored.TerrainWaterLines;
+    inoutScene.Foliage = authored.Foliage;
+    // A composed packet names its parts by index; the snapshot still has their terrain and species.
+    if (inoutScene.FoliageParts.size() == authored.FoliageParts.size())
+    {
+        for (qsizetype index = 0; index < authored.FoliageParts.size(); ++index)
+        {
+            inoutScene.FoliageParts[index].Draw.Id = authored.FoliageParts[index].Draw.Id;
+            inoutScene.FoliageParts[index].Draw.Name = authored.FoliageParts[index].Draw.Name;
+            inoutScene.FoliageParts[index].TerrainId = authored.FoliageParts[index].TerrainId;
+        }
+    }
     inoutScene.StaticColliderEntityIds = authored.StaticColliderEntityIds;
     inoutScene.RenderableBinding = authored.RenderableBinding;
     inoutScene.TransformBinding = authored.TransformBinding;
@@ -264,6 +318,13 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.LightBinding = authored.LightBinding;
     inoutScene.LightFixtures = authored.LightFixtures;
     inoutScene.LightNames = authored.LightNames;
+    // Keep the cooked placement (including any fixture transform) and restore only the optical metadata.
+    inoutScene.LightWavelengthsWorld = authored.LightWavelengthsWorld;
+    for (uint32 i = 0; i < inoutScene.AuthoredLights.Count; ++i)
+    {
+        rr::DirectLight& light = inoutScene.AuthoredLights.Lights[i];
+        light.WavelengthWorld = inoutScene.LightWavelengthsWorld.value(light.SourceId);
+    }
     inoutScene.RasterUnshadowedLightIds = authored.RasterUnshadowedLightIds;
     inoutScene.AlwaysOnLightIds = authored.AlwaysOnLightIds;
     inoutScene.ProbeGrid = authored.ProbeGrid;
@@ -279,6 +340,8 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.DistanceFields = authored.DistanceFields;
     inoutScene.Detector = authored.Detector;
     inoutScene.Medium = authored.Medium;
+    inoutScene.GroomOrNull = authored.GroomOrNull;
+    inoutScene.Rain = authored.Rain;
     inoutScene.Atmosphere = authored.Atmosphere;
     inoutScene.IsAtmosphereSunSwitchedOff = authored.IsAtmosphereSunSwitchedOff;
     inoutScene.IsAtmosphereMoonSwitchedOff = authored.IsAtmosphereMoonSwitchedOff;
@@ -915,7 +978,7 @@ bool LoadVoxel(const QString& root,
     return true;
 }
 
-/// Preview descriptor binding of an analytic sphere, plane or half-plane.
+/// Preview descriptor binding of an analytic sphere, plane, half-plane or planar mask.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
 
 /// Read the constant base colour, Metallic and Roughness that a surface without a mesh carries in its component.
@@ -997,9 +1060,19 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     {
         surface.Kind = rr::AnalyticSurfaceKind::HalfPlane;
     }
+    else if (IsWorldPlanarMask(values) == true)
+    {
+        surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
+        if (ReadWorldPlanarMask(values, surface.Mask, outError) == false)
+        {
+            return false;
+        }
+    }
     else
     {
-        return Fail(outError, QStringLiteral("choose the Sphere, Plane or Half Plane shape for the Analytic Surface."));
+        return Fail(outError,
+                    QStringLiteral("choose the Sphere, Plane, Half Plane or Planar Mask shape for the Analytic "
+                                   "Surface."));
     }
     if (ReadConstantMaterial(values, surface) == false)
     {
@@ -1024,6 +1097,8 @@ uint32 EncodeAnalyticKind(rr::AnalyticSurfaceKind kind) noexcept
             return format::ANALYTIC_PLANE;
         case rr::AnalyticSurfaceKind::HalfPlane:
             return format::ANALYTIC_HALF_PLANE;
+        case rr::AnalyticSurfaceKind::PlanarMask:
+            return format::ANALYTIC_PLANAR_MASK;
         case rr::AnalyticSurfaceKind::Sphere:
             break;
     }
@@ -1210,59 +1285,23 @@ void ExtractWorldCloudLayer(const QJsonObject& properties,
 constexpr float32 CLIMATE_CLOUD_SIZE_METRES = rr::CloudLayerWeather::MAX_LAYER_SIZE_METRES;
 constexpr float32 CLIMATE_CLOUD_EDGE_FADE_METRES = 30000;
 
-/// Put resolved weather into an atmosphere's cloud layer: the deck, and the layer's movement along its own axes.
-void SetWeatherClouds(const gameplay::weather::CloudDeck& deck,
-                      const math::Vector3d& displacementWorld,
-                      rr::AtmosphereDescription& inoutAtmosphere)
-{
-    rr::CloudLayerDescription& clouds = inoutAtmosphere.Clouds;
-    clouds.BaseHeightMetres =
-        static_cast<float32>(gameplay::weather::ComputeCloudBaseAboveAnchorMetres(inoutAtmosphere.SurfaceAnchorWorld,
-                                                                                  inoutAtmosphere.SurfaceUpWorld,
-                                                                                  deck));
-    clouds.ThicknessMetres = static_cast<float32>(deck.ThicknessMetres);
-    clouds.Density = static_cast<float32>(deck.DensityScale);
-    clouds.ExtinctionPerMetre = static_cast<float32>(deck.ExtinctionPerMetre);
-    clouds.Weather.Coverage = static_cast<float32>(deck.Coverage);
-    clouds.Weather.Type = static_cast<float32>(deck.Type);
-    // The renderer's layer frame (TryPackCloudLayer): +X is the cloud axis made perpendicular to up, +Z is X x up.
-    math::Vector3 upWorld;
-    math::Vector3 axisXWorld;
-    if (math::TryNormalize(inoutAtmosphere.SurfaceUpWorld, upWorld) == math::MathStatus::Success &&
-        math::TryNormalize(clouds.AxisXWorld - upWorld * math::Dot(clouds.AxisXWorld, upWorld), axisXWorld) ==
-            math::MathStatus::Success)
-    {
-        const math::Vector3 axisZWorld = math::Cross(axisXWorld, upWorld);
-        const auto project = [&displacementWorld](math::Vector3 axisWorld) {
-            return displacementWorld.X * static_cast<float64>(axisWorld.X) +
-                   displacementWorld.Y * static_cast<float64>(axisWorld.Y) +
-                   displacementWorld.Z * static_cast<float64>(axisWorld.Z);
-        };
-        clouds.Weather.DisplacementXMetres = project(axisXWorld);
-        clouds.Weather.DisplacementZMetres = project(axisZWorld);
-    }
-}
-
 /// With a World climate, its weather drives the Atmosphere's cloud layer in place of the Atmosphere's manual cloud
-/// fields. The layer shows the weather at Play's first tick (WORLD_WEATHER_START), sampled where every cloud consumer
-/// samples it (GetCloudDeckSamplePosition). The climate's temperature and humidity describe the air at the World
+/// fields. The shared sampling path resolves regional controls and the reference deck at Play's first tick
+/// (WORLD_WEATHER_START). The climate's temperature and humidity describe the air at the World
 /// origin, so the deck's base is the lifting condensation level above the origin's height over the Atmosphere anchor.
-/// The Environment tool reports a climate that cannot be cooked; the manual layer then stays.
-void ApplyWorldClimateClouds(const WorldDocument& world,
+/// Cloud displacement and the exposed film come from one replay of the saved World clock.
+void ApplyWorldClimateClouds(const gameplay::weather::WeatherSimulation& simulation,
                              const math::TransformTRS& placement,
                              rr::AtmosphereDescription& inoutAtmosphere)
 {
-    gameplay::weather::WeatherSimulation simulation;
-    gameplay::weather::CloudDeck deck;
-    QString error;
-    if (world.Draft().contains(WORLD_CLIMATE) == false ||
-        TryMountWorldStartWeather(world.Draft(), simulation, error) == false ||
-        TryResolvePreviewCloudDeck(simulation, deck) == false)
+    first_person::PlayableClouds deck;
+    if (simulation.IsMounted() == false || first_person::TrySamplePlayableClouds(simulation, deck) == false)
     {
         return;
     }
     using Clouds = rr::CloudLayerDescription;
-    inoutAtmosphere.Clouds =
+    rr::AtmosphereDescription candidate = inoutAtmosphere;
+    candidate.Clouds =
     {
         .IsEnabled = true,
         .SizeXMetres = CLIMATE_CLOUD_SIZE_METRES,
@@ -1278,10 +1317,16 @@ void ApplyWorldClimateClouds(const WorldDocument& world,
             .FeatureSizeMetres = rr::CloudLayerWeather::DEFAULT_FEATURE_SIZE_METRES,
         },
     };
-    SetWeatherClouds(deck, simulation.GetCloudDisplacementWorld(), inoutAtmosphere);
+    if (first_person::TryApplyPlayableClouds(deck, simulation.GetCloudDisplacementWorld(), candidate) == true)
+    {
+        inoutAtmosphere.Clouds = candidate.Clouds;
+    }
 }
 
-void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& transformBinding, RenderScene& inoutScene)
+void ExtractWorldAtmosphere(const WorldDocument& world,
+                            const QJsonObject& transformBinding,
+                            const gameplay::weather::WeatherSimulation& simulation,
+                            RenderScene& inoutScene)
 {
     if (world.HasBuiltInSchema() == false)
     {
@@ -1341,7 +1386,7 @@ void ExtractWorldAtmosphere(const WorldDocument& world, const QJsonObject& trans
         .ShouldLightScene = true,
     };
     ExtractWorldCloudLayer(properties, placement, inoutScene.Atmosphere.Clouds);
-    ApplyWorldClimateClouds(world, placement, inoutScene.Atmosphere);
+    ApplyWorldClimateClouds(simulation, placement, inoutScene.Atmosphere);
     inoutScene.Atmosphere.Aurora =
     {
         .IsEnabled = properties.value(QStringLiteral("aurora")).toBool(false),
@@ -1407,7 +1452,8 @@ bool RenderScene::Load(const QString& root,
                        RenderScene& outScene,
                        QString& outError,
                        bool shouldComposeLighting,
-                       const TerrainMaterialCache& previousMaterials)
+                       const TerrainMaterialCache& previousMaterials,
+                       const WorldFoliageCache& previousFoliage)
 {
     outError.clear();
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
@@ -1569,21 +1615,33 @@ bool RenderScene::Load(const QString& root,
     {
         return false;
     }
+    // A project descriptor written before planar masks maps no openings; only a World with a mask then needs them.
+    QStringList analyticNames{QStringLiteral("shape"),
+                              QStringLiteral("enabled"),
+                              QStringLiteral("r"),
+                              QStringLiteral("g"),
+                              QStringLiteral("b"),
+                              QStringLiteral("metallic"),
+                              QStringLiteral("roughness")};
+    QStringList
+        analyticTypes{QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number};
+    const QJsonObject analyticProperties =
+        descriptor.value(ANALYTIC_SURFACE).toObject().value(QStringLiteral("properties")).toObject();
+    const bool hasMaskBinding = analyticProperties.contains(QStringLiteral("maskOpenings"));
+    if (hasMaskBinding == true)
+    {
+        analyticNames.append(GetWorldPlanarMaskProperties());
+        analyticTypes.append({QStringLiteral("integer"),
+                              number,
+                              number,
+                              number,
+                              number,
+                              QStringLiteral("boolean"),
+                              QStringLiteral("boolean")});
+    }
     QJsonObject analyticBinding;
     if (descriptor.contains(ANALYTIC_SURFACE) == true && descriptor.value(ANALYTIC_SURFACE).isNull() == false &&
-        Binding(world,
-                descriptor,
-                ANALYTIC_SURFACE,
-                {QStringLiteral("shape"),
-                 QStringLiteral("enabled"),
-                 QStringLiteral("r"),
-                 QStringLiteral("g"),
-                 QStringLiteral("b"),
-                 QStringLiteral("metallic"),
-                 QStringLiteral("roughness")},
-                {QStringLiteral("enum"), QStringLiteral("boolean"), number, number, number, number, number},
-                analyticBinding,
-                outError) == false)
+        Binding(world, descriptor, ANALYTIC_SURFACE, analyticNames, analyticTypes, analyticBinding, outError) == false)
     {
         return false;
     }
@@ -1664,7 +1722,18 @@ bool RenderScene::Load(const QString& root,
             }
         }
     }
-    ExtractWorldAtmosphere(world, transform, candidate);
+    gameplay::weather::WeatherSimulation simulation;
+    if (world.Draft().contains(WORLD_CLIMATE) == true)
+    {
+        first_person::PlayableRain rain;
+        if (TryReadWorldRain(world.Draft().value(WORLD_RAIN), rain, outError) == false ||
+            TryMountWorldStartWeather(world.Draft(), simulation, outError) == false)
+        {
+            return false;
+        }
+        candidate.Rain = first_person::MakePlayableRain(rain, simulation);
+    }
+    ExtractWorldAtmosphere(world, transform, simulation, candidate);
     bool bounds = false;
     bool hasAuthoredLighting = false;
     usize terrainVertices = 0;
@@ -1741,6 +1810,37 @@ bool RenderScene::Load(const QString& root,
         {
             return Fail(outError, name + QStringLiteral(": missing or invalid transform. ") + outError);
         }
+        math::TransformTRS opticalPlacement = trs;
+        if (hasBuiltInSchema == true && components.contains(WORLD_TRANSFORM_PARENT) == true &&
+            (hasDetector == true || Attached(entity, analyticBinding) == true ||
+             Attached(entity, lightBinding) == true))
+        {
+            const QString parent = world.GetHierarchyParent(entity);
+            if (parent.isEmpty() == false)
+            {
+                const math::TransformTRS hinge = world.GetHingeToWorld(parent);
+                opticalPlacement.Translation = hinge.Translation + math::Rotate(hinge.Rotation, trs.Translation);
+                if (math::TryNormalize(hinge.Rotation * trs.Rotation, opticalPlacement.Rotation) !=
+                        math::MathStatus::Success ||
+                    math::IsFinite(opticalPlacement.Translation) == false)
+                {
+                    return Fail(outError, name + QStringLiteral(": use a finite, rigid hinge transform."));
+                }
+                // The local values below already contribute to the identity. Include the composed parent pose.
+                const math::Affine3 hingeToWorld = math::ToAffine3(hinge);
+                const auto encodeVector = [](math::Vector3 value) {
+                    return QJsonArray{static_cast<float64>(value.X),
+                                      static_cast<float64>(value.Y),
+                                      static_cast<float64>(value.Z)};
+                };
+                QJsonArray pose{parent, encodeVector(hinge.Translation)};
+                for (const math::Vector3 axis : hingeToWorld.Columns)
+                {
+                    pose.append(encodeVector(axis));
+                }
+                assetsIdentity += QJsonDocument(pose).toJson(QJsonDocument::Compact);
+            }
+        }
         if (hasMedium == true)
         {
             // An invisible boundary: no mesh or object, so raster and render graph views never see it. The box is
@@ -1801,14 +1901,26 @@ bool RenderScene::Load(const QString& root,
                 const QJsonObject lightProperties = MakeWorldLightValues(
                     entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject(),
                     world.Draft());
-                light.Position = trs.Translation;
-                light.Direction = math::Rotate(trs.Rotation, {0, 0, -1});
+                light.Position = opticalPlacement.Translation;
+                light.Direction = math::Rotate(opticalPlacement.Rotation, {0, 0, -1});
                 light.InnerCos = math::Cos(math::DegreesToRadians(innerDegrees));
                 light.OuterCos = math::Cos(math::DegreesToRadians(outerDegrees));
                 light.SourceId = ComputeSourceId(id);
                 const bool isBuiltInLight =
                     IsBuiltInWorld(world) == true &&
                     lightBinding.value(QStringLiteral("component")) == QJsonValue(QStringLiteral("light"));
+                if (isBuiltInLight == true)
+                {
+                    const QJsonValue wavelength =
+                        components.value(QStringLiteral("light")).toObject().value(QStringLiteral("wavelength"));
+                    light.WavelengthWorld = static_cast<float32>(wavelength.toDouble());
+                    if (light.WavelengthWorld != 0)
+                    {
+                        candidate.LightWavelengthsWorld.insert(light.SourceId, light.WavelengthWorld);
+                        assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("wavelength"), wavelength}})
+                                              .toJson(QJsonDocument::Compact);
+                    }
+                }
                 const QString fixtureMesh = lightProperties.value(WORLD_LIGHT_FIXTURE_MESH).toString();
                 if (world.HasBuiltInSchema() == true && isBuiltInLight == true && fixtureMesh.isEmpty() == false)
                 {
@@ -1958,7 +2070,11 @@ bool RenderScene::Load(const QString& root,
             extracted.Name = name;
             extracted.WindowWidth = static_cast<float32>(detector.value(QStringLiteral("width")).toDouble());
             extracted.WindowHeight = static_cast<float32>(detector.value(QStringLiteral("height")).toDouble());
-            if (ReadWorldVirtualDetector(detector, trs, ComputeSourceId(id), extracted.Detector, outError) == false)
+            if (ReadWorldVirtualDetector(detector,
+                                         opticalPlacement,
+                                         ComputeSourceId(id),
+                                         extracted.Detector,
+                                         outError) == false)
             {
                 return Fail(outError, name + QStringLiteral(": ") + outError);
             }
@@ -1977,7 +2093,15 @@ bool RenderScene::Load(const QString& root,
                                 name + QStringLiteral(": an Analytic Surface needs its own entity. Move it to one "
                                                       "without a mesh."));
                 }
-                if (ReadAnalyticSurface(values, trs, surface, outError) == false)
+                if (hasMaskBinding == false && IsWorldPlanarMask(values) == true)
+                {
+                    return Fail(outError,
+                                name + QStringLiteral(": the project's authoring/render.preview.json maps no planar "
+                                                      "mask openings. Add %1 to analyticSurface.properties, or "
+                                                      "choose another Shape.")
+                                           .arg(GetWorldPlanarMaskProperties().join(QStringLiteral(", "))));
+                }
+                if (ReadAnalyticSurface(values, opticalPlacement, surface, outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
@@ -1991,6 +2115,16 @@ bool RenderScene::Load(const QString& root,
                 surface.Id = id;
                 surface.Name = name;
                 surface.SourceId = ComputeSourceId(id);
+                if (hasBuiltInSchema == true && surface.Kind == rr::AnalyticSurfaceKind::HalfPlane &&
+                    components.value(GetAnalyticSurfaceComponentId())
+                            .toObject()
+                            .value(QStringLiteral("flipCoveredSide"))
+                            .toBool() == true)
+                {
+                    surface.IsCoveredSideFlipped = true;
+                    surface.ShapeToWorld.Columns[0] = surface.ShapeToWorld.Columns[0] * -1.0F;
+                    assetsIdentity += QByteArrayLiteral("flipCoveredSide");
+                }
                 candidate.AnalyticSurfaces.append(surface);
                 assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
                                                             {ANALYTIC_SURFACE, values},
@@ -2011,6 +2145,7 @@ bool RenderScene::Load(const QString& root,
                 int32 terrainSurface = -1;
                 int32 waterMesh = -1;
                 int32 waterSurface = -1;
+                WorldFoliageBuild foliage;
                 if (hasTerrain == true)
                 {
                     TerrainBuild build;
@@ -2025,6 +2160,18 @@ bool RenderScene::Load(const QString& root,
                     }
                     build.Materials = previousMaterials.value(id);
                     if (RefreshTerrain(terrain, build, outError) == false)
+                    {
+                        return Fail(outError, name + QStringLiteral(": ") + outError);
+                    }
+                    const QString parent = world.GetHierarchyParent(entity);
+                    foliage = previousFoliage.value(id);
+                    if (CookTerrainFoliage(terrain,
+                                           trs,
+                                           math::ToAffine3(parent.isEmpty() == true ? math::TransformTRS{}
+                                                                                    : world.GetHingeToWorld(parent)),
+                                           build,
+                                           foliage,
+                                           outError) == false)
                     {
                         return Fail(outError, name + QStringLiteral(": ") + outError);
                     }
@@ -2197,6 +2344,7 @@ bool RenderScene::Load(const QString& root,
                             { .Texture = object.Texture, .Tint = object.Tint, .FlatTint = object.Tint });
                     }
                 }
+                float32 topWorld = -MAX_PREVIEW_COORDINATE_FLOAT;
                 for (const auto vertex : candidate.Meshes[object.Mesh].Positions)
                 {
                     const auto p = math::TransformPoint(object.Transform, vertex);
@@ -2212,8 +2360,25 @@ bool RenderScene::Load(const QString& root,
                     }
                     low = {math::Min(low.X, p.X), math::Min(low.Y, p.Y), math::Min(low.Z, p.Z)};
                     high = {math::Max(high.X, p.X), math::Max(high.Y, p.Y), math::Max(high.Z, p.Z)};
+                    topWorld = math::Max(topWorld, p.Y);
                 }
                 candidate.Objects.append(object);
+                if (foliage.State.isNull() == false)
+                {
+                    if (AppendWorldFoliage(object, foliage, candidate, outError) == false)
+                    {
+                        return Fail(outError, outError);
+                    }
+                    if (static_cast<usize>(candidate.Meshes.size()) > MAX_PREVIEW_MESHES)
+                    {
+                        return Fail(outError,
+                                    QStringLiteral("World exceeds the %1-mesh viewport limit with foliage. Remove a "
+                                                   "foliage layer or a mesh.")
+                                        .arg(MAX_PREVIEW_MESHES));
+                    }
+                    high.Y = math::Max(high.Y, topWorld + foliage.TallestPlantMetres);
+                    candidate.Foliage.insert(id, foundation::Move(foliage));
+                }
                 if (waterMesh >= 0)
                 {
                     // Water is presentation of the terrain entity: it has its own identifier so brushes,
@@ -2302,6 +2467,32 @@ bool RenderScene::Load(const QString& root,
         return Fail(outError,
                     QStringLiteral("Invalid luminaire half extent, beam profile or position, or a conflicting source "
                                    "identity."));
+    }
+    if (world.Draft().contains(WORLD_STATIC_GROOM) == true)
+    {
+        content::scene_cook::StaticGroomSettings settings;
+        QByteArray source;
+        if (ParseWorldGroom(world.Draft().value(WORLD_STATIC_GROOM).toObject(), settings, outError) == false ||
+            Read(canonical,
+                 QString::fromUtf8(settings.Source.Data),
+                 source,
+                 outError,
+                 static_cast<int64>(content::scene_cook::MAX_GROOM_SOURCE_BYTES)) == false)
+        {
+            outError += QStringLiteral(" Check staticGroom.source and reduce the file to %1 bytes or less.")
+                            .arg(content::scene_cook::MAX_GROOM_SOURCE_BYTES);
+            return false;
+        }
+        if (AttachWorldGroom(settings, source, candidate, outError) == false)
+        {
+            return false;
+        }
+        assetsIdentity += QCryptographicHash::hash(source, QCryptographicHash::Sha256);
+        const math::Aabb3 groomBounds = candidate.GroomOrNull->BoundsWorld;
+        const math::Aabb3 combined = bounds == true ? math::Merge({low, high}, groomBounds) : groomBounds;
+        low = combined.Min;
+        high = combined.Max;
+        bounds = true;
     }
     candidate.Center = (low + high) * 0.5F;
     candidate.Radius = bounds ? math::Max(0.001F, math::Length(high - low) * 0.5F) : 1.0F;
@@ -2630,25 +2821,16 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
         QString error;
         static_cast<void>(TrySampleEarthTime(environment.UtcDays, error));
     }
+    if (environment.HasWeather == true)
+    {
+        Rain = environment.Rain;
+    }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {
-        SetWeatherClouds(environment.CloudDeck, environment.CloudDisplacementWorld, Atmosphere);
+        static_cast<void>(first_person::TryApplyPlayableClouds(environment.CloudDeck,
+                                                               environment.CloudDisplacementWorld,
+                                                               Atmosphere));
     }
-}
-
-bool TryResolvePreviewCloudDeck(const gameplay::weather::WeatherSimulation& simulation,
-                                gameplay::weather::CloudDeck& outDeck) noexcept
-{
-    float64 sampleXWorld = 0;
-    float64 sampleZWorld = 0;
-    gameplay::weather::GetCloudDeckSamplePosition(simulation.GetClimate(), sampleXWorld, sampleZWorld);
-    gameplay::weather::WeatherSample sample;
-    if (simulation.TrySample(sampleXWorld, sampleZWorld, sample) != gameplay::weather::WeatherSimulationStatus::Success)
-    {
-        return false;
-    }
-    outDeck = gameplay::weather::ResolveCloudDeck(gameplay::weather::ConvertWeatherChannels(sample.Channels));
-    return true;
 }
 
 bool RenderScene::DescribeSavedView(uint32 width,
@@ -2659,8 +2841,11 @@ bool RenderScene::DescribeSavedView(uint32 width,
 {
     EditorCameraController camera;
     if (HasStartView == false ||
-        camera.TrySetLookAt(StartView.EyeWorld, StartView.TargetWorld, StartView.UpWorld, StartView.VerticalFov) ==
-            false)
+        camera.TrySetLookAt(
+            StartView.EyeWorld,
+            StartView.TargetWorld,
+            StartView.UpWorld,
+            ComputeStartViewFov(StartView, static_cast<float32>(width) / static_cast<float32>(height))) == false)
     {
         return Fail(
             outError,
@@ -2705,9 +2890,9 @@ float64 RenderScene::MeterDirectionalIlluminance(math::Vector3 upWorld) const no
 
 bool RenderScene::ShouldUseEmptyWorldView() const noexcept
 {
-    return Identity.isEmpty() == false && Objects.isEmpty() == true && Voxels.isEmpty() == true &&
-           DistanceFields.isEmpty() == true && Detector.IsPresent() == false && AnalyticSurfaces.isEmpty() == true &&
-           Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
+    return GroomOrNull == nullptr && Identity.isEmpty() == false && Objects.isEmpty() == true &&
+           Voxels.isEmpty() == true && DistanceFields.isEmpty() == true && Detector.IsPresent() == false &&
+           AnalyticSurfaces.isEmpty() == true && Atmosphere.IsEnabled == false && AtmosphereStatus.isEmpty() == true;
 }
 QHash<QString, math::Aabb3> CollectSceneObjectBounds(const RenderScene& scene)
 {
@@ -2779,6 +2964,11 @@ bool RenderScene::TryGetBounds(const QString& id, math::Aabb3& outBoundsWorld) c
 {
     math::Aabb3 candidate = math::EmptyAabb3();
     bool hasPoint = false;
+    if (id.isEmpty() == true && GroomOrNull != nullptr)
+    {
+        candidate = GroomOrNull->BoundsWorld;
+        hasPoint = true;
+    }
     if (Definition != nullptr && Definition->Meshes.GetSize() != static_cast<usize>(Meshes.size()))
     {
         return false;
@@ -3163,6 +3353,11 @@ bool ComposeWorldScene(const RenderScene& authored,
         return Fail(error, QStringLiteral("Invalid imported scene during World composition."));
     }
     const resources::SceneDefinition& imported = loadedDefinition != nullptr ? *loadedDefinition : decoded;
+    if (imported.FoliageSets.IsEmpty() == false)
+    {
+        return Fail(error,
+                    QStringLiteral("The imported scene already has foliage. Paint it on World terrain instead."));
+    }
     if (imported.AnalyticSurfaces.IsEmpty() == false)
     {
         return Fail(error,
@@ -3170,21 +3365,36 @@ bool ComposeWorldScene(const RenderScene& authored,
     }
     const usize meshCount = imported.Meshes.GetSize() +
                             (authored.Objects.isEmpty() == true ? 0 : static_cast<usize>(authored.Meshes.size()));
-    const usize materialCount = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
-                                static_cast<usize>(authored.AnalyticSurfaces.size());
-    // Layered terrain images follow the objects' base textures, three per layered object.
-    QList<int32> layerTextures;
+    // Plant parts share a few surfaces, so each distinct one becomes one material and texture after all others.
+    QList<int32> foliageSurfaces;
+    for (const PreviewFoliagePart& part : authored.FoliageParts)
+    {
+        if (foliageSurfaces.contains(part.Draw.Surface) == false)
+        {
+            foliageSurfaces.append(part.Draw.Surface);
+        }
+    }
+    const usize foliageMaterialBase = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
+                                      static_cast<usize>(authored.AnalyticSurfaces.size());
+    const usize materialCount = foliageMaterialBase + static_cast<usize>(foliageSurfaces.size());
+    // Layered terrain images follow the objects' base textures, three per layered object, then the plant textures.
+    QList<int32> sharedTextures;
     for (const PreviewObject& object : authored.Objects)
     {
         if (object.Surface >= 0 && object.Surface < authored.Surfaces.size() &&
             authored.Surfaces[object.Surface].TerrainControl >= 0)
         {
             const PreviewSurface& surface = authored.Surfaces[object.Surface];
-            layerTextures.append({surface.TerrainColorAtlas, surface.TerrainSurfaceAtlas, surface.TerrainControl});
+            sharedTextures.append({surface.TerrainColorAtlas, surface.TerrainSurfaceAtlas, surface.TerrainControl});
         }
     }
-    const usize textureCount = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size()) +
-                               static_cast<usize>(layerTextures.size());
+    const usize foliageTextureBase = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size()) +
+                                     static_cast<usize>(sharedTextures.size());
+    for (const int32 surface : foliageSurfaces)
+    {
+        sharedTextures.append(authored.Surfaces[surface].Texture);
+    }
+    const usize textureCount = foliageTextureBase + static_cast<usize>(foliageSurfaces.size());
     const usize objectCount = imported.Objects.GetSize() + static_cast<usize>(authored.Objects.size());
     const format::BundleLimits& limits = format::ASSEMBLED_IMPORT_LIMITS;
     if (meshCount > limits.Meshes || materialCount > limits.Materials || textureCount > limits.Textures ||
@@ -3223,15 +3433,23 @@ bool ComposeWorldScene(const RenderScene& authored,
     {
         version = math::Max(version, format::VERSION_21);
     }
-    if (layerTextures.isEmpty() == false)
+    if (HasTerrainLayers(authored) == true)
     {
         version = math::Max(version, format::VERSION_22);
+    }
+    if (authored.FoliageParts.isEmpty() == false)
+    {
+        version = math::Max(version, format::VERSION_24);
     }
     for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
     {
         if (surface.Kind == rr::AnalyticSurfaceKind::HalfPlane)
         {
             version = math::Max(version, format::VERSION_23);
+        }
+        if (surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
+        {
+            version = math::Max(version, format::VERSION_25);
         }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
@@ -3291,7 +3509,7 @@ bool ComposeWorldScene(const RenderScene& authored,
             stream.writeRawData(reinterpret_cast<const char*>(image.constScanLine(y)), rowBytes);
         }
     }
-    for (const int32 index : layerTextures)
+    for (const int32 index : sharedTextures)
     {
         const QImage& image = authored.Textures[index].Pixels;
         LUDUS_REQUIRE(image.format() == QImage::Format_RGBA8888 &&
@@ -3361,6 +3579,20 @@ bool ComposeWorldScene(const RenderScene& authored,
         resources::SceneMaterial material;
         material.HasSourceMaterial = true;
         material.Reflectance = surface.BaseColor;
+        WriteSourceMaterialExtension(stream, material, version);
+    }
+    for (qsizetype index = 0; index < foliageSurfaces.size(); ++index)
+    {
+        const PreviewSurface& surface = authored.Surfaces[foliageSurfaces[index]];
+        stream << static_cast<uint32>(foliageTextureBase + static_cast<usize>(index)) << uint32{0} << surface.Metallic
+               << surface.Roughness << float32{0} << float32{0} << float32{0} << uint32{0};
+        WriteLittleEndianUint64(stream, 0);
+        stream << float32{0} << (surface.IsAlphaMasked == true ? format::ALPHA_MASKED : format::ALPHA_OPAQUE)
+               << (surface.IsAlphaMasked == true ? surface.AlphaCutoff : float32{0}) << format::NO_TEXTURE
+               << format::NO_TEXTURE << float32{0};
+        resources::SceneMaterial material;
+        material.HasSourceMaterial = true;
+        material.Reflectance = {1, 1, 1};
         WriteSourceMaterialExtension(stream, material, version);
     }
     usize vertexCount = 0;
@@ -3504,6 +3736,48 @@ bool ComposeWorldScene(const RenderScene& authored,
             }
             const math::Vector3 translation = surface.ShapeToWorld.Translation;
             stream << translation.X << translation.Y << translation.Z;
+        }
+        for (const PreviewAnalyticSurface& surface : authored.AnalyticSurfaces)
+        {
+            if (surface.Kind != rr::AnalyticSurfaceKind::PlanarMask)
+            {
+                continue;
+            }
+            // format::PlanarMaskRecord; an end that the mask does not have is zero.
+            stream << surface.Mask.OpeningCount << surface.Mask.Flags;
+            for (uint32 opening = 0; opening < format::MAX_PLANAR_MASK_OPENINGS; ++opening)
+            {
+                const bool isUsed = opening < surface.Mask.OpeningCount;
+                const rr::PlanarMaskOpening& ends = surface.Mask.Openings[opening];
+                const bool hasBegin = isUsed == true && format::HasPlanarMaskBegin(surface.Mask, opening) == true;
+                const bool hasEnd = isUsed == true && format::HasPlanarMaskEnd(surface.Mask, opening) == true;
+                stream << (hasBegin == true ? ends.BeginLocal : 0.0F) << (hasEnd == true ? ends.EndLocal : 0.0F);
+            }
+        }
+    }
+    if (format::HasFoliage(version) == true)
+    {
+        stream << static_cast<uint32>(authored.FoliageSets.size()) << static_cast<uint32>(authored.FoliageParts.size());
+        for (const PreviewFoliageSet& set : authored.FoliageSets)
+        {
+            WriteLittleEndianUint64(stream, set.SourceId);
+            WriteLittleEndianUint64(stream, set.DomainId);
+            WriteLittleEndianUint64(stream, set.TerrainRevision);
+            stream << set.SampleMetres << set.OriginWorld.X << set.OriginWorld.Y << set.OriginWorld.Z
+                   << static_cast<uint32>(set.Pages.size());
+            stream.writeRawData(set.Pages.constData(), static_cast<int32>(set.Pages.size()));
+        }
+        const uint32 meshBase = static_cast<uint32>(imported.Meshes.GetSize());
+        for (const PreviewFoliagePart& part : authored.FoliageParts)
+        {
+            WriteLittleEndianUint64(stream, part.SpeciesKey);
+            const uint32 mesh = meshBase + static_cast<uint32>(part.Draw.Mesh);
+            stream << part.Set << part.Variant << mesh
+                   << static_cast<uint32>(foliageMaterialBase +
+                                          static_cast<usize>(foliageSurfaces.indexOf(part.Draw.Surface)))
+                   << (part.Draw.FoliageLodPixels > 0 ? meshBase + part.Draw.FoliageLodMesh : mesh)
+                   << part.Draw.FoliageLodPixels << (part.IsCosmetic == true ? format::FOLIAGE_PART_COSMETIC : 0U)
+                   << uint32{0};
         }
     }
     mergedLevel.insert(QStringLiteral("objects"), objects);
@@ -3727,6 +4001,10 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
         object.Transform = source.Transform;
         candidate.Objects.append(object);
     }
+    if (LoadCookedFoliage(candidate, error) == false)
+    {
+        return false;
+    }
     candidate.PacketIdentity = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     QJsonArray bindings;
     QStringList resourceIds;
@@ -3794,7 +4072,7 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
     {
         return false;
     }
-    outView =
+    PreviewStartView view
     {
         .EyeWorld = vectors[0],
         .TargetWorld = vectors[1],
@@ -3803,16 +4081,28 @@ bool TryParseStartView(const QJsonObject& camera, PreviewStartView& outView)
                     static_cast<float32>(vectors[2].Z)},
         .VerticalFov = static_cast<float32>(fov.toDouble()),
     };
+    QString error;
+    if (TryReadPhysicalCamera(camera, view, error) == false)
+    {
+        return false;
+    }
+    outView = view;
     return true;
 }
 QJsonObject MakeStartViewJson(const PreviewStartView& view)
 {
-    return {{QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
-            {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
-            {QStringLiteral("up"),
-             QJsonArray{static_cast<float64>(view.UpWorld.X),
-                        static_cast<float64>(view.UpWorld.Y),
-                        static_cast<float64>(view.UpWorld.Z)}},
-            {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    QJsonObject camera{
+        {QStringLiteral("eye"), QJsonArray{view.EyeWorld.X, view.EyeWorld.Y, view.EyeWorld.Z}},
+        {QStringLiteral("target"), QJsonArray{view.TargetWorld.X, view.TargetWorld.Y, view.TargetWorld.Z}},
+        {QStringLiteral("up"),
+         QJsonArray{static_cast<float64>(view.UpWorld.X),
+                    static_cast<float64>(view.UpWorld.Y),
+                    static_cast<float64>(view.UpWorld.Z)}},
+        {QStringLiteral("fov"), static_cast<float64>(view.VerticalFov)}};
+    if (view.HasPhysicalSettings == true)
+    {
+        camera.insert(QStringLiteral("physical"), MakePhysicalCameraJson(view.Physical));
+    }
+    return camera;
 }
 } // namespace ludus::editor

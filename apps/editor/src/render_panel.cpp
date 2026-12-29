@@ -142,11 +142,13 @@ RenderPanel::RenderPanel(QWidget* parent) : QWidget(parent), Preview_(this)
     Pitch_ = slider({QStringLiteral("worldPreviewPitch"), QStringLiteral("Orbit vertically"), -80, 80, 20});
     Zoom_ = new QDoubleSpinBox(settings);
     Zoom_->setObjectName(QStringLiteral("worldPreviewZoom"));
-    Zoom_->setAccessibleName(QStringLiteral("Focus distance in world units"));
+    Zoom_->setAccessibleName(QStringLiteral("Orbit distance in world units"));
     Zoom_->setDecimals(6);
     Zoom_->setRange(0.000001, 10000000);
     Zoom_->setValue(3);
-    form->addRow(QStringLiteral("Focus distance"), Zoom_);
+    Zoom_->setToolTip(QStringLiteral("Distance from the editor camera to the point it orbits. It does not focus the "
+                                     "camera's lens; set that on the World's Camera tab."));
+    form->addRow(QStringLiteral("Orbit distance"), Zoom_);
     auto* fit = new QPushButton(QStringLiteral("Frame all visible objects"), settings);
     fit->setObjectName(QStringLiteral("worldPreviewFrameAll"));
     form->addRow(fit);
@@ -196,7 +198,7 @@ RenderPanel::RenderPanel(QWidget* parent) : QWidget(parent), Preview_(this)
                           Reference_->isChecked());
     });
     connect(Zoom_, &QDoubleSpinBox::valueChanged, this, [this](foundation::float64 value) {
-        Preview_.SetFocusDistance(static_cast<foundation::float32>(value));
+        Preview_.SetOrbitDistance(static_cast<foundation::float32>(value));
     });
     connect(Reference_, &QCheckBox::toggled, this, [this](bool isReference) {
         const QJsonObject state = Preview_.Navigation();
@@ -543,7 +545,13 @@ bool RenderPanel::Refresh(bool launch)
         return true;
     }
     setStatus(QStringLiteral("Validating World preview and assets… Editing remains available."), StatusKind::Progress);
-    Job_ = new RenderLoadJob(Root_, PreviewWorld_, Generation_, launch, this, Preview_.Scene().TerrainMaterials);
+    Job_ = new RenderLoadJob(Root_,
+                             PreviewWorld_,
+                             Generation_,
+                             launch,
+                             this,
+                             Preview_.Scene().TerrainMaterials,
+                             Preview_.Scene().Foliage);
     UpdateTintAction();
     Stop_->setEnabled(true);
     connect(Job_, &RenderLoadJob::Finished, this, [this]() {

@@ -23,6 +23,7 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/strings/string.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 
 namespace ludus::content::scene_cook::importers
 {
@@ -248,6 +249,23 @@ struct IrShape final
     bool IsOrientationReversed = false;
     uint32 SourceFile = IR_NONE;
     uint32 Line = 0;
+    /// Index into SceneIr::SourceNodes when a world shape belongs to a node with its own object.
+    uint32 SourceNode = IR_NONE;
+};
+
+/// A source node that is cooked as its own object instead of merging with others by material.
+struct IrSourceNode final
+{
+    /// Display name; empty when the source does not name the node.
+    String Name;
+    /// Unique identity across imports; see ImportedObject::Key.
+    String Key;
+    /// Key the node has without its `ludus_id`; empty when Key is already that one.
+    String PathKey;
+    /// SourceComponent bits the node declares.
+    uint32 Components = 0;
+    /// SourceComponent bits whose property could not be read.
+    uint32 UnreadComponents = 0;
 };
 
 /// A named ObjectBegin/ObjectEnd shape group.
@@ -264,9 +282,11 @@ struct IrInstance final
     uint32 Object = IR_NONE;
     /// Instance-to-world.
     math::Matrix4d Transform = math::Matrix4d::Identity();
+    /// Index into SceneIr::SourceNodes when the placing node has its own object.
+    uint32 SourceNode = IR_NONE;
 };
 
-/// Camera derived from the pbrt Camera directive.
+/// Camera of the source scene.
 struct IrCamera final
 {
     bool IsPresent = false;
@@ -281,6 +301,11 @@ struct IrCamera final
     /// Declared clip distances in source units (zero far = infinite); not stored by LUSCN v6.
     float64 NearClip = 0.0;
     float64 FarClip = 0.0;
+    /// Whether the source has physical camera settings. LUSCN stores only VerticalFov; the import report carries the
+    /// settings to the World level's camera.
+    bool HasPhysicalSettings = false;
+    /// Valid settings when HasPhysicalSettings.
+    gameplay::camera::PhysicalCameraSettings Physical{};
 };
 
 /// Environment fallback for infinite lights.
@@ -378,6 +403,8 @@ struct SceneIr final
     Array<uint32> WorldShapes;
     Array<IrObject> Objects;
     Array<IrInstance> Instances;
+    /// Nodes cooked as their own objects, in traversal order. Only the glTF reader adds them.
+    Array<IrSourceNode> SourceNodes;
     IrCamera Camera;
     IrEnvironment Environment;
     IrLightCounts Lights;

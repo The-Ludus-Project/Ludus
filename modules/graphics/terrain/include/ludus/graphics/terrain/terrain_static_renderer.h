@@ -80,6 +80,10 @@ struct TerrainRevisionInput final
     /// budget allots (docs/architecture/world-budgets.md). Zero admits any size the device accepts. A larger
     /// candidate returns CapacityExceeded; the fixed-detail check runs before any page is prepared or uploaded.
     foundation::usize MaximumGpuBytes = 0;
+    /// Optional complete finest-detail cut from TerrainStream. Each pointer names a distinct decoded page
+    /// matching ManifestBytes. Leave PagePackBytes empty and disable detail selection. With this input,
+    /// palettes and weights are compact in page order, then row-major patch order within each page.
+    foundation::BorrowedView<const content::terrain::TerrainPage* const> StreamedPages{nullptr, 0};
 };
 
 /// Per-view constants.
@@ -123,6 +127,11 @@ struct TerrainRenderStatistics final
     /// Most recently published cut. Zero on the fixed-detail path.
     TerrainLodStatistics Lod{};
 };
+
+namespace testing
+{
+struct TerrainCutReplay;
+}
 
 /// Owner of the GPU resources that draw one static terrain revision. Owner-thread only, like the RHI.
 /// Destroy before the device; the destructor asserts that no resources remain.
@@ -211,6 +220,9 @@ public:
     }
 
 private:
+    /// Allow the SDK acceptance fixture to replay a published cut without exposing device handles to callers.
+    friend struct testing::TerrainCutReplay;
+
     /// One distinct palette: its material table entries and binding resources.
     struct Palette final
     {

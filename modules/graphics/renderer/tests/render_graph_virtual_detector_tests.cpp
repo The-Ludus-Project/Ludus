@@ -144,6 +144,18 @@ TEST_CASE("GPU virtual detector records match the CPU reference",
         CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
     }
     {
+        // A rigid, parent-placed knife with its occupied side reversed independently of its front.
+        DetectorBench bench;
+        MakeKnifeEdge(bench);
+        bench.Surfaces[0].ShapeToWorld.Columns[0] = {-1, 0, 0};
+        bench.Light.Kind = renderer::LightKind::Point;
+        bench.Light.Position = {0.02F, 0.1F, 0.8F};
+        bench.Light.WavelengthWorld = bench.Detector.WavelengthWorld;
+        testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
+        const ParitySummary summary = CheckParity(run, bench, revision++);
+        CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
+    }
+    {
         // A point source behind a slit.
         DetectorBench bench;
         MakeKnifeEdge(bench);
@@ -151,6 +163,18 @@ TEST_CASE("GPU virtual detector records match the CPU reference",
         bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{-1, 0, 0}, {0, -1, 0}, {0, 0, 1}}, {-0.1F, 0, 0}});
         bench.Light.Kind = renderer::LightKind::Point;
         bench.Light.Position = {0.02F, 0.1F, 0.8F};
+        testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
+        const ParitySummary summary = CheckParity(run, bench, revision++);
+        CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);
+    }
+    {
+        // A point source behind a double slit: four edges of one planar mask, and a strip that shades the middle.
+        DetectorBench bench;
+        MakeKnifeEdge(bench);
+        bench.SurfaceCount = 0;
+        bench.AddMask(testing::BENCH_DOUBLE_SLIT, {});
+        bench.Light.Kind = renderer::LightKind::Point;
+        bench.Light.Position = {0.01F, 0.1F, 0.5F};
         testing::MoveBench(bench, testing::MakeSkewedBenchFrame());
         const ParitySummary summary = CheckParity(run, bench, revision++);
         CHECK(summary.Measured == usize{bench.Detector.Columns} * bench.Detector.Rows);

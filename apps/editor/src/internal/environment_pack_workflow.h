@@ -34,8 +34,8 @@ public:
     bool AddLibrary(const QString& folder);
     /// IDs of the packs the libraries offer, in display order.
     [[nodiscard]] QStringList GetAvailablePacks() const;
-    /// Select or clear a pack. A newly selected pack requires its newest available version. Returns false for an
-    /// unknown pack.
+    /// Select or clear a pack. A new pack requires its newest version unless already pinned as a dependency.
+    /// Returns false on an unknown pack or a rejected edit, leaving the selection unchanged.
     bool SetPackSelected(const QString& id, bool isSelected);
     /// Choose the target profile. Returns false when no library pack and no project source names it.
     bool SetProfile(const QString& profile);
@@ -72,6 +72,9 @@ private:
     QComboBox* mProfile;
     QListWidget* mFindingList;
     QLabel* mStatus;
+    content::environment_pack::EnvironmentProject mPreviousSelection;
+    QPushButton* mPresets;
+    QPushButton* mUndo;
     QPushButton* mCheck;
     QPushButton* mInstall;
 };

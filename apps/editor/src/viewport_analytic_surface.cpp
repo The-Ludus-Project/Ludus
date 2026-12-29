@@ -2,6 +2,7 @@
 #include "internal/render_scene.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <QChar>
@@ -17,8 +18,8 @@ constexpr usize CIRCLE_SEGMENTS = 48;
 constexpr usize PLANE_CORNERS = 4;
 constexpr StaticArray<math::Vector3, PLANE_CORNERS> PLANE_CORNERS_LOCAL{
     {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}};
-/// Transform units that the outline of a half-plane's endless edge extends to each side.
-constexpr float32 HALF_PLANE_EDGE_LOCAL = 3;
+/// Transform units that the outline of a screen's endless edge extends to each side.
+constexpr float32 SCREEN_EDGE_LOCAL = 3;
 constexpr int32 READOUT_DECIMALS = 3;
 constexpr int32 HEXADECIMAL = 16;
 constexpr int32 IDENTITY_DIGITS = 16;
@@ -74,6 +75,7 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
         rr::AnalyticSurface surface;
         surface.SourceId = source.SourceId;
         surface.Kind = source.Kind;
+        surface.Mask = source.Mask;
         surface.ShapeToWorld = source.ShapeToWorld;
         surfaces.append(surface);
     }
@@ -267,10 +269,15 @@ bool AppendAnalyticSurfaceOutline(rr::AnalyticSurfaceKind kind,
     }
     if (kind == rr::AnalyticSurfaceKind::HalfPlane)
     {
-        // The local Y axis is the edge, and the surface covers x >= 0.
-        return append({0, -HALF_PLANE_EDGE_LOCAL, 0}, {0, HALF_PLANE_EDGE_LOCAL, 0}) == true &&
+        // The first segment is also the edge-on pick target. Hatching and the arrow follow occupied X.
+        constexpr float32 ARROW_BASE = 0.75F;
+        constexpr float32 ARROW_HALF_WIDTH = 0.125F;
+        return append({0, -SCREEN_EDGE_LOCAL, 0}, {0, SCREEN_EDGE_LOCAL, 0}) == true &&
                append({0, -1, 0}, {1, -1, 0}) == true && append({1, -1, 0}, {1, 1, 0}) == true &&
-               append({1, 1, 0}, {0, 1, 0}) == true && append({0, 0, 0}, {0, 0, 1}) == true;
+               append({1, 1, 0}, {0, 1, 0}) == true && append({0, 0, 0}, {0, 0, 1}) == true &&
+               append({}, {1, 0, 0}) == true && append({1, 0, 0}, {ARROW_BASE, ARROW_HALF_WIDTH, 0}) == true &&
+               append({1, 0, 0}, {ARROW_BASE, -ARROW_HALF_WIDTH, 0}) == true &&
+               append({0, 0.5F, 0}, {0.5F, 1, 0}) == true && append({0.5F, -1, 0}, {1, -0.5F, 0}) == true;
     }
     math::Vector2 first{1, 0};
     for (usize segment = 1; segment <= CIRCLE_SEGMENTS; ++segment)
@@ -286,6 +293,55 @@ bool AppendAnalyticSurfaceOutline(rr::AnalyticSurfaceKind kind,
         first = second;
     }
     return true;
+}
+
+bool AppendPlanarMaskOutline(const rr::PlanarMask& mask,
+                             const math::Affine3& shapeToWorld,
+                             const math::Matrix4& worldToClip,
+                             Array<SilhouetteSegment>& inoutSegments)
+{
+    const math::Matrix4 localToClip = worldToClip * math::ToMatrix4(shapeToWorld);
+    const auto append = [&](math::Vector3 firstLocal, math::Vector3 secondLocal) {
+        return inoutSegments.TryAdd({localToClip * math::Vector4{firstLocal.X, firstLocal.Y, firstLocal.Z, 1},
+                                     localToClip * math::Vector4{secondLocal.X, secondLocal.Y, secondLocal.Z, 1}});
+    };
+    const content::scene_format::PlanarMaskBoundaries boundaries = content::scene_format::GetPlanarMaskBoundaries(mask);
+    // The far and near sides of one opaque strip; its ends are edges of the mask or, for an outer strip, not drawn.
+    const auto appendStrip = [&](float32 beginLocal, float32 endLocal) {
+        return append({beginLocal, -1, 0}, {endLocal, -1, 0}) == true &&
+               append({beginLocal, 1, 0}, {endLocal, 1, 0}) == true;
+    };
+    bool isOpen = boundaries.IsOpenBelow;
+    for (uint32 index = 0; index < boundaries.Count; ++index)
+    {
+        const float32 boundaryLocal = boundaries.ValuesLocal[index];
+        const float32 beginLocal = index == 0 ? boundaryLocal - 1 : boundaries.ValuesLocal[index - 1];
+        if (append({boundaryLocal, -SCREEN_EDGE_LOCAL, 0}, {boundaryLocal, SCREEN_EDGE_LOCAL, 0}) == false ||
+            (isOpen == false && appendStrip(beginLocal, boundaryLocal) == false))
+        {
+            return false;
+        }
+        isOpen = isOpen == false;
+        if (index + 1 == boundaries.Count && isOpen == false && appendStrip(boundaryLocal, boundaryLocal + 1) == false)
+        {
+            return false;
+        }
+    }
+    return append({0, 0, 0}, {0, 0, 1});
+}
+
+math::Aabb3 ComputePlanarMaskOutlineBounds(const rr::PlanarMask& mask, const math::Affine3& shapeToWorld) noexcept
+{
+    const content::scene_format::PlanarMaskBoundaries boundaries = content::scene_format::GetPlanarMaskBoundaries(mask);
+    math::Aabb3 bounds = math::EmptyAabb3();
+    for (uint32 index = 0; index < boundaries.Count; ++index)
+    {
+        // The outline's square, centred on each edge in turn.
+        math::Affine3 edgeToWorld = shapeToWorld;
+        edgeToWorld.Translation = math::TransformPoint(shapeToWorld, {boundaries.ValuesLocal[index], 0, 0});
+        bounds = math::Merge(bounds, ComputePlaneOutlineBounds(edgeToWorld));
+    }
+    return bounds;
 }
 
 math::Aabb3 ComputePlaneOutlineBounds(const math::Affine3& shapeToWorld) noexcept

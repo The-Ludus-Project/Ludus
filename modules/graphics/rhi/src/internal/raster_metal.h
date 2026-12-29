@@ -399,7 +399,10 @@ struct MetalShaderPreparation final : NativePreparationTask
                 options.languageVersion = MTLLanguageVersion2_4;
                 if (Shader.Info.Stage == ShaderStage::Compute)
                 {
-                    internal::ConfigureMetalComputeLibrary(options);
+                    internal::ConfigureMetalComputeLibrary(options,
+                                                           Shader.Info.ShouldUseMetalDefaultOptimization == true
+                                                               ? MTLLibraryOptimizationLevelDefault
+                                                               : MTLLibraryOptimizationLevelSize);
                 }
                 libraryOrNull = CompileMetalLibrary(DeviceOrNull, SourceOrNull, options, &errorOrNull);
             }
@@ -775,9 +778,10 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
         }
         else
         {
-            [encoder setBuffer:GetRasterMetal().Buffers[set.Slots[i]]
-                        offset:set.Offsets[i] + packet.BindingOffsets.Bytes[layout.Entries[i].Binding]
-                       atIndex:layout.Entries[i].Binding];
+            [encoder
+                setBuffer:GetRasterMetal().Buffers[set.Slots[i]]
+                   offset:set.Offsets[i] + internal::GetBindingOffset(packet.BindingOffsets, layout.Entries[i].Binding)
+                  atIndex:layout.Entries[i].Binding];
         }
     }
     if (pipeline.RayPipeline.StagesOrNull != nil)
@@ -794,9 +798,10 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
             const uint32 binding = layout.Entries[index].Binding;
             if (binding == 0 || binding == 1 || binding == LUDUS_METAL_RAY_ALPHA_TEXTURE_BINDING)
             {
-                [intersectionsOrNull setBuffer:GetRasterMetal().Buffers[set.Slots[index]]
-                                        offset:set.Offsets[index] + packet.BindingOffsets.Bytes[binding]
-                                       atIndex:binding];
+                [intersectionsOrNull
+                    setBuffer:GetRasterMetal().Buffers[set.Slots[index]]
+                       offset:set.Offsets[index] + internal::GetBindingOffset(packet.BindingOffsets, binding)
+                      atIndex:binding];
             }
         }
         [encoder setVisibleFunctionTable:pipeline.RayPipeline.StagesOrNull

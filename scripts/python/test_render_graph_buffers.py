@@ -2,12 +2,16 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import runpy
+import tempfile
 import unittest
 
 from ludus_tools import render_graph as graph, render_graph_build as build
 from ludus_tools import render_graph_buffers as buffers, render_graph_execution as execution
 from ludus_tools.errors import ToolingError
 import test_render_graph_ray as fixtures
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class DeclaredResourcePortTests(unittest.TestCase):
@@ -208,6 +212,25 @@ class WorldRecordTests(unittest.TestCase):
         self.value['extent'][0] = 32
         self.assertNotEqual(keys, self.layouts()[0]['keys'])
 
+    def test_external_layout_identity_names_the_record_and_not_its_graph(self):
+        self.value['shader_struct']['external_input'] = {'version': 1}
+        keys = self.layouts()[0]['keys']
+        self.assertEqual(len(set(keys.values())), 4)
+        # Two graphs can share a publication whatever they call it, wherever they declare it and however much it holds.
+        other = deepcopy(self.value)
+        other['shader_struct'].update(source='other/edges.luslh', count=1)
+        other['extent'][0] = 32
+        shared = execution._world_records({'resources': {'Other/lines': other}},
+                                          [{'profile': target} for target in keys])
+        self.assertEqual(keys, shared[0]['keys'])
+        for change in ({'name': 'Other'}, {'scalar': 'uint32'}, {'lanes': 2}):
+            with self.subTest(change=change):
+                self.value['world_fields'] = [{**self.fields[0], **change}, self.fields[1]]
+                self.assertTrue(set(keys.values()).isdisjoint(self.layouts()[0]['keys'].values()))
+        self.value['world_fields'] = self.fields
+        self.value['shader_struct'].pop('external_input')
+        self.assertTrue(set(keys.values()).isdisjoint(self.layouts()[0]['keys'].values()))
+
     def test_rejects_corrupt_saved_fields_and_inconsistent_allocation(self):
         for change in ({'offset': 12}, {'offset': 32}, {'offset': -16}, {'lanes': 0}, {'lanes': 5},
                        {'name': 'OriginWorld'}, {'scalar': 'float64'}, {'name': '"'}):
@@ -218,3 +241,90 @@ class WorldRecordTests(unittest.TestCase):
         self.value['extent'][0] -= 1
         with self.assertRaisesRegex(ToolingError, 'allocation'):
             self.layouts()
+
+
+class ExternalInputTests(unittest.TestCase):
+    """Graph validation and wrapper declarations of host-published inputs, without shader tools."""
+
+    def setUp(self):
+        self.fixture = runpy.run_path(str(ROOT / 'tests/sdk_consumer/external_inputs/prepare.py'))
+        self.edges = self.fixture['external_buffer']('edges', 'KnifeEdgeData')
+
+    def compile(self, *externals, storage=None, change=None):
+        configuration = self.fixture['configuration']('Read', externals or [self.edges], storage)
+        shade = next(node for node in configuration['nodes'] if node['id'] == 'shade')
+        if change is not None:
+            change(configuration, shade)
+        document = {'version': 2, 'id': 'Main', 'default': 'Read', 'configurations': [configuration]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'main.lurender.json'
+            path.write_text(json.dumps(document))
+            return graph.compile_graph(path, configuration='Read')
+
+    def test_a_read_only_port_selects_an_external_slot_beside_graph_storage(self):
+        storage = {'kind': 'Buffer', 'id': 'records', 'bytes': 64}
+        plan = self.compile(storage=storage)
+        operation = next(row for row in plan['passes'] if row.get('external_inputs'))
+        self.assertEqual([{'port': 'edges', 'slot': 0, 'resource': 'Main/edges'}], operation['external_inputs'])
+        self.assertEqual(['Main/records'], [use['resource'] for use in operation['persistent_buffers']])
+        self.assertTrue(plan['resources']['Main/edges']['imported'])
+        self.assertEqual(['Main/edges'], buffers.get_plan_external_inputs(plan))
+
+    def test_rejects_writable_aliases_unsupported_passes_and_excess_inputs(self):
+        def write(configuration, shade):
+            shade['outputs'].append({'id': 'edges', 'type': 'Buffer', 'target': 'edges', 'format': 'Bytes',
+                                     'load': 'Load', 'store': 'Store'})
+
+        def trace(configuration, shade):
+            shade['kind'] = 'RayTracingPipeline'
+            shade['invocation'] = {'dimensions': 'ColorTarget', 'type': 'RayTracing'}
+            shade['shaders'] = [{'id': stage, 'stage': stage, 'program': 'Read'}
+                                for stage in ('ray_generation', 'miss', 'closest_hit')]
+
+        def alias(configuration, shade):
+            shade['inputs'].append({'id': 'again', 'type': 'Buffer', 'required': True})
+            configuration['edges'].append({'from': 'edges.buffer', 'to': 'shade.again'})
+
+        for change, code in ((write, 'ReadOnlyInput'), (trace, 'Capability'), (alias, 'MultipleWriters')):
+            with self.subTest(change=change.__name__), self.assertRaises(ToolingError) as error:
+                self.compile(change=change)
+            self.assertEqual('RenderGraph' + code, error.exception.code)
+        inputs = [self.fixture['external_buffer'](name, 'KnifeEdgeData') for name in ('first', 'second', 'third')]
+        self.assertEqual(2, len(buffers.get_plan_external_inputs(self.compile(*inputs[:2]))))
+        with self.assertRaisesRegex(ToolingError, 'at most 2 external inputs per pass; received 3'):
+            self.compile(*inputs)
+
+    def test_declaration_requires_version_one_and_packed_world_data(self):
+        for change, code in (({'external_input': {'version': 2}}, 'Version'), ({'external_input': {}}, 'Schema'),
+                             ({'external_input': {'version': True}}, 'Version'),
+                             ({'external_input': {'version': 1, 'access': 'Write'}}, 'Schema'),
+                             ({'world_data': False}, 'Schema')):
+            edges = deepcopy(self.edges)
+            edges['shader_struct'].update(change)
+            with self.subTest(change=change), self.assertRaises(ToolingError) as error:
+                graph._validate_node(edges, 'edges')
+            self.assertEqual('RenderGraph' + code, error.exception.code)
+
+    def test_a_program_cannot_mix_host_published_and_graph_owned_records(self):
+        ports = DeclaredResourcePortTests()
+        owned = {**DeclaredResourcePortTests.RECORD, 'access': 'PackedWords', 'world_data': True}
+        nodes = [{'id': 'storage', 'kind': 'Buffer', 'shader_struct': owned},
+                 {'id': 'published', 'kind': 'Buffer', 'shader_struct': {**owned, 'external_input': {'version': 1}}},
+                 ports.make_pass('first', program='Edges'), ports.make_pass('second', program='Edges')]
+        edges = [('storage.buffer', 'first.edges'), ('published.buffer', 'second.edges')]
+        self.assertEqual({'Edges': []}, ports.declare(nodes, edges))
+
+    def test_loads_stop_at_the_active_count_and_the_view_has_no_store(self):
+        view = buffers.external_view_definition('GraphExternalEdgeView', 'Edge', stride=32, loads=['record.X = 1;'])
+        self.assertIn('uint GetCount() { return Count; }', view)
+        self.assertIn('uint GetActiveCount() { return min(Words[0].x, Count); }', view)
+        self.assertIn('if (index < GetActiveCount()) { record.X = 1; }', view)
+        self.assertIn('if (byteOffset >= GetActiveCount() * 32u) return 0u;', view)
+        self.assertNotIn('Store', view)
+        self.assertNotIn('RWStructuredBuffer', view)
+
+    def test_authored_sources_cannot_name_the_binding_and_skip_the_active_count(self):
+        snapshot = build.Snapshot(ROOT)
+        snapshot.buffer_ports['shade.slang'] = {0: 'Records', 'LudusExternalInput0': 'Edges'}
+        with self.assertRaisesRegex(ToolingError, 'LudusExternalInput0 is private.*resources[.]Edges'):
+            snapshot.capture('shade.slang', b'LudusExternalInput0[1]')

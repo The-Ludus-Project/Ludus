@@ -542,6 +542,37 @@ a fixed dielectric F0 of 0.04 and Fresnel-weighted Lambert diffuse. Metallic rem
 diffuse. The baseline has no multiscatter compensation, normal-map/tangent profile, BRDF
 LUT or environment convolution. Constant specular radiance uses a declared Fresnel
 approximation; it is a deterministic fallback, not a full image-based-lighting bake.
+
+Environment, sky and baked irradiance arrive from the whole hemisphere, so their diffuse
+weight is that lobe's directional average rather than one minus the Fresnel term at the
+view angle, which lost 58% of the light at n·v = 0.1:
+
+```text
+diffuse = baseColor (1 - metallic) (1 - F0) A(n·v) E / π
+A(μ)    = (1/π) ∫ (1 - (1 - l·h)^5) max(n·l, 0) dω_l
+```
+
+`ComputeLitDiffuseTransmission` returns `A` from a cubic whose largest error against
+independent integration over n·v in [0, 1] is 7.2e-5; it falls only from 1.000 at normal
+view to 0.972 at grazing. `renderer_environment_layout.h` owns the coefficients for both
+shader languages, the deferred baked-lighting G-buffers and the Editor's isolated
+material preview. The clear-coat trial keeps its own coat transmission. Under a unit
+environment, the raster radiance of a white dielectric's diffuse lobe compares with
+`CpuOracle` as follows (lavapipe, RGBA8 linear target, tolerance 0.01):
+
+| n·v | View-angle Fresnel (before) | `(1 - F0) A(n·v)` | `CpuOracle` |
+| --- | --- | --- | --- |
+| 1 | 0.961 | 0.961 | 0.960 |
+| 0.5 | 0.929 | 0.957 | 0.956 |
+| 0.2 | 0.647 | 0.945 | 0.946 |
+| 0.1 | 0.392 | 0.941 | 0.940 |
+
+Thanks to Yoshiharu Gotanda (tri-Ace), [*Practical Physically Based Rendering in
+Real-time*](http://research.tri-ace.com/), GDC 2012, slides 34–36, for weighting ambient
+diffuse by a precomputed hemispherical term. That profile uses the complement of its
+tabulated specular albedo. Ludus integrates the diffuse lobe it declares instead, so that
+raster and the reference estimate the same integral.
+
 `EvaluateLitBrdf` is an allocation-free independent CPU reference returning BRDF ×
 max(N·L,0); degenerate/invalid inputs preserve its output.
 
@@ -935,6 +966,49 @@ stage new scene generations; camera-only revision promises reuse prepared conten
 This graph profile is opaque and unshadowed. Its admission, budgets, shader ABI and
 publication boundaries belong to the linked graph workflow and
 [scene contract](shared-scene-shader-contract.md#authored-forward-material-execution).
+
+### Skinned meshes and motion vectors
+
+A skinned mesh is an ordinary mesh whose vertex data is its bind pose, plus one
+`SkinInfluence` per vertex and a palette size. Draw it in this order:
+
+1. Create the mesh with `SkinInfluences` and `SkinPaletteSize`. Creation
+   validates the entries and renormalizes the weights.
+2. Between frames, call `CreateSkinPose` with that mesh's palette:
+   `skin[j] = component[j] * inverseBind[j]`, without the character's world
+   transform. The renderer uploads an immutable version. Poll it to Ready.
+3. Set the pose as `SceneItem::Skin`, with a skinned lit program's surface. The
+   renderer applies `Transform` once, after skinning.
+4. Release the pose. Snapshots and views that use it keep their version until
+   submitted GPU work retires.
+
+The vertex stage blends the affine palette entries, so linear blend skinning
+includes its usual volume loss at strong twists. Normals use the cofactor matrix
+of the blend, which stays correct for nonuniform scale and reflections. The
+shader and `TrySkinVertex` share this contract, and the tests compare them.
+Bounds follow the pose: the renderer expands each palette entry's bind box by
+its transform, for camera and shadow views alike.
+
+A coarse level has its own mesh, palette numbering and pose (`LodSkin`). Both
+levels must be skinned or both rigid.
+
+**Motion views.** `InitializeMotion` adds a pass that writes screen motion to an
+RGBA16F target. Prepare the view with `ShouldPrepareMotion` and call
+`DrawMotionView`. XY is the UV offset from a pixel to the same surface point in
+the previously presented frame. W is one only when the camera, transform and
+palette all have a previous value. `SkinMotionHistory` keeps the palettes of
+every level, so a level switch finds its previous pose. Reset it on a seek or
+teleport. No engine pass reads the result yet; temporal filters are separate
+work.
+
+**Limits.** Skinning needs three vertex-stage storage buffers
+(`rhi::RasterStorageCapabilities`), and creation returns `Unsupported` without
+them. Skinned items are opaque and use the lit programs. Baked charts,
+refraction, raster water, foliage, visibility programs and reference path
+tracing do not take deformed geometry. For skinned ray queries, see
+[dynamic native ray queries](#dynamic-native-ray-queries). The [character demo](../examples/character-demo.md) is the complete
+consumer, and [A5](skeletal-animation.md#a5-skinned-character-and-demo) lists
+the acceptance evidence.
 
 ## L5: opt-in portable scaling
 
@@ -2649,8 +2723,37 @@ ray queries, interactive preview, triangle instances, analytic lights,
 atmosphere backgrounds, participating media, optical connections and active
 roulette return `Unsupported`. Geometry that exceeds its budget returns
 `CapacityExceeded`; a rejected update preserves the previously accepted
-capture and its samples. Real-time strands, groom authoring and live
-deformation remain separate work.
+capture and its samples.
+
+A [saved World](../development/editor-workspace.md#capture-a-static-groom) can
+supply the spans. `ludus::content::scene_cook::CookStaticGroom` reads a geometry include in two passes. It
+counts before allocating, converts uniform cubic B-splines to Bézier spans
+and publishes the complete array on success. The caller owns the array and
+deducts its storage from the capture's geometry allowance. Source order
+defines identity, so reordering shapes changes IDs. The include remains
+part of the project and must travel with the World.
+
+The strand compute kernel splits each row band into linear tiles of at most
+128 pixels and submits one ray segment per depth per tile.
+This bounds work between submissions on dense locks. Three extra float4
+words per pixel keep the ray, throughput and strand identities on the GPU.
+A terminated pixel retains its status until the final reduction. Only a
+complete valid path commits to the compensated sums. The CPU and GPU first
+reject spans whose projected control hull lies entirely to one side of
+the ray after expansion by the radius and rounding allowance.
+
+For the [Hair Curls comparison](../development/benchmark-scenes.md#reproduce-the-saved-groom-comparison),
+set `BacklightDirectionWorld` to a unit vector toward the backlight.
+An escaping ray multiplies the environment by the square of the positive
+part of its dot product with this vector. Zero disables the multiplier.
+With `ShouldGroupByStrand`, primary escape still goes to Emission. Direct
+collects paths that encounter one distinct strand ID, even across multiple
+spans. Indirect collects paths encountering at least two IDs. This changes
+attribution only. Both options are part of capture identity.
+
+[Raster strand reconstruction](https://github.com/The-Ludus-Project/Ludus/issues/2505)
+and [live deformation](https://github.com/The-Ludus-Project/Ludus/issues/1249)
+remain separate work.
 
 [Strand prototype #1374](https://github.com/The-Ludus-Project/Ludus/issues/1374) ·
 [Chiang et al.](https://media.disneyanimation.com/uploads/production/publication_asset/152/asset/eurographics2016Fur_Smaller.pdf) ·
@@ -3635,7 +3738,7 @@ native ray stage/function-table execution on hardware-ray devices supporting fun
 pointers. The logical RT node selects this separately from inline-query compute or
 custom/software compute traversal; see [ray invocation authoring](../development/render-graph-authoring.md).
 The RHI exposes [R16b refits and compaction](../development/fullscreen-rendering.md#acceleration-structure-refit-and-compaction-r16b),
-but the RT0 node does not use them yet; refit and rebuild policy is RT3. Procedural
+but the RT0 node does not use them. See [dynamic native ray queries](#dynamic-native-ray-queries). Procedural
 primitives, motion and asynchronous compute remain unavailable.
 
 The installed `ludus_compile_ray_queries(TARGET ... NAME ...)` helper cooks the
@@ -3822,6 +3925,78 @@ XXH3-128 digests, never identity/reset authority. Retrying the identical failed
 request retries its uncommitted sample addresses. Release/disable cancels future
 work and retires accepted native uses through completion.
 
+#### Exclude a shadow ray's own endpoint
+
+A shadow ray aims at a point on a light. The surface that holds the point must
+not block the ray, but the computed distance to that surface carries rounding
+error. The ray therefore ends slightly early, by a bound on that error:
+
+`end = distance × (1 − 2⁻²⁰)`
+
+| Case | Where the visibility ray ends |
+| --- | --- |
+| A light with a surface: triangles, panels and one-more-vertex connections | The bound above |
+| A point or spot light, or a free point such as a diffraction point | One representable step before the point, which has no surface |
+| A directional light or environment | The secondary range |
+
+Every path below reads the same fraction,
+`LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION` in `renderer_gpu_preview_layout.h`:
+
+- RT1: the CPU oracle, both GPU kernels and native queries.
+- Render graphs: [`TestVisibility`](shared-scene-shader-contract.md) and
+  `TestInteractionVisibility`, for every light sample with a valid `TriangleIndex`.
+  The CPU edge-visibility oracle does the same.
+- The GPU preview's shadow rays toward emissive triangles.
+- The one-more-vertex test oracle, whose connections always join two surfaces.
+
+Only the visibility test ends early.
+Medium attenuation and optical connections keep the length to one representable
+step before the endpoint.
+
+**Why this size.** The remainder is 16 units of `float32` roundoff. The hit
+distance and the segment length round about 13 times between them, and each
+error scales with the length. The CPU intersects in `float64`, but it ends at the
+same place so that both paths estimate one integral.
+
+**What it costs.** A real occluder inside the remainder is ignored with the light.
+That is 2.9 µm at 3 m and 95 µm at 100 m, measured along the ray. An occluder
+farther from the light still casts its shadow. On the bare Flower filament, coil
+turns inside the remainder add back about 0.2% of the light that they should block.
+
+**What each path lost before.** Each regression lights a receiver 3 m away with a
+square wire 2 µm across. The GPU preview uses a grid of 1,024 such wires, because
+its output holds 8 bits per channel. The table gives the share of the light that
+each path kept while its ray ended one representable step early. All of them now
+stay within their test's tolerance.
+
+| Path | Light kept | Test tolerance |
+| --- | --- | --- |
+| Render graph, compute BVH, from LUSL or Slang | 70.9% | 0.2% |
+| GPU preview, software traversal | 88.6% | 1% |
+| One-more-vertex oracle, CPU | 97.2% | 0.2% |
+
+The GPU paths round more because they intersect in `float32`. The regressions also
+place a blocker 15 µm in front of the wire, which must hide all of its light. On the
+GPU paths, a blocker 2.2 µm in front of a point light must hide it too. That blocker
+is inside the remainder, so it shows that point lights keep the one-step rule.
+
+**Why not skip the sampled triangle.** On that filament a quarter of the wrongly
+blocked `float32` rays hit a neighbouring emitter triangle. Skipping only the
+sampled one still lost 1.1% of the light.
+
+**What it does not fix.** `float32` positions far from the world origin cannot hold
+micrometre geometry. With the filament 7 m from the origin, shadow rays kept about
+96% of the light under every rule tested. Author such emitters near the origin.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, *Physically Based
+Rendering*, 4th edition (2023),
+[§§6.8.6–6.8.7](https://pbr-book.org/4ed/Shapes/Managing_Rounding_Error), for ending
+shadow rays a fixed fraction before an area light and for bounding the error of a
+hit distance. PBRT uses 10⁻⁴. Ludus takes its fraction from the size of the error, so
+nearby occluders keep their shadows. The
+[bare filament results](../development/benchmark-scenes.md#rt1-and-the-bare-filament)
+give the measurements ([#4069](https://github.com/The-Ludus-Project/Ludus/issues/4069)).
+
 #### Light-sampling modes
 
 `ReferenceCaptureDescription::LightSampling` selects the direct-light
@@ -3869,7 +4044,7 @@ or require a new sampler version.
 - **Light samples.** Each technique's direction is intersected with the selected
   triangle's plane. Emission, sidedness, alpha and the secondary range are
   evaluated at that point, as `UniformArea` evaluates its area sample, and the
-  shadow segment ends one representable step before it.
+  shadow ray [ends just before it](#exclude-a-shadow-rays-own-endpoint).
 - **BSDF hits.** A continuation that reaches an emitter is weighted against the
   surrogate density `P̃ (p₀ + p₁)` of the previous vertex. The path keeps that
   vertex's frame, LTC and albedo luminances, and its `Ẑ` once computed, so both MIS
@@ -4542,7 +4717,8 @@ ctest --preset macos-clang-development -R 'RT1 white furnace sphere' --verbose
 ### Raw capture and installed SDK
 
 `CopyReferencePixels` copies raw linear means and committed counts without
-exposure/tonemapping. `CopyReferencePixelRange` copies a run of the same pixels, so an
+exposure/tonemapping. Its `Radiance` is the sum of the emission, direct and indirect
+means, and a capture file stores the same bits. `CopyReferencePixelRange` copies a run of the same pixels, so an
 interactive caller can spread a large image over several frames, as the
 [Editor's Reference window](render-graph-frame-capture.md#rt1-display-refresh) does.
 [`EncodeReferenceHdr`](../../modules/graphics/renderer/src/internal/reference_services.h)
@@ -4560,15 +4736,17 @@ For example, the polarimetric flag alone cannot recover an analyzer axis.
 | 80–95 | FP32 secondary range at 80, uint32 texture mip and light count at 84 and 88, FP32 optical wavelength in metres at 92 (zero for geometric transport) |
 | 96–183 | FP32 column-major world-to-clip matrix at 96, camera position at 160 and RGB environment at 172 |
 | 184–215 | [Medium](#homogeneous-absorbing-medium-reference) absorption RGB at 184, boundary triangle count at 196, scattering RGB at 200 and phase at 212. Coefficients are FP32 per metre. Count and phase are uint32. Absent fields are zero. |
-| 216–255 | Reserved, written as zero |
+| 216–231 | [Thin lens](#thin-lens-camera-rays): FP32 aperture diameter and focus distance in world units at 216 and 220 (zero focus is infinity), uint32 blade count at 224 and FP32 blade rotation in radians at 228. Zero without flag 1048576. |
+| 232–255 | Reserved, written as zero |
 
 Flags 1 and 64 select CPU oracle and GPU compute respectively. Native
 queries clear both bits. Camera flags are center rays (2), orthographic (4),
 reverse-Z (8) and infinite far (16). Flag 32 marks a partial capture, 512 a
-bounded medium and 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile).
+bounded medium, 1024 the [multiple-scattering GGX profile](#multiple-scattering-ggx-profile)
+and 1048576 a [thin lens](#thin-lens-camera-rays).
 Samplers 1 (`UniformArea`) and 4 (`SeparateDirectional`) clear flag 128.
 Resampled modes 2 and 3 set it. `scripts/reference-hdr` checks these pairings
-and reports `light_sampling`, `center_rays` and `material_profile`.
+and reports `light_sampling`, `material_profile` and each camera flag.
 
 Flag 256 selects [optical connections](../development/render-graph-authoring.md#trace-scene-optical-connections)
 with a positive wavelength, sampler 1 and CPU oracle or GPU compute. The
@@ -4600,23 +4778,54 @@ extrema, settings, digest and capture SHA-256. Partial files remain visibly
 marked. The decoder checks header fields, sample counts and finite,
 nonnegative RGB.
 
-**Reader limitation ([#4263](https://github.com/The-Ludus-Project/Ludus/issues/4263)).** The [Python decoder](../../scripts/python/capture_hdr.py)
-shared by `scripts/reference-hdr` and `scripts/compare-render` rejects any
-bit outside the mask `0x7fff`. In a synthetic decoder check, GPU optical flags `64 | 256`
-and `64 | 256 | 2048` passed. Changing the operator to `64 | 256 | 32768`
-produced `Unsupported capture profile/header`. This check exercised the file
-reader only. Its operator labels also lack multiple-edge UTD, so widening
-the accepted mask alone would mislabel that capture as angular spectrum.
+[`reference_hdr_format.h`](../../modules/graphics/renderer/src/internal/reference_hdr_format.h)
+owns the flags and the combinations each one admits. The [Python decoder](../../scripts/python/capture_hdr.py)
+shared by `scripts/reference-hdr` and `scripts/compare-render` mirrors that
+table, and `test_ray_reference.py` fails when either side changes alone.
+The decoder names the reason for each rejection: an unknown bit, a missing
+or conflicting flag, a wrong file length, or an invalid count.
 
-**Acceptance for offline parity.** Feed both tools native CPU and GPU files
-for each supported option above, including a polarimetric medium and an
-older geometric control. Check decoded RGB and counts against
-`CopyReferencePixels` and the named settings against the capture request.
-Pair each rejected combination with a valid case carrying the same bit.
-For example, multiple-edge UTD must decode in vacuum and reject with a
-medium. Also reject unknown bits and two simultaneous connection operators.
-Keep parity unresolved if either traversal loses samples, settings or an
-entire capture during import.
+| Setting | Admitted combinations |
+| --- | --- |
+| Any optical setting | Flag 256 with CPU oracle or GPU compute, and no resampled light sampling |
+| Connection | One operator |
+| Path sampling | One choice. Longer light subpaths exclude polarimetric captures and conducting edges. |
+| Conducting edges | Single-edge or multiple-edge UTD |
+| Thin lens | Perspective cameras |
+| Medium | CPU oracle or GPU compute. An optical medium admits angular-spectrum connections, one wavelength, camera subpaths and classical light sampling, scalar or polarimetric. |
+
+A polarimetric file does not record its analyzer, light polarizer or plate, and
+the scene digest excludes them. The decoder lists them in
+`unrecorded_settings`, and `compare-render --max-rmse` does not pass such a
+file. Compare the capture requests as well.
+
+**Offline round trip.** The CTests `ludus_reference_hdr_reference-hdr` and
+`ludus_reference_hdr_compare-render` capture every admitted optical
+combination with the CPU oracle, partial and complete, and feed the native files
+to each tool. They require every requested setting that the file records, with
+exact FP32 values, and the means and counts of `CopyReferencePixels`. The
+comparison check needs numpy and Pillow and is skipped without them.
+
+The [reference parity cases](#gpu-compute-reference) make the same native checks on
+CPU-oracle and GPU-compute captures, complete and partial. The
+**macOS GPU reference oracle** batch job
+([`macos_reference.py`](../../scripts/ci/macos_reference.py)) saves those files,
+decodes them with both tools and compares each CPU/Metal pair. It fails when the
+pairs miss an optical setting, an optical medium or a geometric capture. To repeat
+the check on another backend, name an existing directory:
+
+```sh
+mkdir -p out/reference-hdr
+LUDUS_REFERENCE_HDR_DIRECTORY=$PWD/out/reference-hdr \
+  out/build/linux-clang-development/modules/graphics/renderer/ludus_renderer_render_tests \
+  "GPU-compute raw AOVs*","*medium events*"
+python scripts/python/check_reference_hdr.py reference-hdr --directory out/reference-hdr
+python scripts/python/check_reference_hdr.py compare-render --directory out/reference-hdr \
+  --max-rmse 0.001 --require-gpu-settings
+```
+
+A polarimetric pair is measured, but `compare-render` never reports it as parity
+because the files omit its analyzer, light polarizer and plate.
 
 #### Advisory RT1 receiver bias trial
 
@@ -4787,9 +4996,11 @@ Measure performance-sensitive compute work before it opts back into fast math.
 
 ### Metal compute compile memory
 
-The Metal backend also compiles every compute library for size
-(`MTLLibraryOptimizationLevelSize`); `ConfigureMetalComputeLibrary` in the RHI's
-`metal_compile_options.h` sets both choices. macOS's jetsam table
+The Metal backend compiles compute libraries for size
+(`MTLLibraryOptimizationLevelSize`), except render-graph ray kernels, which use
+Metal's default level ([below](#metal-size-optimization-and-out-of-line-calls)).
+`ConfigureMetalComputeLibrary` in the RHI's `metal_compile_options.h` sets both the
+math mode and the level. macOS's jetsam table
 (`com.apple.jetsamproperties.Mac.plist`) gives `com.apple.MTLCompilerService` a
 500 MB soft memory limit, which jetsam enforces under memory pressure. A process
 above it can be killed partway through a compile, and Metal then reports
@@ -4811,9 +5022,9 @@ successful compile.
 | Geometric transport, `cornell:striped` 256 x 256, 64 spp | 12.1-12.3 ms per dispatch | 10.8-12.9 ms |
 
 Size changes output bits: the `ludus_reference_benchmark` checksums differ from
-the default level's, with the same path query counts. Every compute library uses
-the same level, so bitwise comparisons between kernels and repeated captures stay
-meaningful. With size, all 128 reference oracle and wave graph cases, including
+the default level's, with the same path query counts. All render-graph ray kernels
+share one level and all reference kernels share the other, so bitwise comparisons
+within each group and repeated captures stay meaningful. With size, all 128 reference oracle and wave graph cases, including
 the 16-round bit-for-bit repetition test, passed on an Apple M5. The render-graph
 ray, template and frame cases gave the same results as at the default level: five
 cases that failed or timed out on that loaded Mac failed the same way at both
@@ -4861,6 +5072,46 @@ geometric Slang kernels and 2400 KB against 2425 KB for the optical LUSL kernel.
 alternating cold compiles, each kernel's peak was 20-80 MB below that candidate's.
 Compare candidates with this whole-module measure: count each function's MSL once per
 inlined copy, from every `[[kernel]]` and `noinline` root.
+
+Shadow segments through clear panes ([#4085](https://github.com/The-Ludus-Project/Ludus/issues/4085))
+first added a second traversal to every light sample. Mesa inlines `[noinline]` functions
+too, so a cold geometric pipeline pair on lavapipe took 200 s against 161 s. One loop
+now serves the any-hit query and the nearest-hit walk with a single inlined traversal,
+and `TryCrossShadowInterface` keeps the pane's surface map and transmittance out of line.
+The pair then took 181 s against 159 s, and the whole-module MSL measure grew by 3 %.
+Metal compile time and memory were not measured for this change.
+
+### Metal size optimization and out-of-line calls
+
+Render-graph ray kernels set `RasterShaderDescription::ShouldUseMetalDefaultOptimization`,
+so the RHI compiles them at Metal's default level. These kernels merge every ray program
+of a graph and keep path and traversal state live across `noinline` functions. Compiled
+for size, that combination returned corrupted values in pixels that varied between
+identical runs on an Apple M5 (macOS 26.6).
+
+The guided ReSTIR FG+ temporal and spatial passes reported 2 to 140 pixels with
+`SCENE_FAILURE_PRIMARY_MATERIAL`, from reservoirs whose receivers were valid. The RIS
+projected-solid-angle kernel reported traversal stack overflow, or a different image,
+when its opacity test was inlined. Four cooked kernels that failed were compiled from
+unchanged MSL in each configuration:
+
+| Configuration | Failed runs |
+| --- | --- |
+| Size, `noinline` functions kept | every run of three kernels, 2 of 8 of the fourth |
+| Size, every `noinline` function inlined | 0 of 22 |
+| Default level, `noinline` functions kept | 0 of 19 |
+
+Waiting for the GPU after every dispatch, raising `maxCallStackDepth` and Metal shader
+validation ruled out a missing barrier, the declared call depth and an invalid memory
+access. Editing the shader is not a dependable fix: small unrelated changes hid the
+fault in one graph and exposed it in the other. Inlining everything is not one either,
+because several kernels would pass the 2 MiB artifact limit.
+
+The guided FG kernel peaked at 150 MB in the compiler service at the default level,
+against 144 MB for size. Across the 185 cases of `ludus_render_graph_ray_tests`, no
+graph kernel's compile exceeded 207 MB. The reference kernels also contain `noinline` functions, but
+stay at the size level because the optical kernel does not fit the memory limit
+otherwise. Their oracle comparisons have not shown this fault.
 
 ### Traversal capability and backend boundary
 
@@ -5070,7 +5321,8 @@ reference implementation, not a claim that their sample or companion code shippe
    rays from the same camera/projection and viewport conventions as raster,
    sampling within pixel footprints. Compare unjittered center rays first; camera
    near/far clipping is an explicit primary-visibility policy, distinct from
-   secondary-ray ranges. Thin lens and shutter/motion integration are extensions.
+   secondary-ray ranges. A [thin lens](#thin-lens-camera-rays) is optional; shutter/motion
+   integration is an extension.
 2. Carry radiance, throughput, sample state and previous sampling information in
    a bounded iterative loop. At a hit, evaluate emission, sample a light and its
    visibility, then sample the BSDF to continue. An escaped path evaluates the
@@ -5727,6 +5979,149 @@ Selected-pixel path logging is bounded and opt-in. Reference scene fixtures and
 statistical image tolerances matter more than reproducing one vendor's exact
 floating-point image. No synchronous shipping-frame readback is required.
 
+#### Dynamic native ray queries
+
+Use `DynamicRayScene` from `ludus/graphics/renderer/dynamic_ray_scene.hpp`
+between frames on a native inline-query device. This opt-in API takes local
+triangles and instance placements. The existing flattened preview and RT1
+transport paths keep their own preparation and material contracts.
+The replay submits one snapshot per edit in the
+[presentation phase](frame-update.md#presentation-and-rendering) after
+World extraction. Its step index selects the pose. Elapsed host time
+measures work and never drives animation.
+
+1. Give each compatible local geometry a stable ID. Point repeated rigid
+   placements at one table entry. Give independently posed actors separate
+   entries even when they share the bind mesh. Use the raster palette and
+   influences. Supply any morph as the summed, weighted displacement in bind
+   metres. The renderer normalizes weights as it does for raster, adds the
+   displacement and then calls `TrySkinVertex`.
+2. Set `RegionWorld` and `OriginWorld` in double precision. The translation
+   passed to the scene is their difference plus the local translation.
+   Rebase ray origins the same way. Each placement has a stable nonzero
+   `SourceId`. Masked geometry uses scalar instance opacity and cutoff.
+   Textured cutouts require the lower-level RHI opacity table.
+3. Queue the complete resident set with a strictly increasing generation
+   and a device-wide budget in bytes. The call consumes all borrowed inputs
+   and starts local builds. Poll once per frame until Ready. Submitting a
+   newer generation cancels publication of the previous request, even if
+   the new request fails. Earlier accepted output stays available throughout.
+4. Submit `GetScene()` to `SubmitRayQueries` and save the report generation.
+   Resolve closest hits with `GetSourceId(generation, hit.Instance)`.
+   A zero result means the mapping is stale or invalid. Primitive indices
+   refer to the original triangle list. Recreate the scene after device loss.
+
+The cache compares the index sequence, vertex count, opacity classification
+and final local positions. Unchanged geometry keeps its BLAS. Changed
+positions alone allow a native refit. Any new BLAS incarnation, changed
+instance count or changed per-slot BLAS binding forces a new TLAS.
+Transform, visibility mask or scalar coverage changes alone allow TLAS refit.
+Without update support changed structures rebuild. `ShouldRebuild` forces a
+fresh local tree or a full frame for measurement. Preparation still evaluates
+and compares all submitted vertices on the CPU.
+
+`GetReport()` counts unique BLAS operations and indicates the TLAS operation.
+Peaks include simultaneous native ray allocations across the device,
+including retained old generations. The estimate adds each new build's
+scratch requirement to the pending scratch sampled before submission.
+Do not add the two separate maxima to infer the simultaneous peak.
+These quantities exclude host copies, driver metadata and allocator padding.
+
+##### Replay the mixed motion sequence
+
+Build `ludus_dynamic_ray_tests` and `ludus_dynamic_bvh` with tests and the
+native shader tools enabled. Run CTest with
+`-V -R '^ludus_dynamic_(ray_scene|bvh)$'`. The deterministic RHI tests
+in `ludus_renderer_tests "[rt3]"` also inject pending work, failure and loss.
+
+For the saved World run, set `LUDUS_RT3_DIRECTORY` to an empty writable
+directory and run `ludus_editor_tests "[rt3-world]"`. The test reopens a
+saved four-cube World and writes its cooked `scene.luscn`. Two placements
+share a rigid mesh. The replay attaches independent two-joint surfaces to
+the other two placements at runtime. Configure a standalone copy of
+`tests/sdk_consumer/dynamic_ray` with the installed Ludus prefix and pinned
+shader tools, then pass that directory of captured data as the sole argument
+to `ludus_dynamic_ray_tests`. Both paths use the same cooked transforms and
+source IDs. This is a native query replay, separate from viewport drawing.
+
+Each `frame` line gives route, step, BLAS builds, refits and reuses, TLAS
+build and refit flags, preparation, trace and total nanoseconds, then
+resident, scratch and simultaneous peak bytes. Times are host elapsed,
+including polling, submission and readback. Each frame uses the same 2,048
+closest and 2,048 visibility rays. Compare identities and distances within
+0.1 mm against a full rebuild. Independent exhaustive triangle tests check
+the two actors. A failed replacement must leave the preceding query results
+intact. Replaying the insertion, teleport, return and removal probes checks
+both occupied and vacated regions.
+
+##### Compare the update policies
+
+Use a Development build with Info logging. Run the following from the
+repository root. The first executable is the installed consumer and the
+second is the source build's software control. Omit `--world` to use the
+in-memory triangle fixture.
+
+```bash
+python3 tests/sdk_consumer/dynamic_ray/measure.py \
+    "$consumer/ludus_dynamic_ray_tests" "$renderer/ludus_dynamic_bvh" \
+    out/rt3-results --world "$LUDUS_RT3_DIRECTORY" --runs 11
+```
+
+The script warms each executable once and writes every measured revision
+to `native.csv` and `software.csv`. It requires complete logs. The nearest-rank
+p95 covers every edit after the initial publication, including regrouping
+and waiting for the first valid query results. Parity checks and failure
+injection run outside the timed interval. The fixed route order and host
+scheduling affect short timings. Compare repeated runs on the same device.
+
+| Route | Work on a pose change |
+| --- | --- |
+| 0, full | Rebuild all local geometry and the scene for the parity control |
+| 1, refit | Refit the moving actor when legal and rebuild the scene over its new handle |
+| 2, threshold | Rebuild that actor when its joint moves at least 0.75 m from rest |
+| 3, grouped | Combine the two settled actors, then split before animation and topology changes. Keep the repeated rigid mesh instanced |
+| 4, actor | Always rebuild the moving actor and reuse the other geometry |
+
+The held-out fold adds a lateral morph to the outer rows. For each of the
+six pose edits, count a rebuild as worthwhile only if the actor-only rebuild
+reduces **both** median trace and median total by over 10% versus refit.
+Count other rebuilds as avoidable and skipped worthwhile rebuilds as misses.
+This diagnostic excludes compulsory topology and mask rebuilds. Require
+repeatable improvements in p95 and on the held-out fold before adopting a
+trigger. Native trace includes host submission and readback.
+
+The software control isolates the 128 triangles of the moving actor.
+It compares a fresh binned surface-area heuristic (SAH) build, bottom-up
+refit, and refit plus one postorder pass of at most 16 improving rotations.
+Each tree must cover every primitive once, contain its descendants and
+match exhaustive intersections. Each class uses 128 lanes in a fixed order.
+The `rays` rows report class (closest, visibility or scattered), node tests,
+primitive tests, leaf-count standard deviation and trace nanoseconds.
+The following `tree` row reports method, step, rotations, unit-cost SAH,
+endpoint overlap, preparation, repair, publication, trace and total
+nanoseconds, peak live array bytes and temporary index bytes. The live
+estimate covers old and new triangle, order and node arrays. It excludes
+stack and allocator overhead. The software timings exclude pose evaluation,
+quality inspection and the exhaustive oracle.
+
+The script compares the refitted tree's SAH, endpoint overlap and closest
+node tests with median native trace time across the same six poses. These
+are diagnostic correlations on a small sample. Native implementations
+choose their own hierarchies.
+
+In the [Apple M5 World replay](https://github.com/The-Ludus-Project/Ludus/issues/1249#issuecomment-8162089610),
+legal refit reduced peak simultaneous native bytes from 114,080 to 85,024.
+The timing order changed between runs. The threshold rebuilt unnecessarily
+on both folds and missed an opportunity on return to rest. The held-out
+rotation reduced closest node visits but nearly doubled visibility visits.
+Keep legal refit as the default and leave these alternatives in the replay.
+
+The saved World exposed missed opaque hits beside masked geometry on Metal.
+For scenes with masked instances, Metal requests explicit candidate filtering
+throughout the inline query dispatch. Opaque instances and opaque triangle
+prefixes pass that filter directly. Run `ludus_editor_dynamic_ray_world`
+to repeat the regression with the cooked cube mesh.
+
 ## Debug drawing, sprites, text and fonts
 
 Debug submissions contain explicit view mask, space, depth mode, color domain,
@@ -5778,6 +6173,7 @@ material/texture semantics. Nine-slice and layout remain UI policy. Batching acr
 a different scissor, blend mode, atlas page or layer is forbidden. Filtering
 gutter/mipmap policy belongs to the atlas's content type; font rules do not
 automatically apply to sprites or lightmaps.
+[Atlas-backed sprites](#atlas-backed-sprites) describes the implemented path.
 
 The Aurelio Reis chapter (*Game Programming Gems 8*, 1.1) supports separating
 fixed quad geometry from glyph-instance data, but its constant-array/console
@@ -5794,21 +6190,147 @@ must respect chart adjacency and mip-safe padding (or a clamped LOD policy).
 Glyph coverage uses transparent borders; unrelated sprites use their own edge
 extrusion. Diffusing unrelated glyphs or colors across atlas cells is invalid.
 
-Animated sprite frames can be trimmed to their visible texels when cooked. Each
-frame record then needs its trimmed offset in the source cell as well as its
-atlas rectangle, so decide this before the frame format is fixed. The draw
-sizes each quad to its frame's rectangle, which fills fewer transparent
-fragments and packs more frames per page. Fewer pages break fewer batches. With
-pixel snapping, the offset must be a whole number of source texels. Thanks to
-**Andrew Maximov** (Naughty Dog), *The Technical Art of Uncharted 4*, SIGGRAPH
-2016 Talks, slides 124 and 127, crediting effects artists **Raymond Popka**
-and **Lauren Simpson**. Their effects pipeline stored each flipbook frame's
-visible local bounds in a texture, which the vertex shader used to shrink the
-particle quad. Adding per-frame texture coordinates let them repack the flipbooks
-at half the size with little or no resolution loss. The talk reports no overdraw
-measurement. [#2920](https://github.com/The-Ludus-Project/Ludus/issues/2920)
-compares trimmed and untrimmed frames.
+### Atlas-backed sprites
+
+The World demo draws its player and guards from a cooked atlas in the game, the
+Editor's World viewport and Play. Four owners take part:
+
+| Owner | Responsibility |
+| --- | --- |
+| [SpriteFormat](../../modules/content/sprite_format/include/ludus/content/sprite_format/luspr.h) | LUSPR version 1 record layout and [limits](content-resources.md#limit-ownership), shared by the cooker and the runtime |
+| [SpriteAtlas](../../modules/content/sprite_atlas/include/ludus/content/sprite_atlas/sprite_atlas.h) | Validating reader, clip timing and problem descriptions; a separate writer target packs the pages |
+| [GraphicsSprites](../../modules/graphics/sprites/include/ludus/graphics/sprites/sprites.hpp) | Pixel snapping, whole-number scale, mirroring, trimmed offsets and the layer sort |
+| [OverlayRenderer](../../modules/graphics/renderer/include/ludus/graphics/renderer/overlays.hpp) | Vertex arena, colour and coverage pages, blending and draw runs |
+
+Cook a sheet with `ludus-cook sprites ROOT RECIPE OUTPUT`. The recipe names a PNG
+grid, its frame count, the pivot, the filter, the gutter and the clips. Its
+page-extent limit starts another page when the frames do not fit. `--check`
+compares an existing atlas without writing it, and `--untrimmed` cooks whole
+cells for comparison. See [Actor sprites](../examples/world-demo.md#actor-sprites)
+for a complete recipe.
+
+**Slots and mirroring.** Slots are zero-based and row-major from the sheet's
+top-left corner. In a sheet of three columns and two rows, slot 2 to slot 3 moves
+from cell (2, 0) to cell (0, 1). Mirroring reverses the columns within the cell
+about the pivot, so the row and the slot stay the same. Only a clip marked `loop`
+wraps from its last frame to its first. An explicit reference to a slot past the
+last frame is an error: a repeating sampler would hide it. The row-transition
+checks follow Cyan's *UV-based nodes*, section "Flipbook"
+([article](https://cyangamedev.wordpress.com/2020/01/14/uv-based-nodes/)). Thanks
+to Cyan for the worked grid arithmetic.
+
+**Filtering and gutters.** The cooker decodes sRGB, multiplies colour by coverage
+in linear light and encodes the result again. Pages are sampled through an sRGB
+view, so decoding precedes filtering and a transparent edge cannot add its hidden
+colour. The gutter repeats each frame's own edge texels, and the packer reserves
+it before placing the frame. The atlas stores one filter. `nearest` keeps texels
+square at every whole scale. `linear` keeps one extra texel of the source cell
+around the visible texels, so the filtered silhouette matches the untrimmed one.
+Pages have no mip levels: sprites draw at one or more pixels per texel. A scene
+that minifies sprites needs a mip policy first.
+
+**Placement.** `TryPlaceSprite` projects the pivot with the frame's final
+World-to-clip matrix, rounds it to a pixel corner and picks the nearest whole
+number of pixels per texel. The camera and the actors keep fractional positions.
+Each quad covers its frame's rectangle, offset from the pivot by whole source
+texels.
+
+**Order and batching.** `AppendSprites` sorts by layer, then by order within the
+layer, and keeps equal entries in input order. A change of scissor, blend mode,
+atlas page or layer opens a new run. Sprites are an overlay over the opaque
+scene, so opaque geometry never covers them. Effects drawn with the scene, such
+as the World demo's spawn dust, lie beneath them.
+
+**Pairing with the view.** `RasterViewport::UpdateWithOverlay` makes a view and
+its sprites drawable together. Until both are ready, and after either fails, the
+previous pair stays on screen. The World demo starts no newer view while one is
+still preparing. When an upload takes longer than a frame, that frame repeats the
+last image: about one frame in ten on llvmpipe.
+
+**Editor viewport.** The World viewport draws the same atlas, placement and
+Reinhard tone curve as the game when it shows the unlit Albedo view. It turns off
+spatial antialiasing there, since that filter would blend pixel edges the game
+keeps sharp. Other views, ray inspection and the browser Editor draw actors as
+the coloured quads they are picked by.
+
+While the Sequencer shows a sample, actors are also drawn as those quads, at the
+sample's pose. Their sprites return when the sample is cleared.
+
+While a sprite upload is pending, the viewport keeps the last drawable view and does
+not start another one, so continuous navigation cannot keep replacing the upload.
+The latest camera follows once that view is ready.
+
+#### Editor, Play and installed player
+
+On Linux with software Vulkan (llvmpipe), the same World was drawn in the Editor's
+World viewport, in Play and by a player built against the installed SDK. That
+player ran from another folder with the SDK and its build tree moved away. The
+World holds four sprites on fixed slots over two layers, two of them mirrored.
+
+The test allows a difference of two codes in each eight-bit channel. All three
+images were identical at 577 × 754 pixels (three pixels per texel) and at
+450 × 424 pixels (two per texel), after resizing the same viewport between them.
+The corner under the Editor's axis gizmo is not compared. In Play and in the
+installed player, a walking guard also stepped from slot 2 to slot 3 and wrapped
+from slot 5 to slot 0. A World being edited shows the clip's first frame.
+
+![Marker sprites at two scales in the Editor, Play and the relocated installed player; the grey player covers a guard, and mirrored cells keep their pink corner on the outer side](../assets/renderer/sprite-marker-comparison.png)
+
+Metal, Direct3D 12, WebGPU and physical Vulkan adapters have not run this
+comparison. The [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger)
+lists those gaps. To repeat the comparison with an installed player, set
+`LUDUS_TEST_WORLD_DEMO_PLAYER` to its path:
+
+```bash
+LUDUS_TEST_WORLD_DEMO_PLAYER=/path/to/ludus_world_demo xvfb-run -a -s '-screen 0 1600x1000x24' \
+  env QT_QPA_PLATFORM=xcb out/build/linux-clang-development/apps/editor/ludus_editor_tests '[sprites][.play-native]'
+```
+
+#### Trimmed frames
+
+Each frame record stores its atlas rectangle and that rectangle's offset inside
+the source cell. The comparison cooked the World demo's 3 × 2 sheet of 32-texel
+cells both ways, with a one-texel gutter. The scene draws six sprites, one per
+slot and three of them mirrored, over two layers.
+
+| Measurement | Whole cells | Trimmed |
+| --- | ---: | ---: |
+| Pages | 1 | 1 |
+| Page texels | 6,936 | 4,096 |
+| Occupied texels, including gutters | 6,936 (100%) | 4,054 (98.97%) |
+| Frame texels | 6,144 | 3,442 |
+| File bytes | 28,004 | 16,644 |
+| Batch breaks | 1 | 1 |
+| Fragments at one pixel per texel | 6,144 | 3,442 |
+| Fragments at two pixels per texel | 24,576 | 13,768 |
+
+Every pixel matched at both scales, mirrored and unmirrored. Trimming fills 44%
+fewer fragments and needs 41% fewer page texels, so recipes trim by default.
+Whole cells pack without waste because they are all the same size; occupancy
+alone would have favoured them. This sheet fits one page either way, so it shows
+no difference in batch breaks. `ludus_world_frame_renderer_tests` repeats the
+pixel comparison and the counts.
+
+Thanks to **Andrew Maximov** (Naughty Dog), *The Technical Art of Uncharted 4*,
+SIGGRAPH 2016 Talks, slides 124 and 127, crediting effects artists
+**Raymond Popka** and **Lauren Simpson**. Their effects pipeline stored each
+flipbook frame's visible local bounds in a texture, which the vertex shader used
+to shrink the particle quad. Adding per-frame texture coordinates let them repack
+the flipbooks at half the size with little or no resolution loss. The talk
+reports no overdraw measurement. Ludus stores the bounds in the frame record
+instead and builds the quad on the CPU, so snapping can use whole source texels.
 [Talk page](https://advances.realtimerendering.com/other/2016/naughty_dog/index.html)
+
+#### Optional normal maps
+
+Version 1 stores no normals. Its header reserves a normal page count, which must
+be zero. If [#2663](https://github.com/The-Ludus-Project/Ludus/issues/2663) finds
+that painted normals are worth their cost, a later version can add one linear
+normal page per colour page. Those pages would share the colour pages' extents,
+rectangles and offsets, one normal frame per animation frame. The records above
+then stay as they are. A renderer would negate the tangent-space X component of a
+mirrored sprite. That issue still owns the art comparison, the green-channel
+convention and the decision whether to add the map.
 
 ## Inspection, budgets and optimization gates
 
@@ -6063,67 +6585,78 @@ combined-range budget rejection and resource cleanup. The
 `[scene-shader][opacity]` unit test verifies stable original identities and that GPU
 partitioning leaves the CPU BVH order unchanged.
 
-To benchmark the production preview path, run the paired harness:
+To benchmark the production preview path, choose a new output directory and
+an idle physical adapter with native inline ray queries and GPU timing.
 
 ```sh
 python3 scripts/python/benchmark_ray_opacity.py \
   --executable out/build/<native-build>/modules/graphics/renderer/ludus_renderer_render_tests \
-  --output out/opacity/paired --runs 3
+  --output out/opacity/paired --runs 4
 ```
 
-For each scene it alternates the original single nonopaque BLAS (CPU-BVH primitive
-order and original uniform traversal flags) and partitioned layouts within the
-same test executable and compiled shader.
-The original layout control exists only in test builds; production always partitions.
-`LUDUS_OPACITY_BASELINE=1` selects that control for a standalone `[opacity]` run.
-`LUDUS_OPACITY_SCENE` optionally selects `empty`, `opaque`, `masked` or `mixed`.
-The runner reports GPU medians and p95 side by side. In `comparison.json`, each
-layout has per-run and pooled medians for setup, GPU and wall time. GPU and wall
-time also have nearest-rank p95 in milliseconds. `run_p95_ms` takes the 38th
-smallest of each run’s 40 warm intervals. `p95_ms` ranks all warm intervals from
-that layout and scene together. Setup stays separate. The speedup ratio uses
-medians. Check the per-run spread and the unchanged controls before attributing
-a timing difference to opacity. The displayed and raw linear differences still
-need independent CPU-oracle validation.
+The runner first executes the ordinary 64×64 CPU-oracle and GPU-reference
+regression separately for both layouts. It requires a successful exit and a
+receipt from every preview and reference traversal. A skipped test cannot
+qualify a measurement. The timed runs use the same executable and compiled
+shader. A is the original single nonopaque BLAS in CPU-BVH primitive order
+with the original uniform traversal flags. B is the partitioned layout.
+Only test builds expose the A control. For standalone `[opacity]` tests,
+`LUDUS_OPACITY_BASELINE=1` selects A and `LUDUS_OPACITY_SCENE` selects
+`empty`, `opaque`, `masked` or `mixed`.
 
-The benchmark uses 512×512 pixels, depth two, seed one and 48 accumulated samples
-per scene; it discards the first eight timing samples. Each scene writes its final
-`.rgba` image, `.linear.bin` raw readback (two binary32 float4 records per pixel:
-mean RGB/sample count, then compensation/history tag), `.gpu.bin` device-clock frame intervals (binary64 nanoseconds),
-`.wall.bin` submit-to-completion intervals (uint64 nanoseconds), and `.setup.bin`
-CPU preparation interval (one uint64 nanosecond value). GPU intervals include the
-preview compute and output raster pass; they are not isolated traversal timings.
-Setup measures `BeginGpuPreview` through native readiness and is reported separately
-from warm frames; device/renderer/material-program enable-time prewarming precedes it. Retain the unchanged executable for an additional original-build
-comparison with `--baseline-executable <saved-unmodified-tests>`; that mode alternates
-whole-scene batches for legacy harness compatibility. The in-process layout control
-isolates partitioning from compiler changes. Each run records executable hashes.
-Benchmark mode omits the
-small CPU-oracle render; run the ordinary regression separately. GPU timings must
-be available; the harness never substitutes CPU time for missing GPU measurements.
+Use an even number of paired runs per scene. Odd runs execute a repeat of A,
+then A/B. Even runs execute B/A, then a repeat of A. The repeat lives in
+`control-N`, A in `before-N` and B in `after-N`. Keep the entire attempt,
+including the executable and `measurement.json`. The runner refuses to reuse
+a directory. After an interruption, choose a new path and keep the failed
+attempt for diagnosis.
 
-**Reviewing saved opacity measurements ([#4265](https://github.com/The-Ludus-Project/Ludus/issues/4265)).** The native producer checks the
-sample count before saving. Static review of the [offline comparison](../../scripts/python/compare_ray_opacity.py)
-found that it ignores this count and omits a scene's linear comparison if
-even one raw file is missing. Its [percentile fixture](../../scripts/python/test_compare_ray_opacity.py)
-uses zero-filled records, so two unsampled images can give zero linear
-error. The runner also accepts an existing output directory.
-A successful command alone does not establish fresh, complete evidence.
+Each benchmark scene uses 512×512 pixels, depth and roulette depth two,
+seed one and 48 samples. The first eight frames warm up the device.
+Each scene writes the following files.
 
-Use these acceptance checks for a new layout comparison.
+- `.rgba` holds the final RGBA8 image. Each `.linear.bin` pixel has two
+  binary32 float4 records (mean RGB and committed count, then compensation
+  and history tag). Every pixel needs finite RGB and exactly 48 samples.
+- `.gpu.bin` holds 40 binary64 device-clock intervals in nanoseconds for
+  preview compute and output raster together. `.wall.bin` holds 40 uint64
+  submit-to-completion intervals. `.setup.bin` holds one uint64 interval
+  from `BeginGpuPreview` to native readiness, after enable-time prewarming.
+  All intervals must be positive and finite. Missing GPU times fail the run.
+- The native receipts identify the invocation, scene, layout, actual workload,
+  backend, driver and adapter identity. The runner checks that all processes
+  used one adapter and records the executable and file hashes. The
+  [offline comparator](../../scripts/python/compare_ray_opacity.py) checks the
+  complete set again before reporting results. For example, to replay two
+  pairs from an attempt captured with `--runs 2`, run the following from the
+  repository root.
 
-1. Start in a new directory. Bind each scene, layout and run to its executable
-   hash and adapter. Require both current raw files, 48 samples at every pixel,
-   finite RGB and 40 finite positive GPU intervals per run. A missing file,
-   stale run, zero count or nonfinite interval invalidates the pair. Label
-   historical display-only comparisons separately.
-2. Run the 64×64 CPU and GPU reference checks above. Keep the paired linear
-   errors alongside the display differences. Stop if either reference fails,
-   even when both layouts produce identical display bytes.
-3. Compare both run orders on the same idle adapter and repeat the baseline
-   against itself. Report per-run medians and p95. Leave a speedup unresolved
-   if its direction reverses with order or its magnitude falls within the
-   variation of the repeated baseline or unchanged scenes.
+```sh
+python3 scripts/python/compare_ray_opacity.py \
+  --before out/opacity/two/before-1 out/opacity/two/before-2 \
+  --after out/opacity/two/after-1 out/opacity/two/after-2
+```
+
+**Interpreting the result ([#4265](https://github.com/The-Ludus-Project/Ludus/issues/4265)).**
+In `comparison.json`, inspect the per-pair quality deltas and the per-run and
+pooled medians for each layout and control. GPU and wall `run_p95_ms` use the
+38th smallest warm interval of each run. Their `p95_ms` ranks all warm frames
+for that scene and layout together. Setup has no frame percentile.
+
+The comparison requires identical display bytes and linear differences within
+0.001 plus 0.5% of the absolute baseline channel for every A/A and A/B pair.
+Quality failure returns a nonzero exit code. The predeclared minimum useful
+mixed-scene GPU ratio is 1.05. For both median and p95, every paired A/B
+ratio must exceed that minimum and the worst variation in either direction
+among A/A repeats and the unchanged empty and masked controls. If either order
+misses the threshold, retain the baseline. A completed experiment can therefore
+exit successfully with no speedup claim. Inspect the spread and repeat the
+study independently before changing a default.
+
+For historical RGBA8 captures, add `--legacy-display-only` to the comparator.
+The runner's `--baseline-executable <saved-unmodified-tests>` also selects this
+mode for older whole-scene executables. Both report only display differences.
+They cannot establish raw equivalence or a timing result.
 
 On 2026-10-26, an 8-core Apple M5 GPU on macOS 26.6, Clang 23.1.3 and the
 Development profile produced the following original-executable comparison. The
@@ -6831,7 +7364,7 @@ its budgeted scene buffer, uniformly selects among them, finite triangle emitter
 and a positive constant environment, and uses unit MIS weight for delta lights.
 Within the emitter share, both GPU kernels pick triangles from the packed
 power-weighted CDF (emitter word Y), matching the CPU proposal described above.
-Point/spot shadow segments terminate before the light endpoint. Raster, CPU reference
+Shadow rays [end before the light endpoint](#exclude-a-shadow-rays-own-endpoint). Raster, CPU reference
 and GPU reference use the same units, inverse-square floor, range window and
 squared cone. No lighting selection truncates the reference integral. Existing
 baked/shadow-atlas reference rejection remains explicit.
@@ -6927,7 +7460,10 @@ widths and signed rotation in the existing typed material record. The angle
 in turns rotates from the tangent toward the signed bitangent, so mirrored
 tangents reverse the rotation in world space. See the
 [glTF profile](../development/best-effort-scene-import.md#gltf-anisotropy)
-for admission and fallback behavior.
+for admission and fallback behavior. The
+[rectangular-light trial](../development/ltc-table.md#brushed-metal-under-a-rectangle)
+compares the paired RT1 response with area quadrature and explains why
+the raster resolve still uses an isotropic fit.
 
 The directional regression uses widths 0.25 and 0.7 and an equal-width
 control. It checks brush rotation, mirrored tangents, and invariance when
@@ -6970,7 +7506,7 @@ lobes in `CpuOracle` and `GpuCompute`. Both keep widths, BSDF evaluation,
 reflected-direction PDF, MIS weights, null-event retention, and the three fixed
 random dimensions (`sample.Y` for disk radius squared or cap height, `sample.Z`
 for the unit azimuth) unchanged. Isotropic GGX lobes are unaffected. The private
-RT1 kernel ABI advances to 25 (`LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG`).
+RT1 kernel ABI advances to 27 (`LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG`).
 
 An analytic normal-view control supplements the oblique and grazing
 weak-white-furnace checks. When the view aligns with the geometric normal, the
@@ -7037,6 +7573,77 @@ outputs (`editorPixelError = 0.0` in all four view/light cases, tolerance
 | `ComputeBvh` | `oblique-first` / `oblique-second` | `0.0` / `0.0` | `0.00169` / `0.00234` | `0.00097` / `0.00307` |
 | `Default` (inline ray) | `saved-first` / `saved-second` | `0.0` / `0.0` | `0.00355` / `0.00285` | `0.00298` / `0.00018` |
 | `Default` (inline ray) | `oblique-first` / `oblique-second` | `0.0` / `0.0` | `0.00127` / `0.00268` | `0.00097` / `0.00307` |
+
+#### Controlled anisotropic surfaces
+
+The regression above fixes the shading frame and tests the lobe. Three more
+RT1 cases fix the surface and test the frame that reaches the lobe. Each uses a
+white pure metal with widths 0.4 along the brush and 0.15 across it, and
+compares the CPU oracle and the GPU path tracer with binary64 frames and
+quadrature that call no renderer code
+(`modules/graphics/renderer/tests/anisotropic_surface_oracle.h`).
+
+| Surface | Expected frame | Controls |
+| --- | --- | --- |
+| Smooth cylinder, no normal map | Radial normal, axial tangent, circumferential bitangent | A second mesh with the brush turned 90°, and the same two meshes under a turned, unequally stretched and mirrored texture chart |
+| Flat patch with a smooth tilt map | Authored tangent projected into the plane of the mapped normal, then turned by the material rotation | Orthogonal brushes side by side, both without the map, equal widths under the map, and a mirrored tangent frame |
+| Flat patches tilted 4° and 55° | Constant along the patch | Brushes at 0°, 30° and 90°, and equal widths |
+
+Fixed probe rays aim every pixel at a chosen surface point from a chosen view.
+On the cylinder those points lie where the radial line meets a facet, so the
+interpolated normal is exactly radial. On the patch they are texel centers,
+where bilinear filtering returns the stored normal. Two independent
+measurements follow from each probe:
+
+- **Evaluation.** Seven directional lights sweep the lobe with one
+  deterministic sample each. The brush angle that best explains the seven
+  responses is the evaluated tangent frame.
+- **Sampling.** Environments that hold a constant, two linear and three
+  second-order gradients return the energy, mean and second moment of the
+  sampled raw lobe. Every sampled direction is weighted by the evaluated
+  density, so a frame that sampling and evaluation did not share would bias
+  the moments. Each view places the mirror direction on +Z, which keeps the
+  mean small and the second moment well conditioned.
+
+A second moment is an ellipse. Its axis lengths are *moment widths* in units of
+projected direction, not GGX alpha, and its axis is defined modulo 180°. The
+tests therefore bound the moment widths, their ratio and the axis separately,
+and compare all of them with a 256 × 256 directional quadrature at the same
+view. At the 55° view an equal-width lobe is no longer round, so the
+equal-eigenvalue control applies only near the normal. One further case drives
+the sampling and evaluation helpers directly at eight cylinder azimuths, both
+handednesses and three brush angles. It recovers each frame from a ring of
+sixteen samples and sixteen densities.
+
+Largest errors on an Apple M5 with Metal. Each entry is the larger of the CPU
+and GPU errors, and the sampled errors of the two differ by at most 1%:
+
+| Surface | Evaluated response | Evaluated axis | Sampled energy | Moment width | Width² ratio | Sampled axis |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cylinder | 6.7e-5 | 0.003° | 0.59% | 0.62% | 2.0% | 0.37° |
+| Patch | 1.4e-6 | < 0.001° | 0.81% | 0.59% | 1.4% | 0.35° |
+| Tilted patches | 9.4e-7 | < 0.001° | 0.30% | 0.44% | 0.93% | 0.31° |
+
+The first two surfaces use 32,768 samples per probe and the third 131,072, so
+the last four columns are sampling noise. The tests allow 0.2% and 0.05° for
+evaluation. For sampling they allow 1% energy, 4% width, 8% ratio and 1.5° on
+the first two surfaces, and half to two thirds of that on the third. At the
+near-normal view, the 0.4 and 0.15 brush has moment widths 0.485 and 0.252,
+which is why the tests never compare a moment width with an authored alpha.
+
+The World and installed SDK receive the same surfaces through glTF. See
+[controlled brushed surfaces](../development/best-effort-scene-import.md#controlled-brushed-surfaces).
+
+Thanks to Song De Ma and Andre Gagalowicz,
+[*Determination of Local Coordinate Systems for Texture Synthesis on 3-D Surfaces*, §3(a), Eurographics '85](https://diglib.eg.org/items/559d548b-55bf-4474-a137-315a8029d61d),
+for separating a surface's parametric directions from its orthonormal frame;
+to Jan Kautz and Hans-Peter Seidel,
+[*Towards Interactive Bump Mapping with Anisotropic Shift-Variant BRDFs*, §§3 and 6, Graphics Hardware 2000](https://jankautz.com/publications/towardsHWWS00.pdf),
+for varying the frame and the normal per pixel; and to Abhijeet Ghosh,
+Tongbo Chen, Pieter Peers, Cyrus A. Wilson and Paul Debevec,
+[*Estimating Specular Roughness and Anisotropy from Second Order Spherical Gradient Illumination*, §§4 and 5, EGSR 2009](https://vgl.ict.usc.edu/Research/SpecularRoughness/egsr2009-final.pdf),
+for measuring a lobe's second moment from spherical gradients. Ludus measures
+its own evaluated lobe with them and fits no captured material.
 
 CPU/native-query reference transport evaluates the CPU implementation;
 GPU-compute reference transport evaluates the corresponding Slang implementation.
@@ -7425,7 +8032,7 @@ Artist-facing reflectivity and edge-tint parameters are
 
 ### Smooth dielectric reference
 
-Reference profile 8 renders pbrt-v4's smooth `dielectric` and `thindielectric`
+Reference profile 9 renders pbrt-v4's smooth `dielectric` and `thindielectric`
 materials, such as the glass balustrade beside the staircase. `Dielectric` is the
 interface of a nonabsorbing medium with one declared real index: `n_d` in every
 `Eta` channel and its Abbe number in `K[0]` (see
@@ -7456,9 +8063,10 @@ surface; any other lobe stays on the viewer's side. Specular vertices skip
 next-event estimation, because no light proposal can reach a delta direction.
 Emission or environment found after a specular bounce takes full weight instead of
 a MIS weight (`ReferenceBsdfSample::IsSpecular`), also under `OpticalWavelengthWorld`,
-whose wave connections carry all other light but cannot reach a delta direction. Shadow rays stay opaque to glass,
-as in pbrt-v4, so a surface behind glass receives light through it only by BSDF
-sampling. Delta bounces count towards `MaxDepth` and roulette like any other event.
+whose wave connections carry all other light but cannot reach a delta direction. Emissive meshes and the
+environment light a surface behind glass only by BSDF sampling, as in pbrt-v4; other lights follow
+[Delta lights through clear panes](#delta-lights-through-clear-panes).
+Delta bounces count towards `MaxDepth` and roulette like any other event.
 `Metropolis` captures report `Unsupported` for dielectrics.
 
 Scene assets need no format extension: LUSCN v7 already stores the model tag,
@@ -7470,7 +8078,55 @@ is an opt-in exception for clustered deferred views. The typed `pbrt-reference-m
 cooker and best-effort importer preserve isotropic roughness on solid glass.
 Only the best-effort path can replace unsupported widths with smooth glass,
 reporting `ROUGH_TRANSMISSION_APPROXIMATED`. `LIGHTING_PROFILE_VERSION` 8
-separates these captures from the opaque approximation.
+separated these captures from the opaque approximation, and version 9 separates
+them from captures whose panes blocked delta lights. Cooked World lighting of an
+earlier version is baked again.
+
+#### Delta lights through clear panes
+
+No BSDF-sampled path reaches a directional, point, spot or analytic area light,
+and a specular vertex samples no light. With shadow rays that stop at glass, as in
+pbrt-v4, one clear pane therefore removes all of that light from the surfaces
+behind it. RT1 instead continues the shadow segment of these lights straight
+through every `ThinDielectric` surface and multiplies the light sample by each
+slab's transmittance, `1 - (R + T^2 R / (1 - R^2))`, at the angle between the
+segment and the pane's shading normal. A thin slab does not bend light, so the
+straight segment is the exact unreflected path and adds no noise. Pane masks
+and surface maps apply as they do to a camera ray. This is the
+default and has no capture setting: a scene without panes keeps its previous
+result, and no other estimator covers the path, so nothing counts it twice.
+
+The route covers surface, medium and diffuse-probe lighting, static lighting bakes
+and the ray-path debugger. The debugger records a segment that crossed only panes as
+visible. A blocked one names the opaque surface that stops the light, or else the
+first solid glass, and measures its distance from the receiver. These cases keep
+their earlier results:
+
+- Emissive meshes and the environment reach surfaces behind glass by specular
+  continuation. Their shadow rays still stop at glass, because a second route
+  would count their light twice.
+- Solid `Dielectric` glass and water bend light, so they still block these lights.
+  `ReferenceCaptureInfo::GlassBlockedLightSamples` counts the path samples that
+  lost light this way, and the World **Reference capture** window warns when it is
+  nonzero. An opaque surface on the same segment is an ordinary shadow and is not
+  counted. The connection through curved or thick glass is
+  [#1956](https://github.com/The-Ludus-Project/Ludus/issues/1956).
+- Light reflected by a pane onto another surface remains missing for these lights.
+- `OpticalWavelengthWorld` captures, polarized ones included, and strand captures
+  keep opaque shadow segments.
+- The [GPU preview](#gpu-resident-progressive-preview) and render-graph `TestVisibility` keep
+  opaque shadow rays.
+
+A segment crosses at most `LUDUS_REFERENCE_MAX_SHADOW_INTERFACES` (64) dielectric
+triangles; a longer one counts as blocked by glass. `VisibilityQueries` counts a
+segment once, however many panes it crosses.
+
+The goal of connecting receivers to lights through glass follows Guillaume Loubet,
+Tizian Zeltner, Nicolas Holzschuch and Wenzel Jakob,
+[Slope-Space Integrals for Specular Next Event Estimation](https://rgl.epfl.ch/publications/Loubet2020Slope)
+(ACM Transactions on Graphics 39(6), 2020). The paper solves connections through
+refracting and reflecting interfaces; the undeviated pane is a Ludus special case
+and not a method of the paper.
 
 #### Rough solid glass
 
@@ -7731,6 +8387,48 @@ and pbrt-v4 revision `b0bdf461ba5dd6504b70ebf0932acc0fe7aa744f`
 (`DielectricBxDF`, `ThinDielectricBxDF`, `FrDielectric`, `Refract`; Apache-2.0,
 `third_party/pbrt/LICENSE.txt`), for the adapted smooth dielectric estimators and
 the specular-bounce MIS convention of §13.4.
+
+### Thin-lens camera rays
+
+`ReferenceCaptureDescription::Lens` gives a perspective capture an ideal thin lens.
+`ReferenceThinLens` holds the aperture diameter and focus distance in world units and
+the aperture's shape. `GameplayCamera`'s
+[`CameraOptics`](camera-systems.md#physical-camera-model) supplies the same values from a
+focal length and an f-number. A zero diameter, the default, is the pinhole camera and
+leaves its rays, random dimensions and image unchanged.
+
+Each camera ray takes the pinhole ray of its film point, finds where that ray meets the
+plane of focus, and leaves a uniformly sampled point of the aperture towards it. The
+aperture point uses two dedicated random dimensions. The aperture is a disk or a regular
+polygon of 3 to 32 blades from FoundationMath's
+[aperture sampler](../modules/foundation/math.md#aperture-sampling). The near and far
+planes keep their depths for every ray. A pixel is therefore the mean radiance over its
+footprint and the aperture. Opening the aperture changes defocus alone: the reference has
+no exposure, vignetting, distortion or diffraction in this lens.
+
+The CPU oracle, GPU compute and native ray queries share the integral, and strand captures
+use the same camera rays. Changing the lens restarts accumulation. A positive aperture is rejected with an orthographic camera or
+fixed probe rays. `CenterRays` removes pixel jitter and still samples the aperture. The
+raw capture [records the lens](#reference-workflow-and-frozen-profile).
+
+Evidence, on lavapipe: `reference_compute_tests.cpp` (`[thin-lens]`) compares raw CPU and
+GPU means for a circular lens focused in front of the scene and for a rotated five-blade
+lens focused at infinity. It also measures how far a small emitter spreads when it is out
+of focus. The spread and total energy on both paths match the predicted circle of
+confusion within 10%, about five times the sampling error.
+`reference_strand_capture_tests.cpp` compares the two paths for a strand in and out of
+focus. Physical adapters are
+[gap rows](../development/gpu-coverage-ledger.md#ledger).
+
+![Five dark strands at 1.1, 1.5, 2, 3 and 5 world units, left to right. The pinhole image is sharp everywhere. Focusing at 2 units keeps only the middle strand sharp on the CPU oracle and on the GPU path tracer. Focusing at 5 units moves the sharp strand to the far right](../assets/renderer/thin-lens-strands.png)
+
+The strands above use a six-blade aperture 0.18 units wide. The CPU images are 320 × 180
+with 64 samples per pixel. The GPU image, from lavapipe, is 160 × 90 with 16 samples. It
+differs from a CPU image with the same settings by at most 0.00013 in linear radiance.
+
+Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, fourth edition, §5.2.3](https://pbr-book.org/4ed/Cameras_and_Film/Projective_Camera_Models#TheThinLensModelandDepthofField),
+for the aperture and focus-plane construction.
 
 ### Homogeneous absorbing medium reference
 
@@ -8984,6 +9682,86 @@ for [CPU skin](../assets/renderer/reference-skin-bust/front-skin-cpu.png),
 [Metal skin](../assets/renderer/reference-skin-bust/front-skin-gpu.png), and the
 [Metal control](../assets/renderer/reference-skin-bust/front-control-gpu.png).
 
+#### Vulkan finite-slab validation
+
+On a physical Intel UHD Graphics 620 (Mesa 26.2.4, Ubuntu 26.04.1), the same
+cases passed at commit `38e49961c` with kernel version 24, built with the
+`linux-clang-development` preset. Seeds, samples and tolerances match the
+[Metal run](#metal-finite-slab-validation).
+
+| Thickness | Red base colour | Reflected, comparator | CPU | Vulkan | Transmitted, comparator | CPU | Vulkan |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 mm | 0.8 | 0.2515 | 0.2516 | 0.2516 | 0.2301 | 0.2326 | 0.2326 |
+| 15 mm | 0.8 | 0.5288 | 0.5376 | 0.5376 | 0.3286 | 0.3294 | 0.3294 |
+| 25 mm | 0.8 | 0.6392 | 0.6486 | 0.6486 | 0.2551 | 0.2576 | 0.2576 |
+| 50 mm | 0.8 | 0.7171 | 0.7256 | 0.7256 | 0.1073 | 0.1099 | 0.1099 |
+| 160 mm | 0.8 | 0.7346 | 0.7418 | 0.7418 | 0.0028 | 0.0029 | 0.0029 |
+| 100 mm | 0.788224 | 0.7227 | 0.7305 | 0.7305 | 0.0181 | 0.0185 | 0.0185 |
+
+The largest CPU/Vulkan mean difference was 0.000029, and the Vulkan and Metal means
+differ by at most 0.000006. The largest difference from the comparator was the
+same 0.0094 as on Metal, at 25 mm. Reflected plus transmitted light stayed within
+the incident light in every channel. The 1 m control returned exactly zero light
+to its unlit side.
+
+At the authored distances, each bin of the shadow-edge profile agrees between the CPU
+oracle and Vulkan within 0.000004. At a thousandth of them, the largest difference is
+0.0012, in the narrow transition where a few paths decide the result. Both
+implementations pass the analytic edge check.
+
+The lit room ran six seeds at depths 1 and 4 with both light-sampling modes. Every
+seed's image means agree within 0.00006 per channel for direct light and total
+radiance, and within 0.0000002 for indirect light. No camera ray sees the emitter,
+so emission is zero. The scene has no directional light, so the two modes return
+the same values. The Slang-original and LUSL kernels committed identical pixels.
+
+The [raw Vulkan measurements](../assets/renderer/reference-skin-slab-vulkan.json)
+hold every slab channel, shadow-edge bin and lit-room seed. To repeat the run, name
+the driver so that the loader cannot select a software adapter:
+
+```sh
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json ctest -V \
+  --test-dir out/build/linux-clang-development \
+  -R 'ludus_renderer_reference: Reference skin'
+```
+
+The first run compiles each reference kernel in the driver. On this machine, one
+compile takes several minutes and about 3 GB of memory. The lit-room case prepares
+two kernels and exceeded its 300-second CTest limit until the driver's shader cache
+held both. It then passed in 53 seconds.
+
+The [character bust](#current-character-bust-and-ear) was replayed at the same commit
+through the `[skin-bust]` case of `ludus_editor_tests`: 96×96 pixels, 1,024 samples
+per pixel, depth 3 and seed 1373. The columns match the Metal table above.
+
+| View | Skin CPU | Skin Vulkan | Metallic/roughness Vulkan | Skin / control | CPU/Vulkan mean pixel difference, relative to brightest pixel |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Front | 633.700131 | 633.703706 | 634.571699 | 0.9986 | 1.80215e-06 |
+| Back | 33.806343 | 33.806546 | 32.919483 | 1.0269 | 3.78828e-07 |
+
+The visible ear totals 8.751718 on the CPU oracle, 8.751725 on Vulkan and 8.309035
+for the Vulkan control, the same 5.33% gain as on Metal. The two CPU images are
+identical to the ones shown above, and no 8-bit channel in the Vulkan images differs
+from Metal by more than one level. The
+[raw Vulkan totals and capture hashes](../assets/renderer/reference-skin-bust/linear-totals-vulkan.json)
+include the ear region.
+
+**Direct3D 12 and WebGPU.** Neither profile is qualified:
+
+- Direct3D 12 builds exclude the reference kernels because they
+  [fail DXIL validation](windows-direct3d12.md).
+  [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) owns admission. No
+  physical Windows adapter is available either.
+- Chrome 159 on the same Intel adapter accepts the trace kernel's WGSL but cannot
+  create its pipeline. In three of three attempts the browser's GPU process ended
+  after 10 to 18 minutes of compiling, having grown to about 5.3 GB in the two
+  attempts that were sampled. The attempt with browser logging reported a trap (exit
+  code 133). [#4324](https://github.com/The-Ludus-Project/Ludus/issues/4324) owns
+  the repair.
+
+[#4325](https://github.com/The-Ludus-Project/Ludus/issues/4325) tracks the skin
+captures on both backends.
+
 #### Separating skin reflectance and diffusion
 
 [Study #2545](https://github.com/The-Ludus-Project/Ludus/issues/2545) asks whether
@@ -9368,6 +10146,11 @@ covariance, and the deterministic kernel measures the underlying model limit.
 | −45° | G | 0.90 ± 8.77 | 3.21 ± 10.31 | 0.2007 ± 0.0208 |
 | −45° | B | 0.36 ± 2.00 | 0.35 ± 6.68 | 0.1367 ± 0.0068 |
 
+The [Vulkan run on Intel UHD Graphics 620](https://github.com/The-Ludus-Project/Ludus/issues/3132#issuecomment-8127531723)
+used the same six seeds and 32 samples per probe. All 27 matched comparisons
+passed, and both tracers passed the normal and mirrored controls. Across RGB and all three
+angles, the largest absolute CPU–GPU differences were 0.000124 mm in centroid,
+0.000207 percentage points in imbalance and `2.58e-6` sr⁻¹ in raw disk radiance.
 
 The independent directional walk used 12 batches of 262,144 photons for each
 channel and incidence. The two six-batch halves differed by at most 0.106 mm

@@ -36,6 +36,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QSize>
 
 namespace ludus::graphics::renderer
@@ -48,6 +49,8 @@ namespace ludus::editor
 {
 class BrowserRenderGraph;
 class PreviewGpuGeneration;
+struct FittedStartView;
+struct ResolvedWorldCamera;
 /// How the World viewport chooses the base exposure of its clustered deferred graph output.
 enum class ViewportExposureMode : foundation::uint8
 {
@@ -66,8 +69,30 @@ struct ViewportExposure final
     /// Meaningful when Mode is Physical.
     foundation::float32 ExposureValue100 = 0;
 };
+/// Identity of a completed producer frame used to authorize pending document changes.
+struct PreviewFrameIdentity final
+{
+    foundation::uint64 ValidationRequest = 0;
+    foundation::uint64 WorldRevision = 0;
+    foundation::uint64 DeviceSerial = 0;
+    QByteArray SceneIdentity;
+};
 // Main-thread renderer/device owner. Never destroys another preview's session.
 // Its frames reach PreviewViewport through the ViewportFrameSource contract.
+/// One Sequencer sample shown over the World: every member belongs to the same requested time.
+struct SequencePreviewSample final
+{
+    /// Mesh-to-world transforms that replace the scene's, by object ID.
+    QHash<QString, foundation::math::Affine3> Transforms;
+    /// Objects that draw nothing.
+    QSet<QString> HiddenObjects;
+    /// The view when HasCamera is true.
+    gameplay::camera::CameraSample Camera;
+    /// Look through Camera and ignore navigation; the free or authored camera is kept for later.
+    bool HasCamera = false;
+    [[nodiscard]] friend bool operator==(const SequencePreviewSample&, const SequencePreviewSample&) = default;
+};
+
 class RenderPreview final : public ViewportFrameSource
 {
     Q_OBJECT
@@ -76,7 +101,26 @@ public:
     ~RenderPreview() override;
     // Reject malformed private snapshots before touching fixed GPU handle arrays.
     [[nodiscard]] bool SetScene(const RenderScene& scene);
-    void SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms);
+    /// Show a Sequencer sample without changing the World or the scene. An empty sample shows the World again.
+    /// Transforms, visibility and camera change together under one revision, so no image mixes two samples.
+    void SetSequencePreview(const SequencePreviewSample& sample);
+    [[nodiscard]] bool IsHiddenBySequence(const QString& id) const;
+    /// Whether the visible view is the sequence sample's camera, which navigation never moves.
+    [[nodiscard]] bool IsShowingSequenceCamera() const noexcept;
+    /// Move the free camera to a pose and lens and look through it.
+    /// @return False when the sample is not a usable view, which changes nothing.
+    [[nodiscard]] bool TryAdoptView(const gameplay::camera::CameraSample& sample);
+    /// The free camera and the authored camera it may have left, for a temporary view such as piloting.
+    struct NavigationView final
+    {
+        EditorCameraController Controller;
+        foundation::int32 Camera = -1;
+        QString CameraId;
+    };
+    [[nodiscard]] NavigationView GetNavigationView() const;
+    void RestoreNavigationView(const NavigationView& view);
+    /// Revision of the shown sample. An image reports the revision it was drawn from in
+    /// WorldLightingFrame::SequenceRevision.
     [[nodiscard]] foundation::uint64 GetSequencePreviewRevision() const noexcept;
     [[nodiscard]] RenderScene MakeSequencePreviewScene() const;
     /// Show a simulated calendar and weather, resolved against whatever scene is loaded, until
@@ -110,7 +154,10 @@ public:
     [[nodiscard]] WorldProbeBakeStatus GetProbeBakeStatus() const;
     void RetryProbeBake();
     [[nodiscard]] const WorldSurfaceBakeState& GetSurfaceBakeState() const noexcept;
-    [[nodiscard]] foundation::uint64 GetWorldRevision() const noexcept;
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetWorldRevision() const noexcept
+    {
+        return mWorldRevision;
+    }
     [[nodiscard]] foundation::uint64 GetCameraRevision() const noexcept;
     /// Provenance of the image that the next successful TakeFrame will lease. GUI thread only.
     [[nodiscard]] WorldLightingFrame GetPendingWorldLightingFrame() const;
@@ -161,9 +208,15 @@ public:
     /// start view, or for a degenerate one, the camera is preserved and false is returned.
     /// A scene's first load already opens at its start view unless navigation was restored.
     bool GoToStartView();
-    /// Describe the visible camera as a start view: its eye, a target at the focus distance along
+    /// Width over height of the requested drawable.
+    [[nodiscard]] foundation::float32 GetViewportAspect() const noexcept;
+    /// Resolve the World camera's physical settings through the visible lens.
+    /// @return False without settings, in an orthographic view and while viewing through an authored camera entity,
+    /// which has its own lens; outCamera is then unchanged.
+    [[nodiscard]] bool TryResolveCamera(ResolvedWorldCamera& outCamera) const;
+    /// Describe the visible camera as a start view: its eye, a target at the orbit distance along
     /// the view, its up direction and its vertical field of view. Orthographic views have no
-    /// field of view and fail; failure preserves outView.
+    /// field of view and fail; failure preserves outView. The description carries no physical settings.
     [[nodiscard]] bool TryDescribeStartView(PreviewStartView& outView) const noexcept;
     void SetSelection(const QString& id);
     [[nodiscard]] bool FrameSelection() noexcept;
@@ -188,7 +241,7 @@ public:
     }
     void Look(foundation::float32 deltaX, foundation::float32 deltaY);
     void Fly(foundation::math::Vector3 movementControls, foundation::float32 deltaSeconds, foundation::float32 speed);
-    [[nodiscard]] foundation::float32 GetFocusDistance() const noexcept;
+    [[nodiscard]] foundation::float32 GetOrbitDistance() const noexcept;
     /// Persist the local viewport renderer preference; emits RendererPreferenceChanged on change.
     void SetForceRaster(bool shouldForceRaster);
     [[nodiscard]] LUDUS_INLINE bool ShouldForceRaster() const noexcept
@@ -263,6 +316,27 @@ public:
     [[nodiscard]] bool ShouldRenderPresentation() const noexcept;
     /// A scene import needs a candidate frame even while its viewport is hidden.
     void SetNeedsValidationFrame(bool isNeeded) noexcept;
+    /// Begin a validation frame request for the active scene and return its unique non-zero token.
+    [[nodiscard]] foundation::uint64 BeginValidationFrame() noexcept;
+    /// End the validation frame request identified by request when it is still active.
+    void EndValidationFrame(foundation::uint64 request) noexcept;
+    /// Token of the active validation request, or zero when none is active.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetActiveValidationRequest() const noexcept
+    {
+        return mActiveValidationRequest;
+    }
+    /// Identity of the producer frame that most recently completed on this preview.
+    [[nodiscard]] LUDUS_INLINE const PreviewFrameIdentity& GetCompletedFrameIdentity() const noexcept
+    {
+        return mCompletedFrameIdentity;
+    }
+    /// Whether the last completed frame drew the current scene. FrameAvailable also accepts a frame of the
+    /// scene before it, which stays pending for TakeFrame until the current scene needs its image to draw into.
+    [[nodiscard]] LUDUS_INLINE bool HasCurrentSceneFrame() const noexcept
+    {
+        return mHasFrame == true && mCompletedFrameIdentity.WorldRevision == mWorldRevision &&
+               mCompletedFrameIdentity.SceneIdentity == Scene_.Identity;
+    }
     /// Pair each active capture on this device with a matching end call.
     void BeginGpuCapture() noexcept;
     void EndGpuCapture() noexcept;
@@ -390,7 +464,7 @@ public:
     void Orbit(foundation::float32 deltaX, foundation::float32 deltaY);
     void Pan(foundation::float32 deltaX, foundation::float32 deltaY, foundation::float32 heightLogical = 480);
     void Zoom(foundation::float32 steps);
-    void SetFocusDistance(foundation::float32 distance);
+    void SetOrbitDistance(foundation::float32 distance);
     [[nodiscard]] QJsonObject Navigation() const;
     /// Exact world bounds of every object in Scene(), computed once when the scene is published.
     /// False when the scene has no finite geometry; outBoundsWorld is then unchanged.
@@ -428,8 +502,9 @@ public:
     /// or device. Clearing the problem permits an explicit retry.
     void SetProjectGraphProblem(const QString& problem);
     /// Publish completion of the current World extraction from the delegated graph producer.
-    /// Ignored while inspecting ray paths, when this preview produces its own frames.
-    void NotifyProjectFrame();
+    /// Ignored while inspecting ray paths, when this preview produces its own frames, or when frame
+    /// does not match the active device, scene revision or validation request.
+    void NotifyProjectFrame(const PreviewFrameIdentity& frame);
     /// Draw this viewport's built-in raster scene from the free editor camera even while
     /// UseProjectGraph delegates frame production, for ray path inspection; false returns frame
     /// production to the project graph. Raster navigation needs no ray hardware. The scene target
@@ -612,6 +687,10 @@ private:
                                           QString& outError) const;
     [[nodiscard]] bool beginNavigation();
     void navigationChanged();
+    /// Keep the free camera's lens on the World camera after its settings or the viewport's aspect changed.
+    /// The pose, a shown authored camera and an orthographic projection stay as they are.
+    /// @param previous The World camera and aspect before the change; Scene_ and the drawable hold the new ones.
+    void followWorldCamera(const FittedStartView& previous);
     void invalidateView();
     EditorCameraController mCameraController;
     gameplay::camera::CameraSample mCameraCompositionSample{};
@@ -695,6 +774,11 @@ private:
     graphics::rhi::SubmissionToken mProducer;
     foundation::uint64 mWorldRevision = 0;
     foundation::uint64 mCameraRevision = 0;
+    foundation::uint64 mValidationRequestSerial = 0;
+    foundation::uint64 mActiveValidationRequest = 0;
+    PreviewFrameIdentity mPreparedFrameIdentity;
+    PreviewFrameIdentity mSubmittedFrameIdentity;
+    PreviewFrameIdentity mCompletedFrameIdentity;
     void notifyProbeBakeChanged();
     WorldProbeBakeStatus mReportedProbeBakeStatus = WorldProbeBakeStatus::Disabled;
     WorldLightingFrame mPreparedWorldLighting;
@@ -737,7 +821,7 @@ private:
     /// Detach and release every overlay version; resetRenderer also drops the renderer before device loss.
     void releaseRayPathOverlay(bool shouldResetRenderer) noexcept;
     RenderScene Scene_;
-    QHash<QString, foundation::math::Affine3> mSequencePreviewTransforms;
+    SequencePreviewSample mSequencePreview;
     foundation::uint64 mSequencePreviewRevision = 0;
     PreviewEnvironment mEnvironmentPreview;
     bool mHasEnvironmentPreview = false;

@@ -67,10 +67,8 @@ SDKs install into a shared user store (Linux default `~/.local/share/ludus`;
 macOS default `~/Library/Application Support/Ludus`). `--store`,
 `LUDUS_SDK_STORE`, and `XDG_DATA_HOME` retain explicit location precedence. Each SDK directory is immutable
 and content-addressed, so several projects share one copy. Installation validates
-archive bounds/containment, the payload digest and the manifest identity, stages
-to a sibling directory and atomically publishes — a concurrent or cancelled
-install never exposes a partial SDK, and an existing good SDK is never replaced by
-a partial one. Repair a corrupt store entry explicitly with `--repair`.
+archive bounds and containment, the payload digest and the manifest identity
+before publishing the complete SDK by rename.
 
 Engines that the tooling builds from its checkout for a project (New Project,
 **Use this editor's engine**, automatic repair) enter the same store. The
@@ -98,6 +96,29 @@ Projects created with `--store` by earlier versions have this gap; `ludus --stor
 <dir> project repair` closes it as well. Creation and `project engine` print the
 same warning when the store cannot be written: the project keeps its engine, but
 prune cannot see it until the command succeeds.
+
+### Repair an SDK archive
+
+If installation reports `SdkCorrupt`, repeat the original install command
+with `--repair` and the same store, archive and expected digest. For example,
+
+```bash
+ludus sdk install --archive ludus-sdk-development.tar.gz --digest <sha256> --repair
+ludus sdk list
+```
+
+Ordinary retries leave a marked SDK untouched. A failed repair preserves
+the previous copy, including any corruption marker. A successful repair
+keeps the published path and existing project references. After an
+interruption, `ludus sdk list` runs
+[recovery](../architecture/project-sdk-workflow.md#recoverable-archive-repair)
+under the entry lock. Leave the temporary directories in place for recovery.
+
+Close builds and other programs using the SDK before repair. Replacing a
+nonempty directory takes two renames across the supported platforms.
+Ludus store readers wait for the switch, but a program opening files
+directly can briefly see a missing path. Windows can refuse a rename
+while files are open. Close the programs holding those files and retry.
 
 ### Remove store entries no project uses
 
@@ -825,8 +846,31 @@ The installed CLI exposes the same operations:
 
 ```bash
 ludus project check /path/to/MyGame --tools /path/to/Ludus
+ludus project repair /path/to/MyGame --tools /path/to/Ludus
 ludus project repair /path/to/MyGame --tools /path/to/Ludus --sdk /path/to/sdk
 ```
+
+Without `--sdk`, `repair` and `update` use the Editor's
+[Automatic selection](#when-the-projects-engine-is-older-than-the-editor).
+They may build the engine from the `--tools` checkout first. That build prints
+progress to stderr and has no time limit. A project that uses a locked release
+continues to follow the lock. An incompatible external install requires an
+explicit replacement with `--sdk`.
+
+`check` is read-only. When it detects a missing engine that automatic repair can
+replace, copy the command after **Repair it with**. The command includes the
+effective SDK store, even when it came from the environment. To repair another
+profile, use the same profile for both commands. For example,
+
+```bash
+ludus --store /path/to/store project check /path/to/MyGame --tools /path/to/Ludus --profile linux-clang-debug
+ludus --store /path/to/store project repair /path/to/MyGame --tools /path/to/Ludus --profile linux-clang-debug
+```
+
+Repair keeps saved browser settings across retries. If the browser SDK has
+moved, select its new path with `--web-sdk` or clear browser setup explicitly
+with `--no-web`. The profile is verified only after preset discovery,
+configuration, build, tests and the final setup check all succeed.
 
 ### When the project's engine is older than the Editor
 
@@ -852,7 +896,9 @@ offers to move the CI pin in the same way: store entries it published, and
 older selections below `<checkout>/out/install` (or a broken selection inside `<checkout>/out`). It also replaces a selection whose
 folder no longer exists, for example after the checkout that held it was
 deleted: Check Setup reports *Engine install folder does not exist* and names
-this repair (`ludus project repair <project> --tools <checkout>`). Any other
+this repair (`ludus project repair <project> --tools <checkout>`). To move the CI
+pin separately, use
+[`ludus project ci pin`](#update-a-project-to-a-new-engine-revision). Any other
 install you chose is never replaced silently: Check Setup reports it and **Use
 this editor's engine** is the explicit switch. In **Choose a different
 installed engine…**, the dialog lists this checkout's matching installs, then
@@ -1088,7 +1134,8 @@ evidence for this fixture.
   actual detail.
 - Corrupt SDK in the store → explicit `ludus sdk install --repair`.
 - Selected engine folder deleted (for example with its checkout) → Check Setup
-  names the folder; automatic repair selects this editor's engine from the store.
+  names the folder; automatic repair selects this editor's engine from the store,
+  and `ludus project check` prints the complete command.
 - A rebuild of the checkout's engine during publication → the publish fails and
   leaves the store unchanged; retry once the build or install has finished.
 - Interrupted migration → discard `*.migrating` and retry.

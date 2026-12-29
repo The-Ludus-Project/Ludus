@@ -77,7 +77,14 @@
       "g": "g",
       "b": "b",
       "metallic": "metallic",
-      "roughness": "roughness"
+      "roughness": "roughness",
+      "maskOpenings": "maskOpenings",
+      "opening1Begin": "opening1Begin",
+      "opening1End": "opening1End",
+      "opening2Begin": "opening2Begin",
+      "opening2End": "opening2End",
+      "maskOpenBelow": "maskOpenBelow",
+      "maskOpenAbove": "maskOpenAbove"
     }
   }
 }

@@ -11,7 +11,7 @@ for native and browser targets and are installed in the SDK.
 | --- | --- | --- |
 | `Ludus::WeatherFormat` | `ludus/content/weather_format/weather_format.h` | LUWTH cooked climate contract: units, limits, record layouts, codecs and the shared validation rules. Header-only; owned by neither producer nor consumer. |
 | `Ludus::ContentWeather` | `ludus/content/weather/climate_cook.h` | Headless cooker. Validates an authored climate in natural units and writes one canonical blob. |
-| `Ludus::GameplayWeather` | `ludus/gameplay/weather/climate.h`, `weather_simulation.h`, `wind.h` | Loads a blob, resolves weather and wind at World positions on fixed ticks, applies gameplay overrides, emits addressed events and saves its state. |
+| `Ludus::GameplayWeather` | `ludus/gameplay/weather/climate.h`, `weather_simulation.h`, `wind.h`, `rain.h` | Loads a blob, resolves weather and wind at World positions on fixed ticks, applies gameplay overrides, emits addressed events and saves its state. |
 
 ## Author and cook a climate
 
@@ -246,16 +246,259 @@ saved, so replays and deduplication see the same addresses. The tick at mount
 (zero) emits no events. If `outEvents` is too small, nothing changes;
 `MAX_WEATHER_EVENTS_PER_TICK` entries per advanced tick always suffice.
 
-`TrySaveState` writes the tick, seed, event ordinal, cloud displacement, active
+`TrySaveState` writes the tick, seed, event ordinal, cloud displacement, wetness, active
 overrides and pending commands with the climate identity. That identity is its ID, revision,
 tick rate and the 128-bit fingerprint of the exact cooked blob, which covers
 every preset revision. `TryLoadState` restores the same next tick and ordinal.
 It returns `IncompatibleClimate` for a save from another climate or preset
 revision, and leaves the state unchanged. Repair it by calling
 `ResetToAuthoredBaseline` or by loading a save that matches the mounted
-climate. Malformed saves fail with `InvalidState`. The save layout is version 2.
-Version 1 saves have no cloud displacement; they still load, and their clouds
-continue from the authored position.
+climate. Malformed saves fail with `InvalidState`. Version 3 stores four bytes of wetness
+after cloud displacement. Versions 1 and 2 restore dry ground. Version 1
+also starts clouds at the authored position.
+
+## Rain and wet surfaces
+
+Set **Precipitation** in a climate preset, apply the climate and choose
+**Environment → Rain and wet surfaces…**. Set **Ground Y** to the outdoor
+impact plane in World metres. With a roof, enter the top height and the
+footprint of the overhang. Match these values to the authored geometry.
+The position inspector shows the local rate after interception.
+The bounds affect rain only. They do not add a mesh, hide the sky or stop
+the wind. **Apply rain settings** makes one undoable edit. Save before Play.
+
+The optional `rain` member of the World below describes the trial roof.
+Omitting the member selects open ground at Y = 0, full porosity, exact
+interception and a budget of 1,024 candidates per view. Use `"roof": null`
+for an open area. A World without a climate stays dry.
+
+```json
+{
+  "rain": {
+    "groundY": 0,
+    "particles": 1024,
+    "porosity": 1,
+    "heightMap": false,
+    "roof": {"west": -5, "north": -4, "east": 0, "south": 3, "height": 3}
+  }
+}
+```
+
+### Gameplay and persistence
+
+Call `TrySampleRain` with a mounted simulation, a `RainShelter` and the
+receiver's World position. On success `OutdoorRate` and `ExposedRate` are in
+micrometres per hour. The roof cuts the second rate to zero below its top
+for west ≤ X < east and north ≤ Z < south. The top itself receives rain.
+Both rates use the receiver's actual climate sample. A roof leaves
+`WindWorld` unchanged. These queries work without an Atmosphere or a renderer.
+
+`PlayerSimulation` advances the climate during Play's fixed update at
+60 Hz. Each tick integrates the precipitation at the cloud deck's sample
+point before advancing the weather clock. A seek over a held interval
+multiplies the same single-tick change by the number of ticks. Pausing or
+hiding Play freezes the film along with the climate.
+
+The exposed regional film uses billionths of full coverage. Positive
+precipitation at *r* mm/h adds *r* / 25 of full coverage per second.
+At zero exposure the film loses 1/8 of full coverage per second. Each
+single-tick magnitude rounds up to the next integer unit, with saturation
+at dry and full coverage. `GetState().Wetness` is saved with the weather.
+Under a fixed roof the stationary floor starts dry and stays dry.
+
+For an object that moves between the two areas, retain a separate
+`uint32` per object. Each tick, sample at the object's current position
+and replace its stored value with
+`AdvanceWetness(stored, sample.ExposedRate, ticksPerSecond)`. Include that
+value in the object's save data when it affects gameplay. The weather save
+does not own object histories. The default deferred view accepts one
+moving receiver through `ReceiverMinimumWorld`, `ReceiverMaximumWorld`
+and `ReceiverWetness` in `RainDescription`. Divide the object's stored
+value by `SATURATED_WETNESS` in floating point. Keep its box tight to avoid
+applying its film to neighbouring geometry. Shelter cuts incoming rain
+immediately while the carried film drains.
+
+### What the raster graph draws
+
+The Editor and Play both use `MakePlayableRain`. The default clustered
+deferred graph draws depth-tested streaks and impacts in a 16 m repeating
+World volume around the eye. At 40 mm/h and above it considers 1,024
+seeded trajectories, scaled linearly below that rate and capped by
+**Particles per view**. Drops fall at 8 m/s with horizontal drift capped
+at 12 m/s per axis. The camera selects nearby copies of the same trajectories.
+At zero budget the shader still receives the film and rate. Rain stops
+immediately at cessation. Ripples and streaks on surfaces stop too.
+
+The ground and moving receiver use the same material stages. Porosity
+controls how much linear albedo approaches its square over the first 35%
+of coverage. Roughness approaches 0.1 from 20% to saturation. Dielectric
+normal-incidence reflectance approaches 0.02 from 25% to 50%. Normal
+detail fades toward the geometric normal from 45% to 95%. Only the last
+2% flattens upward-facing surfaces into puddles. The World-space pattern
+blends falling streaks into rings as the normal turns upward. A dry
+material bypasses the response. This raster approximation does not
+simulate subsurface pore transport or change occlusion, friction or
+terrain cook wetness.
+
+The exact rectangle is the default. **Compare point-sampled particle
+clipping** builds a 16 × 16 CPU height texture over the same roof plus
+a metre on each side. The point sample selects the roof or ground plane
+for visual interception only. It can move a roof edge by half a texel.
+Gameplay always samples the authored bounds. The approximation covers
+one overhang and a level ground plane. It cannot represent stacked roofs,
+foliage runoff or arbitrary mesh collisions.
+
+### Replay the overhang and window
+
+The [rain trial](https://github.com/The-Ludus-Project/Ludus/issues/1707)
+uses a two-region World with a directional Sun, an overhang, a window,
+two fixed cubes and a third cube crossing the eave. The first 15 ticks
+are clear, the next 15 overcast and the next 240 carry 40 mm/h rain.
+The sky inputs stay fixed to isolate the material changes. Rain stops at
+tick 270 and the exposed ground dries by tick 750. The actor starts at
+X = 1 m, walks to X = −1 m over ticks 90–120, waits for 60 ticks, then
+returns by tick 210. X = 0 belongs to the outdoors.
+
+On Linux build `ludus_editor_tests`, `ludus_renderer_tests` and
+`ludus_terrain_player_trial` and install the matching Development SDK.
+Use the pinned Clang and CMake, a desktop session with Vulkan timestamp
+queries, and Python with Pillow. Give the replay a fresh output directory
+for each build. Each case includes the saved World, the Editor-prepared
+snapshot, an unfiltered graph with tone mapping disabled and the three
+captures with their timing and wetness logs.
+
+```bash
+build=out/build/linux-clang-development
+"$build/modules/graphics/renderer/ludus_renderer_tests" '[rain]'
+"$build/modules/graphics/renderer/ludus_renderer_tests" '[.rain-receivers]' -s
+cmake -S tests/sdk_consumer/rain_world -B out/build/rain-world -G Ninja \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/linux-clang-development"
+cmake --build out/build/rain-world
+cmake --install out/build/rain-world --prefix "$PWD/out/rain-player"
+QT_QPA_PLATFORM=offscreen python3 tests/sdk_consumer/rain_world/verify.py \
+  "$build/apps/editor/ludus_editor_tests" \
+  "$build/apps/first_person_player/ludus_terrain_player_trial" \
+  out/rain-player out/rain-route
+```
+
+The CPU check traces 1,024 seeded candidates at each of 120 ticks from
+each eye. It intersects the falling line with the top plane at Y = 3 m,
+rejects a trajectory intercepted there and rejects segments entering the
+sheltered floor volume. An impact on open ground belongs to Y = 0.
+A misassigned impact counts separately from a streak. Counts below are
+per eye. The outdoor and window views gave the same counts. The map
+covers 7 × 9 m, so each of its 256 one-byte texels covers
+0.4375 × 0.5625 m. The exact rectangle had no leaks or wrong impacts.
+Lost streaks are measured against that baseline.
+
+| Wind X (m/s) | Roof impacts | Ground impacts | Map leaks | Map lost streaks | Map wrong impacts |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 211 | 1,249 | 134 | 158 | 18 |
+| −4 | 191 | 1,200 | 270 | 143 | 34 |
+
+On an i5-8265U the CPU took 124–138 µs per view to generate the exact
+ribbons and 145–151 µs with the sampled map, including rebuilding its
+256 bytes. These are means over 120 ticks for each wind and eye.
+The exact test both preserved the eave and cost less in this trial.
+
+The renderer allocates scratch only on the first active view. The
+1,024 particle and 165 grid slots share 52-byte lines and 192-byte
+instances, or 290,116 host bytes per renderer. With the grid hidden,
+four 80-byte vertices and six 32-bit indices add 344 bytes to the
+instance upload. The observed peak of 616 ribbons used 118,616 bytes.
+The 1,024-ribbon bound is 196,952 bytes per prepared view. These counts
+exclude driver padding and in-flight copies. Six extra float4 words
+add 96 bytes per deferred view. The save grows by four bytes.
+
+The material test checks all five blend weights at 1,001 equally spaced
+wetness values on hard and porous surfaces. At normal incidence a fully
+wet porous base of 0.6 darkens to 0.36. At GGX alpha 0.01 the direct
+single-interface evaluation was 16.02779 against 16.02414 from the
+[coated-diffuse reference](../../architecture/renderer-systems.md#non-scattering-coated-diffuse-reference)
+with IOR 1.33 and optical thickness 0.01. The relative difference was
+0.023% in this highlight-dominated case. The raster approximation omits
+internal scattering and does not claim agreement at grazing angles.
+
+### Rain trial results
+
+At tick 90 the covered cube is on the left. The moving cube is in the
+middle and the exposed control is on the right. A fixed low Sun lights
+all three front faces. The narrow strips in the sky and in front of
+the cubes are depth-tested rain.
+
+![A bright dry cube under the roof beside two darker wet cubes on open ground](images/rain-overhang.png)
+
+The view from under the roof looks through the window toward the ridge.
+The sky and outdoor drops remain visible in the opening.
+
+![The stationary dry cube and window viewed from under the roof during heavy rain](images/rain-window.png)
+
+At the same tick, disabling particles changed pixels in the window
+opening and left both gameplay exposure and the material input unchanged.
+The dry cube and covered floor patches matched their dry baselines
+exactly with the particles hidden. The exposed floor and upright face
+both changed between full rain and cessation at the same saturated
+wetness. Subtracting those frames at the top edge of the exposed cube
+isolated the animated detail. The maximum difference was five linear
+8-bit codes per channel, within the trial's eight-code seam limit.
+The first rainy tick with particles off and the fully dried view both
+matched the starting dry image byte for byte.
+
+The table follows the moving cube. Exposure is the rate entering the
+tick, while the film includes all preceding ticks. The shader receives
+the stored fraction, rounded to a 32-bit float.
+
+| Tick | X (m) | Local rain (mm/h) | Film (billionths) | Material input |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 1 | 40 | 0 | 0 |
+| 45 | 1 | 40 | 400,000,005 | 0.400000 |
+| 105 | 0 | 40 | 1,000,000,000 | 1 |
+| 106 | −0.067 | 0 | 1,000,000,000 | 1 |
+| 120 | −1 | 0 | 970,833,324 | 0.970833 |
+| 180 | −1 | 0 | 845,833,284 | 0.845833 |
+| 195 | 0 | 40 | 814,583,274 | 0.814583 |
+| 196 | 0.067 | 40 | 841,249,941 | 0.841250 |
+
+The 38 cases produced 114 matching 640 × 360 RGB captures on physical
+Intel UHD Graphics 620 (WHL GT2) with Vulkan, Mesa 26.2.4 and Ubuntu
+26.04.1. Each case compared the Editor's viewport extraction, the native
+Play raster trial and the same trial linked against installed SDK
+libraries. These are linear 8-bit exports with fixed lighting, no tone
+mapping and no antialiasing. This Linux run measures the player renderer
+and saved snapshot, without the macOS interactive player shell.
+
+The table reports whole-frame GPU p95 in milliseconds. Each Editor
+value uses 20 frames without pass statistics. Each player uses 100 timed
+frames after ten warm-up frames. The two clipping methods run on the CPU
+before rendering. GPU timing includes the resulting draws.
+
+| View and condition | Editor | Play | Installed SDK |
+| --- | ---: | ---: | ---: |
+| Dry baseline | 60.52 | 68.61 | 64.84 |
+| Saturated with ripples and streaks, no particles | 63.22 | 67.71 | 67.27 |
+| Same, with 1,024 candidates | 67.30 | 78.04 | 81.21 |
+| Saturated at cessation, no surface animation | 65.88 | 62.94 | 64.29 |
+| Half dry | 61.75 | 63.75 | 66.20 |
+| Dry again | 63.75 | 64.45 | 65.74 |
+| Outside, vertical, exact | 58.19 | 66.62 | 65.13 |
+| Outside, vertical, sampled | 60.68 | 64.30 | 65.17 |
+| Outside, crosswind, exact | 66.77 | 65.37 | 64.67 |
+| Outside, crosswind, sampled | 61.16 | 62.48 | 63.99 |
+| Window, vertical, exact | 66.44 | 67.39 | 70.93 |
+| Window, vertical, sampled | 67.07 | 66.01 | 67.51 |
+| Window, crosswind, exact | 63.26 | 67.78 | 69.37 |
+| Window, crosswind, sampled | 64.03 | 67.41 | 67.23 |
+
+In Editor, Play and SDK order, the rain overlay pass alone took
+0.042, 0.049, 0.061 ms at p95. With particles off, the deferred
+lighting pass measured 47.166, 50.149, 47.783 ms dry and
+46.973, 51.066, 50.289 ms with animated wet surfaces. These paired
+measurements include the sky and other lighting work. Frame timing varies
+across runs on this shared laptop. The receiver errors, CPU cost and
+smaller working set favour exact clipping.
 
 ## Author a World climate
 
@@ -305,8 +548,10 @@ unchanged commit adds no history, the climate revision rises with each change,
 and each preset's revision rises when its values change.
 
 **Play.** Preparing a World for Play cooks its climate into the `.luplay`
-manifest (version 2): `climate` is `null`, or the LUWTH `bytes` as lowercase hex
-with their `sha256`. `DecodePlayableSnapshot` checks the digest and admits the
+manifest. The `climate` member is `null` without a climate. Otherwise it
+contains the LUWTH `bytes` as lowercase hex with their `sha256`. With
+authored rain settings this pair sits inside `climate.climate` alongside
+`climate.rain`. `DecodePlayableSnapshot` checks the digest and admits the
 bytes with `TryLoadClimate`. The first-person player then mounts them at Play's
 tick rate and reports the weather and wind at the spawn. In the first-person `Play` loop, `PlayerSimulation`
 uses the World `TickDriver` to consume the monotonic presentation timestamp.
@@ -324,9 +569,11 @@ scrubbing, changing sky speed and **Reset to World** affect the celestial clock
 only. Stop and start Play to remount the saved climate at tick zero.
 
 **Clouds.** A World with both a climate and an Atmosphere draws the climate's
-clouds. The cloud coverage, type and density of the weather at the World
-origin shape one cloud layer over the World. Cloud wind carries it during Play.
-Temperature and humidity set its base: about 125 m above the World origin for
+clouds. The viewport and Play blend coverage, type and density from a 3 × 3
+grid across the climate domain. Cloud wind moves both the large shapes and
+the fine detail through that grid. At the World origin (or the domain centre
+if the origin lies outside), temperature and humidity set a shared cloud
+base about 125 m above the World origin for
 every degree Celsius between the temperature and the dew point. Cloud type
 also sets the cloud's thickness and water content, so a full deck hides the
 Sun's disk and thin cloud only dims it. The layer
@@ -467,18 +714,19 @@ a number:
 
 | Label | Meaning | Channels |
 | --- | --- | --- |
-| **Shown** | The viewport draws it | Sun, Moon and sky; clouds; cloud movement |
-| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, rain, fog, temperature, humidity |
-| **Not simulated** | No system produces it yet | Wet surfaces, snow, seasonal foliage |
+| **Shown** | The viewport draws it | Sun, Moon and sky, clouds, cloud movement, rain and wet surfaces |
+| **Simulated, not drawn** | The value is exact for the tick, but the picture ignores it | Ground wind, fog, temperature, humidity, rain with zero particles |
+| **Not simulated** | No system produces it yet | Snow and seasonal foliage |
 | **Unavailable** | It exists, but not for this state; the row names the repair | For example, clouds in a World without a climate |
 
 The project's render graph draws the shown channels. While a built-in view is
 selected they read **Not in this view**, because those views draw the World's
 saved light.
 
-Clouds are one layer over the whole World, sampled at the World origin.
-A preset held in a region that does not contain the origin therefore changes
-the region's values but not the drawn clouds, and the table says so.
+The Clouds row reports local coverage at the inspected position and the
+shared base height. The sky interpolates samples at the centres of nine
+equal tiles. A region too small to reach a sample can change the reading
+without changing the sky.
 
 Cloud movement is accumulated: it depends on every tick since tick zero. The
 preview rebuilds it by replaying the climate, which gives the position that Play
@@ -520,7 +768,7 @@ drive it without a separate weather state:
 | **Pause** | Stop calling `TryAdvance` | Frames keep rendering. Any number of views can sample the paused tick in any order, and nothing changes. |
 | **Step** | `TryAdvance(1, ...)` | Advances exactly one tick, with that tick's events and the next ordinals. |
 | **Preview** (scrub) | `TryPreview` | Evaluates another tick without changing the simulation, its saved state or its event ordinals, and emits no events. |
-| **Reset** | `ResetToAuthoredBaseline` | Returns to tick zero, with no overrides or pending commands, ordinal zero and no cloud displacement. Replaying the same commands reproduces the same event addresses. |
+| **Reset** | `ResetToAuthoredBaseline` | Returns to tick zero, with no overrides or pending commands, ordinal zero, dry ground and no cloud displacement. Replaying the same commands reproduces the same event addresses. |
 
 `TryPreview` has two modes:
 
@@ -641,10 +889,8 @@ LUDUS_SDK_WEATHER_PLAYER="$PWD/out/build/sdk-consumer/linux-clang-development/lu
 ## Not yet covered
 
 Dragging region edges in the viewport is not yet supported; edit them in the
-tool. Changing the season during Play, weather that varies with altitude inside
-one region and accumulated surface
-wetness ([#1707](https://github.com/The-Ludus-Project/Ludus/issues/1707)) are
-separate slices. The wind has no obstacles, wakes or turbulence
+tool. Changing the season during Play and weather that varies with altitude inside
+one region are separate slices. The wind has no obstacles, wakes or turbulence
 ([#1710](https://github.com/The-Ludus-Project/Ludus/issues/1710)), and nothing
 in the World bends in it yet
 ([#1697](https://github.com/The-Ludus-Project/Ludus/issues/1697)). Wind sources

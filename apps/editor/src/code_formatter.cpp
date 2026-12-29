@@ -1,6 +1,7 @@
 #include "internal/code_formatter.h"
 
 #include "internal/code_text.h"
+#include "internal/shader_format_result.h"
 #include "ludus_editor_formatter_config.h"
 
 #include <ludus/foundation/base/parse_number.hpp>
@@ -10,13 +11,19 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WASM)
+#    include <signal.h>
+#    include <sys/types.h>
+#endif
 
 // Thanks to LLVM, "ClangFormat", Standalone Tool, and "Clang-Format Style
 // Options": use stdin and byte-based replacement XML, keeping files and undo
 // publication owned by Ludus. Parsing yields between slices rather than blocking
-// the GUI. Slang support is a conservative C++-syntax profile, not a Slang parser.
+// the GUI. Slang uses the adapter in slang_formatting.cpp.
 // https://clang.llvm.org/docs/ClangFormat.html#standalone-tool
 // https://clang.llvm.org/docs/ClangFormatStyleOptions.html
 namespace ludus::editor
@@ -156,6 +163,7 @@ CodeFormatter::CodeFormatter(CodeDocumentController& inoutDocument, QObject* par
     connect(&mProcess, &QProcess::started, this, [this]() {
         if (mPhase == Phase::Format)
         {
+            mProcess.write(mTool.InputHeader);
             mProcess.write(mCapture.Text);
         }
         mProcess.closeWriteChannel();
@@ -184,6 +192,22 @@ CodeFormatter::~CodeFormatter()
     disconnect();
 #if !defined(Q_OS_WASM)
     mProcess.disconnect(this);
+    stopProcess();
+#endif
+}
+
+void CodeFormatter::stopProcess()
+{
+#if !defined(Q_OS_WASM)
+#    if defined(Q_OS_UNIX)
+    // The Slang adapter leads its own process group, so its clang-format stops with it. Other tools lead
+    // no group and this signal finds nothing. On Windows the adapter's job object stops its children.
+    const int64 process = mProcess.processId();
+    if (process > 0)
+    {
+        static_cast<void>(::kill(static_cast<pid_t>(-process), SIGKILL));
+    }
+#    endif
     mProcess.kill();
 #endif
 }
@@ -207,9 +231,9 @@ QString CodeFormatter::GetMessage() const
     return mMessage;
 }
 
-bool CodeFormatter::Start(const CodeFormatterTool& tool)
+bool CodeFormatter::canStart(const CodeFormatterTool& tool)
 {
-    if (IsAvailable() == false || IsRunning() == true || mDocument.IsBound() == false || tool.Program.isEmpty() == true)
+    if (IsAvailable() == false || mDocument.IsBound() == false || tool.Program.isEmpty() == true)
     {
         mMessage = QStringLiteral("Formatting is unavailable; choose the pinned formatter executable.");
         return false;
@@ -219,7 +243,37 @@ bool CodeFormatter::Start(const CodeFormatterTool& tool)
         mMessage = QStringLiteral("Formatting needs a positive deadline; source was retained.");
         return false;
     }
+    return true;
+}
+
+bool CodeFormatter::Request(const CodeFormatterTool& tool)
+{
+    if (IsRunning() == false)
+    {
+        return Start(tool);
+    }
+    if (canStart(tool) == false)
+    {
+        return false;
+    }
+    mPendingTool = tool;
+    mHasPendingTool = true;
+    return true;
+}
+
+bool CodeFormatter::Start(const CodeFormatterTool& tool)
+{
+    if (IsRunning() == true)
+    {
+        mMessage = QStringLiteral("Formatting is already running for this source.");
+        return false;
+    }
+    if (canStart(tool) == false)
+    {
+        return false;
+    }
     mCapture = mDocument.Capture();
+    mSelections = tool.IsSelection == true ? mDocument.CaptureSelectionSet() : QList<CodeTextSelection>();
     mTool = tool;
     mResult = {};
     mResult.Identity = mCapture.Identity;
@@ -236,6 +290,8 @@ bool CodeFormatter::Start(const CodeFormatterTool& tool)
 
 void CodeFormatter::Cancel()
 {
+    mHasPendingTool = false;
+    mPendingTool = {};
     if (IsRunning() == true)
     {
         finish(false, QStringLiteral("Formatting cancelled; source was retained."));
@@ -255,7 +311,7 @@ void CodeFormatter::finish(bool isSuccessful, const QString& message)
     if (mProcess.state() != QProcess::NotRunning)
     {
         mPhase = Phase::Stopping;
-        mProcess.kill();
+        stopProcess();
         // Reaping is asynchronous. A new request cannot share this process yet.
         return;
     }
@@ -265,7 +321,20 @@ void CodeFormatter::finish(bool isSuccessful, const QString& message)
     mReader.clear();
     mCapture.Text.clear();
     mResult = {};
+    const QPointer<CodeFormatter> self(this);
     Q_EMIT Finished(isSuccessful, mMessage);
+    // A listener can close the document, request again or cancel the pending request.
+    if (self.isNull() == true || mHasPendingTool == false || IsRunning() == true)
+    {
+        return;
+    }
+    const CodeFormatterTool pending = mPendingTool;
+    mHasPendingTool = false;
+    mPendingTool = {};
+    if (Start(pending) == false)
+    {
+        Q_EMIT Finished(false, mMessage);
+    }
 }
 
 void CodeFormatter::readOutput()
@@ -551,7 +620,7 @@ void CodeFormatter::decodeWholeText()
     publish();
 }
 
-void CodeFormatter::publish()
+CodeEditStatus CodeFormatter::applyReplacements()
 {
     const CodeTextSelection before = mDocument.CaptureSelection();
     const CodeTextSelection after = mResult.MapSelection(before);
@@ -570,23 +639,86 @@ void CodeFormatter::publish()
         };
         edits.append(edit);
     }
+    const BorrowedView<const CodeTextEdit> view(edits.constData(), static_cast<usize>(edits.size()));
+    if (mTool.IsSlangAdapter == true)
+    {
+        const CodeEditStatus status = mDocument.ApplyWhitespaceEdits(mResult.Identity, view, true);
+        if (status != CodeEditStatus::InvalidText)
+        {
+            return status;
+        }
+        // Reflowing a block comment adds or removes marks inside it, so only offsets can place the cursors.
+    }
     const CodeTextSelection beforeSelections[] = {before};
     const CodeTextSelection afterSelections[] = {after};
     const CodeEditSet set =
     {
-        .Edits = {edits.constData(), static_cast<usize>(edits.size())},
+        .Edits = view,
         .Before = {{beforeSelections, 1}},
         .After = {{afterSelections, 1}},
         .Transaction = {},
     };
-    const CodeEditStatus status = mDocument.ApplyEditSet(mResult.Identity, set);
+    return mDocument.ApplyEditSet(mResult.Identity, set);
+}
+
+QString CodeFormatter::describeWarning() const
+{
+    return mTool.ShouldReportWarnings == true && mErrors.isEmpty() == false
+               ? QLatin1Char(' ') + QString::fromUtf8(mErrors).section(QLatin1Char('\n'), 0, 0).trimmed()
+               : QString();
+}
+
+void CodeFormatter::publish()
+{
+    if (mTool.IsSelection == true)
+    {
+        publishSelection();
+        return;
+    }
+    const CodeEditStatus status = applyReplacements();
     finish(status == CodeEditStatus::Ok,
            status == CodeEditStatus::Ok
-               ? QStringLiteral("Source formatted; Save publishes the draft.")
+               ? QStringLiteral("Source formatted; Save publishes the draft.") + describeWarning()
                : QStringLiteral("Formatting result was rejected because the source changed or output was invalid."));
 }
 
-CodeFormatterTool MakeShaderFormatter(const QString& program, const QString& sourcePath)
+void CodeFormatter::publishSelection()
+{
+    namespace language = tooling::shader_language;
+    const QList<language::FormatSpan> spans = MakeFormatSpans(mSelections);
+    language::FormatRefusal refusal;
+    language::FormatResult result;
+    const language::Status status =
+        language::FormatSlangSelections({mCapture.Text.constData(), static_cast<usize>(mCapture.Text.size())},
+                                        {mResult.Text.constData(), static_cast<usize>(mResult.Text.size())},
+                                        {spans.constData(), static_cast<usize>(spans.size())},
+                                        refusal,
+                                        result);
+    if (refusal.Reason == language::FormatRefusalReason::None)
+    {
+        bool isAccepted = false;
+        const QString message =
+            status == language::Status::Ready
+                ? PublishFormatResult(mDocument, mCapture, result, DescribeFormatSubject(mSelections), isAccepted)
+                : DescribeFormatFailure(QStringLiteral("Slang formatting"), result);
+        finish(isAccepted, isAccepted == true ? message + describeWarning() : message);
+        return;
+    }
+    const CodeFormatRepair repair = MakeFormatRepair(mCapture, refusal);
+    // The cursors can move while clang-format runs. A repair for the old ones would act on code the user has left.
+    const bool isCurrent =
+        mDocument.Capture().Identity == mCapture.Identity && mDocument.CaptureSelectionSet() == mSelections;
+    const QPointer<CodeFormatter> self(this);
+    finish(false,
+           isCurrent == true ? repair.Reason
+                             : repair.Reason + QStringLiteral(" The selection has changed since; format it again."));
+    if (self.isNull() == false && isCurrent == true && IsRunning() == false)
+    {
+        Q_EMIT RepairRequested(repair);
+    }
+}
+
+CodeFormatterTool MakeNativeCodeFormatter(const QString& program, const QString& sourcePath)
 {
     return {program,
             {QStringLiteral("--style=file"),

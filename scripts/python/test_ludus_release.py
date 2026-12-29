@@ -22,7 +22,7 @@ from ludus_tools.release_template import release_files
 from ludus_tools.sdkstore import SdkStore
 from ludus_tools.identity import SdkIdentity
 from ludus_tools.toolchain import PINNED_LLVM_MAJOR, pinned_llvm_tool
-from test_ludus_tools import _manifest_json, _write_sdk_prefix
+from test_ludus_tools import _add_cmake_package, _manifest_json, _write_sdk_prefix
 
 CLANG_CXX = pinned_llvm_tool("clang++")
 
@@ -312,6 +312,29 @@ class ArchiveTests(unittest.TestCase):
             external = validate_native(payload, "bin/game")
             self.assertIn("ld-linux-x86-64.so.2", external)
 
+    def test_handler_transport_is_not_a_player_or_helper_dependency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _, _, payload = self.make_package(root)
+            entry = payload / "bin/game"
+            handler = entry.with_name("ludus_crash_handler")
+            source = root / "transport.cpp"
+            source.write_text("int main(){return 0;}\n")
+            # Set the SONAME in a fixture so the check needs no distribution curl/Wayland headers.
+            for name in ("libcurl.so.4", "libz.so.1", "libwayland-client.so.0"):
+                library = root / name
+                subprocess.run([CLANG_CXX, "-shared", "-fPIC", str(source), f"-Wl,-soname,{name}",
+                                "-o", library], check=True)
+                allowed, rejected = (entry, handler) if name.startswith("libwayland") else (handler, entry)
+                original = entry.read_bytes()
+                subprocess.run([CLANG_CXX, str(source), "-Wl,--no-as-needed", library, "-o", allowed], check=True)
+                self.assertIn(name, validate_native(payload, "bin/game"))
+                shutil.copyfile(allowed, rejected)
+                with self.assertRaisesRegex(ToolingError, name):
+                    validate_native(payload, "bin/game")
+                handler.unlink()
+                entry.write_bytes(original)
+
     def test_unknown_dependency_and_absolute_loader_path(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -368,18 +391,7 @@ class ProjectRoundtripTests(unittest.TestCase):
         sdk = _write_sdk_prefix(root / "sdk", manifest)
         # A fixture SDK keeps the release tests independent of graphics/system
         # dependencies; it does not certify real SDK relocation or license closure.
-        headers = sdk / "include/ludus/foundation/base"
-        headers.mkdir(parents=True)
-        (headers / "version.hpp").write_text('#pragma once\n#include <string_view>\nnamespace ludus::foundation {\n'
-            'inline std::string_view version_string() noexcept { return "fixture"; }\n}\n')
-        cmake = sdk / "lib/cmake/Ludus"
-        cmake.mkdir(parents=True)
-        (cmake / "LudusConfig.cmake").write_text('get_filename_component(_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)\n'
-            'add_library(Ludus::FoundationBase INTERFACE IMPORTED)\n'
-            'set_target_properties(Ludus::FoundationBase PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_prefix}/include")\n'
-            'set(Ludus_SDK_MANIFEST "${_prefix}/share/Ludus/LudusSdkManifest.json")\n'
-            'function(ludus_apply_app_policy target)\n'
-            'target_compile_options(${target} PRIVATE -fno-exceptions -Wall -Wextra -Werror)\nendfunction()\n')
+        _add_cmake_package(sdk)
         licenses = sdk / "share/Ludus/licenses"
         licenses.mkdir()
         (licenses / "LICENSE").write_text("Fixture SDK license")

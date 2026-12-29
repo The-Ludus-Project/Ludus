@@ -3,6 +3,7 @@
 #include <ludus/content/content.h>
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/strings/string.hpp>
@@ -55,7 +56,7 @@ enum class AssetErrorCode : uint8
     UnsupportedScene,
     /// A filesystem operation failed.
     StorageFailure,
-    /// A failed import rollback left recovery files behind.
+    /// A failed paired rollback left recovery files, or an Editor replacement needs verification.
     RecoveryRequired,
     /// The release destination already exists.
     DestinationExists,
@@ -412,7 +413,8 @@ enum class EditorSceneOperation : uint8
     /// Plan an import without writing anything: Response holds schema, ok, profile,
     /// the import report, source_digest (see AssetOptions::ExpectedSourceDigest),
     /// import_options (the canonical options the import would record; absent for the
-    /// frozen pbrt-reference-v1 profile) and, after a reference fallback, reference_rejection.
+    /// frozen pbrt-reference-v1 profile), import_plan for a glTF source (see EditorSceneResult)
+    /// and, after a reference fallback, reference_rejection.
     PreviewImport,
     /// Save the level after checking the bytes on disk.
     Save,
@@ -423,7 +425,8 @@ enum class EditorSceneOperation : uint8
 /// Stage callback for long Editor operations; called on the worker thread.
 struct EditorSceneProgress final
 {
-    /// Receives a short stage name; must be thread-safe for the caller.
+    /// Receives a short stage name. "published" follows successful replacement and directory
+    /// sync but precedes readback. Must be thread-safe and must not reenter the project writer.
     void (*Report)(void* context, std::string_view stage) noexcept = nullptr;
     /// Opaque pointer passed back to Report.
     void* ContextOrNull = nullptr;
@@ -442,6 +445,10 @@ struct EditorSceneRequest final
     std::string_view Source;
     /// Level JSON bytes; ignored by Open.
     std::span<const uint8> Level;
+    /// Optional JSON array of level objects that the caller leaves out of Level because they are hidden, each with at
+    /// least id, name, material and any source_node. Import and PreviewImport match them like the level's objects,
+    /// so a reimport refreshes a hidden entity instead of adding it again. Empty when nothing is hidden.
+    foundation::BorrowedView<const uint8> HiddenObjects;
     /// Candidate catalog from Import; required by CommitImport.
     std::span<const uint8> Catalog;
     /// Expected digest: the saved level for Save, the published catalog for CommitImport.
@@ -466,6 +473,14 @@ struct EditorSceneResult final
     /// "importer", "import_options"}, where import_options is the recorded options object
     /// or null when the import predates recorded options (see StoredImportOptions); it is
     /// absent when no import qualifies.
+    ///
+    /// A glTF Import and its PreviewImport add import_plan (a preview without Root and Level plans additions only):
+    /// {"schema": 1, "entities": [...]}. Each entity has an action, "add", "update" or "missing" (its
+    /// source node is gone and it stays as it is), its name, its id (absent for an addition in a
+    /// preview) and "previous", the components the source declared at the last import. Additions and
+    /// updates also carry mesh, material, "declared" and "unread" components (SOURCE_COMPONENTS
+    /// names; unread ones had an unusable value) and source_node, the record for the entity's
+    /// level object. SceneCook applies the plan to the level; the caller applies the components.
     foundation::Array<uint8> Response;
     /// Assembled LUSCN bundle; empty for CommitImport or a level without objects.
     foundation::Array<uint8> Scene;
@@ -473,16 +488,50 @@ struct EditorSceneResult final
     foundation::Array<uint8> Catalog;
 };
 
+/// File replacement is independent of delivery of the Editor JSON response.
+enum class EditorScenePublication : uint8
+{
+    /// No replacement by this call, including rejection or cancellation before rename.
+    None,
+    /// The rename succeeded but syncing its parent directory failed.
+    SyncPending,
+    /// The directory was synced but the published bytes have not been confirmed.
+    Unverified,
+    /// A locked read matched the published revision.
+    Verified,
+};
+
+/// Independent of the response buffers. Keep with the request's project, operation and level path.
+struct EditorSceneReceipt final
+{
+    /// Whether the Save or CommitImport crossed its atomic replacement point.
+    EditorScenePublication Publication = EditorScenePublication::None;
+    /// SHA-256 of the exact canonical level or catalog bytes written. Valid after replacement.
+    Digest Revision;
+};
+
+/// Recheck a Save or CommitImport receipt without publishing again or requiring the original source.
+/// @param request Original operation, project and (for Save) path. Other fields are ignored.
+/// @param inoutReceipt Receipt from that request. A failed directory sync is retried before verification.
+/// @param outError On failure, identifies an unreadable or changed destination or a failed sync.
+/// @return True only if the current bytes match. Never restores or overwrites a divergent revision.
+[[nodiscard]] bool VerifyEditorScenePublication(const EditorSceneRequest& request,
+                                                EditorSceneReceipt& inoutReceipt,
+                                                AssetError& outError) noexcept;
+
 /// Run one Editor scene operation in process, replacing the scene_editor.py
 /// subprocess. Thread-safe with respect to other projects; same-project
 /// writers are serialised by the project lock.
 /// @param request Operation and inputs.
 /// @param options Cancellation, UUID source and provenance override.
 /// @param outResult Replaced on success; left unchanged on failure.
-/// @param outError Set on failure.
-/// @return true on success.
+/// @param outError Set on failure. RecoveryRequired after replacement means the write must not be repeated.
+/// @param outReceiptOrNull Optional independent receipt, reset on every call and populated even on late failure.
+/// @return True on a complete response. After replacement, reconcile an incomplete response with
+/// VerifyEditorScenePublication and the retained draft instead of resubmitting it.
 [[nodiscard]] bool OperateEditorScene(const EditorSceneRequest& request,
                                       const AssetOptions& options,
                                       EditorSceneResult& outResult,
-                                      AssetError& outError) noexcept;
+                                      AssetError& outError,
+                                      EditorSceneReceipt* outReceiptOrNull = nullptr) noexcept;
 } // namespace ludus::content::scene_cook

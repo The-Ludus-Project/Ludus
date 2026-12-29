@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>World weather replay</title>
+<canvas id="canvas" width="320" height="180"></canvas>
+<output id="status">Loading the installed cloud shaders…</output>
+<script>
+globalThis.cloudFrames = [];
+var Module = {
+    canvas: document.querySelector("canvas"),
+    onAbort(reason) { document.querySelector("output").textContent = "Aborted " + reason; }
+};
+</script>
+<script src="cloud_weather.js"></script>

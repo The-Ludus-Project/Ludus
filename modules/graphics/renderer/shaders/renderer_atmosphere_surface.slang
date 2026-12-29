@@ -176,20 +176,21 @@ int2 LudusRendererAtmosphereSurfaceWrap7(int2 a, int b)
 }
 #line 5 "renderer_atmosphere_surface.lusl"
 static const uint ATMOSPHERE_CLIP_ROWS = 4u;
-static const uint SURFACE_CLOUD_LAYER_UNIFORM_ROWS = 15u;
+static const uint SURFACE_CLOUD_LAYER_UNIFORM_ROWS = 26u;
+static const uint SURFACE_CLOUD_MAP_CELLS = 9u;
 static const uint SURFACE_AURORA_LAYER_UNIFORM_ROWS = 2u;
 static const uint SURFACE_VOXEL_CLOUD_UNIFORM_ROWS = 5u;
-#line 152 "renderer_atmosphere_surface.lusl"
+#line 162 "renderer_atmosphere_surface.lusl"
 struct AtmosphereLocalFrame
 {
     float3 UpWorld;
     float Height;
 };
-#line 161 "renderer_atmosphere_surface.lusl"
+#line 171 "renderer_atmosphere_surface.lusl"
 AtmosphereLocalFrame GetAtmosphereLocalFrame(float3 positionWorld)
 {
     float GROUND_TOLERANCE_KILOMETRES = 0.5f * ATMOSPHERE_KILOMETRES_PER_METRE;
-#line 165 "renderer_atmosphere_surface.lusl"
+#line 175 "renderer_atmosphere_surface.lusl"
     float3 offsetWorld = (positionWorld - deferredView.AtmosphereCameraWorld.xyz) * ATMOSPHERE_KILOMETRES_PER_METRE;
     float height = deferredView.AtmosphereRadialUpWorld.w;
     float radius = GROUND_RADIUS + height;
@@ -198,14 +199,14 @@ AtmosphereLocalFrame GetAtmosphereLocalFrame(float3 positionWorld)
     AtmosphereLocalFrame frame;
     frame.UpWorld = radiusWorld / max(localRadius, DIRECTION_EPSILON);
     frame.Height = height + (dot(offsetWorld, ((2.0f * radius) * deferredView.AtmosphereRadialUpWorld.xyz) + offsetWorld) / (localRadius + radius));
-#line 174 "renderer_atmosphere_surface.lusl"
+#line 184 "renderer_atmosphere_surface.lusl"
     if ((frame.Height < 0.0f) && (frame.Height >= (-GROUND_TOLERANCE_KILOMETRES)))
     {
         frame.Height = 0.0f;
     }
     return frame;
 }
-#line 186 "renderer_atmosphere_surface.lusl"
+#line 196 "renderer_atmosphere_surface.lusl"
 float EvaluateAtmosphereCloudTransmittance(float3 positionWorld, float3 lightWorld, bool isMoon)
 {
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
@@ -214,18 +215,18 @@ float EvaluateAtmosphereCloudTransmittance(float3 positionWorld, float3 lightWor
         return 1.0f;
     }
     float3 positionLocal = cloud.CameraLocal.xyz + ToCloudLayerLocal(cloud, positionWorld - deferredView.AtmosphereCameraWorld.xyz);
-#line 195 "renderer_atmosphere_surface.lusl"
+#line 205 "renderer_atmosphere_surface.lusl"
     float3 lightLocal = ToCloudLayerLocal(cloud, lightWorld);
 #if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
-#line 199 "renderer_atmosphere_surface.lusl"
+#line 209 "renderer_atmosphere_surface.lusl"
     return ComputeCloudLayerSunTransmittance(cloud, positionLocal, lightLocal);
 #else
-#line 201 "renderer_atmosphere_surface.lusl"
+#line 211 "renderer_atmosphere_surface.lusl"
     bool hasMap = (cloud.ShadowWorld.w > 0.0f) == isMoon;
     return SampleCloudShadowMap(atmosphereTransmittanceTexture, cloud, positionLocal, lightLocal, hasMap);
 #endif
 }
-#line 210 "renderer_atmosphere_surface.lusl"
+#line 220 "renderer_atmosphere_surface.lusl"
 float3 EvaluateAtmosphereDirectLight(float3 positionWorld, float3 lightWorld, float3 illuminance, bool isMoon)
 {
     AtmosphereLocalFrame frame = GetAtmosphereLocalFrame(positionWorld);
@@ -247,14 +248,14 @@ float3 EvaluateAtmosphereDirectLight(float3 positionWorld, float3 lightWorld, fl
     }
     return (illuminance * SampleTransmittance(atmosphereTransmittanceTexture, frame.Height, lightCosine)) * EvaluateAtmosphereCloudTransmittance(positionWorld, lightWorld, isMoon);
 }
-#line 235 "renderer_atmosphere_surface.lusl"
+#line 245 "renderer_atmosphere_surface.lusl"
 struct AtmosphereEnvironment
 {
     CloudLayerEnvironment Cloud;
     float3 CloudUpWorld;
     float3 SolarAtCloud;
 };
-#line 242 "renderer_atmosphere_surface.lusl"
+#line 252 "renderer_atmosphere_surface.lusl"
 AtmosphereEnvironment PrepareAtmosphereEnvironment()
 {
     AtmosphereEnvironment environment;
@@ -269,10 +270,10 @@ AtmosphereEnvironment PrepareAtmosphereEnvironment()
     {
         environment.SolarAtCloud = deferredView.AtmosphereIlluminance.rgb * SampleTransmittance(atmosphereTransmittanceTexture, layerHeight, sunCosine);
     }
-#line 257 "renderer_atmosphere_surface.lusl"
+#line 267 "renderer_atmosphere_surface.lusl"
     return environment;
 }
-#line 265 "renderer_atmosphere_surface.lusl"
+#line 275 "renderer_atmosphere_surface.lusl"
 float3 ComposeAtmosphereEnvironmentCloud(float3 sky, float3 directionWorld, AtmosphereEnvironment environment)
 {
     if (environment.Cloud.Cover <= 0.0f)
@@ -281,28 +282,28 @@ float3 ComposeAtmosphereEnvironmentCloud(float3 sky, float3 directionWorld, Atmo
     }
     float radiance;
     float transmittance = EvaluateCloudLayerEnvironment(environment.Cloud, dot(directionWorld, environment.CloudUpWorld), radiance);
-#line 274 "renderer_atmosphere_surface.lusl"
+#line 284 "renderer_atmosphere_surface.lusl"
     return (sky * transmittance) + (environment.SolarAtCloud * radiance);
 }
-#line 277 "renderer_atmosphere_surface.lusl"
+#line 287 "renderer_atmosphere_surface.lusl"
 float3 SamplePreparedAtmosphereEnvironment(float3 directionWorld, AtmosphereEnvironment environment)
 {
     float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereSky(atmosphereSkyTexture, directionWorld, deferredView.AtmosphereRadialUpWorld.xyz, deferredView.AtmosphereSunWorld.xyz, deferredView.AtmosphereRadialUpWorld.w);
-#line 284 "renderer_atmosphere_surface.lusl"
+#line 294 "renderer_atmosphere_surface.lusl"
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     if (cloud.MoonWorld.w > 0.0f)
     {
         sky += cloud.LunarIlluminance.xyz * SampleAtmosphereSkyRegion(atmosphereSkyTexture, directionWorld, deferredView.AtmosphereRadialUpWorld.xyz, cloud.MoonWorld.xyz, deferredView.AtmosphereRadialUpWorld.w, LUNAR_SKY_ROW);
     }
-#line 294 "renderer_atmosphere_surface.lusl"
+#line 304 "renderer_atmosphere_surface.lusl"
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, environment);
 }
-#line 297 "renderer_atmosphere_surface.lusl"
+#line 307 "renderer_atmosphere_surface.lusl"
 float3 SampleAtmosphereEnvironment(float3 directionWorld)
 {
     return SamplePreparedAtmosphereEnvironment(directionWorld, PrepareAtmosphereEnvironment());
 }
-#line 303 "renderer_atmosphere_surface.lusl"
+#line 313 "renderer_atmosphere_surface.lusl"
 static const uint ATMOSPHERE_ENVIRONMENT_SAMPLES = 12u;
 static const float ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE = 2.39996323f;
 struct AtmosphereSampleBasis
@@ -311,7 +312,7 @@ struct AtmosphereSampleBasis
     float3 TangentWorld;
     float3 BitangentWorld;
 };
-#line 312 "renderer_atmosphere_surface.lusl"
+#line 322 "renderer_atmosphere_surface.lusl"
 AtmosphereSampleBasis MakeAtmosphereSampleBasis(float3 axisWorld)
 {
     float BASIS_THRESHOLD = 0.99f;
@@ -322,29 +323,29 @@ AtmosphereSampleBasis MakeAtmosphereSampleBasis(float3 axisWorld)
     basis.BitangentWorld = cross(axisWorld, basis.TangentWorld);
     return basis;
 }
-#line 323 "renderer_atmosphere_surface.lusl"
+#line 333 "renderer_atmosphere_surface.lusl"
 float3 OrientAtmosphereSample(AtmosphereSampleBasis basis, float cosine, float azimuth)
 {
     float sine = sqrt(saturate(1.0f - (cosine * cosine)));
     return (cosine * basis.AxisWorld) + (sine * ((cos(azimuth) * basis.TangentWorld) + (sin(azimuth) * basis.BitangentWorld)));
 }
-#line 333 "renderer_atmosphere_surface.lusl"
+#line 343 "renderer_atmosphere_surface.lusl"
 static const int2 ATMOSPHERE_ENVIRONMENT_REGION_SIZE = int2(257, int(SKY_HALF_HEIGHT));
 static const float ATMOSPHERE_ENVIRONMENT_TURN = 2.0f * PI;
-#line 339 "renderer_atmosphere_surface.lusl"
+#line 349 "renderer_atmosphere_surface.lusl"
 float3 EvaluateAtmosphereEnvironmentTexel(int2 texel)
 {
     float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
     float height = deferredView.AtmosphereRadialUpWorld.w;
     bool isGround = texel.y >= int(SKY_HALF_HEIGHT);
     float2 coordinates = float2(int2(texel.x, LudusRendererAtmosphereSurfaceWrap0(texel.y, (isGround == true) ? int(SKY_HALF_HEIGHT) : 0))) / float2(LudusRendererAtmosphereSurfaceWrap1(ATMOSPHERE_ENVIRONMENT_REGION_SIZE, 1));
-#line 346 "renderer_atmosphere_surface.lusl"
+#line 356 "renderer_atmosphere_surface.lusl"
     float zenithCosine = lerp(ComputeHorizonCosine(height), (isGround == true) ? (-1.0f) : 1.0f, coordinates.y * coordinates.y);
     float3 directionWorld = OrientAtmosphereSample(MakeAtmosphereSampleBasis(upWorld), zenithCosine, ATMOSPHERE_ENVIRONMENT_TURN * coordinates.x);
-#line 350 "renderer_atmosphere_surface.lusl"
+#line 360 "renderer_atmosphere_surface.lusl"
     float azimuth = GetAtmosphereSkyAzimuth(directionWorld, upWorld, deferredView.AtmosphereSunWorld.xyz);
     float3 sky = deferredView.AtmosphereIlluminance.rgb * SampleAtmosphereRegion(atmosphereSkyTexture, float2(azimuth, coordinates.y), SKY_REGION_SIZE, (isGround == true) ? int(SKY_HALF_HEIGHT) : 0);
-#line 355 "renderer_atmosphere_surface.lusl"
+#line 365 "renderer_atmosphere_surface.lusl"
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     if (cloud.MoonWorld.w > 0.0f)
     {
@@ -352,28 +353,28 @@ float3 EvaluateAtmosphereEnvironmentTexel(int2 texel)
         int row = LudusRendererAtmosphereSurfaceWrap2(LUNAR_SKY_ROW, (isGround == true) ? int(SKY_HALF_HEIGHT) : 0);
         sky += cloud.LunarIlluminance.xyz * SampleAtmosphereRegion(atmosphereSkyTexture, float2(lunarAzimuth, coordinates.y), SKY_REGION_SIZE, row);
     }
-#line 365 "renderer_atmosphere_surface.lusl"
+#line 375 "renderer_atmosphere_surface.lusl"
     return ComposeAtmosphereEnvironmentCloud(sky, directionWorld, PrepareAtmosphereEnvironment());
 }
-#line 371 "renderer_atmosphere_surface.lusl"
+#line 381 "renderer_atmosphere_surface.lusl"
 float3 SampleAtmosphereLightingEnvironment(Texture2D<float4> environment, float3 directionWorld, float3 upWorld, float height, float scale)
 {
-#line 377 "renderer_atmosphere_surface.lusl"
+#line 387 "renderer_atmosphere_surface.lusl"
     float zenithCosine = clamp(dot(directionWorld, upWorld), (-1.0f), 1.0f);
     float horizon = ComputeHorizonCosine(height);
     bool isGround = zenithCosine < horizon;
     float range = (isGround == true) ? (horizon + 1.0f) : (1.0f - horizon);
     float ordinate = sqrt(saturate(abs(zenithCosine - horizon) / range));
-#line 384 "renderer_atmosphere_surface.lusl"
+#line 394 "renderer_atmosphere_surface.lusl"
     AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
     float3 horizontalWorld = directionWorld - (zenithCosine * upWorld);
     float horizontalLength = length(horizontalWorld);
     float angle = (horizontalLength > DIRECTION_EPSILON) ? acos(clamp(dot(horizontalWorld, basis.TangentWorld) / horizontalLength, (-1.0f), 1.0f)) : 0.0f;
-#line 390 "renderer_atmosphere_surface.lusl"
+#line 400 "renderer_atmosphere_surface.lusl"
     float azimuth = (dot(horizontalWorld, basis.BitangentWorld) < 0.0f) ? (ATMOSPHERE_ENVIRONMENT_TURN - angle) : angle;
     return scale * SampleAtmosphereRegion(environment, float2(azimuth / ATMOSPHERE_ENVIRONMENT_TURN, ordinate), ATMOSPHERE_ENVIRONMENT_REGION_SIZE, (isGround == true) ? int(SKY_HALF_HEIGHT) : 0);
 }
-#line 399 "renderer_atmosphere_surface.lusl"
+#line 409 "renderer_atmosphere_surface.lusl"
 float3 GetAtmosphereEnvironmentProbeDirection(int index)
 {
     int ELEVATIONS_PER_SIDE = 4;
@@ -383,21 +384,21 @@ float3 GetAtmosphereEnvironmentProbeDirection(int index)
     bool isBelow = elevation < ELEVATIONS_PER_SIDE;
     int power = (isBelow == true) ? LudusRendererAtmosphereSurfaceWrap0(3, elevation) : LudusRendererAtmosphereSurfaceWrap0(elevation, ELEVATIONS_PER_SIDE);
     float degrees = 0.25f * pow(6.0f, float(power));
-#line 409 "renderer_atmosphere_surface.lusl"
+#line 419 "renderer_atmosphere_surface.lusl"
     float horizonAngle = acos(ComputeHorizonCosine(deferredView.AtmosphereRadialUpWorld.w));
     float zenithAngle = clamp(horizonAngle + (DEGREES_TO_RADIANS * ((isBelow == true) ? degrees : (-degrees))), 0.0f, PI);
     AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(upWorld);
     float3 sunWorld = deferredView.AtmosphereSunWorld.xyz;
     float sunAzimuth = atan2(dot(sunWorld, basis.BitangentWorld), dot(sunWorld, basis.TangentWorld) + DIRECTION_EPSILON);
-#line 415 "renderer_atmosphere_surface.lusl"
+#line 425 "renderer_atmosphere_surface.lusl"
     float azimuthAngle = (sunAzimuth + (DEGREES_TO_RADIANS * 3.0f)) + ((float(azimuth) * ATMOSPHERE_ENVIRONMENT_TURN) / 8.0f);
-#line 417 "renderer_atmosphere_surface.lusl"
+#line 427 "renderer_atmosphere_surface.lusl"
     return OrientAtmosphereSample(basis, cos(zenithAngle), azimuthAngle);
 }
-#line 421 "renderer_atmosphere_surface.lusl"
+#line 431 "renderer_atmosphere_surface.lusl"
 float3 EvaluateAtmosphereSpecular(float3 normalWorld, float3 viewDirectionWorld, float roughness, float3 f0, float cosineView)
 {
-#line 427 "renderer_atmosphere_surface.lusl"
+#line 437 "renderer_atmosphere_surface.lusl"
     float3 reflectionWorld = reflect(-viewDirectionWorld, normalWorld);
     float3 radiance = float3(0.0f);
     float weightSum = 0.0f;
@@ -408,7 +409,7 @@ float3 EvaluateAtmosphereSpecular(float3 normalWorld, float3 viewDirectionWorld,
     for (uint sampleIndex = 0u; sampleIndex < ATMOSPHERE_ENVIRONMENT_SAMPLES; sampleIndex++)
     {
         float quantile = (float(sampleIndex) + 0.5f) / float(ATMOSPHERE_ENVIRONMENT_SAMPLES);
-#line 439 "renderer_atmosphere_surface.lusl"
+#line 449 "renderer_atmosphere_surface.lusl"
         if ((quantile * (1.0f + alphaSquared)) >= 1.0f)
         {
             break;
@@ -424,10 +425,10 @@ float3 EvaluateAtmosphereSpecular(float3 normalWorld, float3 viewDirectionWorld,
     float2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
     return (radiance * ((f0 * dfg.x) + dfg.y)) / max(weightSum, DIRECTION_EPSILON);
 }
-#line 455 "renderer_atmosphere_surface.lusl"
+#line 465 "renderer_atmosphere_surface.lusl"
 void EvaluateAtmosphereEnvironment(float3 normalWorld, float3 viewDirectionWorld, float roughness, float3 f0, float cosineView, out float3 outIrradiance, out float3 outSpecular)
 {
-#line 464 "renderer_atmosphere_surface.lusl"
+#line 474 "renderer_atmosphere_surface.lusl"
     float3 irradianceSum = float3(0.0f);
     AtmosphereEnvironment environment = PrepareAtmosphereEnvironment();
     AtmosphereSampleBasis basis = MakeAtmosphereSampleBasis(normalWorld);
@@ -437,20 +438,20 @@ void EvaluateAtmosphereEnvironment(float3 normalWorld, float3 viewDirectionWorld
         float azimuth = float(sampleIndex) * ATMOSPHERE_ENVIRONMENT_GOLDEN_ANGLE;
         irradianceSum += SamplePreparedAtmosphereEnvironment(OrientAtmosphereSample(basis, sqrt(1.0f - quantile), azimuth), environment);
     }
-#line 474 "renderer_atmosphere_surface.lusl"
+#line 484 "renderer_atmosphere_surface.lusl"
     outIrradiance = irradianceSum * (PI / float(ATMOSPHERE_ENVIRONMENT_SAMPLES));
     outSpecular = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView);
 }
-#line 484 "renderer_atmosphere_surface.lusl"
+#line 494 "renderer_atmosphere_surface.lusl"
 float3 ComposeVisibleAtmosphereIrradiance(float3 normalWorld, float3 visibleRadiance, float ground)
 {
     float3 upWorld = deferredView.AtmosphereRadialUpWorld.xyz;
     return visibleRadiance + (SampleAtmosphereEnvironment(-upWorld) * ((ground * PI) * saturate(0.5f - (0.5f * dot(normalWorld, upWorld)))));
 }
-#line 496 "renderer_atmosphere_surface.lusl"
+#line 506 "renderer_atmosphere_surface.lusl"
 float3 EvaluateVisibleAtmosphereSpecular(float3 normalWorld, float3 viewDirectionWorld, float roughness, float3 f0, float cosineView, float3 visibleIrradiance, float specularVisibility)
 {
-#line 504 "renderer_atmosphere_surface.lusl"
+#line 514 "renderer_atmosphere_surface.lusl"
     float2 dfg = EvaluateEnvironmentDfg(roughness, cosineView);
     float3 broad = (visibleIrradiance / PI) * ((f0 * dfg.x) + dfg.y);
     if (roughness >= 1.0f)
@@ -458,11 +459,11 @@ float3 EvaluateVisibleAtmosphereSpecular(float3 normalWorld, float3 viewDirectio
         return broad;
     }
     float3 directional = EvaluateAtmosphereSpecular(normalWorld, viewDirectionWorld, roughness, f0, cosineView) * specularVisibility;
-#line 512 "renderer_atmosphere_surface.lusl"
+#line 522 "renderer_atmosphere_surface.lusl"
     float alpha = roughness * roughness;
     return lerp(directional, broad, alpha * alpha);
 }
-#line 523 "renderer_atmosphere_surface.lusl"
+#line 533 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_COVERED_ALPHA = 1.0f;
 static const float SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE = 1e-6f;
 float GetSkyVisibilityIrradianceScale()
@@ -471,34 +472,34 @@ float GetSkyVisibilityIrradianceScale()
     float3 illuminance = deferredView.AtmosphereIlluminance.rgb;
     if (cloud.MoonWorld.w > 0.0f)
     {
-#line 534 "renderer_atmosphere_surface.lusl"
+#line 544 "renderer_atmosphere_surface.lusl"
         float NIGHT_SOLAR_SCALE = 1.0f / 16384.0f;
         illuminance = max(illuminance * NIGHT_SOLAR_SCALE, cloud.LunarIlluminance.xyz);
     }
     return max(max(illuminance.r, illuminance.g), max(illuminance.b, SKY_VISIBILITY_MINIMUM_IRRADIANCE_SCALE));
 }
 #if defined(LUDUS_DEFERRED_SKY_VISIBILITY_INPUT) && LUDUS_DEFERRED_SKY_VISIBILITY_INPUT != 0
-#line 543 "renderer_atmosphere_surface.lusl"
+#line 553 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT = 1.0f / 64.0f;
-#line 548 "renderer_atmosphere_surface.lusl"
+#line 558 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_PLANE_SINE_TOLERANCE = 0.5f;
-#line 550 "renderer_atmosphere_surface.lusl"
+#line 560 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_NORMAL_EXPONENT = 8.0f;
-#line 552 "renderer_atmosphere_surface.lusl"
+#line 562 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_SAME_POSITION_METRES = 1e-6f;
-#line 556 "renderer_atmosphere_surface.lusl"
+#line 566 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_MAXIMUM_CONTRAST = 0.1f;
-#line 559 "renderer_atmosphere_surface.lusl"
+#line 569 "renderer_atmosphere_surface.lusl"
 static const float SKY_VISIBILITY_HALF_FLOAT_MAXIMUM = 65504.0f;
 static const float3 SKY_VISIBILITY_LUMINANCE_WEIGHTS = float3(0.2126f, 0.7152f, 0.0722f);
 static const int SKY_VISIBILITY_UPSAMPLE_TAP_COUNT = 4;
-#line 571 "renderer_atmosphere_surface.lusl"
+#line 581 "renderer_atmosphere_surface.lusl"
 float4 UpsampleSkyVisibility(int2 positionPixel, float3 positionWorld, float3 normalWorld, out float outWeight)
 {
     int divisor = int(SKY_VISIBILITY_RESOLUTION_DIVISOR);
     int2 targetPixels = int2(deferredView.TargetSizePixel.xy);
     int2 sampleTexels = LudusRendererAtmosphereSurfaceWrap1(LudusRendererAtmosphereSurfaceWrap4(targetPixels, divisor), 1) / divisor;
-#line 577 "renderer_atmosphere_surface.lusl"
+#line 587 "renderer_atmosphere_surface.lusl"
     float2 texelPosition = float2(positionPixel) / float(divisor);
     int2 lowerTexel = int2(floor(texelPosition));
     float2 fraction = texelPosition - float2(lowerTexel);
@@ -523,18 +524,18 @@ float4 UpsampleSkyVisibility(int2 positionPixel, float3 positionWorld, float3 no
         int2 representativePixel = min(LudusRendererAtmosphereSurfaceWrap7(texel, divisor), LudusRendererAtmosphereSurfaceWrap1(targetPixels, 1));
         float depth = geometryDepthTexture.Load(int3(representativePixel, 0));
         float2 positionClip = (((float2(representativePixel) + 0.5f) / deferredView.TargetSizePixel.xy) * float2(2.0f, (-2.0f))) + float2((-1.0f), 1.0f);
-#line 602 "renderer_atmosphere_surface.lusl"
+#line 612 "renderer_atmosphere_surface.lusl"
         float4 positionHomogeneousClip = float4(positionClip, depth, 1.0f);
         float4 positionHomogeneousWorld = float4(dot(deferredView.ClipToWorldRows[0u], positionHomogeneousClip), dot(deferredView.ClipToWorldRows[1u], positionHomogeneousClip), dot(deferredView.ClipToWorldRows[2u], positionHomogeneousClip), dot(deferredView.ClipToWorldRows[3u], positionHomogeneousClip));
-#line 607 "renderer_atmosphere_surface.lusl"
+#line 617 "renderer_atmosphere_surface.lusl"
         float3 offsetWorld = (positionHomogeneousWorld.xyz / positionHomogeneousWorld.w) - positionWorld;
         float offsetMetres = length(offsetWorld);
         float plane = (offsetMetres > SKY_VISIBILITY_SAME_POSITION_METRES) ? saturate(1.0f - (abs(dot(normalWorld, offsetWorld)) / (offsetMetres * SKY_VISIBILITY_PLANE_SINE_TOLERANCE))) : 1.0f;
-#line 613 "renderer_atmosphere_surface.lusl"
+#line 623 "renderer_atmosphere_surface.lusl"
         float3 representativeNormal = normalRoughnessTexture.Load(int3(representativePixel, 0)).xyz;
         float normalLengthSquared = dot(representativeNormal, representativeNormal);
         float facing = (normalLengthSquared > 0.0f) ? (dot(normalWorld, representativeNormal) * rsqrt(normalLengthSquared)) : 0.0f;
-#line 618 "renderer_atmosphere_surface.lusl"
+#line 628 "renderer_atmosphere_surface.lusl"
         float similarity = (facing > 0.0f) ? (plane * pow(facing, SKY_VISIBILITY_NORMAL_EXPONENT)) : 0.0f;
         float2 axisWeight = lerp(1.0f - fraction, fraction, float2(corner));
         float sampleWeight = max(axisWeight.x * axisWeight.y, SKY_VISIBILITY_MINIMUM_BILINEAR_WEIGHT) * similarity;
@@ -548,7 +549,7 @@ float4 UpsampleSkyVisibility(int2 positionPixel, float3 positionWorld, float3 no
         outWeight += sampleWeight;
     }
     bool isEdge = ((highest.x - lowest.x) > (SKY_VISIBILITY_MAXIMUM_CONTRAST * highest.x)) || ((highest.y - lowest.y) > SKY_VISIBILITY_MAXIMUM_CONTRAST);
-#line 632 "renderer_atmosphere_surface.lusl"
+#line 642 "renderer_atmosphere_surface.lusl"
     if ((outWeight <= 0.0f) || (isEdge == true))
     {
         outWeight = 0.0f;
@@ -559,7 +560,7 @@ float4 UpsampleSkyVisibility(int2 positionPixel, float3 positionWorld, float3 no
     return lighting;
 }
 #endif
-#line 646 "renderer_atmosphere_surface.lusl"
+#line 656 "renderer_atmosphere_surface.lusl"
 uint GetAerialStepCount(float distanceKilometres, float zenithCosine, float solarZenithCosine, float cloudCover)
 {
     uint FULL_STEPS = 16u;
@@ -577,10 +578,10 @@ uint GetAerialStepCount(float distanceKilometres, float zenithCosine, float sola
     }
     return (excursion <= (AEROSOL_SCALE_HEIGHT / float(LOCAL_STEPS))) ? 2u : LOCAL_STEPS;
 }
-#line 666 "renderer_atmosphere_surface.lusl"
+#line 676 "renderer_atmosphere_surface.lusl"
 void IntegrateClearAtmosphereViewSegment(float3 positionWorld, out float3 outTransmittance, out float3 outInscattered)
 {
-#line 670 "renderer_atmosphere_surface.lusl"
+#line 680 "renderer_atmosphere_surface.lusl"
     outTransmittance = float3(1.0f);
     outInscattered = float3(0.0f);
     float3 originWorld = deferredView.AtmosphereCameraWorld.xyz;
@@ -604,13 +605,13 @@ void IntegrateClearAtmosphereViewSegment(float3 positionWorld, out float3 outTra
     float scatteringCosine = clamp(dot(rayWorld, sunWorld), (-1.0f), 1.0f);
     bool isGroundHit = zenithCosine < ComputeHorizonCosine(frame.Height);
     float exitDistance = (isGroundHit == true) ? GetDistanceToGround(frame.Height, zenithCosine) : GetDistanceToTop(frame.Height, zenithCosine);
-#line 694 "renderer_atmosphere_surface.lusl"
+#line 704 "renderer_atmosphere_surface.lusl"
     float distance = min(distanceMetres * ATMOSPHERE_KILOMETRES_PER_METRE, exitDistance);
-#line 696 "renderer_atmosphere_surface.lusl"
+#line 706 "renderer_atmosphere_surface.lusl"
     AtmosphereCloudShade shade = PrepareAtmosphereCloudShade(UnpackCloudLayer(deferredView.AtmosphereCloudLayer), atmosphereTransmittanceTexture, sunWorld);
-#line 699 "renderer_atmosphere_surface.lusl"
+#line 709 "renderer_atmosphere_surface.lusl"
     uint stepCount = GetAerialStepCount(distance, zenithCosine, solarZenithCosine, shade.Cover);
-#line 702 "renderer_atmosphere_surface.lusl"
+#line 712 "renderer_atmosphere_surface.lusl"
     AtmosphereSegment segment;
     if (stepCount == 2u)
     {
@@ -618,24 +619,24 @@ void IntegrateClearAtmosphereViewSegment(float3 positionWorld, out float3 outTra
     }
     else
     {
-#line 717 "renderer_atmosphere_surface.lusl"
+#line 727 "renderer_atmosphere_surface.lusl"
         segment = IntegrateShadedAtmosphere(atmosphereTransmittanceTexture, atmosphereMultipleTexture, frame.Height, zenithCosine, solarZenithCosine, scatteringCosine, distance, stepCount, true, shade);
     }
-#line 728 "renderer_atmosphere_surface.lusl"
+#line 738 "renderer_atmosphere_surface.lusl"
     outTransmittance = segment.Transmittance;
     outInscattered = deferredView.AtmosphereIlluminance.rgb * segment.Radiance;
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     if (cloud.MoonWorld.w > 0.0f)
     {
         AtmosphereCloudShade lunarShade = PrepareAtmosphereCloudShade(cloud, atmosphereTransmittanceTexture, cloud.MoonWorld.xyz);
-#line 735 "renderer_atmosphere_surface.lusl"
+#line 745 "renderer_atmosphere_surface.lusl"
         outInscattered += cloud.LunarIlluminance.xyz * IntegrateLunarAir(atmosphereTransmittanceTexture, frame.UpWorld, rayWorld, cloud.MoonWorld.xyz, frame.Height, zenithCosine, distance, stepCount, lunarShade);
     }
 }
-#line 748 "renderer_atmosphere_surface.lusl"
+#line 758 "renderer_atmosphere_surface.lusl"
 void ComposeAtmosphereCloudSegment(CloudLayerSegment segment, float3 originWorld, float3 rayWorld, inout float3 inoutTransmittance, inout float3 inoutInscattered)
 {
-#line 754 "renderer_atmosphere_surface.lusl"
+#line 764 "renderer_atmosphere_surface.lusl"
     if (segment.ExitMetres <= segment.EntryMetres)
     {
         return;
@@ -644,24 +645,24 @@ void ComposeAtmosphereCloudSegment(CloudLayerSegment segment, float3 originWorld
     float3 airInscattered;
     IntegrateClearAtmosphereViewSegment(originWorld + (rayWorld * segment.EntryMetres), airTransmittance, airInscattered);
     inoutInscattered = (airInscattered + (airTransmittance * segment.Radiance)) + (segment.Transmittance * (inoutInscattered - airInscattered));
-#line 763 "renderer_atmosphere_surface.lusl"
+#line 773 "renderer_atmosphere_surface.lusl"
     inoutTransmittance *= segment.Transmittance;
 }
-#line 771 "renderer_atmosphere_surface.lusl"
+#line 781 "renderer_atmosphere_surface.lusl"
 void IntegrateAtmosphereViewSegment(float3 positionWorld, out float3 outTransmittance, out float3 outInscattered)
 {
     IntegrateClearAtmosphereViewSegment(positionWorld, outTransmittance, outInscattered);
     CloudLayerParameters cloud = UnpackCloudLayer(deferredView.AtmosphereCloudLayer);
     AuroraLayerParameters aurora = UnpackAuroraLayer(deferredView.AtmosphereAuroraLayer);
 #if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
-#line 777 "renderer_atmosphere_surface.lusl"
+#line 787 "renderer_atmosphere_surface.lusl"
     bool hasVoxelCloud = false;
 #else
-#line 779 "renderer_atmosphere_surface.lusl"
+#line 789 "renderer_atmosphere_surface.lusl"
     VoxelCloudParameters voxelCloud = UnpackVoxelCloud(deferredView.AtmosphereVoxelCloud);
     bool hasVoxelCloud = voxelCloud.AxisXWorld.w > 0.0f;
 #endif
-#line 782 "renderer_atmosphere_surface.lusl"
+#line 792 "renderer_atmosphere_surface.lusl"
     if (((cloud.AxisXWorld.w <= 0.0f) && (aurora.AxisXWorld.w <= 0.0f)) && (hasVoxelCloud == false))
     {
         return;
@@ -676,37 +677,37 @@ void IntegrateAtmosphereViewSegment(float3 positionWorld, out float3 outTransmit
     {
         float height = deferredView.AtmosphereRadialUpWorld.w;
         float3 emission = IntegrateAuroraLayer(aurora, upWorld, rayWorld, height, distanceMetres * ATMOSPHERE_KILOMETRES_PER_METRE);
-#line 797 "renderer_atmosphere_surface.lusl"
+#line 807 "renderer_atmosphere_surface.lusl"
         if (any(emission > float3(0.0f)) == true)
         {
             outInscattered += emission * SampleTransmittance(atmosphereTransmittanceTexture, height, dot(upWorld, rayWorld));
         }
     }
-#line 803 "renderer_atmosphere_surface.lusl"
+#line 813 "renderer_atmosphere_surface.lusl"
     if (cloud.AxisXWorld.w > 0.0f)
     {
-#line 807 "renderer_atmosphere_surface.lusl"
+#line 817 "renderer_atmosphere_surface.lusl"
         [loop]
         for (uint order = 0u; order < CLOUD_LAYER_PIECES; order++)
         {
-#line 809 "renderer_atmosphere_surface.lusl"
+#line 819 "renderer_atmosphere_surface.lusl"
             CloudLayerSegment segment = IntegrateCloudLayerPiece(atmosphereTransmittanceTexture, atmosphereSkyTexture, cloud, rayWorld, upWorld, sunWorld, deferredView.AtmosphereIlluminance.rgb, deferredView.AtmosphereRadialUpWorld.w, clamp(dot(rayWorld, upWorld), (-1.0f), 1.0f), clamp(dot(sunWorld, upWorld), (-1.0f), 1.0f), distanceMetres, (CLOUD_LAYER_PIECES - 1u) - order);
-#line 821 "renderer_atmosphere_surface.lusl"
+#line 831 "renderer_atmosphere_surface.lusl"
             ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
         }
     }
 #if defined(LUDUS_DEFERRED_SKIN) && LUDUS_DEFERRED_SKIN != 0
 #else
-#line 825 "renderer_atmosphere_surface.lusl"
+#line 835 "renderer_atmosphere_surface.lusl"
     if (hasVoxelCloud == true)
     {
         CloudLayerSegment segment = IntegrateVoxelCloud(atmosphereTransmittanceTexture, atmosphereSkyTexture, voxelCloud, rayWorld, upWorld, sunWorld, deferredView.AtmosphereIlluminance.rgb, deferredView.AtmosphereRadialUpWorld.w, distanceMetres);
-#line 836 "renderer_atmosphere_surface.lusl"
+#line 846 "renderer_atmosphere_surface.lusl"
         ComposeAtmosphereCloudSegment(segment, originWorld, rayWorld, outTransmittance, outInscattered);
     }
 #endif
 }
-#line 841 "renderer_atmosphere_surface.lusl"
+#line 851 "renderer_atmosphere_surface.lusl"
 float3 ComposeAtmosphereSegment(float3 surfaceRadiance, float3 positionWorld)
 {
     float3 transmittance;

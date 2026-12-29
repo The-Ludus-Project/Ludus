@@ -12,6 +12,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_clear_coat_trial.lusl renderer_lit.luslh renderer_lit_bindings.slang renderer_deferred_lighting_bindings.slang lighting_layout.luslh
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
         renderer_atmosphere_layout.luslh terrain_layer_layout.luslh
+        renderer_skinning.luslh renderer_skinning_bindings.slang skinning_layout.luslh skinning_layout.h
         renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h conductor_spectrum.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_query.slang scene_analytic.slang scene_field.slang emitter_chord.slang scene_edge_hit.slang scene_edge_visibility.slang scene_detector.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh foundation_math.luslh scene_shader.luslh scene_payload.luslh scene_triangle_queries.luslh renderer_deferred_fullscreen.luslh
         triangle_loop_queries.luslh compute_bvh_queries.luslh query_providers.json
@@ -24,7 +25,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_atmosphere_layout.h
         renderer_deferred_fullscreen.slang renderer_mesh_lights.slang renderer_shadow_depth.slang
         display_tone_mapping.slang math.slang complex.slang double_float.slang raster_bindings.slang metal_ray_pipeline_layout.h
-        projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang multiple_importance.slang orthonormal_basis.slang ray_triangle.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
+        aperture.slang projected_solid_angle.slang linearly_transformed_cosine.slang weighted_reservoir.slang stochastic_pairwise_mis.slang multiple_importance.slang orthonormal_basis.slang ray_triangle.slang metropolis.slang gaussian.slang shading_normal.slang ltc_table.slang
         prepared_categorical.slang prepared_categorical_layout.h
         ltc_table_layout.h metropolis_layout.h geometry_sampling_layout.h photon_layout.h
         renderer_light_transformer_query.slang light_transformer_layout.h light_transformer_encoder_layout.h
@@ -172,6 +173,9 @@ function(ludus_compile_render_graph)
     list(APPEND arguments --lusl-style "${LUDUS_LUSL_STYLE}")
     if(LUDUS_BUILD_FLAVOR MATCHES "^(Debug|Development)$" OR Ludus_BUILD_FLAVOR MATCHES "^(Debug|Development)$")
         list(APPEND arguments --bounds-checks)
+    endif()
+    if(LUDUS_SHADER_STAGE_CACHE)
+        list(APPEND arguments --shared-stages "${LUDUS_SHADER_STAGE_CACHE}")
     endif()
     if(LUDUS_SPIRV_VALIDATOR)
         list(APPEND arguments --validator "${LUDUS_SPIRV_VALIDATOR}")

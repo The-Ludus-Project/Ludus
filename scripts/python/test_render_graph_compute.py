@@ -590,6 +590,102 @@ class NativeSceneComputeTests(unittest.TestCase):
         finally:
             peer.close()
 
+    def stage_external_inputs(self, root, profiles):
+        source = root / 'source'
+        runpy.run_path(str(ROOT / 'tests/sdk_consumer/external_inputs/prepare.py'))['prepare'](source, profiles)
+        return source / 'main.lushader.json', dict(
+            helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'],
+            spirv_cross=os.environ['LUDUS_RG1_CROSS'], validator=os.environ.get('LUDUS_RG1_VALIDATOR'))
+
+    def test_external_input_members_complete_in_both_languages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path, options = self.stage_external_inputs(root, ['metal'])
+            tools = {name: options[name] for name in ('helper', 'compiler')}
+            members = ('GetActiveCount', 'GetCount', 'Load', 'LoadWord', 'GetByteSize')
+            shader = manifest_path.parent / 'main_shaders/directions.lusl'
+            context = shader_context.export_context(manifest_path, root / 'editor', 'main_shaders/directions.lusl', **tools)
+            expected = {'name': 'Edges', 'type': 'KnifeEdgeData', 'writable': False, 'byte_access': True, 'external': True}
+            self.assertEqual([expected], context['resources'][0]['fields'])
+            text = shader.read_text().replace('KnifeEdgeData edge = resources.Edges.Load(index);',
+                                              'KnifeEdgeData edge = resources.Edges.')
+            self.check_resource_completion(context, build.language.find_luslc(options['helper']), 'lusl', text,
+                                           'KnifeEdgeData edge = resources.Edges.', members)
+            # The same port from a Slang consumer.
+            manifest = json.loads(manifest_path.read_text())
+            next(row for row in manifest['programs'] if row['id'] == 'Directions')['source'] = 'main_shaders/directions.slang'
+            manifest_path.write_text(json.dumps(manifest))
+            consumer = ('float3 ShadeDirections(SceneContext scene, RayLaunch launch, inout RayQueryContext queries,\n'
+                        '                       ShadeDirectionsResources resources)\n{\n'
+                        '    return resources.Edges.Load(0).DirectionWorld;\n}\n')
+            shader.with_suffix('.slang').write_text(consumer)
+            context = shader_context.export_context(manifest_path, root / 'editor', 'main_shaders/directions.slang', **tools)
+            self.assertEqual([expected], context['resources'][0]['fields'])
+            slangd = Path(options['compiler']).with_name('slangd.exe' if os.name == 'nt' else 'slangd')
+            if slangd.is_file():
+                text = (context['prefix'] + consumer.replace('resources.Edges.Load(0).DirectionWorld', 'resources.Edges.') +
+                        context['suffix'])
+                self.check_resource_completion(context, slangd, 'slang', text, 'return resources.Edges.', members)
+
+    def test_external_input_cook_shares_layouts_and_bounds_every_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path, options = self.stage_external_inputs(root, ['metal'])
+            package = Path(build.build_package(manifest_path, root / 'build', **options)['package'])
+            contents = {name: execution._runtime_contents(package, name) for name in ('Directions', 'Probe', 'Pair')}
+            rows = {name: value['external_inputs'] for name, value in contents.items()}
+            self.assertEqual(rows['Directions'], rows['Probe'])
+            self.assertEqual(rows['Directions'][0], rows['Pair'][0])
+            self.assertNotEqual(rows['Pair'][0]['keys'], rows['Pair'][1]['keys'])
+            # A running host admits every configuration, whatever external records it was compiled with.
+            self.assertEqual(1, len({value['interface_identity'] for value in contents.values()}))
+            cooked = root / 'Directions.lurgrt'
+            execution.cook_runtime(package, cooked, configuration='Directions')
+            self.assertEqual(execution.EXTERNAL_INPUT_PACKAGE_VERSION, struct_module.unpack_from('<I', cooked.read_bytes(), 4)[0])
+
+    def test_reflected_layout_matches_the_external_input_of_the_built_graph(self):
+        """The Editor packs records from the reflected draft, so its keys must be the ones that the package compares."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path, options = self.stage_external_inputs(root, ['metal'])
+            package = Path(build.build_package(manifest_path, root / 'build', **options)['package'])
+            expected = execution._runtime_contents(package, 'Pair')['external_inputs']
+            tools = {name: options[name] for name in ('helper', 'compiler')}
+            inspect = lambda type_name: build.inspect_buffer_layout(
+                manifest_path, 'main_shaders/records.luslh', type_name, root=manifest_path.parent, **tools)
+            for row, type_name in zip(expected, ('KnifeEdgeData', 'Measurement'), strict=True):
+                with self.subTest(type_name=type_name):
+                    layout = inspect(type_name)
+                    self.assertEqual(row['stride'], layout['stride'])
+                    self.assertEqual(row['keys']['metal'], layout['world_data']['keys']['metal'])
+                    self.assertEqual(set(execution.TARGET_CODES), set(layout['world_data']['keys']))
+            self.assertEqual([('SampleUv', 'float32', 2), ('Index', 'uint32', 1), ('Sign', 'int32', 1)],
+                             [(field['name'], field['scalar'], field['lanes']) for field in layout['world_data']['fields']])
+            # A struct that records cannot fill still has a stride, and says what to change.
+            header = manifest_path.parent / 'main_shaders/records.luslh'
+            header.write_text(header.read_text() + '\nstruct Nested\n{\n    Measurement Inner;\n};\n')
+            nested = inspect('Nested')
+            self.assertGreater(nested['stride'], 0)
+            self.assertIn('Nested', nested['world_data']['problem'])
+            self.assertNotIn('keys', nested['world_data'])
+
+    def test_webgpu_admits_one_external_input_per_pass(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest_path, options = self.stage_external_inputs(root, ['wgsl'])
+            build.build_package(manifest_path, root / 'build', **options)
+            accepted = (root / 'build/current.json').read_bytes()
+            # The fixture omits Pair for WebGPU, so restore it from another profile's graph.
+            other, _ = self.stage_external_inputs(root / 'pair', ['metal'])
+            for name in ('main.lurender.json', 'main.lushader.json', 'main_shaders/pair.lusl'):
+                shutil.copyfile(other.parent / name, manifest_path.parent / name)
+            manifest = json.loads(manifest_path.read_text())
+            manifest['profiles'] = ['wgsl']
+            manifest_path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ToolingError, 'WebGPU guarantees 8 per stage'):
+                build.build_package(manifest_path, root / 'build', **options)
+            self.assertEqual(accepted, (root / 'build/current.json').read_bytes())
+
     def test_lusl_typed_array_element_access_uses_reflected_edge_table_layout(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

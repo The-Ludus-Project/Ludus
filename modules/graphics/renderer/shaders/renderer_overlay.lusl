@@ -1,4 +1,5 @@
-// One ordered triangle path for debug solids, filtered strokes and single-channel glyph coverage. The overlay
+// One ordered triangle path for debug solids, filtered strokes, single-channel glyph coverage and premultiplied
+// colour-atlas sprites. The overlay
 // renderer binds the atlas, its sampler and the vertex inputs by the generated
 // renderer_overlay_slots.h constants.
 Texture2D<float32x4> coverageAtlas;
@@ -47,10 +48,26 @@ float32 GetStrokeCoverage(in float32x4 coverage)
     return max(0.0, sideIntegral * endIntegral);
 }
 
+// Coverage.z of a colour-atlas vertex is 2 (OVERLAY_COLOR_ATLAS_TAG), above every other tag; Coverage.w is 1 when
+// the sprite is additive and 0 otherwise.
+static const float32 COLOR_ATLAS_THRESHOLD = 1.5;
+static const float32 ADDITIVE_THRESHOLD = 0.5;
+
 [stage(fragment)]
 float32x4 FragmentMain(in OverlayVarying input)
 {
-    float32 mask = lerp(1.0, coverageAtlas.Sample(coverageSampler, input.Coverage.xy).r, input.Coverage.z);
+    float32x4 texel = coverageAtlas.Sample(coverageSampler, input.Coverage.xy);
+    if (input.Coverage.z > COLOR_ATLAS_THRESHOLD)
+    {
+        // Atlas texels are premultiplied, so filtering a transparent edge cannot add its hidden colour.
+        float32x4 sprite = texel * float32x4(input.Color.rgb * input.Color.a, input.Color.a);
+        if (input.Coverage.w > ADDITIVE_THRESHOLD)
+        {
+            sprite.a = 0.0;
+        }
+        return sprite;
+    }
+    float32 mask = lerp(1.0, texel.r, input.Coverage.z);
     if (input.Coverage.z < 0.0)
     {
         mask = GetStrokeCoverage(input.Coverage);

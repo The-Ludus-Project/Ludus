@@ -136,8 +136,8 @@ constexpr StaticArray<rhi::RasterBinding, OUTPUT_BINDING_COUNT> OUTPUT_BINDINGS{
 };
 constexpr StaticArray<rhi::RasterUniformMember, 1> OUTPUT_MEMBERS{{{0, "Output", 0, rhi::RasterUniformShape::Float4}}};
 constexpr StaticArray<rhi::RasterShaderInput, 1> OUTPUT_INPUTS{{{0, rhi::RasterVertexFormat::Float4}}};
-/// ClipToWorldRows, EyeWorld, TargetSizePixel, Options and LightingView.
-constexpr usize DEFERRED_VIEW_MEMBER_COUNT = 5;
+/// ClipToWorldRows, EyeWorld, TargetSizePixel, Options, LightingView and the rain words.
+constexpr usize DEFERRED_VIEW_MEMBER_COUNT = 5 + DEFERRED_RAIN_WORDS;
 constexpr usize DEFERRED_MEMBER_COUNT = CLUSTERED_MEMBER_COUNT + DEFERRED_VIEW_MEMBER_COUNT;
 constexpr StaticArray<rhi::RasterBinding, DEFERRED_BINDING_COUNT> DEFERRED_BINDINGS = []() noexcept {
     StaticArray<rhi::RasterBinding, DEFERRED_BINDING_COUNT> bindings;
@@ -171,8 +171,16 @@ constexpr StaticArray<rhi::RasterUniformMember, DEFERRED_MEMBER_COUNT> DEFERRED_
                                        0,
                                        rhi::RasterUniformShape::Float4Array};
     // The view block after the inverse transform's rows: one Float4 per member, in declaration order.
-    constexpr StaticArray<const char*, DEFERRED_VIEW_MEMBER_COUNT - 1> VIEW_WORD_MEMBERS{
-        {"EyeWorld", "TargetSizePixel", "Options", "LightingView"}};
+    constexpr StaticArray<const char*, DEFERRED_VIEW_MEMBER_COUNT - 1> VIEW_WORD_MEMBERS{{"EyeWorld",
+                                                                                          "TargetSizePixel",
+                                                                                          "Options",
+                                                                                          "LightingView",
+                                                                                          "RainFilm",
+                                                                                          "RoofBoundsWorld",
+                                                                                          "ReceiverMinimumWorld",
+                                                                                          "ReceiverMaximumWorld",
+                                                                                          "GroundResponse",
+                                                                                          "ReceiverResponse"}};
     for (usize word = 0; word < VIEW_WORD_MEMBERS.GetSize(); ++word)
     {
         members[CLUSTERED_MEMBER_COUNT + 1 + word] = {DEFERRED_VIEW_BINDING,

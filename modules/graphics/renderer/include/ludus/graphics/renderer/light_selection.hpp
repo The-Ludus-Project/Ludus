@@ -88,6 +88,9 @@ struct DirectLight final
     /// based on Intensity. Reference transport and static lighting use the authored Intensity.
     ludus::foundation::float32 RasterIntensityMultiplier = 1;
 
+    /// Coherent source wavelength in metres for detector queries. Zero inherits the detector control.
+    ludus::foundation::float32 WavelengthWorld = 0;
+
     /// Compare the complete authored and realtime raster light values.
     [[nodiscard]] LUDUS_INLINE constexpr bool operator==(const DirectLight&) const noexcept = default;
 };

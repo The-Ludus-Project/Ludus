@@ -397,7 +397,9 @@ bool OneMoreVertexOracle::isVisible(const internal::ReferenceSceneData& scene,
     const math::Vector3 offsetWorld = endpointWorld - originWorld;
     const float32 distanceWorld = math::Length(offsetWorld);
     rhi::RayResult hit;
-    const rhi::RayInput ray = MakeRay(originWorld, Normalize(offsetWorld), math::NextFloatDown(distanceWorld));
+    // Both endpoints lie on surfaces, so the ray ends clear of the far one, as MakeSceneShadowRay's.
+    const rhi::RayInput ray =
+        MakeRay(originWorld, Normalize(offsetWorld), distanceWorld * LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION);
     return internal::TraceReferenceOracle(scene, ray, hit) == rhi::RasterStatus::Ready && hit.Hit == 0;
 }
 math::Vector3 OneMoreVertexOracle::evaluateConnection(const internal::ReferenceSceneData& scene,

@@ -120,6 +120,30 @@ content::Digest HashCorridorWorld() noexcept
     return hasher.Finish();
 }
 
+/// Describe every corridor box as a root object that accepts transform and visibility overrides.
+bool TryMakeCorridorTargets(
+    StaticArray<sequencer::SequenceSceneTarget, corridor::CORRIDOR_BOX_COUNT>& outTargets) noexcept
+{
+    StaticArray<sequencer::SequenceSceneTarget, corridor::CORRIDOR_BOX_COUNT> targets{};
+    for (usize index = 0; index < corridor::CORRIDOR_BOX_COUNT; ++index)
+    {
+        const std::string_view object = corridor::CORRIDOR_BOX_OBJECTS[index];
+        sequencer::SequenceSceneTarget& target = targets[index];
+        if (identity::TryParseUuid(object.data(),
+                                   object.size(),
+                                   identity::UuidPolicy::RequireVersion4,
+                                   target.Object.Value) != identity::UuidStatus::Success)
+        {
+            return false;
+        }
+        target.CanWriteLocalTransform = true;
+        target.CanWriteVisibility = true;
+        target.BaseTransformLocal.Translation = corridor::CORRIDOR_BOXES[index].CenterWorld;
+    }
+    outTargets = targets;
+    return true;
+}
+
 struct Options final
 {
     std::string_view Sequence = "";
@@ -306,6 +330,7 @@ struct CorridorScene final
     rr::Renderer Renderer;
     rr::Mesh Cube{};
     StaticArray<rr::SceneItem, corridor::CORRIDOR_BOX_COUNT> Items{};
+    StaticArray<capture::RasterSequenceBinding, corridor::CORRIDOR_BOX_COUNT> Bindings{};
 };
 
 Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutNanoseconds, CorridorScene& inoutScene) noexcept
@@ -375,6 +400,12 @@ Status PrepareRenderer(rhi::DeviceHandle device, uint64 timeoutNanoseconds, Corr
         });
         item.Material.Color = {box.Color.X, box.Color.Y, box.Color.Z, 1};
         item.SourceId = index + 1;
+        inoutScene.Bindings[index] =
+        {
+            .ItemIndex = index,
+            .TargetIndex = index,
+            .ItemToTarget = math::ToAffine3({ .Scale = box.HalfExtent }),
+        };
     }
     return Status::Ready;
 }
@@ -385,8 +416,8 @@ ExitCode ReportPreflight(const capture::SequenceCaptureDiagnostic& diagnostic) n
     if (diagnostic.Status == capture::SequenceCaptureStatus::UnsupportedAnimation)
     {
         LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
-                        "Track {} animates a World object. Camera-only capture cannot apply object tracks yet; "
-                        "disable the track or capture a camera-only sequence.",
+                        "Track {} writes a channel that its World object does not accept. Disable the track, or "
+                        "bind it to an object with a writable transform or visibility.",
                         diagnostic.TrackId);
     }
     else if (diagnostic.HasOrdinal == true)
@@ -395,6 +426,31 @@ ExitCode ReportPreflight(const capture::SequenceCaptureDiagnostic& diagnostic) n
                         "Frame {} cannot be sampled ({}). Check the camera lens keys around that time.",
                         diagnostic.Ordinal,
                         status);
+    }
+    else if (diagnostic.Sequence.Status == sequencer::SequenceStatus::MissingBinding)
+    {
+        LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
+                        "Binding {} names no object of the corridor World. Rebind it to one of the World's objects, "
+                        "or disable its tracks.",
+                        diagnostic.Sequence.BindingId);
+    }
+    else if (diagnostic.Sequence.Status == sequencer::SequenceStatus::ConflictingWriter)
+    {
+        LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
+                        "Tracks {} and {} write the same channel of binding {}. Mute or delete one of them.",
+                        diagnostic.Sequence.TrackId,
+                        diagnostic.Sequence.OtherTrackId,
+                        diagnostic.Sequence.BindingId);
+    }
+    else if (diagnostic.Sequence.Status == sequencer::SequenceStatus::InsufficientPrecision)
+    {
+        LUDUS_LOG_ERROR(
+            SEQUENCE_CAPTURE_LOG,
+            "Track {} moves its object to where float32 positions are {} units apart; the capture needs {}. "
+            "Move the scene closer to the World origin.",
+            diagnostic.Sequence.TrackId,
+            diagnostic.Sequence.AchievableResolutionWorld,
+            sequencer::DEFAULT_SEQUENCE_POSITION_RESOLUTION_WORLD);
     }
     else
     {
@@ -468,6 +524,7 @@ ExitCode Capture(const Options& options,
                                                      device,
                                                      surface,
                                                      {scene.Items.GetData(), scene.Items.GetSize()},
+                                                     {scene.Bindings.GetData(), scene.Bindings.GetSize()},
                                                      {
                                                          .PreparationDelayPolls = options.PreparationDelayPolls,
                                                          .ReadbackDelayPolls = options.ReadbackDelayPolls,
@@ -581,7 +638,7 @@ ExitCode Run(const Options& options) noexcept
     {
         LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
                         "Unknown World {}. This tool renders the built-in `corridor` World; Worlds from "
-                        "projects need the scene adapter planned for SQ2.",
+                        "projects are not captured from the command line yet.",
                         options.World);
         return ExitCode::Usage;
     }
@@ -601,10 +658,11 @@ ExitCode Run(const Options& options) noexcept
         sequence_content::SequenceContentStatus::Success)
     {
         LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG,
-                        "{} is not a valid sequence: {} (status {}). Fix that member and rerun.",
+                        "{} is not a valid sequence: {}: {}. Fix that member and rerun.",
                         options.Sequence,
                         error.Field.View(),
-                        static_cast<uint32>(error.Status));
+                        error.Reason.Length > 0 ? error.Reason.View()
+                                                : sequence_content::GetSequenceContentStatusName(error.Status));
         return ExitCode::InvalidSequence;
     }
     sequence_content::SequenceDefinitionView definition;
@@ -629,6 +687,13 @@ ExitCode Run(const Options& options) noexcept
     {
         return ExitCode::Usage;
     }
+    StaticArray<sequencer::SequenceSceneTarget, corridor::CORRIDOR_BOX_COUNT> targets{};
+    if (TryMakeCorridorTargets(targets) == false)
+    {
+        LUDUS_LOG_ERROR(SEQUENCE_CAPTURE_LOG, "The built-in corridor World has an invalid object identity.");
+        return ExitCode::Usage;
+    }
+    catalog.Targets = {targets.GetData(), targets.GetSize()};
     capture::SequenceCapturePlan plan;
     capture::SequenceCaptureDiagnostic diagnostic;
     if (capture::TryPrepareSequenceCapture(definition.GetDefinition(), catalog, options.Settings, plan, diagnostic) !=

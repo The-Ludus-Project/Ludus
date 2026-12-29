@@ -357,33 +357,17 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
     {
         const QJsonObject binding = mPreviewOrNull->Scene().TransformBinding;
         const QJsonObject values = components.value(binding.value(QStringLiteral("component")).toString()).toObject();
-        // The preview descriptor's binding names each semantic transform property under "properties".
-        const QJsonObject properties = binding.value(QStringLiteral("properties")).toObject();
         if (binding.isEmpty() == false && values.isEmpty() == false)
         {
             // An imported mesh's placement can be edited separately from its player component's Transform.
             mShouldPreviewPlayerMove =
                 mHasPlayerSpawn == true && binding.value(QStringLiteral("component")) == QStringLiteral("transform");
-            mPlacement.insert(QStringLiteral("basis"), QJsonArray{1, 0, 0, 0, 1, 0, 0, 0, 1});
             const QString fixtureMesh =
                 world.HasBuiltInSchema() == true
                     ? components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString()
                     : QString();
+            mPlacement = WorldDocument::MakeBoundPlacement(binding, components);
             mPlacement.insert(QStringLiteral("parent"), fixtureMesh);
-            const TransformPropertyNames keys{QStringLiteral("position"),
-                                              QStringLiteral("rotation"),
-                                              QStringLiteral("scale")};
-            const TransformPropertyNames prefixes{QString(), QStringLiteral("r"), QStringLiteral("s")};
-            for (usize kind = 0; kind < keys.GetSize(); ++kind)
-            {
-                QJsonArray axes;
-                for (int32 axis = 0; axis < AXIS_COUNT; ++axis)
-                {
-                    const QString name = prefixes[kind] + QChar('x' + axis);
-                    axes.append(values.value(properties.value(name).toString()));
-                }
-                mPlacement.insert(keys[kind], axes);
-            }
         }
     }
     mCanEdit = canEdit == true && mPlacement.isEmpty() == false;
@@ -404,6 +388,7 @@ void ViewportObjectInteraction::SetWorld(const WorldDocument& world, const QStri
     }
     mCanEdit = mCanEdit == true && hasParent == true;
     mBasePlacement = mPlacement;
+    mBaseParentToWorld = mParentToWorld;
     Q_EMIT Changed();
 }
 const QJsonObject& ViewportObjectInteraction::GetBasePlacement() const noexcept
@@ -414,20 +399,24 @@ const QJsonObject& ViewportObjectInteraction::GetCurrentPlacement() const noexce
 {
     return mPlacement;
 }
-void ViewportObjectInteraction::SetSequenceRotation(const QJsonArray& degrees)
+const math::Affine3& ViewportObjectInteraction::GetBaseParentToWorld() const noexcept
 {
-    if (mBasePlacement.isEmpty() == true)
+    return mBaseParentToWorld;
+}
+void ViewportObjectInteraction::SetSequencePose(const QJsonObject& placement, const math::Affine3& parentToWorld)
+{
+    if (mBasePlacement.isEmpty() == true || (mPlacement == placement && mParentToWorld == parentToWorld))
     {
         return;
     }
-    const QJsonValue rotation =
-        degrees.isEmpty() == true ? mBasePlacement.value(QStringLiteral("rotation")) : QJsonValue(degrees);
-    if (mPlacement.value(QStringLiteral("rotation")) != rotation)
-    {
-        Cancel();
-        mPlacement.insert(QStringLiteral("rotation"), rotation);
-        Q_EMIT Changed();
-    }
+    Cancel();
+    mPlacement = placement;
+    mParentToWorld = parentToWorld;
+    Q_EMIT Changed();
+}
+void ViewportObjectInteraction::ClearSequencePose()
+{
+    SetSequencePose(mBasePlacement, mBaseParentToWorld);
 }
 void ViewportObjectInteraction::SetTerrainFootprint(const QJsonObject& recipe)
 {
@@ -486,6 +475,17 @@ void ViewportObjectInteraction::SetTerrainRouteLines(const QString& key, const Q
     }
     mTerrainRouteKey = key;
     mTerrainRouteLinesMesh = lines;
+    Q_EMIT Changed();
+}
+void ViewportObjectInteraction::SetTerrainFoliageLines(const QString& key, const QList<QList<math::Vector3>>& linesMesh)
+{
+    const QList<QList<math::Vector3>> lines = key.isEmpty() == true ? QList<QList<math::Vector3>>{} : linesMesh;
+    if (mTerrainFoliageKey == key && mTerrainFoliageLinesMesh == lines)
+    {
+        return;
+    }
+    mTerrainFoliageKey = key;
+    mTerrainFoliageLinesMesh = lines;
     Q_EMIT Changed();
 }
 void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
@@ -914,6 +914,59 @@ void ViewportObjectInteraction::SetAnalyticSurfacesShown(bool areShown)
         Q_EMIT Changed();
     }
 }
+QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
+{
+    constexpr float64 PICK_RADIUS_PIXEL = 5;
+    float64 bestSquared = PICK_RADIUS_PIXEL * PICK_RADIUS_PIXEL;
+    QString selected;
+    const auto consider = [&](const QString& id, const SilhouetteSegment& segment) {
+        QLineF linePixel;
+        if (projectSegment(segment, linePixel) == true)
+        {
+            const float64 squared = ComputeDistanceSquared(positionPixel, linePixel);
+            if (squared < bestSquared)
+            {
+                bestSquared = squared;
+                selected = id;
+            }
+        }
+    };
+    const RenderScene& scene = mPreviewOrNull->Scene();
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (mAreAnalyticSurfacesShown == true && surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
+        {
+            mOutlineSegments.Clear();
+            if (AppendAnalyticSurfaceOutline(surface.Kind, surface.ShapeToWorld, mWorldToClip, mOutlineSegments) ==
+                true)
+            {
+                consider(surface.Id, mOutlineSegments[0]);
+            }
+        }
+    }
+    if (scene.Detector.IsPresent() == true)
+    {
+        const graphics::renderer::VirtualDetector& window = scene.Detector.Detector;
+        math::Affine3 frame;
+        frame.Translation = window.CenterWorld;
+        frame.Columns[0] = window.AxisXWorld;
+        frame.Columns[1] = window.AxisYWorld;
+        frame.Columns[2] = math::Cross(window.AxisXWorld, window.AxisYWorld);
+        mOutlineSegments.Clear();
+        if (AppendVirtualDetectorOutline(window.WidthWorld,
+                                         window.HeightWorld,
+                                         frame,
+                                         mWorldToClip,
+                                         mOutlineSegments) == true)
+        {
+            for (const SilhouetteSegment& segment : mOutlineSegments)
+            {
+                consider(scene.Detector.Id, segment);
+            }
+        }
+    }
+    return selected;
+}
 QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& outerFramePixel)
 {
     mAnalyticSurfacePick = {};
@@ -924,8 +977,13 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     math::Matrix4 worldToClip;
     math::Matrix4 clipToWorld;
     math::Ray3 rayWorld;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false)
+    {
+        return meshId;
+    }
+    mFramePixel = framePixel;
+    mWorldToClip = worldToClip;
     if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false && mAreFieldsShown == false) ||
-        framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
         math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
         TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
         TryPickAnalyticSurface(mPreviewOrNull->Scene(),
@@ -937,7 +995,17 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
                                mAreVoxelsShown,
                                mAreFieldsShown) == false)
     {
-        return meshId;
+        return meshId.isEmpty() == true ? pickOpticalGuide(positionPixel) : meshId;
+    }
+    // A nearly parallel ray can meet an infinite half-plane far beyond the displayed clip volume.
+    // Keep a visible hit's readout, but let an edge-on guide win over a clipped intersection.
+    const math::Vector3d hitWorld = mAnalyticSurfacePick.PositionWorld;
+    QPointF hitPixel;
+    if (project({static_cast<float32>(hitWorld.X), static_cast<float32>(hitWorld.Y), static_cast<float32>(hitWorld.Z)},
+                hitPixel) == false)
+    {
+        mAnalyticSurfacePick = {};
+        return meshId.isEmpty() == true ? pickOpticalGuide(positionPixel) : meshId;
     }
     mAnalyticSurfacePickIdentity = mPreviewOrNull->Scene().Identity;
     return mAnalyticSurfacePick.Id;
@@ -946,6 +1014,49 @@ QString ViewportObjectInteraction::PickMesh(QPointF positionPixel, const QRectF&
 {
     math::Vector3 hitMesh;
     return pick(positionPixel, resolveFrame(outerFramePixel), hitMesh, nullptr, nullptr);
+}
+bool ViewportObjectInteraction::TryPickSurfacePoint(QPointF positionPixel,
+                                                    const QRectF& outerFramePixel,
+                                                    math::Vector3d& outPositionWorld)
+{
+    const QRectF framePixel = resolveFrame(outerFramePixel);
+    math::Vector3 hitMesh;
+    float64 distance = UNBOUNDED_PICK_DISTANCE;
+    const bool hasMesh = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance).isEmpty() == false;
+    math::Matrix4 worldToClip;
+    math::Matrix4 clipToWorld;
+    math::Ray3 rayWorld;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
+        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
+        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false)
+    {
+        return false;
+    }
+    AnalyticSurfacePick analytic;
+    if (TryPickAnalyticSurface(mPreviewOrNull->Scene(),
+                               rayWorld,
+                               distance,
+                               clipToWorld,
+                               analytic,
+                               mAreAnalyticSurfacesShown,
+                               mAreVoxelsShown,
+                               mAreFieldsShown) == true &&
+        // A field whose march failed is selectable but has no surface point.
+        analytic.NormalWorld != math::Vector3d{})
+    {
+        outPositionWorld = analytic.PositionWorld;
+        return true;
+    }
+    if (hasMesh == false)
+    {
+        return false;
+    }
+    outPositionWorld = {
+        static_cast<float64>(rayWorld.Origin.X) + static_cast<float64>(rayWorld.Direction.X) * distance,
+        static_cast<float64>(rayWorld.Origin.Y) + static_cast<float64>(rayWorld.Direction.Y) * distance,
+        static_cast<float64>(rayWorld.Origin.Z) + static_cast<float64>(rayWorld.Direction.Z) * distance,
+    };
+    return true;
 }
 ViewportObjectInteraction::ReceiverHit ViewportObjectInteraction::PickReceiver(QPointF positionPixel,
                                                                                const QRectF& outerFramePixel,
@@ -998,6 +1109,7 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
         // Generated terrain water is not an entity, so a click passes through it to the terrain.
         if (object.Mesh < 0 || object.Mesh >= scene.Meshes.size() || IsTerrainWaterObjectId(object.Id) == true ||
             (mAreVoxelsShown == false && object.IsVoxelChunkMesh == true) ||
+            mPreviewOrNull->IsHiddenBySequence(object.Id) == true ||
             math::TryInverse(meshToWorld, worldToMesh) != math::MathStatus::Success)
         {
             continue;
@@ -1096,7 +1208,17 @@ void ViewportObjectInteraction::appendAnalyticSurfaceOutline(ViewportObjectOverl
             continue;
         }
         mOutlineSegments.Clear();
-        if (AppendAnalyticSurfaceOutline(surface.Kind, placementToWorld, mWorldToClip, mOutlineSegments) == false)
+        // Only a half-plane has a covered side to flip.
+        math::Affine3 shapeToWorld = placementToWorld;
+        if (surface.IsCoveredSideFlipped == true)
+        {
+            shapeToWorld.Columns[0] = shapeToWorld.Columns[0] * -1.0F;
+        }
+        const bool isAppended =
+            surface.Kind == graphics::renderer::AnalyticSurfaceKind::PlanarMask
+                ? AppendPlanarMaskOutline(surface.Mask, shapeToWorld, mWorldToClip, mOutlineSegments)
+                : AppendAnalyticSurfaceOutline(surface.Kind, shapeToWorld, mWorldToClip, mOutlineSegments);
+        if (isAppended == false)
         {
             return;
         }
@@ -2278,10 +2400,7 @@ bool ViewportObjectInteraction::Move(QPointF positionPixel, bool shouldSnap)
     mReadoutAnchorPixel = positionPixel;
     mCandidate = mPlacement;
     mCandidate.insert(key, values);
-    if (mTool == Tool::Rotate)
-    {
-        Q_EMIT RotationGestureChanged(mSelected, values);
-    }
+    Q_EMIT PlacementGestureChanged(mSelected, mCandidate);
     Q_EMIT Changed();
     return true;
 }
@@ -2347,10 +2466,7 @@ bool ViewportObjectInteraction::Release()
     {
         Q_EMIT PlacementCommitted(mSelected, candidate);
     }
-    if (mTool == Tool::Rotate)
-    {
-        Q_EMIT RotationGestureChanged(mSelected, {});
-    }
+    Q_EMIT PlacementGestureChanged(mSelected, {});
     Q_EMIT Changed();
     return true;
 }
@@ -2364,10 +2480,7 @@ void ViewportObjectInteraction::Cancel()
         mTerrainStroke = {};
         mCandidate = {};
         mReadoutText.clear();
-        if (mTool == Tool::Rotate)
-        {
-            Q_EMIT RotationGestureChanged(mSelected, {});
-        }
+        Q_EMIT PlacementGestureChanged(mSelected, {});
         Q_EMIT Changed();
         if (hasTerrainStroke == true)
         {
@@ -2549,6 +2662,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     appendTerrainLines(mTerrainWaterKey, mTerrainWaterLinesMesh, outOverlay);
     appendTerrainLines(mTerrainLandformKey, mTerrainLandformLinesMesh, outOverlay);
     appendTerrainLines(mTerrainRouteKey, mTerrainRouteLinesMesh, outOverlay);
+    appendTerrainLines(mTerrainFoliageKey, mTerrainFoliageLinesMesh, outOverlay);
     appendTerrainBrush(outOverlay);
     appendProbeVolume(outOverlay);
     if (mHasUniformHandle == true)

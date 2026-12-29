@@ -1,0 +1,868 @@
+// Measure a saved diffraction World (issues 4165 and 4167) through the installed SDK: read its screens, point light and
+// virtual detector from the authored file, measure them with the installed CPU reference, compare that with an exact
+// solution, then run the installed Virtual detector graph and compare its raw cells with the CPU reference.
+//
+// The World reader accepts what those experiments hold: half-planes turned about Z only or one unturned planar mask,
+// one point light and one detector without rotation or scale. It reports anything else instead of measuring another
+// scene.
+#include "../../../modules/graphics/renderer/tests/wave_screens_reference.h"
+#include "renderer_composite.h"
+
+#include <ludus/content/render_graph_format/runtime_package.h>
+#include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/span_compatibility.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/logging/log_format.hpp>
+#include <ludus/foundation/logging/log_system.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
+#include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/parsing/json.hpp>
+#include <ludus/foundation/threading/thread.hpp>
+#include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/light_selection.hpp>
+#include <ludus/graphics/renderer/optical_slice.hpp>
+#include <ludus/graphics/renderer/render_graph_activation.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
+#include <ludus/graphics/renderer/virtual_detector.hpp>
+#include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/lifetime.h>
+
+#include <new>
+#include <string_view>
+
+namespace
+{
+using namespace ludus::foundation;
+namespace renderer = ludus::graphics::renderer;
+namespace rhi = ludus::graphics::rhi;
+namespace composite = ludus::shaders::renderer_composite;
+using parsing::JsonValue;
+using renderer::VirtualDetectorCell;
+using renderer::VirtualDetectorRecord;
+using renderer::VirtualDetectorStatus;
+using Cells = Array<VirtualDetectorCell>;
+using Status = rhi::RasterStatus;
+constexpr logging::LogCategory LOG_DIFFRACTION{"Diffraction"};
+constexpr int SKIPPED = 77;
+constexpr uint32 EXTENT = 64;
+constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
+constexpr usize MAX_WORLD_BYTES = usize{64} * 1024;
+constexpr usize SCENE_BYTES = usize{16} * 1024 * 1024;
+constexpr usize CELL_BUFFER_BYTES = usize{LUDUS_DETECTOR_MAX_CELLS} * LUDUS_DETECTOR_CELL_BYTES;
+/// The default device's transfer ring holds this much per copy.
+constexpr usize READBACK_BYTES = usize{192} * 1024;
+constexpr float64 HALF_TURN_DEGREES = 180;
+/// CPU against the exact solution: 0.012 / kL for each edge, and the transition function's accuracy.
+constexpr float64 POINT_ERROR_SCALE = 0.012;
+constexpr float64 EXACT_TOLERANCE = 1e-6;
+/// GPU against CPU: the detector's parity contract.
+constexpr float64 FIELD_TOLERANCE = 1.5e-3;
+constexpr float64 POWER_TOLERANCE = 4e-3;
+/// Reference cells of the middle row: each exact edge field costs milliseconds.
+constexpr usize REFERENCE_COLUMN_STRIDE = 6;
+/// The World's grid with more samples per cell needs fewer cells.
+constexpr uint32 FOOTPRINT_CELLS = 61;
+/// About 25 cells for each fringe of the double slit.
+constexpr uint32 PROFILE_CELLS = 801;
+/// The light's place for the off-axis comparison. The screen and the detector stay where the World has them.
+constexpr math::Vector3d OFF_AXIS_SOURCE_WORLD{0.03, 0.05, 0.5};
+/// How far a power without interference must miss the measurement somewhere: over a hundred times any admitted error.
+constexpr float64 MINIMUM_INTERFERENCE = 0.1;
+constexpr float64 BOUNDARY_TOLERANCE_WORLD = 1e-7;
+
+// A quad on the illuminated side of the saved knife-edge World blocks only some source connections.
+constexpr usize QUAD_VERTICES = 4;
+constexpr usize QUAD_INDICES = 6;
+constexpr StaticArray<math::Vector3, QUAD_VERTICES> BLOCKER_WORLD{
+    {{0.025F, -0.025F, 0.25F}, {0.045F, -0.025F, 0.25F}, {0.045F, 0.025F, 0.25F}, {0.025F, 0.025F, 0.25F}}};
+constexpr StaticArray<uint32, QUAD_INDICES> INDICES{{0, 1, 2, 0, 2, 3}};
+constexpr uint64 BLOCKER_ID = 100;
+using Powers = StaticArray<renderer::OpticalPower, LUDUS_SLICE_METHOD_COUNT>;
+
+/// Identity that one screen edge must have in the renderer.
+struct Boundary final
+{
+    uint64 SourceId = 0;
+    uint32 BoundaryId = 0;
+};
+struct Experiment final
+{
+    StaticArray<renderer::AnalyticSurface, wave_test::MAX_SCREENS> Surfaces;
+    usize SurfaceCount = 0;
+    /// One for each of Reference.Screens.
+    StaticArray<Boundary, wave_test::MAX_SCREENS> Boundaries{};
+    renderer::DirectLight Light;
+    renderer::VirtualDetector Detector;
+    wave_test::ScreenBench Reference;
+    renderer::RenderGraphMesh Blocker;
+    renderer::RenderGraphItem Item;
+    usize MeshCount = 0;
+    bool HasLight = false;
+    bool HasDetector = false;
+};
+
+bool Refuse(std::string_view reason) noexcept
+{
+    LUDUS_LOG_ERROR(LOG_DIFFRACTION, "{}", reason);
+    return false;
+}
+bool ReadNumber(JsonValue values, std::string_view key, float64& outNumber) noexcept
+{
+    return values.Get(key).Number(outNumber);
+}
+bool ReadCount(JsonValue values, std::string_view key, uint32& outCount) noexcept
+{
+    uint64 count = 0;
+    if (values.Get(key).Integer(count) == false || count > LUDUS_DETECTOR_MAX_CELLS)
+    {
+        return false;
+    }
+    outCount = static_cast<uint32>(count);
+    return true;
+}
+struct Placement final
+{
+    math::Vector3d PositionWorld{};
+    float64 TurnDegrees = 0;
+};
+/// Read a Transform that only moves and turns about Z.
+bool ReadPlacement(JsonValue transform, Placement& outPlacement) noexcept
+{
+    Placement placement;
+    if (ReadNumber(transform, "x", placement.PositionWorld.X) == false ||
+        ReadNumber(transform, "y", placement.PositionWorld.Y) == false ||
+        ReadNumber(transform, "z", placement.PositionWorld.Z) == false ||
+        ReadNumber(transform, "rz", placement.TurnDegrees) == false)
+    {
+        return Refuse("A Transform has no numeric x, y, z or rz.");
+    }
+    for (const std::string_view key : {"rx", "ry"})
+    {
+        float64 angle = 0;
+        if (ReadNumber(transform, key, angle) == false || angle != 0)
+        {
+            return Refuse("Turn the experiment's entities about Z only.");
+        }
+    }
+    for (const std::string_view key : {"sx", "sy", "sz"})
+    {
+        float64 scale = 0;
+        if (ReadNumber(transform, key, scale) == false || scale != 1)
+        {
+            return Refuse("Keep the experiment's entities at scale 1.");
+        }
+    }
+    outPlacement = placement;
+    return true;
+}
+math::Vector3 ToFloat(math::Vector3d value) noexcept
+{
+    return {static_cast<float32>(value.X), static_cast<float32>(value.Y), static_cast<float32>(value.Z)};
+}
+bool AddScreen(const wave_test::Screen& screen, const Boundary& boundary, Experiment& inoutExperiment) noexcept
+{
+    usize& count = inoutExperiment.Reference.ScreenCount;
+    if (count == wave_test::MAX_SCREENS)
+    {
+        return Refuse("Use at most four screen edges.");
+    }
+    inoutExperiment.Reference.Screens[count] = screen;
+    inoutExperiment.Boundaries[count] = boundary;
+    ++count;
+    return true;
+}
+/// Read a mask's openings and add the half-plane beyond each of their ends.
+bool ReadMask(JsonValue surface,
+              const Placement& placement,
+              renderer::AnalyticSurface& inoutScreen,
+              Experiment& inoutExperiment) noexcept
+{
+    struct OpeningKeys final
+    {
+        std::string_view Begin;
+        std::string_view End;
+    };
+    constexpr StaticArray<OpeningKeys, renderer::MAX_PLANAR_MASK_OPENINGS> KEYS{{
+        {"opening1Begin", "opening1End"},
+        {"opening2Begin", "opening2End"},
+    }};
+    bool isOpenBelow = true;
+    bool isOpenAbove = true;
+    renderer::PlanarMask& mask = inoutScreen.Mask;
+    if (inoutExperiment.SurfaceCount != 0 || placement.TurnDegrees != 0 ||
+        ReadCount(surface, "maskOpenings", mask.OpeningCount) == false || mask.OpeningCount == 0 ||
+        mask.OpeningCount > KEYS.GetSize() || surface.Get("maskOpenBelow").Boolean(isOpenBelow) == false ||
+        surface.Get("maskOpenAbove").Boolean(isOpenAbove) == false || isOpenBelow == true || isOpenAbove == true)
+    {
+        return Refuse("Use one unturned planar mask, whose openings have both ends, as the only screen.");
+    }
+    for (uint32 index = 0; index < mask.OpeningCount; ++index)
+    {
+        float64 begin = 0;
+        float64 end = 0;
+        if (ReadNumber(surface, KEYS[index].Begin, begin) == false ||
+            ReadNumber(surface, KEYS[index].End, end) == false)
+        {
+            return Refuse("A planar mask's opening has no numeric ends.");
+        }
+        mask.Openings[index] = {static_cast<float32>(begin), static_cast<float32>(end)};
+        const uint64 sourceId = inoutScreen.SourceId;
+        if (AddScreen({ .EdgeXWorld = placement.PositionWorld.X + begin, .IsCoveringPositiveX = false },
+                      { .SourceId = sourceId, .BoundaryId = 2 * index },
+                      inoutExperiment) == false ||
+            AddScreen({ .EdgeXWorld = placement.PositionWorld.X + end, .IsCoveringPositiveX = true },
+                      { .SourceId = sourceId, .BoundaryId = 2 * index + 1 },
+                      inoutExperiment) == false)
+        {
+            return false;
+        }
+    }
+    inoutExperiment.Reference.OpeningCount = mask.OpeningCount;
+    inoutScreen.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
+    inoutScreen.ShapeToWorld = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, ToFloat(placement.PositionWorld)};
+    return true;
+}
+bool ReadScreen(JsonValue surface, const Placement& placement, uint64 sourceId, Experiment& inoutExperiment) noexcept
+{
+    std::string_view shape;
+    bool isEnabled = false;
+    if (surface.Get("shape").String(shape) == false || (shape != "halfPlane" && shape != "planarMask") ||
+        surface.Get("enabled").Boolean(isEnabled) == false)
+    {
+        return Refuse("Use Half Plane or Planar Mask analytic surfaces only.");
+    }
+    if (isEnabled == false)
+    {
+        return true;
+    }
+    const bool isTurned = placement.TurnDegrees == HALF_TURN_DEGREES;
+    if ((isTurned == false && placement.TurnDegrees != 0) || placement.PositionWorld.Z != 0 ||
+        inoutExperiment.SurfaceCount == inoutExperiment.Surfaces.GetSize())
+    {
+        return Refuse("Use screens at z = 0, turned by 0 or 180 degrees.");
+    }
+    renderer::AnalyticSurface& screen = inoutExperiment.Surfaces[inoutExperiment.SurfaceCount];
+    screen.SourceId = sourceId;
+    if (shape == "planarMask")
+    {
+        if (ReadMask(surface, placement, screen, inoutExperiment) == false)
+        {
+            return false;
+        }
+        ++inoutExperiment.SurfaceCount;
+        return true;
+    }
+    const float32 side = isTurned == true ? -1.0F : 1.0F;
+    screen.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
+    screen.ShapeToWorld = {{{side, 0, 0}, {0, side, 0}, {0, 0, 1}}, ToFloat(placement.PositionWorld)};
+    ++inoutExperiment.SurfaceCount;
+    // A half-plane's only opening is x < 0, so its edge is that opening's upper end.
+    return AddScreen({ .EdgeXWorld = placement.PositionWorld.X, .IsCoveringPositiveX = isTurned == false },
+                     { .SourceId = sourceId, .BoundaryId = 1 },
+                     inoutExperiment);
+}
+bool ReadLight(JsonValue light, const Placement& placement, uint64 sourceId, Experiment& inoutExperiment) noexcept
+{
+    std::string_view kind;
+    bool isEnabled = false;
+    float64 intensity = 0;
+    if (inoutExperiment.HasLight == true || light.Get("kind").String(kind) == false || kind != "point" ||
+        light.Get("enabled").Boolean(isEnabled) == false || isEnabled == false ||
+        ReadNumber(light, "intensity", intensity) == false)
+    {
+        return Refuse("Use one enabled point light.");
+    }
+    inoutExperiment.Light.SourceId = sourceId;
+    inoutExperiment.Light.Kind = renderer::LightKind::Point;
+    inoutExperiment.Light.Intensity = static_cast<float32>(intensity);
+    inoutExperiment.Light.Position = ToFloat(placement.PositionWorld);
+    inoutExperiment.Reference.SourceWorld = placement.PositionWorld;
+    inoutExperiment.HasLight = true;
+    return true;
+}
+bool ReadDetector(JsonValue values, const Placement& placement, uint64 sourceId, Experiment& inoutExperiment) noexcept
+{
+    renderer::VirtualDetector& detector = inoutExperiment.Detector;
+    float64 width = 0;
+    float64 height = 0;
+    float64 wavelength = 0;
+    std::string_view geometry;
+    if (inoutExperiment.HasDetector == true || placement.TurnDegrees != 0 ||
+        ReadNumber(values, "width", width) == false || ReadNumber(values, "height", height) == false ||
+        ReadNumber(values, "wavelength", wavelength) == false ||
+        ReadCount(values, "columns", detector.Columns) == false || ReadCount(values, "rows", detector.Rows) == false ||
+        ReadCount(values, "footprint", detector.FootprintSamples) == false ||
+        values.Get("geometry").String(geometry) == false)
+    {
+        return Refuse("Use one unturned virtual detector with numeric settings.");
+    }
+    detector.SourceId = sourceId;
+    detector.CenterWorld = ToFloat(placement.PositionWorld);
+    detector.WidthWorld = static_cast<float32>(width);
+    detector.HeightWorld = static_cast<float32>(height);
+    detector.WavelengthWorld = static_cast<float32>(wavelength);
+    detector.Geometry = geometry == "blockOnly" ? renderer::VirtualDetectorGeometry::BlockOnly
+                                                : renderer::VirtualDetectorGeometry::Reject;
+    inoutExperiment.Reference.WavelengthWorld = wavelength;
+    inoutExperiment.HasDetector = true;
+    return true;
+}
+bool LoadBytes(std::string_view directoryName,
+               std::string_view filename,
+               usize byteBudget,
+               Array<uint8>& outBytes) noexcept
+{
+    filesystem::Directory directory;
+    filesystem::File file;
+    if (directory.Open(directoryName).Succeeded() == false || directory.OpenRead(filename, file).Succeeded() == false ||
+        file.Size() > byteBudget || outBytes.TryResize(static_cast<usize>(file.Size())) == false)
+    {
+        return Refuse("Could not open an input file within its size limit.");
+    }
+    const filesystem::ReadResult read = file.ReadAt(0, MakeSpan(outBytes));
+    return read.Outcome.Succeeded() == true && read.BytesRead == outBytes.GetSize();
+}
+bool LoadExperiment(std::string_view directory, std::string_view filename, Experiment& outExperiment) noexcept
+{
+    Array<uint8> bytes;
+    parsing::JsonDocument document;
+    parsing::ParseError error;
+    if (LoadBytes(directory, filename, MAX_WORLD_BYTES, bytes) == false ||
+        document.Read({reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize()}, error) !=
+            parsing::ParseStatus::Ok)
+    {
+        return Refuse("Could not read the World.");
+    }
+    const JsonValue entities = document.Root().Get("entities");
+    for (usize index = 0; index < entities.Count(); ++index)
+    {
+        const JsonValue components = entities.At(index).Get("components");
+        const uint64 sourceId = index + 1;
+        const JsonValue surface = components.Get("analyticSurface");
+        const JsonValue light = components.Get("light");
+        const JsonValue detector = components.Get("virtualDetector");
+        Placement placement;
+        // An entity holds its Transform and one of the three.
+        if (components.MemberCount() != 2 || ReadPlacement(components.Get("transform"), placement) == false ||
+            (surface.Valid() == true && ReadScreen(surface, placement, sourceId, outExperiment) == false) ||
+            (light.Valid() == true && ReadLight(light, placement, sourceId, outExperiment) == false) ||
+            (detector.Valid() == true && ReadDetector(detector, placement, sourceId, outExperiment) == false) ||
+            (surface.Valid() == false && light.Valid() == false && detector.Valid() == false))
+        {
+            return Refuse("The World holds an entity that is not part of a diffraction experiment.");
+        }
+    }
+    return outExperiment.HasLight == true && outExperiment.HasDetector == true &&
+           outExperiment.Reference.ScreenCount > 0;
+}
+renderer::SceneShaderInputs MakeInputs(const Experiment& experiment) noexcept
+{
+    renderer::SceneShaderInputs inputs;
+    inputs.Lights = {&experiment.Light, 1};
+    inputs.AnalyticSurfaces = {experiment.Surfaces.GetData(), experiment.SurfaceCount};
+    inputs.DetectorOrNull = &experiment.Detector;
+    return inputs;
+}
+/// The renderer must see every authored edge once, with its identity, place and opaque side.
+bool CheckBoundaries(const Experiment& experiment) noexcept
+{
+    const renderer::SceneShaderInputs inputs = MakeInputs(experiment);
+    usize boundary = 0;
+    for (uint32 surface = 0; surface < experiment.SurfaceCount; ++surface)
+    {
+        const uint32 edgeCount = renderer::GetAnalyticEdgeCount(experiment.Surfaces[surface]);
+        for (uint32 index = 0; index < edgeCount; ++index)
+        {
+            renderer::AnalyticEdge edge;
+            if (boundary == experiment.Reference.ScreenCount ||
+                renderer::TryGetAnalyticEdge(inputs.AnalyticSurfaces, surface, index, edge) == false)
+            {
+                return Refuse("The renderer has another number of screen edges than the World.");
+            }
+            const Boundary& expected = experiment.Boundaries[boundary];
+            const wave_test::Screen& screen = experiment.Reference.Screens[boundary];
+            const float64 opaqueSide = screen.IsCoveringPositiveX == true ? 1 : -1;
+            if (edge.SourceId != expected.SourceId || edge.BoundaryId != expected.BoundaryId ||
+                math::Abs(edge.PointWorld.X - screen.EdgeXWorld) > BOUNDARY_TOLERANCE_WORLD ||
+                edge.OpaqueSideWorld.X * opaqueSide <= 0)
+            {
+                return Refuse("A screen edge has another identity, place or opaque side than the World.");
+            }
+            LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                           "Edge {}: surface {}, boundary {}, x = {} m, opaque toward x {}",
+                           boundary,
+                           edge.SourceId,
+                           edge.BoundaryId,
+                           edge.PointWorld.X,
+                           opaqueSide);
+            ++boundary;
+        }
+    }
+    return boundary == experiment.Reference.ScreenCount;
+}
+bool MeasureReference(const Experiment& experiment, Cells& outCells) noexcept
+{
+    renderer::RenderGraphSceneDescription scene;
+    scene.Inputs = MakeInputs(experiment);
+    scene.HasMaterialInterface = true;
+    return outCells.TryResize(usize{experiment.Detector.Columns} * experiment.Detector.Rows) == true &&
+           renderer::MeasureVirtualDetector(scene, SCENE_BYTES, {outCells.GetData(), outCells.GetSize()}) ==
+               Status::Ready;
+}
+/// Compare the middle row's fields and powers with the exact solution at receivers of its own.
+bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
+{
+    const renderer::VirtualDetector& detector = experiment.Detector;
+    const wave_test::ReceiverWindow window =
+    {
+        .CenterWorld = {static_cast<float64>(detector.CenterWorld.X),
+                        static_cast<float64>(detector.CenterWorld.Y),
+                        static_cast<float64>(detector.CenterWorld.Z)},
+        .WidthWorld = static_cast<float64>(detector.WidthWorld),
+        .HeightWorld = static_cast<float64>(detector.HeightWorld),
+        .Columns = detector.Columns,
+        .Rows = detector.Rows,
+    };
+    const float64 sourceDepth = experiment.Reference.SourceWorld.Z;
+    const float64 windowDepth = -window.CenterWorld.Z;
+    const float64 distanceWavenumber =
+        2 * math::kPi / experiment.Reference.WavelengthWorld * sourceDepth * windowDepth / (sourceDepth + windowDepth);
+    const float64 fieldBound = static_cast<float64>(experiment.Reference.ScreenCount) *
+                               (POINT_ERROR_SCALE / distanceWavenumber + EXACT_TOLERANCE);
+    const wave_test::CellSamples samples{ .AcrossX = detector.FootprintSamples, .AcrossY = detector.FootprintSamples };
+    float64 largestField = 0;
+    float64 largestPower = 0;
+    float64 largestInterference = 0;
+    for (usize column = 0; column < window.Columns; column += REFERENCE_COLUMN_STRIDE)
+    {
+        const wave_test::ReceiverCell position{ .Column = column, .Row = window.Rows / 2 };
+        const VirtualDetectorCell& cell = cells[position.Row * window.Columns + column];
+        const math::Vector3d centerWorld = ComputeReceiverCenter(window, position);
+        const wave_test::WaveField expected = EvaluateScreensField(experiment.Reference, centerWorld);
+        const float64 power = AverageScreensPower(experiment.Reference, window, position, samples);
+        const float64 powerError = math::Abs(cell.RelativePower - power);
+        largestField = math::Max(largestField, wave_test::ComputeDistance(cell.Field, expected));
+        largestPower = math::Max(largestPower, powerError);
+        largestInterference =
+            math::Max(largestInterference,
+                      math::Abs(wave_test::ComputePower(cell.Field) -
+                                wave_test::EvaluateIncoherentPower(experiment.Reference, centerWorld)));
+        if (cell.Status != VirtualDetectorStatus::Measured ||
+            powerError > fieldBound * (2 * math::Sqrt(power) + fieldBound))
+        {
+            return Refuse("The CPU reference's power disagrees with the exact solution.");
+        }
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                   "CPU against the exact solution, footprint {}: largest field error {}, power error {}, bound {}; "
+                   "without interference the power misses by up to {}",
+                   detector.FootprintSamples,
+                   largestField,
+                   largestPower,
+                   fieldBound,
+                   largestInterference);
+    return largestField < fieldBound && largestInterference > MINIMUM_INTERFERENCE;
+}
+template <typename Poll>
+bool WaitUntilReady(std::string_view operation, Status status, Poll poll) noexcept
+{
+    const uint64 start = time::NowTicks();
+    while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
+    {
+        threading::YieldThread();
+        status = poll();
+    }
+    if (status != Status::Ready)
+    {
+        LUDUS_LOG_ERROR(LOG_DIFFRACTION, "{} returned status {}", operation, static_cast<uint32>(status));
+    }
+    return status == Status::Ready;
+}
+/// The graph's only persistent buffer that holds one record for each possible cell.
+bool FindCellBuffer(const renderer::RenderGraph& graph, usize resourceCount, rhi::BufferHandle& outBuffer) noexcept
+{
+    usize matches = 0;
+    for (usize resource = 0; resource < resourceCount; ++resource)
+    {
+        rhi::BufferHandle buffer;
+        usize byteCount = 0;
+        if (graph.GetPersistentBuffer(static_cast<uint32>(resource), buffer, byteCount) == Status::Ready &&
+            byteCount == CELL_BUFFER_BYTES)
+        {
+            outBuffer = buffer;
+            ++matches;
+        }
+    }
+    return matches == 1;
+}
+bool ReadBuffer(rhi::DeviceHandle device, rhi::BufferHandle buffer, Array<uint8>& outBytes) noexcept
+{
+    for (usize offset = 0; offset < outBytes.GetSize(); offset += READBACK_BYTES)
+    {
+        const usize size = math::Min(READBACK_BYTES, outBytes.GetSize() - offset);
+        rhi::ReadbackTicket ticket;
+        if (WaitUntilReady("reading cells", rhi::RequestBufferReadback(device, buffer, offset, size, ticket), [&] {
+                static_cast<void>(rhi::PollLifetime(device));
+                return rhi::GetStatus(device, ticket);
+            }) == false)
+        {
+            return false;
+        }
+        const Status copied = rhi::CopyReadback(device, ticket, outBytes.GetData() + offset, size);
+        if (rhi::Release(device, ticket) != Status::Ready || copied != Status::Ready)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+struct GraphRun final
+{
+    rhi::DeviceHandle Device;
+    rhi::SurfaceHandle Surface;
+    renderer::RenderGraphActivation Activation;
+    usize ResourceCount = 0;
+    uint64 Revision = 0;
+};
+/// Draw the experiment from one camera and copy its cell records.
+bool DrawCells(GraphRun& inoutRun,
+               const Experiment& experiment,
+               const renderer::ViewDescription& camera,
+               Array<uint8>& outBytes) noexcept
+{
+    const renderer::SceneShaderInputs inputs = MakeInputs(experiment);
+    renderer::RenderGraphReport report;
+    const Status updated = inoutRun.Activation.Update({&experiment.Blocker, experiment.MeshCount},
+                                                      {&experiment.Item, experiment.MeshCount},
+                                                      {&camera, 1},
+                                                      ++inoutRun.Revision,
+                                                      renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                      report,
+                                                      &inputs);
+    if (WaitUntilReady("publishing the World", updated, [&] {
+            static_cast<void>(rhi::PollLifetime(inoutRun.Device));
+            return inoutRun.Activation.Poll();
+        }) == false)
+    {
+        return false;
+    }
+    renderer::RenderGraph* graphOrNull = inoutRun.Activation.GetActiveOrNull();
+    rhi::SubmissionToken completion;
+    rhi::BufferHandle buffer;
+    const usize records = experiment.MeshCount == 0 ? usize{experiment.Detector.Columns} * experiment.Detector.Rows
+                                                    : LUDUS_SLICE_METHOD_COUNT;
+    return graphOrNull != nullptr &&
+           graphOrNull->Render(inoutRun.Surface, EXTENT, EXTENT, completion) == Status::Ready &&
+           WaitUntilReady("drawing", Status::Pending, [&] { return rhi::GetStatus(inoutRun.Device, completion); }) ==
+               true &&
+           FindCellBuffer(*graphOrNull, inoutRun.ResourceCount, buffer) == true &&
+           outBytes.TryResize(records * LUDUS_DETECTOR_CELL_BYTES) == true &&
+           ReadBuffer(inoutRun.Device, buffer, outBytes) == true;
+}
+bool DecodeCell(const Array<uint8>& bytes, usize index, VirtualDetectorRecord& outRecord) noexcept
+{
+    return renderer::TryDecodeVirtualDetectorRecord(
+        {bytes.GetData() + index * LUDUS_DETECTOR_CELL_BYTES, LUDUS_DETECTOR_CELL_BYTES},
+        outRecord);
+}
+/// Draw from two cameras: every cell must match the CPU reference, and no value may follow the camera.
+bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& reference, Cells& outCells) noexcept
+{
+    renderer::ViewDescription front;
+    front.OrthographicCamera = true;
+    renderer::ViewDescription side = front;
+    side.CameraPosition = {2, 1, 3};
+    side.WorldToClip.Columns[0] = {0, 0.5F, 0, 0};
+    side.WorldToClip.Columns[1] = {-0.5F, 0, 0, 0};
+    Array<uint8> frontBytes;
+    Array<uint8> sideBytes;
+    if (DrawCells(inoutRun, experiment, front, frontBytes) == false ||
+        DrawCells(inoutRun, experiment, side, sideBytes) == false || outCells.TryResize(reference.GetSize()) == false)
+    {
+        return Refuse("The installed graph did not draw the World.");
+    }
+    float64 largestField = 0;
+    float64 largestPower = 0;
+    for (usize index = 0; index < reference.GetSize(); ++index)
+    {
+        VirtualDetectorRecord first;
+        VirtualDetectorRecord second;
+        if (DecodeCell(frontBytes, index, first) == false || DecodeCell(sideBytes, index, second) == false ||
+            first.Cell.Status != reference[index].Status || first.Columns != experiment.Detector.Columns ||
+            first.Rows != experiment.Detector.Rows)
+        {
+            return Refuse("A graph cell has another status or grid than the CPU reference.");
+        }
+        if (second.Cell.Status != first.Cell.Status || second.Cell.RelativePower != first.Cell.RelativePower ||
+            second.Cell.PositionWorld != first.Cell.PositionWorld ||
+            wave_test::ComputeDistance(second.Cell.Field, first.Cell.Field) != 0)
+        {
+            return Refuse("A graph cell changed with the inspection camera.");
+        }
+        outCells[index] = first.Cell;
+        largestField = math::Max(largestField, wave_test::ComputeDistance(first.Cell.Field, reference[index].Field));
+        largestPower = math::Max(largestPower, math::Abs(first.Cell.RelativePower - reference[index].RelativePower));
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                   "Graph against CPU, footprint {}: {} cells, largest field difference {}, power difference {}",
+                   experiment.Detector.FootprintSamples,
+                   reference.GetSize(),
+                   largestField,
+                   largestPower);
+    return largestField < FIELD_TOLERANCE && largestPower < POWER_TOLERANCE;
+}
+bool StageGraph(std::string_view directory, std::string_view filename, GraphRun& outRun) noexcept
+{
+    Array<uint8> bytes;
+    renderer::RenderGraphPackage* allocationOrNull = new (std::nothrow) renderer::RenderGraphPackage;
+    core::UniquePtr<renderer::RenderGraphPackage> package{allocationOrNull};
+    if (package.Get() == nullptr ||
+        LoadBytes(directory, filename, ludus::content::render_graph_format::MAX_PACKAGE_BYTES, bytes) == false ||
+        package->Decode(bytes) != renderer::RenderGraphPackageStatus::Ready)
+    {
+        return Refuse("Could not decode the graph package.");
+    }
+    outRun.ResourceCount = package->GetPlan().Resources.GetSize();
+    return outRun.Activation.Initialize(outRun.Device,
+                                        package->GetInterfaceIdentity(),
+                                        composite::Vertex(),
+                                        composite::Fragment()) == Status::Ready &&
+           outRun.Activation.Resize(EXTENT, EXTENT) == Status::Ready &&
+           WaitUntilReady("staging the graph", outRun.Activation.Stage(Move(package)), [&] {
+               static_cast<void>(rhi::PollLifetime(outRun.Device));
+               return outRun.Activation.Poll();
+           }) == true;
+}
+/// One file below its directory, which the engine's bounded reader takes apart.
+struct InputFile final
+{
+    std::string_view Directory;
+    std::string_view Name;
+};
+bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
+{
+    inoutExperiment.Blocker.Geometry = {BLOCKER_WORLD.GetData(), QUAD_VERTICES, INDICES.GetData(), QUAD_INDICES};
+    inoutExperiment.Item.SourceId = BLOCKER_ID;
+    inoutExperiment.Item.MeshIndex = 0;
+    inoutExperiment.MeshCount = 1;
+    inoutExperiment.Detector.Columns = 1;
+    inoutExperiment.Detector.Rows = 1;
+    inoutExperiment.Detector.Geometry = renderer::VirtualDetectorGeometry::BlockOnly;
+    renderer::RenderGraphSceneDescription scene;
+    scene.Inputs = MakeInputs(inoutExperiment);
+    scene.HasMaterialInterface = true;
+    scene.Meshes = {&inoutExperiment.Blocker, 1};
+    scene.Items = {&inoutExperiment.Item, 1};
+    using Method = renderer::OpticalIntegration;
+    constexpr StaticArray<Method, LUDUS_SLICE_METHOD_COUNT> METHODS{{Method::Slice, Method::Uniform, Method::Midpoint}};
+    for (usize index = 0; index < METHODS.GetSize(); ++index)
+    {
+        if (renderer::MeasureOpticalPower(scene, SCENE_BYTES, METHODS[index], outPowers[index]) != Status::Ready)
+        {
+            return Refuse("Cannot measure the extended source on this bench.");
+        }
+        const renderer::OpticalPower& power = outPowers[index];
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "Method {} CPU {} second moment {} nulls {} without interference {}",
+                       index,
+                       power.Mean,
+                       power.SecondMoment,
+                       power.Nulls,
+                       power.WithoutInterference);
+    }
+    // Apply the same absolute quadrature allowance and five-standard-error test as the source bench.
+    constexpr float64 BOUNDARY_ERROR = 0.005;
+    constexpr float64 STANDARD_ERRORS = 5;
+    const float64 reference = outPowers[2].Mean;
+    for (usize index = 0; index < 2; ++index)
+    {
+        const renderer::OpticalPower& power = outPowers[index];
+        const float64 variance = power.SecondMoment - power.Mean * power.Mean;
+        if (variance <= 0)
+        {
+            return Refuse("Expected nonconstant power on the mixed bench.");
+        }
+        const float64 tolerance = BOUNDARY_ERROR + STANDARD_ERRORS * math::Sqrt(variance / (LUDUS_SLICE_DRAWS - 1));
+        if (math::Abs(power.Mean - reference) > tolerance ||
+            math::Abs(power.WithoutInterference - reference) <= tolerance)
+        {
+            return Refuse("The estimate or its interference control disagrees with the knife-edge qualification.");
+        }
+    }
+    const renderer::OpticalConnection selected{inoutExperiment.Light.SourceId,
+                                               inoutExperiment.Detector.SourceId,
+                                               true,
+                                               true};
+    return renderer::CheckOpticalOwnership(scene.Inputs, selected, {false, false, true}) ==
+           renderer::OpticalOwnership::IncompatibleUnits;
+}
+
+bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& powers) noexcept
+{
+    Array<uint8> records;
+    renderer::ViewDescription camera;
+    camera.OrthographicCamera = true;
+    if (DrawCells(inoutRun, experiment, camera, records) == false)
+    {
+        return false;
+    }
+    for (usize index = 0; index < powers.GetSize(); ++index)
+    {
+        VirtualDetectorRecord record;
+        if (DecodeCell(records, index, record) == false || record.SourceGeneration != inoutRun.Revision ||
+            record.Cell.Status != VirtualDetectorStatus::Measured)
+        {
+            return Refuse("Unresolved or stale optical power record.");
+        }
+        LUDUS_LOG_INFO(LOG_DIFFRACTION, "Method {} GPU relative power {}", index, record.Cell.RelativePower);
+        if (math::IsFinite(record.Cell.RelativePower) == false ||
+            math::Abs(record.Cell.RelativePower - powers[index].Mean) > POWER_TOLERANCE)
+        {
+            return Refuse("GPU optical power differs from the CPU mean.");
+        }
+    }
+    return true;
+}
+
+/// Measure one fine row across the saved window and write both measurements' raw cells, which plot.py reads.
+bool WriteProfile(GraphRun& inoutRun, const Experiment& saved) noexcept
+{
+    Experiment experiment = saved;
+    experiment.Detector.Columns = PROFILE_CELLS;
+    experiment.Detector.Rows = 1;
+    Cells reference;
+    Cells graph;
+    if (MeasureReference(experiment, reference) == false || CheckGraph(inoutRun, experiment, reference, graph) == false)
+    {
+        return false;
+    }
+    for (usize column = 0; column < reference.GetSize(); ++column)
+    {
+        const VirtualDetectorCell& cpu = reference[column];
+        const VirtualDetectorCell& gpu = graph[column];
+        const wave_test::WaveField exact = EvaluateScreensField(experiment.Reference, cpu.PositionWorld);
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "profile,{},{},{},{},{},{},{},{},{},{}",
+                       cpu.PositionWorld.X,
+                       cpu.Field.Real,
+                       cpu.Field.Imaginary,
+                       cpu.RelativePower,
+                       gpu.Field.Real,
+                       gpu.Field.Imaginary,
+                       gpu.RelativePower,
+                       exact.Real,
+                       exact.Imaginary,
+                       wave_test::EvaluateIncoherentPower(experiment.Reference, cpu.PositionWorld));
+    }
+    return true;
+}
+/// What a run measures and reports.
+enum class RunMode : uint8
+{
+    Compare, ///< Check every experiment.
+    Profile, ///< Also write a fine row through the window's middle.
+    Slice,   ///< Qualify the extended source instead.
+};
+int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
+{
+    const bool isSlice = mode == RunMode::Slice;
+    // The saved grid, a coarser one whose cells average a finite footprint, then the saved grid with the light off
+    // the axis.
+    constexpr usize EXPERIMENTS = 3;
+    StaticArray<Experiment, EXPERIMENTS> experiments;
+    StaticArray<Cells, EXPERIMENTS> references{};
+    Powers powers{};
+    for (usize index = 0; index < experiments.GetSize(); ++index)
+    {
+        Experiment& experiment = experiments[index];
+        if (LoadExperiment(world.Directory, world.Name, experiment) == false)
+        {
+            return 1;
+        }
+        if (isSlice == true)
+        {
+            if (MeasureSlice(experiment, powers) == false)
+            {
+                return 1;
+            }
+            break;
+        }
+        if (index == 1)
+        {
+            experiment.Detector.Columns = FOOTPRINT_CELLS;
+            experiment.Detector.Rows = FOOTPRINT_CELLS;
+            experiment.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
+        }
+        if (index == 2)
+        {
+            experiment.Light.Position = ToFloat(OFF_AXIS_SOURCE_WORLD);
+            experiment.Reference.SourceWorld = OFF_AXIS_SOURCE_WORLD;
+        }
+        // The other experiments keep the saved screen.
+        if ((index == 0 && CheckBoundaries(experiment) == false) ||
+            MeasureReference(experiment, references[index]) == false ||
+            CheckExact(experiment, references[index]) == false)
+        {
+            return 1;
+        }
+    }
+    GraphRun run;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.Storage.ResourcesPerGraph = renderer::VISIBILITY_GRAPH_RESOURCE_CAPACITY;
+    rhi::StartupInfo failure;
+    if (rhi::CreateDevice({}, { .Width = EXTENT, .Height = EXTENT }, description, run.Device, run.Surface, &failure) !=
+        rhi::DeviceStatus::Ready)
+    {
+        LUDUS_LOG_INFO(LOG_DIFFRACTION, "[capability-unavailable:compute-storage] No GPU adapter");
+        return failure.Error == rhi::StartupError::AdapterUnavailable ? SKIPPED : 1;
+    }
+    rhi::DeviceInfo info;
+    if (rhi::GetDeviceInfo(run.Device, info) != rhi::DeviceStatus::Ready ||
+        StageGraph(package.Directory, package.Name, run) == false)
+    {
+        return 1;
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION, "{} on adapter {}", world.Name, info.Adapter.Name.GetData());
+    if (isSlice == true)
+    {
+        return CheckSlice(run, experiments[0], powers) == true ? 0 : 1;
+    }
+    for (usize index = 0; index < experiments.GetSize(); ++index)
+    {
+        Cells cells;
+        if (CheckGraph(run, experiments[index], references[index], cells) == false)
+        {
+            return 1;
+        }
+    }
+    return mode != RunMode::Profile || WriteProfile(run, experiments[0]) == true ? 0 : 1;
+}
+} // namespace
+
+int main(int argumentCount, char** arguments)
+{
+    constexpr int ARGUMENT_COUNT = 5;
+    RunMode mode = RunMode::Compare;
+    if (argumentCount == ARGUMENT_COUNT + 1)
+    {
+        const std::string_view option{arguments[ARGUMENT_COUNT]};
+        mode = option == "--slice" ? RunMode::Slice : (option == "--profile" ? RunMode::Profile : RunMode::Compare);
+    }
+    if (argumentCount != ARGUMENT_COUNT && mode == RunMode::Compare)
+    {
+        return 1;
+    }
+    static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
+    const InputFile package{ .Directory = arguments[1], .Name = arguments[2] };
+    const InputFile world{ .Directory = arguments[ARGUMENT_COUNT - 2], .Name = arguments[ARGUMENT_COUNT - 1] };
+    const int result = Run(package, world, mode);
+    rhi::Shutdown();
+    static_cast<void>(logging::LogSystem::Shutdown());
+    return result;
+}

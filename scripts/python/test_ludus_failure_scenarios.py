@@ -32,15 +32,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import editor_tool  # the Editor backend's BuildTreeLock (cross-backend contention)
-from ludus_tools import create, descriptor, lockfile, operations, resolve
+from ludus_tools import create, descriptor, lockfile, operations, resolve, sdkstore
 from ludus_tools.buildlock import BuildTreeLock
 from ludus_tools.errors import ToolingError
 from ludus_tools.identity import SdkIdentity, check_compatible
@@ -140,25 +142,173 @@ class WrongIdentity(unittest.TestCase):
 
 
 class StoreCorruptionAndRepair(unittest.TestCase):
-    def test_corrupt_store_detected_then_repaired(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            store = SdkStore(Path(td) / "store")
-            tar = Path(td) / "sdk.tar.gz"
-            _make_sdk_tar(tar, _manifest_json())
-            installed = store.install_archive(tar)
-            # Corrupt the published (immutable) SDK by deleting its manifest.
-            (installed.prefix / "share" / "Ludus" / "LudusSdkManifest.json").unlink()
-            # A corrupt dir is skipped by listing (never offered to a project).
-            self.assertEqual(store.list_installed(), [])
-            # Re-installing the same identity detects corruption, does not silently
-            # overwrite, and names the explicit repair path.
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.store = SdkStore(self.root / "store")
+        self.archive = self.root / "sdk.tar.gz"
+        _make_sdk_tar(self.archive, _manifest_json(), wrap_dir="sdk")
+        self.installed = self.store.install_archive(self.archive)
+        self.prefix = self.installed.prefix
+        self.digest = sdkstore.sha256_file(self.archive)
+        self.original = self.snapshot()
+        self.project = self.root / "Game"
+        settings = lockfile.LocalSettings()
+        settings.set_override("x86_64-linux-gnu", "Development", str(self.prefix))
+        with self.store.select_engine(self.prefix, self.project):
+            (self.project / ".ludus").mkdir(parents=True)
+            (self.project / ".ludus/local.json").write_bytes(settings.serialize())
+
+    def snapshot(self):
+        return {p.relative_to(self.prefix): p.read_bytes() for p in self.prefix.rglob("*") if p.is_file()}
+
+    def resolve_project(self):
+        return resolve.resolve_sdk(
+            target="x86_64-linux-gnu", flavor="Development",
+            lock=lockfile.unresolved_lock("0.1.0", 1),
+            local_settings=lockfile.parse_local_settings_file(self.project / ".ludus/local.json"),
+            store=SdkStore(self.store.root),
+        )
+
+    def check_installed(self, expected):
+        reopened = SdkStore(self.store.root)
+        self.assertEqual(reopened.resolve_installed(self.digest), self.installed)
+        self.assertEqual(self.resolve_project().prefix, self.prefix)
+        self.assertEqual(reopened.projects_using(self.installed), [self.project])
+        self.assertEqual(self.snapshot(), expected)
+        self.assertEqual(list(reopened.sdk_root.iterdir()), [self.prefix])
+        self.assertEqual(list(reopened.tmp_root.iterdir()), [])
+
+    def test_corrupt_store_detected_then_repaired(self):
+        manifest = self.prefix / "share/Ludus/LudusSdkManifest.json"
+        manifest.unlink()
+        self.assertEqual(self.store.list_installed(), [])
+        for attempt in range(3):
+            before = self.snapshot()
             with self.assertRaises(ToolingError) as ctx:
-                store.install_archive(tar)
+                self.store.install_archive(self.archive)
             self.assertEqual(ctx.exception.code, "SdkCorrupt")
-            self.assertIn("repair", ctx.exception.message)
-            # Explicit repair recovers.
-            repaired = store.install_archive(tar, repair=True)
-            self.assertTrue((repaired.prefix / "share" / "Ludus" / "LudusSdkManifest.json").is_file())
+            self.assertIn("--repair", ctx.exception.message)
+            if attempt:
+                self.assertEqual(self.snapshot(), before)
+            self.assertIsNone(self.store.find_by_digest(self.digest))
+        self.store.install_archive(self.archive, repair=True)
+        self.check_installed(self.original)
+
+    def test_interrupted_rollback_preserves_corruption_diagnostic(self):
+        # A valid manifest alone must not override the corruption marker.
+        (self.prefix / sdkstore.CORRUPT_MARKER).write_text("damaged")
+        damaged = self.snapshot()
+        rename = os.rename
+
+        def fail_both_renames(source, destination):
+            if Path(destination) == self.prefix:
+                raise PermissionError("locked")
+            return rename(source, destination)
+
+        with patch.object(os, "rename", fail_both_renames), self.assertRaises(PermissionError):
+            self.store.install_archive(self.archive, repair=True)
+        self.assertFalse(self.prefix.exists())
+        with self.assertRaises(ToolingError) as ctx:
+            self.resolve_project()
+        self.assertEqual(ctx.exception.code, "SdkCorrupt")
+        self.assertEqual(self.store.list_installed(), [])
+        with self.assertRaises(ToolingError) as ctx:
+            self.store.install_archive(self.archive)
+        self.assertEqual(ctx.exception.code, "SdkCorrupt")
+        self.assertEqual(self.snapshot(), damaged)
+        self.store.install_archive(self.archive, repair=True)
+        self.check_installed(self.original)
+
+    def test_cancel_after_staging_preserves_live_entry(self):
+        token = CancelToken()
+        move = shutil.move
+
+        def cancel_after_move(*args, **kwargs):
+            result = move(*args, **kwargs)
+            token.cancel()
+            return result
+
+        with patch.object(shutil, "move", cancel_after_move), self.assertRaises(ToolingError) as ctx:
+            self.store.install_archive(self.archive, repair=True, cancel=token)
+        self.assertEqual(ctx.exception.code, "InstallCancelled")
+        self.check_installed(self.original)
+
+    def test_failed_staging_preserves_live_entry(self):
+        def fail_copy(source, destination):
+            Path(destination).mkdir()
+            (Path(destination) / "partial").touch()
+            raise OSError("no space")
+
+        with patch.object(shutil, "move", fail_copy), self.assertRaisesRegex(OSError, "no space"):
+            self.store.install_archive(self.archive, repair=True)
+        self.check_installed(self.original)
+
+    def test_reader_during_failed_publication_sees_previous_entry(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        (self.prefix / "previous").touch()
+        before = self.snapshot()
+        rename = os.rename
+        reader_waiting = threading.Event()
+        reader = SdkStore(self.store.root)
+        lock_file = sdkstore._lock_file
+
+        def observe_lock(handle, wait):
+            if wait:
+                reader_waiting.set()
+            lock_file(handle, wait)
+
+        def fail_publish(source, destination):
+            if Path(destination) == self.prefix and Path(source).name.endswith(".staging"):
+                self.assertFalse(self.prefix.exists())
+                future = executor.submit(reader.resolve_installed, self.digest)
+                results.append(future)
+                self.assertTrue(reader_waiting.wait(5))
+                self.assertFalse(future.done())
+                raise OSError("publish failed")
+            return rename(source, destination)
+
+        results = []
+        with (ThreadPoolExecutor(max_workers=1) as executor,
+              patch.object(sdkstore, "_lock_file", observe_lock), patch.object(os, "rename", fail_publish)):
+            with self.assertRaisesRegex(OSError, "publish failed"):
+                self.store.install_archive(self.archive, repair=True)
+        self.assertEqual(results[0].result(), self.installed)
+        self.check_installed(before)
+        self.store.install_archive(self.archive, repair=True)
+        self.check_installed(self.original)
+
+    def test_restart_before_and_after_publication(self):
+        # Terminate a real installer at each boundary, bypassing finally blocks.
+        interrupt = """
+import os
+import sys
+from pathlib import Path
+from ludus_tools.sdkstore import SdkStore
+
+store, archive, prefix, boundary = sys.argv[1:]
+rename = os.rename
+
+def interrupt_switch(source, destination):
+    rename(source, destination)
+    if (boundary == "before" and str(source) == prefix or
+            boundary == "after" and str(destination) == prefix):
+        os._exit(73)
+
+os.rename = interrupt_switch
+SdkStore(Path(store)).install_archive(Path(archive), repair=True)
+"""
+        (self.prefix / "previous").touch()
+        before = self.snapshot()
+        for boundary, expected in (("before", before), ("after", self.original)):
+            with self.subTest(boundary=boundary):
+                result = subprocess.run([sys.executable, "-c", interrupt, str(self.store.root),
+                                         str(self.archive), str(self.prefix), boundary],
+                                        cwd=Path(__file__).resolve().parent, capture_output=True)
+                self.assertEqual(result.returncode, 73, result.stderr)
+                self.check_installed(expected)
 
 
 class LocalRefreshMidOperation(unittest.TestCase):
@@ -241,9 +391,6 @@ class CompetingInstallers(unittest.TestCase):
 
 class FailedBuildCannotLaunchStale(unittest.TestCase):
     def test_run_refuses_launch_after_failed_build(self) -> None:
-        # op_run must return the build failure and never launch an artifact when
-        # the build fails. We drive op_build through a fake that fails, and assert
-        # resolve_artifact is never consulted / no process is launched.
         with tempfile.TemporaryDirectory() as td:
             store = SdkStore(Path(td) / "store")
             prefix = Path(td) / "sdk"
@@ -257,26 +404,16 @@ class FailedBuildCannotLaunchStale(unittest.TestCase):
                 dest, store=store, cli_sdk_prefix=prefix, enforce_host_toolchain=False
             )
 
-            launched = {"count": 0}
-            real_run = operations._run
-            real_build = operations.op_build
-
-            def fake_build(_r):
-                return 1  # build fails
-
-            def spy_run(argv, *, cwd, env, echo=True):
-                launched["count"] += 1
-                return 0
-
-            operations.op_build = fake_build  # type: ignore[assignment]
-            operations._run = spy_run  # type: ignore[assignment]
-            try:
-                code = operations.op_run(resolved)
-            finally:
-                operations._run = real_run
-                operations.op_build = real_build
-            self.assertEqual(code, 1)
-            self.assertEqual(launched["count"], 0, "a failed build must not launch any binary")
+            with patch.object(operations, "_validate_selected_presets"), \
+                 patch.object(operations.BuildInputs, "stale", return_value=False), \
+                 patch.object(operations.BuildInputs, "verify"), \
+                 patch.object(operations, "_project_cmake", return_value="cmake"), \
+                 patch.object(operations, "_run", return_value=1) as run, \
+                 patch.object(operations, "resolve_artifact") as artifact:
+                self.assertEqual(operations.op_run(resolved), 1)
+                run.assert_called_once()
+                self.assertIn("--build", run.call_args.args[0])
+                artifact.assert_not_called()
 
 
 class DescriptorMigrationHazards(unittest.TestCase):

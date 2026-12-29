@@ -43,6 +43,7 @@ def _ray_interface(plan):
             max((len(buffers.get_sampled_textures(operation)) for operation in operations), default=0),
             any(operation.get('storage_texture', False) for operation in operations),
             max((len(operation.get('storage_textures', ())) for operation in operations), default=0),
+            buffers.get_external_input_count(operations),
             ray.requires_native_queries(plan))
 
 
@@ -82,7 +83,7 @@ def strip_exports(plan, dropped):
     if _ray_interface(result) != _ray_interface(plan) and any(
             operation['kind'] == 'RayTracing' for operation in passes):
         build.fail('Capability', plan['configuration'], 'a development-only ray pass has inputs that no remaining ray '
-                   'pass has, so the linked kernel cannot run without it. Give both the same visibility and '
+                   'pass has, so the linked kernel cannot run without it. Give both the same visibility, external and '
                    'sampled-image inputs, or set the script that reads its export to Required')
     # A development-only pass may have been the last to serve a role that the Scene declares.
     domains.check(result, build)

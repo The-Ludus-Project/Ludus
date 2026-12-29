@@ -60,6 +60,7 @@ include(EngineTargets)
 include(EnginePch)
 include(LudusShaders)
 include(LudusRenderGraph)
+include(LudusRenderCallbacks)
 include(LudusReflection)
 include(EngineSdkIdentity)
 
@@ -127,6 +128,11 @@ else()
 endif()
 
 option(LUDUS_ENABLE_CCACHE "Use ccache when available" ${LUDUS_ENABLE_CCACHE_DEFAULT})
+
+# A directory where every render graph of this tree reads and publishes compiled shader stages, so
+# graphs that link the same stage compile it once. Empty by default; CI names one it caches between jobs
+# (docs/development/continuous-integration.md#shared-shader-stages).
+set(LUDUS_SHADER_STAGE_CACHE "$ENV{LUDUS_SHADER_STAGE_CACHE}" CACHE PATH "Directory of shader stages shared by render graph builds")
 
 # Opt-in reuse of ccache results between checkouts at different paths, such as
 # concurrent agent worktrees (LUDUS_CCACHE_SHARE_CHECKOUTS=1). Off by default:
@@ -558,11 +564,16 @@ add_subdirectory(modules/graphics/render_graph_cpu)
 # LUGEO cooked geometry format contract shared by GeometryContent's cooker,
 # the Editor composer and GeometryContent's loader (curves and surfaces, G5).
 add_subdirectory(modules/content/geometry_format)
+# JSON form of a physical camera, shared by scene sources, World levels, sequences and the Editor (C6).
+add_subdirectory(modules/content/camera_source)
 # Hand-readable Ludus scene source (.luscene.json) and its validating reader.
 add_subdirectory(modules/content/scene_source)
 # LUSTR cooked string dictionary contract, validating reader and deterministic writer.
 add_subdirectory(modules/content/string_dictionary_format)
 add_subdirectory(modules/content/string_dictionary)
+# LUSPR cooked sprite atlas contract, validating reader and deterministic writer.
+add_subdirectory(modules/content/sprite_format)
+add_subdirectory(modules/content/sprite_atlas)
 # LUFOL cooked foliage placement page contract, encoder and validating reader (foliage F0).
 add_subdirectory(modules/content/foliage_format)
 add_subdirectory(modules/content/foliage_pages)
@@ -585,6 +596,7 @@ add_subdirectory(modules/content/world_cells)
 add_subdirectory(modules/content/world_cell_cook)
 # Headless terrain fields, drainage, wetness and material rules (T1); Foundation-only, native and web.
 add_subdirectory(modules/content/terrain)
+add_subdirectory(modules/gameplay/terrain)
 if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
     add_subdirectory(tools/terrain-import EXCLUDE_FROM_ALL)
 endif()
@@ -610,6 +622,7 @@ add_subdirectory(modules/content/procedural/environment)
 add_subdirectory(modules/content/procedural/biome)
 # EG5 climate profiles and generated weather presets, seasonal schedules and regions; native and web.
 add_subdirectory(modules/content/procedural/climate)
+add_subdirectory(modules/gameplay/wildlife)
 # Ambience zones generated from biome weights and terrain water (WB10); native and web.
 add_subdirectory(modules/content/procedural/ambience)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
@@ -646,6 +659,7 @@ add_subdirectory(modules/runtime/property_binding)
 add_subdirectory(modules/runtime/render_variables)
 add_subdirectory(modules/runtime/render_callbacks)
 add_subdirectory(modules/runtime/render_script_staging)
+add_subdirectory(modules/runtime/world_data)
 
 if(NOT EMSCRIPTEN OR LUDUS_BUILD_WEB_TEXT)
     add_subdirectory(modules/text)
@@ -654,6 +668,7 @@ endif()
 if(EMSCRIPTEN)
     add_subdirectory(modules/platform)
     add_subdirectory(modules/graphics/rhi)
+    add_subdirectory(modules/runtime/world_data_publication)
     add_subdirectory(modules/graphics/renderer)
     # Cooked first-person playable World decoder; needs Renderer description types.
     add_subdirectory(modules/gameplay/playable_world)
@@ -661,6 +676,7 @@ if(EMSCRIPTEN)
     add_subdirectory(modules/runtime/shader_development)
     add_subdirectory(modules/graphics/text)
     add_subdirectory(modules/graphics/ui_render)
+    add_subdirectory(modules/graphics/sprites)
     add_subdirectory(modules/graphics/ui_text)
     if(LUDUS_BUILD_WEB_PROBES)
         add_subdirectory(tools/web-rhi-probe)
@@ -686,6 +702,7 @@ if(EMSCRIPTEN)
 else()
     add_subdirectory(modules/platform)
     add_subdirectory(modules/graphics/rhi)
+    add_subdirectory(modules/runtime/world_data_publication)
     add_subdirectory(modules/graphics/renderer)
     # Cooked first-person playable World decoder; needs Renderer description types.
     add_subdirectory(modules/gameplay/playable_world)
@@ -693,6 +710,7 @@ else()
     add_subdirectory(modules/runtime/shader_development)
     add_subdirectory(modules/graphics/text)
     add_subdirectory(modules/graphics/ui_render)
+    add_subdirectory(modules/graphics/sprites)
     add_subdirectory(modules/graphics/ui_text)
 
     # Built-in Qt-free World provider that GameHost loads for prepared-World Play (ADR 0028).
@@ -752,6 +770,28 @@ endif()
 add_subdirectory(apps/cooked_scene)
 add_subdirectory(apps/first_person_player)
 add_subdirectory(apps/device_player)
+
+# Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND
+        (LUDUS_BUILD_EDITOR OR (LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))))
+    add_subdirectory(examples/character-demo)
+endif()
+if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
+    set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
+    install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        DESTINATION "${character_demo_install}")
+    install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
+        DESTINATION "${character_demo_install}")
+    # Only the documents the demo cooks; the character's hair, face and surface sources stay in the engine.
+    foreach(character_document IN ITEMS LICENSE.txt family.json mesh.json body.json targets.json rig.json rig-skin.json
+            builds/neutral.json builds/short.json builds/tall.json motions/idle.json motions/walk.json motions/run.json
+            motions/carry.json motions/aim.json motions/reach.json)
+        cmake_path(GET character_document PARENT_PATH character_document_directory)
+        install(FILES "tests/scenes/characters/neutral-human/${character_document}"
+            DESTINATION "${character_demo_install}/assets/neutral-human/${character_document_directory}")
+    endforeach()
+    unset(character_demo_install)
+endif()
 
 if(LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (EMSCRIPTEN AND LUDUS_BUILD_WEB_PROBES))
     add_subdirectory(apps/editor/document_core)
@@ -844,7 +884,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -866,7 +906,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -877,7 +917,7 @@ if(NOT EMSCRIPTEN)
         ludus_sdk_register_feature(ShaderDevelopment)
     endif()
 else()
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -1013,6 +1053,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_variables.py
     scripts/python/ludus_tools/render_variable_header.py
     scripts/python/ludus_tools/render_callbacks.py
+    scripts/python/ludus_tools/world_data_producer.py
     scripts/python/ludus_tools/render_graph_strip.py
     scripts/python/ludus_tools/render_graph_language.py
     scripts/python/ludus_tools/render_graph_layout.py
@@ -1020,6 +1061,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_quality.py
     scripts/python/ludus_tools/render_graph_diagnostics.py
     scripts/python/ludus_tools/render_graph_build.py scripts/python/ludus_tools/render_graph_build_inventory.py
+    scripts/python/ludus_tools/render_graph_stage_cache.py
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py
@@ -1030,6 +1072,7 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_buffers.py scripts/python/ludus_tools/render_graph_scene.py
     scripts/python/ludus_tools/render_graph_settings.py scripts/python/ludus_tools/render_graph_templates.py
     scripts/python/ludus_tools/render_graph_template_update.py
+    scripts/python/ludus_tools/slang_format.py
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/render_graph/ludus_tools")
 foreach(template_directory IN ITEMS default forward_lit restir_di visibility_buffer visibility_secondary_rays hybrid_shadows
         hybrid_reflections hybrid_indirect_diffuse tiled_vbuffer_nee compute_ray_tracing simple_compute_ray_tracing mixed_geometry

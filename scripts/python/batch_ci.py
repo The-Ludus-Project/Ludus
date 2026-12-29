@@ -29,8 +29,8 @@ SUITE_JOBS = (*VALIDATION_JOBS, "recovery")
 RETIRED_SUITE_JOBS = ("wiki-macos", "threading")
 # A failed suite job rejects the candidate. Once one has failed, the jobs still
 # running get this long to report their own results. After that the run is cancelled
-# as soon as another batch waits with new changes, so a red batch frees the queue for
-# the fix; until one waits, it goes on reporting its longest jobs.
+# as soon as another batch waits and merged pull requests declare every failure fixed, so
+# a red batch frees the queue for the fix; until then, it goes on reporting its longest jobs.
 # Measured batches report deterministic failures within 3-13 minutes, and every
 # job except the sanitizers and macOS native backends ends within about 45.
 STOP_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
@@ -49,7 +49,9 @@ WATCH_INTERVAL_SECONDS = 60
 WATCH_LIMIT_SECONDS = 330 * 60
 # Starts only after every suite has completed, whatever their results.
 COMPLETION_JOB = "Prune superseded caches"
-# Runs only when the watcher stopped the batch; the runner retry reads its presence.
+# The watcher's last step runs only when it stops the batch; the runner retry reads its presence.
+# Until 2026-12-28 it was a job of the same name, which earlier runs still list.
+WATCH_JOB = "Watch for failed suites"
 STOP_JOB = "Cancel failed batch"
 # Skipped when a rejected batch ran to its end, cancelled when the run was cancelled.
 PROMOTION_JOB = "Promote validated candidate"
@@ -78,6 +80,9 @@ FOLLOW_UP_JOB = "Start the follow-up workflows"
 FOLLOW_UP_INTERVAL_SECONDS = 10
 FOLLOW_UP_WAIT_SECONDS = 4 * 60
 RETRY_DELAY_SECONDS = 5 * 60
+# The commit status a batch leaves on the commit it promoted. ci_scope.py reads it, so that
+# a night on that commit runs only the analysis batches leave out.
+VALIDATION_STATUS = "Batch validation"
 # A scheduled tick that starts this soon after a batch lost jobs for lack of a runner
 # captures nothing, so the retry can finish that candidate. Longer than the delay
 # plus the retry job's own queueing; past it, the retry is taken to have failed.
@@ -99,11 +104,17 @@ READ_RETRY_DELAY_SECONDS = 10
 # Repository-owned cache key families. Each key ends in input hashes and, for
 # compiler caches, the commit that saved it; older entries of a family on the
 # batch's ref can never be restored again once a newer one exists.
-PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-")
+PRUNED_CACHE_PREFIXES = ("ccache-", "conan-", "editor-pages-", "editor-tools-", "web-tools-", "icu-probe-", "pip-",
+                         "shader-stages-")
 # The batch prunes main; the develop compiler-cache workflow prunes develop.
 PRUNED_CACHE_REFS = ("refs/heads/main", "refs/heads/develop")
 CACHE_KEY_HASH = re.compile(r"-[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 MAX_CACHE_PAGES = 20
+# A pull request names each batch job it fixes: "Batch-Fix: <failed batch job>".
+DECLARATION = re.compile(r"^[ \t]*Batch-Fix:[ \t]*(\S[^\r\n]*?)[ \t]*\r?$", re.MULTILINE)
+# Pull request entries carry whole descriptions; this many stay below the response limit.
+PULL_REQUEST_PAGE_SIZE = 30
+MAX_PULL_REQUEST_PAGES = 10
 RECOVERY_PATHS = (
     ".github/workflows/filesystem-recovery.yml",
     "modules/foundation/filesystem/src/persistence_posix.cpp",
@@ -227,8 +238,16 @@ def stale_capture(client: GitHub, base: str, candidate: str, *, retry: bool, is_
             "reason": f"{stale}; a new run from current main replaces this one."}
 
 
-def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
-             awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
+@dataclass(frozen=True)
+class CapturePlan:
+    base: str
+    candidate: str
+    previous: str | None
+
+
+def plan_snapshot(client: GitHub, expected_main: str, *, retry: bool, is_scheduled: bool,
+                  awaited_retry: Callable[[], int | None]) -> CapturePlan | dict:
+    """Evaluate capture guards without fetching, updating the marker or reporting validation."""
     base = client.head("main")
     candidate = client.head("develop")
     if base != validate_sha(expected_main):
@@ -246,6 +265,15 @@ def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = Fa
         return {"should_run": "false",
                 "reason": f"{describe_awaited_run(awaited)} and is about to retry them; "
                           "the retry starts the next batch when it ends."}
+    return CapturePlan(base, candidate, previous)
+
+
+def snapshot(client: GitHub, root: Path, expected_main: str, *, retry: bool = False, is_scheduled: bool = False,
+             awaited_retry: Callable[[], int | None] = lambda: None) -> dict:
+    plan = plan_snapshot(client, expected_main, retry=retry, is_scheduled=is_scheduled, awaited_retry=awaited_retry)
+    if not isinstance(plan, CapturePlan):
+        return plan
+    base, candidate, previous = plan.base, plan.candidate, plan.previous
     remote = f"https://github.com/{client.repository}.git"
     git(root, ["fetch", "--no-tags", remote, base, candidate], client.token)
     paths = git(root, ["diff", "--name-only", "--no-renames", "-z", f"{base}..{candidate}", "--"]).split("\0")
@@ -318,6 +346,19 @@ def promote(client: GitHub, root: Path, base: str, candidate: str, results: dict
     if not client.is_ancestor(base, candidate) or not client.is_ancestor(candidate, client.head("develop")):
         raise BatchError("The tested candidate must descend from main and remain in develop's history.")
     push_fast_forward(root, f"https://github.com/{client.repository}.git", base, candidate, client.token)
+
+
+def record_validation(client: GitHub, candidate: str, run_id: int) -> None:
+    """Mark the promoted commit as validated by this batch run."""
+    if client.head("main") != validate_sha(candidate):
+        raise BatchError("main does not point to the candidate; its validation is not recorded.")
+    # Thanks to GitHub, "REST API endpoints for commit statuses", Create a commit status:
+    # https://docs.github.com/en/rest/commits/statuses#create-a-commit-status
+    client.request(f"statuses/{candidate}", "POST", {
+        "state": "success", "context": VALIDATION_STATUS,
+        "target_url": f"https://github.com/{client.repository}/actions/runs/{int(run_id)}",
+        "description": "Every batch suite passed on this commit.",
+    })
 
 
 def cache_family(key: str) -> str | None:
@@ -507,6 +548,72 @@ def has_waiting_batch(client: GitHub, run_id: int) -> bool:
     return client.head("develop") != client.head(ATTEMPT_BRANCH)
 
 
+def parse_declarations(body: object) -> list[str]:
+    """Return the unique "Batch-Fix: <batch job>" declarations in a PR body."""
+    if not isinstance(body, str):
+        return []
+    declared: list[str] = []
+    for match in DECLARATION.finditer(body):
+        name = match.group(1)
+        if name not in declared:
+            declared.append(name)
+    return declared
+
+
+def capture_time(jobs: list[dict]) -> datetime | None:
+    """When the batch finished freezing its candidate; later merges are not part of it."""
+    return next((parse_time(job.get("completed_at")) for job in jobs
+                 if job.get("name") == CAPTURE_JOB), None)
+
+
+def declared_fixes(client, since: datetime) -> frozenset[str]:
+    """Return the failed batch jobs that pull requests merged into develop after since declare fixed."""
+    fixes: set[str] = set()
+    for page in range(1, MAX_PULL_REQUEST_PAGES + 1):
+        # Thanks to GitHub, "REST API endpoints for pull requests", List pull requests:
+        # a merge updates the pull request, so an entry updated before since was merged before it.
+        # https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
+        pulls = client.request(f"pulls?state=closed&base=develop&sort=updated&direction=desc"
+                               f"&per_page={PULL_REQUEST_PAGE_SIZE}&page={page}")
+        if not isinstance(pulls, list):
+            raise BatchError("The merged pull request listing is unavailable.")
+        for pull in pulls:
+            merged_at = parse_time(pull.get("merged_at"))
+            if merged_at is not None and merged_at > since:
+                fixes.update(parse_declarations(pull.get("body")))
+        if len(pulls) < PULL_REQUEST_PAGE_SIZE:
+            break
+        oldest = parse_time(pulls[-1].get("updated_at"))
+        if oldest is None or oldest <= since:
+            break
+    return frozenset(fixes)
+
+
+def unfixed_failures(client, jobs: list[dict], failed: frozenset[str]) -> list[str]:
+    """Return the failed jobs of a rejected batch that no merged pull request declares fixed."""
+    if not failed:
+        return []
+    captured_at = capture_time(jobs)
+    if captured_at is None:
+        raise BatchError("The rejected batch reports no capture time.")
+    return sorted(failed - declared_fixes(client, captured_at))
+
+
+def should_free_slot(client: GitHub, run_id: int, jobs: list[dict], failed: list[str]) -> tuple[bool, str]:
+    """Return whether to stop a rejected batch for the one waiting, and why not if it waits in vain.
+
+    A scheduled run nearly always waits. Without a declared fix for every failure it would be
+    rejected the same way, while the jobs cut off here would still not have reported.
+    """
+    if not has_waiting_batch(client, run_id):
+        return False, ""
+    unfixed = unfixed_failures(client, jobs, frozenset(failed))
+    if unfixed:
+        return False, ("Another batch waits, but this one keeps reporting: no merged pull request declares a "
+                       f"Batch-Fix for: {', '.join(unfixed)}.")
+    return True, ""
+
+
 def signal_health(client: GitHub, run_id: int, attempt: int) -> None:
     """Wake the trusted reader. Only live GitHub metadata decides what to refresh."""
     client.request("actions/workflows/develop-health.yml/dispatches", "POST", {
@@ -519,8 +626,9 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep, attempt:
           limit_seconds: float = WATCH_LIMIT_SECONDS, max_errors: int = 5) -> tuple[bool, list[str]]:
     """Poll the batch run; return whether to stop it and the failed suite jobs seen.
 
-    A rejected batch is stopped only while another batch waits for its place.
-    Otherwise the slot would sit empty and the longest jobs would never report.
+    A rejected batch is stopped only while another batch waits for its place and merged
+    pull requests declare every failure fixed. Otherwise the slot would sit empty, or go to
+    a batch that fails the same way, and the longest jobs would never report.
     Watching fails open: if the listing stays unavailable or the limit passes,
     the batch is left to finish normally and its suites still decide promotion.
     """
@@ -529,6 +637,7 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep, attempt:
     errors = 0
     failed: list[str] = []
     observed_failures: set[int] = set()
+    reported_reason = ""
     # Each watcher owns one run attempt. Wake once per distinct failure set.
     signalled: set[tuple[str, ...]] = set()
     while (clock() - started).total_seconds() < limit_seconds:
@@ -560,9 +669,13 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep, attempt:
             decision = watch_decision(jobs, observed_at, grace_seconds, evidence=evidence)
             if decision == "stop":
                 try:
-                    decision = "stop" if has_waiting_batch(client, run_id) else "wait"
+                    should_stop, reason = should_free_slot(client, run_id, jobs, failed)
+                    decision = "stop" if should_stop else "wait"
+                    if reason and reason != reported_reason:
+                        reported_reason = reason
+                        print(reason, flush=True)
                 except BatchError as error:
-                    print(f"Batch CI: cannot tell whether a batch is waiting: {error}", file=sys.stderr)
+                    print(f"Batch CI: cannot tell whether a fixed batch is waiting: {error}", file=sys.stderr)
                     decision = "wait"
             for job in failures:
                 job_id = job.get("id")
@@ -584,13 +697,14 @@ def watch(client: GitHub, run_id: int, *, clock=None, sleep=time.sleep, attempt:
 def describe_watch(should_stop: bool, failed: list[str]) -> str:
     if should_stop:
         lines = [f"### Batch stopped early\n\nThese suite jobs failed, so `main` cannot advance to this candidate. "
-                 f"Another batch is waiting, so jobs still running {STOP_GRACE_SECONDS // 60} minutes or more after "
-                 "the first failure are cancelled. Develop health treats this run as red.\n"]
+                 "Another batch is waiting and merged pull requests declare every failure fixed, so jobs still "
+                 f"running {STOP_GRACE_SECONDS // 60} minutes or more after the first failure are cancelled. "
+                 "Develop health treats this run as red.\n"]
     elif failed:
         lines = ["### Batch finished with failures\n\nThe batch was not stopped early: its jobs reported within "
                  f"{STOP_GRACE_SECONDS // 60} minutes of the first failure, that failure came at least "
-                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, no other batch was waiting, or the "
-                 "watcher stopped watching.\n"]
+                 f"{LATE_FAILURE_SECONDS // 60} minutes into the batch, no other batch was waiting, some "
+                 "failure had no declared fix, or the watcher stopped watching.\n"]
     else:
         return "### No suite failed while watching\n"
     return "\n".join([*lines, *(f"- {name}" for name in failed)]) + "\n"
@@ -651,6 +765,14 @@ def has_cancelled_step(job: dict) -> bool:
                for step in (job.get("steps") or ()) if isinstance(step, dict))
 
 
+def has_stopped_batch(job: dict) -> bool:
+    """Whether job is the watcher that cancelled its batch, or the separate job that used to."""
+    entries = [job] if job.get("name") == STOP_JOB else []
+    if job.get("name") == WATCH_JOB:
+        entries = [step for step in (job.get("steps") or ()) if isinstance(step, dict) and step.get("name") == STOP_JOB]
+    return any(entry.get("conclusion") not in {None, "skipped"} for entry in entries)
+
+
 def cancellation_reason(job: dict, annotations: list[dict], copied: str | None) -> str:
     messages = {entry.get("message") for entry in annotations if entry.get("annotation_level") == "failure"}
     acquisition = ACQUISITION_MESSAGE in messages or copied == "capacity"
@@ -673,7 +795,7 @@ def classify_evidence(jobs: list[dict], annotations: dict[int, list[dict]] | Non
     stop_job_active = False
     for job in jobs:
         name, result = job.get("name"), job.get("conclusion")
-        if name == STOP_JOB and result not in {None, "skipped"}:
+        if has_stopped_batch(job):
             stop_job_active = True
         suite = is_suite_job(name)
         if result == "cancelled":
@@ -1046,7 +1168,7 @@ def scheduled_retry_check() -> int | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("snapshot", "promote", "prune-caches", "watch", "retry-runners",
-                                            "start-follow-ups", "await-attempt"))
+                                            "start-follow-ups", "await-attempt", "record-validation"))
     parser.add_argument("--retry", action="store_true")
     parser.add_argument("--base", default="")
     parser.add_argument("--candidate", default="")
@@ -1097,6 +1219,9 @@ def main() -> int:
                 raise BatchError("some follow-up workflows did not start; dispatch them on main by hand.")
         elif arguments.command == "await-attempt":
             await_attempt(client, int(os.environ["BATCH_RUN_ID"]), int(os.environ["BATCH_RUN_ATTEMPT"]))
+            return 0
+        elif arguments.command == "record-validation":
+            record_validation(client, arguments.candidate, int(os.environ["GITHUB_RUN_ID"]))
             return 0
         elif arguments.command == "prune-caches":
             deleted, failures = prune_caches(client, os.environ["GITHUB_REF"])

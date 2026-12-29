@@ -16,6 +16,7 @@
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/world_absorbing_medium.h"
+#include "internal/world_camera.h"
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
@@ -39,6 +40,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/ray.h>
@@ -66,6 +68,7 @@
 #include <QFormLayout>
 #include <QImage>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
@@ -120,6 +123,10 @@ constexpr usize LUHDR_TARGET_SAMPLES_OFFSET = 32;
 constexpr usize LUHDR_SAMPLE_COUNT_OFFSET = 12;
 constexpr uint32 LUHDR_PARTIAL_FLAG = 32;
 constexpr uint32 LUHDR_CENTER_RAYS_FLAG = 2;
+/// Thin lens: the flag, and the FP32 aperture diameter and focus distance in world units.
+constexpr uint32 LUHDR_THIN_LENS_FLAG = 1048576;
+constexpr usize LUHDR_APERTURE_OFFSET = 216;
+constexpr usize LUHDR_FOCUS_OFFSET = 220;
 constexpr usize LUHDR_PIXEL_BYTES = 16;
 
 /// One headless device per test; RHI is a process-wide session.
@@ -625,6 +632,92 @@ TEST_CASE("A reference capture traces pixel centres when asked and records it in
         REQUIRE(static_cast<usize>(hdr.size()) >= LUHDR_HEADER_BYTES);
         const uint32 flags = qFromLittleEndian<uint32>(hdr.constData() + LUHDR_FLAGS_OFFSET);
         CHECK(((flags & LUHDR_CENTER_RAYS_FLAG) != 0) == shouldCenterRays);
+    }
+}
+
+TEST_CASE("A reference capture traces the World camera's lens and saves its settings beside the image",
+          "[editor][reference-capture][world-camera][gpu]")
+{
+    namespace camera = ludus::gameplay::camera;
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(root.path(), scene);
+    const QSize extent = ComputeReferenceExtent(QSize(640, 480), TEST_LONG_SIDE);
+    renderer::ViewDescription view;
+    DescribeTestView(scene, extent, view);
+    // A 50 mm lens at f/2 has a 25 mm aperture, 0.025 of the default one-metre world unit.
+    constexpr float32 FOCUS_DISTANCE_WORLD = 4;
+    constexpr float32 APERTURE_WORLD = 0.025F;
+    PreviewStartView world;
+    camera::PhysicalCameraSettings authored;
+    authored.Lens.Authority = camera::CameraFieldOfViewAuthority::FocalLength;
+    authored.Lens.VerticalFov = 0;
+    authored.Lens.FocalLengthMillimetres = 50;
+    authored.Lens.FNumber = 2;
+    authored.Lens.FocusDistance = FOCUS_DISTANCE_WORLD;
+    authored.Effects.DepthOfField = camera::CameraEffectPolicy::Physical;
+    SetPhysicalCamera(authored, world);
+    const float32 aspect = static_cast<float32>(extent.width()) / static_cast<float32>(extent.height());
+    ViewportReferenceSettings settings;
+    settings.LongSide = TEST_LONG_SIDE;
+    settings.Samples = TEST_SAMPLES;
+    settings.MaxDepth = TEST_DEPTH;
+    settings.Traversal = renderer::ReferenceTraversal::CpuOracle;
+    for (const bool isPhysical : {true, false})
+    {
+        INFO("Physical camera: " << isPhysical);
+        if (isPhysical == true)
+        {
+            const camera::CameraLens lens
+            {
+                .Projection = camera::CameraProjection::PerspectiveInfinite,
+                .VerticalFov = ComputeStartViewFov(world, aspect),
+            };
+            REQUIRE(TryResolveWorldCamera(world, lens, aspect, settings.Camera) == true);
+        }
+        else
+        {
+            settings.Camera = {};
+        }
+        ViewportReferenceCapture capture;
+        QString error;
+        REQUIRE(capture.Start(device.Device, device.Surface, scene, view, extent, settings, error) == true);
+        const ViewportReferencePhase phase = RunToEnd(capture, GetCaptureTimeoutMilliseconds(settings.Traversal));
+        INFO(capture.GetError().toStdString());
+        REQUIRE(phase == ViewportReferencePhase::Complete);
+        const QString path =
+            QDir(root.path())
+                .filePath(isPhysical == true ? QStringLiteral("lens.luhdr") : QStringLiteral("pinhole.luhdr"));
+        REQUIRE(capture.Save(path, error) == true);
+        QFile hdr(path);
+        REQUIRE(hdr.open(QIODevice::ReadOnly) == true);
+        const QByteArray header = hdr.read(static_cast<qint64>(LUHDR_HEADER_BYTES));
+        REQUIRE(static_cast<usize>(header.size()) == LUHDR_HEADER_BYTES);
+        const uint32 flags = qFromLittleEndian<uint32>(header.constData() + LUHDR_FLAGS_OFFSET);
+        CHECK(((flags & LUHDR_THIN_LENS_FLAG) != 0) == isPhysical);
+        QFile report(ViewportReferenceCapture::GetCameraReportPath(path));
+        REQUIRE(report.exists() == isPhysical);
+        if (isPhysical == false)
+        {
+            continue;
+        }
+        CHECK(qFromLittleEndian<float32>(header.constData() + LUHDR_APERTURE_OFFSET) == Catch::Approx(APERTURE_WORLD));
+        CHECK(qFromLittleEndian<float32>(header.constData() + LUHDR_FOCUS_OFFSET) == FOCUS_DISTANCE_WORLD);
+        REQUIRE(report.fileName().endsWith(QStringLiteral("lens.camera.json")) == true);
+        REQUIRE(report.open(QIODevice::ReadOnly) == true);
+        const QJsonObject record = QJsonDocument::fromJson(report.readAll()).object();
+        CHECK(record.value(QStringLiteral("format")).toString() == QStringLiteral("ludus.capture_camera"));
+        CHECK(record.value(QStringLiteral("lens_applied")).toBool() == true);
+        CHECK(record.value(QStringLiteral("physical")).toObject() == MakePhysicalCameraJson(authored));
+        const QJsonObject resolved = record.value(QStringLiteral("resolved")).toObject();
+        CHECK(resolved.value(QStringLiteral("aperture_diameter")).toDouble() == Catch::Approx(APERTURE_WORLD));
+        CHECK(resolved.value(QStringLiteral("focus_distance")).toDouble() == Catch::Approx(FOCUS_DISTANCE_WORLD));
     }
 }
 
@@ -1411,16 +1504,9 @@ BustParity MeasureBustParity(const Array<renderer::ReferencePixel>& cpu, const A
     return parity;
 }
 
-void CreateAdjointWorld(const QDir& root)
+/// Import importedPath into an empty World of the project at root and save that World at worldPath.
+void SaveImportedWorld(const QDir& root, const QString& worldPath, const QString& importedPath)
 {
-    const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
-    const QString sourceName = QStringLiteral("adjoint-scattering.pbrt");
-    const QDir sources(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials"));
-    const QString importedPath = root.filePath(sourceName);
-    const QString normalName = QStringLiteral("adjoint-marker-normal.tga");
-    REQUIRE(QFile::copy(sources.filePath(sourceName), importedPath) == true);
-    REQUIRE(QFile::copy(sources.filePath(normalName), root.filePath(normalName)) == true);
-
     QByteArray schema;
     QString error;
     REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
@@ -1441,6 +1527,18 @@ void CreateAdjointWorld(const QDir& root)
     static_cast<void>(WaitForValidatedScene(workspace));
     REQUIRE(workspace.Dirty() == false);
     workspace.StopPreview();
+}
+
+void CreateAdjointWorld(const QDir& root)
+{
+    const QString worldPath = root.filePath(QStringLiteral("adjoint-scattering.world.json"));
+    const QString sourceName = QStringLiteral("adjoint-scattering.pbrt");
+    const QDir sources(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials"));
+    const QString importedPath = root.filePath(sourceName);
+    const QString normalName = QStringLiteral("adjoint-marker-normal.tga");
+    REQUIRE(QFile::copy(sources.filePath(sourceName), importedPath) == true);
+    REQUIRE(QFile::copy(sources.filePath(normalName), root.filePath(normalName)) == true);
+    SaveImportedWorld(root, worldPath, importedPath);
 }
 
 RenderScene LoadAdjointWorld(const QDir& root, const QString& output, renderer::ViewDescription& outView)
@@ -1552,6 +1650,215 @@ TEST_CASE("RT1 captures the saved adjoint-scattering World on CPU and Metal",
     }
 #else
     SKIP("This saved World fixture qualifies native Metal Editor and SDK captures");
+#endif
+}
+
+namespace
+{
+// tests/scenes/materials/sunlit-window.pbrt: a room whose floor is lit by the Sun through one closed window.
+constexpr int32 WINDOW_EXTENT = 64;
+constexpr uint32 WINDOW_SAMPLES = 16;
+constexpr uint32 WINDOW_DEPTH = 6;
+constexpr uint64 WINDOW_SEED = 4085;
+enum class WindowGlass : uint8
+{
+    Thin,
+    Open,
+    Solid,
+};
+struct WindowCapture final
+{
+    Array<renderer::ReferencePixel> Pixels;
+    renderer::ReferenceCaptureInfo Info;
+    /// Sum over the image of the light that reached the room in one connection from the Sun, and nothing else.
+    float64 Direct = 0;
+};
+QString GetWindowEvidenceDirectory()
+{
+    return qEnvironmentVariable("LUDUS_SUNLIT_WINDOW_OUTPUT");
+}
+/// Save the fixture with this glass as a World, reopen it and return the scene its Reference window captures.
+RenderScene
+LoadWindowWorld(const QDir& root, WindowGlass glass, const QString& name, renderer::ViewDescription& outView)
+{
+    QFile source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/materials/sunlit-window.pbrt"));
+    REQUIRE(source.open(QIODevice::ReadOnly) == true);
+    QByteArray text = source.readAll();
+    // The sky also lights the room through an open window, so the measured scenes keep the Sun alone.
+    const bool isEvidence = GetWindowEvidenceDirectory().isEmpty() == false;
+    if (isEvidence == false)
+    {
+        const qsizetype sky = text.indexOf("LightSource \"infinite\"");
+        REQUIRE(sky >= 0);
+        text.remove(sky, text.indexOf('\n', sky) - sky);
+    }
+    if (glass == WindowGlass::Open)
+    {
+        const qsizetype begin = text.indexOf("# Pane begin");
+        const qsizetype end = text.indexOf("# Pane end");
+        REQUIRE((begin >= 0 && end > begin));
+        text.remove(begin, end - begin);
+    }
+    if (glass == WindowGlass::Solid)
+    {
+        REQUIRE(text.count("\"thindielectric\"") == 1);
+        text.replace("\"thindielectric\"", "\"dielectric\"");
+    }
+    const QString importedPath = root.filePath(name + QStringLiteral(".pbrt"));
+    QFile imported(importedPath);
+    REQUIRE(imported.open(QIODevice::WriteOnly) == true);
+    REQUIRE(imported.write(text) == text.size());
+    imported.close();
+    const QString worldPath = root.filePath(name + QStringLiteral(".world.json"));
+    SaveImportedWorld(root, worldPath, importedPath);
+
+    WorldWorkspace reopened;
+    reopened.SetProject(root.path(), 2);
+    REQUIRE(reopened.Open(worldPath) == true);
+    const RenderScene scene = WaitForValidatedScene(reopened).PreviewScene();
+    REQUIRE(scene.Lit == true);
+    REQUIRE(scene.Definition.Get() != nullptr);
+    if (isEvidence == true)
+    {
+        // The installed reference_scene sample captures this cooked World.
+        const QDir cooked(QDir(GetWindowEvidenceDirectory()).filePath(name));
+        REQUIRE(QDir().mkpath(cooked.path()) == true);
+        QString error;
+        REQUIRE(ExportCookedWorldScene(root.path(),
+                                       reopened.Document(),
+                                       cooked.filePath(QStringLiteral("scene.luscn")),
+                                       cooked.filePath(QStringLiteral("scene.manifest.json")),
+                                       error) == true);
+    }
+    reopened.StopPreview();
+    const ludus::resources::SceneDefinition& definition = *scene.Definition;
+    constexpr float32 NEAR_WORLD = 0.05F;
+    constexpr float32 FAR_WORLD = 100;
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(definition.Eye, definition.Target, definition.Up, worldToView) ==
+            math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(definition.VerticalFov, 1, NEAR_WORLD, FAR_WORLD, viewToClip) ==
+            math::MathStatus::Success);
+    outView.WorldToClip = viewToClip * worldToView;
+    outView.CameraPosition = definition.Eye;
+    outView.Depth = renderer::DepthConvention::ReverseZ;
+    return scene;
+}
+WindowCapture CaptureWindow(const DeviceFixture& device,
+                            const QDir& root,
+                            WindowGlass glass,
+                            renderer::ReferenceTraversal traversal,
+                            const QString& name)
+{
+    constexpr int32 EVIDENCE_EXTENT = 384;
+    constexpr uint32 EVIDENCE_SAMPLES = 128;
+    const QString output = GetWindowEvidenceDirectory();
+    const int32 side = output.isEmpty() == true ? WINDOW_EXTENT : EVIDENCE_EXTENT;
+    const QSize extent(side, side);
+    renderer::ViewDescription view;
+    const RenderScene scene = LoadWindowWorld(root, glass, name, view);
+    ViewportReferenceSettings settings;
+    settings.LongSide = static_cast<uint32>(side);
+    settings.Samples = output.isEmpty() == true ? WINDOW_SAMPLES : EVIDENCE_SAMPLES;
+    settings.MaxDepth = WINDOW_DEPTH;
+    settings.Seed = WINDOW_SEED;
+    settings.Traversal = traversal;
+    ViewportReferenceCapture capture;
+    QString error;
+    const bool isStarted = capture.Start(device.Device, device.Surface, scene, view, extent, settings, error);
+    INFO(error.toStdString());
+    REQUIRE(isStarted == true);
+    constexpr int64 EVIDENCE_TIMEOUT_MILLISECONDS = 1200000;
+    const ViewportReferencePhase phase =
+        RunToEnd(capture,
+                 output.isEmpty() == true ? GetCaptureTimeoutMilliseconds(traversal) : EVIDENCE_TIMEOUT_MILLISECONDS);
+    INFO(capture.GetError().toStdString());
+    REQUIRE(phase == ViewportReferencePhase::Complete);
+    WindowCapture result;
+    REQUIRE(capture.GetInfo(result.Info) == true);
+    CHECK(result.Info.InvalidContributions == 0);
+    REQUIRE(capture.CopyPixels(result.Pixels, error) == true);
+    for (const renderer::ReferencePixel& pixel : result.Pixels)
+    {
+        result.Direct += static_cast<float64>(pixel.Direct.Y);
+    }
+    if (output.isEmpty() == false)
+    {
+        QImage image;
+        REQUIRE(capture.CopyDisplayImage(image, error) == true);
+        CHECK(image.save(QDir(output).filePath(name + QStringLiteral(".png"))) == true);
+    }
+    return result;
+}
+} // namespace
+
+TEST_CASE("A World's thin window pane lets the Sun reach the floor in RT1 captures",
+          "[editor][reference-capture][gpu][reference-compute][pane-shadow]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(QFileInfo(project.path()).canonicalFilePath());
+    const renderer::ReferenceTraversal cpu = renderer::ReferenceTraversal::CpuOracle;
+    const WindowCapture open = CaptureWindow(device, root, WindowGlass::Open, cpu, QStringLiteral("window-open"));
+    const WindowCapture thin = CaptureWindow(device, root, WindowGlass::Thin, cpu, QStringLiteral("window-thin"));
+    const WindowCapture solid = CaptureWindow(device, root, WindowGlass::Solid, cpu, QStringLiteral("window-solid"));
+    CHECK(DescribeGlassBlockedLight(open.Info).isEmpty() == true);
+    CHECK(DescribeGlassBlockedLight(thin.Info).isEmpty() == true);
+    CHECK(solid.Info.GlassBlockedLightSamples > 0);
+    CHECK(DescribeGlassBlockedLight(solid.Info).contains(QStringLiteral("Light is missing behind solid glass")) ==
+          true);
+    if (GetWindowEvidenceDirectory().isEmpty() == true)
+    {
+        // The Sun meets the pane at arccos(3 / |(3, 2.2, -0.6)|), 37.2 degrees, where a slab of index 1.5 transmits
+        // 0.9156 of it: Fresnel reflectance 0.04408, summed over the slab's internal reflections.
+        constexpr float64 PANE_TRANSMITTANCE = 0.91556;
+        constexpr float64 TRANSMITTANCE_TOLERANCE = 1e-4;
+        REQUIRE(open.Direct > 0);
+        CAPTURE(open.Direct, thin.Direct);
+        CHECK(math::Abs(thin.Direct / open.Direct - PANE_TRANSMITTANCE) <= TRANSMITTANCE_TOLERANCE);
+        CHECK(solid.Direct == 0);
+    }
+#if defined(LUDUS_EDITOR_REFERENCE_COMPUTE)
+    rhi::ComputeCapabilities capabilities;
+    if (rhi::GetComputeCapabilities(device.Device, capabilities) == rhi::RasterStatus::Ready)
+    {
+        const WindowCapture compute = CaptureWindow(device,
+                                                    root,
+                                                    WindowGlass::Thin,
+                                                    renderer::ReferenceTraversal::GpuCompute,
+                                                    QStringLiteral("window-thin-gpu"));
+        CHECK(compute.Info.GlassBlockedLightSamples == 0);
+        // A pixel over this distance holds a sample whose path took another branch at an edge, by rounding.
+        constexpr float32 PIXEL_DISTANCE = 2e-3F;
+        constexpr usize PIXELS_PER_DIVERGENCE = 1000;
+        REQUIRE(compute.Pixels.GetSize() == thin.Pixels.GetSize());
+        usize divergentPixels = 0;
+        float64 thinSum = 0;
+        float64 computeSum = 0;
+        for (usize pixel = 0; pixel < thin.Pixels.GetSize(); ++pixel)
+        {
+            const math::Vector3 oracle = thin.Pixels[pixel].Radiance;
+            const math::Vector3 traced = compute.Pixels[pixel].Radiance;
+            divergentPixels += math::Distance(oracle, traced) > PIXEL_DISTANCE ? 1 : 0;
+            thinSum += static_cast<float64>(oracle.Y);
+            computeSum += static_cast<float64>(traced.Y);
+        }
+        constexpr float64 MEAN_TOLERANCE = 1e-4;
+        CAPTURE(divergentPixels, thinSum, computeSum);
+        CHECK(divergentPixels <= thin.Pixels.GetSize() / PIXELS_PER_DIVERGENCE);
+        CHECK(math::Abs(computeSum - thinSum) <= MEAN_TOLERANCE * thinSum);
+        if (GetWindowEvidenceDirectory().isEmpty() == false)
+        {
+            WARN("CPU/GPU: " << divergentPixels << " of " << thin.Pixels.GetSize() << " pixels differ by more than "
+                             << PIXEL_DISTANCE << "; summed green radiance " << thinSum << " and " << computeSum);
+        }
+    }
 #endif
 }
 
@@ -3489,33 +3796,43 @@ RenderScene LoadSuppliedWorld(const QString& root, const QString& worldFile)
     INFO(error.toStdString());
     REQUIRE(hasLoadedWorld == true);
     const QJsonObject level = world.SceneLevel();
-    const QByteArray levelBytes = QJsonDocument(level).toJson(QJsonDocument::Compact);
-    const QByteArray rootBytes = root.toUtf8();
-    Array<uint8> bundle;
-    ludus::content::scene_cook::AssetError assetError;
-    const bool hasBundle = ludus::content::scene_cook::AssembleLevel(
-        {rootBytes.constData(), static_cast<usize>(rootBytes.size())},
-        {reinterpret_cast<const uint8*>(levelBytes.constData()), static_cast<usize>(levelBytes.size())},
-        {},
-        bundle,
-        assetError);
-    INFO(assetError.Message.View());
-    REQUIRE(hasBundle == true);
-    const QByteArray cooked = QByteArray::fromRawData(reinterpret_cast<const char*>(bundle.GetData()),
-                                                      static_cast<qsizetype>(bundle.GetSize()));
     RenderScene scene;
-    const bool hasScene = RenderScene::LoadCooked(cooked, level, scene, error, {});
-    INFO(error.toStdString());
-    REQUIRE(hasScene == true);
-    if (RenderScene::GetSource(root, world) == RenderSceneSource::ProjectBindings)
+    if (level.isEmpty() == true)
     {
-        RenderScene authored;
-        const bool hasAuthoredScene = RenderScene::Load(root, world, authored, error, false);
+        // A World made entirely of authored entities has no imported scene packet to assemble.
+        const bool hasScene = RenderScene::Load(root, world, scene, error);
         INFO(error.toStdString());
-        REQUIRE(hasAuthoredScene == true);
-        const bool hasMergedScene = RenderScene::MergeLoaded(authored, cooked, level, scene, scene, error, {});
+        REQUIRE(hasScene == true);
+    }
+    else
+    {
+        const QByteArray levelBytes = QJsonDocument(level).toJson(QJsonDocument::Compact);
+        const QByteArray rootBytes = root.toUtf8();
+        Array<uint8> bundle;
+        ludus::content::scene_cook::AssetError assetError;
+        const bool hasBundle = ludus::content::scene_cook::AssembleLevel(
+            {rootBytes.constData(), static_cast<usize>(rootBytes.size())},
+            {reinterpret_cast<const uint8*>(levelBytes.constData()), static_cast<usize>(levelBytes.size())},
+            {},
+            bundle,
+            assetError);
+        INFO(assetError.Message.View());
+        REQUIRE(hasBundle == true);
+        const QByteArray cooked = QByteArray::fromRawData(reinterpret_cast<const char*>(bundle.GetData()),
+                                                          static_cast<qsizetype>(bundle.GetSize()));
+        const bool hasScene = RenderScene::LoadCooked(cooked, level, scene, error, {});
         INFO(error.toStdString());
-        REQUIRE(hasMergedScene == true);
+        REQUIRE(hasScene == true);
+        if (RenderScene::GetSource(root, world) == RenderSceneSource::ProjectBindings)
+        {
+            RenderScene authored;
+            const bool hasAuthoredScene = RenderScene::Load(root, world, authored, error, false);
+            INFO(error.toStdString());
+            REQUIRE(hasAuthoredScene == true);
+            const bool hasMergedScene = RenderScene::MergeLoaded(authored, cooked, level, scene, scene, error, {});
+            INFO(error.toStdString());
+            REQUIRE(hasMergedScene == true);
+        }
     }
     // Present the World's switched-off lights, as the World viewport does.
     LightSwitchReport switchReport;

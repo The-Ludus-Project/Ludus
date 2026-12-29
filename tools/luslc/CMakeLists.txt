@@ -36,6 +36,12 @@ if(LUDUS_BUILD_TESTS)
         set_tests_properties(ludus_shader_target_dxil PROPERTIES LABELS "unit;shader;tooling;dxil" TIMEOUT 120
             ENVIRONMENT "LUDUS_LUSLC=$<TARGET_FILE:luslc>;LUDUS_RG1_SLANG=${LUDUS_SLANG_COMPILER};LUDUS_DXC_DIRECTORY=${LUDUS_DXC_DIRECTORY}")
     endif()
+    # The shared Slang adapter resolves project styles with this luslc. Cases that format need the pinned
+    # clang-format and skip without it.
+    add_test(NAME ludus_slang_format_tests COMMAND "${Python3_EXECUTABLE}" -m unittest test_slang_format -v
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
+    set_tests_properties(ludus_slang_format_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 120
+        ENVIRONMENT "LUDUS_LUSLC=$<TARGET_FILE:luslc>")
     add_test(NAME luslc_package_migration_tests COMMAND "${Python3_EXECUTABLE}" -m unittest test_shader_migration -v
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/scripts/python")
     set_tests_properties(luslc_package_migration_tests PROPERTIES LABELS "unit;shader;tooling" TIMEOUT 60

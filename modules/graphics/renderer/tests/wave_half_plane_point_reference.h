@@ -83,7 +83,8 @@ inline WaveField EvaluateScaledHankel(WaveField argument)
     return Multiply(Divide(phase, TakeRoot(argument)), sum);
 }
 /// Integral of the scaled Hankel function of distanceWavenumber cosh t from `begin` >= 0 to infinity.
-inline WaveField IntegrateTail(float64 begin, float64 distanceWavenumber)
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the integral's start, then its argument's scale
+inline WaveField IntegrateTail(float64 begin, float64 distanceWavenumber, usize intervals)
 {
     const auto evaluate = [&](float64 s) {
         const float64 real = begin + s;
@@ -96,11 +97,11 @@ inline WaveField IntegrateTail(float64 begin, float64 distanceWavenumber)
         argument.Imaginary = distanceWavenumber * sine;
         return EvaluateScaledHankel(argument);
     };
-    const float64 step = SPAN / static_cast<float64>(INTERVALS);
+    const float64 step = SPAN / static_cast<float64>(intervals);
     const WaveField first = evaluate(0);
     const WaveField last = evaluate(SPAN);
     WaveField sum{first.Real + last.Real, first.Imaginary + last.Imaginary};
-    for (usize index = 1; index < INTERVALS; ++index)
+    for (usize index = 1; index < intervals; ++index)
     {
         const WaveField value = evaluate(static_cast<float64>(index) * step);
         const float64 weight = index % 2 == 1 ? 4 : 2;
@@ -111,7 +112,9 @@ inline WaveField IntegrateTail(float64 begin, float64 distanceWavenumber)
 }
 } // namespace point_reference
 /// Field at the receiver relative to the unobstructed point source, with phases exp(-i k r).
-inline WaveField EvaluateHalfPlanePointField(const HalfPlanePointObservation& observation)
+/// @param intervals Even number of Simpson intervals. Fewer suffice when k R is small; check them against the default.
+inline WaveField EvaluateHalfPlanePointField(const HalfPlanePointObservation& observation,
+                                             usize intervals = point_reference::INTERVALS)
 {
     const float64 source = observation.SourceRadiusWorld;
     const float64 receiver = observation.ReceiverRadiusWorld;
@@ -123,9 +126,9 @@ inline WaveField EvaluateHalfPlanePointField(const HalfPlanePointObservation& ob
     const float64 distanceWavenumber = observation.Wavenumber * distanceWorld;
     const float64 magnitude = math::Abs(sine);
     const float64 begin = math::Log(magnitude + math::Sqrt(magnitude * magnitude + 1));
-    const WaveField half = point_reference::IntegrateTail(0, distanceWavenumber);
+    const WaveField half = point_reference::IntegrateTail(0, distanceWavenumber, intervals);
     const WaveField whole{2 * half.Real, 2 * half.Imaginary};
-    WaveField lit = point_reference::IntegrateTail(begin, distanceWavenumber);
+    WaveField lit = point_reference::IntegrateTail(begin, distanceWavenumber, intervals);
     if (sine >= 0)
     {
         lit = {whole.Real - lit.Real, whole.Imaginary - lit.Imaginary};

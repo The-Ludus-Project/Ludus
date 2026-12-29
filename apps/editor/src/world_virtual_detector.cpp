@@ -91,7 +91,10 @@ bool AppendVirtualDetectorOutline(float32 windowWidth,
             return false;
         }
     }
-    return inoutSegments.TryAdd(
-        {localToClip * math::Vector4{0, 0, 0, 1}, localToClip * math::Vector4{halfWidth, 0, 0, 1}});
+    const math::Vector4 centerClip = localToClip * math::Vector4{0, 0, 0, 1};
+    return inoutSegments.TryAdd({centerClip, localToClip * math::Vector4{halfWidth, 0, 0, 1}}) == true &&
+           inoutSegments.TryAdd({centerClip, localToClip * math::Vector4{0, 0, halfWidth, 1}}) == true &&
+           inoutSegments.TryAdd({localToClip * math::Vector4{0, -halfHeight, 0, 1},
+                                 localToClip * math::Vector4{0, halfHeight, 0, 1}}) == true;
 }
 } // namespace ludus::editor

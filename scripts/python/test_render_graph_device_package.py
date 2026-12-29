@@ -44,7 +44,7 @@ def fake_world_capture(*, editor, root, world, camera_path, applied_world, desti
     manifest = {'version': 1, 'world': world, 'worldSha256': digest(document), 'savedWorldSha256': digest(saved),
                 'savedFileSha256': digest(saved), 'sceneSha256': digest(scene), 'camera': {},
                 'artifacts': [{'id': 'scene.import', 'key': 'a' * 64}], 'materialSlots': [], 'objects': 1,
-                'meshes': 1, 'textures': 0, 'lights': 1}
+                'meshes': 1, 'textures': 0, 'lights': 1, 'foliage': []}
     (Path(destination) / 'world.json').write_text(json.dumps(manifest))
     return manifest
 

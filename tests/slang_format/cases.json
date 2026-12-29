@@ -1,0 +1,451 @@
+[
+ {
+  "name": "preset without a configuration",
+  "files": {},
+  "source": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "interface IShape { float Area(); property float Width { get; } }",
+   "struct Box : IShape { float Width; [mutating] void Grow() { Width += 1; } float Area() { return Width * Width; } }",
+   "extension Box : IScaled { float Perimeter() { return 4 * Width; } }",
+   "[ForceInline] public T Scale<T : IFloat, let N : int>(vector<T, N> value, T scale) where T : IFoo { return value * scale; }",
+   "[shader( \"compute\" )]",
+   "[numthreads(8,8 , 1)]",
+   "void Main(uint3 pixel : SV_DispatchThreadID) { [unroll] for (int i=0;i<4;++i) { Store( pixel, i ); } }"
+  ],
+  "expected": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "interface IShape",
+   "{",
+   "    float Area();",
+   "    property float Width",
+   "    {",
+   "        get;",
+   "    }",
+   "}",
+   "struct Box : IShape",
+   "{",
+   "    float           Width;",
+   "    [mutating] void Grow()",
+   "    {",
+   "        Width += 1;",
+   "    }",
+   "    float Area()",
+   "    {",
+   "        return Width * Width;",
+   "    }",
+   "}",
+   "extension Box : IScaled",
+   "{",
+   "    float Perimeter()",
+   "    {",
+   "        return 4 * Width;",
+   "    }",
+   "}",
+   "[ForceInline] public T Scale<T : IFloat, let N : int>(vector<T, N> value, T scale) where T : IFoo",
+   "{",
+   "    return value * scale;",
+   "}",
+   "[shader(\"compute\")]",
+   "[numthreads(8, 8, 1)]",
+   "void Main(uint3 pixel : SV_DispatchThreadID)",
+   "{",
+   "    [unroll] for (int i = 0; i < 4; ++i)",
+   "    {",
+   "        Store(pixel, i);",
+   "    }",
+   "}"
+  ]
+ },
+ {
+  "name": "clang-format file with every protection requested off",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "IndentWidth: 2",
+    "ColumnLimit: 60",
+    "SortIncludes: CaseSensitive",
+    "QualifierAlignment: Left",
+    "InsertBraces: true",
+    "RemoveParentheses: ReturnStatement",
+    "BreakStringLiterals: true"
+   ]
+  },
+  "source": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "[noinline] const static float  Pick(in const float first,inout float second){if(first>1)return(first);return second;}",
+   "static const float LONG_TEXT = Parse(\"a string literal that is far wider than the column limit of this style\");"
+  ],
+  "expected": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "[noinline] const static float Pick(in const float first,",
+   "                                   inout float second) {",
+   "  if (first > 1)",
+   "    return (first);",
+   "  return second;",
+   "}",
+   "static const float LONG_TEXT = Parse(",
+   "    \"a string literal that is far wider than the column limit of this style\");"
+  ]
+ },
+ {
+  "name": "shader style wins over clang-format",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "IndentWidth: 8"
+   ],
+   ".lusl-format": [
+    "IndentWidth: 2",
+    "BreakBeforeBraces: Attach"
+   ]
+  },
+  "source": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "interface IShape { float Area(); property float Width { get; } }",
+   "struct Box : IShape { float Width; [mutating] void Grow() { Width += 1; } float Area() { return Width * Width; } }",
+   "extension Box : IScaled { float Perimeter() { return 4 * Width; } }",
+   "[ForceInline] public T Scale<T : IFloat, let N : int>(vector<T, N> value, T scale) where T : IFoo { return value * scale; }",
+   "[shader( \"compute\" )]",
+   "[numthreads(8,8 , 1)]",
+   "void Main(uint3 pixel : SV_DispatchThreadID) { [unroll] for (int i=0;i<4;++i) { Store( pixel, i ); } }"
+  ],
+  "expected": [
+   "#include \"zeta.slang\"",
+   "#include \"alpha.slang\"",
+   "interface IShape {",
+   "  float          Area();",
+   "  property float Width {",
+   "    get;",
+   "  }",
+   "}",
+   "struct Box : IShape {",
+   "  float           Width;",
+   "  [mutating] void Grow() {",
+   "    Width += 1;",
+   "  }",
+   "  float Area() {",
+   "    return Width * Width;",
+   "  }",
+   "}",
+   "extension Box : IScaled {",
+   "  float Perimeter() {",
+   "    return 4 * Width;",
+   "  }",
+   "}",
+   "[ForceInline] public T Scale<T : IFloat, let N : int>(vector<T, N> value, T scale) where T : IFoo {",
+   "  return value * scale;",
+   "}",
+   "[shader(\"compute\")]",
+   "[numthreads(8, 8, 1)]",
+   "void Main(uint3 pixel : SV_DispatchThreadID) {",
+   "  [unroll] for (int i = 0; i < 4; ++i) {",
+   "    Store(pixel, i);",
+   "  }",
+   "}"
+  ]
+ },
+ {
+  "name": "shader style hands Slang to clang-format",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "IndentWidth: 3"
+   ],
+   ".lusl-format": [
+    "ColumnLimit: 0",
+    "Ludus: {Slang: {StyleSource: ClangFormat}}"
+   ]
+  },
+  "source": [
+   "struct Payload { float4 Value; float Weight; };"
+  ],
+  "expected": [
+   "struct Payload {",
+   "   float4 Value;",
+   "   float Weight;",
+   "};"
+  ]
+ },
+ {
+  "name": "imported clang-format options that only Slang has",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "BreakBeforeBraces: Custom",
+    "BraceWrapping:",
+    "  AfterStruct: true",
+    "  AfterFunction: false"
+   ],
+   ".lusl-format": [
+    "BasedOnStyle: InheritClangFormat",
+    "IndentWidth: 2"
+   ]
+  },
+  "source": [
+   "struct Payload { float Value; float Get() { return Value; } }"
+  ],
+  "expected": [
+   "struct Payload",
+   "{",
+   "  float Value;",
+   "  float Get() {",
+   "    return Value;",
+   "  }",
+   "}"
+  ]
+ },
+ {
+  "name": "inline SPIR-V stays as authored",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM"
+   ]
+  },
+  "source": [
+   "uint Count(uint x)",
+   "{",
+   "  uint total = spirv_asm {",
+   "      OpCapability  GroupNonUniform;",
+   "      result:$$uint = OpGroupNonUniformIAdd  Device %scope $x",
+   "  };",
+   "    return  total;",
+   "}"
+  ],
+  "expected": [
+   "uint Count(uint x) {",
+   "  uint total = spirv_asm {",
+   "      OpCapability  GroupNonUniform;",
+   "      result:$$uint = OpGroupNonUniformIAdd  Device %scope $x",
+   "  };",
+   "  return total;",
+   "}"
+  ]
+ },
+ {
+  "name": "project markers keep a region",
+  "files": {
+   ".lusl-format": [
+    "IndentWidth: 4"
+   ]
+  },
+  "source": [
+   "void Table()",
+   "{",
+   "  int  before;",
+   "  // lusl-format off",
+   "  [loop]  for (int   i = 0; i < 2; ++i) { }",
+   "  // lusl-format on",
+   "  int  after;",
+   "}"
+  ],
+  "expected": [
+   "void Table()",
+   "{",
+   "    int before;",
+   "    // lusl-format off",
+   "  [loop]  for (int   i = 0; i < 2; ++i) { }",
+   "    // lusl-format on",
+   "    int after;",
+   "}"
+  ]
+ },
+ {
+  "name": "project markers spelled like clang-format",
+  "files": {
+   ".lusl-format": [
+    "IndentWidth: 4",
+    "Ludus:",
+    "  Overrides:",
+    "    Disable: \"// clang-format off\"",
+    "    Enable: \"// clang-format on\""
+   ]
+  },
+  "source": [
+   "void Table()",
+   "{",
+   "  int  before;",
+   "  // clang-format off",
+   "  int   kept;",
+   "  // clang-format on",
+   "  int  after;",
+   "}"
+  ],
+  "expected": [
+   "void Table()",
+   "{",
+   "    int before;",
+   "    // clang-format off",
+   "  int   kept;",
+   "    // clang-format on",
+   "    int after;",
+   "}"
+  ]
+ },
+ {
+  "name": "generic closers may join and operators may not split",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM"
+   ]
+  },
+  "source": [
+   "Outer<Inner<uint> > values;",
+   "uint Shift(uint a){return a>>2;}",
+   "#define PAIR(a, b) a  ## b",
+   "#if defined(X)",
+   "int   x;",
+   "#endif"
+  ],
+  "expected": [
+   "Outer<Inner<uint>> values;",
+   "uint Shift(uint a) { return a >> 2; }",
+   "#define PAIR(a, b) a##b",
+   "#if defined(X)",
+   "int x;",
+   "#endif"
+  ]
+ },
+ {
+  "name": "shader rule without a clang-format equivalent",
+  "files": {
+   ".lusl-format": [
+    "Ludus: {Wrapping: {NestedCalls: WrapOuterFirst}}"
+   ]
+  },
+  "source": [
+   "int  x;"
+  ],
+  "expected": [
+   "int x;"
+  ],
+  "warning": ".lusl-format:1: clang-format cannot apply Ludus.Wrapping.NestedCalls = WrapOuterFirst to Slang. Set PackArguments"
+ },
+ {
+  "name": "unsupported shader rule under the error policy",
+  "files": {
+   ".lusl-format": [
+    "Ludus: {Inheritance: {UnsupportedOptions: Error}, Attributes: {Lists: CompactOtherwiseOnePerLine}}"
+   ]
+  },
+  "source": [
+   "int  x;"
+  ],
+  "error": "clang-format cannot apply Ludus.Attributes.Lists"
+ },
+ {
+  "name": "unavailable keep marker",
+  "files": {},
+  "source": [
+   "// lusl-format keep",
+   "int  x;"
+  ],
+  "error": "Line 1: '// lusl-format keep' is unavailable for Slang. Put '// lusl-format off' before the code"
+ },
+ {
+  "name": "unclosed marker",
+  "files": {},
+  "source": [
+   "// lusl-format off",
+   "int  x;"
+  ],
+  "error": "Line 1: '// lusl-format off' is never closed"
+ },
+ {
+  "name": "incomplete draft",
+  "files": {},
+  "source": [
+   "void Draft()",
+   "{",
+   "  if (true) {",
+   "}"
+  ],
+  "error": "Line 2: '{' has no matching '}'"
+ },
+ {
+  "name": "generated source",
+  "files": {},
+  "source": [
+   "// Generated from math.lusl by the Ludus LUSL compiler; do not edit.",
+   "int  x;"
+  ],
+  "error": "is generated"
+ },
+ {
+  "name": "missing clang-format import",
+  "files": {
+   ".lusl-format": [
+    "Ludus: {Slang: {StyleSource: ClangFormat}}"
+   ]
+  },
+  "source": [
+   "int  x;"
+  ],
+  "error": "has no .clang-format"
+ },
+ {
+  "name": "a caret formats its statement and leaves comments and neighbors",
+  "files": {
+   ".lusl-format": [
+    "IndentWidth: 4",
+    "ReflowComments: Always"
+   ]
+  },
+  "caret": "first",
+  "source": [
+   "void Main( uint id ){",
+   "uint first=Load( id ); //  é keep",
+   "uint second=1;",
+   "}"
+  ],
+  "expected": [
+   "void Main( uint id ){",
+   "    uint first  = Load(id);  //  é keep",
+   "uint second=1;",
+   "}"
+  ]
+ },
+ {
+  "name": "a selection formats the statements it covers",
+  "files": {
+   ".clang-format": [
+    "BasedOnStyle: LLVM",
+    "IndentWidth: 2",
+    "ReflowComments: IndentOnly"
+   ]
+  },
+  "range": "uint second=1;\nuint third=2;\n",
+  "source": [
+   "void Main(){",
+   "uint first=0;",
+   "uint second=1;",
+   "uint third=2;",
+   "}",
+   "struct Tap{uint Value;}"
+  ],
+  "expected": [
+   "void Main(){",
+   "uint first=0;",
+   "  uint second = 1;",
+   "  uint third = 2;",
+   "}",
+   "struct Tap{uint Value;}"
+  ]
+ },
+ {
+  "name": "a selection through a statement names the repair",
+  "files": {},
+  "range": "=1;\nuint",
+  "source": [
+   "void Main(){",
+   "uint first=1;",
+   "uint second=2;",
+   "}"
+  ],
+  "error": "cuts through a statement"
+ }
+]

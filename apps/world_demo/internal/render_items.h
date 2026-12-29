@@ -44,6 +44,15 @@ inline constexpr uint32 UNIT_QUAD_INDICES[UNIT_QUAD_INDEX_COUNT] = {0, 1, 2, 0, 
 inline constexpr usize MAX_FRAME_ITEMS = MAX_RENDER_DRAWS + MAX_SPAWN_DUST_PARTICLES;
 using FrameItems = foundation::StaticArray<graphics::renderer::SceneItem, MAX_FRAME_ITEMS>;
 
+/// How TryBuildFrameItems draws actors, whose Draw::Sprite is not None.
+enum class ActorItems : uint8
+{
+    /// Flat quads, for a renderer without sprites and for an editor that selects them.
+    Quads,
+    /// No item: the frame's sprites are drawn over the scene instead.
+    Omitted
+};
+
 /// Describe the shared unit quad for Renderer::CreateMesh.
 /// @return A description borrowing the static UNIT_QUAD_* arrays, which never expire.
 [[nodiscard]] graphics::renderer::MeshDescription GetUnitQuadMesh() noexcept;
@@ -62,14 +71,15 @@ TryBuildDrawTransform(const Draw& draw, usize order, foundation::math::Affine3& 
 /// @param outItems Items in draw order, with source identities 1..count; written only on Ready.
 /// @param outCount Number of meaningful items in outItems, written only on Ready.
 /// @param overlays Borrowed world-space dust draws, applied over opaque draws in input order.
+/// @param actors Whether actors become items. Other items keep their identity and depth either way.
 /// @return Ready, or InvalidDescription for excess or invalid input, including translucency in the
 /// opaque extraction. Failure preserves both outputs.
-[[nodiscard]] graphics::rhi::RasterStatus
-TryBuildFrameItems(const RenderFrame& frame,
-                   graphics::renderer::Mesh quad,
-                   FrameItems& outItems,
-                   usize& outCount,
-                   foundation::BorrowedView<const Draw> overlays = {}) noexcept;
+[[nodiscard]] graphics::rhi::RasterStatus TryBuildFrameItems(const RenderFrame& frame,
+                                                             graphics::renderer::Mesh quad,
+                                                             FrameItems& outItems,
+                                                             usize& outCount,
+                                                             foundation::BorrowedView<const Draw> overlays = {},
+                                                             ActorItems actors = ActorItems::Quads) noexcept;
 /// Build the reverse-Z orthographic view of a frame's gameplay camera for a drawable.
 /// Uses the game's checked camera_view builder, so the visible span follows the lens and
 /// level minimum width exactly as the simulation's camera evaluates it.

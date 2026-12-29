@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/views.hpp>
+#include <ludus/graphics/renderer/world_feature.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 
@@ -117,6 +118,20 @@ bool PlayerRenderer::Resize(uint32 width, uint32 height) noexcept
         if (prepared != Status::Ready)
         {
             return false;
+        }
+        // This player has no World Data producer. Its graph reads empty sets instead of failing the first frame.
+        if (mGraph.BindEmptyExternalInputs() != Status::Ready)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World's render graph could not bind its World Data inputs. Close other GPU apps and "
+                            "open the World again.");
+            return false;
+        }
+        if (mGraph.GetExternalInputCount() != 0)
+        {
+            LUDUS_LOG_WARN(LOG_PLAYER_RENDERER,
+                           "The World's render graph reads World Data that this player does not publish, so it draws "
+                           "with 0 active records.");
         }
         bool hasColorExport = false;
         // Present the first color export that follows the view size, else the first. A fixed export beside it holds
@@ -237,6 +252,12 @@ Status PlayerRenderer::Update(const PlayerScene& scene,
             LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
                             "The World has layered terrain that the graph's shaders cannot draw. Rebuild the graph in "
                             "the Editor, or turn off Layered materials on the Terrain, then prepare Play again.");
+        }
+        if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::Foliage)
+        {
+            LUDUS_LOG_ERROR(LOG_PLAYER_RENDERER,
+                            "The World has painted foliage that this graph cannot draw. Play with Engine Raster, or "
+                            "remove the layers under Paint Foliage in the Editor, then prepare Play again.");
         }
         if (mGraph.GetLastRejection() == rr::RenderGraphSceneRejection::AnalyticSurfaceProvider)
         {
@@ -417,6 +438,16 @@ Status PlayerRenderer::Present(rhi::SurfaceHandle surface, float32 fadeOpacity) 
     {
         return Status::Failed;
     }
+    // Only report a published fallback. A rejected replacement does not describe the displayed World.
+    const bool isMissingCloud =
+        (mGraph.GetReport().UnrenderedWorldFeatures & rr::GetWorldFeatureBit(rr::WorldFeature::CloudLayer)) != 0;
+    if (isMissingCloud == true && mHasReportedMissingCloud == false)
+    {
+        LUDUS_LOG_WARN(LOG_PLAYER_RENDERER,
+                       "This graph omits the World cloud layer and its shadows. The climate continues to run. "
+                       "Choose Engine Raster and prepare Play again to draw the clouds.");
+    }
+    mHasReportedMissingCloud = isMissingCloud;
     return Status::Ready;
 }
 bool PlayerRenderer::ReadFixturePixel(uint32 x, uint32 y, uint32& outRgb) noexcept

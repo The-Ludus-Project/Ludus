@@ -5,6 +5,7 @@
 #include "../src/internal/raster_mesh_lights.h"
 #include "../src/internal/render_graph_metalfx.h"
 #include "../src/internal/render_graph_upscale.h"
+#include "foliage_fixture.h"
 #include "hair_card_coverage_fixture.h"
 #include "render_graph_readback_fixture.h"
 #include "render_graph_slang_parity.h"
@@ -101,6 +102,104 @@ void BuildConventionalEditorCamera(math::Vector3 eyeWorld,
     REQUIRE(math::TryNormalize(targetWorld - eyeWorld, outCamera.CameraForward) == math::MathStatus::Success);
 }
 } // namespace
+TEST_CASE("Default raster draws cooked roots with the individual draws' color and depth",
+          "[render-graph][foliage][gpu]")
+{
+    GraphGpuFixture fixture;
+    const core::UniquePtr<renderer::RenderGraphPackage> package =
+        LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+    const renderer::RenderGraphPrograms programs =
+        package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    REQUIRE(PollAtmosphereGraph(
+                fixture,
+                fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    const StaticArray<math::Vector3, VERTEX_COUNT> normals{{{0, 0, 1}, {0, 0, 1}, {0, 0, 1}}};
+    fixture.Meshes[0].Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    fixture.Meshes[0].MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    material.Emission = {1, 0, 0};
+    material.ShouldRegisterRasterMeshLight = false;
+    StaticArray<uint8, TEXEL_BYTES> texel{{255, 255, 255, 255}};
+    material.ColorTexture = {texel.GetData(), texel.GetSize(), texel.GetSize(), 1, 1, rhi::RasterFormat::Rgba8Srgb};
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+    renderer::RenderGraphItem batch = fixture.Items[0];
+    batch.FoliageOrNull = &stand;
+    StaticArray<renderer::RenderGraphItem, SEAM_ROOT_COUNT> control{};
+    for (usize index = 0; index < SEAM_ROOT_COUNT; ++index)
+    {
+        control[index].SourceId = index + 1;
+        control[index].MeshToWorld.Translation.X = SEAM_ROOT_CENTERS_WORLD[index];
+    }
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect;
+    REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    DepthDisplay display(fixture.Device);
+    uint64 revision = 0;
+    StaticArray<uint8, PIXEL_BYTES> depth{};
+    const auto draw = [&](BorrowedView<const renderer::RenderGraphItem> items) {
+        ++revision;
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({fixture.Meshes.GetData(), 1},
+                                                         items,
+                                                         {fixture.Cameras.GetData(), 1},
+                                                         revision,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &inputs,
+                                                         revision)) == rhi::RasterStatus::Ready);
+        ReadGraphColorFrame(fixture, 0);
+        display.Show(fixture.Surface, texture, depth);
+    };
+    fixture.Cameras[0].DirectLighting = true;
+    const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    for (const bool isMasked : {false, true})
+    {
+        material.IsAlphaMasked = isMasked;
+        material.AlphaCutoff = 0.5F;
+        draw({control.GetData(), control.GetSize()});
+        REQUIRE(fixture.Pixels[center] > 10);
+        REQUIRE(depth[center] != depth[0]);
+        const StaticArray<uint8, PIXEL_BYTES> expectedColor = fixture.Pixels;
+        const StaticArray<uint8, PIXEL_BYTES> expectedDepth = depth;
+        draw({&batch, 1});
+        REQUIRE(fixture.Pixels[center] > 10);
+        REQUIRE(depth[center] != depth[0]);
+        CHECK(fixture.Pixels == expectedColor);
+        CHECK(depth == expectedDepth);
+    }
+    const uint64 accepted = fixture.Graph.GetDrawableSceneRevision();
+    const StaticArray<uint8, PIXEL_BYTES> beforeProbes = fixture.Pixels;
+    fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::DynamicProbes;
+    for (const bool isCameraOnly : {false, true})
+    {
+        renderer::RenderGraphReport report;
+        ++revision;
+        const usize count = isCameraOnly == true ? 0 : 1;
+        REQUIRE(fixture.Graph.Update({fixture.Meshes.GetData(), count},
+                                     {&batch, count},
+                                     {fixture.Cameras.GetData(), 1},
+                                     revision,
+                                     renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                     report,
+                                     &inputs,
+                                     isCameraOnly == true ? accepted : revision) == rhi::RasterStatus::Unsupported);
+        CHECK(fixture.Graph.GetLastRejection() == renderer::RenderGraphSceneRejection::Foliage);
+        CHECK(fixture.Graph.GetDrawableSceneRevision() == accepted);
+        ReadGraphColorFrame(fixture, 0);
+        CHECK(fixture.Pixels == beforeProbes);
+    }
+    fixture.Cameras[0].DiffuseBounce = renderer::ScreenSpaceDiffuse::Off;
+    texel[3] = 0;
+    draw({&batch, 1});
+    CHECK(fixture.Pixels[center] == fixture.Pixels[0]);
+    CHECK(depth[center] == depth[0]);
+}
+
 TEST_CASE("default clustered deferred matches forward material shading and preserves optional prepass pixels",
           "[render-graph][clustered-deferred][gpu]")
 {
@@ -764,9 +863,30 @@ TEST_CASE("default clustered deferred adds the baked probe volume to GI Probe Re
     CHECK(fixture.Pixels[center + 1] < 10);
     CHECK(fixture.Pixels[center + 2] < 10);
 
+    // The bounce keeps the lit profile's hemispherical diffuse weight up to grazing views. The staged default writes
+    // clamped linear RGBA8, and unclamped probe irradiance is the unit atlas value times its scale.
+    uint64 revision = 1;
+    const renderer::ViewDescription facingCamera = fixture.Cameras[0];
+    fixture.Cameras[0].OrthographicCamera = true;
+    for (const float32 viewCosine : {1.0F, .5F, .2F, .1F})
+    {
+        fixture.Cameras[0].CameraForward = {math::Sqrt(1 - viewCosine * viewCosine), 0, -viewCosine};
+        REQUIRE(update(++revision) == rhi::RasterStatus::Ready);
+        render();
+        constexpr float32 DIELECTRIC_F0 = .04F;
+        constexpr float32 CODE_SCALE = 255;
+        // Declared before measuring: half-float G-buffer storage and the RGBA8 target.
+        constexpr float32 CODE_TOLERANCE = 2;
+        const float32 expectedCodes = CODE_SCALE * inputs.ProbeVolume.IrradianceScale / math::kPiF *
+                                      (1 - DIELECTRIC_F0) * renderer::ComputeLitDiffuseTransmission(viewCosine);
+        CAPTURE(viewCosine, fixture.Pixels[center], expectedCodes);
+        CHECK(math::Abs(static_cast<float32>(fixture.Pixels[center]) - expectedCodes) <= CODE_TOLERANCE);
+    }
+    fixture.Cameras[0] = facingCamera;
+
     // A draw that is not a receiver keeps the realtime G-buffer and stays dark.
     receiverId = fixture.Items[0].SourceId + 1;
-    REQUIRE(update(2) == rhi::RasterStatus::Ready);
+    REQUIRE(update(++revision) == rhi::RasterStatus::Ready);
     CHECK(fixture.Graph.GetReport().Resources.ProbeReceiverDraws == 0);
     render();
     CHECK(fixture.Pixels[center] < 10);
@@ -774,7 +894,7 @@ TEST_CASE("default clustered deferred adds the baked probe volume to GI Probe Re
     // A receiver list with an atlas that does not match its grid is rejected.
     receiverId = fixture.Items[0].SourceId;
     inputs.ProbeVolume.Atlas.Height = ATLAS_HEIGHT + 1;
-    CHECK(update(3) == rhi::RasterStatus::InvalidDescription);
+    CHECK(update(++revision) == rhi::RasterStatus::InvalidDescription);
     CHECK(fixture.Graph.GetReport().Resources.ProbeReceiverDraws == 0);
 }
 
@@ -1367,6 +1487,41 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
         {
             ordinary = fixture.Pixels;
         }
+        // Isolate the dielectric highlight on a black receiver. At half film the wet ramp takes 0.94
+        // roughness to 0.625, matching the dry control. Only F0 changes, from 0.04 to 0.02.
+        if (shouldUsePrepass == false)
+        {
+            renderer::ViewDescription& camera = fixture.Cameras[0];
+            const renderer::SceneShaderMaterial dryReceiver = materials[0];
+            const math::Vector3 originalEmission = materials[1].Emission;
+            materials[0].BaseColor = {};
+            for (const bool shouldUseWorkLight : {false, true})
+            {
+                camera.ShouldShowWorkLight = shouldUseWorkLight;
+                // With reverse depth the orthographic work light starts at Z = 1 and points toward the receiver.
+                camera.Depth = renderer::DepthConvention::ReverseZ;
+                materials[1].Emission = shouldUseWorkLight == true ? math::Vector3{} : math::Vector3{400, 0, 0};
+                materials[0].Roughness = 0.625F;
+                camera.Rain.Wetness = 0;
+                REQUIRE(update() == rhi::RasterStatus::Ready);
+                render();
+                const float32 dryRed = fixture.Pixels[center];
+                materials[0].Roughness = 0.94F;
+                camera.Rain.Wetness = 0.5F;
+                REQUIRE(update() == rhi::RasterStatus::Ready);
+                render();
+                const float32 wetRed = fixture.Pixels[center];
+                CAPTURE(shouldUseWorkLight, dryRed, wetRed);
+                CHECK(dryRed > 12);
+                CHECK(dryRed < 250);
+                CHECK(math::Abs(dryRed - 2 * wetRed) <= 4);
+            }
+            camera.Rain = {};
+            camera.Depth = renderer::DepthConvention::Conventional;
+            camera.ShouldShowWorkLight = false;
+            materials[0] = dryReceiver;
+            materials[1].Emission = originalEmission;
+        }
         // Keep the camera, exposure and geometry fixed. The lens is directly visible off to the right.
         const usize lens = GetPixel(WIDTH * 9 / 10, HEIGHT / 2);
         const math::Vector3 glow = materials[1].Emission;
@@ -1450,6 +1605,21 @@ TEST_CASE("default deferred mesh area lights illuminate a receiver with CPU chec
                                                         0,
                                                         1);
         CHECK(math::Abs(float32(fixture.Pixels[center]) - cameraExpected.X * 255) <= 2);
+        // A grazing camera keeps the diffuse light that the CPU check keeps.
+        constexpr float32 GRAZING_COSINE = .1F;
+        viewWorld = {math::Sqrt(1 - GRAZING_COSINE * GRAZING_COSINE), 0, GRAZING_COSINE};
+        fixture.Cameras[0].CameraForward = -viewWorld;
+        REQUIRE(update(false) == rhi::RasterStatus::Ready);
+        render();
+        const math::Vector3 grazingExpected =
+            renderer::internal::EvaluateRasterMeshLight({words.GetData(), words.GetSize()},
+                                                        positionWorld,
+                                                        {0, 0, 1},
+                                                        viewWorld,
+                                                        {.5F, .5F, .5F},
+                                                        0,
+                                                        1);
+        CHECK(math::Abs(float32(fixture.Pixels[center]) - grazingExpected.X * 255) <= 2);
         CHECK(fixture.Graph.GetReport().Resources.CreatedMeshes == beforeCamera.CreatedMeshes);
         CHECK(fixture.Graph.GetReport().Resources.MeshLightBytes == beforeCamera.MeshLightBytes);
         fixture.Cameras[0].CameraForward = {0, 0, -1};
@@ -1741,6 +1911,65 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
                                          revision));
     };
     const usize center = GetPixel(WIDTH / 2, HEIGHT / 2);
+    SECTION("a cooked caster outside the camera still shadows the receiver")
+    {
+        // Clip the camera to x in [-.1,.1], which leaves every root's wall outside it. The stand draws five walls, so
+        // its shadow must match five individual walls, not one: the shadow map keeps the wall nearest the light, whose
+        // penumbra lets some light through where the wall at x=.15 alone lets none.
+        fixture.Cameras[0].WorldToClip.Columns[0].X = 10;
+        // Bright enough that the light left in the penumbra spans several codes in eight bits.
+        materials[1].Emission = {90, 26, 0};
+        StaticArray<renderer::RenderGraphItem, 2 + SEAM_ROOT_COUNT> scene{};
+        scene[0] = items[0];
+        scene[1] = items[1];
+        const auto draw = [&](usize itemCount) {
+            renderer::RenderGraphReport report;
+            ++revision;
+            REQUIRE(poll(fixture.Graph.Update({meshes.GetData(), meshes.GetSize()},
+                                              {scene.GetData(), itemCount},
+                                              {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                              revision,
+                                              renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                              report,
+                                              &inputs,
+                                              revision)) == rhi::RasterStatus::Ready);
+            render();
+        };
+        draw(2);
+        const uint8 lit = fixture.Pixels[center];
+        for (usize index = 0; index < SEAM_ROOT_COUNT; ++index)
+        {
+            renderer::RenderGraphItem& wall = scene[2 + index];
+            wall = items[2];
+            wall.SourceId = items[2].SourceId + index;
+            wall.MeshToWorld.Translation.X = SEAM_ROOT_CENTERS_WORLD[index];
+        }
+        draw(scene.GetSize());
+        const StaticArray<uint8, PIXEL_BYTES> individual = fixture.Pixels;
+        REQUIRE(individual[center] < lit / 2);
+        const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+        scene[2] = items[2];
+        scene[2].FoliageOrNull = &stand;
+        draw(SCENE_COUNT);
+        // The stand's conservative bounds give the light a slightly longer depth range than the walls' own bounds,
+        // which can flip a shadow tap at a penumbra's edge (one pixel on Metal). Losing the wall nearest the light
+        // changes 1,861 of the 6,144 pixels.
+        constexpr usize MAXIMUM_DIFFERING_PIXELS = 16;
+        usize differingPixels = 0;
+        for (usize y = 0; y < HEIGHT; ++y)
+        {
+            for (usize x = 0; x < WIDTH; ++x)
+            {
+                const usize pixel = GetPixel(x, y);
+                if (fixture.Pixels[pixel] != individual[pixel] || fixture.Pixels[pixel + 1] != individual[pixel + 1])
+                {
+                    ++differingPixels;
+                }
+            }
+        }
+        CHECK(fixture.Pixels[center] < lit / 2);
+        CHECK(differingPixels <= MAXIMUM_DIFFERING_PIXELS);
+    }
     SECTION("mesh lights cast shadows from cached cube faces")
     {
         // Without the wall the receiver is lit; the shadow lookup must not darken it.
@@ -2021,6 +2250,10 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         const bool hasMatchedShadow = measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_CUTOFF, true);
         const bool hasMismatchedShadow = measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_MISMATCHED_CUTOFF, false);
         CHECK(hasMatchedShadow != hasMismatchedShadow);
+        const SharedPtr<const renderer::FoliageStand> stand = MakeSeamStand();
+        items[2].FoliageOrNull = &stand;
+        CHECK(measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_CUTOFF, true) == hasMatchedShadow);
+        CHECK(measureShadow(HAIR_MASK_MID_ALPHA, HAIR_MASK_MISMATCHED_CUTOFF, false) == hasMismatchedShadow);
     }
     SECTION("every directional light up to the capacity keeps its own map")
     {

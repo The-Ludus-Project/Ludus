@@ -580,6 +580,24 @@ TEST_CASE("Invalid levels report the reference messages", "[scene_assets]")
     CHECK(error.Message.View() == "Degenerate authored camera");
 }
 
+TEST_CASE("Level cameras accept valid physical settings and name an invalid one", "[scene_assets][physical]")
+{
+    const auto makeLevel = [](std::string_view physical) {
+        return R"({"camera":{"eye":[0,0,3],"fov":1.0,"physical":)" + std::string(physical) +
+               R"(,"target":[0,0,0],"up":[0,1,0]},)"
+               R"("id":"00000000-0000-0000-0000-000000000001","imports":[],"name":"x","objects":[],)"
+               R"("profile":"resident-reference-v1","version":1})";
+    };
+    AssetError error;
+    CHECK(ValidateLevel(ToSpan(makeLevel("{}")), error));
+    // The level's fov is the resolved copy of the focal length, not a second authored value.
+    CHECK(ValidateLevel(ToSpan(makeLevel(R"({"lens":{"focal_length_mm":50}})")), error));
+    CHECK_FALSE(ValidateLevel(ToSpan(makeLevel(R"({"lens":{"f_number":0}})")), error));
+    CHECK(error.Message.View() == "Invalid camera.physical.lens.f_number: 0 is outside 0.1 to 1000");
+    CHECK_FALSE(ValidateLevel(ToSpan(makeLevel("3")), error));
+    CHECK(error.Message.View() == "Invalid camera.physical: must be an object");
+}
+
 TEST_CASE("Level hair-card slots cook into LUSCN v13 and reject unusable overrides", "[scene_assets][hair-card]")
 {
     namespace format = ludus::content::scene_format;
@@ -1062,6 +1080,183 @@ void CheckEditorStep(const EditorSceneResult& result, const std::string& step)
     CHECK(scenes.find(HexOf(ToText(result.Scene)), at) == scenes.find("\"sha256\": \"", at) + 11);
 }
 } // namespace
+
+TEST_CASE("Editor Save checks the original source before replacing a changed level", "[scene_assets][publication]")
+{
+    GoldenProject golden;
+    const std::string root = golden.Project.string();
+    const std::string saved = ToText(golden.Saved);
+    const std::string expected = HexOf(saved);
+    const std::string catalog = ReadWhole(golden.Project / "assets/catalog.json");
+    std::string draft = saved;
+    constexpr std::string_view NAME = "Golden";
+    const usize name = draft.find(NAME);
+    REQUIRE(name != std::string::npos);
+    draft.replace(name, NAME.size(), "Changed");
+
+    EditorSceneRequest request;
+    request.Operation = EditorSceneOperation::Save;
+    request.Root = root;
+    request.Path = "scenes/main.lulevel";
+    request.Level = ToSpan(draft);
+    request.HasExpected = true;
+    request.Expected = expected;
+    request.ShouldVerifySourceInputs = true;
+    EditorSceneResult result;
+    AssetError error;
+    REQUIRE_FALSE(OperateEditorScene(request, golden.Options, result, error));
+    CHECK(error.Code == AssetErrorCode::Conflict);
+    CHECK(error.Message.View().find(VIRTUAL_ORIGIN) != std::string_view::npos);
+    CHECK(HexOf(ReadWhole(golden.Project / request.Path)) == expected);
+    CHECK(ReadWhole(golden.Project / "assets/catalog.json") == catalog);
+
+    request.ShouldVerifySourceInputs = false;
+    REQUIRE(OperateEditorScene(request, golden.Options, result, error));
+    CHECK(ReadWhole(golden.Project / request.Path) == draft);
+}
+
+namespace
+{
+struct PublicationProbe final
+{
+    std::filesystem::path Destination;
+    std::filesystem::path Held;
+    bool ShouldHide = false;
+    bool IsCancelled = false;
+    usize Publications = 0;
+    std::error_code MoveError;
+
+    static void Report(void* context, std::string_view stage) noexcept
+    {
+        PublicationProbe& probe = *static_cast<PublicationProbe*>(context);
+        if (stage == "published")
+        {
+            ++probe.Publications;
+            probe.IsCancelled = true;
+            if (probe.ShouldHide == true)
+            {
+                std::filesystem::rename(probe.Destination, probe.Held, probe.MoveError);
+            }
+        }
+    }
+
+    static bool IsRequested(void* context) noexcept
+    {
+        return static_cast<PublicationProbe*>(context)->IsCancelled;
+    }
+};
+} // namespace
+
+TEST_CASE("Editor publication receipts distinguish a rejection from a lost readback", "[scene_assets][publication]")
+{
+    GoldenProject golden;
+    const std::string root = golden.Project.string();
+    const std::string original = ToText(golden.Saved);
+    const std::string previous = HexOf(original);
+    const std::filesystem::path level = golden.Project / "scenes/main.lulevel";
+    const std::filesystem::path catalog = golden.Project / "assets/catalog.json";
+    const std::string oldCatalog = ReadWhole(catalog);
+    const std::string baseline = HexOf(oldCatalog);
+    AssetError error;
+    Array<uint8> empty;
+    REQUIRE(CreateLevel("Changed", golden.Options, empty, error));
+    ImportCandidate prepared;
+    // A distinct source identity makes the second catalog different from the first.
+    golden.Options.SourceOrigin = "/ludus-golden/second";
+    REQUIRE(PrepareImport(root, golden.Source, ToSpan(empty), golden.Options, prepared, error));
+    REQUIRE(ToText(prepared.Catalog) != oldCatalog);
+
+    PublicationProbe probe;
+    SECTION("Late cancellation cannot reject an installed revision")
+    {
+        probe.ShouldHide = false;
+    }
+    SECTION("A failed readback preserves the receipt for reconciliation")
+    {
+        probe.ShouldHide = true;
+    }
+    probe.Held = golden.Work / "temporarily-hidden";
+    EditorSceneProgress progress{&PublicationProbe::Report, &probe};
+    Cancellation cancellation{&PublicationProbe::IsRequested, &probe};
+    golden.Options.CancelOrNull = &cancellation;
+    EditorSceneRequest request;
+    request.Root = root;
+    request.HasExpected = true;
+    request.ProgressOrNull = &progress;
+    EditorSceneReceipt receipt;
+    EditorSceneResult result;
+    const auto exercise = [&](const std::string& before, const Array<uint8>& proposed) {
+        probe.IsCancelled = true;
+        probe.Publications = 0;
+        REQUIRE_FALSE(OperateEditorScene(request, golden.Options, result, error, &receipt));
+        CHECK(error.Code == AssetErrorCode::InstallCancelled);
+        CHECK(receipt.Publication == EditorScenePublication::None);
+        CHECK(ReadWhole(probe.Destination) == before);
+        CHECK(probe.Publications == 0);
+
+        probe.IsCancelled = false;
+        if (probe.ShouldHide == false)
+        {
+            REQUIRE(OperateEditorScene(request, golden.Options, result, error, &receipt));
+            CHECK(probe.IsCancelled == true);
+            CHECK(probe.Publications == 1);
+            CHECK(receipt.Publication == EditorScenePublication::Verified);
+            CHECK(receipt.Revision == content::Hash(ToSpan(proposed)));
+            CHECK(ReadWhole(probe.Destination) == ToText(proposed));
+            return;
+        }
+        const std::string lastResponse = ToText(result.Response);
+        REQUIRE_FALSE(OperateEditorScene(request, golden.Options, result, error, &receipt));
+        INFO(Describe(error));
+        REQUIRE(probe.Publications == 1);
+        REQUIRE_FALSE(probe.MoveError);
+        REQUIRE(receipt.Publication == EditorScenePublication::Unverified);
+        CHECK(error.Code == AssetErrorCode::RecoveryRequired);
+        CHECK(error.Message.View().find(probe.Destination.filename().string()) != std::string_view::npos);
+        CHECK(ToText(result.Response) == lastResponse);
+        CHECK(receipt.Revision == content::Hash(ToSpan(proposed)));
+        CHECK(ReadWhole(probe.Held) == ToText(proposed));
+
+        // An external writer intervenes. Reconciliation must neither adopt nor replace its bytes.
+        const std::string destination = probe.Destination.string();
+        REQUIRE(WriteFileAtomically(destination, ToSpan(before), error));
+        CHECK_FALSE(VerifyEditorScenePublication(request, receipt, error));
+        CHECK(error.Message.View().find("changed") != std::string_view::npos);
+        CHECK(ReadWhole(probe.Destination) == before);
+        // Restore access to the original publication and retry the read only, even with a late cancel.
+        REQUIRE(std::filesystem::remove(probe.Destination));
+        std::filesystem::rename(probe.Held, probe.Destination);
+        REQUIRE(VerifyEditorScenePublication(request, receipt, error));
+        CHECK(receipt.Publication == EditorScenePublication::Verified);
+        CHECK(probe.Publications == 1);
+        CHECK(ReadWhole(probe.Destination) == ToText(proposed));
+    };
+
+    request.Operation = EditorSceneOperation::CommitImport;
+    request.Source = golden.Source;
+    request.Catalog = ToSpan(prepared.Catalog);
+    request.Level = ToSpan(prepared.Level);
+    request.Expected = baseline;
+    probe.Destination = catalog;
+    exercise(oldCatalog, prepared.Catalog);
+    CHECK(ReadWhole(level) == original);
+
+    request.Operation = EditorSceneOperation::Save;
+    request.Catalog = {};
+    request.Path = "scenes/main.lulevel";
+    request.Expected = previous;
+    probe.Destination = level;
+    exercise(original, prepared.Level);
+
+    EditorSceneRequest reopen;
+    reopen.Root = root;
+    reopen.Operation = EditorSceneOperation::Open;
+    reopen.Path = request.Path;
+    REQUIRE(OperateEditorScene(reopen, {}, result, error));
+    CHECK(GetResponseMember(result.Response, "disk") == HexOf(ToText(prepared.Level)));
+    CHECK(GetResponseMember(result.Response, "level") == ToText(prepared.Level));
+    CHECK(ReadWhole(catalog) == ToText(prepared.Catalog));
+}
 
 TEST_CASE("In-process Editor operations match scene_editor.py responses", "[scene_assets][goldens]")
 {
@@ -1573,6 +1768,47 @@ TEST_CASE("local smoke test: a licensed scene imports through the editor catalog
     }
     std::error_code ignored;
     std::filesystem::remove_all(work, ignored);
+}
+
+TEST_CASE("A scene source's physical camera reaches the World level", "[scene_assets][ludus-scene][physical]")
+{
+    const std::filesystem::path project = MakeWorkDirectory();
+    const std::filesystem::path sourceDirectory = project / "source";
+    std::filesystem::create_directories(sourceDirectory);
+    {
+        std::ofstream file(sourceDirectory / "room.luscene.json", std::ios::binary);
+        file << R"({"format": "ludus.scene", "version": 1, "name": "Room",
+            "camera": {"eye": [0, 0, 4], "target": [0, 0, 0], "up": [0, 1, 0],
+                       "physical": {"lens": {"focal_length_mm": 50, "f_number": 1.4, "focus_distance": 4},
+                                    "effects": {"depth_of_field": "physical"}}},
+            "materials": [{"name": "Grey", "model": "diffuse", "base_color": [0.5, 0.5, 0.5]}],
+            "objects": [{"name": "Triangle", "material": "Grey", "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                         "polygons": [[0, 1, 2]]}]})";
+        REQUIRE(file.good());
+    }
+    SequentialUuids counter;
+    const UuidSource uuids{&SequentialUuids::Generate, &counter};
+    AssetOptions options;
+    options.UuidsOrNull = &uuids;
+    options.SourceEntry = "room.luscene.json";
+    AssetError error;
+    Array<uint8> level;
+    REQUIRE(CreateLevel("Room", options, level, error));
+    Array<uint8> candidate;
+    const bool isImported =
+        ImportScene(project.string(), sourceDirectory.string(), ToSpan(level), options, candidate, error);
+    INFO(Describe(error));
+    REQUIRE(isImported);
+    const std::string camera = GetResponseMember(candidate, "camera");
+    CAPTURE(camera);
+    CHECK(camera.find(R"("focal_length_mm":50.0)") != std::string::npos);
+    CHECK(camera.find(R"("f_number":1.4)") != std::string::npos);
+    CHECK(camera.find(R"("depth_of_field":"physical")") != std::string::npos);
+    // 2 atan(12 / 50) radians, the field of view the bundle stores for readers without physical settings.
+    CHECK(camera.find(R"("fov":0.4710)") != std::string::npos);
+    CHECK(ValidateLevel(ToSpan(candidate), error));
+    std::error_code ignored;
+    std::filesystem::remove_all(project, ignored);
 }
 
 TEST_CASE("Main Sponza and its curtains fit one assembled World", "[scene_assets][licensed][sponza]")

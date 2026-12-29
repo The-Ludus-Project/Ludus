@@ -262,9 +262,11 @@ out/renderer-sdk/ludus_sdk_ui_text_consumer
 out/renderer-sdk/ludus_sdk_renderer_materials_consumer
 out/renderer-sdk/ludus_sdk_renderer_lighting_consumer
 out/renderer-sdk/ludus_sdk_renderer_scaling_consumer
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_cooked_foliage_consumer$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk/environment --output-on-failure --no-tests=error -R '^ludus_sdk_environment$'
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_hybrid_indirect_diffuse_consumer$"
-out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_ray_storage_"
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_(ray_storage_|planar_mask$)"
+out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_sdk_diffraction_"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_dedicated_ray_acceptance$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk -V --no-tests=error -R "^ludus_ray_traversal_profiles$"
 out/host-tools/venv/bin/ctest --test-dir out/renderer-sdk --output-on-failure --no-tests=error -R "^ludus_sdk_patch_seam_(geometry|raster)$"
@@ -349,7 +351,7 @@ out/host-tools/venv/bin/python tests/sdk_consumer/verify_render_graph_execution.
                'LUDUS_RG1_CROSS': '$GITHUB_WORKSPACE/out/shader-tools/spirv-cross/bin/spirv-cross',
                'LUDUS_RG1_HELPER': '$GITHUB_WORKSPACE/out/install/macos-clang-development/lib/cmake/Ludus/shaders',
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/install/macos-clang-development/bin/luslc'},
-          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_render_graph_provider_library test_shader_target test_render_graph_binding_cook -v
+          run=r"""PYTHONPATH=scripts/python out/host-tools/venv/bin/python -m unittest test_render_graph_ray test_render_graph_compute test_render_graph_build test_render_graph_query_slots test_render_graph_provider_library test_shader_target test_render_graph_binding_cook test_render_graph_world_release_sdk -v
 """),
     # Play on Device (issue 3612): prepares the First-Play fixture World and reads and draws the packages with
     # the iPad player's own code. The iPadOS shader compiler is a separate Xcode component.
@@ -390,6 +392,13 @@ cmake --preset macos-clang-release -B "$build" -DCMAKE_INSTALL_PREFIX="$sdk" \
 cmake --build "$build" --target install
 python3 apps/first_person_player/tests/flashlight_fixture.py \
   "$PWD/out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor" --release-sdk "$sdk"
+"""),
+    Check('world-release-graph', 'Replay a bound World and its Raster control from the selected Release SDK',
+          needs=('flashlight-release',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
+          run=r"""out/host-tools/venv/bin/python apps/first_person_player/tests/world_release_sdk_fixture.py \
+  --editor out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor \
+  --sdk out/install/flashlight-release --compiler out/shader-tools/slang/bin/slangc \
+  --workspace "$RUNNER_TEMP/world-release-graph"
 """),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
@@ -548,5 +557,10 @@ out/host-tools/bin/clang-tidy -p out/sdk-audio-consumer --warnings-as-errors='*'
 out/host-tools/venv/bin/cmake --build out/sdk-persistence-consumer
 out/sdk-persistence-consumer/ludus_persistence_consumer
 out/host-tools/bin/clang-tidy -p out/sdk-persistence-consumer --warnings-as-errors='*' tests/sdk_consumer/persistence.cpp
+"""),
+    # Last, after every build: builds add stages without evicting any, and the job saves the store next
+    # (docs/development/continuous-integration.md#shared-shader-stages).
+    Check('shader-stage-limit', 'Bound the shader stages before they are saved', needs=('build',),
+          run=r"""PYTHONPATH=scripts/python python3 -m ludus_tools.render_graph_stage_cache "$LUDUS_SHADER_STAGE_CACHE"
 """),
 ]

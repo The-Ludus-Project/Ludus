@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Virtual Detector Diffraction",
+  "provider": "cmake",
+  "source_dir": ".",
+  "preset": "linux-clang-development",
+  "target": "virtual_detector_diffraction",
+  "run": {
+    "cwd": ".",
+    "args": []
+  }
+}

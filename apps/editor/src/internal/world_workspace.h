@@ -6,6 +6,7 @@
 
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/platform/entropy.h>
 
 #include "design_tokens.h"
@@ -62,7 +63,7 @@ class RenderPreview;
 class RendererWorkspace;
 struct RenderScene;
 struct TerrainRouteJob;
-class WorldRotationTimeline;
+class WorldSequenceTimeline;
 class LevelWorkspace;
 class InspectorLabelColumn;
 class InspectorSection;
@@ -70,6 +71,7 @@ struct WorldRenderable;
 class WorldLightsPanel;
 class WorldLightFlickerEditor;
 class WorldMaterialDocument;
+class WorldCameraPanel;
 class WorldMaterialsPanel;
 class WorldEnvironmentComparisonPanel;
 class WorldEnvironmentPanel;
@@ -77,6 +79,8 @@ struct WorldClimateRequest;
 class WorldDemoScatterTab;
 class WorldTerrainPanel;
 class WorldVoxelPanel;
+class SaveFileWriter;
+struct InterruptedWorldSave;
 struct TerrainCookedInspection;
 class WorldMapPanel;
 class FlowLayout;
@@ -292,6 +296,14 @@ public:
     {
         return Selected_;
     }
+    /// Entity keys of every selected hierarchy row, in hierarchy order.
+    [[nodiscard]] LUDUS_INLINE const QStringList& GetSelectedEntities() const noexcept
+    {
+        return mSelectedEntities;
+    }
+    /// Select several entities of the open World by ID. IDs that it lacks are left out.
+    /// @return False, keeping the selection, when the World has none of them.
+    [[nodiscard]] bool SelectEntities(const QStringList& ids);
     /// Select one entity of the open World by ID, as a hierarchy click does.
     /// @return False when the World has no such entity (for example an imported scene object).
     [[nodiscard]] bool SelectEntity(const QString& id);
@@ -327,6 +339,8 @@ public:
     {
         return mIsChromeVisible;
     }
+    /// Save edited grids, and the World saved with one, through `inoutWriter`, which must outlive this workspace.
+    void SetSaveWriter(SaveFileWriter& inoutWriter) noexcept;
     /// Open the Voxel Editor panel for a Voxel Grid entity.
     [[nodiscard]] bool OpenVoxelEditor(const QString& key, QString& outError);
     /// The Voxel Editor panel, owned by this workspace.
@@ -467,7 +481,8 @@ private:
     /// Selected entities that can receive component as one edit; empty unless a multiple selection can add it.
     [[nodiscard]] QStringList getComponentTargets(const QString& component) const;
     void initializeTerrainAuthoring();
-    void showTerrainAuthoring(const QString& key = {});
+    /// @param isPaintingFoliage Open the panel as the Paint Foliage dock of an existing terrain.
+    void showTerrainAuthoring(const QString& key = {}, bool isPaintingFoliage = false);
     void updateTerrainActions();
     void queueTerrainPreview();
     void prepareTerrainPreview();
@@ -482,6 +497,10 @@ private:
     /// Preview the dragged stroke on the terrain while the button is held; only release commits it.
     void previewTerrainStroke(const QJsonArray& points);
     void queueTerrainStroke(const QJsonArray& points);
+    /// Prepare and commit the layer or plant change the Paint Foliage dock asked for, as one undoable edit.
+    void queueTerrainFoliageStep();
+    /// Show the ready view's plants in the Paint Foliage dock and explain the last stroke.
+    void updateTerrainFoliage();
     /// Discard a live stroke and show the surface it started from again.
     void abandonTerrainStroke();
     void cancelTerrainBrushGesture();
@@ -514,6 +533,37 @@ private:
     [[nodiscard]] bool hasCurrentVoxelAsset() const;
     [[nodiscard]] bool moveWorldHistory(foundation::usize cursor);
     void importVoxelSource(const QString& source);
+    /// Before the open World is written: take back what this editor's own interrupted save left on disk.
+    /// @return False, with the reason in the status line, while a save record still blocks the World.
+    [[nodiscard]] bool settleOwnInterruptedSave();
+    /// Before `path` is opened or created: ask what to do with a save that stopped before completing.
+    /// @param outNote What was done, for the status line; unchanged when there was nothing to settle.
+    /// @return False when the user cancelled or a file could not be written, which this reports.
+    [[nodiscard]] bool settleInterruptedSave(const QString& path, QString& outNote);
+    [[nodiscard]] bool keepBothVersions(const QString& path,
+                                        const InterruptedWorldSave& save,
+                                        const QString& worldCopy,
+                                        const QString& gridCopy,
+                                        QString& outFailedName);
+    enum class GridConflict : foundation::uint8
+    {
+        /// The grid is unedited or its file still holds the revision this editor opened.
+        None,
+        /// The user moved the entity to a private copy, so the World changed.
+        Copied,
+        /// The user cancelled or the copy failed, which this reports.
+        Unresolved,
+    };
+    /// Offer a private copy when another writer changed the edited grid's file.
+    [[nodiscard]] GridConflict resolveGridConflict();
+    /// Keep the voxel panel on the asset its entity uses after undo or redo of a private copy.
+    void followVoxelAsset();
+    void refreshVoxelSharing();
+    /// Write the open cells to a new asset and name it in the World as one undoable edit.
+    [[nodiscard]] bool makePrivateVoxelCopy();
+    SaveFileWriter* mSaveWriter;
+    /// A save by this workspace stopped with its record left beside Path_.
+    bool mHasInterruptedSave = false;
     void initializeVoxelAuthoring();
     void showVoxelAuthoring(const QString& key);
     void syncVoxelPanelToPreview();
@@ -643,8 +693,8 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
-    void initializeRotationTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
-    void refreshRotationTimeline(bool canEdit);
+    void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
+    void refreshSequenceTimeline(bool canEdit);
     void exploreFirstPerson();
     void commitViewportPlacement(const QString& id, const QJsonObject& placement);
     /// Undo history name for a viewport placement, from the active gizmo tool ("Move Entity", ...).
@@ -675,6 +725,13 @@ private:
     [[nodiscard]] QString describeProbeCoverage(const QJsonObject& components) const;
     /// Store the scene viewport's current perspective view as the level start view (one undo step).
     void saveStartView();
+    /// Show the World's camera in the Camera tab.
+    void renderCamera();
+    /// Store the Camera tab's settings as one undo step, or explain the refusal there.
+    void applyCameraSettings(const gameplay::camera::PhysicalCameraSettings& settings, const QString& message);
+    /// Start the viewport gesture that focuses the World's camera on a clicked surface.
+    void beginFocusPick();
+    void finishFocusPick(foundation::float32 focusDistance, const QString& error);
     void Changed(const QString& message = {});
     /// Build the World Map panel in the splitter and its toggle in the header row.
     void initializeWorldMap(QSplitter& inoutSplitter, FlowLayout& inoutHeader);
@@ -759,6 +816,7 @@ private:
     /// their rows and share the taller of the two, the other tabs keep a fixed minimum.
     [[nodiscard]] foundation::int32 worldListsPreferredHeight() const;
     WorldMaterialsPanel* mMaterialsPanel;
+    WorldCameraPanel* mCameraPanel;
     WorldEnvironmentPanel* mEnvironmentPanel;
     WorldEnvironmentComparisonPanel* mComparisonPanel;
     /// The World Demo sample's Scatter tab; nullptr when the Editor was built without the sample.
@@ -836,7 +894,7 @@ private:
     QByteArray ConversionSchema_;
     foundation::uint64 SceneGeneration_ = 0;
 
-    WorldRotationTimeline* mRotationTimelineOrNull = nullptr;
+    WorldSequenceTimeline* mSequenceTimelineOrNull = nullptr;
     QPushButton* mSequencerToggleOrNull = nullptr;
     QString Root_;
     QString Path_;

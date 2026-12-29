@@ -6,6 +6,8 @@
 #include "ggx_albedo_table.h"
 #include "ltc_table_data.h"
 #include "reference_data.h"
+#include "reference_hdr_format.h"
+#include "reference_pane_shadow.h"
 #include "reference_subsurface.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -68,6 +70,20 @@ constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float
 constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
 constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
+// A planar mask appends its canonical boundaries: their count, whether it is open below them, and their positions.
+[[nodiscard]] usize GetMaskFingerprintBytes(const Array<internal::ReferenceAnalyticSurface>& surfaces) noexcept
+{
+    usize bytes = 0;
+    for (const internal::ReferenceAnalyticSurface& analytic : surfaces)
+    {
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            bytes += 2 * sizeof(uint32) +
+                     content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask).Count * sizeof(float32);
+        }
+    }
+    return bytes;
+}
 constexpr uint32 FINGERPRINT_SURFACE_MAP_TAG = 0x53555246; // Numeric SURF tag; encoded little-endian.
 // A positive-distance skin instance appends a tag and its scattering distance; other instances hash no extra bytes.
 constexpr uint32 FINGERPRINT_SUBSURFACE_TAG = 0x53535342; // Numeric BSSS tag; encoded little-endian.
@@ -133,14 +149,6 @@ void AppendMaterialProgramFingerprint(const content::scene_format::MaterialProgr
 }
 /// Largest admitted RT1 tile, in pixels.
 constexpr uint32 MAXIMUM_REFERENCE_TILE_PIXELS = 2048;
-/// LUHDR01 flags bit identifying a GPU-compute capture.
-constexpr uint32 HDR_GPU_COMPUTE_FLAG = 64;
-/// LUHDR01 flags bit identifying a resampled capture: ResampledProjectedSolidAngle (sampler version 2) or
-/// ResampledFormFactor (sampler version 3), which the sampler field distinguishes.
-constexpr uint32 HDR_RESAMPLED_LIGHT_FLAG = 128;
-constexpr uint32 HDR_OPTICAL_FLAG = 256;
-/// LUHDR01 flags bit identifying a capture through a bounded absorbing and single-scattering medium.
-constexpr uint32 HDR_MEDIUM_FLAG = 512;
 /// Medium absorption RGB (three float32), boundary triangle count (uint32), scattering RGB (three float32) and phase
 /// model (uint32: 0 isotropic, 1 Rayleigh) in the LUHDR01 header. Files written before single scattering hold zeros
 /// at the scattering offset, and files written before the phase models zero at the phase offset.
@@ -148,31 +156,12 @@ constexpr usize HDR_MEDIUM_ABSORPTION_OFFSET = 184;
 constexpr usize HDR_MEDIUM_TRIANGLES_OFFSET = 196;
 constexpr usize HDR_MEDIUM_SCATTERING_OFFSET = 200;
 constexpr usize HDR_MEDIUM_PHASE_OFFSET = 212;
-/// LUHDR01 flags bit identifying ReferenceMaterialProfile::MultipleScatteringGgx.
-constexpr uint32 HDR_MULTIPLE_SCATTERING_FLAG = 1024;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdEdgeDiffraction; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_UTD_CONNECTION_FLAG = 2048;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::FraunhoferEdgeDiffraction; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_FRAUNHOFER_CONNECTION_FLAG = 4096;
-/// LUHDR01 flags bit identifying ReferenceOpticalSpectrum::Visible; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_VISIBLE_SPECTRUM_FLAG = 8192;
-/// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::Bidirectional; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_BIDIRECTIONAL_FLAG = 16384;
-/// LUHDR01 flags bit identifying ReferenceOpticalConnection::UtdMultipleEdgeDiffraction; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG = 32768;
-/// LUHDR01 flags bit identifying ReferenceOpticalLightSampling::WaveTerms; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_WAVE_LIGHT_SAMPLING_FLAG = 65536;
-/// LUHDR01 flags bit identifying ReferenceOpticalPolarization::Polarimetric; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_POLARIMETRIC_FLAG = 131072;
-/// LUHDR01 flags bit identifying ReferenceOpticalPathSampling::BidirectionalLightSubpaths; always set with
-/// HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_LIGHT_SUBPATHS_FLAG = 262144;
-/// LUHDR01 flags bit identifying ReferenceOpticalEdgeBoundary::Conducting; always set with HDR_OPTICAL_FLAG.
-constexpr uint32 HDR_CONDUCTING_EDGE_FLAG = 524288;
-/// LUHDR01 flags bit identifying ReferenceVisibleNormalProposal::SphericalCap.
-constexpr uint32 HDR_SPHERICAL_CAP_VNDF_FLAG = 1048576;
+/// Lens fields of the LUHDR01 header, zero without HDR_THIN_LENS_FLAG: aperture diameter and focus distance in world
+/// units (zero focus is infinity), the blade count (uint32) and the blade rotation in radians.
+constexpr usize HDR_LENS_APERTURE_OFFSET = 216;
+constexpr usize HDR_LENS_FOCUS_OFFSET = 220;
+constexpr usize HDR_LENS_BLADE_COUNT_OFFSET = 224;
+constexpr usize HDR_LENS_BLADE_ROTATION_OFFSET = 228;
 constexpr usize HDR_SCENE_FINGERPRINT_OFFSET = 64;
 constexpr usize HDR_OPTICAL_WAVELENGTH_OFFSET = 92;
 
@@ -425,6 +414,8 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         const internal::ReferenceFiberParameters& material = inoutJob.StrandMaterial;
         data[first] = {material.Absorption.X, material.Absorption.Y, material.Absorption.Z, material.Index};
         data[first + 1] = {material.Variance, material.AzimuthalScale, material.TiltRadians, 0};
+        const math::Vector3 axisWorld = inoutJob.StrandBacklightDirectionWorld;
+        data[first + 2] = {axisWorld.X, axisWorld.Y, axisWorld.Z, inoutJob.ShouldGroupByStrand == true ? 1.0F : 0.0F};
         const usize sceneStart = first + LUDUS_REFERENCE_STRAND_MATERIAL_WORDS;
         if (internal::PackReferenceStrandScene(inoutJob.StrandScene, {data.GetData() + sceneStart, sceneWords}) ==
             false)
@@ -435,10 +426,28 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
         uniform.Tile[1] = static_cast<uint32>(sceneStart);
         uniform.Tile[2] = static_cast<uint32>(first);
     }
+    uint32 lensWord = 0;
+    if (inoutJob.Lens.RadiusWorld > 0)
+    {
+        const usize first = data.GetSize();
+        if (first >= ~uint32{0} - LUDUS_REFERENCE_LENS_WORDS ||
+            data.TryResize(first + LUDUS_REFERENCE_LENS_WORDS) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const internal::ReferenceLensFrame& lens = inoutJob.Lens;
+        data[first + LUDUS_REFERENCE_LENS_AXIS_X_WORD] = GpuVector(lens.AxisXWorld, lens.RadiusWorld);
+        data[first + LUDUS_REFERENCE_LENS_AXIS_Y_WORD] = GpuVector(lens.AxisYWorld, lens.InverseFocusDistanceWorld);
+        data[first + LUDUS_REFERENCE_LENS_FORWARD_WORD] =
+            GpuVector(lens.ForwardWorld, static_cast<float32>(lens.BladeCount));
+        lensWord = static_cast<uint32>(first) + 1;
+    }
     const usize packedBytes = (data.GetSize() + texels.GetSize()) * sizeof(math::Vector4);
     const usize pixels = usize(inoutJob.Description.Width) * inoutJob.Description.Height;
     usize zeroBytes = 0;
-    if (foundation::TryMultiply(pixels, internal::REFERENCE_COMPUTE_PIXEL_BYTES, zeroBytes) == false ||
+    if (foundation::TryMultiply(pixels,
+                                internal::GetComputePixelBytes(inoutJob.StrandScene.Spans.IsEmpty() == false),
+                                zeroBytes) == false ||
         packedBytes > cpuRemaining || zeroBytes > cpuRemaining - packedBytes)
     {
         return Status::CapacityExceeded;
@@ -455,6 +464,7 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     inputs.Texels = texelView;
     inputs.Parameters = {reinterpret_cast<const uint8*>(&uniform), sizeof(uniform)};
     inputs.Zeros = {zeros.GetData(), zeros.GetSize()};
+    inputs.LensWord = lensWord;
     inputs.CpuByteLimit = cpuRemaining - packedBytes - math::Min(zeroBytes, cpuRemaining - packedBytes);
     inputs.GpuByteLimit = gpuRemaining;
     return internal::CreateReferenceComputeJob(inputs, inoutJob);
@@ -478,9 +488,10 @@ bool SameReferenceLight(const DirectLight& a, const DirectLight& b) noexcept
     const internal::ReferenceFiberParameters& material = job.StrandMaterial;
     if (description.Spans.IsValid() == false || description.Spans.GetSize() != job.StrandScene.Spans.GetSize() ||
         description.GeometryByteBudget != job.StrandGeometryByteBudget ||
-        description.Absorption != material.Absorption || description.Index != material.Index ||
-        description.Variance != material.Variance || description.AzimuthalScale != material.AzimuthalScale ||
-        description.TiltRadians != material.TiltRadians)
+        description.BacklightDirectionWorld != job.StrandBacklightDirectionWorld ||
+        description.ShouldGroupByStrand != job.ShouldGroupByStrand || description.Absorption != material.Absorption ||
+        description.Index != material.Index || description.Variance != material.Variance ||
+        description.AzimuthalScale != material.AzimuthalScale || description.TiltRadians != material.TiltRadians)
     {
         return false;
     }
@@ -515,7 +526,7 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.Width != b.Width || d.Height != b.Height || d.MaxDepth != b.MaxDepth || d.RouletteDepth != b.RouletteDepth ||
         d.SecondaryDistance != b.SecondaryDistance || d.Environment != b.Environment ||
         a.EnvironmentOrNull != Access::GetEnvironment(b.EnvironmentTextureOrNull) || d.TextureMip != b.TextureMip ||
-        d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.LightSampling != b.LightSampling ||
+        d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.Lens != b.Lens || d.LightSampling != b.LightSampling ||
         d.MaterialProfile != b.MaterialProfile || d.VisibleNormalProposal != b.VisibleNormalProposal ||
         d.OpticalWavelengthWorld != b.OpticalWavelengthWorld || d.OpticalConnection != b.OpticalConnection ||
         d.OpticalSpectrum != b.OpticalSpectrum || d.OpticalPathSampling != b.OpticalPathSampling ||
@@ -557,6 +568,25 @@ bool SameReferenceIntegral(const ReferenceJob& a,
     }
     return true;
 }
+[[nodiscard]] bool IsReferenceLensValid(const ReferenceCaptureDescription& description) noexcept
+{
+    const ReferenceThinLens& lens = description.Lens;
+    if (math::IsFinite(lens.ApertureDiameterWorld) == false || lens.ApertureDiameterWorld < 0)
+    {
+        return false;
+    }
+    if (lens.ApertureDiameterWorld == 0)
+    {
+        return true;
+    }
+    const bool isFocusValid = lens.IsFocusedAtInfinity == true ||
+                              (math::IsFinite(lens.FocusDistanceWorld) == true && lens.FocusDistanceWorld > 0 &&
+                               math::IsFinite(1 / lens.FocusDistanceWorld) == true);
+    const bool isShapeValid = lens.BladeCount == 0 || (lens.BladeCount >= MIN_REFERENCE_APERTURE_BLADES &&
+                                                       lens.BladeCount <= MAX_REFERENCE_APERTURE_BLADES);
+    return isFocusValid == true && isShapeValid == true && math::IsFinite(lens.BladeRotationRadians) == true &&
+           description.OrthographicCamera == false && description.ProbeRays.IsEmpty() == true;
+}
 Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightSelection& lights) noexcept
 {
     if (d.Width == 0 || d.Height == 0 || d.Width > 16384 || d.Height > 16384 || d.TargetSamples == 0 ||
@@ -569,6 +599,10 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if (math::IsFinite(d.EnvironmentCoherenceWidthMeters) == false || d.EnvironmentCoherenceWidthMeters < 0 ||
         d.EnvironmentCoherenceWidthMeters > MAX_DISTANT_COHERENCE_WIDTH_METERS)
+    {
+        return Status::InvalidDescription;
+    }
+    if (IsReferenceLensValid(d) == false)
     {
         return Status::InvalidDescription;
     }
@@ -763,6 +797,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         (inoutJob.AnalyticSurfaces.IsEmpty() == false
              ? sizeof(uint32) + inoutJob.AnalyticSurfaces.GetSize() * FINGERPRINT_ANALYTIC_BYTES
              : 0) +
+        GetMaskFingerprintBytes(inoutJob.AnalyticSurfaces) +
         (inoutJob.VoxelWords.GetSize() + inoutJob.FieldWords.GetSize()) * sizeof(math::Vector4) +
         FINGERPRINT_ENVIRONMENT_BYTES +
         (inoutJob.EnvironmentOrNull != nullptr ? 2 * sizeof(uint64) + 2 * sizeof(uint32) : 0) +
@@ -996,6 +1031,17 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
             vector(column);
         }
         vector(analytic.Surface.ShapeToWorld.Translation);
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            const content::scene_format::PlanarMaskBoundaries boundaries =
+                content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask);
+            word(boundaries.Count);
+            word(boundaries.IsOpenBelow == true ? 1 : 0);
+            for (uint32 index = 0; index < boundaries.Count; ++index)
+            {
+                scalar(boundaries.ValuesLocal[index]);
+            }
+        }
     }
     for (const Array<math::Vector4>* const words : {&inoutJob.VoxelWords, &inoutJob.FieldWords})
     {
@@ -1063,7 +1109,7 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         const foundation::Fingerprint128 geometry =
             foundation::StableFingerprint128({packedSpans, spans.GetSize() * sizeof(ReferenceStrandSpan)});
         constexpr usize PAIR_BYTES = 2 * sizeof(uint64);
-        constexpr usize MATERIAL_SCALARS = 7;
+        constexpr usize MATERIAL_SCALARS = 11;
         constexpr usize STRAND_SIGNATURE_BYTES = 2 * PAIR_BYTES + MATERIAL_SCALARS * sizeof(float32);
         StaticArray<uint8, STRAND_SIGNATURE_BYTES> signature;
         usize at = 0;
@@ -1079,7 +1125,11 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
                                     material.Index,
                                     material.Variance,
                                     material.AzimuthalScale,
-                                    material.TiltRadians})
+                                    material.TiltRadians,
+                                    inoutJob.StrandBacklightDirectionWorld.X,
+                                    inoutJob.StrandBacklightDirectionWorld.Y,
+                                    inoutJob.StrandBacklightDirectionWorld.Z,
+                                    inoutJob.ShouldGroupByStrand == true ? 1.0F : 0.0F})
         {
             PutFloat(signature.GetData() + at, value);
             at += sizeof(value);
@@ -1761,6 +1811,15 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         {
             return Status::InvalidDescription;
         }
+        constexpr float32 UNIT_LENGTH_TOLERANCE = 0.00001F;
+        const math::Vector3 axisWorld = strands.BacklightDirectionWorld;
+        if (math::IsFinite(axisWorld) == false ||
+            (axisWorld != math::Vector3{} && math::Abs(math::Length(axisWorld) - 1) > UNIT_LENGTH_TOLERANCE))
+        {
+            return Status::InvalidDescription;
+        }
+        job->StrandBacklightDirectionWorld = axisWorld;
+        job->ShouldGroupByStrand = strands.ShouldGroupByStrand;
         job->StrandGeometryByteBudget = strands.GeometryByteBudget;
         const usize geometryBudget = math::Min(strands.GeometryByteBudget, remaining - fixed);
         status = internal::BuildReferenceStrandScene(strands.Spans, geometryBudget, job->StrandScene);
@@ -1969,6 +2028,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
         }
         ++job->Scene.InstanceCount;
     }
+    job->Scene.HasDielectric = internal::HasReferenceDielectric(job->Scene);
     status =
         isOracle == true ? internal::BuildReferenceBvh(job->Scene) : internal::BuildReferencePlaneIndex(job->Scene);
     if (status != Status::Ready)
@@ -2298,12 +2358,7 @@ Status Renderer::CopyReferencePixelRange(ReferenceCapture capture,
     }
     for (usize i = 0; i < count; ++i)
     {
-        const internal::ReferenceAccumulator& pixel = pixels[firstPixel + i];
-        const float32 weight = pixel.Samples == 0 ? 0.0F : 1 / static_cast<float32>(pixel.Samples);
-        const math::Vector3 emission = pixel.Emission.Value * weight;
-        const math::Vector3 direct = pixel.Direct.Value * weight;
-        const math::Vector3 indirect = pixel.Indirect.Value * weight;
-        outPixels[i] = {emission + direct + indirect, emission, direct, indirect, pixel.Samples};
+        outPixels[i] = internal::ComputeReferencePixel(pixels[firstPixel + i]);
     }
     return Status::Ready;
 }
@@ -2345,6 +2400,10 @@ ReferenceQuery(ReferenceJob& job, rhi::RayQueryProgram program, ReferenceTravers
                 }
             }
             return Status::Failed;
+        }
+        if (job.Stage == ReferenceStage::Panes)
+        {
+            continue; // A segment's walk through panes belongs to its visibility query, which was counted already.
         }
         if (job.Rays[i].VisibilityOnly != 0)
         {
@@ -2407,6 +2466,80 @@ Status ReferenceRead(ReferenceJob& job, ReferenceTraversal traversal) noexcept
         return read;
     }
     return rhi::Destroy(job.Device, job.Batch);
+}
+// Apply the closest hits of the shadow segments that cross panes. False records the failing path.
+bool AdvanceReferencePanes(ReferenceJob& inoutJob) noexcept
+{
+    for (usize i = 0; i < inoutJob.PathCount; ++i)
+    {
+        internal::ReferencePath& path = inoutJob.Paths[i];
+        for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
+        {
+            if (path.CanCrossPanes[shadow] == false)
+            {
+                continue;
+            }
+            internal::ReferencePaneWalk& walk = path.PaneWalks[shadow];
+            rhi::RayResult hit = inoutJob.Hits[path.ShadowQueries[shadow]];
+            if (inoutJob.Info.Traversal == ReferenceTraversal::NativeQueries && hit.Hit == 1)
+            {
+                internal::ResolveReferenceNativeTie(inoutJob.Scene, walk.Ray, hit);
+            }
+            const internal::ReferencePaneStep step = internal::AdvanceReferencePaneWalk(inoutJob.Scene, hit, walk);
+            if (step == internal::ReferencePaneStep::Failed)
+            {
+                ++inoutJob.Info.InvalidContributions;
+                inoutJob.Info.FailurePixel = path.Pixel;
+                inoutJob.Info.FailureDepth = path.Depth;
+                inoutJob.Info.FailureSample = path.Sample;
+                inoutJob.Info.Failure = ReferenceFailure::InvalidShadowSegment;
+                return false;
+            }
+            if (step != internal::ReferencePaneStep::Continue)
+            {
+                internal::FinishReferencePaneWalk(step, shadow, inoutJob.Info, path);
+                path.CanCrossPanes[shadow] = false;
+            }
+        }
+    }
+    return true;
+}
+// Add every resolved shadow contribution, then prepare the next vertex of each continuing path.
+Status ResolveReferenceShadows(ReferenceJob& inoutJob) noexcept
+{
+    for (usize i = 0; i < inoutJob.PathCount; ++i)
+    {
+        internal::ReferencePath& path = inoutJob.Paths[i];
+        for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
+        {
+            const float32 transmittance = path.ShadowTransmittances[shadow];
+            if (transmittance <= 0)
+            {
+                continue;
+            }
+            const math::Vector3 transmitted = path.PendingDirects[shadow] * transmittance;
+            if (path.DirectDepth == 0)
+            {
+                path.Direct = path.Direct + transmitted;
+            }
+            else
+            {
+                path.Indirect = path.Indirect + transmitted;
+            }
+        }
+        path.ShadowCount = 0;
+        if (path.HasNext == false)
+        {
+            continue;
+        }
+        path.Ray = path.Next;
+        const Status prepared = internal::PrepareReferenceVertex(inoutJob, inoutJob.Info, path, path.NextHit);
+        if (prepared != Status::Ready)
+        {
+            return prepared;
+        }
+    }
+    return Status::Ready;
 }
 bool FiniteReferenceSum(const internal::ReferenceSum& sum) noexcept
 {
@@ -2583,34 +2716,65 @@ Status Renderer::AdvanceReferenceCapture(ReferenceCapture handle, rhi::SurfaceHa
                 {
                     return fail(Status::Failed);
                 }
-                if (hit == 0)
-                {
-                    if (path.DirectDepth == 0)
-                    {
-                        path.Direct = path.Direct + path.PendingDirects[shadow];
-                    }
-                    else
-                    {
-                        path.Indirect = path.Indirect + path.PendingDirects[shadow];
-                    }
-                }
+                path.ShadowTransmittances[shadow] = hit == 0 ? 1.0F : 0.0F;
+                path.CanCrossPanes[shadow] = hit == 1 && path.CanCrossPanes[shadow] == true;
             }
-            path.ShadowCount = 0;
-            if (path.NextQuery != ~usize{0})
+            path.HasNext = path.NextQuery != ~usize{0};
+            if (path.HasNext == true)
             {
-                path.Ray = path.Next;
-                const Status prepared = internal::PrepareReferenceVertex(job, job.Info, path, job.Hits[path.NextQuery]);
-                if (prepared != Status::Ready)
-                {
-                    return fail(prepared);
-                }
+                path.NextHit = job.Hits[path.NextQuery];
             }
-            else
+            path.NextQuery = ~usize{0};
+        }
+        job.Stage = ReferenceStage::Panes;
+    }
+    if (job.Stage == ReferenceStage::Panes)
+    {
+        // Visibility queries promise no hit identity, so every segment that may cross panes walks from its start.
+        job.QueryCount = 0;
+        for (usize i = 0; i < job.PathCount; ++i)
+        {
+            internal::ReferencePath& path = job.Paths[i];
+            for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
             {
-                path.HasNext = false;
+                path.ShadowQueries[shadow] = ~usize{0};
+                if (path.CanCrossPanes[shadow] == true)
+                {
+                    path.ShadowQueries[shadow] = job.QueryCount;
+                    job.Rays[job.QueryCount++] = path.PaneWalks[shadow].Ray;
+                }
             }
         }
-        job.Stage = ReferenceStage::Bounce;
+        if (job.QueryCount == 0)
+        {
+            const Status resolved = ResolveReferenceShadows(job);
+            if (resolved != Status::Ready)
+            {
+                return fail(resolved);
+            }
+            job.Stage = ReferenceStage::Bounce;
+            return Status::Pending;
+        }
+        const Status status = ReferenceQuery(job, state.Program, state.Options.Traversal, state.Options.RayByteBudget);
+        if (Accepted(status) == false)
+        {
+            return fail(status);
+        }
+        job.Stage = ReferenceStage::WaitPanes;
+        return Status::Pending;
+    }
+    if (job.Stage == ReferenceStage::WaitPanes)
+    {
+        const Status status = ReferenceRead(job, state.Options.Traversal);
+        if (status == Status::Pending)
+        {
+            return status;
+        }
+        if (status != Status::Ready || AdvanceReferencePanes(job) == false)
+        {
+            return fail(status == Status::Ready ? Status::Failed : status);
+        }
+        job.Stage = ReferenceStage::Panes;
         return Status::Pending;
     }
     if (job.Stage == ReferenceStage::Commit)
@@ -2785,41 +2949,11 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
     Put32(output + 32, job.Description.TargetSamples);
     Put32(output + 36, job.Description.MaxDepth);
     Put32(output + 40, job.Description.RouletteDepth);
-    const uint32 flags =
-        (job.Info.Traversal == ReferenceTraversal::CpuOracle ? 1U : 0U) |
-        (job.Info.Traversal == ReferenceTraversal::GpuCompute ? HDR_GPU_COMPUTE_FLAG : 0U) |
-        (job.Description.CenterRays ? 2U : 0U) | (job.Description.OrthographicCamera ? 4U : 0U) |
-        (job.Description.ReverseZ ? 8U : 0U) | (job.Description.InfiniteFar ? 16U : 0U) |
-        (job.Info.Complete == false ? 32U : 0U) |
-        (internal::IsReferenceResampled(job.Description.LightSampling) == true ? HDR_RESAMPLED_LIGHT_FLAG : 0U) |
-        (job.Description.OpticalWavelengthWorld > 0 ? HDR_OPTICAL_FLAG : 0U) |
-        (internal::HasReferenceMedium(job.Medium) == true ? HDR_MEDIUM_FLAG : 0U) |
-        (job.Description.MaterialProfile == ReferenceMaterialProfile::MultipleScatteringGgx
-             ? HDR_MULTIPLE_SCATTERING_FLAG
-             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::UtdEdgeDiffraction ? HDR_UTD_CONNECTION_FLAG
-                                                                                             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::FraunhoferEdgeDiffraction
-             ? HDR_FRAUNHOFER_CONNECTION_FLAG
-             : 0U) |
-        (job.Description.OpticalConnection == ReferenceOpticalConnection::UtdMultipleEdgeDiffraction
-             ? HDR_UTD_MULTIPLE_EDGE_CONNECTION_FLAG
-             : 0U) |
-        (job.Description.OpticalSpectrum == ReferenceOpticalSpectrum::Visible ? HDR_VISIBLE_SPECTRUM_FLAG : 0U) |
-        (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::Bidirectional ? HDR_BIDIRECTIONAL_FLAG
-                                                                                            : 0U) |
-        (job.Description.OpticalPathSampling == ReferenceOpticalPathSampling::BidirectionalLightSubpaths
-             ? HDR_LIGHT_SUBPATHS_FLAG
-             : 0U) |
-        (job.Description.OpticalLightSampling == ReferenceOpticalLightSampling::WaveTerms ? HDR_WAVE_LIGHT_SAMPLING_FLAG
-                                                                                          : 0U) |
-        (job.Description.OpticalPolarization == ReferenceOpticalPolarization::Polarimetric ? HDR_POLARIMETRIC_FLAG
-                                                                                           : 0U) |
-        (job.Description.OpticalEdgeBoundary == ReferenceOpticalEdgeBoundary::Conducting ? HDR_CONDUCTING_EDGE_FLAG
-                                                                                         : 0U) |
-        (job.Description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap
-             ? HDR_SPHERICAL_CAP_VNDF_FLAG
-             : 0U);
+    const uint32 flags = internal::ComputeReferenceHdrFlags(job.Description,
+                                                            job.Info.Traversal,
+                                                            job.Info.Complete,
+                                                            internal::HasReferenceMedium(job.Medium));
+    LUDUS_ASSERT(internal::AreReferenceHdrFlagsValid(flags) == true);
     Put32(output + 44, flags);
     Put64(output + 48, job.Description.Seed);
     Put64(output + 56, job.Info.Revision);
@@ -2856,15 +2990,22 @@ Renderer::EncodeReferenceHdr(ReferenceCapture handle, uint8* output, usize capac
         PutFloat(output + HDR_MEDIUM_SCATTERING_OFFSET + 2 * sizeof(float32), job.Medium.ScatteringPerWorld.Z);
         Put32(output + HDR_MEDIUM_PHASE_OFFSET, static_cast<uint32>(job.Medium.Phase));
     }
+    if (job.Description.Lens.ApertureDiameterWorld > 0)
+    {
+        const ReferenceThinLens& lens = job.Description.Lens;
+        PutFloat(output + HDR_LENS_APERTURE_OFFSET, lens.ApertureDiameterWorld);
+        PutFloat(output + HDR_LENS_FOCUS_OFFSET, lens.IsFocusedAtInfinity == true ? 0 : lens.FocusDistanceWorld);
+        Put32(output + HDR_LENS_BLADE_COUNT_OFFSET, lens.BladeCount);
+        PutFloat(output + HDR_LENS_BLADE_ROTATION_OFFSET, lens.BladeCount == 0 ? 0 : lens.BladeRotationRadians);
+    }
     for (usize i = 0; i < job.Pixels.GetSize(); ++i)
     {
-        const auto& pixel = job.Pixels[i];
-        const auto scale = pixel.Samples == 0 ? 0.0F : 1 / float32(pixel.Samples);
-        const auto radiance = (pixel.Emission.Value + pixel.Direct.Value + pixel.Indirect.Value) * scale;
+        // The file holds the bits that CopyReferencePixels returns.
+        const ReferencePixel pixel = internal::ComputeReferencePixel(job.Pixels[i]);
         auto* target = output + headerBytes + i * pixelBytes;
-        PutFloat(target, radiance.X);
-        PutFloat(target + 4, radiance.Y);
-        PutFloat(target + 8, radiance.Z);
+        PutFloat(target, pixel.Radiance.X);
+        PutFloat(target + sizeof(float32), pixel.Radiance.Y);
+        PutFloat(target + 2 * sizeof(float32), pixel.Radiance.Z);
         Put32(target + 12, pixel.Samples);
     }
     written = size;

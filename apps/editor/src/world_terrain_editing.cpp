@@ -6,9 +6,13 @@
 #include "internal/render_preview.h"
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_celestial_light.h"
+#include "internal/world_foliage.h"
+#include "internal/world_foliage_cook.h"
+#include "internal/world_foliage_scene.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_analysis.h"
 #include "internal/world_terrain_cook.h"
+#include "internal/world_terrain_foliage_editor.h"
 #include "internal/world_terrain_geography.h"
 #include "internal/world_terrain_landform_editor.h"
 #include "internal/world_terrain_landforms.h"
@@ -47,6 +51,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringList>
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -89,6 +94,22 @@ const PreviewMesh* FindTerrainMeshOrNull(const RenderScene& scene, const QString
     return nullptr;
 }
 
+/// Uniform scale of a drawn terrain, which its foliage follows. The panel edits the recipe and keeps the transform. One
+/// without a drawn terrain or an even scale, whose own message then names the transform to change.
+float32 GetTerrainFoliageScale(const RenderScene& scene, const QString& key)
+{
+    float32 scale = 1;
+    QString error;
+    for (const PreviewObject& object : scene.Objects)
+    {
+        if (object.Id == key && TryGetWorldFoliageScale(object.Transform, scale, error) == true)
+        {
+            return scale;
+        }
+    }
+    return 1;
+}
+
 QString FormatTerrainNumber(const QString& key, float64 value)
 {
     if (key == QStringLiteral("seed") || key == QStringLiteral("samples"))
@@ -124,11 +145,11 @@ public:
           PaintSurface(new QCheckBox(QStringLiteral("Paint surface materials"), this)),
           LayeredMaterials(new QCheckBox(QStringLiteral("Layered materials"), this)),
           Rivers(new QCheckBox(QStringLiteral("Carve rivers"), this)), Water(new WorldTerrainWaterEditor(this)),
-          Routes(new WorldTerrainRouteEditor(this)), Repair(new QPushButton(this)), ChangeInfo(new QLabel(this)),
-          Sculpt(new QComboBox(this)), PaintMaterial(new QComboBox(this)),
-          PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)), BrushRadius(new QDoubleSpinBox(this)),
-          BrushHeight(new QDoubleSpinBox(this)), BrushDelta(new QDoubleSpinBox(this)),
-          BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
+          Routes(new WorldTerrainRouteEditor(this)), Foliage(new WorldTerrainFoliageEditor(this)),
+          Repair(new QPushButton(this)), ChangeInfo(new QLabel(this)), Sculpt(new QComboBox(this)),
+          PaintMaterial(new QComboBox(this)), PickHeight(new QPushButton(QStringLiteral("Pick from surface"), this)),
+          BrushRadius(new QDoubleSpinBox(this)), BrushHeight(new QDoubleSpinBox(this)),
+          BrushDelta(new QDoubleSpinBox(this)), BrushStrength(new QDoubleSpinBox(this)), Rise(new QDoubleSpinBox(this)),
           ShowSlope(new QCheckBox(QStringLiteral("Show slope at cursor"), this)),
           CookedPages(new QCheckBox(QStringLiteral("Show cooked pages"), this)), CookedInfo(new QLabel(this)),
           mForm(new QFormLayout), mPresetRow(new QWidget(this))
@@ -236,6 +257,8 @@ public:
         mForm->addRow(Water);
         Routes->setObjectName(QStringLiteral("worldTerrainRoutes"));
         mForm->addRow(Routes);
+        Foliage->setObjectName(QStringLiteral("worldTerrainFoliage"));
+        mForm->addRow(Foliage);
         Sculpt->setObjectName(QStringLiteral("worldTerrainSculptBrush"));
         Sculpt->addItem(QStringLiteral("Off"), static_cast<int32>(TerrainBrush::Off));
         Sculpt->addItem(QStringLiteral("Flatten"), static_cast<int32>(TerrainBrush::Flatten));
@@ -375,7 +398,12 @@ public:
         const QSignalBlocker pickBlock(PickHeight);
         Sculpt->setCurrentIndex(0);
         PickHeight->setChecked(false);
-        mForm->setRowVisible(Sculpt, name.isEmpty() == false);
+        for (int32 row = 0; row < mForm->rowCount(); ++row)
+        {
+            mForm->setRowVisible(row, true);
+        }
+        mForm->setRowVisible(Foliage, IsPaintingFoliage);
+        mForm->setRowVisible(Sculpt, name.isEmpty() == false && IsPaintingFoliage == false);
         Sculpt->setEnabled(false);
         const QString shape = mInitialRecipe.value(QStringLiteral("shape")).toString();
         const bool hasSampledSource = shape == SAMPLED_TERRAIN_SHAPE;
@@ -421,6 +449,8 @@ public:
             Landforms->SetRecipe(mInitialRecipe);
             const QSignalBlocker routesBlock(Routes);
             Routes->SetRecipe(mInitialRecipe);
+            const QSignalBlocker foliageBlock(Foliage);
+            Foliage->SetRecipe(mInitialRecipe);
             IsProposalQueued = false;
         }
         ReadyPositionsMesh.clear();
@@ -441,10 +471,13 @@ public:
                       mInitialRecipe.value(QStringLiteral("minimumElevation")).toDouble());
         Fields.value(QStringLiteral("relief"))
             ->setToolTip(QStringLiteral("The configured elevation range in metres above the base."));
-        Title->setText(name.isEmpty() == true ? QStringLiteral("Add Terrain")
-                                              : QStringLiteral("Terrain · %1 · Source").arg(name));
-        Commit->setText(name.isEmpty() == true ? QStringLiteral("Create Terrain")
-                                               : QStringLiteral("Apply Source Changes"));
+        Title->setText(name.isEmpty() == true      ? QStringLiteral("Add Terrain")
+                       : IsPaintingFoliage == true ? QStringLiteral("Paint Foliage · %1").arg(name)
+                                                   : QStringLiteral("Terrain · %1 · Source").arg(name));
+        Commit->setText(name.isEmpty() == true      ? QStringLiteral("Create Terrain")
+                        : IsPaintingFoliage == true ? QStringLiteral("Apply Layer Settings")
+                                                    : QStringLiteral("Apply Source Changes"));
+        Mode->setVisible(IsPaintingFoliage == false);
         Compare->setVisible(name.isEmpty() == false);
         Compare->setEnabled(false);
         Frame->setEnabled(false);
@@ -455,6 +488,17 @@ public:
 
     void UpdateFields()
     {
+        if (IsPaintingFoliage == true)
+        {
+            // The dock shows the plants alone; Edit Terrain owns the ground below them.
+            for (int32 row = 0; row < mForm->rowCount(); ++row)
+            {
+                mForm->setRowVisible(row, false);
+            }
+            mForm->setRowVisible(Foliage, true);
+            mForm->setRowVisible(ShowSlope, Foliage->IsBrushing());
+            return;
+        }
         const bool isFlat = Mode->currentIndex() == FLAT_TAB;
         const bool isImport = Mode->currentIndex() == IMPORT_TAB;
         const bool hasSampledSource = isImport == true && mHasSampledSource == true;
@@ -583,6 +627,7 @@ public:
         Water->WriteRecipe(recipe);
         Landforms->WriteRecipe(recipe);
         Routes->WriteRecipe(recipe);
+        Foliage->WriteRecipe(recipe);
         SetTerrainRecipeVersion(recipe);
         for (QMap<QString, QLineEdit*>::const_iterator field = Fields.constBegin(); field != Fields.constEnd(); ++field)
         {
@@ -738,8 +783,24 @@ public:
         return 0;
     }
 
+    /// Whether a drag on the terrain makes a sculpt, paint or foliage stroke.
+    [[nodiscard]] bool HasStrokeTool() const
+    {
+        return GetBrush() != TerrainBrush::Off || Foliage->IsBrushing() == true;
+    }
+
+    [[nodiscard]] float32 GetBrushRadius() const
+    {
+        return Foliage->GetTool() != WorldFoliageTool::Off ? Foliage->GetRadius()
+                                                           : static_cast<float32>(BrushRadius->value());
+    }
+
     [[nodiscard]] bool AppendStroke(QJsonObject& inoutRecipe, const QJsonArray& points, QString& outError) const
     {
+        if (Foliage->IsBrushing() == true)
+        {
+            return Foliage->AppendStroke(points, inoutRecipe, outError);
+        }
         return AppendTerrainStroke(inoutRecipe,
                                    points,
                                    static_cast<float32>(BrushRadius->value()),
@@ -770,6 +831,7 @@ public:
         Water->setEnabled(isPending == false);
         Landforms->setEnabled(isPending == false);
         Routes->setEnabled(isPending == false);
+        Foliage->setEnabled(isPending == false);
         BrushRadius->setEnabled(isPending == false);
         BrushHeight->setEnabled(isPending == false);
         BrushDelta->setEnabled(isPending == false);
@@ -788,14 +850,17 @@ public:
         if (recipe.isEmpty() == false)
         {
             mInitialRecipe = recipe;
+            const QSignalBlocker foliageBlock(Foliage);
+            Foliage->RebaseRecipe(recipe);
         }
     }
 
-    /// Whether the next click on the terrain places water or part of the planned routes, or uses the landform tool.
+    /// Whether the next click on the terrain places water or part of the planned routes, uses the landform tool or
+    /// inspects a plant.
     [[nodiscard]] bool IsPlacing() const
     {
         return Water->IsPlacing() == true || Routes->IsPlacing() == true ||
-               Landforms->GetTool() != TerrainLandformTool::Off;
+               Landforms->GetTool() != TerrainLandformTool::Off || Foliage->GetTool() == WorldFoliageTool::Inspect;
     }
 
     void StopPlacing()
@@ -803,6 +868,7 @@ public:
         Water->StopPlacing();
         Routes->StopPlacing();
         Landforms->StopTool();
+        Foliage->StopTool();
     }
 
     void ClearRepair()
@@ -811,11 +877,13 @@ public:
         Repair->hide();
     }
 
-    /// Offer the change that resolves a failed draft's guide or water conflict, if one does.
-    void OfferRepair(const QJsonObject& recipe)
+    /// Offer the change that resolves a failed draft's guide, water or foliage conflict, if one does.
+    /// @param foliageScale Uniform scale of the terrain's World transform.
+    void OfferRepair(const QJsonObject& recipe, float32 foliageScale)
     {
         content::terrain::TerrainLandformConflict landform;
         IsLandformRepair = FindTerrainLandformConflict(recipe, landform);
+        IsFoliageRepair = false;
         bool isRepairable = false;
         if (IsLandformRepair == true)
         {
@@ -828,6 +896,13 @@ public:
             content::terrain::TerrainWaterwayConflict water;
             isRepairable = FindTerrainWaterConflict(recipe, water) == true &&
                            ProposeTerrainWaterRepair(recipe, water, DraftRepair) == true;
+            if (isRepairable == false)
+            {
+                const uint64 domainId = QRandomGenerator::system()->generate64();
+                IsFoliageRepair =
+                    ProposeWorldFoliageRepair(recipe, domainId == 0 ? 1 : domainId, foliageScale, DraftRepair);
+                isRepairable = IsFoliageRepair;
+            }
         }
         if (isRepairable == true)
         {
@@ -869,6 +944,7 @@ public:
         StrokeRecipe = {};
         StrokeBaseScene = {};
         IsStrokeLive = false;
+        IsFoliageStep = false;
         LiveTimer.stop();
         SetStrokePending(false);
     }
@@ -933,6 +1009,7 @@ public:
     QCheckBox* Rivers;
     WorldTerrainWaterEditor* Water;
     WorldTerrainRouteEditor* Routes;
+    WorldTerrainFoliageEditor* Foliage;
     QPushButton* Repair;
     QLabel* ChangeInfo;
     QComboBox* Sculpt;
@@ -973,6 +1050,8 @@ public:
     qsizetype RemovedLandforms = 0;
     /// Places, routes and protected areas a smaller footprint cuts from the ready draft.
     qsizetype RemovedRoutes = 0;
+    /// Foliage strokes a smaller footprint cuts from the ready draft.
+    qsizetype RemovedFoliage = 0;
     /// The change the Repair button offers; its recipe is empty while there is none.
     TerrainRepair DraftRepair;
     /// Positions of the last ready view, to measure what the next one changes.
@@ -1006,6 +1085,12 @@ public:
     bool IsStrokeLive = false;
     /// DraftRepair changes the landform guides instead of the water.
     bool IsLandformRepair = false;
+    /// DraftRepair changes the foliage, or the cell shape it needs.
+    bool IsFoliageRepair = false;
+    /// The panel is the Paint Foliage dock: it shows only the plants and stays open after an edit.
+    bool IsPaintingFoliage = false;
+    /// StrokeRecipe holds a layer or plant change instead of a stroke.
+    bool IsFoliageStep = false;
     /// The author asked for a network proposal that has not started yet.
     bool IsProposalQueued = false;
     /// The request in flight previews a live stroke.
@@ -1146,6 +1231,19 @@ void WorldWorkspace::initializeTerrainAuthoring()
         }
         applyTerrainInteraction();
     });
+    connect(panel->Foliage, &WorldTerrainFoliageEditor::Edited, this, changeSource);
+    connect(panel->Foliage, &WorldTerrainFoliageEditor::StepRequested, this, &WorldWorkspace::queueTerrainFoliageStep);
+    connect(panel->Foliage, &WorldTerrainFoliageEditor::LinesChanged, this, [this]() { applyTerrainInteraction(); });
+    connect(panel->Foliage, &WorldTerrainFoliageEditor::ToolChanged, this, [this, panel]() {
+        // The gesture belongs to the brush and layer it started with.
+        cancelTerrainBrushGesture();
+        panel->UpdateFields();
+        applyTerrainInteraction();
+        if (panel->ReadySequence == panel->Sequence)
+        {
+            panel->Status->setText(panel->Foliage->DescribeTool());
+        }
+    });
     connect(panel->Routes, &WorldTerrainRouteEditor::Edited, this, changeSource);
     connect(panel->Routes, &WorldTerrainRouteEditor::LinesChanged, this, [this]() { applyTerrainInteraction(); });
     connect(panel->Routes, &WorldTerrainRouteEditor::ProposalRequested, this, &WorldWorkspace::proposeTerrainRoutes);
@@ -1285,6 +1383,9 @@ void WorldWorkspace::initializeTerrainAuthoring()
         connect(&viewport->GetEditTerrainAction(), &QAction::triggered, this, [this]() {
             showTerrainAuthoring(Selected_);
         });
+        connect(&viewport->GetPaintFoliageAction(), &QAction::triggered, this, [this]() {
+            showTerrainAuthoring(Selected_, true);
+        });
         ViewportObjectInteraction& interaction = viewport->GetObjectInteraction();
         connect(&interaction,
                 &ViewportObjectInteraction::TerrainStrokeChanged,
@@ -1338,6 +1439,12 @@ void WorldWorkspace::initializeTerrainAuthoring()
                         panel->Routes->PlaceAt(positionMesh);
                         return;
                     }
+                    if (panel->Foliage->GetTool() == WorldFoliageTool::Inspect)
+                    {
+                        panel->Foliage->InspectAt(positionMesh,
+                                                  GetRenderPreview().Scene().Foliage.value(panel->ReadyKey));
+                        return;
+                    }
                     if (panel->Landforms->GetTool() == TerrainLandformTool::Inspect)
                     {
                         inspectTerrainLandforms(positionMesh);
@@ -1383,6 +1490,7 @@ void WorldWorkspace::initializeTerrainAuthoring()
     mEntityMenu->addSeparator();
     mEntityMenu->addAction(&Render_->GetViewport().GetAddTerrainAction());
     mEntityMenu->addAction(&Render_->GetViewport().GetEditTerrainAction());
+    mEntityMenu->addAction(&Render_->GetViewport().GetPaintFoliageAction());
     QAction* analysis = mEntityMenu->addAction(QStringLiteral("Analyze terrain mesh…"));
     analysis->setObjectName(QStringLiteral("worldAnalyzeTerrain"));
     connect(analysis, &QAction::triggered, this, [this]() {
@@ -1391,7 +1499,8 @@ void WorldWorkspace::initializeTerrainAuthoring()
     connect(Render_, &RenderPanel::Loaded, this, &WorldWorkspace::terrainBoundLoaded);
     connect(&Render_->Preview(), &RenderPreview::FrameReady, this, [this, panel]() {
         if (panel->Stage == WorldTerrainPanel::Request::DrawingWorld &&
-            panel->DrawingIdentity == Render_->Preview().Scene().Identity)
+            panel->DrawingIdentity == Render_->Preview().Scene().Identity &&
+            Render_->Preview().HasCurrentSceneFrame() == true)
         {
             finishTerrainPreview(true);
         }
@@ -1471,10 +1580,12 @@ void WorldWorkspace::updateTerrainActions()
         viewport->GetAddTerrainAction().setEnabled(canOpen == true && mAddEntity->isEnabled() == true);
         viewport->GetEditTerrainAction().setVisible(isTerrainSelected);
         viewport->GetEditTerrainAction().setEnabled(canOpen == true && isTerrainSelected == true);
+        viewport->GetPaintFoliageAction().setVisible(isTerrainSelected);
+        viewport->GetPaintFoliageAction().setEnabled(canOpen == true && isTerrainSelected == true);
     }
 }
 
-void WorldWorkspace::showTerrainAuthoring(const QString& key)
+void WorldWorkspace::showTerrainAuthoring(const QString& key, bool isPaintingFoliage)
 {
     if (Document_.Loaded() == false || Document_.HasBuiltInTerrain() == false || Pending_ == true ||
         IsPlayingInViewport() == true || isSceneWorkerActive() == true ||
@@ -1497,6 +1608,7 @@ void WorldWorkspace::showTerrainAuthoring(const QString& key)
     panel.WorldGeneration = DocumentGeneration_;
     panel.Transform = {};
     panel.IsOpen = true;
+    panel.IsPaintingFoliage = isPaintingFoliage;
     panel.IsComparing = false;
     panel.HasConflict = false;
     panel.ClearStroke();
@@ -1532,7 +1644,7 @@ void WorldWorkspace::queueTerrainPreview()
     {
         panel.PickHeight->setChecked(false);
     }
-    if (panel.GetBrush() != TerrainBrush::Off)
+    if (panel.HasStrokeTool() == true)
     {
         applyTerrainInteraction();
     }
@@ -1594,6 +1706,7 @@ void WorldWorkspace::prepareTerrainPreview()
     panel.RemovedWater = RemoveClippedTerrainWaterways(panel.GetCommittedRecipe(), recipe);
     panel.RemovedLandforms = RemoveClippedTerrainLandforms(panel.GetCommittedRecipe(), recipe);
     panel.RemovedRoutes = RemoveClippedTerrainRoutes(panel.GetCommittedRecipe(), recipe);
+    panel.RemovedFoliage = RemoveClippedWorldFoliage(panel.GetCommittedRecipe(), recipe);
     panel.Candidate = Document_;
     panel.CandidateKey = panel.Target;
     QString error;
@@ -1652,8 +1765,8 @@ void WorldWorkspace::terrainBoundLoaded(bool isAccepted)
         finishTerrainPreview(false, Render_->GetLoadError());
         return;
     }
-    if (PreviewViewport::CanPresent() == false ||
-        (Render_->Preview().FrameAvailable() == true && Render_->Preview().Scene().Identity == panel.PriorIdentity))
+    if (PreviewViewport::CanPresent() == false || (Render_->Preview().HasCurrentSceneFrame() == true &&
+                                                   Render_->Preview().Scene().Identity == panel.PriorIdentity))
     {
         finishTerrainPreview(true);
         return;
@@ -1705,6 +1818,7 @@ void WorldWorkspace::finishTerrainPreview(bool isAccepted, const QString& error)
         const bool hasLiveStroke = panel.IsStrokeLive;
         const bool hasStroke = panel.StrokeRecipe.isEmpty() == false;
         panel.ClearStroke();
+        panel.Foliage->DropStroke();
         if (hasLiveStroke == true)
         {
             cancelTerrainBrushGesture();
@@ -1726,7 +1840,8 @@ void WorldWorkspace::finishTerrainPreview(bool isAccepted, const QString& error)
         // A refused stroke is dropped, so only the source draft has something left to repair.
         if (hasStroke == false && panel.IsComparing == false)
         {
-            panel.OfferRepair(GetTerrainRecipe(panel.Candidate, panel.CandidateKey));
+            panel.OfferRepair(GetTerrainRecipe(panel.Candidate, panel.CandidateKey),
+                              GetTerrainFoliageScale(GetRenderPreview().Scene(), panel.CandidateKey));
         }
         applyTerrainInteraction();
         return;
@@ -1787,6 +1902,7 @@ void WorldWorkspace::finishTerrainPreview(bool isAccepted, const QString& error)
         updateTerrainLandforms();
     }
     updateTerrainCookedPages();
+    updateTerrainFoliage();
     updateTerrainRoutes();
     updateViewportInteraction();
     if (panel.ShouldFrame == true)
@@ -1958,7 +2074,7 @@ void WorldWorkspace::previewTerrainStroke(const QJsonArray& points)
     // Only a press on the ready committed view starts a live stroke; later points extend it.
     if (panel.IsStrokeLive == false &&
         (points.size() != 1 || panel.IsOpen == false || panel.Sculpt->isEnabled() == false ||
-         panel.GetBrush() == TerrainBrush::Off || panel.ReadySequence != panel.Sequence ||
+         panel.HasStrokeTool() == false || panel.ReadySequence != panel.Sequence ||
          panel.ReadyRecipe != panel.GetCommittedRecipe() || panel.Target != Selected_))
     {
         return;
@@ -1979,7 +2095,8 @@ void WorldWorkspace::previewTerrainStroke(const QJsonArray& points)
             panel.StrokeBaseScene = Render_->Preview().Scene();
         }
         panel.SetStrokePending(true);
-        panel.Status->setText(panel.GetBrush() == TerrainBrush::Paint
+        panel.Status->setText(panel.Foliage->IsBrushing() == true ? panel.Foliage->DescribeLiveStroke()
+                              : panel.GetBrush() == TerrainBrush::Paint
                                   ? QStringLiteral("Painting… Release keeps the stroke.")
                                   : QStringLiteral("Sculpting… Release keeps the stroke."));
     }
@@ -1996,6 +2113,7 @@ void WorldWorkspace::abandonTerrainStroke()
     WorldTerrainPanel& panel = *mTerrainPanelOrNull;
     const RenderScene base = panel.StrokeBaseScene;
     panel.ClearStroke();
+    panel.Foliage->DropStroke();
     cancelTerrainBrushGesture();
     if (Document_.SceneLevel().isEmpty() == false || base.Identity.isEmpty() == true)
     {
@@ -2048,7 +2166,7 @@ void WorldWorkspace::queueTerrainStroke(const QJsonArray& points)
         }
         return;
     }
-    if (panel.IsOpen == false || panel.Sculpt->isEnabled() == false || panel.GetBrush() == TerrainBrush::Off ||
+    if (panel.IsOpen == false || panel.Sculpt->isEnabled() == false || panel.HasStrokeTool() == false ||
         panel.ReadySequence != panel.Sequence || panel.ReadyRecipe != panel.GetCommittedRecipe() ||
         panel.Target != Selected_)
     {
@@ -2064,6 +2182,58 @@ void WorldWorkspace::queueTerrainStroke(const QJsonArray& points)
     panel.StrokeRecipe = Move(recipe);
     panel.SetStrokePending(true);
     queueTerrainPreview();
+}
+
+void WorldWorkspace::queueTerrainFoliageStep()
+{
+    WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    checkTerrainBase();
+    if (panel.IsOpen == false || panel.HasConflict == true)
+    {
+        return;
+    }
+    if (panel.StrokeRecipe.isEmpty() == false || panel.ReadySequence != panel.Sequence)
+    {
+        panel.Status->setText(QStringLiteral("Wait for the preview, then try again."));
+        return;
+    }
+    if (panel.IsComparing == true || panel.ReadyRecipe != panel.GetCommittedRecipe())
+    {
+        panel.Status->setText(QStringLiteral("Apply or cancel the drafted layer settings and turn off Compare with "
+                                             "committed before changing layers or plants."));
+        return;
+    }
+    QJsonObject recipe = panel.ReadyRecipe;
+    QString error;
+    if (panel.Foliage->ApplyStep(recipe, error) == false)
+    {
+        panel.Status->setText(error);
+        return;
+    }
+    SetTerrainRecipeVersion(recipe);
+    panel.StrokeRecipe = Move(recipe);
+    panel.IsFoliageStep = true;
+    panel.SetStrokePending(true);
+    queueTerrainPreview();
+}
+
+void WorldWorkspace::updateTerrainFoliage()
+{
+    WorldTerrainPanel& panel = *mTerrainPanelOrNull;
+    if (panel.IsPaintingFoliage == false || panel.IsComparing == true)
+    {
+        return;
+    }
+    const WorldFoliageBuild build = GetRenderPreview().Scene().Foliage.value(panel.ReadyKey);
+    const QSignalBlocker blocker(panel.Foliage);
+    panel.Foliage->SetBuild(build);
+    TerrainBuild terrain;
+    QString error;
+    if (build.Pages.isEmpty() == false && BuildTerrainGround(panel.ReadyRecipe, terrain, error) == true)
+    {
+        panel.Foliage->ReportStroke(terrain, build, panel.ReadyRecipe);
+    }
+    applyTerrainInteraction();
 }
 
 void WorldWorkspace::commitTerrainDraft()
@@ -2101,7 +2271,8 @@ void WorldWorkspace::commitTerrainDraft()
     const qsizetype discardedWater = isStroke == true ? 0 : panel.Water->CountDiscardedEntries();
     const qsizetype discardedRoutes = isStroke == true ? 0 : panel.Routes->CountDiscardedEntries();
     if (panel.RemovedStrokes != 0 || panel.RemovedWater != 0 || panel.RemovedLandforms != 0 ||
-        panel.RemovedRoutes != 0 || discardedWater != 0 || discardedRoutes != 0 || shouldReplaceHeightmap == true)
+        panel.RemovedRoutes != 0 || panel.RemovedFoliage != 0 || discardedWater != 0 || discardedRoutes != 0 ||
+        shouldReplaceHeightmap == true)
     {
         const uint64 sequence = panel.Sequence;
         QString message;
@@ -2140,6 +2311,12 @@ void WorldWorkspace::commitTerrainDraft()
                                       "Applying removes them.")
                            .arg(panel.RemovedRoutes);
         }
+        if (panel.RemovedFoliage != 0)
+        {
+            message += (message.isEmpty() == true ? QString{} : QStringLiteral(" ")) +
+                       QStringLiteral("The smaller footprint cuts %1 foliage strokes. Applying removes them.")
+                           .arg(panel.RemovedFoliage);
+        }
         if (discardedRoutes != 0)
         {
             message += (message.isEmpty() == true ? QString{} : QStringLiteral(" ")) +
@@ -2174,7 +2351,9 @@ void WorldWorkspace::commitTerrainDraft()
         }
     }
     QString error;
-    if (Document_.Restore(panel.ReadyWorld.Draft(), error, "Apply Terrain Changes") == false)
+    if (Document_.Restore(panel.ReadyWorld.Draft(),
+                          error,
+                          panel.IsPaintingFoliage == true ? "Paint Foliage" : "Apply Terrain Changes") == false)
     {
         panel.ClearStroke();
         panel.Status->setText(error);
@@ -2187,16 +2366,23 @@ void WorldWorkspace::commitTerrainDraft()
         ValidatedScene_ = Scene_->Document();
         ValidatedWorld_ = Document_.Encode();
     }
-    if (isStroke == true)
+    if (isStroke == true || panel.IsPaintingFoliage == true)
     {
+        const bool isFoliageStep = isStroke == false || panel.IsFoliageStep == true;
         panel.Base = Document_.Draft();
         panel.AcceptStroke(panel.ReadyRecipe);
         panel.HasDraftView = false;
         panel.Sculpt->setEnabled(true);
         panel.Compare->setEnabled(true);
+        panel.Commit->setEnabled(false);
         updateTerrainCookedPages();
+        updateTerrainFoliage();
         updateTerrainRoutes();
-        panel.Status->setText(QStringLiteral("Stroke applied. Undo restores the previous surface."));
+        panel.Status->setText(
+            panel.IsPaintingFoliage == false ? QStringLiteral("Stroke applied. Undo restores the previous surface.")
+            : isFoliageStep == true
+                ? QStringLiteral("Foliage changed. Undo restores the previous plants. ") + panel.Foliage->DescribeTool()
+                : QStringLiteral("Stroke applied. Undo restores the previous plants."));
     }
     else
     {
@@ -2204,7 +2390,9 @@ void WorldWorkspace::commitTerrainDraft()
     }
     Render();
     Snapshot();
-    Changed(QStringLiteral("Terrain applied. Save World to keep it. Undo is available."));
+    Changed(panel.IsPaintingFoliage == true
+                ? QStringLiteral("Foliage applied. Save World to keep it. Undo is available.")
+                : QStringLiteral("Terrain applied. Save World to keep it. Undo is available."));
 }
 
 void WorldWorkspace::repairTerrainDraft()
@@ -2217,9 +2405,11 @@ void WorldWorkspace::repairTerrainDraft()
     const uint64 sequence = panel.Sequence;
     const TerrainRepair repair = panel.DraftRepair;
     const bool isLandformRepair = panel.IsLandformRepair;
+    const bool isFoliageRepair = panel.IsFoliageRepair;
     QMessageBox confirmation(QMessageBox::Question,
-                             isLandformRepair == true ? QStringLiteral("Repair Landform Guides")
-                                                      : QStringLiteral("Repair Terrain Water"),
+                             isLandformRepair == true  ? QStringLiteral("Repair Landform Guides")
+                             : isFoliageRepair == true ? QStringLiteral("Repair Foliage")
+                                                       : QStringLiteral("Repair Terrain Water"),
                              repair.Consequence + QStringLiteral(" The draft keeps every other setting, and undo "
                                                                  "restores the terrain as a whole after you apply it."),
                              QMessageBox::Cancel,
@@ -2234,6 +2424,16 @@ void WorldWorkspace::repairTerrainDraft()
     if (isLandformRepair == true)
     {
         panel.Landforms->ApplyRecipe(repair.Recipe);
+        return;
+    }
+    if (isFoliageRepair == true)
+    {
+        // Square cells come from the footprint, whose fields hold the draft.
+        for (const QString& key : {QStringLiteral("width"), QStringLiteral("depth")})
+        {
+            panel.SetNumber(key, repair.Recipe.value(key).toDouble());
+        }
+        panel.Foliage->ApplyRecipe(repair.Recipe);
         return;
     }
     panel.Water->ApplyRecipe(repair.Recipe);
@@ -2433,7 +2633,19 @@ void WorldWorkspace::applyTerrainInteraction()
     const bool hasDraft = panel.IsOpen == true && panel.HasDraftView == true && panel.HasConflict == false;
     PreviewViewport& viewport =
         Document_.SceneLevel().isEmpty() == true ? Render_->GetViewport() : Scene_->GetViewport();
-    viewport.SetTerrainPreviewLabel(hasDraft);
+    QStringList labels;
+    if (hasDraft == true)
+    {
+        labels.append(QStringLiteral("Terrain preview"));
+    }
+    // The brush names its layer beside the ground it changes, not only in the dock.
+    const QString foliageTarget =
+        panel.IsOpen == true && panel.IsPaintingFoliage == true ? panel.Foliage->DescribeTarget() : QString{};
+    if (foliageTarget.isEmpty() == false)
+    {
+        labels.append(foliageTarget);
+    }
+    viewport.SetTerrainLabel(labels.join(QStringLiteral(" · ")));
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
     PreviewViewport& otherViewport =
         &viewport == &Render_->GetViewport() ? Scene_->GetViewport() : Render_->GetViewport();
@@ -2444,6 +2656,7 @@ void WorldWorkspace::applyTerrainInteraction()
     otherViewport.GetObjectInteraction().SetTerrainPointDragging(false);
     showTerrainLandforms();
     otherViewport.GetObjectInteraction().SetTerrainRouteLines({}, {});
+    otherViewport.GetObjectInteraction().SetTerrainFoliageLines({}, {});
     // Page borders follow the ready view; a dragged stroke's partial preview has not been cooked.
     const bool shouldShowCookedPages = panel.IsOpen == true && panel.HasConflict == false &&
                                        panel.IsStrokeLive == false && panel.CookedPages->isChecked() == true &&
@@ -2458,6 +2671,10 @@ void WorldWorkspace::applyTerrainInteraction()
     // The committed terrain can have other routes than the draft whose solve the panel holds.
     interaction.SetTerrainRouteLines(shouldShowWater == true && panel.IsComparing == false ? panel.ReadyKey : QString{},
                                      panel.Routes->CollectLines());
+    interaction.SetTerrainFoliageLines(
+        shouldShowWater == true && panel.IsPaintingFoliage == true && panel.IsComparing == false ? panel.ReadyKey
+                                                                                                 : QString{},
+        panel.Foliage->GetOverlayLines());
     const TerrainLandformTool landformTool = panel.Landforms->GetTool();
     const bool isMovingControl = panel.IsOpen == true && landformTool == TerrainLandformTool::MoveControl;
     interaction.SetTerrainPointDragging(isMovingControl);
@@ -2469,9 +2686,8 @@ void WorldWorkspace::applyTerrainInteraction()
                               panel.ReadyKey.isEmpty() == false && panel.Timer.isActive() == false &&
                               panel.Stage == WorldTerrainPanel::Request::Idle;
         interaction.SetTerrainBrush(panel.ReadyKey.isEmpty() == false ? panel.ReadyKey : panel.Target,
-                                    landformTool != TerrainLandformTool::Off
-                                        ? panel.Landforms->GetControlRadius()
-                                        : static_cast<float32>(panel.BrushRadius->value()),
+                                    landformTool != TerrainLandformTool::Off ? panel.Landforms->GetControlRadius()
+                                                                             : panel.GetBrushRadius(),
                                     isMovingControl == false,
                                     false,
                                     canPlace);
@@ -2480,12 +2696,12 @@ void WorldWorkspace::applyTerrainInteraction()
     // The chosen brush stays the viewport tool while a stroke's preview is pending, so clicks in that window
     // are refused instead of selecting the terrain and showing its transform handles.
     const bool hasBrush =
-        panel.IsOpen == true && (panel.GetBrush() != TerrainBrush::Off || panel.PickHeight->isChecked() == true) &&
+        panel.IsOpen == true && (panel.HasStrokeTool() == true || panel.PickHeight->isChecked() == true) &&
         IsPlayingInViewport() == false && panel.Target.isEmpty() == false && panel.Target == Selected_;
     const bool canSculpt =
         hasBrush == true && panel.Sculpt->isEnabled() == true && panel.IsComparing == false && Pending_ == false;
     interaction.SetTerrainBrush(hasBrush == true ? panel.Target : QString{},
-                                hasBrush == true ? static_cast<float32>(panel.BrushRadius->value()) : 0,
+                                hasBrush == true ? panel.GetBrushRadius() : 0,
                                 hasBrush == true && panel.PickHeight->isChecked() == true,
                                 hasBrush == true && panel.ShowSlope->isChecked() == true,
                                 canSculpt);
@@ -2522,8 +2738,10 @@ void WorldWorkspace::updateTerrainCookedPages()
         if (RefreshTerrainCookedInspection(panel.ReadyRecipe, panel.Cooked, error) == true)
         {
             panel.CookedRecipe = panel.ReadyRecipe;
+            const uint32 foliagePlacements =
+                static_cast<uint32>(GetRenderPreview().Scene().Foliage.value(panel.ReadyKey).PlacementCount);
             QString description = QStringLiteral("%1 %2").arg(DescribeTerrainCookedInspection(panel.Cooked),
-                                                              DescribeTerrainBudget(panel.Cooked));
+                                                              DescribeTerrainBudget(panel.Cooked, foliagePlacements));
             const TerrainMaterialLayers layers = GetRenderPreview().Scene().TerrainMaterials.value(panel.ReadyKey);
             if (layers.Updates.isEmpty() == false)
             {

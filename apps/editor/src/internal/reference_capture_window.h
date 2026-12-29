@@ -45,6 +45,8 @@ class RendererWorkspace;
 
 /// Display label for the RT1 traversal in capture status and saved comparison evidence.
 [[nodiscard]] QString DescribeReferenceTraversal(graphics::renderer::ReferenceTraversal traversal);
+/// Warning, with the repair, that light from the World's lights is missing behind solid glass; empty when none is.
+[[nodiscard]] QString DescribeGlassBlockedLight(const graphics::renderer::ReferenceCaptureInfo& info);
 
 /// Populate an empty chooser in ReferenceTraversal order and select the requested traversal.
 void PopulateReferenceTraversalChoices(QComboBox& inoutChoice, graphics::renderer::ReferenceTraversal traversal);

@@ -1,11 +1,13 @@
 #include "../src/internal/ggx_albedo_table.h"
 #include "../src/internal/raster_mesh_lights.h"
+#include "anisotropic_ltc_trial.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 
@@ -418,13 +420,11 @@ TEST_CASE("Compare raster rough-metal compensation by light family", "[.raster-g
                     const math::Vector3 diffuse =
                         internal::EvaluateRasterMeshLight(words, {}, NORMAL_WORLD, viewWorld, WHITE, 0, roughness) -
                         internal::EvaluateRasterMeshLight(words, {}, NORMAL_WORLD, viewWorld, {}, 0, roughness);
-                    // The existing diffuse LTC term includes view Fresnel. Divide it out to recover the cosine form
-                    // factor.
-                    const float32 oneMinusCosine = 1 - viewWorld.Z;
-                    const float32 cosineSquare = oneMinusCosine * oneMinusCosine;
+                    // The diffuse LTC term includes the lit profile's hemispherical weight. Divide it out to recover
+                    // the cosine form factor.
                     constexpr float32 DIELECTRIC_FRESNEL = 0.04F;
                     const float32 diffuseWeight =
-                        (1 - DIELECTRIC_FRESNEL) * (1 - cosineSquare * cosineSquare * oneMinusCosine);
+                        (1 - DIELECTRIC_FRESNEL) * rr::ComputeLitDiffuseTransmission(viewWorld.Z);
                     const float32 projectedFormFactor = diffuse.X / diffuseWeight;
                     CHECK(math::Abs(projectedFormFactor / (MATCHED_IRRADIANCE / math::kPiF) - 1) <
                           NORMALIZATION_TOLERANCE);
@@ -566,5 +566,45 @@ TEST_CASE("Measure environment highlight stretch about a fixed mirror axis", "[.
                                        << ", ideal split-sum + broad " << splitSum.Peak << " / "
                                        << splitSum.WidthDegrees << " / " << splitSum.IntegratedRadiance);
         }
+    }
+}
+
+TEST_CASE("Compare the bounded anisotropic LTC with independent area and directional quadrature", "[ltc][anisotropy]")
+{
+    using namespace ludus::renderer_tests::brush;
+    const Table table = FitTable();
+    for (const float64 view : VIEWS)
+    {
+        Sweep reference{};
+        Sweep prediction{};
+        for (usize index = 0; index < BRUSH_COUNT; ++index)
+        {
+            const Brush brush = BRUSHES[index];
+            const float64 expected = IntegrateRectangle(view, brush, 192);
+            const float64 baseline = Predict(table, brush, view, false);
+            const float64 fitted = Predict(table, brush, view, true);
+            reference[index] = expected;
+            prediction[index] = fitted;
+            const float64 baselineResidual = ComputeDirectionalResidual(table, brush, view, false);
+            const float64 fittedResidual = ComputeDirectionalResidual(table, brush, view, true);
+            CAPTURE(view, index, expected, baseline, fitted, baselineResidual, fittedResidual);
+            CHECK(math::Abs(IntegrateRectangle(view, brush, 96) - expected) < 0.0001 * expected);
+            CHECK(fitted > 0);
+            if (brush.IsEqual == true)
+            {
+                CHECK(fitted == baseline);
+            }
+            else
+            {
+                // Regression ceilings for trial v1. The stricter admission budget is a separate decision.
+                CHECK(fittedResidual < baselineResidual);
+                CHECK(fittedResidual < 0.42);
+                CHECK(math::Abs(fitted - expected) < 0.70 * expected);
+            }
+            SUCCEED("LTC " << view << " " << index << " " << expected << " " << baseline << " " << fitted << " "
+                           << baselineResidual << " " << fittedResidual);
+        }
+        CHECK(math::Abs(MeasureAxis(reference) - MeasureAxis(prediction)) < 5);
+        SUCCEED("axis " << view << " " << MeasureAxis(reference) << " " << MeasureAxis(prediction));
     }
 }

@@ -16,15 +16,19 @@
 #include "world_climate_fixture.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 
 #include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QGroupBox>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -164,6 +168,122 @@ void AnswerStartRemoval(bool shouldRemove)
 }
 } // namespace
 
+TEST_CASE("Save the two-region rain trial project", "[.rain-project]")
+{
+    const QString path = qEnvironmentVariable("LUDUS_RAIN_PROJECT");
+    REQUIRE(path.isEmpty() == false);
+    const ComparisonWorld project;
+    REQUIRE(QFile::copy(project.Path, path) == true);
+}
+
+TEST_CASE("Rain settings reject a reversed eave in place and undo as one edit", "[editor][world][rain]")
+{
+    const ComparisonWorld source;
+    WorldWorkspace workspace;
+    workspace.SetProject(source.Root, 1);
+    REQUIRE(workspace.Open(source.Path) == true);
+    QWidget properties;
+    workspace.TakePropertiesPanel(&properties)->hide();
+    workspace.show();
+    const QJsonObject before = workspace.Document().Draft();
+    bool hasRefused = false;
+    QTimer::singleShot(0, &workspace, [&hasRefused]() {
+        QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QGroupBox& roof = Find<QGroupBox>(*dialogOrNull, u"rainRoof"_s);
+        roof.setChecked(true);
+        QDoubleSpinBox& east = Find<QDoubleSpinBox>(*dialogOrNull, u"rainEast"_s);
+        QPushButton& apply = Find<QPushButton>(*dialogOrNull, u"rainApply"_s);
+        Find<QSpinBox>(*dialogOrNull, u"rainParticles"_s).setValue(0);
+        east.setValue(-3);
+        apply.click();
+        hasRefused = dialogOrNull->isVisible() == true &&
+                     Find<QLabel>(*dialogOrNull, u"rainStatus"_s).text().contains(u"west"_s) == true;
+        east.setValue(0);
+        apply.click();
+        if (dialogOrNull->isVisible() == true)
+        {
+            dialogOrNull->reject();
+        }
+    });
+    Find<QPushButton>(workspace, u"worldRain"_s).click();
+    REQUIRE(hasRefused == true);
+    const QJsonObject accepted = workspace.Document().Draft();
+    REQUIRE(accepted.contains(WORLD_RAIN) == true);
+    const QJsonObject settings = accepted.value(WORLD_RAIN).toObject();
+    CHECK(settings.value("particles"_L1).toInt(-1) == 0);
+    QLabel& inspection = Find<QLabel>(workspace, u"worldEnvironmentInspection"_s);
+    Find<QDoubleSpinBox>(workspace, u"worldEnvironmentInspectX"_s).setValue(-1);
+    CHECK(inspection.text().contains(u"under roof"_s) == true);
+    Find<QDoubleSpinBox>(workspace, u"worldEnvironmentInspectX"_s).setValue(0);
+    CHECK(inspection.text().contains(u"Outdoor rain exposure"_s) == true);
+    CHECK(settings.value("roof"_L1).toObject().value("east"_L1).toDouble(-1) == 0);
+    workspace.Undo();
+    CHECK(workspace.Document().Draft() == before);
+    workspace.Redo();
+    REQUIRE(workspace.Save() == true);
+    WorldDocument reopened;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(source.Root, source.Relative, reopened, error) == true);
+    CHECK(reopened.Draft() == accepted);
+}
+
+TEST_CASE("Rain settings survive World validation and packaging", "[world][climate][rain]")
+{
+    const ComparisonWorld project;
+    QFile file(project.Path);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    QJsonObject draft = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    const QJsonObject roof{{"west"_L1, -5}, {"east"_L1, 0}, {"north"_L1, -4}, {"south"_L1, 3}, {"height"_L1, 3}};
+    QJsonObject rain{{"groundY"_L1, 0}, {"particles"_L1, 0}, {"heightMap"_L1, false}, {"roof"_L1, roof}};
+    draft.insert(WORLD_RAIN, rain);
+    draft.insert(WORLD_WEATHER_START, MakeWorldWeatherStart({ .Tick = STORM_TICK, .HeldPresetId = STORM }));
+    const QByteArray bytes = QJsonDocument(draft).toJson();
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+    file.close();
+    WorldDocument world;
+    QString error;
+    const bool isLoaded = LoadSavedProjectWorld(project.Root, project.Relative, world, error);
+    INFO(error.toStdString());
+    REQUIRE(isLoaded == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(project.Root, world, scene, error) == true);
+    CHECK(scene.Rain.Wetness == 1);
+    CHECK(scene.Rain.Intensity == 1);
+    CHECK(scene.Rain.ParticleBudget == 0);
+    const QString path = QDir(project.Root).filePath(u"rain.luplay"_s);
+    const bool isPrepared = PrepareSavedPlayableWorld(project.Root, project.Relative, u"raster"_s, path, error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    QFile package(path);
+    REQUIRE(package.open(QIODevice::ReadOnly) == true);
+    const QByteArray cooked = package.readAll();
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(first_person::DecodePlayableSnapshot(
+                {reinterpret_cast<const uint8*>(cooked.constData()), static_cast<usize>(cooked.size())},
+                snapshot) == true);
+    weather::WeatherSimulation simulation;
+    REQUIRE(first_person::TryMountPlayableWeather(snapshot, simulation) == weather::WeatherSimulationStatus::Success);
+    CHECK(first_person::MakePlayableRain(snapshot.Rain, simulation) == scene.Rain);
+    CHECK(weather::IsRainSheltered(snapshot.Rain.Shelter, {-1, 1, 0}) == true);
+    CHECK(weather::IsRainSheltered(snapshot.Rain.Shelter, {0, 1, 0}) == false);
+    rain.insert("groundY"_L1, 3);
+    first_person::PlayableRain settings;
+    REQUIRE(TryReadWorldRain(rain, settings, error) == false);
+    CHECK(error.contains(u"height"_s) == true);
+    rain.insert("groundY"_L1, 0);
+    rain.insert("particles"_L1, 1025);
+    CHECK(TryReadWorldRain(rain, settings, error) == false);
+    rain.insert("particles"_L1, 1);
+    rain.insert("porosity"_L1, 1.1);
+    CHECK(TryReadWorldRain(rain, settings, error) == false);
+}
+
 TEST_CASE("An environment session reaches a tick the same way by playing, stepping and jumping",
           "[world][climate][comparison]")
 {
@@ -212,9 +332,18 @@ TEST_CASE("A changed climate makes accumulated weather unavailable and names the
     CHECK(FindChannel(channels, u"Sun, Moon and sky"_s).Support == EnvironmentChannelSupport::Shown);
     CHECK(FindChannel(channels, u"Clouds"_s).Support == EnvironmentChannelSupport::Shown);
     CHECK(FindChannel(channels, u"Cloud movement"_s).Support == EnvironmentChannelSupport::Shown);
-    CHECK(FindChannel(channels, u"Rain"_s).Support == EnvironmentChannelSupport::SimulatedOnly);
+    CHECK(FindChannel(channels, u"Rain"_s).Support == EnvironmentChannelSupport::Shown);
     CHECK(FindChannel(channels, u"Rain"_s).Value == u"40.00 mm/h"_s);
-    CHECK(FindChannel(channels, u"Wet surfaces"_s).Support == EnvironmentChannelSupport::NotSimulated);
+    CHECK(FindChannel(channels, u"Wet surfaces"_s).Support == EnvironmentChannelSupport::Shown);
+
+    // The ridge participates in the cloud map but excludes the point driving visual rain.
+    constexpr uint32 RIDGE = 3;
+    WorldEnvironmentState ridge = state;
+    ridge.Weather.RegionId = RIDGE;
+    REQUIRE(session.TryOpen(world.Draft(), ridge, error) == true);
+    channels = session.DescribeChannels(scene);
+    CHECK(FindChannel(channels, u"Clouds"_s).Support == EnvironmentChannelSupport::Shown);
+    CHECK(FindChannel(channels, u"Rain"_s).Support == EnvironmentChannelSupport::SimulatedOnly);
 
     QJsonObject climate = world.Draft().value(WORLD_CLIMATE).toObject();
     QJsonArray presets = climate.value("presets"_L1).toArray();
@@ -492,6 +621,18 @@ TEST_CASE("A chosen starting state is one undoable edit that Play loads", "[worl
     REQUIRE(first_person::TryMountPlayableWeather(snapshot, simulation) == weather::WeatherSimulationStatus::Success);
     CHECK(simulation.GetTick() == START_TICK);
     CHECK(simulation.GetCloudDisplacementWorld() == previewed.CloudDisplacementWorld);
+    // Reconstruct from the mounted climate, including its saved overrides and accumulated wind.
+    first_person::PlayableClouds clouds;
+    REQUIRE(first_person::TrySamplePlayableClouds(simulation, clouds) == true);
+    REQUIRE(first_person::TryApplyPlayableClouds(clouds, simulation.GetCloudDisplacementWorld(), snapshot.Atmosphere) ==
+            true);
+    const graphics::renderer::CloudLayerWeather& edited = scene.Atmosphere.Clouds.Weather;
+    const graphics::renderer::CloudLayerWeather& played = snapshot.Atmosphere.Clouds.Weather;
+    CHECK(played.Map == edited.Map);
+    CHECK(played.Erosion == edited.Erosion);
+    CHECK(played.Erosion > 0);
+    CHECK(played.DisplacementXMetres == edited.DisplacementXMetres);
+    CHECK(played.DisplacementZMetres == edited.DisplacementZMetres);
     CHECK(snapshot.Earth.StartingUtcDays == utcDays);
     // A state that does not belong to the climate is refused, so a damaged file never starts in other weather.
     QByteArray damaged = bytes;

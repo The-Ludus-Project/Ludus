@@ -62,7 +62,12 @@ target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:C
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
 add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_capture_tiles.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
@@ -100,7 +105,7 @@ endif()
 target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
     src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
     src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp
-    src/scene_edge_visibility.cpp src/virtual_detector.cpp)
+    src/scene_edge_visibility.cpp src/virtual_detector.cpp src/optical_slice.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/reference_sky.cpp)
 add_library(Ludus::GraphicsRenderer ALIAS ludus_graphics_renderer)
 install(FILES "${PROJECT_SOURCE_DIR}/third_party/pbrt/LICENSE.txt" DESTINATION "${CMAKE_INSTALL_DATADIR}/${LUDUS_ENGINE_PACKAGE_NAME}/licenses" RENAME pbrt-LICENSE)
@@ -124,7 +129,11 @@ if(LUDUS_ENABLE_OIDN)
 endif()
 set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRenderer)
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/graphics/renderer/cpu_ray.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
+    include/ludus/graphics/renderer/foliage.hpp
+    include/ludus/graphics/renderer/dynamic_ray_scene.hpp
+    include/ludus/graphics/renderer/skinning.hpp
     include/ludus/graphics/renderer/light_transformer_encoder.hpp
     include/ludus/graphics/renderer/light_transformer.hpp
     include/ludus/graphics/renderer/point_neighbors.hpp
@@ -133,11 +142,14 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/scene_shader_layout.h
     include/ludus/graphics/renderer/scene_query_layout.h
     include/ludus/graphics/renderer/analytic_surface.hpp
+    include/ludus/graphics/renderer/world_optics.hpp
     include/ludus/graphics/renderer/bounded_field.hpp
     include/ludus/graphics/renderer/virtual_detector_layout.h
     include/ludus/graphics/renderer/virtual_detector.hpp
+    include/ludus/graphics/renderer/optical_slice.hpp
     include/ludus/graphics/renderer/voxel_query.hpp
     include/ludus/graphics/renderer/scene_shader.hpp
+    include/ludus/graphics/renderer/external_input.hpp
     include/ludus/graphics/renderer/scene_participation.hpp
     include/ludus/graphics/renderer/wave_tracing.hpp
     include/ludus/graphics/renderer/render_graph.hpp
@@ -150,6 +162,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/atmosphere.hpp
     include/ludus/graphics/renderer/voxel_cloud.hpp
     include/ludus/graphics/renderer/world_grid.hpp
+    include/ludus/graphics/renderer/rain.hpp
     include/ludus/graphics/renderer/views.hpp
     include/ludus/graphics/renderer/overlays.hpp
     include/ludus/graphics/renderer/selection_outline.hpp
@@ -169,11 +182,17 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/gpu_preview.hpp
     include/ludus/graphics/renderer/viewport_frame.hpp
     include/ludus/graphics/renderer/viewport.hpp)
+target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::FoliagePages Ludus::FoundationMemory)
+# cpu_ray.hpp gives CPU-compiled scene kernels the renderer's packed World.
+target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::RenderGraphCpu)
 target_link_libraries(ludus_graphics_renderer PUBLIC Ludus::WorldCells Ludus::ContentVoxel Ludus::FoundationGeometry Ludus::FoundationBase Ludus::FoundationMath Ludus::FoundationThreading Ludus::GraphicsRhi Ludus::RenderGraphFormat Ludus::SceneFormat
     # render_graph_activation.hpp matches offline Metal libraries by SHA-256.
     PUBLIC Ludus::FoundationHash
-    PRIVATE Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
+    # external_input.hpp shares ownership of immutable publications.
+    PUBLIC Ludus::FoundationMemory
+    PRIVATE Ludus::GraphicsTerrain Ludus::FoundationContainers Ludus::FoundationProfiling Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
 # CPU reference paths and their test oracles use the same non-contracted arithmetic.
+target_sources(ludus_graphics_renderer PRIVATE src/reference_pane_shadow.cpp)
 target_compile_options(ludus_graphics_renderer PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_graphics_renderer)
 if(EMSCRIPTEN)
@@ -195,11 +214,19 @@ install(FILES
     shaders/renderer_gpu_preview_layout.luslh
     shaders/renderer_reference_layout.luslh
     include/ludus/graphics/renderer/scene_shader_layout.luslh
+    include/ludus/graphics/renderer/virtual_detector_layout.luslh
     include/ludus/graphics/renderer/deferred_layout.luslh
     include/ludus/graphics/renderer/detail/deferred_binding_slots.luslh
     shaders/renderer_deferred_fullscreen.luslh
     shaders/skin_diffusion_layout.luslh
     shaders/renderer_skin_diffusion.luslh
+    shaders/skinning_layout.h
+    shaders/skinning_layout.luslh
+    shaders/renderer_skinning.luslh
+    shaders/renderer_skinning_bindings.slang
+    shaders/renderer_skinning_motion_bindings.slang
+    shaders/renderer_lit_skinned.lusl
+    shaders/renderer_motion.lusl
     shaders/renderer_clear_glass_view.luslh
     shaders/renderer_clear_glass.lusl
     shaders/renderer_clear_glass_background.lusl
@@ -255,6 +282,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set_tests_properties(lusl_layout_headers_current PROPERTIES LABELS "unit;shader;tooling;generated-source" TIMEOUT 30)
     if(LUDUS_SLANG_COMPILER AND TARGET luslc)
         add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/lusl_layout" lusl_layout_probe)
+    endif()
+    # The consumer that the installed SDK builds (tests/sdk_consumer/renderer), against the source tree's targets.
+    if(LUDUS_SLANG_COMPILER AND TARGET luslc AND TARGET ludus_render_script_staging AND NOT WIN32 AND
+       (LUDUS_SPIRV_CROSS OR NOT APPLE))
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs" external_inputs)
     endif()
 endif()
 install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shaders/wave_connection_layout.h
@@ -399,14 +431,42 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/mixed_query_oracle.cpp)
+        tests/scene_query_case_checks.cpp tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
-        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders")
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")
     ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     ludus_apply_project_defaults(ludus_renderer_test_oracles)
+    # Scene compute passes of authored packages on the CPU. As in modules/graphics/render_graph_cpu, a CTest fixture
+    # builds the kernels, because they need slangc, luslc and the host C++ compiler but nothing links them.
+    if(LUDUS_SLANG_COMPILER AND TARGET luslc AND NOT WIN32)
+        add_executable(ludus_renderer_cpu_ray_tests tests/cpu_ray_tests.cpp)
+        target_include_directories(ludus_renderer_cpu_ray_tests PRIVATE
+            "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests")
+        target_link_libraries(ludus_renderer_cpu_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer
+            Ludus::RenderGraphCpu Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationThreading
+            Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+        ludus_apply_project_defaults(ludus_renderer_cpu_ray_tests)
+        ludus_enable_test_exceptions(ludus_renderer_cpu_ray_tests)
+        add_dependencies(ludus_renderer_cpu_ray_tests luslc)
+        ludus_require_python("CPU ray pass tests")
+        set(cpu_ray_helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-ray-helper")
+        set(cpu_ray_kernels "${CMAKE_CURRENT_BINARY_DIR}/cpu-ray-kernels")
+        _ludus_stage_render_graph_helpers("${cpu_ray_helper}")
+        add_test(NAME ludus_renderer_cpu_ray_kernels
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_cpu_ray_kernels.py"
+                --compiler "${LUDUS_SLANG_COMPILER}" --luslc "$<TARGET_FILE:luslc>" --helper "${cpu_ray_helper}"
+                --output "${cpu_ray_kernels}")
+        set_tests_properties(ludus_renderer_cpu_ray_kernels PROPERTIES LABELS "unit;renderer;render-graph" TIMEOUT 600
+            FIXTURES_SETUP ludus_renderer_cpu_ray_kernels)
+        add_test(NAME ludus_renderer_cpu_ray_tests COMMAND ludus_renderer_cpu_ray_tests)
+        set_tests_properties(ludus_renderer_cpu_ray_tests PROPERTIES LABELS "unit;renderer;render-graph" TIMEOUT 300
+            FIXTURES_REQUIRED ludus_renderer_cpu_ray_kernels
+            ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${cpu_ray_kernels}")
+    endif()
     add_executable(ludus_metropolis_tests tests/metropolis_tests.cpp ../../foundation/math/tests/metropolis_tests.cpp)
     target_link_libraries(ludus_metropolis_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationContainers Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_metropolis_tests)
@@ -442,7 +502,7 @@ if(LUDUS_BUILD_TESTS)
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
-        tests/reference_backend.cpp
+        tests/lit_diffuse_transmission_tests.cpp
         tests/views_tests.cpp
         tests/static_lighting_tests.cpp
         tests/static_lighting_corners_tests.cpp
@@ -459,9 +519,12 @@ if(LUDUS_BUILD_TESTS)
         tests/scene_edge_hit_tests.cpp
         tests/scene_edge_visibility_tests.cpp
         tests/virtual_detector_tests.cpp
+        tests/planar_mask_tests.cpp
+        tests/optical_slice_tests.cpp
         tests/single_slit_visibility_tests.cpp
         tests/reference_emitter_selection_tests.cpp
         tests/reference_path_trace_tests.cpp
+        tests/reference_hdr_capture_tests.cpp
         tests/ltc_table_tests.cpp
         tests/reference_light_sampling_tests.cpp
         tests/raster_mesh_lights_tests.cpp
@@ -493,12 +556,16 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_multiple_diffraction_tests.cpp
         tests/atmosphere_environment_tests.cpp
         tests/world_feature_tests.cpp
+        tests/dynamic_ray_scene_tests.cpp
+        tests/skinning_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer ludus_rhi_reference_backend ludus_renderer_test_oracles
+    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
+        ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
-        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource Catch2::Catch2WithMain)
+        Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource ludus_test_files
+        Catch2::Catch2WithMain)
     target_compile_options(ludus_renderer_tests PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
     # The skin exit reuse study reads the engine's character bust.
     target_compile_definitions(ludus_renderer_tests PRIVATE LUDUS_TEST_SCENES_DIR="${PROJECT_SOURCE_DIR}/tests/scenes")
@@ -518,7 +585,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_reference_material_tests tests/reference_material_tests.cpp
         tests/reference_multiple_scattering_tests.cpp tests/raster_ggx_trial_tests.cpp
         tests/hair_card_tests.cpp tests/skin_diffusion_tests.cpp)
-    target_link_libraries(ludus_reference_material_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
+    target_link_libraries(ludus_reference_material_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_reference_material_tests)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
@@ -544,6 +611,18 @@ if(LUDUS_BUILD_TESTS)
     endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
+    # Native captures of every admitted optical combination, decoded by the offline tools.
+    set(reference_hdr_tools reference-hdr compare-render)
+    if(EMSCRIPTEN)
+        set(reference_hdr_tools)
+    endif()
+    foreach(tool IN LISTS reference_hdr_tools)
+        add_test(NAME "ludus_reference_hdr_${tool}"
+            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/python/check_reference_hdr.py" "${tool}"
+                --test-binary "$<TARGET_FILE:ludus_renderer_tests>")
+        set_tests_properties("ludus_reference_hdr_${tool}" PROPERTIES
+            LABELS "unit;renderer;tooling" SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
 endif()
 # Uses the threading benchmark switch: static-lighting bake timing against the serial executor.
 if(LUDUS_BUILD_THREADING_BENCHMARK AND NOT EMSCRIPTEN)
@@ -562,16 +641,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(renderer_test_reference_cold_gpu_timeout_seconds 180)
     set(renderer_test_case_timeout_seconds 300)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
-        set(renderer_test_cold_gpu_timeout_seconds 300)
+        # Hosted runners differ by up to three times on the same case. Batch 52253218714 spent 300 s on the
+        # first Guided FG sample, in a case that took 148 s in total one batch earlier.
+        set(renderer_test_cold_gpu_timeout_seconds 600)
         set(renderer_test_reference_cold_gpu_timeout_seconds 300)
-        set(renderer_test_case_timeout_seconds 600)
+        set(renderer_test_case_timeout_seconds 900)
     endif()
-    set_source_files_properties(tests/render_graph_ray_tests.cpp
+    set_source_files_properties(tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
         tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
+        tests/render_graph_planar_mask_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
         tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
         tests/render_graph_single_slit_visibility_tests.cpp
@@ -684,6 +766,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
             "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
             DEPENDS shaders/ggx_albedo_table.slang shaders/ggx_albedo_table_layout.h)
     endforeach()
+    foreach(variant IN ITEMS 0 1)
+        ludus_compile_shader(TARGET ludus_reference_material_tests NAME "brush_ltc_${variant}"
+            SOURCE tests/anisotropic_ltc_trial.lusl VERTEX VertexMain FRAGMENT FragmentMain RASTER FRAGMENT_STORAGE
+            DEFINES LUDUS_LTC_TABLE_BINDING=0 "LUDUS_BRUSH_FIT=${variant}"
+            INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+            DEPENDS shaders/ltc_table.slang shaders/ltc_table_layout.h
+            "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/projected_solid_angle.slang")
+    endforeach()
     # The four-pass authored wave graph spends more than 120 s in cold lavapipe LLVM compilation.
     set(renderer_test_scene_cold_gpu_timeout_seconds 300)
     set(renderer_test_template_timeout_seconds 600)
@@ -692,13 +783,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     # (batch 45514906937) with no renderer change; the same run was slow throughout.
     set(renderer_test_raster_timeout_seconds 120)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
+        set(renderer_test_scene_cold_gpu_timeout_seconds ${renderer_test_cold_gpu_timeout_seconds})
+        set(renderer_test_template_timeout_seconds ${renderer_test_case_timeout_seconds})
         set(renderer_test_raster_timeout_seconds 180)
     endif()
     # Lavapipe was still compiling or executing the first wave parity dispatch at the 120 s deadline.
     set_source_files_properties(tests/reference_compute_tests.cpp tests/render_graph_clear_glass_tests.cpp
         tests/wave_tracing_parity_tests.cpp
-        tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
-        tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
+        tests/gpu_random_tests.cpp tests/metropolis_parity_tests.cpp tests/orthonormal_basis_gpu_tests.cpp tests/aperture_gpu_tests.cpp tests/anisotropic_ggx_gpu_tests.cpp
+        tests/anisotropic_frame_gpu_tests.cpp tests/restir_selection_tests.cpp tests/wave_polarization_sweep_gpu_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
@@ -707,8 +800,10 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     add_executable(ludus_renderer_render_tests tests/render_tests.cpp tests/denoising_tests.cpp tests/gpu_preview_tests.cpp tests/ray_opacity_tests.cpp tests/visibility_tests.cpp tests/reference_compute_tests.cpp tests/reference_light_sampling_benchmark.cpp tests/gpu_random_tests.cpp tests/projected_solid_angle_parity_tests.cpp tests/power_cdf_parity_tests.cpp tests/ris_projected_solid_angle_weight_tests.cpp tests/reference_light_sampling_parity_tests.cpp tests/polygonal_light_sampling_parity_tests.cpp tests/slice_sampling_luminaire_estimator_tests.cpp tests/metropolis_parity_tests.cpp tests/steinberg_physical_optics_parity_tests.cpp tests/wave_polarization_parity_tests.cpp tests/restir_selection_tests.cpp tests/pairwise_reuse_tests.cpp tests/guided_fg_parity_tests.cpp tests/authored_tests.cpp tests/terrain_layers_render_tests.cpp tests/terrain_layers_oracle.cpp tests/render_graph_render_tests.cpp tests/directional_near_render_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_precision_render_tests.cpp tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp tests/render_graph_reload_render_tests.cpp tests/render_graph_pool_render_tests.cpp tests/render_graph_ordered_render_tests.cpp tests/render_graph_merge_render_tests.cpp tests/selection_outline_render_tests.cpp
         tests/render_graph_depth_separation_tests.cpp
         tests/hybrid_shadow_tests.cpp tests/hybrid_area_shadow_tests.cpp tests/hybrid_reflection_tests.cpp tests/hybrid_indirect_diffuse_tests.cpp)
-    target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/raster_clear_coat_tests.cpp)
-    set_source_files_properties(tests/raster_clear_coat_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+    target_sources(ludus_renderer_render_tests PRIVATE tests/overlay_stroke_render_tests.cpp tests/overlay_page_render_tests.cpp tests/raster_clear_coat_tests.cpp
+        tests/lit_diffuse_transmission_gpu_tests.cpp)
+    set_source_files_properties(tests/gpu_preview_tests.cpp tests/raster_clear_coat_tests.cpp tests/lit_diffuse_transmission_gpu_tests.cpp
+        PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     target_sources(ludus_renderer_render_tests PRIVATE tests/render_graph_clear_glass_tests.cpp tests/wave_tracing_parity_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_voxel_cloud_tests.cpp
@@ -717,7 +812,10 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     target_sources(ludus_renderer_render_tests PRIVATE tests/viewport_antialiasing_coverage_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     target_include_directories(ludus_renderer_render_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support" ../rhi/src "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_renderer_render_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::GraphicsText Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
+    target_sources(ludus_renderer_render_tests PRIVATE tests/foliage_render_tests.cpp tests/foliage_sweep.cpp)
+    target_include_directories(ludus_renderer_render_tests PRIVATE "${PROJECT_SOURCE_DIR}/modules/content/foliage_cook/tests")
+    target_link_libraries(ludus_renderer_render_tests PRIVATE Ludus::FoliageCook)
+    target_link_libraries(ludus_renderer_render_tests PRIVATE ludus_renderer_test_oracles ludus_test_files Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::GraphicsText Ludus::FoundationMath Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_renderer_render_tests)
     ludus_enable_test_exceptions(ludus_renderer_render_tests)
     if(APPLE)
@@ -890,6 +988,15 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                  "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
                  "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
         DEPENDS shaders/material_scattering.slang)
+    # Issue #3139: the frames that sampling and evaluation recover, against analytic cylinder frames.
+    target_sources(ludus_renderer_render_tests PRIVATE tests/anisotropic_frame_gpu_tests.cpp)
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME anisotropic_frame_probe
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/anisotropic_frame_probe.lusl" COMPUTE ComputeMain
+        INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/content/scene_format/include/ludus/content/scene_format"
+                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+                 "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/material_scattering.slang")
     target_sources(ludus_renderer_render_tests PRIVATE tests/wave_polarization_sweep_gpu_tests.cpp)
     # Issue #2954: the engine's polarimetric helpers on the frame-singularity sweep, against the CPU oracle.
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME wave_polarization_sweep_gpu
@@ -905,6 +1012,13 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         INCLUDES "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
         DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/orthonormal_basis_gpu_layout.h")
+    target_sources(ludus_renderer_render_tests PRIVATE tests/aperture_gpu_tests.cpp)
+    # FoundationMath's shader aperture mapping, which the reference path tracer's thin lens samples.
+    ludus_compile_shader(TARGET ludus_renderer_render_tests NAME aperture_gpu
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/aperture_gpu.slang" COMPUTE ComputeMain
+        INCLUDES "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
+        DEPENDS "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/aperture.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/aperture_gpu_layout.h")
     ludus_compile_shader(TARGET ludus_renderer_render_tests NAME pairwise_reuse
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/pairwise_reuse.slang" COMPUTE ComputeMain
         INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders"
@@ -914,7 +1028,7 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
                 "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/stochastic_pairwise_mis.slang"
                 "${restir_di_oracle_shaders}/pairwise_weights.slang"
                 "${restir_di_oracle_shaders}/pairwise_distribution.slang")
-    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
+    ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview renderer_gpu_preview_software renderer_gpu_preview_visibility_full renderer_gpu_preview_hit_cached renderer_gpu_preview_group32 renderer_gpu_preview_group64 renderer_gpu_preview_group128 renderer_gpu_preview_group8x8)
     ludus_compile_renderer_shaders(TARGET ludus_renderer_render_tests SHADERS renderer_gpu_preview_image)
     # The GPU preview tests draw the image pass with renderer_gpu_preview_image.lusl and its Slang original.
     ludus_compile_renderer_slang_baselines(ludus_renderer_render_tests renderer_gpu_preview_image)
@@ -1103,6 +1217,12 @@ endif()
 if(TARGET ludus_renderer_render_tests AND LUDUS_SPIRV_CROSS)
     target_compile_definitions(ludus_renderer_render_tests PRIVATE LUDUS_TEST_RAY=1)
     ludus_compile_ray_queries(TARGET ludus_renderer_render_tests NAME ray_query)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/dynamic_ray" dynamic-ray)
+    add_executable(ludus_dynamic_bvh tests/dynamic_bvh.cpp)
+    target_link_libraries(ludus_dynamic_bvh PRIVATE ludus_dynamic_ray_replay)
+    ludus_apply_project_defaults(ludus_dynamic_bvh)
+    add_test(NAME ludus_dynamic_bvh COMMAND ludus_dynamic_bvh)
+    set_tests_properties(ludus_dynamic_bvh PROPERTIES LABELS "renderer;ray" TIMEOUT 60)
 endif()
 
 if(TARGET ludus_renderer_render_tests)
@@ -1901,6 +2021,46 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_test(NAME ludus_metropolis_graph_pixels COMMAND ludus_metropolis_graph_tests --durations yes)
     set_tests_properties(ludus_metropolis_graph_pixels PROPERTIES LABELS "renderer;gpu"
         TIMEOUT ${renderer_test_case_timeout_seconds})
+    # The unchanged visibility template, rasterized on the device and by the CPU executor from one set of sources.
+    # The CPU kernels are a CTest fixture, like those of ludus_render_graph_cpu_compiled_tests.
+    add_executable(ludus_render_graph_cpu_raster_parity_tests tests/render_graph_cpu_raster_parity_tests.cpp)
+    target_link_libraries(ludus_render_graph_cpu_raster_parity_tests PRIVATE Ludus::GraphicsRenderer
+        Ludus::RenderGraphCpu Ludus::FoundationFilesystem Ludus::FoundationThreading Ludus::FoundationTime
+        Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+    target_include_directories(ludus_render_graph_cpu_raster_parity_tests PRIVATE ../rhi/src)
+    ludus_apply_project_defaults(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_enable_test_exceptions(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_render_graph_cpu_raster_parity_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_render_graph_cpu_raster_parity_tests SHADERS renderer_composite)
+    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_display RASTER
+        SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
+    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_bits RASTER
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
+    set(cpu_parity_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/cpu_parity_visibility")
+    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/visibility_buffer" "${cpu_parity_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_cpu_raster_parity_tests NAME cpu_parity_visibility
+        MANIFEST "${cpu_parity_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET cpu_parity_visibility_RUNTIME_PACKAGE PARENT_PATH cpu_parity_directory)
+    target_compile_definitions(ludus_render_graph_cpu_raster_parity_tests PRIVATE
+        LUDUS_CPU_PARITY_VISIBILITY_DIRECTORY="${cpu_parity_directory}")
+    set(cpu_parity_helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/render-graph-helper")
+    set(cpu_parity_kernels "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/kernels")
+    _ludus_stage_render_graph_helpers("${cpu_parity_helper}")
+    set(cpu_parity_luslc "${LUDUS_LUSLC}")
+    if(TARGET luslc)
+        set(cpu_parity_luslc "$<TARGET_FILE:luslc>")
+    endif()
+    add_test(NAME ludus_render_graph_cpu_raster_parity_kernels COMMAND
+        "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests/build_kernels.py"
+        --compiler "${LUDUS_SLANG_COMPILER}" --helper "${cpu_parity_helper}" --luslc "${cpu_parity_luslc}"
+        --package "${cpu_parity_staged}/main.lushader.json" --output "${cpu_parity_kernels}")
+    set_tests_properties(ludus_render_graph_cpu_raster_parity_kernels PROPERTIES
+        LABELS "unit;graphics;render-graph" TIMEOUT 180 FIXTURES_SETUP ludus_render_graph_cpu_raster_parity_kernels)
+    add_test(NAME ludus_render_graph_cpu_raster_parity_tests COMMAND ludus_render_graph_cpu_raster_parity_tests)
+    set_tests_properties(ludus_render_graph_cpu_raster_parity_tests PROPERTIES
+        LABELS "renderer;gpu;render-graph" TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4
+        FIXTURES_REQUIRED ludus_render_graph_cpu_raster_parity_kernels
+        ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${cpu_parity_kernels}")
     add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp tests/guided_fg_image_fixture.cpp)
     target_link_libraries(ludus_render_graph_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::SceneSource Catch2::Catch2WithMain)
@@ -3001,6 +3161,15 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_mixed_query_tests.cpp)
     # The Virtual detector template (issue 3689) against its CPU reference.
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_virtual_detector_tests.cpp)
+    # Planar mask and detector frame queries (issue 4166) in a graph that does not use the field estimator.
+    set(planar_mask_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/planar_mask")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/planar_mask" "${planar_mask_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_planar_mask
+        MANIFEST "${planar_mask_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_planar_mask_RUNTIME_PACKAGE PARENT_PATH planar_mask_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_PLANAR_MASK_DIRECTORY=\"${planar_mask_package_directory}\"")
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_planar_mask_tests.cpp)
     # Shared primary interactions between hybrid visibility and ray-only path tracing (issue 3687).
     set(shared_primary_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/shared_primary")
     set(shared_primary_ray_only_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/shared_primary_ray_only")
@@ -3212,7 +3381,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         TEST_PREFIX "ludus_render_graph_ray: " TEST_LIST LUDUS_RENDER_GRAPH_RAY_CASES
         EXTRA_ARGS --durations yes PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
     # Template acceptance renders thousands of compute-BVH frames, including on
-    # software adapters. Discover each case with its own existing 600 s deadline;
+    # software adapters. Discover each case with its own deadline (600 s, or 900 s with sanitizers);
     # newly added templates receive the same isolation without editing a tag exclusion list.
     catch_discover_tests(ludus_render_graph_ray_tests TEST_SPEC "[template]"
         TEST_PREFIX "ludus_render_graph_template: " TEST_LIST LUDUS_RENDER_GRAPH_TEMPLATE_CASES
@@ -3334,6 +3503,23 @@ if(TARGET ludus_rhi_render_tests)
     endif()
     add_test(NAME ludus_point_neighbors_render_tests COMMAND ludus_point_neighbors_render_tests)
     set_tests_properties(ludus_point_neighbors_render_tests PROPERTIES LABELS "renderer;gpu;compute")
+    # Skeletal animation A5 (#1181): skinned lighting, shadows and motion vectors against CPU-posed geometry.
+    add_executable(ludus_skinning_render_tests tests/skinning_render_tests.cpp)
+    target_link_libraries(ludus_skinning_render_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_skinning_render_tests)
+    ludus_enable_test_exceptions(ludus_skinning_render_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_skinning_render_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_skinning_render_tests SHADERS renderer_flat renderer_composite
+        renderer_output renderer_shadow renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored_depth renderer_clustered_authored_skinned
+        renderer_clustered_authored_skinned_shadow renderer_clustered_authored_skinned_depth renderer_lit_skinned
+        renderer_lit_skinned_shadow renderer_motion renderer_motion_skinned)
+    ludus_compile_shader(TARGET ludus_skinning_render_tests NAME motion_probe
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/motion_probe.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
+    add_test(NAME ludus_skinning_render_tests COMMAND ludus_skinning_render_tests)
+    set_tests_properties(ludus_skinning_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
     # Voxel V3 (#3787): Bare vs Chebyshev vs Directional empty-space bound parity and GPU benchmark.
     add_executable(ludus_voxel_bounds_gpu_tests tests/voxel_bounds_gpu_tests.cpp)
     target_link_libraries(ludus_voxel_bounds_gpu_tests PRIVATE Ludus::GraphicsRenderer Ludus::ContentVoxel

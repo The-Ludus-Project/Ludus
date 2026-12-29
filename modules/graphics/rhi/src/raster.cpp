@@ -668,7 +668,9 @@ bool ValidBinding(const RasterBinding& binding) noexcept
     const usize slotCount = binding.Visibility == RasterVisibility::Compute ? RASTER_BINDINGS : RASTER_BINDING_COUNT;
     if (binding.Binding >= slotCount || visibility < static_cast<uint8>(RasterVisibility::Vertex) ||
         visibility > static_cast<uint8>(RasterVisibility::Compute) ||
-        (binding.Binding >= RASTER_BINDING_COUNT && binding.Kind != RasterBindingKind::Texture2D) ||
+        (binding.Binding >= RASTER_BINDING_COUNT &&
+         ((binding.Kind != RasterBindingKind::Texture2D && binding.Kind != RasterBindingKind::StorageRead) ||
+          binding.HasDynamicOffset == true)) ||
         (binding.HasDynamicOffset == true && BufferBinding(binding.Kind) == false) || binding.Count == 0 ||
         (binding.Count != 1 && binding.HasDynamicOffset == true) ||
         (binding.Count > 1 &&
@@ -1702,6 +1704,7 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
         return RasterStatus::InvalidDescription;
     }
     info.ShouldPrepareAsynchronously = description.ShouldPrepareAsynchronously;
+    info.ShouldUseMetalDefaultOptimization = description.ShouldUseMetalDefaultOptimization;
     info.Stage = description.Artifact.Stage;
     info.HasNativeRayStages = description.Artifact.HasNativeRayStages;
     if (info.HasNativeRayStages == true && (info.Stage != ShaderStage::Compute || backend::Kind() != Backend::Metal ||
@@ -1793,24 +1796,6 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
             }
         }
     }
-    for (usize i = 0; i < RASTER_BINDING_COUNT; ++i)
-    {
-        bool loadOnly = false;
-        for (usize b = 0; b < info.Layout.Count; ++b)
-        {
-            loadOnly |= info.Layout.Entries[b].Binding == i &&
-                        (info.Layout.Entries[b].Kind == RasterBindingKind::TextureDepth2D ||
-                         info.Layout.Entries[b].Kind == RasterBindingKind::TextureStencil2D);
-        }
-        if (CopyName(description.UniformBlocks[i], info.UniformBlocks[i]) == false ||
-            CopyName(description.TextureNames[i], info.TextureNames[i]) == false ||
-            (description.TextureSamplers[i] >= RASTER_BINDING_COUNT &&
-             (loadOnly == false || description.TextureSamplers[i] != ~uint32{0})))
-        {
-            return RasterStatus::InvalidDescription;
-        }
-        info.TextureSamplers[i] = description.TextureSamplers[i];
-    }
     if (description.Inputs.GetSize() > backend::RasterLimits().MaxVertexAttributes ||
         (info.Stage != ShaderStage::Vertex && description.Inputs.IsEmpty() == false))
     {
@@ -1838,6 +1823,29 @@ CreateRasterShader(DeviceHandle device, const RasterShaderDescription& descripti
     const Backend backendKind = startup.SelectedBackend;
     if (backendKind == Backend::WebGL2)
     {
+        // Browser artifacts carry both targets. Only WebGL consumes combined names and dummy sampler
+        // indices. A WGSL textureLoad has no paired sampler and may have a longer GLSL-only name.
+        for (usize i = 0; i < RASTER_BINDING_COUNT; ++i)
+        {
+            bool isLoadOnly = false;
+            for (usize b = 0; b < info.Layout.Count; ++b)
+            {
+                if (info.Layout.Entries[b].Binding == i)
+                {
+                    isLoadOnly = info.Layout.Entries[b].Kind == RasterBindingKind::TextureDepth2D ||
+                                 info.Layout.Entries[b].Kind == RasterBindingKind::TextureStencil2D;
+                    break;
+                }
+            }
+            if (CopyName(description.UniformBlocks[i], info.UniformBlocks[i]) == false ||
+                CopyName(description.TextureNames[i], info.TextureNames[i]) == false ||
+                (description.TextureSamplers[i] >= RASTER_BINDING_COUNT &&
+                 (isLoadOnly == false || description.TextureSamplers[i] != ~uint32{0})))
+            {
+                return RasterStatus::InvalidDescription;
+            }
+            info.TextureSamplers[i] = description.TextureSamplers[i];
+        }
         for (usize i = 0; i < info.Layout.Count; ++i)
         {
             const auto& binding = info.Layout.Entries[i];

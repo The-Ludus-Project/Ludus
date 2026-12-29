@@ -18,6 +18,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/strings/string.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 
 #include <string_view>
 
@@ -310,7 +311,7 @@ struct SourceLight final
     foundation::math::Vector3d IntensityRgb{};
 };
 
-/// @brief Pinhole camera that becomes the imported World's start view.
+/// @brief Camera that becomes the imported World's start view.
 struct SourceCamera final
 {
     /// False when the document has no `camera` member; the other fields then keep their defaults.
@@ -321,8 +322,13 @@ struct SourceCamera final
     foundation::math::Vector3d TargetWorld{0.0, 0.0, -1.0};
     /// Approximate up direction, not parallel to the view direction; need not be unit length.
     foundation::math::Vector3d UpWorld{0.0, 1.0, 0.0};
-    /// Full vertical field of view in radians, in (0, pi).
+    /// Full vertical field of view in radians, in (0, pi): authored, or resolved from Physical's focal length at the
+    /// sensor's own aspect.
     float64 VerticalFovRadians = 0.0;
+    /// Whether the camera has a `physical` block; without one it is a pinhole.
+    bool HasPhysicalSettings = false;
+    /// Valid settings of the `physical` block. Without a focal length they hold the authored field of view.
+    gameplay::camera::PhysicalCameraSettings Physical{};
 };
 
 /// @brief A complete, validated scene source.

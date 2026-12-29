@@ -18,9 +18,6 @@ import batch_ci
 import develop_health
 
 
-# Pull request entries carry whole descriptions; this many stay below the response limit.
-PULL_REQUEST_PAGE_SIZE = 30
-MAX_PULL_REQUEST_PAGES = 10
 # A dispatched run appears in the listing after a moment. Waiting for it, inside this
 # workflow's concurrency group, keeps the next evaluation from requesting another.
 APPEARANCE_INTERVAL_SECONDS = 5
@@ -36,45 +33,6 @@ class GitHub(batch_ci.GitHub):
 
 def has_suites(jobs: list[dict]) -> bool:
     return any(batch_ci.is_suite_job(job.get("name")) for job in jobs)
-
-
-def capture_time(jobs: list[dict]) -> datetime | None:
-    """When the batch finished freezing its candidate; later merges are not part of it."""
-    return next((batch_ci.parse_time(job.get("completed_at")) for job in jobs
-                 if job.get("name") == batch_ci.CAPTURE_JOB), None)
-
-
-def declared_fixes(client, since: datetime) -> frozenset[str]:
-    """Return the failed batch jobs that pull requests merged into develop after since declare fixed."""
-    fixes: set[str] = set()
-    for page in range(1, MAX_PULL_REQUEST_PAGES + 1):
-        # Thanks to GitHub, "REST API endpoints for pull requests", List pull requests:
-        # a merge updates the pull request, so an entry updated before since was merged before it.
-        # https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
-        pulls = client.request(f"pulls?state=closed&base=develop&sort=updated&direction=desc"
-                               f"&per_page={PULL_REQUEST_PAGE_SIZE}&page={page}")
-        if not isinstance(pulls, list):
-            raise batch_ci.BatchError("The merged pull request listing is unavailable.")
-        for pull in pulls:
-            merged_at = batch_ci.parse_time(pull.get("merged_at"))
-            if merged_at is not None and merged_at > since:
-                fixes.update(develop_health.parse_declarations(pull.get("body")))
-        if len(pulls) < PULL_REQUEST_PAGE_SIZE:
-            break
-        oldest = batch_ci.parse_time(pulls[-1].get("updated_at"))
-        if oldest is None or oldest <= since:
-            break
-    return frozenset(fixes)
-
-
-def unfixed_failures(client, jobs: list[dict], failed: frozenset[str]) -> list[str]:
-    """Return the failed jobs of a rejected batch that no merged pull request declares fixed."""
-    if not failed:
-        return []
-    captured_at = capture_time(jobs)
-    if captured_at is None:
-        raise batch_ci.BatchError("The rejected batch reports no capture time.")
-    return sorted(failed - declared_fixes(client, captured_at))
 
 
 def describe_unfixed(run_id: int, unfixed: list[str]) -> str:
@@ -98,7 +56,8 @@ def ignored_completion(client, run_id: int, base: str) -> str | None:
     return None
 
 
-def decide(client, *, current_run_id: int, completed_run_id: int | None = None) -> tuple[bool, str]:
+def decide(client, *, current_run_id: int, completed_run_id: int | None = None,
+           now: datetime | None = None) -> tuple[bool, str]:
     """Return whether to request a batch now, and the reason to report."""
     base = client.head("main")
     candidate = client.head("develop")
@@ -122,12 +81,12 @@ def decide(client, *, current_run_id: int, completed_run_id: int | None = None) 
         failed = frozenset(job["name"] for job in facts.failures)
         if not failed:
             return False, f"Batch {run['id']} is validating; its completion leads to the next one."
-        unfixed = unfixed_failures(client, jobs, failed)
+        unfixed = batch_ci.unfixed_failures(client, jobs, failed)
         if unfixed:
             return False, describe_unfixed(run["id"], unfixed)
         return True, f"Batch {run['id']} is red and merged pull requests declare every failed job fixed."
 
-    awaited = batch_ci.run_awaiting_retry(client, current_run_id)
+    awaited = batch_ci.run_awaiting_retry(client, current_run_id, now=now)
     if awaited is not None:
         return False, f"{batch_ci.describe_awaited_run(awaited)} and is about to retry them."
     for run in runs:
@@ -137,7 +96,7 @@ def decide(client, *, current_run_id: int, completed_run_id: int | None = None) 
         health = develop_health.read_batch(client, run, jobs)
         if health is None:
             continue
-        unfixed = unfixed_failures(client, jobs, frozenset(health.failed_jobs))
+        unfixed = batch_ci.unfixed_failures(client, jobs, frozenset(health.failed_jobs))
         if unfixed:
             return False, describe_unfixed(run["id"], unfixed)
         break

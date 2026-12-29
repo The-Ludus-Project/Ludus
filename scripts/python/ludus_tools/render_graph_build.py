@@ -29,6 +29,7 @@ from .errors import ToolingError
 from . import render_graph as graph
 from . import render_graph_diagnostics as diagnostics
 from . import render_graph_build_inventory
+from . import render_graph_stage_cache
 from . import render_graph_sampled_resources as sampled_resources
 from . import render_graph_ray as ray
 from . import render_graph_compute as compute
@@ -160,20 +161,22 @@ def document(data, where):
 
 # Capture is the shared boundary for direct sources, included files and editor drafts.
 # Ignore quoted paths and comments, retaining byte offsets for the editor diagnostic.
-_BUFFER_TOKEN = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b((?:LudusPrivate)?GraphBuffer[01])\b', re.S)
+_BUFFER_TOKEN = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\b((?:LudusPrivate)?GraphBuffer[01]|LudusExternalInput[01])\b',
+                           re.S)
 
 
 def validate_buffer_access(relative, data, ports):
     for match in _BUFFER_TOKEN.finditer(data):
         if not match[1]:
             continue
-        slot = int(match[1][-1:])
-        member = ports.get(slot)
+        name = match[1].decode()
+        # External inputs number their own slots, so their ports are keyed by binding name.
+        member = ports.get(name if name.startswith('LudusExternalInput') else int(name[-1]))
         target = f'resources.{member}' if member else 'the named Buffer field on the callback Resources parameter'
         line = data.count(b'\n', 0, match.start()) + 1
         column = match.start() - data.rfind(b'\n', 0, match.start())
         fail('ShaderInterface', relative,
-             f'{line}:{column}: {match[1].decode()} is private to the renderer. Use {target} instead. '
+             f'{line}:{column}: {name} is private to the renderer. Use {target} instead. '
              'Pass the named field to helpers. Use Shader API → Add Resource Access if the parameter is missing.',
              location={'source': relative, 'line': line, 'column': column})
 
@@ -1340,8 +1343,10 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
         if identity in programs:
             ports = snapshot.buffer_ports.setdefault(programs[identity]['source'], {})
             for field in fields:
-                if ports.setdefault(field['slot'], field['field']) != field['field']:
-                    ports[field['slot']] = None
+                key = (buffers.external_input_name(field['slot']) if buffers.is_external_input(field['record'])
+                       else field['slot'])
+                if ports.setdefault(key, field['field']) != field['field']:
+                    ports[key] = None
     layout_sources = {resource['shader_struct']['source'] for plan in plans for resource in plan['resources'].values()
                       if 'shader_struct' in resource}
     layout_sources |= {field['record']['source'] for fields in declared.values() for field in fields
@@ -1365,8 +1370,12 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
     return snapshot, value, schemas, programs, techniques, counts, plans, library, graph_path, named_resources
 
 
-def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler, cancel=None):
-    """Reflect one candidate record from a captured draft, without building or publishing the graph."""
+def inspect_buffer_layout(manifest, source, type_name, *, root, helper, compiler, cancel=None):
+    """Reflect one candidate record from a captured draft, without building or publishing the graph.
+
+    Returns its stride. A shared .luslh declaration also returns 'world_data': the fields and per-target keys of an
+    external World Data input, or the reason why the struct cannot be one.
+    """
     snapshot = Snapshot(root)
     require(type(type_name) is str and NAME.fullmatch(type_name), 'Schema', 'Buffer struct type',
             'Select a shader struct identifier.')
@@ -1390,16 +1399,37 @@ def inspect_buffer_stride(manifest, source, type_name, *, root, helper, compiler
             snapshot, _, schemas, programs, _, _, closures, _, _, _, _ = prepare_sources(
                 manifest, helper, root=root, compiler=compiler, cancel=cancel, allow_resource_upgrades=True,
                 inline_layout_source=source)
-            stride, _ = buffers.reflect_inline_record(
+            stride, shape = buffers.reflect_inline_record(
                 source, type_name, snapshot, stage, compiler, cancel, sys.modules[__name__],
                 programs, closures, schemas)
         else:
             language.lower_buffer_headers(snapshot, {source}, helper, sys.modules[__name__], cancel=cancel)
-            stride, _ = buffers.reflect_record(source, type_name, snapshot, stage, compiler, cancel,
-                                               sys.modules[__name__])
+            stride, shape = buffers.reflect_record(source, type_name, snapshot, stage, compiler, cancel,
+                                                   sys.modules[__name__])
         snapshot.verify()
         checkpoint(cancel)
-    return stride
+    layout = {'stride': stride}
+    if source.endswith(language.HEADER_SUFFIX):
+        layout['world_data'] = describe_world_record(shape, stride, f'{source}::{type_name}', type_name)
+    return layout
+
+
+def describe_world_record(shape, stride, where, type_name):
+    """Describe a reflected struct as an external World Data input, with the digests that its producer publishes."""
+    from .render_graph_execution import TARGET_CODES
+    this = sys.modules[__name__]
+    try:
+        fields = buffers.world_record_fields(shape, stride, this, where)
+    except ToolingError as error:
+        return {'problem': error.message}
+    declaration = {'version': buffers.EXTERNAL_INPUT_VERSION}
+    return {'fields': fields, 'keys': {target: buffers.external_record_key(declaration, type_name, stride, fields,
+                                                                           target, this) for target in TARGET_CODES}}
+
+
+def inspect_buffer_stride(manifest, source, type_name, **options):
+    """Return only the stride of inspect_buffer_layout."""
+    return inspect_buffer_layout(manifest, source, type_name, **options)['stride']
 
 
 def select_graph_programs(plans, techniques, *, reachable_only=False):
@@ -1582,6 +1612,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     require(not ray_path_capture, 'Capability', 'RayTracing',
                             'named texture dispatch does not support ray path capture')
                     technique['scene_interface']['named_texture_count'] = profile['named_texture_count']
+                if profile['external_input_count']:
+                    technique['scene_interface']['external_input_count'] = profile['external_input_count']
                 # The capture profile links the larger capture budget into every wrapper of this build.
                 if capture_profile:
                     interface = technique['scene_interface']
@@ -1639,8 +1671,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         if check_gpu_profiles:
             require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
                     'Capability', 'profiles',
-                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer and software '
-                    'traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
+                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer or an external '
+                    'input, and software traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
                     'Set every scene pass to ComputeBvh or select a raster configuration.')
         programs = linked_programs
         for program_identity in programs:
@@ -1669,7 +1701,8 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
 
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
                   ray_path_capture=False, capture_profile=False, luslc=None, lusl_style=None, dxc=None,
-                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False):
+                  trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False,
+                  shared_stages=None):
     """Build every authored technique/profile and atomically publish current.json.
 
     Sources/tools must remain identical to their captured snapshot at publication.
@@ -1692,6 +1725,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
     saved_buffer_layouts identifies LUSL Buffer headers lowered in the verified source generation.
     dxc names the directory holding the pinned dxcompiler.dll and dxil.dll; a dxil profile
     requires it and a Windows host.
+    shared_stages names a directory of compiled stages to read and extend together with other
+    output trees (render_graph_stage_cache.py). It never changes the generation, and an unusable
+    directory or entry only means compiling.
     """
     started = time.monotonic()
     manifest = Path(manifest).resolve()
@@ -1752,6 +1788,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
     output = Path(output).resolve()
     require(not snapshot.root.is_relative_to(output), 'Source', str(output), 'output must not contain source root')
     output.mkdir(parents=True, exist_ok=True)
+    shared = render_graph_stage_cache.SharedStages(shared_stages, sys.modules[__name__]) if shared_stages else None
     with BuildTreeLock(output), cache_writes(tool_paths, tool_hashes, hash_file) as written_cache:
         checkpoint(cancel)
         cache = output / 'cache'
@@ -1759,17 +1796,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
         cache.mkdir(exist_ok=True); generations.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.rg1-', dir=output) as stage:
             stage = Path(stage)
-            shader_buffer_layouts, record_layouts = buffers.size_persistent_structs(
+            shader_buffer_layouts, record_layouts = buffers.resolve_record_layouts(
                 plans, snapshot, stage, tool_paths['tool/slangc'], cancel, sys.modules[__name__],
                 programs, closures, schemas)
-            for program in programs.values():
-                if program.get('named_record_views'):
-                    program['ray_wrapper'] = buffers.define_record_views(
-                        program, record_layouts, sys.modules[__name__], lusl_record_layouts=snapshot.buffer_record_layouts)
-                if program.get('native_graph_records'):
-                    program['native_graph_layouts'] = {
-                        buffers.FIRST_SLOT + slot: (record_layouts[(source, kind)], is_writable)
-                        for slot, (source, kind, is_writable) in program['native_graph_records'].items()}
             compiled, entries, hits, misses = {}, {}, 0, 0
             pending, pending_keys = [], set()
             # Report-only attribution: miss, local cache hit, or reuse of a key this build already resolved.
@@ -1829,6 +1858,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                         requests[(pid, target)] = 'reuse'
                         continue
                     result = checked_cache(cache / key, key_data)
+                    if result is None and shared is not None:
+                        result = shared.load(key_data, cache / key)
                     if result is None:
                         pending_keys.add(key)
                         pending.append((program, closures[pid], target, key, key_data))
@@ -1862,6 +1893,10 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                     shutil.rmtree(saved)
                 os.replace(artifacts, saved)
                 written_cache.append(saved)
+                if shared is not None:
+                    published = shared.store(saved, key_data)
+                    if published is not None:
+                        written_cache.append(published)
                 misses += 1
                 built[key] = result
             for (pid, target), key in entries.items():
@@ -1921,6 +1956,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                 record['storage_texture'] = True
                             if profile['named_texture_count']:
                                 record['named_texture_count'] = profile['named_texture_count']
+                            if profile['external_input_count']:
+                                record['external_input_count'] = profile['external_input_count']
                             if ray_path_capture:
                                 record['ray_path_capture'] = True
                             if capture_profile:
@@ -2030,6 +2067,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             checkpoint(cancel)
             report = {'package': str(generation), 'generation': generation_key, 'cache_hits': hits, 'cache_misses': misses,
                       'elapsed_seconds': time.monotonic() - started, 'counts': counts, 'inventory': build_inventory}
+            if shared is not None:
+                report['shared_cache_hits'] = shared.hits
             if sampled_report:
                 report['sampled_resources'] = sampled_report
             if shader_buffer_layouts:

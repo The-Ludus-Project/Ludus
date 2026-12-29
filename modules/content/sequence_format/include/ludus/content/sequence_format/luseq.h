@@ -14,13 +14,16 @@
 ///
 /// A sequence is little-endian and tightly packed, in this order:
 /// a HEADER_BYTES header; BindingCount binding records; TrackCount track
-/// records; IntervalCount camera interval records; then each track's keys in
+/// records; IntervalCount camera interval records; in version 2,
+/// PhysicalCameraCount physical camera records; then each track's keys in
 /// track order, KeyCount records of the width that matches its channel. The
 /// total size is exact: trailing bytes are an error. Offsets below are derived
 /// from the field widths, never from host structs, so host endianness and padding
 /// never leak into files. Floating-point fields store IEEE-754 bit patterns.
 ///
-/// Version 1 is canonical. Unused fields of a binding kind are zero, the legacy
+/// Both versions are canonical. Version 2 adds the physical settings and
+/// channels of sequence cameras; a sequence without any is written as version 1,
+/// so its bytes do not change and older decoders keep reading it. Unused fields of a binding kind are zero, the legacy
 /// key field is zero-filled after its length, and reserved words are zero, so
 /// equal sequences encode to equal bytes. Authoring labels and the World source
 /// path belong to the source document and are not cooked.
@@ -34,8 +37,10 @@ using foundation::core::usize;
 inline constexpr std::string_view MAGIC{"LUSEQ01\0", 8};
 /// Version 1: durable bindings, channel tracks, camera selection and Step/Linear keys.
 inline constexpr uint32 VERSION_1 = 1;
-/// Version produced by the current cooker.
-inline constexpr uint32 CURRENT_VERSION = VERSION_1;
+/// Version 2: version 1 plus at least one physical camera record and the channels from CHANNEL_CAMERA_FOCAL_LENGTH.
+inline constexpr uint32 VERSION_2 = 2;
+/// Newest version the current cooker writes, for a sequence with physical cameras.
+inline constexpr uint32 CURRENT_VERSION = VERSION_2;
 
 /// Width of one canonical UUID field.
 inline constexpr usize UUID_BYTES = 16;
@@ -70,6 +75,16 @@ inline constexpr uint32 CHANNEL_CAMERA_POSITION = 5;
 inline constexpr uint32 CHANNEL_CAMERA_ROTATION = 6;
 /// Channel: sequence camera lens (lens keys).
 inline constexpr uint32 CHANNEL_CAMERA_LENS = 7;
+/// Version 2 channel: physical camera focal length in millimetres (optics keys).
+inline constexpr uint32 CHANNEL_CAMERA_FOCAL_LENGTH = 8;
+/// Version 2 channel: physical camera f-number (optics keys).
+inline constexpr uint32 CHANNEL_CAMERA_F_NUMBER = 9;
+/// Version 2 channel: physical camera exposure time in seconds (optics keys).
+inline constexpr uint32 CHANNEL_CAMERA_EXPOSURE_TIME = 10;
+/// Version 2 channel: physical camera ISO speed (optics keys).
+inline constexpr uint32 CHANNEL_CAMERA_ISO = 11;
+/// Version 2 channel: physical camera focus distance in world units, or infinity (optics keys).
+inline constexpr uint32 CHANNEL_CAMERA_FOCUS_DISTANCE = 12;
 
 /// Track flags: the track writes its channel.
 inline constexpr uint32 TRACK_FLAG_ENABLED = 1;
@@ -88,6 +103,49 @@ inline constexpr uint32 PROJECTION_PERSPECTIVE_INFINITE = 2;
 /// Lens projection: orthographic with a finite far plane.
 inline constexpr uint32 PROJECTION_ORTHOGRAPHIC_FINITE = 3;
 
+/// Optics key and FocusFlags word: the focus distance is infinite and its value field is zero.
+inline constexpr uint32 OPTICS_FLAG_INFINITE = 1;
+
+/// Gate fit: the viewport shows a crop of the sensor.
+inline constexpr uint32 GATE_FIT_FILL = 1;
+/// Gate fit: the viewport shows the whole sensor and more.
+inline constexpr uint32 GATE_FIT_OVERSCAN = 2;
+/// Gate fit: the sensor width spans the viewport width.
+inline constexpr uint32 GATE_FIT_HORIZONTAL = 3;
+/// Gate fit: the sensor height spans the viewport height.
+inline constexpr uint32 GATE_FIT_VERTICAL = 4;
+
+/// Field of view authority: the binding record's vertical field of view is authored.
+inline constexpr uint32 FIELD_OF_VIEW_VERTICAL = 1;
+/// Field of view authority: the focal length is authored; the binding record's value is a resolved copy.
+inline constexpr uint32 FIELD_OF_VIEW_FOCAL_LENGTH = 2;
+
+/// Shutter authority: the exposure time is authored.
+inline constexpr uint32 SHUTTER_EXPOSURE_TIME = 1;
+/// Shutter authority: the shutter angle is authored.
+inline constexpr uint32 SHUTTER_ANGLE = 2;
+
+/// Exposure policy: the camera settings give the exposure.
+inline constexpr uint32 EXPOSURE_PHYSICAL = 1;
+/// Exposure policy: the view meters the exposure.
+inline constexpr uint32 EXPOSURE_METERED = 2;
+/// Exposure policy: ManualExposureValue100 gives the exposure.
+inline constexpr uint32 EXPOSURE_MANUAL = 3;
+
+/// Metering priority: the f-number is held.
+inline constexpr uint32 PRIORITY_APERTURE = 1;
+/// Metering priority: the exposure time is held.
+inline constexpr uint32 PRIORITY_SHUTTER = 2;
+/// Metering priority: the ISO speed is held.
+inline constexpr uint32 PRIORITY_ISO = 3;
+
+/// Effect policy: the effect uses the exposure settings.
+inline constexpr uint32 EFFECT_PHYSICAL = 1;
+/// Effect policy: the effect is off.
+inline constexpr uint32 EFFECT_OFF = 2;
+/// Effect policy: the effect uses its override value.
+inline constexpr uint32 EFFECT_OVERRIDE = 3;
+
 /// Largest binding count.
 inline constexpr uint32 MAX_BINDINGS = 256;
 /// Largest track count, including disabled tracks.
@@ -102,10 +160,11 @@ inline constexpr uint32 MAX_KEYS = 65536;
 inline constexpr usize MAGIC_OFFSET = 0;
 /// Header field: uint32 format version.
 inline constexpr usize VERSION_OFFSET = MAGIC_OFFSET + MAGIC.size();
-/// Header field: uint32 reserved word; must be zero.
-inline constexpr usize RESERVED_OFFSET = VERSION_OFFSET + sizeof(uint32);
+/// Header field: uint32 physical camera record count, at most the binding count. Positive in version 2; version 1
+/// reserves the word as zero.
+inline constexpr usize PHYSICAL_CAMERA_COUNT_OFFSET = VERSION_OFFSET + sizeof(uint32);
 /// Header field: UUID_BYTES sequence asset identity.
-inline constexpr usize SEQUENCE_ID_OFFSET = RESERVED_OFFSET + sizeof(uint32);
+inline constexpr usize SEQUENCE_ID_OFFSET = PHYSICAL_CAMERA_COUNT_OFFSET + sizeof(uint32);
 /// Header field: UUID_BYTES World document identity; all zero when absent.
 inline constexpr usize WORLD_DOCUMENT_OFFSET = SEQUENCE_ID_OFFSET + UUID_BYTES;
 /// Header field: WORLD_DIGEST_BYTES pinned World digest; all zero unless pinned.
@@ -203,6 +262,61 @@ inline constexpr usize INTERVAL_CAMERA_FIELD = INTERVAL_END_FIELD + sizeof(found
 /// Width of one camera interval record.
 inline constexpr usize INTERVAL_RECORD_BYTES = INTERVAL_CAMERA_FIELD + sizeof(foundation::core::uint64);
 
+// Physical camera records of version 2, in the order of their bindings, at most one per SequenceCamera binding.
+/// Index of each four-byte word of a physical camera record after its binding identity, in file order.
+enum class PhysicalCameraWord : uint8
+{
+    SensorWidth,            ///< Float32 sensor width in millimetres.
+    SensorHeight,           ///< Float32 sensor height in millimetres.
+    GateFit,                ///< GATE_FIT_* tag.
+    AnamorphicSqueeze,      ///< Float32 squeeze.
+    FieldOfViewAuthority,   ///< FIELD_OF_VIEW_* tag; the vertical field of view itself is the binding record's lens
+                            ///< field.
+    FocalLength,            ///< Float32 millimetres; zero unless authored.
+    FNumber,                ///< Float32 f-number.
+    TStop,                  ///< Float32 T-stop; zero for a lossless lens.
+    FocusFlags,             ///< OPTICS_FLAG_INFINITE when focused at infinity, otherwise zero.
+    FocusDistance,          ///< Float32 world units; zero at infinity.
+    BladeCount,             ///< Uint32 aperture blades; zero for a circle.
+    BladeRotation,          ///< Float32 radians.
+    ShutterAuthority,       ///< SHUTTER_* tag.
+    ExposureTime,           ///< Float32 seconds; zero unless authored.
+    ShutterAngle,           ///< Float32 degrees; zero unless authored.
+    FrameRate,              ///< Float32 frames per second.
+    ShutterOffset,          ///< Float32 seconds.
+    Iso,                    ///< Float32 ISO speed.
+    ExposureCompensation,   ///< Float32 stops.
+    ExposurePolicy,         ///< EXPOSURE_* tag.
+    ExposurePriority,       ///< PRIORITY_* tag.
+    ManualExposureValue100, ///< Float32 EV100.
+    MinimumFNumber,         ///< Float32 metering limit.
+    MaximumFNumber,         ///< Float32 metering limit.
+    MinimumExposureTime,    ///< Float32 metering limit in seconds.
+    MaximumExposureTime,    ///< Float32 metering limit in seconds.
+    MinimumIso,             ///< Float32 metering limit.
+    MaximumIso,             ///< Float32 metering limit.
+    HasWhiteBalance,        ///< One when the white balance is authored, otherwise zero.
+    WhiteTemperature,       ///< Float32 kelvins.
+    WhiteTint,              ///< Float32 Duv.
+    DepthOfField,           ///< EFFECT_* tag.
+    OverrideFNumber,        ///< Float32 f-number; zero unless overridden.
+    MotionBlur,             ///< EFFECT_* tag.
+    OverrideExposureTime,   ///< Float32 seconds; zero unless overridden.
+    MetresPerWorldUnit,     ///< Float32 scale.
+    Count,                  ///< Number of words; not a field.
+};
+/// Physical camera field: uint64 identity of the SequenceCamera binding.
+inline constexpr usize PHYSICAL_CAMERA_BINDING_FIELD = 0;
+/// Offset of one word in a physical camera record.
+/// @param word Any word; Count gives the record width.
+[[nodiscard]] constexpr usize GetPhysicalCameraWordOffset(PhysicalCameraWord word) noexcept
+{
+    return PHYSICAL_CAMERA_BINDING_FIELD + sizeof(foundation::core::uint64) +
+           (static_cast<usize>(word) * sizeof(uint32));
+}
+/// Width of one physical camera record.
+inline constexpr usize PHYSICAL_CAMERA_RECORD_BYTES = GetPhysicalCameraWordOffset(PhysicalCameraWord::Count);
+
 // Key records; every key starts with its tick.
 /// Key field: uint64 authored tick, strictly increasing within a track.
 inline constexpr usize KEY_TICK_FIELD = 0;
@@ -220,13 +334,20 @@ inline constexpr usize POSITION_KEY_BYTES = KEY_VALUE_FIELD + VECTOR3D_BYTES;
 inline constexpr usize VISIBILITY_KEY_BYTES = KEY_VALUE_FIELD;
 /// Width of a lens key (lens value).
 inline constexpr usize LENS_KEY_BYTES = KEY_VALUE_FIELD + LENS_BYTES;
+/// Optics key field: float32 value; zero for an infinite focus distance.
+inline constexpr usize OPTICS_KEY_VALUE_FIELD = KEY_VALUE_FIELD;
+/// Optics key field: uint32 flags; OPTICS_FLAG_INFINITE in the focus-distance channel, zero otherwise.
+inline constexpr usize OPTICS_KEY_FLAGS_FIELD = OPTICS_KEY_VALUE_FIELD + sizeof(foundation::core::float32);
+/// Width of an optics key.
+inline constexpr usize OPTICS_KEY_BYTES = OPTICS_KEY_FLAGS_FIELD + sizeof(uint32);
 
 /// Largest key record width.
 inline constexpr usize MAX_KEY_RECORD_BYTES = POSITION_KEY_BYTES > LENS_KEY_BYTES ? POSITION_KEY_BYTES : LENS_KEY_BYTES;
 /// Largest admitted sequence in bytes.
 inline constexpr usize MAX_SEQUENCE_BYTES =
     HEADER_BYTES + usize{MAX_BINDINGS} * BINDING_RECORD_BYTES + usize{MAX_TRACKS} * TRACK_RECORD_BYTES +
-    usize{MAX_INTERVALS} * INTERVAL_RECORD_BYTES + usize{MAX_KEYS} * MAX_KEY_RECORD_BYTES;
+    usize{MAX_INTERVALS} * INTERVAL_RECORD_BYTES + usize{MAX_BINDINGS} * PHYSICAL_CAMERA_RECORD_BYTES +
+    usize{MAX_KEYS} * MAX_KEY_RECORD_BYTES;
 
 // The record widths are pinned by ludus_sequence_format_tests; any change needs a new version.
 static_assert(MAX_SEQUENCE_BYTES <= ~uint32{0}, "sequence offsets must fit the uint32 counts and 32-bit targets");

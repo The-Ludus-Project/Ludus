@@ -3,13 +3,15 @@
 Status: proposed architecture for Ludus, October 11, 2026, against checkout
 `ab49fe8`. Repository capability descriptions below refer to that historical
 snapshot; implementation must reconcile them with the current module contracts.
-This proposal defines runtime and content contracts. Slices A0 to A3 are
-implemented in `modules/animation`; see
+This proposal defines runtime and content contracts. Slices A0 to A5 are
+implemented in `modules/animation` and, for skinning, the renderer; see
 [A0 skeleton and pose foundation](#a0-skeleton-and-pose-foundation),
 [A1 reference sampler and playback](#a1-reference-sampler-and-playback),
-[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder) and
-[A3 compiled pose plans](#a3-compiled-pose-plans). The mesh renderer and
-animation editor remain future work. The
+[A2 ACL cooker and runtime decoder](#a2-acl-cooker-and-runtime-decoder),
+[A3 compiled pose plans](#a3-compiled-pose-plans),
+[A4 native modifiers](#a4-native-modifiers) and
+[A5 skinned character and demo](#a5-skinned-character-and-demo). The
+animation editor remains future work. The
 [Gems review](skeletal-animation-gems-review.md) records the initial design,
 consulted chapters, and revisions incorporated here.
 [World Demo](../examples/world-demo.md#player-melee-pose) (`ludus_world_demo`)
@@ -1463,6 +1465,227 @@ replay repeats the same inputs and heights. With simultaneous jump and stop
 requests, the Grounded override exits Move then Grounded and enters only
 Airborne. With stop alone, Grounded stays active. The allocation test injects
 each preparation failure and checks 128 interrupted fades without allocation.
+
+### A4 native modifiers
+
+Include `<ludus/animation/modifiers.hpp>` and link `Ludus::Animation`.
+The [World Demo player rig](../../apps/world_demo/player_rig.cpp) uses this
+pipeline during [Player pose](frame-update.md#simulation-phase-contract) in
+`GameWorld::RunTick`. After collision, it stages playback with `TICK_SECONDS`
+and runs a native modifier that reads the weapon tip in component space and
+writes its radial reach to a curve. Gameplay reads both candidates before
+the World commits. A rejected tick publishes neither clock nor modifier state.
+
+1. Prepare a `ModifierPipeline` for one skeleton generation and one owner.
+   Give each `PoseModifier` a unique ID. Declare all game joint and curve
+   slots in callback order and mark writes explicitly. Use `BeforeConstraints`
+   for a shared pelvis correction, `Constraints` for ordered solves,
+   `AfterConstraints` for corrections or output curves and `Extract` for
+   read-only inspection. Preparation copies bindings and rejects duplicate
+   slots, reversed stages and undeclared shared writes. Use `Ordered` to
+   compose with an earlier correction. For lower-priority aim or reach,
+   `Yield` preserves the entire previously claimed chain and measures the
+   remaining error. This policy does not search for an alternative joint solution.
+2. Stage the A3 plan. Pass its candidate locals, the accepted rigid character
+   transform, simulation tick, positive step in seconds, matching input
+   schemas and initial curves to `ModifierPipeline::TryStage`. Use package
+   units throughout. Read `GetCandidateJoints()` and `GetCandidateCurves()`
+   only on success. Commit both owners once after accepting the tick.
+   To retry, restage from the last publication. Read `GetReports()` after
+   commit. Presentation may consume completed poses at any cadence.
+3. Set `ShouldReset` for a seek, teleport, network correction or LOD change.
+   Reprepare on a new skeleton revision. A reset clears continuity, game
+   bytes and anchors before processing the new inputs. Use fresh authored
+   locals each tick. Feeding back a solved pose would accumulate corrections.
+
+The scalar path reserves two frames and FK scratch at preparation. Each
+of at most 32 operations can bind eight joints and eight of the 64 curves,
+with up to 128 bytes each of game history and transient scratch. Native
+callbacks receive copies of the declared values. A read-only write, invalid
+output or failing callback rejects the complete stage. Keep callbacks pure
+and their code loaded for the lifetime of the instance. The engine can
+discard its own buffers but cannot undo external effects.
+
+#### Solvers and contact inputs
+
+Aim writes one joint. Set its local forward, perpendicular up and optional
+pivot offset. The target position and preferred up direction are in world
+space. Swing aligns the offset ray, then bounded twist chooses roll.
+For distributed aim, list joints from parent to child with separate weights.
+Two-bone and contact records write a direct root, middle and tip chain.
+The solver uses current FK lengths, with no stretch. Use unit scale along
+the complete path to the root. Other scales yield `UnsupportedScale`.
+Set `ShouldOrientTip` to target a wrist rotation. A positive `SoftDistance`
+eases extension exponentially over that band and can leave a measured
+residual inside nominal reach. Swivel limits apply about the target axis
+relative to the projected parent-space reference. The game selects the
+interval for each target direction. A parallel pole reuses the last bend,
+then falls back to the reference. There is no general anatomical rig fitter.
+
+For a foot or hand, supply an owned, current-tick `ContactQuery`. A window
+of at least 0.6 and relative speed at or below `CaptureSpeed` capture the
+point and normal in platform space. A window of 0.4 or less, speed above
+twice that threshold, stale or missing ground, or a changed platform identity
+releases the anchor over `RampSeconds`. Release also starts when the required
+ankle or wrist lies outside the chain's reach by more than `ReachSlack`.
+The minimum reach is the absolute difference between the bone lengths and
+the maximum is their sum. A lost platform
+uses its last known world anchor during release. Supply the sole offset
+and local normal. `SwingLimit` bounds tilt from authored component orientation.
+The solver compensates the ankle position for the rotated sole offset.
+Inspect position and normal errors separately. Automatic pelvis balance,
+long chains and full-body coupling remain outside this slice.
+
+Run `ludus_animation_tests '[modifiers]'`, `ludus_animation_allocation_tests`
+and `ludus_world_demo_tests '[animation]'`. The two-foot fixture advances
+eight 0.125-second ticks. The one-second source and two-second destination
+share normalized contact phases through explicit start and rate settings.
+The fade starts on tick 3. Left support covers ticks 1–4 and right support
+4–6. Tick 4 checks both feet against the same corrected pelvis. The test
+compares world positions when drawing every tick and every third tick.
+The installed SDK animation consumer also stages aim during an A3 fade.
+
+### A5 skinned character and demo
+
+A5 draws cooked characters and proves the whole path in a playable sample.
+The renderer owns palette upload, skinning, bounds, level selection and motion
+vectors; its contract is
+[Skinned meshes and motion vectors](renderer-systems.md#skinned-meshes-and-motion-vectors).
+`Ludus::Animation` still has no renderer dependency: a game passes the output
+of `TryComputeSkinningPalette` to `Renderer::CreateSkinPose`.
+
+The [character demo](../examples/character-demo.md) is the consumer loop. Each
+60 Hz tick it runs these steps in the
+[Player pose phase](frame-update.md#simulation-phase-contract):
+
+1. The motor turns accepted input into heading, speed and movement. The clips
+   run in place and the feet follow the motor, so root motion is not applied
+   twice.
+2. The [pose plan](#a3-compiled-pose-plans) blends idle, walk and run on the
+   whole body and overrides the upper body with a carry or aim layer. Aiming
+   keeps the walk's phase, and walk and run change over at a foot strike.
+3. The first [modifier](#a4-native-modifiers) program adds spring recoil to the
+   chest and right arm, then plants each foot during its authored contact.
+4. The right hand carries the tool. The second program solves the left arm to
+   the tool's fore grip in that final frame.
+
+A foot whose leg can no longer reach its anchor lets go on the next tick. The
+tests run the 16-second script on the neutral, short and tall builds. They
+require every support-hand error below 0.1 mm and every planted-foot error
+below 2 mm. They also require that the uncorrected clips slip and miss the grip
+by at least twice as much.
+
+| A5 acceptance | Evidence |
+| --- | --- |
+| Rest and bind skinning | `ludus_renderer_tests '[skinning]'` compares the bind pose, posed positions, normals and tangents with a CPU oracle. `ludus_skinning_render_tests` compares skinned images with the same mesh posed on the CPU. |
+| Scale | The same oracles cover nonuniform joint and object scale. The CPU oracle also covers mirrored joints. |
+| LOD remaps | Two levels with differently ordered palettes draw identical color and motion images when the coarse level has the same geometry. |
+| Bounds | A pose that leaves the view is culled, and one that returns from outside is drawn. |
+| Motion vectors | Pixel motion is compared with CPU-projected positions of both frames, and history ends after each discontinuity. |
+| GPU presentation | The demo presents to a Wayland window. The [GPU ledger](../development/gpu-coverage-ledger.md#ledger) records the adapter and the pairs without evidence. |
+
+#### Editing the A5 take
+
+[Character Animation](../development/editor-workspace.md#edit-a-character-animation)
+uses one A5 evaluator in the native editor and the installed character demo.
+The project document identifies version 1 of the neutral fixture. It records
+the active clip, mask weight and timing options, one reach window, a world
+displacement, a local bend and the contact policy. It never writes source keys.
+The editor stages skin positions, joint overlays and the bounded trail together.
+Only the latest successful revision can replace the displayed frame. A drag
+commits one before/after pair to the shared document history on release.
+
+The reach source owns the right sole contact over 0–2 s. Its root and lower
+chain are stationary. The pin captures the sole at time zero, excludes its
+ancestors from the arm write set and checks drift at each evaluated time.
+The ordered A4 two-bone solve uses the source elbow as its pole and rejects
+shoulder or elbow corrections beyond 1.2 rad. The independent local X control
+admits ±0.35 rad. Both position limits are 1 mm. No orientation is requested.
+A cubic smoothstep weights the solved local rotation deltas on either side
+of the peak. Samples outside the window use the original pose directly.
+
+On the 1 s fixture, move the wrist by (0, 25, −40) mm. The contact-aware and
+single-pose edits produce identical wrists and stationary soles at 201 times
+10 ms apart. Tests also check the joins at 0.6 and 1.4 s, samples 7 ms outside
+each join, and a correction smaller than 0.01 mm at 1 ms inside each join.
+The pin acts as a constraint check on this rig. Moving supports or a shared
+pelvis solve would require a different test.
+
+The carry trial uses the authored walk strikes to map the source walk with
+carry onto a faster quarter turn. At 121 samples spaced 1/60 s apart, the
+straight walk stayed in phase in both modes. The 1.25× turn reached half
+a cycle of phase error with independent clocks and zero with alignment.
+The maximum consecutive local shoulder angle was 0.00095 rad on the straight
+walk and unaligned turn, and 0.00119 rad on the aligned turn. The rigid prop
+follows the main grip. The support grip stayed within 0.001 mm at full weight.
+Use alignment to synchronize the action, with no further attachment correction
+for this take. Run `character_demo_tests '[.animation-measure]'` to repeat.
+
+#### Distant level deformation
+
+`character_demo_tests '[lod]'` measures the character's distant level against
+its full level at matched poses. It also simplifies the full mesh to the same
+700 triangles in two ways, with one edge-collapse implementation. *Bind
+quadrics* judge a collapse in the bind pose only. *Pose quadrics* add the error
+of four bent poses. Both keep the surviving vertices and their weights
+unchanged, so weights stay normalized and the socket vertices' placement
+does not depend on the drawn level.
+
+Largest surface distance in either direction, sampled at seven points per
+triangle, with the mean outline displacement over three views in parentheses,
+in millimetres on the neutral build:
+
+| Pose | Shipped level | Bind quadrics | Pose quadrics |
+| --- | ---: | ---: | ---: |
+| Bind | 16.1 (1.62) | 10.8 (0.62) | 12.5 (0.66) |
+| Elbow bent 132° | 34.1 (1.75) | 49.7 (0.80) | 12.5 (0.61) |
+| Knee bent 126° | 21.4 (1.86) | 45.9 (1.10) | 12.5 (0.93) |
+| Arm twist, held out | 16.1 (1.69) | 10.8 (0.56) | 16.6 (0.58) |
+| Walk, tick 150 | 25.8 (2.08) | 50.1 (1.08) | 15.2 (0.71) |
+| Run, tick 300 | 25.4 (2.56) | 50.2 (1.27) | 16.1 (0.84) |
+| Walk and aim, tick 610 | 32.9 (2.27) | 46.6 (1.75) | 14.6 (0.75) |
+| Aim, tick 700 | 30.9 (1.96) | 49.2 (1.18) | 14.5 (0.76) |
+
+The bind pose hides the problem. Bind quadrics look best there and are worst
+once a limb bends. Pose quadrics halve the shipped level's worst error at the
+same triangle count. They are the worst of the three in the held-out twist,
+because no training pose twists a limb. The bent elbow and knee
+extrapolate joints that the training poses also bend, so only the twist is an
+independent pose.
+
+**Decision.** The gap justifies keeping the pose-aware simplifier as an offline
+trial in the demo's tests. It is not a cooker feature and the shipped level is
+unchanged. The demo switches where the rig's 40 mm limit projects to one pixel,
+and the shipped level stayed under 40 mm in every measured pose. That limit was
+itself [set after a measurement](human-character-generation.md#rig-a-body).
+Adopting pose quadrics would let the switch move closer; do that together with
+a twist pose in the training set, other builds and a new character fixture.
+
+Two related ideas stay unused because their conditions did not occur.
+Refitting skin weights applies when a pose-aware level misses the deformation
+budget, and this one does not. Transferring helper-joint weights applies to a
+second body variant that reuses a helper-joint rig, and the demo's builds share
+one rig without helper joints.
+
+Both levels move alike: a vertex they share differs by less than 0.01 mm of
+motion per tick over 700 ticks, so a switch in either direction keeps
+continuous motion vectors. Shadow casters always use the full level. Forcing
+the distant level at close range therefore shows blotches where its surface
+lies behind the full level's shadow; they are below a pixel at the automatic
+switch.
+
+The World editor cannot show this character yet. Placing generated humans in a
+World belongs to
+[H8](https://github.com/The-Ludus-Project/Ludus/issues/3517), so the levels were
+inspected in the demo only.
+
+Thanks to Christopher DeCoro and Szymon Rusinkiewicz,
+[Pose-independent Simplification of Articulated Meshes](https://doi.org/10.1145/1053427.1053430),
+I3D 2005, for accumulating simplification error over poses. The trial keeps one
+endpoint of each collapsed edge and separate quadrics per pose instead of
+blending weights and transforming quadrics into one pose. Thanks to Michael
+Garland and Paul Heckbert, *Surface Simplification Using Quadric Error
+Metrics*, SIGGRAPH 1997, for the edge-collapse metric.
 
 ### A3 review before implementation
 

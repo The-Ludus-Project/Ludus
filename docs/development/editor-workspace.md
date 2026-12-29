@@ -118,6 +118,44 @@ Applying to a session does not save a file; copying a live value to a tuning dra
 requires a separate save. See [configuration](../wiki/guides/configuration.md)
 and [native live editing](project-live-reload.md).
 
+## Edit a character animation
+
+Open a project in the native editor and choose **Tools > Character Animation**.
+The dialog owns one derived take on the [A5 neutral character](../examples/character-demo.md).
+**Save** writes `character-animation.json` beside the selected project descriptor.
+The rig and source clips stay in the engine checkout or SDK. This tool previews
+the character independently of the World camera and does not add a World entity.
+
+![The blue wrist handle and sampled path on the neutral rig, with an orange elbow axis and a green planted sole](images/animation-reach.png)
+
+*At 1 s the blue dot marks the evaluated left wrist. The path covers 0.6–1.4 s.
+The orange line follows the elbow’s local X axis. The green square marks the
+right sole through the two-second reach.*
+
+1. Choose **Reach**, pause and use **Go to pose**. Drag the wrist in the plane
+   parallel to the view. Use **Orbit** to change the viewing angle or type
+   world displacements in metres. For a small test, set ΔZ to −0.04 m.
+   The target is relative to the source wrist at **Pose time**.
+2. Set the half-window in seconds. The correction falls smoothly to zero
+   at both ends. The whole window must fit inside 0–2 s. Toggle **Show wrist
+   path while paused** to compare the same seek with and without the trail.
+   **Frame elbow** changes only the preview framing.
+3. Keep **Pin right sole** on to check the planted interval. An unreachable
+   wrist or a conflicting bend leaves the accepted take intact. Move the wrist
+   closer or **Clear correction** before trying a separate **Elbow X** bend in
+   radians. Escape during a drag restores the accepted take.
+4. For locomotion, choose **Walk**, then raise **Carry weight** from zero to
+   one. Only the chest subtree blends towards the action. Enable **Turn** and
+   toggle **Align to foot strikes** to compare the two timing modes.
+5. Use **Undo** or **Redo**, then **Save**. Reopen the tool to read the saved
+   take or [replay it in the native demo](../examples/character-demo.md#replay-an-editor-take).
+   If another writer changes the file, the editor preserves both the disk
+   version and your open draft. Reconcile the changes before replacing either.
+
+The timeline runs on elapsed time. It samples absolute clip times, so scrubbing
+does not need to rebuild the previous simulation ticks. See the
+[editing limits and checks](../architecture/skeletal-animation.md#editing-the-a5-take).
+
 ## Selection and keyboard shortcuts
 
 Selectable lists, tables and trees support the host platform's usual gestures:
@@ -818,7 +856,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1313,8 +1351,8 @@ imported geometry. Like the other presets, apertures need a default World.
 
 ### Place analytic surfaces
 
-An analytic surface is an exact sphere, an unbounded plane or a half-plane
-without a mesh. It is drawn only by a render graph that declares the
+An analytic surface is an exact sphere, an unbounded plane, a half-plane or a
+[planar mask](#place-a-planar-mask) without a mesh. It is drawn only by a render graph that declares the
 [`Analytic` query provider](render-graph-authoring.md#trace-analytic-spheres-and-planes).
 The built-in Raster view and raster graphs omit it.
 
@@ -1347,6 +1385,43 @@ An Analytic Surface needs its own entity, without Renderable, Terrain, Aperture,
 Absorbing Medium or imported geometry. A World holds at most 256 of them. They do not
 collide in Play.
 
+### Place a planar mask
+
+A planar mask is a thin opaque screen with one or two openings, such as a knife edge,
+a slit or a double slit.
+
+1. Choose **Add World Preset → Analytic Planar Mask**. It stands upright at the origin
+   with a vertical 50 mm slit.
+2. In **Analytic Surface**, set the ends of the opening along the mask's X, in metres at
+   scale 1. For a double slit set **Mask openings** to 2 and enter both openings from
+   −X to +X. The screen between them stays opaque.
+
+   | Mask | Mask openings | Opening 1 begin, end | Opening 2 begin, end |
+   | --- | --- | --- | --- |
+   | Single slit, 50 mm | 1 | −0.025, 0.025 | not used |
+   | Double slit, 40 mm openings 200 mm apart | 2 | −0.12, −0.08 | 0.08, 0.12 |
+
+3. For a knife edge set **Mask openings** to 1 and turn on **Open toward −X** or **Open
+   toward +X**. The opening then has no end on that side, and its field there is not used.
+4. Move or turn the mask with Transform. X scale multiplies the positions and widths.
+
+The outline of a selected mask shows a long line for each boundary and the edges of the
+opaque strips. Openings must be in order with an opaque strip between them. Properties
+refuses other values and names the opening, its numbers and the field to change. Turn
+**Enabled** off to pass through such a state while editing.
+
+[Virtual detectors](#measure-a-field-on-a-virtual-detector) measure the light behind a
+mask. This plot shows the CPU reference of the double slit in the table, one metre
+behind the mask, with a point light half a metre in front:
+
+![Relative power behind a double slit: two fringed peaks where the light is directly visible, weak fringes in the shaded centre](../assets/editor/planar-mask-double-slit.png)
+
+[Read a planar mask in a graph](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+lists the conventions, shader functions and where masks are available. Existing Worlds
+open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** starts from
+the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
+the mask fields of the default file; until then a World with a mask names that file.
+
 ### Place a voxel grid
 
 1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the
@@ -1367,8 +1442,26 @@ collide in Play.
    rebuilt chunk count; while a rebuild is pending or fails, the viewport keeps
    the previously published revision, and rejected edits report their cause and
    fix directly in the panel.
-6. Save and reopen the World. Saving writes the edited cells atomically back to
-   the cooked `.luvox` asset so reopening restores the exact edited grid.
+6. Save and reopen the World. Saving writes the World and the edited cells
+   together. If either write fails, both files keep their previous versions, your
+   edits stay open and the message names the file. Fix the cause and save again.
+
+The panel lists the other saved Worlds and entities that use the same asset.
+Saving changes the grid for all of them. Choose **Private Copy** to write the
+cells to a new asset, such as `blocks-copy.luvox`, and use it for this entity
+alone. Undo returns the entity and your open cells to the shared asset; the
+copied file stays.
+
+If another Editor or program changed the asset since you opened it, Save writes
+nothing and offers **Save Private Copy**, which keeps both versions. **Cancel**
+keeps your draft open.
+
+If the Editor stops during a save, opening the World offers **Finish Save**,
+which writes the saved World and grid, or **Restore Previous**, which discards
+that save. If either file changed in the meantime, **Keep Both Versions** writes
+the unfinished save to separate `-unfinished` files. See the
+[recovery contract](../architecture/voxel-worlds.md#recovery-contract) for each
+case and its limits.
 
 The **Mixed geometry** ray template traces the grid natively and displays base
 color plus emission. Surfaces that the World's first directional light does not
@@ -2327,7 +2420,9 @@ private Qt presentation model, not an installed engine API or serialization ABI.
 
 ### Save, recovery and scope
 
-Schema loading and opening are read-only. World files must be regular files in
+Schema loading and opening are read-only, except that opening a World whose
+[save with a voxel grid](#place-a-voxel-grid) was interrupted first asks how to
+settle its `.ludus-save` record. World files must be regular files in
 the source folder; symlinks and symlinked ancestors are refused. The schema is
 frozen while a world is open. Save refuses a missing/changed schema, a changed
 world source or a cooperative editor lock, keeping edits and history available.
@@ -2457,7 +2552,7 @@ results from reopening or publishing into another document. Failed GPU setup
 stops the surface with feedback and preserves World edits; resuming retries.
 
 Reopening a project restores its last World, selection, editor camera pose/lens
-and focus distance, authored camera selection, splitter sizes, active tab and dock
+and orbit distance, authored camera selection, splitter sizes, active tab and dock
 layout.
 These preferences live beside the editor's local `workspace.json`, in `projects/`
 files keyed by the canonical project root. They do not alter World camera entities
@@ -2792,7 +2887,7 @@ plane across the viewed axis: XZ in Top and Bottom, XY in Front and Back, YZ in 
 and Left. The camera and its orbit pivot keep their coordinate along that axis. Choosing
 **Perspective** again restores the field of view and the same framing at the pivot.
 **FOV**, near the bottom of the same menu, sets the perspective vertical field of view
-from 10° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
+from 1° to 120°; it is disabled in orthographic views. Like other navigation, these detach an authored camera,
 never edit it, and are saved with viewport navigation.
 
 The **Look** multiplier, below **FOV** in the **View** menu, controls mouse sensitivity for right-drag
@@ -2853,7 +2948,7 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 Plain left-drag is reserved for selection/tools. Double-clicking empty space
 leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
-preserves orientation. Pan uses the current lens, focus distance and drawable
+preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.
 Fractional pointer/scroll input is retained rather than rounded to mouse notches.
 The controls hint stays visible above the image. On a Mac trackpad, hold Option
@@ -2866,11 +2961,13 @@ position on release. Wayland forbids pointer warping through this Qt API, so it
 uses the delivered drag motion; continuous look at the screen edge still needs a
 compositor-supported relative-pointer integration.
 
-Focus distance is independent of the scene radius. The numerical safety range
+Orbit distance, from the camera to the point it turns around, is independent of the
+scene radius. The numerical safety range
 is `0.000001`–`10000000` world units, with origin-zero camera coordinates bounded
 to `10000000` units per component; rejected updates preserve the accepted camera.
 Framing/dollying adapts the perspective near plane for close inspection. The
-**Camera and diagnostics** controls expose absolute focus distance, and project
+**Camera and diagnostics** controls expose it as **Orbit distance**. It does not focus
+the lens; that is the [World camera's focus distance](#edit-the-worlds-camera). Project
 preferences retain the owning camera pose/lens and pivot distance. Existing
 orbit-only preferences are migrated on load.
 
@@ -2946,7 +3043,7 @@ input. It also checks:
 Set `LUDUS_EDITOR_NAVIGATION_RECORD` to a folder to write each device's
 measurements (`orbit-fly-mouse.json`, `orbit-fly-trackpad.json`): input events,
 reframes, turnarounds, recovery gestures, unintended mode switches, the doorway
-crossing point, roll and focus distance for each leg.
+crossing point, roll and orbit distance for each leg.
 
 **Observations (2026-12-06, macOS, synthesized input).**
 
@@ -3127,7 +3224,10 @@ the map keys below are semantic names; the map values are project property IDs.
 The `camera` role may be `null` when the project uses editor orbit only.
 An optional `light` role maps an authored photometric component, and an optional
 `luminaire` role maps a panel luminaire; absent or null keeps older descriptors
-valid.
+valid. An optional `analyticSurface` role maps an [analytic surface](#place-analytic-surfaces).
+The Editor adds that component to its built-in schema only, so a project that supplies
+its own schema, including a copy of the built-in one, either declares the component or
+leaves the role out.
 Unknown fields, duplicate keys, missing/duplicate mappings and wrong property
 types reject. The shipped descriptor is a complete example.
 
@@ -3138,6 +3238,7 @@ types reject. The shipped descriptor is a complete example.
 | camera | `projection`: enum with supported values `perspective`, `orthographic`, `infinite`; `fov`, `span`, `near`, `far`: number; `follow`: entity. Empty follow is fixed; nonempty follow resolves a transformed target through C0's immediate orthographic XY recipe with zero offset. |
 | light | `kind`: enum (`point`, `spot`, `directional`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear hue; `intensity`: number in [0,1000000], candela for point/spot or lux for directional; `range`: number in [0.01,1000000] metres; `innerAngle`, `outerAngle`: number in degrees, 0 ≤ inner < outer < 90. |
 | luminaire | `enabled`: boolean; `halfExtent`: number in [0.001,1000] metres; `radianceScale`: number in [0,1000000]; `beamWidth`: number in [0.001,1]; `beamSteering`, `beamSpread`, `beamTwist`: number in [0,2]. See the [slice-sampling-luminaire template](render-graph-authoring.md#sample-a-directional-luminaire-with-slice-sampling) for their meaning. |
+| analyticSurface | `shape`: enum (`sphere`, `plane`, `halfPlane`); `enabled`: boolean; `r`, `g`, `b`: number in [0,1] linear base color; `metallic`: number in [0,1]; `roughness`: number in [0.045,1]. |
 
 Renderable/camera/light/luminaire entities must also have the mapped transform
 component. A luminaire, like a light, requires unit scale and emits along -Z; its
@@ -3743,9 +3844,9 @@ iris. A rejected value leaves the viewport at its last accepted material and
 shows the repair next to the eye controls. A valid edit clears that message.
 Assignment, editing and **Use Inherited Material** each support undo and redo.
 **Save World** retains the override on the original slot when reopening or
-reimporting. Reimport refreshes the original slot's logical resources and
-also adds fresh placements that inherit their source materials. See
-[What World saves on reimport](best-effort-scene-import.md#what-world-saves-on-reimport).
+reimporting. Reimport refreshes the original slot's resources and keeps the
+slot's overrides. See
+[Precedence of World edits](best-effort-scene-import.md#precedence-of-world-edits).
 
 Use an opaque spherical eyeball with the [front-projected UV layout](../architecture/renderer-systems.md#raster-eye).
 The eye keeps its imported texture and normal map. The separately rendered lids
@@ -3897,17 +3998,54 @@ view with that scene's camera.
   editor keeps per World on this machine, still takes precedence on later opens.
 - **View → Go to start view** (Shift+Home with the viewport focused) moves the free
   editor camera there at any time. The target becomes the orbit pivot and its
-  distance the focus distance; the field of view is clamped to the editor's
-  10°–120° range. It detaches a selected authored camera like other navigation.
+  distance the orbit distance; the field of view is clamped to the editor's
+  1°–120° range. It detaches a selected authored camera like other navigation.
 - **View → Set start view from this view** stores the current perspective view as
-  the level `camera`: the eye, a target at the focus distance, the camera's up
+  the level `camera`: the eye, a target at the orbit distance, the camera's up
   direction and its field of view. It is one World edit: Undo restores the previous
   start view and **Save World** keeps it. Orthographic views have no field of view
   and are refused.
 
 The viewport keeps its own aspect ratio, so a start view can show more or less of
-the scene than the source renderer's film. Thin-lens depth of field is not
-imported.
+the scene than the source renderer's film. A pbrt camera's thin lens is not
+imported. A Ludus scene source's
+[`physical` block](../architecture/scene-source-format.md#physical-camera) is.
+
+#### Edit the World's camera
+
+The **Camera** tab beside **Lights** and **Materials** edits the lens, sensor, shutter,
+exposure, white balance and effect settings of that same camera. A World without an
+imported scene has no such camera, and the tab says how to add one.
+
+![World workspace with the Camera tab in Simple mode after a focus pick. The tab reports the new focus distance and lists the derived values above the lens fields](../assets/editor/world-camera-tab.png)
+
+- **Mode** chooses the authored value of the view. **Simple** sets the vertical field of
+  view and derives the focal length. **Physical** sets the focal length and derives the
+  field of view. Switching keeps the image.
+- **Preset** copies a built-in set of settings, such as **Game default**. The focus
+  distance and world scale stay. So does the field of view, unless the preset has its own
+  focal length.
+- **Derived values** shows the field of view, focal length, aperture diameter, EV100,
+  shutter time and angle, hyperfocal distance and the range in acceptable focus. They are
+  read-only.
+- Times accept a fraction such as `1/60`. A value outside its range stays in its field,
+  and the tab names the setting and the range it accepts.
+- **Pick focus in viewport**, or **View → Focus camera on a surface…**, waits for a click
+  on a surface and sets the focus distance to its depth from the current view. Esc cancels.
+  The view and its orbit point stay where they are.
+
+![Every group of the Camera tab in Physical mode: derived values, lens, sensor, shutter, exposure, white balance and effects](../assets/editor/world-camera-physical.png)
+
+Every edit is one World edit: Undo restores the previous settings and **Save World** keeps
+them. A new focal length or field of view also changes the viewport's, so you see it, and so
+does its Undo. When a resize changes the part of the sensor that **Gate fit** images, the
+viewport keeps the focal length, including that of a view you zoomed. The first edit adds
+the `physical` block to the level `camera`. **Set start view from this view** keeps the
+settings and changes the focal length only if you zoomed the viewport.
+
+Reference captures trace the aperture and focus. The viewport does not draw depth of
+field, motion blur, camera exposure or white balance yet. See the
+[physical camera model](../architecture/camera-systems.md#physical-camera-model).
 
 The optional World root `scene` contains the level's `version`, persistent `id`,
 `name`, `profile`, `camera` and `imports`, with no second object list. A root
@@ -5474,6 +5612,22 @@ running, before choosing **Stop**. The HDR records the requested target and mark
 the file partial with the exact per-pixel sample counts in the saved image.
 Convert the HDR file with
 [`scripts/reference-hdr`](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
+
+##### Capture through the World's camera
+
+When the World's [camera has physical settings](#edit-the-worlds-camera), an RT1 capture
+looks through its lens. Set **Depth of field** to **Physical** or **Override** to trace the
+aperture; **Off** keeps a pinhole. The status line names the aperture and focus distance.
+**Save…** then also writes `<base>.camera.json` with the settings (`physical`, including
+`metres_per_world_unit`), the values resolved from them (`resolved`) and `lens_applied`.
+If you zoomed the viewport away from the camera's field of view, the focal length follows
+the view and the f-number stays, as on a zoom lens.
+
+An orthographic view or an authored camera entity has no physical settings, so its capture
+is a pinhole. So are render graph captures, rendering experiments and time lapses.
+
+##### Display of the capture
+
 The PNG and the window show the reference the way the viewport displays its
 output when the capture starts. When a ToneMap draws that output, they use its
 curve and the viewport's **Exposure** choice: **Automatic**, **Physical camera**
@@ -5496,6 +5650,14 @@ device memory and storage-buffer limits still apply. Lowering the sample count
 shortens tracing time but does not reduce the memory needed to prepare the scene.
 If RT1 fails, the editor cancels any unfinished comparison and re-enables capture
 settings. Any reference samples already taken remain available.
+
+A thin pane, such as flat window glass, lets the Sun, point, spot and analytic
+area lights pass straight through, dimmed by the pane. Solid glass and water still
+block those lights. When that happens the status says **Light is missing behind
+solid glass** and gives the share of samples it affected, and the comparison JSON
+records the count as `glassBlockedLightSamples`. For a flat pane, use a thin
+dielectric material (pbrt `thindielectric`) instead of a closed glass box. See
+[Delta lights through clear panes](../architecture/renderer-systems.md#delta-lights-through-clear-panes).
 
 The scene's authored analytic lights and its environment (map or constant) are
 supplied to the integrator. Emissive surfaces light the scene as true area
@@ -5543,14 +5705,44 @@ No traversal falls back to another. Work runs on the editor's GUI thread
 in short slices, so large images at high sample counts take minutes with the CPU
 oracle. GPU compute splits large samples into [row bands](../architecture/renderer-systems.md#gpu-compute-reference).
 Progress advances after the last band. The displayed image updates at powers
-of two, every 16th sample and at completion. A capture needs a lit scene
-(an authored light or an emissive surface). Content outside the reference
+of two, every 16th sample and at completion. A capture needs an authored
+light, an emissive surface or a [static groom with a backlight](#capture-a-static-groom). Content outside the reference
 profile fails with an explanation and keeps any samples already taken. Examples
 are a non-finite or zero-length vertex normal, or a texture format the
 profile does not retain. The integrator's declared limits apply: RGB only, no
 transmission or volumes, a fixed texture mip and a truncated depth. See the
 [reference workflow and frozen profile](../architecture/renderer-systems.md#reference-workflow-and-frozen-profile).
 Stopping the viewport's device cancels a running capture.
+
+#### Capture a static groom
+
+Use a separate default World for a static strand reference. Copy
+[lock.world.json](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/static_groom/lock.world.json)
+into your project and put the [Hair Curls black lock](benchmark-scenes.md#check-the-hair-curls-strand-proxy-budget)
+at `black_hair.pbrt` under the project root. The optional top-level
+`staticGroom` object is edited in JSON. Keep the geometry include with
+the World when moving the project.
+
+- `source` names a regular project-relative PBRT file. Use only cylindrical
+  uniform cubic B-splines with `point3 P` in world metres and a single
+  positive `float width` diameter per shape, in the order used by Hair Curls.
+  The limits are 32 MiB of source, 10,000 strands, 4–128 controls per strand,
+  640,000 total spans and 1 GiB of combined geometry. Trim the include
+  before reloading if it exceeds a limit.
+- `absorption` is a nonnegative linear RGB triple per fiber radius.
+  `backlight` is nonnegative peak RGB radiance with at least one positive
+  component. The light peaks along −Z and falls off as the squared cosine.
+- `camera.eye` is a world position. The orthographic camera looks down −Z
+  with +Y up. Give its vertical `span` and positive `near` and `far`
+  distances in metres, with `near` less than `far`.
+
+Open the World and select **Static groom** as the viewport camera.
+Choose **Reference…**, **RT1 reference** and **CPU oracle** or **GPU compute**.
+Set **Custom** to 64 samples and depth to 8 for a study pass. The viewport
+grid and ordinary raster views do not display strands. Omit other geometry,
+lights, Atmosphere and media. See the [capture profile](../architecture/renderer-systems.md#static-strands-in-reference-captures)
+for output channels and [paired reproduction](benchmark-scenes.md#reproduce-the-saved-groom-comparison)
+for the exact dimensions and seeds.
 
 #### Capture the render graph
 
@@ -5744,7 +5936,8 @@ viewport camera.
 1. In a default World, choose **Add World Preset → Analytic Half-Plane**, then
    **Directional Light** or **Point Light**, then **Virtual Detector**. The half-plane
    stands at the origin, the light is in front of it and the detector is one metre
-   behind. Remove other lights.
+   behind. Remove other lights. For a slit or double slit, use **Analytic Planar Mask**
+   [with its openings](#place-a-planar-mask) instead of the half-plane.
 2. Open **Reference… → Detector** and choose **Measure**. Each table row is a cell,
    with its position, complex field, phase, relative power and status. The power
    ripples on the lit side, passes one quarter at X = 0 and falls off in the shadow.
@@ -5767,8 +5960,27 @@ Edit the detector in **Properties**, then **Apply Changes**:
 | **Wavelength** | Wavelength in metres; 5 mm by default |
 | **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
 
-A World has one enabled detector. A selected detector shows its outline and a line
-along increasing columns. The settings are saved with the World.
+A World has one enabled detector. Its frame is passive and never blocks a ray.
+The rectangle bounds the sample grid on the plane. Its centre line follows rows,
+the short in-plane stroke points along increasing columns and the other stroke
+shows the front normal. The settings are saved with the World.
+
+Select **Analytic Half-Plane** in the World tree. The long line marks the unbounded
+edge. The arrow and hatch marks show which side blocks light. Enable **Flip
+Covered Side** in **Properties** to swap sides while preserving the front and
+edge direction. In a view showing analytic surfaces you can pick the line even
+edge-on. You can also pick the detector border or centre line. Use **Move** and
+**Rotate** in the viewport or enter the Transform values in **Properties**.
+Parent the knife, window and a point light without a fixture mesh to a **Hinge**
+to move them together. Keep the hinge and knife at unit scale for World optical
+queries.
+
+![Viewport selections of a tilted knife before and after Flip Covered Side, then a passive detector window](../assets/editor/world-optics.png)
+
+The three views show the Editor's selection overlays in isolation. Set the light's
+**Source wavelength** to the detector's **Wavelength** in metres, or leave it at
+zero to inherit the detector setting. If they differ, correct the values and
+measure again. A rejected measurement keeps the previous result.
 
 The report names the light, the sampling and every reason for unresolved cells with
 its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
@@ -5778,6 +5990,142 @@ measurement of the same detector. An edited World makes the shown measurement st
 
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
+
+**Replay an extended-source proposal.** Open the knife-edge World below and
+choose **Measure**. The report adds a separate **Optical slice** experiment
+at the detector centre. It treats the light as the centre of a uniform
+rectangle. The table still shows the coherent point-light measurement.
+Copy the source and detector IDs, shared World revision, random key and draw
+index from the report. Repeating **Measure** with this World repeats the
+roots, branch probabilities, selected offset, Jacobian and density per square
+metre. **Save…** includes that report in the optional `sliceReplay` field.
+
+Compare the first successful draw with the first null and the deliberately
+short one-step solve. A null counts as zero. An exhausted solve invalidates
+the estimate. Opening the slit instead reports a missing geometry mapping.
+See [the integral and limits](render-graph-authoring.md#qualify-an-incoherent-source-at-a-knife-edge)
+before interpreting the draw.
+
+#### Inspect a detector row and sweep the opening
+
+In the native Editor, measure the [shipped single slit](#measure-the-shipped-knife-edge-and-slit).
+Select a cell in **Reference… → Detector** and press Enter or choose **Inspect row & sweep…**.
+Without a selection the inspector starts at the middle column and row. The inspector
+keeps a snapshot. Use **Column** and **Row** to move the marker with the arrow keys.
+Columns increase along the displayed world X axis of the detector, rows along its Y
+axis. The selected coordinate is in world metres.
+
+![Single-slit inspector showing the centre of row 60 at the 50 mm opening, with the left edge selected and both legs clear](../assets/editor/detector-slit-sweep.png)
+
+Read the plots from top to bottom as real field, imaginary field, wrapped phase in
+degrees and relative power. The first three describe the centre. Power uses the
+reported footprint. Each plot has its own vertical scale. A zero complex field has
+**undefined** phase even when area power is positive. Gaps mark missing values or
+a phase wrap. An unresolved cell shows the cause instead of a measurement.
+
+Use the path selector below the plots to inspect the direct term or either leg
+through an edge. Each candidate shows its screen ID, diffraction point in
+metres and complex amplitude before blocking. Edges of a planar mask share a
+screen ID. Use their diffraction points to tell them apart. An earlier rejection
+can leave a later leg untested. The centre records do not describe every area sample.
+New CPU `.ludetector` files keep these records. Older measurements still open.
+
+To isolate a blocker, select column 60, row 60 in the supplied slit. Set **Other
+geometry** to **Block Only**. Add a cube with scale 0.004 on each axis and position
+(1, 0, −0.5) m. Measure, then move the cube to (−0.0125, 0, −0.5) m and measure
+again. The path from the left edge to the detector is blocked. The direct and
+right-edge terms survive. At z = 0.25 m the cube instead blocks the incident leg.
+Orbit the viewport and measure again to compare the same coordinate. Remove the
+cube before sweeping.
+
+1. Return to the clean slit and measure. Inspect its middle cell. Keep the default
+   alternate grid of 61 × 61. **Save recipe…** writes a detector-specific
+   `.luexperiment.json` with the scene revision, wavelength, position, grids,
+   widths, measurement space and sample count. Use the Detector inspector to
+   replay this recipe. Camera captures have different units.
+2. Choose **Run sweep**. The CPU reference moves the two screens symmetrically
+   in a copy of the World. It measures a 25, 50 and 100 mm opening on both grids
+   at 5 mm wavelength. The slit has finite width and unbounded edges parallel to
+   world Y. Use two outward-facing half-planes along world X at the same Z with
+   one coherent light and no other geometry.
+3. Switch trials at the top to compare power and the full row. Column and row
+   60 on the original grid correspond to 30 on the alternate grid. Off-centre
+   selections must also land exactly on both grids. Each normalized centre
+   fraction `(index + 0.5) / count` must match. The inspector refuses a mismatch.
+4. The last two trials remove the screens on the alternate grid. A point at
+   the centre and the mean of four midpoint powers over the area both give 1
+   under this uniform relative field. The area mean is neither the integral
+   over the cell nor the squared magnitude of a mean amplitude.
+5. **Save results…** writes the recipe and every raw measurement to a new JSON
+   file. **Open / replay…** opens those results without a World or GPU. Opening
+   a recipe runs it against the matching World snapshot. Reopen the original
+   World if its revision changed. Relative power has unit 1. Comparing it with
+   camera radiance requires a sensor response and conversion, which this
+   inspector does not supply.
+
+#### Measure the shipped diffraction Worlds { #measure-the-shipped-knife-edge-and-slit }
+
+`tests/scenes/diffraction/virtual-detector` holds three Worlds that are ready to measure.
+Each has one point source at (0, 0, 0.5) m, a screen at z = 0 and a 0.8 m square
+detector at z = −1 m with 121 × 121 cells and a 5 mm wavelength. Nothing else is in
+them, so they need no wall, mesh or import.
+
+| World | Screen entities | Opening |
+| --- | --- | --- |
+| `authoring/knife-edge.world.json` | **Knife** covers x < 0 | x > 0 |
+| `authoring/single-slit.world.json` | **Left screen** covers x < −0.025 m, **Right screen** covers x > 0.025 m | 50 mm, centred |
+| `authoring/double-slit.world.json` | **Double-slit screen**, one [planar mask](#place-a-planar-mask) | Two of 40 mm, centred at x = ±0.10 m, with 160 mm of screen between them |
+
+1. Choose **File → Open Project** and select that folder. To use the
+   Worlds in your own project, copy the files into its `authoring` folder instead.
+2. Choose **World → Open World…**, then `authoring/knife-edge.world.json`.
+3. Open **Reference… → Detector** and choose **Measure**. At x = 0 the relative power is
+   one quarter. In the lit half it ripples around 1, and in the shadow it falls towards 0.
+4. Open `authoring/single-slit.world.json` and measure again. The power is symmetric
+   about x = 0 and peaks at about 1.32 there. To move a boundary, select a screen and
+   change **Position X** in **Properties**. The edge is at the entity's origin. Clear
+   **Enabled** on **Right screen** to go from two boundaries to one. Choose **Apply
+   Changes**, then measure.
+5. Open `authoring/double-slit.world.json` and measure. Its source and detector are those
+   of the single slit; only the screen differs. The source is directly visible for
+   0.24 m < |x| < 0.36 m, and the shaded centre holds weak fringes.
+6. Select **Double-slit screen** and change the gap or a width in **Analytic Surface**:
+   **Opening 1 end** and **Opening 2 begin** bound the gap. **Position X** and **Scale X**
+   move and stretch the whole screen. Choose **Apply Changes**, then measure. Properties
+   refuses openings that touch, overlap or are inverted, names the repair and keeps the
+   World and its measurement as they were.
+7. To move the window, change the detector's **Position**. The boundaries stay in place.
+8. **Undo** restores each edit. **Save** writes both the screen and the detector to the
+   World, and a reopened World measures the same values.
+9. To compare with the GPU, follow step 3 of
+   [Measure a field on a virtual detector](#measure-a-field-on-a-virtual-detector).
+
+![Relative power of the three Worlds along y = 0, and the phase of the double slit's field. Behind the knife edge the power rises through 0.25 at x = 0 to 1.37 and then oscillates around 1. The slit peaks at 1.32. The double slit has two fringed bands where the source is directly visible, and weak fringes between them](../assets/editor/virtual-detector-diffraction-worlds.png)
+
+The curves are the graph's measurements of the saved Worlds. The points are the exact
+solution, which shares no code with the measurement. The dashed line is a deliberately
+wrong double slit without interference.
+
+To build the knife edge from an empty project:
+
+1. Choose **World → New World…** and remove any light that it contains.
+2. Choose **Add World Preset → Analytic Half-Plane** and set **Rotation Z** to 180. The
+   screen now covers x < 0.
+3. Choose **Add World Preset → Point Light** and set **Position** to 0, 0, 0.5.
+4. Choose **Add World Preset → Virtual Detector**. Set **Width** and **Height** to 0.8,
+   and **Columns** and **Rows** to 121. Apply the changes, save and measure.
+5. For the slit, set **Position X** of the half-plane to −0.025. Add a second **Analytic
+   Half-Plane** and set its **Position X** to 0.025.
+6. For the double slit, delete both half-planes and choose **Add World Preset → Analytic
+   Planar Mask**. Set **Mask openings** to 2, **Opening 1 begin** to −0.12 and **Opening 1
+   end** to −0.08. The second opening starts at 0.08 to 0.12.
+
+A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
+sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
+
+The detector is an Editor and SDK measurement: Play and cooked games do not run it. The
+[control scenes](../architecture/scene-source-format.md#analytic-diffraction-controls)
+list the tested values and tolerances.
 
 #### Measure wave power around a PEC screen
 
@@ -6191,6 +6539,9 @@ For HDR captures, metrics cover only pixels with a committed sample on both side
 The report flags partial or failed captures and differences in recorded cameras.
 For comparisons across capture formats, verify that both captures used the same
 World. The formats record different kinds of scene identity.
+For two reference captures, the report names each setting that changes the
+image and differs between them, such as the optical connection, and
+polarimetric settings that [the files do not record](../architecture/renderer-systems.md#raw-capture-and-installed-sdk).
 
 For a regression check, add `--max-rmse` with a finite, nonnegative tolerance
 chosen for the fixture. RMSE is measured in raw scene-linear RGB for captures
@@ -6204,7 +6555,8 @@ python scripts/compare-render expected.png actual.png --max-rmse 0.002 -o regres
 ```
 
 The command exits with 0 when every candidate meets the bound, and with 1 if
-any exceeds it or an HDR capture is partial or failed. Both outcomes write JSON
+any exceeds it, an HDR capture is partial or failed, or reference captures differ
+in or omit a setting that changes the image. Both outcomes write JSON
 and an HTML report with each candidate's verdict. Input and usage errors, including
 a pair with no jointly sampled pixels, exit with 2.
 
@@ -6410,6 +6762,39 @@ label JSON and the heatmaps.
 The phases follow Mark and Proudfoot's distinction between the intermediate
 results of a raster fragment and the values stored at its screen address
 ([*The F-Buffer*, GH '01, sections 1 and 3](https://graphics.stanford.edu/projects/shading/pubs/hwws2001-fbuffer/fbuffer.pdf)).
+
+### Import frame evidence
+
+An import publishes its catalog only after the viewport completes a frame of the
+imported scene. [Which completion may accept an import](../architecture/editor-gui-systems.md#which-completion-may-accept-an-import)
+owns that rule. The images come from the regression that finishes a frame of the
+first scene after the second import was requested, on Linux with lavapipe Vulkan.
+
+![One square: the first scene, held while the second import waits](../assets/editor/import-held-first.png)
+
+*Held image. The first scene has one square. Its late frame has completed, and
+the document, catalog and image are unchanged.*
+
+![Two squares: the second scene, after its own frame completed](../assets/editor/import-committed-second.png)
+
+*Committed image. The second scene has two squares. Its own first frame published
+the catalog once.*
+
+| Producer | Evidence |
+| --- | --- |
+| Built-in raster view, native | lavapipe Vulkan: `preview_generation_tests.cpp` and `level_workspace_tests.cpp` cover a late frame with and without a resource restart, reopening the first scene, and release of the shown image's lease |
+| Project graph, native | lavapipe Vulkan: `render_graph_preview_tests.cpp` covers a late frame, reopening, an empty World and a late extraction failure |
+| Import transaction | `level_workspace_tests.cpp` drives cancel, failure, retry, identical content and a viewport that cannot present |
+| Built-in raster view, browser | SwiftShader WebGPU in Chromium: [`editor_viewport.mjs --import-frames`](tools/web-browser-tests.md#browser-editor-viewport) holds a frame of the first scene, starts a second import and releases only that frame |
+| Project graph, browser | SwiftShader WebGPU and WebGL 2: the authored-graph journey opens and edits a World through this producer; no run has held its frame past a later request |
+
+The browser draws straight to the page canvas, so the second scene can appear there
+before its frame completes. The World and its catalog still wait for that frame.
+
+Lavapipe and SwiftShader are software adapters. Physical Vulkan, Metal, D3D12 and
+WebGPU adapters have not run these cases; [#4414](https://github.com/The-Ludus-Project/Ludus/issues/4414)
+owns those runs and the browser project graph's late frame. To write the images again, set `LUDUS_EDITOR_IMPORT_FRAME_CAPTURE`
+to a directory and run `ludus_editor_tests "Import holds*"`.
 
 ## S4 scene authoring
 

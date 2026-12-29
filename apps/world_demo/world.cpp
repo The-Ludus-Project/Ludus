@@ -476,7 +476,11 @@ Status GameWorld::Spawn(const Recipe& recipe, EntityId& output) noexcept
     {
         return status;
     }
-    Visual visual{ .HalfExtent = extent };
+    Visual visual{ .HalfExtent = extent, .Pose = recipe.Pose };
+    if (recipe.Type != Kind::Exit)
+    {
+        visual.Sprite = recipe.Sprite.View() == "guard" ? ActorSprite::Guard : ActorSprite::Player;
+    }
     visual.Color[3] = 1;
     if (recipe.Type == Kind::Player)
     {
@@ -1048,7 +1052,7 @@ Status GameWorld::applyGameplay(TickInput input, const PlayerPose& pose, Name& i
             }
             player->AttackReady = mTick + 31;
             // The attack is radial about the post-collision player position.
-            const float32 reach = foundation::math::Length(pose.TipComponent);
+            const float32 reach = pose.Reach;
             EntityId enemies[64] = {};
             usize count = 0;
             for (auto entity : mEnemies.GetOwners())
@@ -1432,12 +1436,12 @@ Status GameWorld::RunTick(TickInput input, AgentScenario* scenarioOrNull) noexce
     if (status == Status::Success && mRegistry.IsActive(mPlayer) == true)
     {
         mPhase = Phase::PlayerPose;
+        pose.Tick = trace.Tick;
         trace.PoseResult = mPlayerRig.Advance(TICK_SECONDS, pose);
         if (trace.PoseResult != animation::AnimationStatus::Success)
         {
             status = Status::InvalidConfiguration;
         }
-        pose.Tick = trace.Tick;
     }
     WaterSample playerWater;
     if (status == Status::Success)
@@ -1714,7 +1718,16 @@ bool GameWorld::extractDraws(float32 alpha,
             outPlayerOrNull->Position = {static_cast<float64>(position.X), static_cast<float64>(position.Y), 0};
             outPlayerOrNull->BindingId = mRegistry.GetCreationSequence(mPlayer);
         }
-        Draw draw{ .Position = position, .HalfExtent = visual->HalfExtent, .Rotation = transform.Rotation };
+        Draw draw
+        {
+            .Position = position,
+            .HalfExtent = visual->HalfExtent,
+            .Rotation = transform.Rotation,
+            .Sprite = visual->Sprite,
+            .Pose = visual->Pose,
+            .Entity = entities[index],
+            .Step = {transform.Current.X - transform.Previous.X, transform.Current.Y - transform.Previous.Y},
+        };
         for (usize channel = 0; channel < DRAW_COLOR_CHANNELS; ++channel)
         {
             draw.Color[channel] = visual->Color[channel];

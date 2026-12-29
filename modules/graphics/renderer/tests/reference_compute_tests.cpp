@@ -2,6 +2,7 @@
 #include "../shaders/wave_connection_layout.h"
 #include "../src/internal/spectral_sensor.h"
 #include "anisotropic_ggx_oracle.h"
+#include "anisotropic_ltc_trial.h"
 #include "baseline_renderer_reference.h"
 #include "baseline_renderer_reference_optical.h"
 #include "baseline_renderer_reference_permuted.h"
@@ -14,6 +15,7 @@
 #include "l6_scene.h"
 #include "material_program_fixtures.h"
 #include "microfacet_random_walk.h"
+#include "reference_hdr_check.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -26,6 +28,7 @@
 #include "renderer_reference_repeat_closest.h"
 #include "renderer_reference_repeat_visibility.h"
 #include "renderer_shadow.h"
+#include "thin_emitter_scene.h"
 #if defined(LUDUS_TEST_RAY)
 #    include "ray_query.h"
 #endif
@@ -52,11 +55,15 @@
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <limits>
+#include <string>
 
 // CPU oracle / GPU-compute parity for the RT1 reference integral. Both paths read
 // the same addressed Philox dimensions, so matching samples follow matching paths;
@@ -650,6 +657,16 @@ void Capture(Session& inoutSession,
     REQUIRE(outPixels.TryResize(usize(description.Width) * description.Height) == true);
     REQUIRE(inoutSession.Renderer.CopyReferencePixels(capture, outPixels.GetData(), outPixels.GetSize()) == S::Ready);
     REQUIRE(inoutSession.Renderer.GetReferenceCaptureInfo(capture, outInfo) == S::Ready);
+    // check_reference_hdr.py pairs the two traversals of one request by name and selects cases by the test's name.
+    const std::string name =
+        rr::test::MakeRequestName(Catch::getResultCapture().getCurrentTestName(), description, outInfo);
+    const std::string traversal = std::string(".") + rr::test::GetSettingName(outInfo.Traversal);
+    rr::test::CheckReferenceHdr(inoutSession.Renderer, capture, description, name + traversal);
+    rr::test::CheckExtendedReferenceHdr(inoutSession.Renderer,
+                                        inoutSession.Snapshot,
+                                        capture,
+                                        description,
+                                        name + ".partial" + traversal);
     REQUIRE(inoutSession.Renderer.Release(capture) == S::Ready);
 }
 struct Comparison final
@@ -726,6 +743,8 @@ struct ReferenceRawAovCase final
     /// the others keep them, and that path may trace one closest query more or fewer: a discrete operator decision
     /// that binary32 and float64 resolve differently on one path.
     bool HasBoundaryOutlier = false;
+    /// Perspective cases only: the thin lens, a pinhole by default.
+    rr::ReferenceThinLens Lens{};
 };
 
 bool AreBitsEqual(math::Vector3 left, math::Vector3 right) noexcept
@@ -935,6 +954,7 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     capture.Seed = test.Seed;
     capture.LightSampling = test.LightSampling;
     capture.Environment = test.HasAtmosphereSky == true ? math::Vector3{} : math::Vector3{.3F, .4F, .5F};
+    capture.Lens = test.Lens;
     capture.EnvironmentTextureOrNull =
         test.HasEnvironmentMap == true || test.HasAtmosphereSky == true ? &environment : nullptr;
     capture.Lights = lights.GetData();
@@ -1108,6 +1128,43 @@ TEST_CASE("GPU-compute raw AOVs match the CPU oracle: orthographic emitter and e
         .HasEnvironmentMap = false,
         .OpticalWavelengthWorld = 0,
         .IsFarConventional = false,
+    });
+}
+
+// Issue #2939: the thin lens draws the same aperture points and bends the same rays in both implementations.
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: thin lens focused in front of the scene",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    CheckReferenceRawAovs(
+    {
+        .Name = "thin lens focused in front of the scene",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2939,
+        .LightCount = 4,
+        .HasEnvironmentMap = false,
+        .OpticalWavelengthWorld = 0,
+        .IsFarConventional = false,
+        .Lens = { .ApertureDiameterWorld = 0.3F, .IsFocusedAtInfinity = false, .FocusDistanceWorld = 1.25F },
+    });
+}
+
+TEST_CASE("GPU-compute raw AOVs match the CPU oracle: rotated five-blade lens focused at infinity",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    CheckReferenceRawAovs(
+    {
+        .Name = "rotated five-blade lens focused at infinity",
+        .IsPerspective = true,
+        .MaxDepth = 4,
+        .RouletteDepth = 3,
+        .Seed = 2940,
+        .LightCount = 4,
+        .HasEnvironmentMap = true,
+        .OpticalWavelengthWorld = 0,
+        .IsFarConventional = false,
+        .Lens = { .ApertureDiameterWorld = 0.2F, .BladeCount = 5, .BladeRotationRadians = 0.4F },
     });
 }
 
@@ -2431,6 +2488,7 @@ struct QuadItem final
     /// Texture only: nearest and clamped by default, and the UV scale XY and offset ZW.
     rhi::SamplerDescription Sampler{};
     math::Vector4 UvTransform{1, 1, 0, 0};
+    rr::MaterialAlpha Alpha = rr::MaterialAlpha::Opaque;
     /// Closure program of a Program model, borrowed until BuildQuadSnapshot returns.
     const ludus::content::scene_format::MaterialProgram* ProgramOrNull = nullptr;
     /// Skin model only: the RGB scattering distance in world metres.
@@ -2486,6 +2544,7 @@ void CreateQuadMaterial(rr::Renderer& inoutRenderer,
         material.Surface.Texture = quad.Texture;
         material.Surface.Sampler = quad.Sampler;
         material.Surface.UvTransform = quad.UvTransform;
+        material.Surface.Alpha = quad.Alpha;
     }
     if (quad.ProgramOrNull != nullptr)
     {
@@ -3295,6 +3354,130 @@ TEST_CASE("RT1 diffuse uses the shading cosine inside the geometric hemisphere",
     }
 }
 
+namespace
+{
+/// The quads of a thin-emitter scene with the materials of their roles.
+usize MakeThinEmitterItems(ludus::graphics::renderer::testing::ThinEmitterVariant variant,
+                           StaticArray<QuadItem, ludus::graphics::renderer::testing::THIN_EMITTER_QUAD_COUNT>& outItems)
+{
+    namespace thin = ludus::graphics::renderer::testing;
+    const thin::ThinEmitterQuads quads = thin::MakeThinEmitterQuads(variant);
+    for (usize index = 0; index < thin::THIN_EMITTER_QUAD_COUNT; ++index)
+    {
+        QuadItem& item = outItems[index];
+        item.CornersWorld = quads[index];
+        item.BaseColor = index == thin::THIN_RECEIVER_QUAD ? thin::THIN_RECEIVER_ALBEDO : math::Vector3{};
+        item.Model = ludus::content::scene_format::MaterialModel::Diffuse;
+        if (index >= thin::THIN_FIRST_WIRE_QUAD && index < thin::THIN_BLOCKER_QUAD)
+        {
+            item.Emission = {thin::WIRE_RADIANCE, thin::WIRE_RADIANCE, thin::WIRE_RADIANCE};
+            item.IsEmissionTwoSided = false;
+        }
+    }
+    return thin::GetThinEmitterQuadCount(variant);
+}
+} // namespace
+
+TEST_CASE("A micrometre-scale emitter lights a receiver metres away unless a nearby blocker shadows it on CPU and GPU",
+          "[renderer][gpu][reference-compute][thin-emitter]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] No Metal adapter");
+    }
+    using ludus::graphics::renderer::testing::ThinEmitterVariant;
+    constexpr uint32 IMAGE_EXTENT = 16;
+    constexpr uint32 SAMPLE_COUNT = 1024;
+    // Ending one representable step before the endpoint loses 0.7% of this light on the CPU and 5% on llvmpipe.
+    constexpr float64 RELATIVE_TOLERANCE = 2e-3;
+    // Parallel rays along +z over [-1, 1] squared start one metre past the wire, so they see only the receiver.
+    rr::ReferenceCaptureDescription capture;
+    capture.Width = IMAGE_EXTENT;
+    capture.Height = IMAGE_EXTENT;
+    capture.OrthographicCamera = true;
+    capture.WorldToClip.Columns[2].Z = .25F;
+    capture.WorldToClip.Columns[3].Z = -.25F;
+    capture.CenterRays = true;
+    capture.TargetSamples = SAMPLE_COUNT;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 4069;
+    struct TracedPath final
+    {
+        rr::ReferenceTraversal Traversal;
+        KernelSource Kernels;
+    };
+    const TracedPath tracedPaths[]{{rr::ReferenceTraversal::CpuOracle, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::Lusl},
+                                   {rr::ReferenceTraversal::GpuCompute, KernelSource::SlangOriginal}};
+    float64 cpuThinMean = 0;
+    for (const TracedPath& path : tracedPaths)
+    {
+        const rr::ReferenceTraversal traversal = path.Traversal;
+        CAPTURE(static_cast<uint32>(traversal), static_cast<uint32>(path.Kernels));
+        Session session;
+        const S status = Prepare(device,
+                                 traversal,
+                                 session,
+                                 false,
+                                 TraceKernels::Geometric,
+                                 GetReferenceKernels(path.Kernels, ReferenceDiagnostic::None));
+        if (status == S::Unsupported && traversal == rr::ReferenceTraversal::GpuCompute)
+        {
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+        }
+        REQUIRE(status == S::Ready);
+        float64 controlMean = 0;
+        for (const ThinEmitterVariant scene :
+             {ThinEmitterVariant::Control, ThinEmitterVariant::Thin, ThinEmitterVariant::Blocked})
+        {
+            CAPTURE(static_cast<uint32>(scene));
+            StaticArray<QuadItem, ludus::graphics::renderer::testing::THIN_EMITTER_QUAD_COUNT> quads{};
+            const usize quadCount = MakeThinEmitterItems(scene, quads);
+            REQUIRE(session.Renderer.Release(session.Snapshot) == S::Ready);
+            REQUIRE(
+                BuildQuadSnapshot(session.Renderer, session.Program, quads.GetData(), quadCount, session.Snapshot) ==
+                S::Ready);
+            Array<rr::ReferencePixel> pixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(session, capture, surface, pixels, info);
+            CHECK(info.InvalidContributions == 0);
+            const float64 mean = static_cast<float64>(MeasureImage(pixels).Direct.X);
+            if (scene == ThinEmitterVariant::Control)
+            {
+                controlMean = mean;
+                REQUIRE(controlMean > 0);
+            }
+            else if (scene == ThinEmitterVariant::Thin)
+            {
+                const float64 keptShare =
+                    mean * ludus::graphics::renderer::testing::WIRE_CONTROL_AREA_SCALE / controlMean;
+                CAPTURE(mean, controlMean, keptShare);
+                CHECK(math::Abs(keptShare - 1) <= RELATIVE_TOLERANCE);
+                if (traversal == rr::ReferenceTraversal::CpuOracle)
+                {
+                    cpuThinMean = mean;
+                }
+                CHECK(math::Abs(mean / cpuThinMean - 1) <= RELATIVE_TOLERANCE);
+            }
+            else
+            {
+                CHECK(mean == 0);
+            }
+        }
+    }
+}
+
 TEST_CASE("Resampled light sampling ignores emitters behind every receiver in both implementations",
           "[renderer][gpu][reference-compute][resampled-light]")
 {
@@ -3354,6 +3537,315 @@ TEST_CASE("Resampled light sampling ignores emitters behind every receiver in bo
             }
         }
     }
+}
+
+namespace
+{
+constexpr uint32 LENS_IMAGE_PIXELS = 33;
+constexpr float32 LENS_EMITTER_DEPTH_WORLD = 4;
+
+// One small emissive square facing a camera at the origin's -Z side, on its axis, in an otherwise black scene.
+S BuildLensEmitterSnapshot(Session& inoutSession)
+{
+    constexpr float32 HALF_EXTENT_WORLD = 0.1F;
+    constexpr float32 EMITTED_RADIANCE = 10;
+    const math::Vector3 positions[]{{-HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, 0},
+                                    {HALF_EXTENT_WORLD, -HALF_EXTENT_WORLD, 0},
+                                    {HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, 0},
+                                    {-HALF_EXTENT_WORLD, HALF_EXTENT_WORLD, 0}};
+    const math::Vector3 normals[]{{0, 0, -1}, {0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
+    const math::Vector2 texcoords[]{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    const uint32 indices[]{0, 2, 1, 0, 3, 2};
+    rr::MeshDescription description;
+    description.Positions = positions;
+    description.VertexCount = std::size(positions);
+    description.Indices = indices;
+    description.IndexCount = std::size(indices);
+    description.Normals = normals;
+    description.Texcoords = texcoords;
+    rr::Renderer& renderer = inoutSession.Renderer;
+    rr::Mesh mesh;
+    S status = renderer.CreateMesh(description, mesh);
+    uint64 startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < TIMEOUT)
+    {
+        status = renderer.GetStatus(mesh);
+    }
+    REQUIRE(status == S::Ready);
+    rr::LitMaterialDescription material;
+    material.Surface.Tint = {0, 0, 0, 1};
+    material.Emission = {EMITTED_RADIANCE, EMITTED_RADIANCE, EMITTED_RADIANCE};
+    rr::MaterialVersion surface;
+    rr::LightSelection selection;
+    status = renderer.CreateLitMaterial(inoutSession.Program, material, surface, selection);
+    startedTicks = time::NowTicks();
+    while (status == S::Pending && time::NowTicks() - startedTicks < TIMEOUT)
+    {
+        status = renderer.GetStatus(surface);
+    }
+    REQUIRE(status == S::Ready);
+    rr::SceneItem item;
+    item.Geometry = mesh;
+    item.Surface = surface;
+    item.SourceId = 1;
+    static_cast<void>(renderer.Release(inoutSession.Snapshot));
+    const S created = renderer.CreateSnapshot(&item, 1, inoutSession.Snapshot);
+    static_cast<void>(renderer.Release(surface));
+    static_cast<void>(renderer.Release(mesh));
+    return created;
+}
+/// A pair along image right and up.
+struct SpotVector final
+{
+    float64 X = 0;
+    float64 Y = 0;
+};
+struct SpotMoments final
+{
+    float64 Energy = 0;
+    /// Second central moments and third central moments of the spot along image right and up, in clip units.
+    SpotVector Variance{};
+    SpotVector Skewness{};
+};
+SpotMoments ComputeSpotMoments(const Array<rr::ReferencePixel>& pixels)
+{
+    SpotMoments result;
+    SpotVector mean;
+    const auto getPosition = [](usize pixel) -> SpotVector {
+        const float64 column = static_cast<float64>(pixel % LENS_IMAGE_PIXELS) + 0.5;
+        const float64 row = static_cast<float64>(pixel / LENS_IMAGE_PIXELS) + 0.5;
+        return {2 * column / LENS_IMAGE_PIXELS - 1, 1 - 2 * row / LENS_IMAGE_PIXELS};
+    };
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const float64 radiance = float64{pixels[pixel].Radiance.X};
+        const SpotVector position = getPosition(pixel);
+        result.Energy += radiance;
+        mean.X += radiance * position.X;
+        mean.Y += radiance * position.Y;
+    }
+    REQUIRE(result.Energy > 0);
+    mean.X /= result.Energy;
+    mean.Y /= result.Energy;
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const float64 weight = float64{pixels[pixel].Radiance.X} / result.Energy;
+        const SpotVector position = getPosition(pixel);
+        const float64 x = position.X - mean.X;
+        const float64 y = position.Y - mean.Y;
+        result.Variance.X += weight * x * x;
+        result.Variance.Y += weight * y * y;
+        result.Skewness.X += weight * x * x * x;
+        result.Skewness.Y += weight * y * y * y;
+    }
+    return result;
+}
+} // namespace
+
+// Issue #2939. A point at depth d images through an aperture point L displaced by L (1 / F - 1 / d) in slope from its
+// pinhole position, so the defocused spot's variance is the pinhole spot's plus the aperture's second moment scaled by
+// that factor and the projection. The spot keeps its energy, because the lens averages radiance over the aperture.
+TEST_CASE("Reference thin lens spreads a defocused emitter over the predicted circle of confusion on CPU and GPU",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    constexpr float32 APERTURE_DIAMETER_WORLD = 1;
+    constexpr float32 APERTURE_RADIUS_WORLD = 0.5F * APERTURE_DIAMETER_WORLD;
+    constexpr float32 NEAR_FOCUS_WORLD = 2;
+    constexpr uint32 SAMPLE_COUNT = 1024;
+    // About 2,300 of an image's 1.1 million camera rays reach the emitter, whose sample variance then has a relative
+    // standard deviation near two percent.
+    constexpr float64 VARIANCE_TOLERANCE = 0.1;
+    constexpr float64 ENERGY_TOLERANCE = 0.1;
+    rr::ReferenceCaptureDescription capture =
+        MakePerspectiveCapture({0, 0, -LENS_EMITTER_DEPTH_WORLD}, LENS_IMAGE_PIXELS, LENS_IMAGE_PIXELS);
+    capture.TargetSamples = SAMPLE_COUNT;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 1;
+    capture.Seed = 2939;
+    const float64 projectionScale = 1 / std::tan(0.5); // MakePerspectiveCapture's one-radian vertical field of view.
+    for (const rr::ReferenceTraversal traversal :
+         {rr::ReferenceTraversal::CpuOracle, rr::ReferenceTraversal::GpuCompute})
+    {
+        CAPTURE(static_cast<uint32>(traversal));
+        Session session;
+        const S enabled = Prepare(device, traversal, session);
+        if (enabled == S::Unsupported)
+        {
+            SKIP("[capability-unavailable:compute-storage] Compute storage is unavailable on this device");
+        }
+        REQUIRE(enabled == S::Ready);
+        REQUIRE(BuildLensEmitterSnapshot(session) == S::Ready);
+        const auto captureSpot = [&](const rr::ReferenceThinLens& lens) {
+            capture.Lens = lens;
+            Array<rr::ReferencePixel> pixels;
+            rr::ReferenceCaptureInfo info;
+            Capture(session, capture, surface, pixels, info);
+            CHECK(info.InvalidContributions == 0);
+            return ComputeSpotMoments(pixels);
+        };
+        const SpotMoments pinhole = captureSpot({});
+        const auto checkSpot = [&](const rr::ReferenceThinLens& lens, float64 apertureMoment) {
+            CAPTURE(lens.IsFocusedAtInfinity, lens.FocusDistanceWorld, lens.BladeCount);
+            const SpotMoments spot = captureSpot(lens);
+            const float64 inverseFocus = lens.IsFocusedAtInfinity == true ? 0 : 1 / float64{lens.FocusDistanceWorld};
+            const float64 radius = projectionScale * float64{APERTURE_RADIUS_WORLD} *
+                                   (inverseFocus - 1.0 / float64{LENS_EMITTER_DEPTH_WORLD});
+            const float64 expected = radius * radius * apertureMoment;
+            CAPTURE(expected, pinhole.Variance.X, spot.Variance.X, spot.Variance.Y);
+            const float64 tolerance = VARIANCE_TOLERANCE * (expected + pinhole.Variance.X);
+            CHECK(math::Abs(spot.Variance.X - pinhole.Variance.X - expected) <= tolerance);
+            CHECK(math::Abs(spot.Variance.Y - pinhole.Variance.Y - expected) <= tolerance);
+            CHECK(math::Abs(spot.Energy - pinhole.Energy) <= ENERGY_TOLERANCE * pinhole.Energy);
+            return spot;
+        };
+        constexpr float64 DISK_MOMENT = 0.25;
+        constexpr float64 TRIANGLE_MOMENT = 0.125;
+        constexpr uint32 TRIANGLE_BLADES = 3;
+        // In focus, only the emitter's own extent remains.
+        static_cast<void>(checkSpot(
+            {
+                .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+                .IsFocusedAtInfinity = false,
+                .FocusDistanceWorld = LENS_EMITTER_DEPTH_WORLD,
+            },
+            DISK_MOMENT));
+        static_cast<void>(checkSpot(
+            {
+                .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+                .IsFocusedAtInfinity = false,
+                .FocusDistanceWorld = NEAR_FOCUS_WORLD,
+            },
+            DISK_MOMENT));
+        static_cast<void>(checkSpot({ .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD }, DISK_MOMENT));
+        // Behind the plane of focus the spot has the aperture's orientation, in front of it the opposite one. A
+        // triangle's third moment points at its first vertex, which the rotation turns from right to up.
+        rr::ReferenceThinLens triangle
+        {
+            .ApertureDiameterWorld = APERTURE_DIAMETER_WORLD,
+            .IsFocusedAtInfinity = false,
+            .FocusDistanceWorld = NEAR_FOCUS_WORLD,
+            .BladeCount = TRIANGLE_BLADES,
+        };
+        const SpotMoments right = checkSpot(triangle, TRIANGLE_MOMENT);
+        CHECK(right.Skewness.X > 0);
+        CHECK(math::Abs(right.Skewness.Y) < 0.25 * right.Skewness.X);
+        triangle.BladeRotationRadians = 0.5F * math::kPiF;
+        const SpotMoments up = checkSpot(triangle, TRIANGLE_MOMENT);
+        CHECK(up.Skewness.Y > 0);
+        CHECK(math::Abs(up.Skewness.X) < 0.25 * up.Skewness.Y);
+        triangle.IsFocusedAtInfinity = true;
+        CHECK(checkSpot(triangle, TRIANGLE_MOMENT).Skewness.Y < 0);
+    }
+}
+
+TEST_CASE("Reference thin lens settings are validated and recorded in the raw capture",
+          "[renderer][gpu][reference-compute][thin-lens]")
+{
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    if (StartComputeDevice(device, surface) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    Session session;
+    REQUIRE(Prepare(device, rr::ReferenceTraversal::CpuOracle, session) == S::Ready);
+    rr::ReferenceCaptureDescription capture = MakePerspectiveCapture({.1F, -.2F, -2.5F}, 5, 3);
+    capture.TargetSamples = 2;
+    capture.Lens =
+    {
+        .ApertureDiameterWorld = 0.25F,
+        .IsFocusedAtInfinity = false,
+        .FocusDistanceWorld = 1.5F,
+        .BladeCount = 7,
+        .BladeRotationRadians = 0.125F,
+    };
+    const auto requireRejected = [&](const rr::ReferenceCaptureDescription& description) {
+        rr::ReferenceCapture rejected;
+        CHECK(session.Renderer.BeginReferenceCapture(session.Snapshot, description, rejected) == S::InvalidDescription);
+    };
+    rr::ReferenceCaptureDescription invalid = capture;
+    invalid.Lens.ApertureDiameterWorld = -1;
+    requireRejected(invalid);
+    invalid.Lens.ApertureDiameterWorld = std::numeric_limits<float32>::infinity();
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.FocusDistanceWorld = 0;
+    requireRejected(invalid);
+    invalid.Lens.FocusDistanceWorld = std::numeric_limits<float32>::quiet_NaN();
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.BladeCount = rr::MIN_REFERENCE_APERTURE_BLADES - 1;
+    requireRejected(invalid);
+    invalid.Lens.BladeCount = rr::MAX_REFERENCE_APERTURE_BLADES + 1;
+    requireRejected(invalid);
+    invalid = capture;
+    invalid.Lens.BladeRotationRadians = std::numeric_limits<float32>::quiet_NaN();
+    requireRejected(invalid);
+    // A parallel projection has no pupil.
+    invalid = capture;
+    invalid.OrthographicCamera = true;
+    invalid.WorldToClip = math::Matrix4::Identity();
+    requireRejected(invalid);
+
+    rr::ReferenceCapture handle;
+    const S begun = session.Renderer.BeginReferenceCapture(session.Snapshot, capture, handle);
+    REQUIRE((begun == S::Ready || begun == S::Pending));
+    REQUIRE(Run(session.Renderer, handle, surface) == S::Ready);
+    constexpr usize HEADER_BYTES = 256;
+    constexpr usize PIXEL_BYTES = 16;
+    constexpr usize FLAGS_OFFSET = 44;
+    constexpr usize LENS_OFFSET = 216;
+    constexpr uint32 THIN_LENS_FLAG = 1048576;
+    Array<uint8> bytes;
+    REQUIRE(bytes.TryResize(HEADER_BYTES + usize(capture.Width) * capture.Height * PIXEL_BYTES) == true);
+    usize written = 0;
+    REQUIRE(session.Renderer.EncodeReferenceHdr(handle, bytes.GetData(), bytes.GetSize(), written) == S::Ready);
+    struct LensHeader final
+    {
+        float32 ApertureDiameterWorld = 0;
+        float32 FocusDistanceWorld = 0;
+        uint32 BladeCount = 0;
+        float32 BladeRotationRadians = 0;
+    } header;
+    uint32 flags = 0;
+    std::memcpy(&flags, bytes.GetData() + FLAGS_OFFSET, sizeof(flags));
+    std::memcpy(&header, bytes.GetData() + LENS_OFFSET, sizeof(header));
+    CHECK((flags & THIN_LENS_FLAG) != 0);
+    CHECK(header.ApertureDiameterWorld == capture.Lens.ApertureDiameterWorld);
+    CHECK(header.FocusDistanceWorld == capture.Lens.FocusDistanceWorld);
+    CHECK(header.BladeCount == capture.Lens.BladeCount);
+    CHECK(header.BladeRotationRadians == capture.Lens.BladeRotationRadians);
+    // Refocusing declares another integral: accumulation restarts under a new revision.
+    capture.Lens.FocusDistanceWorld = 2;
+    const S updated = session.Renderer.UpdateReferenceCapture(handle, session.Snapshot, capture);
+    REQUIRE((updated == S::Ready || updated == S::Pending));
+    rr::ReferenceCaptureInfo info;
+    REQUIRE(session.Renderer.GetReferenceCaptureInfo(handle, info) == S::Ready);
+    CHECK(info.Revision == 2);
+    CHECK(info.CommittedSamples == 0);
+    REQUIRE(session.Renderer.Release(handle) == S::Ready);
 }
 
 TEST_CASE("GPU-compute light-sampling mode is part of the integral and the raw capture",
@@ -8004,12 +8496,7 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
         SKIP(skipReasonOrNull);
     }
     namespace format = ludus::content::scene_format;
-    namespace oracle = ludus::renderer_tests;
-    constexpr float32 WIDE_ALPHA = 0.7F;
-    constexpr float32 NARROW_ALPHA = 0.25F;
-    constexpr float32 MINIMUM_X_METERS = 0.5F;
-    constexpr float32 MAXIMUM_X_METERS = 0.9F;
-    constexpr float32 HALF_HEIGHT_METERS = 0.2F;
+    namespace trial = ludus::renderer_tests::brush;
     constexpr usize QUADRATURE_SIDE = 96;
     constexpr uint32 CAPTURE_EXTENT = 16;
     constexpr uint32 SAMPLES_PER_PIXEL = 32;
@@ -8017,25 +8504,29 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
     constexpr usize QUAD_COUNT = 2;
     StaticArray<QuadItem, QUAD_COUNT> quads;
     QuadItem& plane = quads[0];
-    plane = MakeWhiteMetalPlane(0.5F);
+    plane = MakeWhiteMetalPlane(trial::ROUGHNESS);
     plane.Model = format::MaterialModel::AnisotropicMetal;
-    plane.ConductorAlpha = WIDE_ALPHA;
-    plane.BitangentAlpha = NARROW_ALPHA;
-    plane.TangentWorld = {1, 0, 0, 1};
+    plane.BitangentAlpha = trial::NARROW_ALPHA;
     QuadItem& emitter = quads[1];
     emitter.CornersWorld = {{
-        {MINIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, -HALF_HEIGHT_METERS, -1},
-        {MAXIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
-        {MINIMUM_X_METERS, HALF_HEIGHT_METERS, -1},
+        {trial::LEFT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, -trial::HALF_HEIGHT, -1},
+        {trial::RIGHT, trial::HALF_HEIGHT, -1},
+        {trial::LEFT, trial::HALF_HEIGHT, -1},
     }};
     emitter.Model = format::MaterialModel::Diffuse;
     emitter.BaseColor = {};
     emitter.Emission = {1, 1, 1};
     emitter.IsEmissionTwoSided = false;
-    for (const bool isTurned : {false, true})
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> cpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> gpu{};
+    StaticArray<trial::Sweep, trial::VIEW_COUNT> quadrature{};
+    for (usize index = 0; index < trial::BRUSH_COUNT; ++index)
     {
-        plane.AnisotropyRotationRadians = isTurned == true ? math::kPiF * 0.5F : 0;
+        const trial::Brush brush = trial::BRUSHES[index];
+        plane.ConductorAlpha = brush.IsEqual == true ? trial::NARROW_ALPHA : trial::WIDE_ALPHA;
+        plane.TangentWorld = {1, 0, 0, brush.IsMirrored == true ? -1.0F : 1.0F};
+        plane.AnisotropyRotationRadians = float32(math::DegreesToRadians(brush.Degrees));
         for (Session* session : {&sessions.Cpu, &sessions.Gpu})
         {
             REQUIRE(session->Renderer.Release(session->Snapshot) == S::Ready);
@@ -8045,35 +8536,12 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                                       quads.GetSize(),
                                       session->Snapshot) == S::Ready);
         }
-        const oracle::DistributionWidths widths =
-            isTurned == true ? oracle::DistributionWidths{float64(NARROW_ALPHA), float64(WIDE_ALPHA)}
-                             : oracle::DistributionWidths{float64(WIDE_ALPHA), float64(NARROW_ALPHA)};
-        for (const float64 angle : {0.0, 45.0})
+        for (usize row = 0; row < trial::VIEW_COUNT; ++row)
         {
+            const float64 angle = trial::VIEWS[row];
             const math::Vector3 view = MakeTangentDirection(angle);
-            const math::Vector3d viewTangent =
-                oracle::NormalizeAnisotropyProbe({float64(view.X), float64(view.Y), float64(view.Z)});
-            constexpr float64 WIDTH_METERS = float64(MAXIMUM_X_METERS) - float64(MINIMUM_X_METERS);
-            constexpr float64 HEIGHT_METERS = 2 * float64(HALF_HEIGHT_METERS);
-            constexpr float64 CELL_AREA_METERS_SQUARED =
-                WIDTH_METERS * HEIGHT_METERS / (QUADRATURE_SIDE * QUADRATURE_SIDE);
-            float64 expected = 0;
-            for (usize row = 0; row < QUADRATURE_SIDE; ++row)
-            {
-                const float64 y = (float64(row) + 0.5) / QUADRATURE_SIDE * HEIGHT_METERS - float64(HALF_HEIGHT_METERS);
-                for (usize column = 0; column < QUADRATURE_SIDE; ++column)
-                {
-                    const float64 x =
-                        float64(MINIMUM_X_METERS) + (float64(column) + 0.5) / QUADRATURE_SIDE * WIDTH_METERS;
-                    const math::Vector3d displacementTangent{x, y, 1};
-                    const math::Vector3d lightTangent = oracle::NormalizeAnisotropyProbe(displacementTangent);
-                    // cos(theta) / r^2 converts each area cell to solid angle; the second cosine projects it.
-                    const float64 geometry =
-                        lightTangent.Z * lightTangent.Z / math::Dot(displacementTangent, displacementTangent);
-                    expected += oracle::EvaluateWhiteDirectionalBrdf(widths, viewTangent, lightTangent) * geometry *
-                                CELL_AREA_METERS_SQUARED;
-                }
-            }
+            const float64 expected = trial::IntegrateRectangle(angle, brush, QUADRATURE_SIDE);
+            quadrature[row][index] = expected;
             // A tiny window keeps the rays near the quadrature point and lets the GPU trace 8192 paths
             // across pixels instead of waiting for 8192 sequential sample submissions.
             rr::ReferenceCaptureDescription capture =
@@ -8095,10 +8563,24 @@ TEST_CASE("RT1 scalar anisotropy under a rectangular emitter matches directional
                     sum += float64(pixel.Radiance.X);
                 }
                 const float64 radiance = sum / float64(pixels.GetSize());
-                CAPTURE(isTurned, angle, expected, radiance, info.Traversal);
+                (session == &sessions.Cpu ? cpu : gpu)[row][index] = radiance;
+                CAPTURE(brush.Degrees, brush.IsMirrored, brush.IsEqual, angle, expected, radiance, info.Traversal);
+                SUCCEED("RT1 " << angle << " " << brush.Degrees << " " << brush.IsMirrored << " " << brush.IsEqual
+                               << " " << (session == &sessions.Cpu ? "cpu" : "gpu") << " " << radiance << " "
+                               << expected);
                 CHECK(math::Abs(radiance - expected) <= 0.035 * expected);
             }
         }
+    }
+    for (usize row = 0; row < trial::VIEW_COUNT; ++row)
+    {
+        const float64 axis = trial::MeasureAxis(quadrature[row]);
+        const float64 cpuAxis = trial::MeasureAxis(cpu[row]);
+        const float64 gpuAxis = trial::MeasureAxis(gpu[row]);
+        CAPTURE(row, axis, cpuAxis, gpuAxis);
+        CHECK(math::Abs(cpuAxis - axis) < 2);
+        CHECK(math::Abs(gpuAxis - axis) < 2);
+        SUCCEED("RT1 axis " << trial::VIEWS[row] << " " << axis << " " << cpuAxis << " " << gpuAxis);
     }
 }
 
@@ -11066,6 +11548,36 @@ TEST_CASE("Reference skin at zero scattering distance is the metallic/roughness 
     }
 }
 
+namespace
+{
+/// Print the backend and adapter of a recorded skin capture, as gpu_coverage.py reads them from a CTest log.
+void ReportSkinAdapter(rhi::DeviceHandle device)
+{
+    rhi::DeviceInfo info;
+    REQUIRE(rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready);
+    const char* backend = "";
+    switch (info.Startup.SelectedBackend)
+    {
+        case rhi::Backend::Vulkan:
+            backend = "Vulkan";
+            break;
+        case rhi::Backend::WebGPU:
+            backend = "WebGPU";
+            break;
+        case rhi::Backend::WebGL2:
+            backend = "WebGL 2";
+            break;
+        case rhi::Backend::Metal:
+            backend = "Metal";
+            break;
+        case rhi::Backend::Direct3D12:
+            backend = "D3D12";
+            break;
+    }
+    WARN(backend << " adapter: " << info.Adapter.Name.GetData());
+}
+} // namespace
+
 TEST_CASE("Reference skin spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -11080,8 +11592,13 @@ TEST_CASE("Reference skin spreads light across a shadow edge by the normalized d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
+    if (devices.HasGpu == false)
+    {
+        WARN("[capability-unavailable:compute-storage] Only the CPU skin shadow-edge profile is available");
+    }
+    ReportSkinAdapter(devices.Device);
     const rr::DirectLight light = MakeSkinLight(SKIN_OBLIQUE_LIGHT_DIRECTION);
     rr::ReferenceCaptureDescription capture = MakeSkinCapture(1, SKIN_FIRST_SEED);
     capture.Lights = &light;
@@ -11808,6 +12325,7 @@ void CheckReferenceSkinSlab(float32 thicknessWorld, math::Vector3 baseColour = S
     {
         WARN("[capability-unavailable:compute-storage] Only the CPU skin slab sweep is available");
     }
+    ReportSkinAdapter(devices.Device);
 
     // This Lambertian scale is the existing half-space profile's closed form.
     const Double3 diffuse =
@@ -11977,6 +12495,24 @@ TEST_CASE("Reference skin preserves the half-space slab control", "[renderer][gp
     CheckReferenceSkinSlab(SLAB_HALF_SPACE_WORLD);
 }
 
+namespace
+{
+/// Print one implementation's raw per-seed AOV means, the evidence recorded for each backend (renderer-systems.md,
+/// "Metal finite-slab validation").
+void ReportSkinSeedMeans(const char* implementation, const SkinSeedImages& images)
+{
+    for (usize seed = 0; seed < REFERENCE_SEED_COUNT; ++seed)
+    {
+        const ImageMeans means = MeasureImage(images[seed]);
+        WARN(implementation << " seed " << SKIN_FIRST_SEED + seed << " emission " << means.Emission.X << " "
+                            << means.Emission.Y << " " << means.Emission.Z << ", direct " << means.Direct.X << " "
+                            << means.Direct.Y << " " << means.Direct.Z << ", indirect " << means.Indirect.X << " "
+                            << means.Indirect.Y << " " << means.Indirect.Z << ", radiance " << means.Radiance.X << " "
+                            << means.Radiance.Y << " " << means.Radiance.Z);
+    }
+}
+} // namespace
+
 TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several depths",
           "[renderer][gpu][reference-compute][skin]")
 {
@@ -11991,12 +12527,13 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
     MediumDevice devices;
     if (StartMediumDevice(devices) == false)
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] No supported reference renderer adapter");
     }
     if (devices.HasGpu == false)
     {
-        SKIP("GPU compute storage is unavailable");
+        SKIP("[capability-unavailable:compute-storage] The lit-room skin comparison needs GPU compute storage");
     }
+    ReportSkinAdapter(devices.Device);
     // A skin slab facing the camera, a white Lambertian wall at an angle beside it and a one-sided emitter that lights
     // both, under a coloured environment.
     Array<SkinSceneItem> scene;
@@ -12028,6 +12565,12 @@ TEST_CASE("Reference skin matches between CPU and GPU in a lit room at several d
             SkinSeedImages cpu;
             SkinSeedImages gpu;
             CaptureSkinSeeds(devices, capture, cpu, gpu);
+            WARN("Skin lit room, depth " << depth << ", "
+                                         << (sampling == rr::ReferenceLightSampling::UniformArea
+                                                 ? "UniformArea"
+                                                 : "SeparateDirectional"));
+            ReportSkinSeedMeans("CPU", cpu);
+            ReportSkinSeedMeans("GPU", gpu);
             ImageMeans means = MeasureImage(cpu[0]);
             CAPTURE(means.Direct.X, means.Indirect.X, means.Radiance.X);
             CHECK(means.Direct.X > 0);
@@ -12955,4 +13498,407 @@ TEST_CASE("The fixed reference mip converges to the pixel footprint of a grazing
         view.Probes[0].Plane = { .DistanceWorld = 1, .NormalCosine = GRAZING_COSINE, .Axis = axis };
         CheckFixedMipFootprint(view);
     }
+}
+
+namespace
+{
+// A diffuse wall that faces -z, lit through quads between it and the light, and seen by a fixed probe ray from in front
+// of every quad, so the camera path crosses no glass.
+constexpr float32 PANE_WALL_Z_WORLD = 1;
+constexpr float32 PANE_PROBE_Z_WORLD = .9F;
+constexpr float32 PANE_FIRST_Z_WORLD = .5F;
+constexpr float32 PANE_SECOND_Z_WORLD = 0;
+constexpr float32 PANE_BLOCKER_BEHIND_Z_WORLD = -.5F;
+constexpr float32 PANE_BLOCKER_BEFORE_Z_WORLD = .75F;
+// Small quads keep the self-intersection offset, which grows with their corner coordinates, below the tolerances.
+constexpr float32 PANE_HALF_EXTENT_WORLD = 5;
+constexpr float32 PANE_LIGHT_DISTANCE_WORLD = 5;
+constexpr float32 PANE_WALL_ALBEDO = .8F;
+constexpr float32 PANE_SUN_RADIUS_RADIANS = .0047F;
+constexpr uint32 PANE_IMAGE_EXTENT = 8;
+constexpr uint32 PANE_SAMPLE_COUNT = 16;
+constexpr float64 PANE_INDEX = 1.5;
+constexpr usize PANE_MAX_QUADS = 4;
+constexpr uint64 PANE_PATH_SAMPLES = uint64{PANE_IMAGE_EXTENT} * PANE_IMAGE_EXTENT * PANE_SAMPLE_COUNT;
+
+enum class PaneLight : uint8
+{
+    Sun,
+    SunDisk,
+    Point,
+    Spot,
+};
+QuadItem MakePaneQuad(float32 zWorld, ludus::content::scene_format::MaterialModel model)
+{
+    QuadItem quad;
+    quad.CornersWorld[0] = {-PANE_HALF_EXTENT_WORLD, -PANE_HALF_EXTENT_WORLD, zWorld};
+    quad.CornersWorld[1] = {-PANE_HALF_EXTENT_WORLD, PANE_HALF_EXTENT_WORLD, zWorld};
+    quad.CornersWorld[2] = {PANE_HALF_EXTENT_WORLD, PANE_HALF_EXTENT_WORLD, zWorld};
+    quad.CornersWorld[3] = {PANE_HALF_EXTENT_WORLD, -PANE_HALF_EXTENT_WORLD, zWorld};
+    quad.BaseColor = {PANE_WALL_ALBEDO, PANE_WALL_ALBEDO, PANE_WALL_ALBEDO};
+    quad.Model = model;
+    return quad;
+}
+rr::DirectLight MakePaneLight(PaneLight kind, float64 angle)
+{
+    const float32 sine = static_cast<float32>(math::Sin(angle));
+    const float32 cosine = static_cast<float32>(math::Cos(angle));
+    rr::DirectLight light;
+    light.SourceId = 1;
+    light.Direction = {-sine, 0, cosine};
+    if (kind == PaneLight::Sun || kind == PaneLight::SunDisk)
+    {
+        light.AngularRadiusRadians = kind == PaneLight::SunDisk ? PANE_SUN_RADIUS_RADIANS : 0;
+        return light;
+    }
+    light.Kind = kind == PaneLight::Point ? rr::LightKind::Point : rr::LightKind::Spot;
+    light.Intensity = PANE_LIGHT_DISTANCE_WORLD * PANE_LIGHT_DISTANCE_WORLD;
+    light.Position = math::Vector3{0, 0, PANE_WALL_Z_WORLD} - light.Direction * PANE_LIGHT_DISTANCE_WORLD;
+    return light;
+}
+/// (1 - R) / (1 + R) for the unpolarized interface reflectance R: a nonabsorbing slab's transmittance summed over its
+/// interreflections, evaluated from Snell's law and the Fresnel equations independently of the renderer.
+float64 ComputePaneTransmittance(float64 angle)
+{
+    const float64 cosine = math::Cos(angle);
+    const float64 sine = math::Sin(angle) / PANE_INDEX;
+    const float64 transmitted = math::Sqrt(1 - sine * sine);
+    const float64 perpendicular = (cosine - PANE_INDEX * transmitted) / (cosine + PANE_INDEX * transmitted);
+    const float64 parallel = (PANE_INDEX * cosine - transmitted) / (PANE_INDEX * cosine + transmitted);
+    const float64 reflectance = (perpendicular * perpendicular + parallel * parallel) / 2;
+    return (1 - reflectance) / (1 + reflectance);
+}
+struct PaneMeasurement final
+{
+    float64 Direct = 0;
+    float64 Radiance = 0;
+    uint64 GlassBlockedLightSamples = 0;
+};
+/// One session's image means, with the pixels for a parity comparison.
+PaneMeasurement MeasurePane(Session& inoutSession,
+                            const rr::ReferenceCaptureDescription& capture,
+                            rhi::SurfaceHandle surface,
+                            Array<rr::ReferencePixel>& outPixels)
+{
+    rr::ReferenceCaptureInfo info;
+    Capture(inoutSession, capture, surface, outPixels, info);
+    CHECK(info.InvalidContributions == 0);
+    PaneMeasurement result;
+    result.GlassBlockedLightSamples = info.GlassBlockedLightSamples;
+    for (const rr::ReferencePixel& pixel : outPixels)
+    {
+        result.Direct += Widen(pixel.Direct.X) / static_cast<float64>(outPixels.GetSize());
+        result.Radiance += Widen(pixel.Radiance.X) / static_cast<float64>(outPixels.GetSize());
+    }
+    return result;
+}
+/// Capture the current scene with both implementations, require parity and equal reports, and return the CPU result.
+PaneMeasurement MeasurePanePair(MediumDevice& inoutDevice, const rr::ReferenceCaptureDescription& capture)
+{
+    Array<rr::ReferencePixel> cpu;
+    const PaneMeasurement oracle = MeasurePane(inoutDevice.Cpu, capture, inoutDevice.Surface, cpu);
+    if (inoutDevice.HasGpu == true)
+    {
+        Array<rr::ReferencePixel> gpu;
+        const PaneMeasurement compute = MeasurePane(inoutDevice.Gpu, capture, inoutDevice.Surface, gpu);
+        CHECK(compute.GlassBlockedLightSamples == oracle.GlassBlockedLightSamples);
+        const Comparison comparison = Compare(cpu, gpu, capture.TargetSamples);
+        CAPTURE(comparison.MaximumRadiance, comparison.MaximumDirect);
+        CHECK(comparison.MaximumRadiance <= MEDIUM_PARITY_TOLERANCE);
+        CHECK(comparison.MaximumDirect <= MEDIUM_PARITY_TOLERANCE);
+    }
+    return oracle;
+}
+struct PaneProbes final
+{
+    StaticArray<rr::ReferenceProbeRay, usize{PANE_IMAGE_EXTENT} * PANE_IMAGE_EXTENT> Rays{};
+};
+/// Every pixel repeats one probe ray towards the wall at `xWorld`; the pixels differ in their random streams.
+rr::ReferenceCaptureDescription MakePaneCapture(float32 xWorld, PaneProbes& outProbes)
+{
+    for (rr::ReferenceProbeRay& ray : outProbes.Rays)
+    {
+        ray.OriginWorld = {xWorld, 0, PANE_PROBE_Z_WORLD};
+        ray.DirectionWorld = {0, 0, 1};
+    }
+    rr::ReferenceCaptureDescription capture = MakeMediumCapture();
+    capture.Width = PANE_IMAGE_EXTENT;
+    capture.Height = PANE_IMAGE_EXTENT;
+    capture.ProbeRays = {outProbes.Rays.GetData(), outProbes.Rays.GetSize()};
+    capture.TargetSamples = PANE_SAMPLE_COUNT;
+    capture.MaxDepth = 4;
+    capture.Seed = 4085;
+    return capture;
+}
+} // namespace
+
+TEST_CASE("Delta lights cross clear panes with the analytic slab transmittance on CPU and GPU",
+          "[renderer][gpu][reference-compute][dielectric][pane-shadow]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    // float32 Fresnel terms and light geometry; the Sun's disk averages the transmittance over 0.27 degrees.
+    constexpr float64 RELATIVE_TOLERANCE = 1e-5;
+    constexpr float64 DISK_RELATIVE_TOLERANCE = 2e-3;
+    const QuadItem quads[]{MakePaneQuad(PANE_WALL_Z_WORLD, format::MaterialModel::Diffuse),
+                           MakePaneQuad(PANE_FIRST_Z_WORLD, format::MaterialModel::ThinDielectric),
+                           MakePaneQuad(PANE_SECOND_Z_WORLD, format::MaterialModel::ThinDielectric)};
+    PaneProbes probes;
+    rr::ReferenceCaptureDescription capture = MakePaneCapture(0, probes);
+    capture.LightCount = 1;
+    constexpr usize LIGHT_COUNT = 4;
+    constexpr StaticArray<PaneLight, LIGHT_COUNT> LIGHTS{
+        {PaneLight::Sun, PaneLight::SunDisk, PaneLight::Point, PaneLight::Spot}};
+    constexpr StaticArray<float64, 2> ANGLES{{0, math::kPi / 3}};
+    StaticArray<float64, LIGHT_COUNT * 2> unshadowed{};
+    for (usize paneCount = 0; paneCount <= 2; ++paneCount)
+    {
+        BuildMediumScene(devices, quads, 1 + paneCount);
+        for (usize lightIndex = 0; lightIndex < LIGHT_COUNT; ++lightIndex)
+        {
+            for (usize angleIndex = 0; angleIndex < ANGLES.GetSize(); ++angleIndex)
+            {
+                const rr::DirectLight light = MakePaneLight(LIGHTS[lightIndex], ANGLES[angleIndex]);
+                capture.Lights = &light;
+                const PaneMeasurement measured = MeasurePanePair(devices, capture);
+                float64& inoutUnshadowed = unshadowed[lightIndex * 2 + angleIndex];
+                if (paneCount == 0)
+                {
+                    inoutUnshadowed = measured.Direct;
+                    CHECK(measured.Direct > 0);
+                }
+                float64 expected = inoutUnshadowed;
+                for (usize pane = 0; pane < paneCount; ++pane)
+                {
+                    expected *= ComputePaneTransmittance(ANGLES[angleIndex]);
+                }
+                CAPTURE(paneCount, lightIndex, ANGLES[angleIndex], measured.Direct, expected);
+                CHECK(math::Abs(measured.Direct - expected) <=
+                      expected *
+                          (LIGHTS[lightIndex] == PaneLight::SunDisk ? DISK_RELATIVE_TOLERANCE : RELATIVE_TOLERANCE));
+                CHECK(measured.GlassBlockedLightSamples == 0);
+            }
+        }
+    }
+    // Issue #4085's wall: albedo / pi at unit illuminance.
+    CHECK(math::Abs(unshadowed[0] - Widen(PANE_WALL_ALBEDO) / math::kPi) <= RELATIVE_TOLERANCE);
+}
+
+TEST_CASE("Blockers behind panes and mask cut-outs decide which delta light arrives on CPU and GPU",
+          "[renderer][gpu][reference-compute][dielectric][pane-shadow]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    const QuadItem wall = MakePaneQuad(PANE_WALL_Z_WORLD, format::MaterialModel::Diffuse);
+    const QuadItem pane = MakePaneQuad(PANE_FIRST_Z_WORLD, format::MaterialModel::ThinDielectric);
+    const QuadItem blockerBehind = MakePaneQuad(PANE_BLOCKER_BEHIND_Z_WORLD, format::MaterialModel::Diffuse);
+    const QuadItem blockerBefore = MakePaneQuad(PANE_BLOCKER_BEFORE_Z_WORLD, format::MaterialModel::Diffuse);
+    const QuadItem solidNear = MakePaneQuad(PANE_FIRST_Z_WORLD, format::MaterialModel::Dielectric);
+    const QuadItem solidFar = MakePaneQuad(PANE_SECOND_Z_WORLD, format::MaterialModel::Dielectric);
+    // Texture columns cover x < 0 and x > 0: the left half is cut out.
+    constexpr uint32 MASK_TEXELS = 2;
+    constexpr usize MASK_TEXEL_BYTES = 4;
+    constexpr uint8 OPAQUE_BYTE = 255;
+    constexpr StaticArray<uint8, MASK_TEXELS * MASK_TEXEL_BYTES> MASK{
+        {OPAQUE_BYTE, OPAQUE_BYTE, OPAQUE_BYTE, 0, OPAQUE_BYTE, OPAQUE_BYTE, OPAQUE_BYTE, OPAQUE_BYTE}};
+    rhi::TextureDescription maskDescription{MASK_TEXELS, 1, rhi::RasterFormat::Rgba8Unorm};
+    maskDescription.RetainCpuContent = true;
+    rhi::TextureHandle mask;
+    REQUIRE(
+        rhi::CreateTexture(devices.Device, maskDescription, {{MASK.GetData(), MASK.GetSize()}, MASK.GetSize()}, mask) ==
+        S::Ready);
+    QuadItem maskedPane = pane;
+    maskedPane.Texture = mask;
+    maskedPane.Alpha = rr::MaterialAlpha::Masked;
+
+    PaneProbes probes;
+    PaneProbes cutOutProbes;
+    rr::ReferenceCaptureDescription capture = MakePaneCapture(.5F, probes);
+    const rr::ReferenceCaptureDescription cutOutCapture = MakePaneCapture(-.5F, cutOutProbes);
+    capture.LightCount = 1;
+    for (const PaneLight kind : {PaneLight::Sun, PaneLight::Point})
+    {
+        rr::DirectLight light = MakePaneLight(kind, 0);
+        light.Position.X = .5F;
+        capture.Lights = &light;
+        CAPTURE(static_cast<uint32>(kind));
+
+        BuildMediumScene(devices, &wall, 1);
+        const float64 unshadowed = MeasurePanePair(devices, capture).Direct;
+        const float64 transmitted = unshadowed * ComputePaneTransmittance(0);
+        constexpr float64 RELATIVE_TOLERANCE = 1e-5;
+
+        for (const QuadItem* blocker : {&blockerBehind, &blockerBefore})
+        {
+            const QuadItem quads[]{wall, pane, *blocker};
+            BuildMediumScene(devices, quads, 3);
+            const PaneMeasurement blocked = MeasurePanePair(devices, capture);
+            CHECK(blocked.Radiance == 0);
+            CHECK(blocked.GlassBlockedLightSamples == 0);
+        }
+        // Solid glass alone loses the light and says so; an opaque surface behind it leaves nothing to report.
+        const QuadItem solidQuads[]{wall, solidNear, solidFar, blockerBehind};
+        BuildMediumScene(devices, solidQuads, 3);
+        const PaneMeasurement solid = MeasurePanePair(devices, capture);
+        CHECK(solid.Radiance == 0);
+        CHECK(solid.GlassBlockedLightSamples == PANE_PATH_SAMPLES);
+        BuildMediumScene(devices, solidQuads, PANE_MAX_QUADS);
+        CHECK(MeasurePanePair(devices, capture).GlassBlockedLightSamples == 0);
+
+        const QuadItem maskedQuads[]{wall, maskedPane};
+        BuildMediumScene(devices, maskedQuads, 2);
+        CHECK(math::Abs(MeasurePanePair(devices, capture).Direct - transmitted) <= transmitted * RELATIVE_TOLERANCE);
+        rr::ReferenceCaptureDescription cutOut = cutOutCapture;
+        light.Position.X = -.5F;
+        cutOut.Lights = &light;
+        cutOut.LightCount = 1;
+        CHECK(math::Abs(MeasurePanePair(devices, cutOut).Direct - unshadowed) <= unshadowed * RELATIVE_TOLERANCE);
+    }
+
+    // Emissive meshes and the environment keep their one path: the specular continuation, never the shadow ray.
+    QuadItem emitter = MakePaneQuad(PANE_BLOCKER_BEHIND_Z_WORLD, format::MaterialModel::Diffuse);
+    emitter.BaseColor = {};
+    emitter.Emission = {1, 1, 1};
+    const QuadItem emissiveQuads[]{wall, pane, emitter};
+    // A black quad in the pane's place stops the same shadow rays, so Direct must not change by a bit.
+    QuadItem blackPane = MakePaneQuad(PANE_FIRST_Z_WORLD, format::MaterialModel::Diffuse);
+    blackPane.BaseColor = {};
+    const QuadItem blackQuads[]{wall, blackPane, emitter};
+    for (const usize quadCount : {usize{2}, usize{3}})
+    {
+        capture.LightCount = 0;
+        capture.Lights = nullptr;
+        capture.Environment = quadCount == 2 ? math::Vector3{1, 1, 1} : math::Vector3{};
+        BuildMediumScene(devices, blackQuads, quadCount);
+        const PaneMeasurement blocked = MeasurePanePair(devices, capture);
+        BuildMediumScene(devices, emissiveQuads, quadCount);
+        const PaneMeasurement measured = MeasurePanePair(devices, capture);
+        CAPTURE(quadCount, measured.Direct, blocked.Direct, measured.Radiance);
+        CHECK(measured.Direct == blocked.Direct);
+        CHECK(measured.Radiance > blocked.Radiance);
+        CHECK(measured.GlassBlockedLightSamples == 0);
+    }
+}
+
+TEST_CASE("Delta light scattered in a medium crosses clear panes on CPU and GPU",
+          "[renderer][gpu][reference-compute][dielectric][medium][pane-shadow]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false)
+    {
+        SKIP("No Metal adapter");
+    }
+    constexpr float32 MEDIUM_PANE_Z_WORLD = -.5F;
+    constexpr float32 MEDIUM_PROBE_Z_WORLD = -.25F;
+    constexpr float64 RELATIVE_TOLERANCE = 1e-5;
+    Array<math::Vector3> corners;
+    AppendScatteringSlab(corners);
+    const rr::ReferenceMediumDescription medium = MakePolarizedSlab(corners, rr::ReferenceMediumPhase::Isotropic);
+    const QuadItem quads[]{MakeOutOfTheWayQuad(),
+                           MakePaneQuad(MEDIUM_PANE_Z_WORLD, format::MaterialModel::ThinDielectric)};
+    const rr::DirectLight light = MakeScatteringLight({0, 0, 1});
+    PaneProbes probes;
+    rr::ReferenceCaptureDescription capture = MakePaneCapture(0, probes);
+    for (rr::ReferenceProbeRay& ray : probes.Rays)
+    {
+        ray.OriginWorld.Z = MEDIUM_PROBE_Z_WORLD;
+    }
+    capture.MediumOrNull = &medium;
+    capture.Lights = &light;
+    capture.LightCount = 1;
+    BuildMediumScene(devices, quads, 1);
+    const float64 unshadowed = MeasurePanePair(devices, capture).Direct;
+    CHECK(unshadowed > 0);
+    BuildMediumScene(devices, quads, 2);
+    const float64 transmitted = MeasurePanePair(devices, capture).Direct;
+    const float64 expected = unshadowed * ComputePaneTransmittance(0);
+    CAPTURE(unshadowed, transmitted, expected);
+    CHECK(math::Abs(transmitted - expected) <= expected * RELATIVE_TOLERANCE);
+}
+
+TEST_CASE("The Slang original carries delta light through panes with the LUSL kernel's bytes",
+          "[renderer][gpu][reference-compute][dielectric][pane-shadow]")
+{
+    namespace format = ludus::content::scene_format;
+    rhi::Shutdown();
+    struct Guard final
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    MediumDevice devices;
+    if (StartMediumDevice(devices) == false || devices.HasGpu == false)
+    {
+        SKIP("[capability-unavailable:compute-storage] A compute adapter is required to compare both kernels");
+    }
+    Session slang;
+    REQUIRE(Prepare(devices.Device,
+                    rr::ReferenceTraversal::GpuCompute,
+                    slang,
+                    false,
+                    TraceKernels::Geometric,
+                    GetReferenceKernels(KernelSource::SlangOriginal, ReferenceDiagnostic::None)) == S::Ready);
+    // The point light crosses the pane; the Sun meets solid glass at z = 0 beside it.
+    QuadItem solid = MakePaneQuad(PANE_SECOND_Z_WORLD, format::MaterialModel::Dielectric);
+    solid.CornersWorld[0].X = 1;
+    solid.CornersWorld[1].X = 1;
+    const QuadItem quads[]{MakePaneQuad(PANE_WALL_Z_WORLD, format::MaterialModel::Diffuse),
+                           MakePaneQuad(PANE_FIRST_Z_WORLD, format::MaterialModel::ThinDielectric),
+                           solid};
+    StaticArray<rr::DirectLight, 2> lights{
+        {MakePaneLight(PaneLight::Point, 0), MakePaneLight(PaneLight::Sun, math::kPi / 3)}};
+    lights[1].SourceId = 2;
+    PaneProbes probes;
+    rr::ReferenceCaptureDescription capture = MakePaneCapture(0, probes);
+    capture.Lights = lights.GetData();
+    capture.LightCount = 2;
+    StaticArray<Array<rr::ReferencePixel>, 2> pixels{};
+    StaticArray<PaneMeasurement, 2> measured{};
+    StaticArray<Session*, 2> sessions{{&devices.Gpu, &slang}};
+    for (usize i = 0; i < sessions.GetSize(); ++i)
+    {
+        REQUIRE(sessions[i]->Renderer.Release(sessions[i]->Snapshot) == S::Ready);
+        REQUIRE(BuildQuadSnapshot(sessions[i]->Renderer, sessions[i]->Program, quads, 3, sessions[i]->Snapshot) ==
+                S::Ready);
+        measured[i] = MeasurePane(*sessions[i], capture, devices.Surface, pixels[i]);
+    }
+    CHECK(CountDifferingPixels(pixels[0], pixels[1]) == 0);
+    CHECK(measured[0].Direct > 0);
+    CHECK(measured[0].GlassBlockedLightSamples > 0);
+    CHECK(measured[0].GlassBlockedLightSamples == measured[1].GlassBlockedLightSamples);
 }

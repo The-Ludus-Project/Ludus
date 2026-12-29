@@ -37,6 +37,8 @@ struct TerrainCookedInspection final
     QList<foundation::float32> SourceHeightsMetres;
     /// Pages regenerated and reused on the last successful refresh, including one-sample halo dependencies.
     content::terrain::TerrainRecookSummary Summary{};
+    /// Field digest and full cook or incremental recook, excluding inspection readback.
+    foundation::uint64 CookNanoseconds = 0;
     /// Decoded height of every sample in local metres, row-major like the terrain mesh.
     QList<foundation::float64> HeightsMetres;
     /// Largest |decoded - source| over every page core, in metres.
@@ -75,5 +77,7 @@ RefreshTerrainCookedInspection(const QJsonObject& recipe, TerrainCookedInspectio
 /// GPU bytes against the native desktop resident row of the landscape budget table
 /// (docs/architecture/world-budgets.md). Over budget, it names the limiting metric and the smallest coarser
 /// sample spacing or smaller extent that fits; it never changes the recipe.
-[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection);
+/// @param foliagePlacements Plants of every layer on this terrain.
+[[nodiscard]] QString DescribeTerrainBudget(const TerrainCookedInspection& inspection,
+                                            foundation::uint32 foliagePlacements);
 } // namespace ludus::editor

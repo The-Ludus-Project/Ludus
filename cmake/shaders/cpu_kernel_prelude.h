@@ -13,6 +13,7 @@
 // standard fixed-width names. See docs/architecture/render-graph-authoring.md#cpu-execution-of-a-graph.
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #if defined(_MSC_VER) && !defined(__clang__)
 #    include <intrin.h>
 #endif
@@ -29,14 +30,53 @@ namespace ludus_cpu_kernel
 static constexpr size_t BUFFER_GUARD_BYTES = 256;
 static constexpr size_t RAW_WORD_MASK = 3;
 
+// Fence-only shader operations do not rendezvous. Cross-group ordering still requires the
+// underlying host fence even though lanes within a single workgroup run on the same worker.
+inline void Fence() noexcept
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    long word = 0;
+    _InterlockedExchange(&word, 1);
+#else
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+#endif
+}
+
 inline uint32_t& GetFailures() noexcept
 {
     static thread_local uint32_t failures = 0;
     return failures;
 }
 
+// Whether the fragment that the calling thread evaluates was discarded.
+inline bool& GetDiscard() noexcept
+{
+    static thread_local bool isDiscarded = false;
+    return isDiscarded;
+}
+
+// `discard` in a fragment kernel. The function keeps running, as a GPU helper lane does after a demotion.
+inline void Discard() noexcept
+{
+    GetDiscard() = true;
+}
+
+// Returns whether the fragment was discarded, as a shader word, and starts the next fragment.
+inline uint32_t TakeDiscard() noexcept
+{
+    const uint32_t isDiscarded = GetDiscard() == true ? 1u : 0u;
+    GetDiscard() = false;
+    return isDiscarded;
+}
+
 inline void RecordFailure() noexcept
 {
+    // A discarded fragment has no results. Its access already reads element zero, so `if (index >= count) discard;`
+    // guards the accesses after it, as on a GPU.
+    if (GetDiscard() == true)
+    {
+        return;
+    }
     uint32_t& failures = GetFailures();
     failures += failures == UINT32_MAX ? 0u : 1u;
 }
@@ -169,3 +209,118 @@ LUDUS_CPU_KERNEL_EXPORT uint32_t LudusCpuTakeAccessFailures()
 #define SLANG_BOUND_CHECK_FIXED_ARRAY(index, count) index = ::ludus_cpu_kernel::CheckIndex(index, count);
 #define SLANG_BOUND_CHECK_BYTE_ADDRESS(index, elementBytes, byteCount)                                                 \
     index = ::ludus_cpu_kernel::CheckByteAddress<(elementBytes)>(index, byteCount);
+
+// Only phased programs need a C++20 downstream compiler. Each range already runs on one FoundationThreading
+// worker. Suspend its lanes cooperatively here so even a single worker can finish a whole workgroup.
+#if defined(LUDUS_CPU_PHASED)
+#    include <coroutine>
+#    include <new>
+
+namespace ludus_cpu_kernel
+{
+struct Lane final
+{
+    struct promise_type;
+    using Handle = std::coroutine_handle<promise_type>;
+    Handle State;
+
+    struct promise_type final
+    {
+        uint32_t Site = 0;
+
+        static void* operator new(size_t bytes) noexcept
+        {
+            constexpr size_t MAX_FRAME_BYTES = 32 * 1024;
+            return bytes <= MAX_FRAME_BYTES ? ::operator new(bytes, std::nothrow) : nullptr;
+        }
+
+        static void operator delete(void* frame) noexcept
+        {
+            ::operator delete(frame);
+        }
+        static Lane get_return_object_on_allocation_failure() noexcept
+        {
+            return {};
+        }
+        Lane get_return_object() noexcept
+        {
+            return {Handle::from_promise(*this)};
+        }
+        std::suspend_always initial_suspend() noexcept
+        {
+            return {};
+        }
+        std::suspend_always final_suspend() noexcept
+        {
+            return {};
+        }
+        std::suspend_always yield_value(uint32_t site) noexcept
+        {
+            Site = site;
+            return {};
+        }
+        void return_void() noexcept
+        {
+            Site = 0;
+        }
+        void unhandled_exception() noexcept
+        {
+            RecordFailure();
+        }
+    };
+};
+
+template <size_t Count>
+struct Group final
+{
+    Lane Lanes[Count] = {};
+
+    ~Group()
+    {
+        for (Lane lane : Lanes)
+        {
+            if (lane.State != nullptr)
+            {
+                lane.State.destroy();
+            }
+        }
+    }
+
+    void Run() noexcept
+    {
+        // All lanes must yield at the same static site in each phase, or all complete. Never resume a
+        // finished lane, and release every frame on divergence, allocation failure or a failed check.
+        for (;;)
+        {
+            uint32_t site = 0;
+            for (size_t index = 0; index < Count; ++index)
+            {
+                const Lane::Handle state = Lanes[index].State;
+                if (state == nullptr)
+                {
+                    RecordFailure();
+                    return;
+                }
+                state.resume();
+                if (GetFailures() != 0)
+                {
+                    return;
+                }
+                const uint32_t reached = state.promise().Site;
+                if (index != 0 && site != reached)
+                {
+                    RecordFailure();
+                    return;
+                }
+                site = reached;
+            }
+            if (site == 0)
+            {
+                return;
+            }
+            Fence();
+        }
+    }
+};
+} // namespace ludus_cpu_kernel
+#endif

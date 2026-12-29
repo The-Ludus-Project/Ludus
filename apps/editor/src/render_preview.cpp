@@ -8,6 +8,7 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_tone_curve.h"
 #include "internal/viewport_walk_collision.h"
+#include "internal/world_camera.h"
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
 #    include "internal/browser_render_graph.h"
 #endif
@@ -230,6 +231,10 @@ void RenderPreview::SetRayPathInspection(bool isInspecting)
         if (mHasViewport == true)
         {
             resetFrames();
+        }
+        if (Scene_.Sprites.IsPresent() == true)
+        {
+            restartResources();
         }
         ViewDirty_ = true;
         mFramePump.Start();
@@ -511,11 +516,6 @@ const WorldSurfaceBakeState& RenderPreview::GetSurfaceBakeState() const noexcept
     return mSurfaceBake;
 }
 
-uint64 RenderPreview::GetWorldRevision() const noexcept
-{
-    return mWorldRevision;
-}
-
 uint64 RenderPreview::GetCameraRevision() const noexcept
 {
     return mCameraRevision;
@@ -526,14 +526,66 @@ WorldLightingFrame RenderPreview::GetPendingWorldLightingFrame() const
     return mHasPendingFrame == true ? mPendingWorldLighting : WorldLightingFrame{};
 }
 
-void RenderPreview::SetSequencePreviewTransforms(const QHash<QString, foundation::math::Affine3>& transforms)
+void RenderPreview::SetSequencePreview(const SequencePreviewSample& sample)
 {
-    if (mSequencePreviewTransforms != transforms)
+    if (mSequencePreview == sample)
     {
-        mSequencePreviewTransforms = transforms;
-        ++mSequencePreviewRevision;
-        Q_EMIT SequencePreviewChanged();
+        return;
     }
+    const bool hasMovedCamera = mSequencePreview.HasCamera != sample.HasCamera ||
+                                (sample.HasCamera == true && mSequencePreview.Camera != sample.Camera);
+    mSequencePreview = sample;
+    ++mSequencePreviewRevision;
+    if (hasMovedCamera == true)
+    {
+        ++mCameraRevision;
+        Q_EMIT NavigationChanged();
+    }
+    ViewDirty_ = true;
+    if (Running() == true && mFramePump.IsActive() == false)
+    {
+        mFramePump.Start();
+    }
+    Q_EMIT SequencePreviewChanged();
+}
+
+bool RenderPreview::IsHiddenBySequence(const QString& id) const
+{
+    return mSequencePreview.HiddenObjects.contains(id);
+}
+
+bool RenderPreview::IsShowingSequenceCamera() const noexcept
+{
+    return mSequencePreview.HasCamera == true && mIsExploringFirstPerson == false &&
+           mHasCameraCompositionPreview == false && mIsViewHeld == false;
+}
+
+RenderPreview::NavigationView RenderPreview::GetNavigationView() const
+{
+    return { .Controller = mCameraController, .Camera = Camera_, .CameraId = CameraId_ };
+}
+
+void RenderPreview::RestoreNavigationView(const NavigationView& view)
+{
+    mCameraController = view.Controller;
+    CameraId_ = view.CameraId;
+    // The scene may have changed under the temporary view, so trust the index only while it names the same camera.
+    const bool isSameCamera =
+        view.Camera >= 0 && view.Camera < Scene_.Cameras.size() && Scene_.Cameras.at(view.Camera).Id == view.CameraId;
+    Camera_ = isSameCamera == true ? view.Camera : -1;
+    navigationChanged();
+}
+
+bool RenderPreview::TryAdoptView(const gameplay::camera::CameraSample& sample)
+{
+    if (mCameraController.TryAdopt(sample, GetOrbitDistance()) == false)
+    {
+        return false;
+    }
+    Camera_ = -1;
+    CameraId_.clear();
+    navigationChanged();
+    return true;
 }
 
 uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
@@ -544,11 +596,16 @@ uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
 RenderScene RenderPreview::MakeSequencePreviewScene() const
 {
     RenderScene scene = makeShownScene();
-    if (mSequencePreviewTransforms.isEmpty() == false)
+    if (mSequencePreview.Transforms.isEmpty() == false || mSequencePreview.HiddenObjects.isEmpty() == false)
     {
         for (PreviewObject& object : scene.Objects)
         {
             object.Transform = GetObjectPreviewTransform(object);
+            object.IsSequenceHidden = IsHiddenBySequence(object.Id);
+        }
+        for (PreviewFoliagePart& part : scene.FoliageParts)
+        {
+            part.Draw.IsSequenceHidden = IsHiddenBySequence(part.Draw.Id);
         }
     }
     return scene;
@@ -620,8 +677,8 @@ void RenderPreview::ReleaseView()
 
 foundation::math::Affine3 RenderPreview::GetObjectPreviewTransform(const PreviewObject& object) const
 {
-    const QHash<QString, math::Affine3>::const_iterator transform = mSequencePreviewTransforms.constFind(object.Id);
-    return transform != mSequencePreviewTransforms.cend() ? *transform : object.Transform;
+    const QHash<QString, math::Affine3>::const_iterator transform = mSequencePreview.Transforms.constFind(object.Id);
+    return transform != mSequencePreview.Transforms.cend() ? *transform : object.Transform;
 }
 
 bool RenderPreview::SetScene(const RenderScene& scene)
@@ -633,7 +690,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                           static_cast<usize>(scene.Meshes.size()) <= MAX_PREVIEW_MESHES &&
                           static_cast<usize>(scene.Textures.size()) <= MAX_PREVIEW_TEXTURES &&
                           static_cast<usize>(scene.Surfaces.size()) <= MAX_PREVIEW_SURFACES &&
-                          static_cast<usize>(scene.Objects.size()) <= MAX_PREVIEW_OBJECTS &&
+                          static_cast<usize>(scene.Objects.size() + scene.FoliageParts.size()) <= MAX_PREVIEW_OBJECTS &&
                           static_cast<usize>(scene.Cameras.size()) <= MAX_PREVIEW_CAMERAS);
     for (const auto& surface : scene.Surfaces)
     {
@@ -645,6 +702,12 @@ bool RenderPreview::SetScene(const RenderScene& scene)
                   object.Texture < scene.Textures.size() &&
                   (scene.Lit || object.Texture >= 0 ? object.Surface >= 0 && object.Surface < scene.Surfaces.size()
                                                     : object.Surface == -1);
+    }
+    for (const PreviewFoliagePart& part : scene.FoliageParts)
+    {
+        isValid = isValid == true && part.Draw.Mesh >= 0 && part.Draw.Mesh < scene.Meshes.size() &&
+                  part.Draw.Surface >= 0 && part.Draw.Surface < scene.Surfaces.size() &&
+                  part.Draw.FoliageOrNull.Get() != nullptr;
     }
     if (isValid == false)
     {
@@ -677,9 +740,16 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     }
     if (Scene_.Identity == scene.Identity)
     {
-        // The start view is level metadata outside Identity; take a changed one without reloading.
+        // The start view is level metadata outside Identity; take a changed one without reloading. Undo and redo of a
+        // camera edit arrive here, so the visible lens follows the settings.
+        const FittedStartView previous{ .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() };
+        const bool isReplacingStartView = Scene_.HasStartView;
         Scene_.StartView = scene.StartView;
         Scene_.HasStartView = scene.HasStartView;
+        if (isReplacingStartView == true)
+        {
+            followWorldCamera(previous);
+        }
         SetProbeGrid(scene.ProbeGrid);
         return true;
     }
@@ -694,7 +764,10 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         const PreviewStartView& start = scene.StartView;
         const bool isAtStartView =
             scene.HasStartView == true &&
-            mCameraController.TrySetLookAt(start.EyeWorld, start.TargetWorld, start.UpWorld, start.VerticalFov) == true;
+            mCameraController.TrySetLookAt(start.EyeWorld,
+                                           start.TargetWorld,
+                                           start.UpWorld,
+                                           ComputeStartViewFov(start, GetViewportAspect())) == true;
         if (isAtStartView == false && hasSceneBounds == true)
         {
             static_cast<void>(mCameraController.TryFrame(sceneBoundsWorld,
@@ -717,7 +790,14 @@ bool RenderPreview::SetScene(const RenderScene& scene)
     Residency_.Swap(residency);
     EndFirstPerson();
     ++mWorldRevision;
+    const FittedStartView previous{ .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() };
+    const bool isReplacingStartView = Scene_.HasStartView;
     Scene_ = scene;
+    if (isReplacingStartView == true)
+    {
+        // A history jump can change the camera together with the scene's content.
+        followWorldCamera(previous);
+    }
     mSurfaceBake.SetScene(Scene_);
     mSceneBoundsWorld = sceneBoundsWorld;
     mHasSceneBounds = hasSceneBounds;
@@ -751,6 +831,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         const bool canKeepResources =
             mResources.Get() != nullptr && mResources->IsPrepared() == true && mHasPreparationFailed == false;
         if (canKeepResources == true && mResources->Source.RasterUnshadowedLightIds == scene.RasterUnshadowedLightIds &&
+            mResources->Source.Sprites.Identity == scene.Sprites.Identity &&
             mResources->LightingKey == preview_lighting::MakeKey(scene))
         {
             ViewDirty_ = true;
@@ -784,6 +865,8 @@ bool RenderPreview::beginResourceRestart() noexcept
         fail(QStringLiteral("GPU preview staging allocation failed. Previous view retained."));
         return false;
     }
+    // Ray path inspection puts its own overlay over the scene, so the objects show as meshes there.
+    candidate->CanDrawSprites = mIsInspectingRayPaths == false;
     if (mHasPendingFrame == true)
     {
         static_cast<void>(mResources->Viewport.Release(mPendingFrame));
@@ -799,6 +882,8 @@ bool RenderPreview::beginResourceRestart() noexcept
     mHasViewport = false;
     mHasPreparedView = false;
     mProducer = {};
+    mPreparedFrameIdentity = {};
+    mSubmittedFrameIdentity = {};
     mIsAwaitingProducer = false;
     mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
@@ -1437,14 +1522,14 @@ void RenderPreview::SetShading(PreviewShading shading)
 }
 bool RenderPreview::beginNavigation()
 {
-    if (mIsViewHeld == true)
+    if (mIsViewHeld == true || IsShowingSequenceCamera() == true)
     {
         return false;
     }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         const gameplay::camera::CameraSample& sample = Scene_.Cameras[Camera_].Sample;
-        const float32 distance = GetFocusDistance();
+        const float32 distance = GetOrbitDistance();
         if (mCameraController.TryAdopt(sample, distance) == false)
         {
             return false;
@@ -1466,6 +1551,21 @@ void RenderPreview::navigationChanged()
     Zoom_ = mCameraController.GetDistance() / math::Max(OrbitRadius_, MINIMUM_ORBIT_RADIUS_WORLD);
     RestoredOrbit_ = true;
     invalidateView();
+}
+void RenderPreview::followWorldCamera(const FittedStartView& previous)
+{
+    if (Scene_.HasStartView == false)
+    {
+        return;
+    }
+    const float32 visibleFov = mCameraController.GetSample().Lens.VerticalFov;
+    const float32 fov =
+        FollowWorldCameraFov(previous, { .View = Scene_.StartView, .ViewportAspect = GetViewportAspect() }, visibleFov);
+    if (fov != visibleFov && mCameraController.TrySetVerticalFov(fov) == true)
+    {
+        ++mCameraRevision;
+        invalidateView();
+    }
 }
 void RenderPreview::invalidateView()
 {
@@ -1521,12 +1621,27 @@ bool RenderPreview::GoToStartView()
 {
     const PreviewStartView& start = Scene_.StartView;
     if (Scene_.HasStartView == false || beginNavigation() == false ||
-        mCameraController.TrySetLookAt(start.EyeWorld, start.TargetWorld, start.UpWorld, start.VerticalFov) == false)
+        mCameraController.TrySetLookAt(start.EyeWorld,
+                                       start.TargetWorld,
+                                       start.UpWorld,
+                                       ComputeStartViewFov(start, GetViewportAspect())) == false)
     {
         return false;
     }
     navigationChanged();
     return true;
+}
+float32 RenderPreview::GetViewportAspect() const noexcept
+{
+    return static_cast<float32>(RequestedWidth_) / static_cast<float32>(RequestedHeight_);
+}
+bool RenderPreview::TryResolveCamera(ResolvedWorldCamera& outCamera) const
+{
+    // An authored camera entity or a sequence camera has its own lens; the World camera's settings do not describe it.
+    const bool isShowingAuthoredCamera = Camera_ >= 0 && Camera_ < Scene_.Cameras.size();
+    return Scene_.HasStartView == true && isShowingAuthoredCamera == false && IsShowingSequenceCamera() == false &&
+           TryResolveWorldCamera(Scene_.StartView, GetVisibleCameraSample().Lens, GetViewportAspect(), outCamera) ==
+               true;
 }
 bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexcept
 {
@@ -1536,7 +1651,7 @@ bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexce
         return false;
     }
     const math::Vector3 forwardWorld = math::Rotate(sample.Pose.Orientation, {0, 0, -1});
-    const float64 distance = static_cast<float64>(GetFocusDistance());
+    const float64 distance = static_cast<float64>(GetOrbitDistance());
     outView =
     {
         .EyeWorld = sample.Pose.Position,
@@ -1551,7 +1666,7 @@ bool RenderPreview::TryDescribeStartView(PreviewStartView& outView) const noexce
 }
 void RenderPreview::Navigate(int32 camera, math::Vector2 orbitDegrees, float32 zoom, bool isReference)
 {
-    if (camera < -1 || camera >= Scene_.Cameras.size() || mIsViewHeld == true)
+    if (camera < -1 || camera >= Scene_.Cameras.size() || mIsViewHeld == true || IsShowingSequenceCamera() == true)
     {
         return;
     }
@@ -1592,11 +1707,36 @@ bool RenderPreview::ShouldRenderPresentation() const noexcept
 }
 void RenderPreview::SetNeedsValidationFrame(bool isNeeded) noexcept
 {
+    if (isNeeded == false)
+    {
+        mActiveValidationRequest = 0;
+    }
     if (mIsValidationFrameNeeded != isNeeded)
     {
         mIsValidationFrameNeeded = isNeeded;
         mFramePump.Wake();
         Q_EMIT RenderAdmissionChanged();
+    }
+}
+foundation::uint64 RenderPreview::BeginValidationFrame() noexcept
+{
+    ++mValidationRequestSerial;
+    mActiveValidationRequest = mValidationRequestSerial;
+    ViewDirty_ = true;
+    const bool wasNeeded = mIsValidationFrameNeeded;
+    mIsValidationFrameNeeded = true;
+    mFramePump.Wake();
+    if (wasNeeded == false)
+    {
+        Q_EMIT RenderAdmissionChanged();
+    }
+    return mActiveValidationRequest;
+}
+void RenderPreview::EndValidationFrame(foundation::uint64 request) noexcept
+{
+    if (request != 0 && mActiveValidationRequest == request)
+    {
+        SetNeedsValidationFrame(false);
     }
 }
 void RenderPreview::BeginGpuCapture() noexcept
@@ -1655,24 +1795,31 @@ bool RenderPreview::HasOpenViewportSubmission() const noexcept
 void RenderPreview::Resize(int32 width, int32 height, float32)
 {
     const QSize size(width, height);
-    if (mDrawableSize != size)
+    const bool hasNewSize = mDrawableSize != size;
+    const bool hasArea = width > 0 && height > 0;
+    const float32 previousAspect = GetViewportAspect();
+    mDrawableSize = size;
+    if (hasArea == true)
     {
-        mDrawableSize = size;
+        const float32 scale = math::Min(1.0F, 1024.0F / static_cast<float32>(math::Max(width, height)));
+        RequestedWidth_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(width) * scale));
+        RequestedHeight_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(height) * scale));
+        if (GetViewportAspect() != previousAspect)
+        {
+            followWorldCamera({ .View = Scene_.StartView, .ViewportAspect = previousAspect });
+        }
+    }
+    if (hasNewSize == true)
+    {
+        // Receivers read GetViewportAspect, so the new extent is stored first.
         Q_EMIT DrawableSizeChanged(size);
     }
-    if (width <= 0 || height <= 0)
-    {
-        return;
-    }
-    const float32 scale = math::Min(1.0F, 1024.0F / static_cast<float32>(math::Max(width, height)));
-    RequestedWidth_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(width) * scale));
-    RequestedHeight_ = math::Max(uint32{1}, static_cast<uint32>(static_cast<float32>(height) * scale));
-    if (Running() == true && mFramePump.IsActive() == false)
+    if (hasArea == true && Running() == true && mFramePump.IsActive() == false)
     {
         mFramePump.Start();
     }
 }
-float32 RenderPreview::GetFocusDistance() const noexcept
+float32 RenderPreview::GetOrbitDistance() const noexcept
 {
     if (mIsExploringFirstPerson == true)
     {
@@ -2066,6 +2213,10 @@ const gameplay::camera::CameraSample& RenderPreview::GetVisibleCameraSample() co
     {
         return mHeldViewSample;
     }
+    if (mSequencePreview.HasCamera == true)
+    {
+        return mSequencePreview.Camera;
+    }
     if (Camera_ >= 0 && Camera_ < Scene_.Cameras.size())
     {
         return Scene_.Cameras[Camera_].Sample;
@@ -2083,7 +2234,7 @@ void RenderPreview::Zoom(float32 steps)
         navigationChanged();
     }
 }
-void RenderPreview::SetFocusDistance(float32 distance)
+void RenderPreview::SetOrbitDistance(float32 distance)
 {
     if (beginNavigation() == true && mCameraController.TrySetDistance(distance) == true)
     {
@@ -2133,8 +2284,8 @@ QJsonObject RenderPreview::Navigation() const
 PreviewViewOptions RenderPreview::makeViewOptions(uint32 width, uint32 height) const noexcept
 {
     PreviewViewOptions options;
-    const bool hasTemporaryCamera =
-        mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true || mIsViewHeld == true;
+    const bool hasTemporaryCamera = mIsExploringFirstPerson == true || mHasCameraCompositionPreview == true ||
+                                    mIsViewHeld == true || mSequencePreview.HasCamera == true;
     options.Camera = hasTemporaryCamera == true ? -1 : Camera_;
     options.OrbitDegrees = {Yaw_, Pitch_};
     options.Distance = OrbitRadius_ * Zoom_;
@@ -2182,7 +2333,7 @@ bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescriptio
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
+    view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
     outView = view;
     return true;
 }
@@ -2214,8 +2365,10 @@ bool RenderPreview::describeFiniteView(uint32 width,
     {
         return false;
     }
-    view.WorldGrid = MakeViewportGrid(view, GetFocusDistance(), options);
+    view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
     view.Atmosphere = makeShownAtmosphere();
+    view.Rain = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true ? mEnvironmentPreview.Rain
+                                                                                         : Scene_.Rain;
     outView = view;
     return true;
 }
@@ -2313,6 +2466,9 @@ void RenderPreview::resetFrames() noexcept
     mHasViewport = false;
     mHasPreparedView = false;
     mProducer = {};
+    mPreparedFrameIdentity = {};
+    mSubmittedFrameIdentity = {};
+    mCompletedFrameIdentity = {};
     mIsAwaitingProducer = false;
     mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
@@ -2434,6 +2590,18 @@ bool RenderPreview::prepare()
     }
     if (ViewDirty_ == true)
     {
+        const rhi::RasterStatus posed = mResources->PoseObjects(mSequencePreviewRevision,
+                                                                mSequencePreview.Transforms,
+                                                                mSequencePreview.HiddenObjects);
+        if (posed == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+        if (posed != rhi::RasterStatus::Ready)
+        {
+            mPreparationFailure = QStringLiteral("GPU upload of the sequence pose failed.");
+            return false;
+        }
         rr::ViewDescription description;
         if (DescribeView(Width_, Height_, description, mPreparationFailure) == false)
         {
@@ -2449,11 +2617,24 @@ bool RenderPreview::prepare()
                                                                  lens.FarPlane,
                                                                  hasBounds == true ? &boundsWorld : nullptr);
         }
-        Description_ = description;
-        if (Accepted(mResources->Viewport.Update(mResources->GetSnapshot(), description, Report_)) == false)
+        const rhi::RasterStatus updated = mResources->UpdateView(description, Width_, Height_, Report_);
+        if (updated == rhi::RasterStatus::NotReady)
+        {
+            // An earlier view is still uploading. The view stays dirty, so a later tick shows the latest camera.
+            return true;
+        }
+        if (Accepted(updated) == false)
         {
             return false;
         }
+        Description_ = description;
+        mPreparedFrameIdentity =
+        {
+            .ValidationRequest = mActiveValidationRequest,
+            .WorldRevision = mWorldRevision,
+            .DeviceSerial = mDeviceSerial,
+            .SceneIdentity = Scene_.Identity,
+        };
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserPreparedSceneIdentity = Scene_.Identity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2466,6 +2647,7 @@ bool RenderPreview::prepare()
             .BakeMode = bakeOrNull != nullptr ? bakeOrNull->Mode : WorldSurfaceBakeMode{},
             .ProbeReceiverDraws = mResources->GetPublishedProbeReceiverDraws(),
             .HasProbeLightingOutput = IsPreviewRasterComparison(mShading),
+            .SequenceRevision = mSequencePreviewRevision,
         };
 #    endif
         ViewDirty_ = false;
@@ -2498,10 +2680,18 @@ void RenderPreview::SetProjectGraphProblem(const QString& problem)
         }
     }
 }
-void RenderPreview::NotifyProjectFrame()
+void RenderPreview::NotifyProjectFrame(const PreviewFrameIdentity& frame)
 {
     if (isDelegatingToProjectGraph() == true && OwnsDevice_ == true)
     {
+        // Reject delayed frames from an earlier device, scene revision or validation request.
+        if (frame.DeviceSerial != mDeviceSerial || frame.WorldRevision != mWorldRevision ||
+            frame.SceneIdentity != Scene_.Identity ||
+            (mActiveValidationRequest != 0 && frame.ValidationRequest != mActiveValidationRequest))
+        {
+            return;
+        }
+        mCompletedFrameIdentity = frame;
         mHasFrame = true;
         ++Frames_;
         Status_ = QStringLiteral("World viewport updated.");
@@ -2642,6 +2832,7 @@ void RenderPreview::Tick()
             fail(QStringLiteral("GPU viewport image is unavailable. World edits are preserved."));
             return;
         }
+        mCompletedFrameIdentity = mSubmittedFrameIdentity;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
         mBrowserCompletedSceneIdentity = mBrowserSubmittedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2672,6 +2863,11 @@ void RenderPreview::Tick()
                 return;
             }
         }
+        if (mNeedsResourceRestart == true || ViewDirty_ == true)
+        {
+            // A pending replacement scene waited for this producer to finish; restart promptly.
+            mFramePump.Wake();
+        }
         // Completion polling only publishes this image. The consumer returns an old
         // image to wake the next submission; an absent consumer stays on fallback cadence.
         return;
@@ -2696,6 +2892,13 @@ void RenderPreview::Tick()
             if (mBrowserGraph->GetImageSerial() != previousImage)
             {
                 mBrowserCompletedSceneIdentity = mBrowserGraph->GetImageWorld();
+                mCompletedFrameIdentity =
+                {
+                    .ValidationRequest = mBrowserGraph->GetImageValidationRequest(),
+                    .WorldRevision = mBrowserGraph->GetImageWorldRevision(),
+                    .DeviceSerial = mDeviceSerial,
+                    .SceneIdentity = mBrowserCompletedSceneIdentity,
+                };
                 mHasFrame = true;
                 ++Frames_;
                 Q_EMIT FrameReady();
@@ -2744,10 +2947,11 @@ void RenderPreview::Tick()
 #    else
             false,
 #    endif
-            VIEWPORT_TONE_CURVE,
+            mShading == PreviewShading::Albedo ? mResources->Source.DisplayCurve : VIEWPORT_TONE_CURVE,
             // Solid and Albedo show the backdrop; Lit keeps the scene's own background.
             usesLitMaterials() == false,
-            mAntialiasing);
+            // Sprites show whole source texels, as in the game; the edge filter would blend them.
+            mResources->ShouldDrawSprites() == true ? rr::SpatialAntialiasing::Off : mAntialiasing);
         mIsViewportStale = false;
         if (Accepted(created) == false)
         {
@@ -2802,6 +3006,7 @@ void RenderPreview::Tick()
     // Arm immediately before the viewport frame so the probe encloses it, not a shadow submission.
     PrepareGpuProfileFrame();
     mProducer = {};
+    mSubmittedFrameIdentity = mPreparedFrameIdentity;
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     mBrowserSubmittedSceneIdentity = mBrowserPreparedSceneIdentity;
 #    elif defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -2815,6 +3020,15 @@ void RenderPreview::Tick()
         mIsRasterSubmissionOpen =
             rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
         mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
+        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
+            HasCurrentSceneFrame() == false)
+        {
+            // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
+            // one holds its shown image. Return it, or the current scene never gets an image to draw into.
+            static_cast<void>(mResources->Viewport.Release(mPendingFrame));
+            mHasPendingFrame = false;
+            mFramePump.Wake();
+        }
         return;
     }
     if (rendered != rhi::RasterStatus::Ready)

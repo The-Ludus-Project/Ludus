@@ -46,6 +46,17 @@ constexpr char VSCODE_PROFILE_VALUE[] = "vscode";
             .CommandId = QString::fromLatin1(EDITOR_TAB_MOVES_FOCUS_COMMAND.Id),
             .Shortcut = QString::fromLatin1(TAB_MOVES_FOCUS_SHORTCUT),
         },
+        // The same keys as VS Code, so both profiles share them (Cmd and Option on macOS).
+        CodeKeymapBinding
+        {
+            .CommandId = QString::fromLatin1(FORMAT_DOCUMENT_COMMAND_ID),
+            .Shortcut = QStringLiteral("Ctrl+Shift+I"),
+        },
+        CodeKeymapBinding
+        {
+            .CommandId = QString::fromLatin1(FORMAT_SELECTION_COMMAND_ID),
+            .Shortcut = QStringLiteral("Alt+Shift+F"),
+        },
     };
 }
 } // namespace

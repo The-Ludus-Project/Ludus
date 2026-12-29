@@ -31,12 +31,6 @@ SequenceCaptureStatus ToCaptureStatus(sequencer::SequenceStatus status) noexcept
     }
 }
 
-bool IsObjectChannel(sequencer::SequenceChannel channel) noexcept
-{
-    return channel == sequencer::SequenceChannel::Translation || channel == sequencer::SequenceChannel::Rotation ||
-           channel == sequencer::SequenceChannel::Scale || channel == sequencer::SequenceChannel::Visibility;
-}
-
 sequencer::SequenceFrameSchedule GetSchedule(const SequenceCapturePlan& plan) noexcept
 {
     const sequencer::PreparedSequencePlan& sequence = plan.GetSequencePlan();
@@ -98,7 +92,7 @@ SequenceCaptureStatus Fail(SequenceCaptureStatus status, SequenceCaptureDiagnost
 } // namespace
 
 SequenceCapturePlan::SequenceCapturePlan(SequenceCapturePlan&& other) noexcept
-    : mSequence(foundation::Move(other.mSequence)), mRate(other.mRate), mFirstOrdinal(other.mFirstOrdinal),
+    : mScene(foundation::Move(other.mScene)), mRate(other.mRate), mFirstOrdinal(other.mFirstOrdinal),
       mEndOrdinal(other.mEndOrdinal), mPlaybackFrameCount(other.mPlaybackFrameCount), mWidth(other.mWidth),
       mHeight(other.mHeight)
 {
@@ -111,7 +105,7 @@ SequenceCapturePlan& SequenceCapturePlan::operator=(SequenceCapturePlan&& other)
 {
     if (this != &other)
     {
-        mSequence = foundation::Move(other.mSequence);
+        mScene = foundation::Move(other.mScene);
         mRate = other.mRate;
         mFirstOrdinal = other.mFirstOrdinal;
         mEndOrdinal = other.mEndOrdinal;
@@ -165,22 +159,16 @@ SequenceCaptureStatus TryPrepareSequenceCapture(const sequencer::SequenceDefinit
     {
         return Fail(ToCaptureStatus(validation), outDiagnostic);
     }
-    // Camera-only capture: an enabled object track would be silently dropped by a renderer
-    // that cannot apply it, so it is an explicit failure until the SQ2 scene adapter exists.
-    for (const sequencer::SequenceTrack& track : definition.Tracks)
-    {
-        if (track.IsEnabled == true && IsObjectChannel(track.Channel) == true)
-        {
-            outDiagnostic.TrackId = track.TrackId;
-            return Fail(SequenceCaptureStatus::UnsupportedAnimation, outDiagnostic);
-        }
-    }
     SequenceCapturePlan candidate;
-    const sequencer::SequenceStatus preparation = sequencer::TryPrepareSequencePlan(definition,
-                                                                                    catalog,
-                                                                                    settings.Limits,
-                                                                                    candidate.mSequence,
-                                                                                    outDiagnostic.Sequence);
+    const sequencer::SequenceExtractionSettings extraction{ .Limits = settings.Limits };
+    const sequencer::SequenceStatus preparation =
+        sequencer::TryPrepareSequenceScene(definition, catalog, extraction, candidate.mScene, outDiagnostic.Sequence);
+    if (preparation == sequencer::SequenceStatus::UnsupportedChannel)
+    {
+        // A renderer that cannot apply the track would silently drop it, so it is an explicit failure.
+        outDiagnostic.TrackId = outDiagnostic.Sequence.TrackId;
+        return Fail(SequenceCaptureStatus::UnsupportedAnimation, outDiagnostic);
+    }
     if (preparation != sequencer::SequenceStatus::Success)
     {
         return Fail(ToCaptureStatus(preparation), outDiagnostic);
@@ -188,7 +176,8 @@ SequenceCaptureStatus TryPrepareSequenceCapture(const sequencer::SequenceDefinit
     candidate.mRate = settings.Rate;
     candidate.mWidth = settings.Width;
     candidate.mHeight = settings.Height;
-    const uint64 playbackFrames = CountPlaybackFrames(GetSchedule(candidate), candidate.mSequence.GetPlaybackEndTick());
+    const uint64 playbackFrames =
+        CountPlaybackFrames(GetSchedule(candidate), candidate.GetSequencePlan().GetPlaybackEndTick());
     uint64 endOrdinal = playbackFrames;
     if (settings.FrameCount != 0 && foundation::TryAdd(settings.FirstOrdinal, settings.FrameCount, endOrdinal) == false)
     {
@@ -246,9 +235,16 @@ TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan, uint64 ordinal, Sequ
     {
         return ToCaptureStatus(status);
     }
+    // A camera with physical settings fits its sensor to the output, so its field of view depends on the extent.
+    const gameplay::camera::PhysicalCameraView view
+    {
+        .ViewportAspect =
+            static_cast<foundation::float32>(plan.GetWidth()) / static_cast<foundation::float32>(plan.GetHeight()),
+    };
     status = sequencer::TryEvaluateSequenceCamera(sequence.GetSequence(),
                                                   selection.CameraBindingId,
                                                   frame.Time,
+                                                  view,
                                                   frame.Camera);
     if (status != sequencer::SequenceStatus::Success)
     {
@@ -264,5 +260,28 @@ TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan, uint64 ordinal, Sequ
     }
     outFrame = frame;
     return SequenceCaptureStatus::Success;
+}
+
+SequenceCaptureStatus
+TryExtractSequenceCaptureOverrides(const SequenceCapturePlan& plan,
+                                   uint64 ordinal,
+                                   foundation::BorrowedView<sequencer::SequenceTargetOverride> outOverrides) noexcept
+{
+    if (plan.IsPrepared() == false)
+    {
+        return SequenceCaptureStatus::InvalidState;
+    }
+    if (ordinal < plan.GetFirstOrdinal() || ordinal >= plan.GetEndOrdinal())
+    {
+        return SequenceCaptureStatus::OutOfRange;
+    }
+    sequencer::SequenceTime time;
+    sequencer::SequenceStatus status = sequencer::TryGetSequenceFrameTime(GetSchedule(plan), ordinal, time);
+    if (status == sequencer::SequenceStatus::Success)
+    {
+        status = sequencer::TryExtractSequenceOverrides(plan.GetScene(), time, outOverrides);
+    }
+    return status == sequencer::SequenceStatus::InvalidArgument ? SequenceCaptureStatus::InvalidArgument
+                                                                : ToCaptureStatus(status);
 }
 } // namespace ludus::runtime::sequence_capture

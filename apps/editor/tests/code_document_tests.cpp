@@ -20,6 +20,7 @@
 #include "internal/document_history.h"
 #include "internal/language_client.h"
 #include "internal/lusl_formatting.h"
+#include "internal/slang_formatting.h"
 
 #include <ludus/tooling/shader_language/format_style.hpp>
 
@@ -60,6 +61,10 @@
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QUrl>
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WASM)
+#    include <signal.h>
+#endif
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -609,6 +614,48 @@ TEST_CASE("UTF-8 mapping preserves CRLF and surrogate boundaries after ASCII run
 }
 
 #if !defined(Q_OS_WASM)
+namespace
+{
+/// The shared Slang adapter as RendererWorkspace prepares it, for a source of the project at `root`.
+CodeFormatterTool
+PrepareSlang(const QString& root, const QString& clangFormat, LuslFormatCache& inoutCache, bool isSelection = false)
+{
+    const SlangFormatRequest request =
+    {
+        .ProjectRoot = root,
+        .SourcePath = QDir(root).filePath(QStringLiteral("graphs/case.slang")),
+        .ClangFormat = clangFormat,
+        .ToolingRoot = QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
+        .PythonPath = QStringLiteral(LUDUS_TEST_PYTHON),
+        .IsSelection = isSelection,
+    };
+    CodeFormatterTool tool;
+    QString problem;
+    const bool isPrepared = PrepareSlangFormatter(request, inoutCache, tool, problem);
+    INFO(problem.toStdString());
+    REQUIRE(isPrepared == true);
+    return tool;
+}
+
+QByteArray JoinLines(const QJsonValue& lines)
+{
+    QByteArray text;
+    const QJsonArray array = lines.toArray();
+    for (const QJsonValueConstRef line : array)
+    {
+        text += line.toString().toUtf8() + '\n';
+    }
+    return text;
+}
+
+void WriteFile(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(bytes) == bytes.size());
+}
+} // namespace
+
 TEST_CASE("formatter applies one history group and preserves Unicode selection and CRLF", "[editor][text][format]")
 {
     QTemporaryDir directory;
@@ -637,10 +684,10 @@ TEST_CASE("formatter applies one history group and preserves Unicode selection a
     controller.Bind(&document);
     const isize byte = initial.indexOf("Shade");
     controller.RestoreSelection({static_cast<usize>(byte + 5), static_cast<usize>(byte)});
+    LuslFormatCache cache;
     CodeFormatter formatter(controller);
     QSignalSpy finished(&formatter, &CodeFormatter::Finished);
-    REQUIRE(formatter.Start(
-                MakeShaderFormatter(program, QDir(directory.path()).filePath(QStringLiteral("test.slang")))) == true);
+    REQUIRE(formatter.Start(PrepareSlang(directory.path(), program, cache)) == true);
     CHECK(formatter.IsRunning() == true);
     REQUIRE(finished.wait(12000) == true);
     INFO(formatter.GetMessage().toStdString());
@@ -659,8 +706,7 @@ TEST_CASE("formatter applies one history group and preserves Unicode selection a
     REQUIRE(document.Redo() == true);
     controller.Synchronize();
     CHECK(document.GetState().Text == formatted);
-    REQUIRE(formatter.Start(
-                MakeShaderFormatter(program, QDir(directory.path()).filePath(QStringLiteral("test.slang")))) == true);
+    REQUIRE(formatter.Start(PrepareSlang(directory.path(), program, cache)) == true);
     REQUIRE(finished.wait(12000) == true);
     CHECK(document.GetSnapshot().Identity.Revision == 3); // No-op format adds no history.
 }
@@ -670,7 +716,7 @@ TEST_CASE("formatter failures cancellation and stale results preserve the author
 {
     QTemporaryDir directory;
     REQUIRE(directory.isValid() == true);
-    const CodeFormatterTool profile = MakeShaderFormatter({}, {});
+    const CodeFormatterTool profile = MakeNativeCodeFormatter({}, {});
     const QString fixture = QDir(directory.path()).filePath(QStringLiteral("formatter-") + profile.MinimumVersion);
     REQUIRE(QFile::copy(QString::fromUtf8(LUDUS_FORMATTER_FIXTURE), fixture) == true);
     REQUIRE(QFile::setPermissions(fixture, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) == true);
@@ -808,6 +854,222 @@ TEST_CASE("formatter failures cancellation and stale results preserve the author
     REQUIRE(finished.wait(12000) == true);
     CHECK(formatter.IsRunning() == false);
 }
+
+TEST_CASE("the editor formats the shared Slang cases like the repository tools", "[editor][text][format]")
+{
+    const QString program = FindShaderFormatter();
+    if (program.isEmpty() == true)
+    {
+        SKIP("Pinned native clang-format is unavailable");
+    }
+    QFile file(QStringLiteral(LUDUS_TEST_TOOLING_ROOT "/tests/slang_format/cases.json"));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    const QJsonArray cases = QJsonDocument::fromJson(file.readAll()).array();
+    REQUIRE(cases.isEmpty() == false);
+    for (const QJsonValueConstRef value : cases)
+    {
+        const QJsonObject item = value.toObject();
+        INFO(item[QStringLiteral("name")].toString().toStdString());
+        QTemporaryDir directory;
+        REQUIRE(directory.isValid() == true);
+        const QJsonObject files = item[QStringLiteral("files")].toObject();
+        for (QJsonObject::const_iterator entry = files.begin(); entry != files.end(); ++entry)
+        {
+            WriteFile(QDir(directory.path()).filePath(entry.key()), JoinLines(entry.value()));
+        }
+        const QByteArray source = JoinLines(item[QStringLiteral("source")]);
+        CodeEditor editor;
+        MemoryCodeDocument document(source);
+        CodeDocumentController controller(editor);
+        controller.Bind(&document);
+        LuslFormatCache cache;
+        CodeFormatter formatter(controller);
+        QSignalSpy finished(&formatter, &CodeFormatter::Finished);
+        // A case that names a caret or a range formats only the statements there.
+        const QByteArray caret = item[QStringLiteral("caret")].toString().toUtf8();
+        const QByteArray range = item[QStringLiteral("range")].toString().toUtf8();
+        const bool isSelection = caret.isEmpty() == false || range.isEmpty() == false;
+        if (isSelection == true)
+        {
+            const isize start = source.indexOf(caret + range);
+            REQUIRE(start >= 0);
+            controller.RestoreSelection({static_cast<usize>(start), static_cast<usize>(start + range.size())});
+        }
+        REQUIRE(formatter.Request(PrepareSlang(directory.path(), program, cache, isSelection)) == true);
+        constexpr int32 FINISH_TIMEOUT_MILLISECONDS = 12000;
+        REQUIRE(finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true);
+        INFO(formatter.GetMessage().toStdString());
+        const QString error = item[QStringLiteral("error")].toString();
+        CHECK(finished.at(0).at(0).toBool() == error.isEmpty());
+        CHECK(formatter.GetMessage().contains(error) == true);
+        CHECK(formatter.GetMessage().contains(item[QStringLiteral("warning")].toString()) == true);
+        CHECK(document.GetState().Text.toStdString() ==
+              (error.isEmpty() == true ? JoinLines(item[QStringLiteral("expected")]) : source).toStdString());
+        // A style warning appears once for each revision of the style.
+        CHECK(PrepareSlang(directory.path(), program, cache).ShouldReportWarnings == false);
+    }
+}
+
+TEST_CASE("an unavailable Slang formatter names its repair and never uses the LUSL printer", "[editor][text][format]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    SlangFormatRequest request =
+    {
+        .ProjectRoot = directory.path(),
+        .SourcePath = QDir(directory.path()).filePath(QStringLiteral("graphs/case.slang")),
+        .ClangFormat = QStringLiteral("/missing/clang-format"),
+        .ToolingRoot = QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
+        .PythonPath = QStringLiteral(LUDUS_TEST_PYTHON),
+    };
+    QString repair;
+    SECTION("no clang-format was found")
+    {
+        request.ClangFormat.clear();
+        repair = QStringLiteral("Choose Formatter");
+    }
+    SECTION("the tooling checkout moved")
+    {
+        request.ToolingRoot = directory.path();
+        repair = QStringLiteral("Repair project tools");
+    }
+    SECTION("the interpreter moved")
+    {
+        request.PythonPath = QDir(directory.path()).filePath(QStringLiteral("python"));
+        repair = QStringLiteral("Repair project tools");
+    }
+    SECTION("the project closed")
+    {
+        request.ProjectRoot.clear();
+        repair = QStringLiteral("Reopen the project folder");
+    }
+    SECTION("the project style is invalid")
+    {
+        WriteFile(QDir(directory.path()).filePath(QStringLiteral(".lusl-format")),
+                  QByteArrayLiteral("IndentWidht: 2\n"));
+        repair = QStringLiteral(".lusl-format:1 IndentWidht");
+    }
+    LuslFormatCache cache;
+    CodeFormatterTool tool;
+    QString problem;
+    if (repair.isEmpty() == false)
+    {
+        CHECK(PrepareSlangFormatter(request, cache, tool, problem) == false);
+        INFO(problem.toStdString());
+        CHECK(problem.contains(repair) == true);
+        CHECK(tool.Program.isEmpty() == true);
+        return;
+    }
+    // A chosen executable that has gone is found by the version check.
+    REQUIRE(PrepareSlangFormatter(request, cache, tool, problem) == true);
+    CodeEditor editor;
+    MemoryCodeDocument document(QByteArrayLiteral("int  x;"));
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    CodeFormatter formatter(controller);
+    QSignalSpy finished(&formatter, &CodeFormatter::Finished);
+    REQUIRE(formatter.Request(tool) == true);
+    constexpr int32 FINISH_TIMEOUT_MILLISECONDS = 12000;
+    REQUIRE(finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true);
+    CHECK(finished.at(0).at(0).toBool() == false);
+    CHECK(formatter.GetMessage().contains(QStringLiteral("choose its executable")) == true);
+    CHECK(document.GetState().Text == QByteArrayLiteral("int  x;"));
+}
+
+TEST_CASE("the formatter keeps one active and the newest pending request", "[editor][text][format]")
+{
+    constexpr int32 FINISH_TIMEOUT_MILLISECONDS = 12000;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString version = MakeNativeCodeFormatter({}, {}).MinimumVersion;
+    const QString fixture = QDir(directory.path()).filePath(QStringLiteral("formatter-") + version);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_FORMATTER_FIXTURE), fixture) == true);
+    CodeEditor editor;
+    MemoryCodeDocument document(QByteArrayLiteral("intx;"));
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    CodeFormatter formatter(controller);
+    QSignalSpy finished(&formatter, &CodeFormatter::Finished);
+    const auto makeTool = [&fixture, &version](const QString& mode) {
+        return CodeFormatterTool{QStringLiteral(LUDUS_TEST_PYTHON), {mode}, version, {fixture}};
+    };
+    REQUIRE(formatter.Request(makeTool(QStringLiteral("delayed"))) == true);
+    SECTION("a newer request replaces the pending one")
+    {
+        // The edit makes the active result stale. Only the last request formats the new text.
+        editor.moveCursor(QTextCursor::End);
+        editor.insertPlainText(QStringLiteral("//new"));
+        REQUIRE(formatter.Request(makeTool(QStringLiteral("failure"))) == true);
+        REQUIRE(formatter.Request(makeTool(QStringLiteral("success"))) == true);
+        REQUIRE(QTest::qWaitFor([&finished]() { return finished.size() == 2; }, FINISH_TIMEOUT_MILLISECONDS) == true);
+        CHECK(finished.at(0).at(0).toBool() == false);
+        CHECK(finished.at(1).at(0).toBool() == true);
+        CHECK(document.GetState().Text == QByteArrayLiteral("int x;//new"));
+    }
+    SECTION("cancelling drops the pending request")
+    {
+        REQUIRE(formatter.Request(makeTool(QStringLiteral("success"))) == true);
+        formatter.Cancel();
+        REQUIRE((finished.isEmpty() == false || finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true));
+        constexpr int32 SETTLE_MILLISECONDS = 100;
+        QTest::qWait(SETTLE_MILLISECONDS);
+        CHECK(finished.size() == 1);
+        CHECK(document.GetState().Text == QByteArrayLiteral("intx;"));
+    }
+    SECTION("an unusable request leaves the active one running")
+    {
+        CodeFormatterTool tool = makeTool(QStringLiteral("success"));
+        tool.TimeoutMilliseconds = 0;
+        CHECK(formatter.Request(tool) == false);
+        REQUIRE(finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true);
+        CHECK(finished.at(0).at(0).toBool() == true);
+    }
+    CHECK(formatter.IsRunning() == false);
+}
+
+#    if defined(Q_OS_UNIX)
+TEST_CASE("cancelling a Slang request also stops its clang-format", "[editor][text][format]")
+{
+    constexpr int32 FINISH_TIMEOUT_MILLISECONDS = 12000;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString program = QDir(directory.path()).filePath(QStringLiteral("clang-format"));
+    const QString marker = QDir(directory.path()).filePath(QStringLiteral("process"));
+    const QByteArray version = MakeNativeCodeFormatter({}, {}).MinimumVersion.toUtf8();
+    WriteFile(program,
+              "#!/bin/sh\n[ \"$1\" = --version ] && echo 'clang-format version " + version +
+                  "' && exit 0\necho $$ > '" + marker.toUtf8() + ".new' && mv '" + marker.toUtf8() + ".new' '" +
+                  marker.toUtf8() + "'\nexec sleep 30\n");
+    REQUIRE(QFile::setPermissions(program, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) == true);
+    CodeEditor editor;
+    MemoryCodeDocument document(QByteArrayLiteral("int  x;"));
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    LuslFormatCache cache;
+    CodeFormatter formatter(controller);
+    QSignalSpy finished(&formatter, &CodeFormatter::Finished);
+    REQUIRE(formatter.Request(PrepareSlang(directory.path(), program, cache)) == true);
+    REQUIRE(QTest::qWaitFor([&marker]() { return QFileInfo::exists(marker); }, FINISH_TIMEOUT_MILLISECONDS) == true);
+    QFile file(marker);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    const int32 process = file.readAll().trimmed().toInt();
+    REQUIRE(process > 0);
+    REQUIRE(::kill(process, 0) == 0);
+    formatter.Cancel();
+    REQUIRE((finished.isEmpty() == false || finished.wait(FINISH_TIMEOUT_MILLISECONDS) == true));
+    CHECK(formatter.GetMessage().contains(QStringLiteral("cancelled")) == true);
+    CHECK(document.GetState().Text == QByteArrayLiteral("int  x;"));
+    // Signal zero still finds a stopped child until the system reaps it. A zombie runs nothing.
+    const QString status = QStringLiteral("/proc/%1/stat").arg(process);
+    CHECK(QTest::qWaitFor(
+              [process, &status]() {
+                  QFile state(status);
+                  return ::kill(process, 0) != 0 ||
+                         (state.open(QIODevice::ReadOnly) == true && state.readAll().contains(") Z ") == true);
+              },
+              FINISH_TIMEOUT_MILLISECONDS) == true);
+}
+#    endif
 #endif
 
 TEST_CASE("unbound editor publishes native undo availability for its command host", "[editor][text][history]")
@@ -3320,6 +3582,48 @@ TEST_CASE("LUSL formats in process as one undoable edit", "[editor][text][lusl]"
     controller.Bind(&broken);
     CHECK(FormatLuslDocument(controller).contains(QStringLiteral("source was retained")) == true);
     CHECK(broken.GetState().Text == QByteArrayLiteral("/* unterminated\n"));
+}
+
+TEST_CASE("LUSL editor and CLI agree on protected code and documentation", "[editor][text][lusl][formatter]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString name = QStringLiteral("comments.lusl");
+    const QString path = project.filePath(name);
+    const QByteArray draft = QByteArrayLiteral("/// A brief\n/// description.\n/// @param x input\n"
+                                               "void F(uint32 x){\n// lusl-format skip\n  x= 1;\nx=2;// result\n}\n");
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(draft) == draft.size());
+    file.close();
+    CodeEditor editor;
+    MemoryCodeDocument document(draft);
+    CodeDocumentController controller(editor);
+    controller.Bind(&document);
+    editor.SetLanguage(CodeLanguage::Lusl);
+    LuslFormatCache cache;
+    const auto format = [&]() { return FormatLuslDocument(controller, project.path(), path, cache); };
+    REQUIRE(format().contains(QStringLiteral("Source formatted")) == true);
+    CHECK(document.GetState().Text == QByteArrayLiteral("/// A brief description.\n///\n/// @param x input\n"
+                                                        "void F(uint32 x)\n{\n    // lusl-format skip\n  x= 1;\n"
+                                                        "    x = 2;  // result\n}\n"));
+    CHECK(format() == QStringLiteral("Source is already formatted."));
+    const QString program = qEnvironmentVariable("LUDUS_LUSLC");
+    if (program.isEmpty() == false)
+    {
+        QProcess headless;
+        headless.start(program, {QStringLiteral("format"), QStringLiteral("--root"), project.path(), name});
+        REQUIRE(headless.waitForFinished() == true);
+        REQUIRE(headless.exitCode() == 0);
+        CHECK(headless.readAllStandardOutput() == document.GetState().Text);
+    }
+    REQUIRE(document.Undo() == true);
+    CHECK(document.GetState().Text == draft);
+    MemoryCodeDocument broken(QByteArrayLiteral("// lusl-format off\nx=0;"));
+    controller.Bind(&broken);
+    CHECK(format().contains(QStringLiteral("lusl-format on")) == true);
+    CHECK(broken.GetState().Text == QByteArrayLiteral("// lusl-format off\nx=0;"));
+    CHECK(broken.CanUndo() == false);
 }
 
 TEST_CASE("LUSL editor and luslc share style origins and revalidate the authored path", "[editor][text][lusl][style]")

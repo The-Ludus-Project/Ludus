@@ -111,15 +111,15 @@ float64 RouteGround::interpolate(BorrowedView<const float32> values, math::Vecto
     const float64 u = column - static_cast<float64>(x);
     const float64 v = row - static_cast<float64>(z);
     const usize corner = (static_cast<usize>(z) * grid.Columns) + x;
-    const float64 right = static_cast<float64>(values[corner + 1]);
-    const float64 below = static_cast<float64>(values[corner + grid.Columns]);
-    if (u + v <= 1)
-    {
-        const float64 first = static_cast<float64>(values[corner]);
-        return first + ((right - first) * u) + ((below - first) * v);
-    }
+    const float64 first = static_cast<float64>(values[corner]);
     const float64 last = static_cast<float64>(values[corner + grid.Columns + 1]);
-    return last + ((below - last) * (1 - u)) + ((right - last) * (1 - v));
+    if (u >= v)
+    {
+        const float64 right = static_cast<float64>(values[corner + 1]);
+        return first + ((right - first) * u) + ((last - right) * v);
+    }
+    const float64 below = static_cast<float64>(values[corner + grid.Columns]);
+    return first + ((below - first) * v) + ((last - below) * u);
 }
 
 float64 RouteGround::GetHeight(math::Vector2 positionMetres) const noexcept

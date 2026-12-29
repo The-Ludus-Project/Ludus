@@ -205,7 +205,8 @@ Ludus cooks the scalar subset of optional
 [`KHR_materials_anisotropy`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy)
 on opaque pure metals with constant metallic and roughness factors. Every
 primitive using the material needs authored `NORMAL` and `TANGENT` attributes.
-Base-color textures remain usable. The cook resolves the tangent width as
+Base-color and normal textures remain usable; a normal map tilts the frame in
+which the authored tangent is projected. The cook resolves the tangent width as
 `mix(alpha, 1, strength²)` and the bitangent width as `alpha`, where
 `alpha` is perceptual roughness squared with the engine's positive GGX floor.
 The scalar inputs always put the wider axis on the rotated tangent. The
@@ -257,6 +258,59 @@ reference within the same relative pixel tolerance. The paths share the
 seed and camera sample dimensions so they sample the narrow highlights
 at the same subpixel positions.
 
+#### Controlled brushed surfaces
+
+The Khronos scene shows that two implementations agree. To compare the same
+path with a known answer, run the driver with `--anisotropy-surfaces` instead
+of `--anisotropy`:
+
+```bash
+python3 tests/sdk_consumer/project_brdf_world/verify.py \
+    --anisotropy-surfaces \
+    --editor out/build/macos-clang-development/apps/editor/ludus_editor_tests \
+    --sdk out/install/macos-clang-development \
+    --evidence out/anisotropy-surfaces
+```
+
+`controlled_surfaces.py` beside the driver writes three GLB files and evaluates
+their direct response without calling Ludus:
+
+- `cylinder` has an axial brush on its lower half and a circumferential brush on
+  its upper half, both authored as tangents.
+- `cylinder-turned-chart` is the same mesh with turned, stretched and mirrored
+  texture coordinates. Its image must match the first one.
+- `patch` has brushes at 0° and 90° and an isotropic control. One row adds a
+  smooth normal map, the other has none.
+
+Every material is a white pure metal with perceptual roughness 0.5, and the
+brushed ones have strength 0.5. The Editor export, both views, both lights and
+the 3% pixel tolerance are those of the Khronos run. In addition, the SDK,
+World graph, CPU and GPU images must each match the analytic image within 3%,
+over the whole image and within each brush region. The brush angle that best
+explains a region's pixels must lie within 0.5° of the authored one. A pixel
+that touches another region counts only toward the whole image.
+`comparison.json` lists each error.
+
+![Six panels. The upper row shows a cylinder with a broad highlight above and a vertical streak below. The lower row shows six flat cells with different highlights. The left and middle columns look the same, and the right column shows faint noise with brighter borders.](images/controlled-brushed-surfaces.png)
+
+*Installed SDK capture, analytic image and their difference scaled by 20, from
+left to right, for the saved view and second light. Upper row: `cylinder`. Lower
+row: `patch`, with the normal-mapped cells above the flat ones.*
+
+Largest errors on an Apple M5 with Metal over both views and both lights. The
+`ComputeBvh` and `Default` configurations agree to the digits shown:
+
+| Surface | SDK from World graph | GPU, World and SDK from CPU | Whole image from analytic | One region from analytic | Brush angle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cylinder` | 0 | < 0.0001% | 1.25% | 0.49% | 0.04° |
+| `cylinder-turned-chart` | 0 | < 0.0001% | 1.25% | 0.49% | 0.04° |
+| `patch` | 0 | < 0.0001% | 0.97% | 0.46% | 0.06° |
+
+The two cylinders produce identical SDK images. The whole-image error is mostly
+partly covered pixels along borders. The
+[renderer contract](../architecture/renderer-systems.md#controlled-anisotropic-surfaces)
+describes the frames and the separate highlight-moment tests.
+
 ### Export static 3D art for Ludus
 
 Prefer glTF 2.0 for static 3D art from a modelling tool. It carries the scene
@@ -291,6 +345,9 @@ axis and unit conventions. Ludus cooks those inputs into its LUSCN scene bundle.
    contains `EXTENSION_REQUIRED`, re-export with the named feature disabled or
    baked into supported geometry or textures. Removing the name from the JSON alone
    leaves the data that depends on the extension.
+
+To give an object World components on import, see
+[Declare World components in the source](#declare-world-components-in-the-source).
 
 This workflow applies the exchange-format argument in Juan Linietsky's
 [Why we should all support glTF 2.0 as THE standard asset exchange format for game engines](https://godotengine.org/article/we-should-all-use-gltf-20-export-3d-assets-game-engines/)
@@ -411,6 +468,11 @@ The recorded SHA-256 prefixes identify the replayed artifacts.
 
 #### What World saves on reimport
 
+A reimport updates the entities of the earlier import in place; see
+[Match nodes on reimport](#match-nodes-on-reimport). The run below was recorded
+before Ludus matched source nodes. Its timings and byte comparisons still
+describe that run, but a reimport no longer adds a second `Enamel` entity.
+
 Open a fresh World for each container. Import the initial file, rename the
 `Enamel` entity locally, add an unrelated entity and save. Replace the initial
 export with the revision at the same entry path. In the preview the placement
@@ -427,12 +489,11 @@ The first import creates one editable `Enamel` entity with the transforms
 baked into its mesh. The stand, both original bracket nodes and the new
 sibling have no separate World IDs in the imported document. Reimport retains
 the original entity’s ID, local name and bindings, and the unrelated player
-entity’s ID and fields. It adds a second `Enamel` entity with a fresh ID. Both
-imported entities reference the same logical mesh and material IDs. The
+entity’s ID and fields. In that run it added a second `Enamel` entity with a
+fresh ID. Both imported entities referenced the same logical mesh and material IDs. The
 mesh and base-colour texture publish new cooked bytes under their previous
 logical IDs, so the original entity now shows the revised geometry and texture
-too. The edit remains on the original World entity. Reimport has no source
-node match to which it could transfer that edit. The broader asset lifecycle
+too. The edit remained on the original World entity. The broader asset lifecycle
 qualification is tracked in [#1270](https://github.com/The-Ludus-Project/Ludus/issues/1270).
 
 One replay on Apple silicon, macOS 26.6, measured the Blender export call, the
@@ -464,6 +525,116 @@ shows all three revised placements and their blue-green texture. In the reverse
 check, Chromium opened the saved desktop project folder using a browser file
 system handle and presented the edited World on WebGPU. The downloaded copy
 contained the same World bytes as the desktop save.
+
+### Declare World components in the source
+
+An artist can declare on a glTF node which World components its entity gets.
+The import reads these properties from the node's `extras`:
+
+| Property | Value | Effect |
+| --- | --- | --- |
+| `ludus_static_collider` | `true` or `false` | Add **Static Collider**, so the mesh is solid in **Explore as Player**. |
+| `ludus_always_loaded` | `true` or `false` | Add **Always Loaded**, so the entity stays outside the World's cells. |
+| `ludus_id` | Text of 1 to 64 bytes, unique in the file | Keep the node's identity when it is renamed or moved in the source hierarchy. |
+| `ludus_version` | `1` | Optional version of these properties. |
+
+The numbers `1` and `0` also mean `true` and `false`. For example:
+
+```json
+{ "name": "Floor", "mesh": 0, "extras": { "ludus_static_collider": true } }
+```
+
+In Blender:
+
+1. Select the object. In **Object Properties → Custom Properties**, choose
+   **New**, then open the property's settings. Set the type to **Boolean** and
+   the name to `ludus_static_collider`, and turn the value on. Put the property
+   on the object. Ludus ignores properties of the mesh data or material and
+   warns about them.
+2. In **File → Export → glTF 2.0**, turn on **Include → Data → Custom
+   Properties**. It is off by default, and without it the file has no metadata.
+3. Preview the import in World. **Components from the source** lists what each
+   entity gets. If the list says **none**, check step 2.
+
+The property names were checked against files exported by Blender 5.3.1, with
+the export option off and on.
+
+A mesh node with at least one of these properties becomes its own World entity,
+named after the node. Other nodes are still merged by material. A file can
+place at most 256 meshes, so set properties only on nodes that need them.
+Interaction components such as **On Interact** refer to other World entities.
+Add those in the World, where a reimport keeps them.
+
+The preview and **Import report** warn about metadata that Ludus cannot use.
+Each warning names the node and the repair. `METADATA_INVALID` means a value has
+the wrong type, a `ludus_id` is repeated, or the version is unknown.
+`METADATA_IGNORED` means a `ludus_` property has an unknown name or is on
+something that is not a mesh node. The rest of the scene can still be imported,
+without that component. The World does not change until you confirm the import.
+
+### Match nodes on reimport
+
+Each entity imported from glTF records the source object it came from, in the
+`source_node` member of its scene record. Importing the same source again
+updates those entities. To place a second copy of an asset, duplicate its
+entity in the World instead of importing the file twice.
+
+The key is `ludus_id` when the node has one, and otherwise the node's name and
+the names of its parents. Siblings with the same name are numbered in file
+order, and nodes without a name use their position in the file. Give such nodes
+unique names or a `ludus_id`; `NODE_IDENTITY_UNSTABLE` in the preview points
+them out. Nodes merged by material share one entity, matched by material name.
+
+| Change in the source | Effect on the World |
+| --- | --- |
+| Mesh, material or placement of a node | The entity shows the new version. Its ID stays. |
+| Node added | A new entity is added. |
+| Node removed | Its entity stays unchanged, and the preview lists it. Delete it if you no longer want it. |
+| Node renamed or moved to another parent, with a `ludus_id` | The same entity is updated. It keeps its World name. |
+| Node renamed or moved to another parent, without a `ludus_id` | The old entity stays and a new one is added, as for a removal and an addition. |
+| `ludus_id` added to a node that keeps its name | The same entity is updated. |
+
+Ludus bakes a node's source placement into its mesh. If you moved the entity in
+the World, that move still applies on top of the new source placement.
+
+Renaming an entity in the World never affects matching. Copies of an imported
+entity all follow the same node. If you delete an entity whose node is still in
+the source, the next import adds it again; hide it to keep it out of the game.
+Worlds saved before these records existed are matched by material the first
+time they are reimported.
+
+### Precedence of World edits
+
+A reimport refreshes only an entity's mesh, its source material and its source
+record. Its name, placement, visibility, material overrides and components stay
+as the author left them. For components that the source declares, the preview
+states one of these results for each entity:
+
+| Source | Entity | Result |
+| --- | --- | --- |
+| Declared, new since the last import | Component absent | Add it. |
+| Declared | Component present | Keep it. |
+| Declared before and now | Component removed in the World | Leave it off. |
+| No longer declared | Component present | Keep it. Remove it in the World if it is unwanted. |
+| Value invalid | Either | Leave it as it is. |
+
+![World import preview of a changed source, listing one added, three updated and one removed entity and the result for each component](images/gltf-reimport-preview.png)
+
+*Reimport preview after the author renamed **Floor** to **Dance floor**, removed
+the collider of **Wall** and hid **Attic**, and the source dropped **Lamp** and
+added **Door**.*
+
+**Static Collider** is not added to a **Fluid Surface**, and a World whose own
+component schema lacks a component is imported without it. The preview says so
+in both cases. The whole import is one edit, so one **Undo** removes the added
+entities and components and restores the updated ones.
+
+Declaring gameplay setup in the modelling tool follows Linda Kruse (the Good
+Evil GmbH), *Perfecting Workflows: tool development to empower designers*, GDC
+2019, slides 65–71 and 85. The talk configures objects through naming
+conventions. Ludus reads explicit properties instead, so that a typo gives a
+warning, and it keeps entity identity across reimports. The talk reports no
+timings.
 
 ## Wavefront OBJ/MTL profile (`obj-best-effort-v1`)
 
@@ -1034,6 +1205,10 @@ them document provenance; the build does not run them. Malformed, truncated,
 out-of-range, unsupported, escaping-path, cancellation and budget cases are
 generated in memory. `ludus_scene_assets_tests` imports the glTF, GLB and OBJ
 fixtures through the editor's preview, import, commit and assemble path.
+Its `[reimport]` and `[metadata]` cases cover node metadata, source matching and
+the import plan. The `[metadata]` cases of `ludus_editor_tests` preview and
+import a declared floor with Properties hidden, walk on it with **Explore as
+Player**, undo the import, and reimport a changed source over World edits.
 `texture_decode_tests.cpp` (part of `ludus_scene_import_tests`) treats a cook
 without a job system as the oracle. It requires byte-identical bundles, reports
 and input digests from systems with 0, 1, 3 and 7 workers. The scenes cover every

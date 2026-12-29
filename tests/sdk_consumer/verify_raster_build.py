@@ -1,6 +1,7 @@
 """Verify the installed portable raster helper and public-only native consumer."""
 import json
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -17,7 +18,7 @@ def verify_raster(args, run, metal=False):
         shutil.copy2(Path(__file__).with_name('raster.cpp'),source/'raster.cpp')
         shutil.copy2(Path(__file__).with_name('ordered_frame.h'),source/'ordered_frame.h')
         shutil.copy2(Path(__file__).with_name('merged_frame.h'),source/'merged_frame.h')
-        for name in ('raster.lusl', 'cull.lusl', 'raster.slang'):
+        for name in ('raster.lusl', 'cull.lusl', 'derivative.lusl', 'raster.slang'):
             shutil.copy2(Path(__file__).with_name('shaders')/name,source/name)
         (source/'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.29)
 project(RasterSdkContract LANGUAGES CXX)
@@ -30,6 +31,7 @@ target_link_libraries(raster_consumer PRIVATE Ludus::GraphicsRhi)
 target_compile_options(raster_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 ludus_compile_shader(TARGET raster_consumer NAME cull SOURCE cull.lusl COMPUTE ComputeMain)
 ludus_compile_shader(TARGET raster_consumer NAME raster RASTER SOURCE raster.lusl VERTEX VertexMain FRAGMENT FragmentMain)
+ludus_compile_shader(TARGET raster_consumer NAME derivative RASTER SOURCE derivative.lusl VERTEX VertexMain FRAGMENT FragmentMain)
 ludus_compile_shader(TARGET raster_consumer NAME raster_slang RASTER SOURCE raster.slang VERTEX vertexMain FRAGMENT fragmentMain)
 ''')
         build=Path(temporary)/'build'
@@ -60,6 +62,8 @@ ludus_compile_shader(TARGET raster_consumer NAME raster_slang RASTER SOURCE rast
         slots=(output/'raster_slots.h').read_text()
         for constant in ('TINT = 0;','IMAGE = 1;','IMAGE_SAMPLER = 2;','INPUT_POSITION = 0;','INPUT_UV = 1;','INPUT_OFFSET = 2;'):
             assert constant in slots, slots
+        if 'glsl' in targets:
+            verify_vertical_derivative(shaders/'derivative')
         compute_output=shaders/'cull'
         compute_manifest=json.loads((compute_output/'manifest.json').read_text())
         for target in (('metal',) if metal else ('spirv','wgsl')):
@@ -93,6 +97,16 @@ ludus_compile_shader(TARGET raster_consumer NAME raster_slang RASTER SOURCE rast
         failure=run([args.cmake,'--build',build],success=False)
         assert 'group/set zero' in failure or 'bounded profile' in failure or 'remapping' in failure, failure
     print('Installed portable raster: reflected stages, LUSL slot tables, native draws, retained snapshots, rebuild and malformed binding rejection passed')
+
+
+def verify_vertical_derivative(output):
+    """WebGL renders bottom-up: only its artifact may negate the operand of a vertical derivative."""
+    essl = (output/'derivative.fragment.essl').read_text()
+    wgsl = (output/'derivative.fragment.wgsl').read_text()
+    if re.findall(r'\bdFdy\(.', essl) != ['dFdy(-'] or re.search(r'\bdFdx\(-', essl) is not None:
+        raise RuntimeError('GLSL ES must reverse the vertical derivative only:\n' + essl)
+    if re.search(r'\bdpdy\(', wgsl) is None or re.search(r'\bdpdy\(+-', wgsl) is not None:
+        raise RuntimeError('WGSL must keep the authored vertical derivative:\n' + wgsl)
 
 
 def verify_native_interop(args, run, metal=False):

@@ -117,6 +117,10 @@ bool ReplaceCanvas(const char* selector) noexcept;
 ///
 /// Held input is cleared on blur, hidden page/canvas and removal; pointer cancellation clears buttons only. Event
 /// overflow never prevents state updates; consumers must use the snapshot after DroppedEvents increases.
+///
+/// FramebufferWidth and FramebufferHeight are the size to draw at. After the first visible size, Platform leaves the
+/// canvas's own width and height to the graphics backend, which sets them with the frame that redraws the canvas. A
+/// consumer that draws without the RHI sets them itself.
 struct WindowState final
 {
     bool Attached = false;

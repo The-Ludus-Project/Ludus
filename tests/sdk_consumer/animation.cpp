@@ -1,6 +1,7 @@
 #include <ludus/animation/clip.hpp>
 #include <ludus/animation/clip_player.hpp>
 #include <ludus/animation/inspection.hpp>
+#include <ludus/animation/modifiers.hpp>
 #include <ludus/animation/pose.hpp>
 #include <ludus/animation/pose_plan.hpp>
 #include <ludus/animation/skeleton.hpp>
@@ -39,20 +40,31 @@ bool VerifyInstalledTransition(const Skeleton& skeleton, const Clip& clip, const
         .EventCapacity = 1,
     };
     PosePlan plan;
+    const ModifierSlot head{0, true};
+    const PoseModifier aim{ .Id = 1, .Kind = ModifierKind::Aim, .Joints = {&head, 1} };
+    const ModifierInput target{ .TargetWorld = { .Translation = {0, 1, 1} }, .PoleWorld = {0, 1, 0} };
+    ModifierPipeline pipeline;
+    constexpr float32 AIM_TOLERANCE = 1e-5F;
     PoseDiagnostic diagnostic;
     const bool shouldStop = true;
     for (usize exitTicks = 1; exitTicks <= 2; ++exitTicks)
     {
         edge.ExitSeconds = static_cast<float64>(exitTicks) * STEP_SECONDS;
         edge.DurationSeconds = static_cast<float64>(FINAL_TICK - exitTicks) * STEP_SECONDS;
-        if (plan.TryCompile(skeleton, {&clip, 1}, program, diagnostic) != AnimationStatus::Success)
+        if (pipeline.TryPrepare(skeleton, {&aim, 1}) != AnimationStatus::Success ||
+            plan.TryCompile(skeleton, {&clip, 1}, program, diagnostic) != AnimationStatus::Success)
         {
             return false;
         }
         for (usize tick = 1; tick <= FINAL_TICK; ++tick)
         {
+            const ModifierTick clock{ .Tick = tick, .Seconds = static_cast<float32>(STEP_SECONDS) };
             if (plan.TryStage({&clip, 1}, {&shouldStop, 1}, STEP_SECONDS) != AnimationStatus::Success ||
-                plan.Commit() == false)
+                plan.GetCandidateOrNull() == nullptr ||
+                pipeline.TryStage(skeleton, *plan.GetCandidateOrNull(), clock, {&target, 1}) !=
+                    AnimationStatus::Success ||
+                plan.Commit() == false || pipeline.Commit() == false ||
+                pipeline.GetReports()[0].AngleError > AIM_TOLERANCE)
             {
                 return false;
             }
@@ -61,7 +73,7 @@ bool VerifyInstalledTransition(const Skeleton& skeleton, const Clip& clip, const
             const float64 sampleSeconds = tick == 2 ? START_SECONDS : START_SECONDS + STEP_SECONDS;
             const float32 offset =
                 tick == FINAL_TICK ? 0 : static_cast<float32>(sampleSeconds) * (isHalfway == true ? 0.5F : 1);
-            const LocalPose* poseOrNull = plan.GetPoseOrNull();
+            const LocalPose* poseOrNull = pipeline.GetPoseOrNull();
             if (trace.TransitionId != (tick == exitTicks + 1 ? edge.Id : 0) ||
                 trace.DestinationWeight != (isHalfway == true ? 0.5F : 1) || trace.Players.GetSize() != 1 ||
                 trace.Players[0].GetTimeSeconds() != sampleSeconds || trace.Events.GetSize() != (tick == 2 ? 1 : 0) ||

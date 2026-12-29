@@ -136,6 +136,8 @@ struct ReferenceSceneData final
     Array<ReferenceInstance> Instances;
     usize InstanceCount = 0;
     rhi::RaySceneHandle Native{};
+    /// HasReferenceDielectric of the final instances: shadow segments of delta lights may cross panes.
+    bool HasDielectric = false;
     uint64 FingerprintLow = 0, FingerprintHigh = 0;
     usize CpuBytes = 0;
 };
@@ -155,6 +157,16 @@ struct ReferenceAccumulator final
     ReferenceSum Emission, Direct, Indirect;
     uint32 Samples = 0;
 };
+/// Means of the committed sums, zero without samples. The radiance adds the scaled components: scaling their sum
+/// instead rounds differently when the count is not a power of two.
+[[nodiscard]] inline ReferencePixel ComputeReferencePixel(const ReferenceAccumulator& accumulator) noexcept
+{
+    const float32 weight = accumulator.Samples == 0 ? 0.0F : 1 / static_cast<float32>(accumulator.Samples);
+    const math::Vector3 emission = accumulator.Emission.Value * weight;
+    const math::Vector3 direct = accumulator.Direct.Value * weight;
+    const math::Vector3 indirect = accumulator.Indirect.Value * weight;
+    return {emission + direct + indirect, emission, direct, indirect, accumulator.Samples};
+}
 /// Most visibility queries the single-scattering event of one segment through a medium issues: its light sample and,
 /// under SeparateDirectional, its directional light sample.
 inline constexpr usize REFERENCE_MEDIUM_SHADOWS_PER_EVENT = 2;
@@ -219,6 +231,21 @@ struct ReferenceSubpathWeights final
     /// A link without glass joined two rough vertices before the last rough vertex.
     bool HasEarlierDirectLink = false;
 };
+/// Progress of one delta light's shadow segment through glass (reference_pane_shadow.h).
+struct ReferencePaneWalk final
+{
+    /// The next closest-hit query.
+    rhi::RayInput Ray{};
+    /// The light's position, meaningful with HasFiniteEndpoint.
+    math::Vector3 EndWorld{};
+    /// Product of the crossed thin panes' transmittances.
+    float32 Transmittance = 1;
+    /// Dielectric triangles crossed so far.
+    uint32 InterfaceCount = 0;
+    bool HasFiniteEndpoint = false;
+    /// The segment crossed solid glass, so no light arrives along it.
+    bool HasSolidGlass = false;
+};
 struct ReferencePath final
 {
     math::Vector3 Emission{}, Direct{}, Indirect{}, Throughput{1, 1, 1};
@@ -228,6 +255,12 @@ struct ReferencePath final
     rhi::RayInput Ray{};
     rhi::RayInput Next{};
     StaticArray<rhi::RayInput, REFERENCE_MAX_SHADOWS_PER_VERTEX> Shadows{};
+    /// Whether an occluded shadow segment continues through panes: its light is a delta light and the scene has glass.
+    StaticArray<bool, REFERENCE_MAX_SHADOWS_PER_VERTEX> CanCrossPanes{};
+    /// Initialized for segments that can cross panes.
+    StaticArray<ReferencePaneWalk, REFERENCE_MAX_SHADOWS_PER_VERTEX> PaneWalks{};
+    /// Unoccluded fraction of each PendingDirects entry, valid after its shadow segment was traced.
+    StaticArray<float32, REFERENCE_MAX_SHADOWS_PER_VERTEX> ShadowTransmittances{};
     uint32 Pixel = 0, Sample = 0, Depth = 0, DirectDepth = 0;
     uint32 ShadowCount = 0;
     float32 PreviousPdf = 0;
@@ -252,8 +285,12 @@ struct ReferencePath final
     ReferenceTargetTotal PreviousTargetTotal{};
     StaticArray<usize, REFERENCE_MAX_SHADOWS_PER_VERTEX> ShadowQueries{};
     usize NextQuery = ~usize{0};
+    /// Result of NextQuery while shadow segments still cross panes.
+    rhi::RayResult NextHit{};
     bool IsActive = true;
     bool HasNext = false;
+    /// Solid glass blocked a delta light of this path; counted once in ReferenceCaptureInfo::GlassBlockedLightSamples.
+    bool HasGlassBlockedLight = false;
 };
 enum class ReferenceStage : uint8
 {
@@ -262,6 +299,9 @@ enum class ReferenceStage : uint8
     WaitPrimary,
     Bounce,
     WaitBounce,
+    // Closest hits of the shadow segments that cross panes, one interface per pass.
+    Panes,
+    WaitPanes,
     Commit,
     Complete,
     Failed,
@@ -277,7 +317,11 @@ inline constexpr usize REFERENCE_COMPUTE_READBACKS = 4;
 /// Committed-sum bytes read back per pixel: emission/count, direct/status, indirect.
 inline constexpr usize REFERENCE_COMPUTE_SUM_BYTES = LUDUS_REFERENCE_SUM_WORDS * sizeof(math::Vector4);
 /// Accumulation bytes per pixel on the device: committed sums and their compensation.
-inline constexpr usize REFERENCE_COMPUTE_PIXEL_BYTES = LUDUS_REFERENCE_PIXEL_WORDS * sizeof(math::Vector4);
+[[nodiscard]] constexpr usize GetComputePixelBytes(bool hasStrands) noexcept
+{
+    return (LUDUS_REFERENCE_PIXEL_WORDS + (hasStrands == true ? LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS : 0)) *
+           sizeof(math::Vector4);
+}
 /// Reduced dispatch status bytes read back after every sample.
 inline constexpr usize REFERENCE_COMPUTE_STATUS_BYTES = LUDUS_REFERENCE_STATUS_WORDS * sizeof(math::Vector4);
 /// Apply a completed dispatch status without publishing pixels; preserves the addressed
@@ -312,16 +356,21 @@ struct ReferenceComputePipelines final
     rhi::RasterStatus Setup = rhi::RasterStatus::Pending;
 };
 /// Preserve the packed preview fields, including the reference-specific uses of Tile.
-/// A trailing uint4 distinguishes band-aware kernels in binding reflection.
+/// Two trailing uint4 words distinguish band-aware kernels in binding reflection.
 struct ReferenceComputeParameters final
 {
     StaticArray<uint8, LUDUS_GPU_PREVIEW_PARAMETERS_BYTES> Scene{};
     uint32 FirstRow = 0;
     uint32 EndRow = 0;
+    uint32 StrandDepth = 0;
+    uint32 StrandPixelOffset = 0;
+    /// One-based start of the LUDUS_REFERENCE_LENS_WORDS thin-lens words; zero for a pinhole.
+    uint32 LensWord = 0;
     uint32 ReservedX = 0;
     uint32 ReservedY = 0;
+    uint32 ReservedZ = 0;
 };
-static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + sizeof(math::Vector4));
+static_assert(sizeof(ReferenceComputeParameters) == LUDUS_GPU_PREVIEW_PARAMETERS_BYTES + 2 * sizeof(math::Vector4));
 
 /// One GPU-compute capture's device buffers and dispatch/readback progress.
 /// Destruction releases tickets and destroys handles; the RHI retains accepted
@@ -338,6 +387,7 @@ struct ReferenceComputeJob final
     bool IsBindingsCreated = false;
     ReferenceComputeParameters Uniform;
     uint32 BandIndex = 0;
+    usize AccumulationBytes = 0;
     usize SceneBytes = 0;
     usize TexelBytes = 0;
     usize GpuBytes = 0;
@@ -363,6 +413,23 @@ struct ReferenceAnalyticSurface final
     uint32 Instance = 0;               ///< Index after the submitted items, for stable ties.
     uint32 SurfaceIndex = 0;           ///< Scene.Instances entry that holds the material.
     uint32 MaterialKind = 0;           ///< LUDUS_SCENE_MATERIAL_KIND_*.
+};
+/// Aperture plane of a thin-lens capture, prepared once from the camera matrix and packed for the GPU kernel in the
+/// order of LUDUS_REFERENCE_LENS_*_WORD.
+struct ReferenceLensFrame final
+{
+    /// Unit axis from the pupil's centre to its first blade vertex.
+    math::Vector3 AxisXWorld{};
+    /// Unit axis completing the aperture plane, towards the image's top for an unrotated aperture.
+    math::Vector3 AxisYWorld{};
+    /// Unit view axis, normal to the aperture and focus planes.
+    math::Vector3 ForwardWorld{};
+    /// Pupil radius in world units; zero for a pinhole.
+    float32 RadiusWorld = 0;
+    /// Reciprocal focus distance along the view axis; zero when focused at infinity.
+    float32 InverseFocusDistanceWorld = 0;
+    /// Blade count; zero for a circular aperture.
+    uint32 BladeCount = 0;
 };
 struct ReferenceJob final
 {
@@ -391,10 +458,14 @@ struct ReferenceJob final
     /// Clip to eye-relative world: world axes with the origin at Description.CameraPosition. Camera rays are built
     /// from it and translated last, so a camera far from the world origin keeps its pixel-scale ray directions.
     math::Matrix4 ClipToEye;
+    /// Aperture plane of Description.Lens in world axes; a zero radius is a pinhole.
+    ReferenceLensFrame Lens;
     math::RandomKey Key;
     ReferenceSceneData Scene;
     ReferenceStrandScene StrandScene;
     ReferenceFiberParameters StrandMaterial;
+    math::Vector3 StrandBacklightDirectionWorld{};
+    bool ShouldGroupByStrand = false;
     usize StrandGeometryByteBudget = 0;
     Array<ReferenceSurfaceData> FlatSurfaces;
     uint64 SourceGeneration = 0;
@@ -537,6 +608,8 @@ static_assert(LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DI
                       1 <=
                   math::RandomMaxDimension,
               "every medium scattering dimension must fit addressed-random layout v1");
+static_assert(LUDUS_REFERENCE_LENS_FIRST_DIMENSION + LUDUS_REFERENCE_LENS_DIMENSIONS - 1 <= math::RandomMaxDimension,
+              "the lens dimensions must fit addressed-random layout v1");
 static_assert(LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT + LUDUS_REFERENCE_DIRECTIONAL_DISK_DIMENSIONS <=
                       LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT &&
                   LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT < LUDUS_REFERENCE_MEDIUM_DIMENSIONS,
@@ -752,6 +825,8 @@ struct ReferenceComputeInputs final
     BorrowedView<const uint8> Parameters;
     /// Zero bytes covering the accumulation and status buffers' initial contents.
     BorrowedView<const uint8> Zeros;
+    /// ReferenceComputeParameters::LensWord of the packed scene.
+    uint32 LensWord = 0;
     /// Remaining renderer CPU bytes for the job's own state and readback scratch.
     usize CpuByteLimit = 0;
     /// Remaining GpuByteBudget bytes for the job's buffers.

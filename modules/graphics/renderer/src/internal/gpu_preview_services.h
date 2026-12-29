@@ -80,10 +80,10 @@ math::Vector4 GpuVector(math::Vector3 value, float32 w = 0) noexcept
 }
 // AreSceneCapturesEqual and WriteGpuPreviewCaptureUniform together name every field; classify a new
 // ReferenceCaptureDescription field in one of them. The description holds borrowed pointers and counts, so its size
-// follows the pointer width: 288 bytes on 64-bit targets and 248 bytes on 32-bit targets such as wasm32
+// follows the pointer width: 312 bytes on 64-bit targets and 272 bytes on 32-bit targets such as wasm32
 // (eight-byte aligned).
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 288;
-constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 248;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT = 312;
+constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES_32_BIT = 272;
 constexpr usize POINTER_BYTES_64_BIT = 8;
 constexpr usize EXPECTED_CAPTURE_DESCRIPTION_BYTES = sizeof(void*) == POINTER_BYTES_64_BIT
                                                          ? EXPECTED_CAPTURE_DESCRIPTION_BYTES_64_BIT
@@ -103,8 +103,9 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.EnvironmentCoherenceWidthMeters == right.EnvironmentCoherenceWidthMeters &&
            left.EnvironmentTextureOrNull == right.EnvironmentTextureOrNull && left.Lights == right.Lights &&
            left.LightCount == right.LightCount && left.TextureMip == right.TextureMip && left.Seed == right.Seed &&
-           left.CenterRays == right.CenterRays && left.LightSampling == right.LightSampling &&
-           left.MaterialProfile == right.MaterialProfile && left.VisibleNormalProposal == right.VisibleNormalProposal &&
+           left.CenterRays == right.CenterRays && left.Lens == right.Lens &&
+           left.LightSampling == right.LightSampling && left.MaterialProfile == right.MaterialProfile &&
+           left.VisibleNormalProposal == right.VisibleNormalProposal &&
            left.OpticalWavelengthWorld == right.OpticalWavelengthWorld &&
            left.OpticalConnection == right.OpticalConnection && left.OpticalSpectrum == right.OpticalSpectrum &&
            left.OpticalPathSampling == right.OpticalPathSampling &&
@@ -126,26 +127,6 @@ bool AreSceneCapturesEqual(const ReferenceCaptureDescription& left, const Refere
            left.AtmosphereBackgroundOrNull == right.AtmosphereBackgroundOrNull &&
            left.ProbeRays.GetDataOrNull() == right.ProbeRays.GetDataOrNull() &&
            left.ProbeRays.GetSize() == right.ProbeRays.GetSize();
-}
-/// Write the uniform fields that follow a capture's view rather than its scene: the camera (WorldToClip through
-/// clipToEye, CameraPosition, OrthographicCamera), the extent with the dispatched band derived from it, and the
-/// target samples. PackGpuScene writes them for the capture it packs; a job reusing a scene packed for another
-/// capture writes its own over the packed uniform.
-/// @param clipToEye Eye-relative clip inverse of description's camera (ReferenceJob::ClipToEye after
-/// PrepareReferenceCamera).
-void WriteGpuPreviewCaptureUniform(const ReferenceCaptureDescription& description,
-                                   const math::Matrix4& clipToEye,
-                                   internal::GpuPreviewUniform& inoutUniform) noexcept
-{
-    constexpr usize TARGET_SAMPLES_COMPONENT = 3;
-    inoutUniform.ClipToEye = clipToEye;
-    inoutUniform.CameraPositionWorld =
-        GpuVector(description.CameraPosition, description.OrthographicCamera == true ? 1.0F : 0.0F);
-    inoutUniform.Dimensions[0] = description.Width;
-    inoutUniform.Dimensions[1] = description.Height;
-    // The dispatched band covers the whole extent until a tiled capture selects another.
-    internal::SetGpuPreviewTile(inoutUniform, internal::GpuPreviewTileRegion{});
-    inoutUniform.Sampling[TARGET_SAMPLES_COMPONENT] = description.TargetSamples;
 }
 bool SameGpuTexture(const rhi::TextureCpuContent& a, const rhi::TextureCpuContent& b) noexcept
 {
@@ -249,12 +230,23 @@ void PackGpuAnalyticSurface(const internal::ReferenceAnalyticSurface& analytic, 
 {
     const AnalyticSurface& surface = analytic.Surface;
     const math::Affine3& map = surface.ShapeToWorld;
+    content::scene_format::PlanarMaskBoundaries mask;
+    if (surface.Kind == AnalyticSurfaceKind::PlanarMask)
+    {
+        mask = content::scene_format::GetPlanarMaskBoundaries(surface.Mask);
+    }
+    static_assert(content::scene_format::MAX_PLANAR_MASK_BOUNDARIES == LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES + 1);
     // The inverse transpose's columns are the inverse's rows.
     outWords[0] = GpuVector(analytic.NormalWorldMatrix.Columns[0]);
     outWords[1] = GpuVector(analytic.NormalWorldMatrix.Columns[1]);
     outWords[2] = GpuVector(analytic.NormalWorldMatrix.Columns[2]);
+    for (uint32 index = 0; index < LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES; ++index)
+    {
+        outWords[index].W = mask.ValuesLocal[index];
+    }
     outWords[LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD] = {
-        GpuBits(static_cast<uint32>(surface.Kind)),
+        GpuBits(static_cast<uint32>(surface.Kind) | (mask.Count << LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT) |
+                (mask.IsOpenBelow == true ? LUDUS_GPU_PREVIEW_ANALYTIC_OPEN_BELOW : 0U)),
         GpuBits(analytic.Instance),
         GpuBits(static_cast<uint32>(surface.SourceId)),
         GpuBits(static_cast<uint32>(surface.SourceId >> LUDUS_GRAPH_SOURCE_HIGH_SHIFT))};
@@ -265,7 +257,7 @@ void PackGpuAnalyticSurface(const internal::ReferenceAnalyticSurface& analytic, 
     outWords[LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD] = {GpuBits(analytic.SurfaceIndex),
                                                           GpuBits(surface.MaterialIndex),
                                                           GpuBits(analytic.MaterialKind),
-                                                          0};
+                                                          mask.ValuesLocal[LUDUS_GPU_PREVIEW_ANALYTIC_ROW_BOUNDARIES]};
 }
 Status PackGpuScene(const ReferenceJob& job,
                     bool shouldPackVisibility,
@@ -661,7 +653,7 @@ Status PackGpuScene(const ReferenceJob& job,
                                                                luminaire.BeamTwist,
                                                                0};
     }
-    WriteGpuPreviewCaptureUniform(job.Description, job.ClipToEye, outUniform);
+    internal::WriteGpuPreviewCaptureUniform(job.Description, job.ClipToEye, outUniform);
     outUniform.Dimensions[2] = job.Description.MaxDepth;
     constexpr usize FOURTH_COMPONENT = 3;
     constexpr usize RANDOM_KEY_WORD_BITS = 32;
@@ -742,7 +734,8 @@ rhi::BindingLayoutHandle GetGpuComputeLayout(const GpuPreviewState& state, const
 // The compute bindings of a job, one per binding of the job's layout (GpuPreviewState::ComputeBindings), each chosen
 // by its slot: the layout's order and optional slots (storage, visibility, ray path capture, LTC table, failure
 // summary) then need no position arithmetic. parameters is the job's uniform or one row band's copy; failures is the
-// failure summary of the camera history the bindings serve. Returns the binding count, or zero for a slot this
+// failure summary of the camera history the bindings serve; externalInputs is the job's storage or a staged camera
+// update's. Returns the binding count, or zero for a slot this
 // renderer does not own.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): uniform and failure-summary buffers occupy distinct layout slots.
 usize MakeGpuComputeBindings(
@@ -750,6 +743,7 @@ usize MakeGpuComputeBindings(
     const GpuPreviewRecord& job,
     rhi::BufferHandle parameters,
     rhi::BufferHandle failures,
+    const internal::GpuPreviewExternalInputs& externalInputs,
     StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY>& outBindings) noexcept
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
@@ -770,6 +764,16 @@ usize MakeGpuComputeBindings(
             continue;
         }
         namespace format = content::render_graph_format;
+        if (slot >= format::FIRST_EXTERNAL_INPUT_BINDING)
+        {
+            const uint32 externalSlot = slot - format::FIRST_EXTERNAL_INPUT_BINDING;
+            if (externalSlot >= state.ExternalInputCount)
+            {
+                return 0;
+            }
+            binding = {slot, externalInputs[externalSlot].Buffer, 0, externalInputs[externalSlot].Size};
+            continue;
+        }
         const uint32 sampledSlot = slot == format::FIRST_SAMPLED_TEXTURE_BINDING ? 0
                                    : slot >= format::FIRST_ADDITIONAL_SAMPLED_TEXTURE_BINDING
                                        ? slot - format::FIRST_ADDITIONAL_SAMPLED_TEXTURE_BINDING + 1
@@ -881,6 +885,53 @@ Status PollGraphShaderTextureView(rhi::DeviceHandle device, internal::GpuPreview
         inoutTexture.HasView = Accepted(status);
     }
     return status == Status::Ready ? rhi::GetStatus(device, inoutTexture.View) : status;
+}
+
+/// Whether external input storage fills exactly the slots the kernel binds and aliases no storage the job writes.
+bool AreExternalInputsBindable(const GpuPreviewState& state,
+                               const internal::GpuPreviewExternalInputs& externalInputs,
+                               BorrowedView<const GpuPreviewGraphBuffer> writable,
+                               const GpuPreviewGraphBuffer& rayPathCapture) noexcept
+{
+    for (usize slot = 0; slot < externalInputs.GetSize(); ++slot)
+    {
+        const GpuPreviewGraphBuffer& input = externalInputs[slot];
+        const bool isPresent = input.Buffer != rhi::BufferHandle{};
+        if (isPresent != (slot < state.ExternalInputCount) || isPresent != (input.Size != 0) ||
+            input.Size % LUDUS_GPU_PREVIEW_VECTOR_BYTES != 0 ||
+            (isPresent == true && input.Buffer == rayPathCapture.Buffer))
+        {
+            return false;
+        }
+        for (const GpuPreviewGraphBuffer& buffer : writable)
+        {
+            if (isPresent == true && input.Buffer == buffer.Buffer)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+bool AreExternalInputsBindable(const GpuPreviewState& state, const GpuPreviewGraphInvocation* invocationOrNull) noexcept
+{
+    // A kernel with external inputs runs only as a graph invocation, which names their storage.
+    return invocationOrNull == nullptr ? state.ExternalInputCount == 0
+                                       : AreExternalInputsBindable(state,
+                                                                   invocationOrNull->ExternalInputs,
+                                                                   invocationOrNull->Buffers,
+                                                                   invocationOrNull->RayPathCapture);
+}
+
+/// Create a merged ray kernel. These kernels keep path and traversal state live across noinline calls, which
+/// Metal's size optimization corrupted on an Apple M5, so they compile at Metal's default level.
+Status CreateRayKernel(rhi::DeviceHandle device,
+                       const rhi::RasterShaderDescription& description,
+                       rhi::RasterShaderHandle& outShader) noexcept
+{
+    rhi::RasterShaderDescription kernel = description;
+    kernel.ShouldUseMetalDefaultOptimization = true;
+    return rhi::CreateRasterShader(device, kernel, outShader);
 }
 
 /// Finish a reserved job's creation once its ray scene is ready (defined after PollGpuJob).
@@ -1052,6 +1103,14 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
                         return ready;
                     }
                 }
+                for (uint32 slot = 0; slot < inoutState.ExternalInputCount; ++slot)
+                {
+                    const Status ready = rhi::GetStatus(device, inoutJob.ExternalInputs[slot].Buffer);
+                    if (ready != Status::Ready)
+                    {
+                        return ready;
+                    }
+                }
                 if (inoutState.HasRayPathCapture == true)
                 {
                     const Status ready = rhi::GetStatus(device, inoutJob.RayPathCapture.Buffer);
@@ -1061,8 +1120,12 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
                     }
                 }
                 StaticArray<rhi::RasterBindingResource, internal::GPU_PREVIEW_COMPUTE_BINDING_CAPACITY> bindings{};
-                const usize count =
-                    MakeGpuComputeBindings(inoutState, inoutJob, inoutJob.Parameters, inoutJob.Failures, bindings);
+                const usize count = MakeGpuComputeBindings(inoutState,
+                                                           inoutJob,
+                                                           inoutJob.Parameters,
+                                                           inoutJob.Failures,
+                                                           inoutJob.ExternalInputs,
+                                                           bindings);
                 if (count == 0)
                 {
                     return Status::InvalidDescription;
@@ -1214,8 +1277,6 @@ std::atomic<bool> gIsWorkerPreparationHeld{false};
 std::atomic<uint64> gGpuPreviewScenePacks{0};
 /// Interval at which a held worker preparation looks again; tests only.
 constexpr time::Duration HELD_PREPARATION_POLL_INTERVAL = time::Milliseconds(1);
-/// Run a preparation's CPU stages on the calling thread; see internal::GpuPreviewScenePreparation.
-void RunGpuPreviewScenePreparation(internal::GpuPreviewScenePreparation& inoutPreparation) noexcept;
 /// Worker lane entry: skip a preparation no job wants any longer, else run its stages.
 void ExecuteGpuPreviewScenePreparation(void* contextOrNull) noexcept
 {
@@ -1235,7 +1296,7 @@ void ExecuteGpuPreviewScenePreparation(void* contextOrNull) noexcept
         preparation.Result = Status::InvalidState;
         return;
     }
-    RunGpuPreviewScenePreparation(preparation);
+    internal::RunGpuPreviewScenePreparation(preparation);
 }
 /// Owner-thread completion: publish the result to the waiting job, or destroy an abandoned preparation.
 void CompleteGpuPreviewScenePreparation(void* contextOrNull) noexcept
@@ -1325,6 +1386,8 @@ void Renderer::State::DropGpuPreview(usize slot) noexcept
     job.HasPendingCamera = false;
     static_cast<void>(rhi::Destroy(Device, job.ComputeBindings));
     job.RayPathCapture = {};
+    job.ExternalInputs = {};
+    job.PendingExternalInputs = {};
     for (usize bufferIndex = 0; bufferIndex < internal::GPU_GRAPH_BUFFER_COUNT; ++bufferIndex)
     {
         if (job.HasOwnedGraphBuffers[bufferIndex] == true)
@@ -1487,8 +1550,9 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
         return status;
     }
     // A graph ray kernel closes its bindings with renderer-owned slots in slot order: the ray path capture buffer of a
-    // diagnostic capture-variant kernel, the aerial perspective table, the LTC table, the failure summary and the
-    // Atmosphere sky. Each is optional; peel them from the back and validate each as the renderer binds it.
+    // diagnostic capture-variant kernel, the aerial perspective table, the LTC table, the failure summary, the
+    // Atmosphere sky, additional sampled textures and the external inputs. Each is optional; peel them from the back
+    // and validate each as the renderer binds it.
     std::span<const rhi::RasterBinding> kernelBindings = {compute.Bindings.GetDataOrNull(), compute.Bindings.GetSize()};
     bool isTrailingValid = true;
     const auto peel = [&kernelBindings, &isTrailingValid](uint32 slot,
@@ -1509,6 +1573,20 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
         return bindingOrNull;
     };
     namespace format = content::render_graph_format;
+    uint32 externalInputCount = 0;
+    for (uint32 slot = format::MAX_PASS_EXTERNAL_INPUTS; slot != 0; --slot)
+    {
+        if (peel(format::FIRST_EXTERNAL_INPUT_BINDING + slot - 1,
+                 rhi::RasterBindingKind::StorageRead,
+                 LUDUS_GPU_PREVIEW_VECTOR_BYTES) != nullptr)
+        {
+            ++externalInputCount;
+        }
+        else if (externalInputCount != 0)
+        {
+            return Status::InvalidDescription;
+        }
+    }
     uint32 sampledTextureCount = 0;
     for (uint32 slot = format::MAX_SAMPLED_TEXTURES - 1; slot != 0; --slot)
     {
@@ -1600,7 +1678,8 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     const usize storageBindingCount = baseBindingCount + options.StorageBuffers.GetSize();
     const bool hasPersistentBuffers = options.StorageBuffers.IsEmpty() == true &&
                                       bufferBindingCount == baseBindingCount + internal::GPU_GRAPH_BUFFER_COUNT;
-    if (((sampledTextureCount != 0 || hasStorageTexture == true || shaderTextureCount != 0) &&
+    if (((sampledTextureCount != 0 || hasStorageTexture == true || shaderTextureCount != 0 ||
+          externalInputCount != 0) &&
          (hasPersistentBuffers == false || hasVisibilityBuffer == true)) ||
         options.StorageBuffers.IsValid() == false || options.StorageBuffers.GetSize() > format::MAX_STORAGE_BUFFERS ||
         (hasPersistentBuffers == false && bufferBindingCount != storageBindingCount) || compute.WorkgroupSize[0] == 0 ||
@@ -1716,6 +1795,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     core::UniquePtr<GpuPreviewState> state(allocation);
     state->Options = options;
     state->HasPersistentBuffers = hasPersistentBuffers;
+    state->ExternalInputCount = externalInputCount;
     state->NativeRecordBytes = nativeRecordBytes;
     state->HasNativeRayQueries = hasNativeRayQueries;
     for (usize i = 0; i < options.StorageBuffers.GetSize(); ++i)
@@ -1775,7 +1855,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             mState->ClearReference();
             return Status::Unsupported;
         }
-        status = rhi::CreateRasterShader(mState->Device, *options.NativeRayStagesOrNull, target.NativeRayShader);
+        status = CreateRayKernel(mState->Device, *options.NativeRayStagesOrNull, target.NativeRayShader);
         target.HasNativeRayShader = Accepted(status);
         if (Accepted(status) == false)
         {
@@ -1795,7 +1875,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             mState->ClearReference();
             return Status::InvalidDescription;
         }
-        status = rhi::CreateRasterShader(mState->Device, reader, target.RecordReadComputeShader);
+        status = CreateRayKernel(mState->Device, reader, target.RecordReadComputeShader);
         target.HasRecordReadComputeShader = Accepted(status);
         if (Accepted(status) == false)
         {
@@ -1835,7 +1915,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
                 mState->ClearReference();
                 return Status::InvalidDescription;
             }
-            status = rhi::CreateRasterShader(mState->Device, description, target.ProgramComputeShaders[program]);
+            status = CreateRayKernel(mState->Device, description, target.ProgramComputeShaders[program]);
             if (Accepted(status) == false)
             {
                 mState->ClearGpuPreview();
@@ -1846,7 +1926,7 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
             target.ProgramReaderMask |= isReader == true ? bit : 0;
         }
     }
-    status = rhi::CreateRasterShader(mState->Device, compute, target.ComputeShader);
+    status = CreateRayKernel(mState->Device, compute, target.ComputeShader);
     if (Accepted(status))
     {
         status = rhi::CreateRasterShader(mState->Device, vertex, target.VertexShader);
@@ -2275,6 +2355,11 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         return Status::Unsupported;
     }
+    // It also traces pinhole camera rays; a sharp image must not stand in for a defocused capture.
+    if (description.Lens.ApertureDiameterWorld != 0)
+    {
+        return Status::Unsupported;
+    }
     internal::GpuPreviewState& state = *mState->GpuPreview;
     const uint32 workItemCount = invocationOrNull != nullptr ? invocationOrNull->WorkItemCount : 0;
     const bool isBufferDispatch = workItemCount != 0;
@@ -2408,6 +2493,10 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
                                    invocationOrNull->RayPathCapture.Buffer != rhi::BufferHandle{};
     if (hasRayPathCapture != state.HasRayPathCapture ||
         (hasRayPathCapture == true && invocationOrNull->RayPathCapture.Size % LUDUS_RAY_PATH_CAPTURE_WORD_BYTES != 0))
+    {
+        return Status::InvalidDescription;
+    }
+    if (AreExternalInputsBindable(state, invocationOrNull) == false)
     {
         return Status::InvalidDescription;
     }
@@ -2664,7 +2753,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     {
         if (preparationOrNull != nullptr)
         {
-            RunGpuPreviewScenePreparation(*preparationOrNull);
+            internal::RunGpuPreviewScenePreparation(*preparationOrNull);
             preparationOrNull->ReleaseInputs();
             preparationOrNull->IsComplete = true;
         }
@@ -2731,7 +2820,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
     {
         const internal::GpuPreviewSceneRecord& record = state.Scenes[job.Scene];
         uniform = record.PackedUniform;
-        WriteGpuPreviewCaptureUniform(description, creation.ClipToEye, uniform);
+        internal::WriteGpuPreviewCaptureUniform(description, creation.ClipToEye, uniform);
         worldTables = record.WorldTables;
         sceneCpuBytes = record.SceneCpuBytes;
         dataBytes = record.DataBytes;
@@ -2934,21 +3023,24 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
             job.ShaderTextures[textureSlot].Texture = invocationOrNull->ShaderTextures[textureSlot];
         }
     }
-    if (isBufferDispatch == true)
-    {
-        uniform.Sampling[2] |= LUDUS_GPU_PREVIEW_SCENE_WORK_FLAG;
-        uniform.Dimensions[LUDUS_GPU_PREVIEW_ROULETTE_OR_WORK_COUNT_COMPONENT] = workItemCount;
-    }
     job.Info.TargetSamples = description.TargetSamples;
     job.Info.SceneFingerprintLow = fingerprintLow;
     job.Info.SceneFingerprintHigh = fingerprintHigh;
+    uniform.Options.Y = state.Options.Exposure;
     if (invocationOrNull != nullptr)
     {
-        uniform.Sampling[2] |= invocationOrNull->Program << LUDUS_GRAPH_PASS_INDEX_SHIFT;
-        uniform.Sampling[internal::GPU_PREVIEW_SAMPLE_LIMIT_COMPONENT] = invocationOrNull->AccumulationSamples;
+        internal::WriteGraphInvocationUniform(
+            {
+                .Program = invocationOrNull->Program,
+                .AccumulationSamples = invocationOrNull->AccumulationSamples,
+                .WorkItemCount = workItemCount,
+                .ToneMappingExposure = invocationOrNull->ToneMappingExposure,
+            },
+            uniform);
     }
-    uniform.Options.Y = invocationOrNull != nullptr ? invocationOrNull->ToneMappingExposure : state.Options.Exposure;
     job.HasNativeRayInvocation = invocationOrNull != nullptr && invocationOrNull->HasNativeRayInvocation == true;
+    job.ExternalInputs =
+        invocationOrNull != nullptr ? invocationOrNull->ExternalInputs : internal::GpuPreviewExternalInputs{};
     job.IsRecordReadCompute = invocationOrNull != nullptr && invocationOrNull->IsRecordReadCompute == true;
     job.RayProgram = invocationOrNull != nullptr ? invocationOrNull->Program : 0;
     job.DenoisingQuality = invocationOrNull != nullptr ? invocationOrNull->DenoisingQuality : 0;

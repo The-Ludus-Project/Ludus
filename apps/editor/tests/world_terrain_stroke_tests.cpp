@@ -9,6 +9,7 @@
 // Baking Pipeline", pp. 32–45, Figs. 8–9 (https://xplorestaging.ieee.org/document/11615279/). Ludus applies the idea
 // to cooked height pages and their one-sample halo dependencies.
 
+#include "terrain_stream_route.h"
 #include "viewport_fixture.h"
 
 #include "entropy_fixture.h"
@@ -407,7 +408,7 @@ void SelectRaiseLower(const TerrainPanelControls& controls)
 } // namespace
 
 TEST_CASE("A seam-crossing stroke through the World viewport recooks only its page closure",
-          "[editor][world][terrain][terrain-layers]")
+          "[editor][world][terrain][terrain-layers][terrain-stream]")
 {
 #if defined(Q_OS_WIN)
     const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
@@ -443,6 +444,9 @@ TEST_CASE("A seam-crossing stroke through the World viewport recooks only its pa
     const QList<foundation::float32> initialHeights = initialOrNull->SourceHeightsMetres;
     const QList<terrain::TerrainPageRecord> initialRecords = CopyPageRecords(*initialOrNull);
     const QJsonObject initialRecipe = GetTerrainRecipe(workspace.Document(), key);
+    TerrainCookedInspection original;
+    QString cookError;
+    REQUIRE(CookTerrainForInspection(initialRecipe, original, cookError) == true);
     const QJsonObject initialWorld = workspace.Document().Draft();
     const RenderScene initialScene = preview.Scene();
 
@@ -473,6 +477,8 @@ TEST_CASE("A seam-crossing stroke through the World viewport recooks only its pa
     REQUIRE(interaction.Press(startPixel, framePixel) == true);
     REQUIRE(interaction.Move(middlePixel, false) == true);
     REQUIRE(interaction.Move(endPixel, false) == true);
+    QElapsedTimer publication;
+    publication.start();
     REQUIRE(interaction.Release() == true);
     REQUIRE(QTest::qWaitFor([&workspace, &key]() { return CountSculptStrokes(workspace, key) == 1; },
                             TERRAIN_WAIT_MILLISECONDS));
@@ -486,6 +492,22 @@ TEST_CASE("A seam-crossing stroke through the World viewport recooks only its pa
     INFO("Stroke points " << QJsonDocument(strokePoints).toJson(QJsonDocument::Compact).toStdString());
     CHECK(strokePoints.size() >= 2);
     const TerrainCookedInspection* strokedOrNull = WaitForInspection(workspace, FIRST_STROKE_REVISION);
+    const uint64 publicationNanoseconds = static_cast<uint64>(publication.nsecsElapsed());
+    gameplay::terrain::testing::ReturnTrace trace;
+    REQUIRE(gameplay::terrain::testing::TryReturnToBorder(original.Revision, strokedOrNull->Revision, trace) == true);
+    CAPTURE(publicationNanoseconds,
+            original.CookNanoseconds,
+            strokedOrNull->CookNanoseconds,
+            trace.Replacement.IoNanoseconds,
+            trace.Replacement.Work.DecodeNanoseconds,
+            trace.Replacement.Work.CollisionNanoseconds,
+            trace.Replacement.Work.Retired,
+            trace.Cold.IoNanoseconds,
+            trace.Cold.Work.DecodeNanoseconds,
+            trace.Cold.TotalNanoseconds,
+            trace.Warm.TotalNanoseconds);
+    CHECK(trace.Cold.Work.Reads == 2);
+    CHECK(trace.Warm.Work.Reads == 0);
     const QList<uint32> closure = CollectDependencyClosure(*strokedOrNull, initialHeights);
     INFO("Closure of " << closure.size() << " pages");
     CHECK(closure.size() >= 2);

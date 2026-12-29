@@ -1,0 +1,31 @@
+{
+  "schema": "ludus.sprite-sheet.v1",
+  "sheet": "marker.png",
+  "columns": 3,
+  "rows": 2,
+  "frames": 6,
+  "pivot": [
+    8,
+    8
+  ],
+  "filter": "nearest",
+  "gutter": 1,
+  "trim": true,
+  "max_page_extent": 2048,
+  "clips": [
+    {
+      "name": "player",
+      "first": 0,
+      "count": 6,
+      "frame_milliseconds": 100,
+      "loop": true
+    },
+    {
+      "name": "guard",
+      "first": 0,
+      "count": 6,
+      "frame_milliseconds": 100,
+      "loop": true
+    }
+  ]
+}

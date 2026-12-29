@@ -20,6 +20,10 @@ def resolve_script_compiler(project, *, is_shipping, store=None):
     return provide
 
 
+def _capture(paths):
+    return {path: path.read_bytes() if path.exists() else None for path in paths}
+
+
 def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compiler=None,
                         validator=None, spirv_cross=None, dxc=None, store=None, assistance_only=False,
                         target=None):
@@ -31,27 +35,33 @@ def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compile
     Target Code requests just the selected profile's tools after checking that the package
     builds it. Other assistance requests only need the compiler.
     """
-    from .render_graph_build import HELPERS, document, read, validate_manifest
-
     project_paths = locate_project(Path(project))
     initial_paths = (project_paths.descriptor_path, project_paths.lock_path, project_paths.local_settings_path)
-    def capture(paths):
-        return {path: path.read_bytes() if path.exists() else None for path in paths}
-    initial = capture(initial_paths)
+    initial = _capture(initial_paths)
     try:
         resolved = resolve_project(Path(project), store=store or SdkStore(), enforce_host_toolchain=False)
     except ToolingError as error:
         raise ToolingError(error.code, f"Cannot resolve this project's shader tools: {error.message} "
                            "Use Project > Repair Project Setup to check the selected engine.") from error
+    if _capture(initial_paths) != initial:
+        raise ToolingError("RenderGraphProjectChanged", "Project SDK selection changed during resolution; "
+                           "Build & Preview again.")
+    return resolve_selected_tools(resolved, manifest, tooling_root=tooling_root, helper=helper, compiler=compiler,
+                                  validator=validator, spirv_cross=spirv_cross, dxc=dxc,
+                                  assistance_only=assistance_only, target=target)
+
+
+def resolve_selected_tools(resolved, manifest, *, tooling_root=None, helper=None, compiler=None, validator=None,
+                           spirv_cross=None, dxc=None, assistance_only=False, target=None):
+    """Use the caller's resolved SDK and profile, including any explicit prefix or store selection."""
+    from .render_graph_build import HELPERS, document, read, validate_manifest
+
     paths = resolved.paths
     preset_path = paths.source_dir / "CMakeUserPresets.json"
     selection_paths = (paths.descriptor_path, paths.lock_path, paths.local_settings_path, preset_path,
                        resolved.resolution.prefix / "share/Ludus/LudusSdkManifest.json")
     def snapshot():
-        return capture(selection_paths)
-    if capture(initial_paths) != initial:
-        raise ToolingError("RenderGraphProjectChanged", "Project SDK selection changed during resolution; "
-                           "Build & Preview again.")
+        return _capture(selection_paths)
     before = snapshot()
     local = read_object(preset_path)
     selected = preset_for(paths.source_dir, resolved.descriptor.preset)

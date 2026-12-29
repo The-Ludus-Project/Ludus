@@ -2,20 +2,27 @@
 // per-pixel CPU ray cast of the decoded pages, and a two-material palette blend against its analytic ramp. The
 // scenes and oracles are shared with the installed-SDK browser consumer (terrain_static_scenes.h).
 
+#include "internal/lifecycle.h"
+#include "internal/readback.h"
+#include "renderer_flat.h"
 #include "renderer_terrain_static.h"
 #include "terrain_motion_precision.h"
 #include "terrain_static_scenes.h"
 #include "terrain_test_fixtures.h"
+#include <ludus/graphics/renderer/renderer.hpp>
 
+#include <cstring>
 #include <ludus/content/terrain/terrain_materials.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
+#include <ludus/gameplay/terrain/terrain_stream.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/measurement.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/terrain/terrain_static_renderer.h>
 
@@ -48,6 +55,7 @@ struct DeviceOwner final
         rhi::Shutdown();
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
+        description.EnableGpuTiming = true;
         rhi::StartupInfo failure;
         const rhi::DeviceStatus status =
             rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Device, Surface, &failure);
@@ -140,8 +148,13 @@ void CreateRenderer(rhi::DeviceHandle device, TerrainStaticRenderer& outRenderer
 }
 
 /// Draw the loaded revision into a cleared offscreen attachment and read it back top-row first.
-Array<uint8>
-RenderAndReadExtent(const DeviceOwner& owner, const TerrainStaticRenderer& renderer, uint32 width, uint32 height)
+Array<uint8> RenderAndReadExtent(const DeviceOwner& owner,
+                                 const TerrainStaticRenderer& renderer,
+                                 uint32 width,
+                                 uint32 height,
+                                 const TerrainCutReplay* replayOrNull = nullptr,
+                                 float32 clearDepth = 0,
+                                 bool shouldMeasure = false)
 {
     const usize rowBytes = usize{width} * CHANNELS;
     const usize imageBytes = rowBytes * height;
@@ -149,13 +162,18 @@ RenderAndReadExtent(const DeviceOwner& owner, const TerrainStaticRenderer& rende
     REQUIRE(rhi::CreateTexture(owner.Device, {width, height, rhi::RasterFormat::Rgba8Unorm, true}, {}, attachment) ==
             rhi::RasterStatus::Ready);
     REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, {width, height, 0, 0, 0, 1}) == rhi::DeviceStatus::Ready);
+    const bool isArmed = shouldMeasure == true && rhi::ArmGpuTiming(owner.Device) == rhi::RasterStatus::Ready;
     REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
     rhi::RasterPassDescription pass;
     pass.Color = attachment;
     pass.ColorLoad = rhi::RasterLoad::Clear;
-    pass.ClearDepth = 0;
+    pass.ClearDepth = clearDepth;
     REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
-    REQUIRE(renderer.Record(owner.Device) == TerrainRenderStatus::Success);
+    const uint64 start = timing::NowTicks();
+    const TerrainRenderStatus recorded =
+        replayOrNull == nullptr ? renderer.Record(owner.Device) : replayOrNull->Record(owner.Device, renderer);
+    const uint64 recordTicks = timing::NowTicks() - start;
+    REQUIRE(recorded == TerrainRenderStatus::Success);
     REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
 
     rhi::ReadbackTicket readback;
@@ -167,6 +185,14 @@ RenderAndReadExtent(const DeviceOwner& owner, const TerrainStaticRenderer& rende
     REQUIRE(rhi::CopyReadback(owner.Device, readback, pixels.GetData(), pixels.GetSize()) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Release(owner.Device, readback) == rhi::RasterStatus::Ready);
     REQUIRE(rhi::Destroy(owner.Device, attachment) == rhi::RasterStatus::Ready);
+    if (shouldMeasure == true)
+    {
+        rhi::GpuTiming gpu;
+        const bool hasTiming = isArmed == true && rhi::GetGpuTiming(owner.Device, gpu) == rhi::RasterStatus::Ready &&
+                               gpu.State == rhi::GpuTimingState::Available;
+        UNSCOPED_INFO("packets=" << (replayOrNull == nullptr ? renderer.GetStatistics().Patches : 1) << " record_ns="
+                                 << recordTicks << " gpu_ns=" << (hasTiming == true ? gpu.DurationNanoseconds : -1));
+    }
     return pixels;
 }
 
@@ -333,37 +359,73 @@ TEST_CASE("Resident terrain preserves a grazing stitched draw through a rejected
     DeviceOwner owner;
     REQUIRE_PORTABLE_RASTER(owner);
     TerrainScene scene;
-    REQUIRE(TryBuildStitchScene(4, scene) == true);
-    StaticArray<SolidTexture, BLEND_MATERIAL_COUNT> textures{};
-    StaticArray<TerrainMaterialTexture, BLEND_MATERIAL_COUNT> materials{};
-    CreateMaterials(owner.Device, BLEND_MATERIAL_COLORS, BLEND_MATERIAL_IDS, scene.RepeatMetres, textures, materials);
+    REQUIRE(TryBuildStitchScene(0, scene) == true);
+    StaticArray<SolidTexture, STITCH_PAGES> textures{};
+    StaticArray<TerrainMaterialTexture, STITCH_PAGES> materials{};
+    CreateMaterials(owner.Device, LAGAZUOI_MATERIAL_COLORS, STITCH_IDS, scene.RepeatMetres, textures, materials);
     RendererOwner rendererOwner(owner.Device);
     TerrainStaticRenderer& renderer = rendererOwner.Renderer;
     CreateRenderer(owner.Device, renderer);
-    REQUIRE(renderer.TryLoadRevision(owner.Device,
-                                     {
-                                         .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
-                                         .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
-                                         .Mesh = scene.Mesh,
-                                         .Materials = materials,
-                                         .Palettes = {},
-                                         .SampleWeights = {},
-                                         .ShouldSelectDetail = true,
-                                         .Holes = scene.Holes.AsView(),
-                                     }) == TerrainRenderStatus::Success);
-    constexpr usize CAMERA_COUNT = 3;
-    constexpr StaticArray<float32, CAMERA_COUNT> HEIGHTS{4, 8, 16};
-    for (const float32 height : HEIGHTS)
+    for (usize frame = 0; frame < STITCH_VIEWS; ++frame)
     {
-        REQUIRE(TryBuildStitchScene(height, scene) == true);
+        CAPTURE(frame);
+        REQUIRE(TryBuildStitchScene(frame, scene) == true);
+        if (frame < STITCH_FRAMES && frame % STITCH_ANGLES == 0)
+        {
+            REQUIRE(renderer.TryLoadRevision(owner.Device,
+                                             {
+                                                 .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
+                                                 .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
+                                                 .Mesh = scene.Mesh,
+                                                 .Materials = materials,
+                                                 .Palettes = scene.Palettes.AsView(),
+                                                 .SampleWeights = scene.Weights.AsView(),
+                                                 .ShouldSelectDetail = true,
+                                                 .Holes = scene.Holes.AsView(),
+                                             }) == TerrainRenderStatus::Success);
+        }
+        const uint64 start = timing::NowTicks();
         REQUIRE(renderer.TrySetView(owner.Device,
                                     { .AnchorToClip = scene.AnchorToClip, .Lod = { .HeightPixels = SCENE_HEIGHT } }) ==
                 TerrainRenderStatus::Success);
         PollUntilReady(owner.Device, renderer);
-        REQUIRE(renderer.GetStatistics().Triangles == STITCH_TRIANGLES);
-        const Array<uint8> image = RenderAndRead(owner, renderer);
-        CHECK(CompareStitchImage(image.AsView()).Mismatches == 0);
+        const uint64 commonTicks = timing::NowTicks() - start;
+        const bool isSparse = frame == STITCH_FRAMES;
+        REQUIRE(renderer.GetStatistics().Patches == (isSparse == true ? 2 : STITCH_PAGES));
+        if (isSparse == false)
+        {
+            REQUIRE(renderer.GetStatistics().Triangles == STITCH_TRIANGLES);
+        }
+        CHECK(renderer.GetStatistics().Lod.ErrorPixels <= 2);
+        TerrainCutReplay replay;
+        const uint64 prepare = timing::NowTicks();
+        REQUIRE(replay.TryPrepare(owner.Device, renderer, scene) == true);
+        WaitReady(owner.Device, replay.Vertices, rhi::GetStatus(owner.Device, replay.Vertices));
+        WaitReady(owner.Device, replay.Indices, rhi::GetStatus(owner.Device, replay.Indices));
+        const uint64 extraTicks = timing::NowTicks() - prepare;
+        UNSCOPED_INFO("view=" << frame << " common_ns=" << commonTicks << " extra_ns=" << extraTicks
+                              << " extra_index_bytes=" << (replay.IndexCount + replay.IndexCount % 2) * sizeof(uint16));
+        // A second pass rejects the distant half against a common depth plane.
+        for (const float32 depth : {0.0F, 0.6F})
+        {
+            const Array<uint8> image = RenderAndReadExtent(owner, renderer, WIDTH, HEIGHT, nullptr, depth, depth == 0);
+            const Array<uint8> grouped =
+                RenderAndReadExtent(owner, renderer, WIDTH, HEIGHT, &replay, depth, depth == 0);
+            CHECK(std::memcmp(image.GetData(), grouped.GetData(), SCENE_IMAGE_BYTES) == 0);
+            if (depth == 0)
+            {
+                CHECK(CompareStitchImage(image.AsView(), isSparse).Mismatches == 0);
+            }
+            else
+            {
+                CHECK(image[0] == 0);
+                CHECK(image[SCENE_IMAGE_BYTES - SCENE_CHANNELS] != 0);
+            }
+        }
+        replay.Destroy(owner.Device);
     }
+    // The candidate brings the hole back into view, forcing refinements. Keep the sparse cut on rejection.
+    REQUIRE(TryBuildStitchScene(STITCH_FRAMES - 1, scene) == true);
     REQUIRE(renderer.TrySetView(owner.Device,
                                 {
                                     .AnchorToClip = scene.AnchorToClip,
@@ -382,9 +444,9 @@ TEST_CASE("Resident terrain preserves a grazing stitched draw through a rejected
         threading::YieldThread();
     }
     CHECK(status == TerrainRenderStatus::CapacityExceeded);
-    REQUIRE(renderer.GetStatistics().Triangles == STITCH_TRIANGLES);
+    REQUIRE(renderer.GetStatistics().Patches == 2);
     const Array<uint8> retained = RenderAndRead(owner, renderer);
-    CHECK(CompareStitchImage(retained.AsView()).Mismatches == 0);
+    CHECK(CompareStitchImage(retained.AsView(), true).Mismatches == 0);
     renderer.Destroy(owner.Device);
     for (SolidTexture& texture : textures)
     {
@@ -646,5 +708,255 @@ TEST_CASE("T2 GPU motion precision compares tile-local, binary64-view and mesh-s
     for (SolidTexture& texture : textures)
     {
         DestroySolidTexture(owner.Device, texture);
+    }
+}
+
+TEST_CASE("World terrain preserves seam ownership and openings across grazing views", "[terrain][t3][gpu][world]")
+{
+    namespace renderer = ludus::graphics::renderer;
+    using Status = rhi::RasterStatus;
+    DeviceOwner owner;
+    REQUIRE_PORTABLE_RASTER(owner);
+    renderer::Renderer world;
+    REQUIRE(world.Initialize(owner.Device,
+                             ludus::shaders::renderer_flat::Vertex(),
+                             ludus::shaders::renderer_flat::Fragment()) == Status::Ready);
+    constexpr usize PAGES = STITCH_PAGES;
+    constexpr usize CELL_INDICES = 6;
+    renderer::Snapshot snapshot;
+    for (usize frame = 0; frame < STITCH_FRAMES; ++frame)
+    {
+        CAPTURE(frame);
+        TerrainScene scene;
+        REQUIRE(TryBuildStitchScene(frame, scene) == true);
+        if (frame % STITCH_ANGLES == 0)
+        {
+            const content_terrain::TerrainRevisionLayout& layout = scene.Fixture.Manifest.GetLayout();
+            TerrainPatchGrid grid;
+            REQUIRE(TryGetTerrainPatchGrid(layout, scene.Mesh, grid) == TerrainRenderStatus::Success);
+            REQUIRE(grid.PatchesX == PAGES);
+            Array<TerrainVertex> vertices;
+            Array<math::Vector3> positions;
+            Array<math::Vector3> normals;
+            Array<uint16> pattern;
+            REQUIRE(vertices.TryResize(grid.VerticesPerPatch) == true);
+            REQUIRE(positions.TryResize(grid.VerticesPerPatch) == true);
+            REQUIRE(normals.TryResize(grid.VerticesPerPatch) == true);
+            REQUIRE(pattern.TryResize(grid.IndicesPerPatch) == true);
+            REQUIRE(TryBuildTerrainPatchIndices(scene.Mesh.CellsPerPatch, pattern.AsView()) ==
+                    TerrainRenderStatus::Success);
+            StaticArray<renderer::SceneItem, PAGES> items{};
+            for (usize i = 0; i < PAGES; ++i)
+            {
+                content_terrain::TerrainPage page;
+                REQUIRE(TryReadFixturePage(scene.Fixture, i, page) == true);
+                REQUIRE(TryPrepareTerrainPatchVertices(layout,
+                                                       page,
+                                                       0,
+                                                       0,
+                                                       scene.Mesh,
+                                                       scene.Anchor,
+                                                       {},
+                                                       vertices.AsView()) == TerrainRenderStatus::Success);
+                for (usize j = 0; j < vertices.GetSize(); ++j)
+                {
+                    positions[j] = vertices[j].PositionAnchor;
+                    normals[j] = vertices[j].NormalWorld;
+                }
+                Array<uint32> indices;
+                for (usize j = 0; j < pattern.GetSize(); ++j)
+                {
+                    if (scene.Holes[(i * pattern.GetSize() + j) / CELL_INDICES] == 0)
+                    {
+                        REQUIRE(indices.TryAdd(pattern[j]) == true);
+                    }
+                }
+                items[i].SourceId = i + 1;
+                items[i].Material.Color = i % 2 == 0 ? math::Vector4{1, 0, 0, 1} : math::Vector4{0, 0, 1, 1};
+                REQUIRE(world.CreateMesh({positions.GetData(),
+                                          positions.GetSize(),
+                                          indices.GetData(),
+                                          indices.GetSize(),
+                                          nullptr,
+                                          normals.GetData()},
+                                         items[i].Geometry) == Status::Ready);
+            }
+            REQUIRE(world.CreateSnapshot(items.GetData(), PAGES, snapshot) == Status::Ready);
+            for (renderer::SceneItem& item : items)
+            {
+                REQUIRE(world.Release(item.Geometry) == Status::Ready);
+            }
+        }
+        renderer::ViewDescription view;
+        view.WorldToClip = scene.AnchorToClip;
+        for (math::Vector4& column : view.WorldToClip.Columns)
+        {
+            column.Z = column.W - column.Z;
+        }
+        view.OrthographicCamera = true;
+        view.LodWidth = WIDTH;
+        view.LodHeight = HEIGHT;
+        Array<uint8> finest;
+        REQUIRE(finest.TryResize(SCENE_IMAGE_BYTES) == true);
+        for (const bool shouldReduce : {false, true})
+        {
+            view.EnableLod = shouldReduce;
+            renderer::PreparedView prepared;
+            renderer::ViewReport report;
+            REQUIRE(world.PrepareView(snapshot, view, prepared, report) == Status::Ready);
+            REQUIRE(report.Visible == PAGES);
+            CHECK(report.Draws == PAGES);
+            CHECK(report.LodObjects == (shouldReduce == true ? PAGES - 1 : 0));
+            CHECK(report.TerrainErrorMetres <= view.MaximumTerrainErrorMetres);
+            CHECK(report.TerrainErrorPixels <= 2);
+            rhi::SubmissionToken completion;
+            REQUIRE(world.Submit(prepared, owner.Surface, completion) == Status::Ready);
+            Array<uint8> pixels;
+            REQUIRE(pixels.TryResize(SCENE_IMAGE_BYTES) == true);
+            REQUIRE(rhi::backend::ReadHeadlessPixels({pixels.GetData(), pixels.GetSize()}) == true);
+            REQUIRE(world.Release(prepared) == Status::Ready);
+            for (usize i = 0; i < pixels.GetSize(); i += CHANNELS)
+            {
+                const usize x = (i / CHANNELS) % WIDTH;
+                const usize y = (i / CHANNELS) / WIDTH;
+                const usize page = x * PAGES / WIDTH;
+                const usize cell = (y * scene.Mesh.CellsPerPatch / HEIGHT) * scene.Mesh.CellsPerPatch +
+                                   x * PAGES * scene.Mesh.CellsPerPatch / WIDTH;
+                if (page != 0 || scene.Holes[cell] == 0)
+                {
+                    REQUIRE(pixels[i] == (page % 2 == 0 ? 255 : 0));
+                    REQUIRE(pixels[i + 2] == (page % 2 == 0 ? 0 : 255));
+                }
+                else
+                {
+                    REQUIRE(pixels[i] != 255);
+                }
+                if (shouldReduce == true)
+                {
+                    REQUIRE(pixels[i] == finest[i]);
+                    REQUIRE(pixels[i + 2] == finest[i + 2]);
+                }
+            }
+            if (shouldReduce == false)
+            {
+                finest = Move(pixels);
+            }
+        }
+        if ((frame + 1) % STITCH_ANGLES == 0)
+        {
+            REQUIRE(world.Release(snapshot) == Status::Ready);
+        }
+    }
+}
+
+TEST_CASE("Streamed terrain retires submitted pages and restores a lost device from pinned coverage",
+          "[terrain][t5][gpu]")
+{
+    namespace streaming = ludus::gameplay::terrain;
+    using StreamStatus = streaming::TerrainStreamStatus;
+    TerrainScene scene;
+    REQUIRE(TryBuildLagazuoiScene(scene) == true);
+    const content_terrain::TerrainCookedRevision& revision = scene.Fixture.Revision;
+    const BorrowedView<const uint8> pack = revision.GetPagePackBytes();
+    streaming::TerrainStream stream;
+    REQUIRE(stream.TryInitialize(2, scene.Fixture.Manifest.GetLayout().CellsPerPage) == StreamStatus::Success);
+    streaming::TerrainCoverage pin;
+    const usize west = 0;
+    const usize east = 1;
+    uint64 generation = 0;
+    const auto prepare = [&](usize index) {
+        REQUIRE(stream.TryBegin(revision.GetManifestBytes(), {{&index, 1}, {&index, 1}}, generation) ==
+                StreamStatus::Success);
+        streaming::TerrainPageRequest request;
+        REQUIRE(stream.GetNext(request) == StreamStatus::Pending);
+        REQUIRE(stream.TrySupply(request, {pack.GetDataOrNull() + request.Offset, request.Bytes}) ==
+                StreamStatus::Success);
+    };
+
+    Array<uint8> expected;
+    for (usize session = 0; session < 2; ++session)
+    {
+        DeviceOwner owner;
+        REQUIRE_PORTABLE_RASTER(owner);
+        RendererOwner rendererOwner(owner.Device);
+        TerrainStaticRenderer& renderer = rendererOwner.Renderer;
+        CreateRenderer(owner.Device, renderer);
+        SolidTexture texture = CreateSolidTexture(owner.Device, LAGAZUOI_MATERIAL_COLORS[0]);
+        const TerrainMaterialTexture material{1, texture.View, scene.RepeatMetres};
+        TerrainRevisionInput input
+        {
+            .ManifestBytes = revision.GetManifestBytes(),
+            .PagePackBytes = {},
+            .Anchor = scene.Anchor,
+            .Mesh = scene.Mesh,
+            .Materials = {&material, 1},
+            .Palettes = {},
+            .SampleWeights = {},
+        };
+        if (session == 0)
+        {
+            prepare(west);
+            input.StreamedPages = stream.GetPreparedVisual();
+        }
+        else
+        {
+            input.StreamedPages = stream.GetActiveVisual();
+        }
+        REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+        REQUIRE(renderer.TrySetView(owner.Device, { .AnchorToClip = scene.AnchorToClip }) ==
+                TerrainRenderStatus::Success);
+        PollUntilReady(owner.Device, renderer);
+        REQUIRE(renderer.GetStatistics().Pages == 1);
+        if (session == 0)
+        {
+            REQUIRE(stream.TryCommit(generation) == StreamStatus::Success);
+            REQUIRE(stream.TryPin({&west, 1}, pin) == StreamStatus::Success);
+            rhi::TextureHandle attachment;
+            REQUIRE(rhi::CreateTexture(owner.Device,
+                                       {WIDTH, HEIGHT, rhi::RasterFormat::Rgba8Unorm, true},
+                                       {},
+                                       attachment) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::SetFrameTarget(owner.Device, owner.Surface, {WIDTH, HEIGHT, 0, 0, 0, 1}) ==
+                    rhi::DeviceStatus::Ready);
+            REQUIRE(rhi::BeginFrame(owner.Device, owner.Surface) == rhi::DeviceStatus::Ready);
+            rhi::RasterPassDescription pass;
+            pass.Color = attachment;
+            pass.ColorLoad = rhi::RasterLoad::Clear;
+            pass.ClearDepth = 0;
+            REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
+            REQUIRE(renderer.Record(owner.Device) == TerrainRenderStatus::Success);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(owner.Device, completion) == rhi::RasterStatus::Ready);
+
+            // Replace before waiting. The RHI holds the previous immutable buffers through completion.
+            prepare(east);
+            input.StreamedPages = stream.GetPreparedVisual();
+            REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+            PollUntilReady(owner.Device, renderer);
+            REQUIRE(stream.TryCommit(generation) == StreamStatus::Success);
+            WaitReady(owner.Device, completion, rhi::GetStatus(owner.Device, completion));
+            REQUIRE(rhi::Destroy(owner.Device, attachment) == rhi::RasterStatus::Ready);
+            expected = RenderAndRead(owner, renderer);
+            REQUIRE(pin.GetMeshOrNull(west) != nullptr);
+            REQUIRE(stream.TryBegin(revision.GetManifestBytes(), {{&west, 1}, {&west, 1}}, generation) ==
+                    StreamStatus::Success);
+            input.StreamedPages = stream.GetPreparedVisual();
+            REQUIRE(renderer.TryLoadRevision(owner.Device, input) == TerrainRenderStatus::Success);
+            rhi::internal::FaultRasterSession(rhi::StartupError::DeviceLost);
+            CHECK(renderer.Poll(owner.Device) == TerrainRenderStatus::DeviceLost);
+            stream.Cancel();
+            CHECK(stream.TryCommit(generation) == StreamStatus::Stale);
+            CHECK(stream.GetActiveVisual()[0]->GetRecord().Address.X ==
+                  scene.Fixture.Manifest.GetPageRecords()[east].Address.X);
+            CHECK(pin.GetMeshOrNull(west) != nullptr);
+        }
+        else
+        {
+            const Array<uint8> recovered = RenderAndRead(owner, renderer);
+            REQUIRE(recovered.GetSize() == expected.GetSize());
+            CHECK(std::memcmp(recovered.GetData(), expected.GetData(), expected.GetSize()) == 0);
+            renderer.Destroy(owner.Device);
+            DestroySolidTexture(owner.Device, texture);
+        }
     }
 }

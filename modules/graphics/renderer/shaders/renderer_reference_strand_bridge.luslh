@@ -6,6 +6,7 @@ extern slang "renderer_reference_strand_bridge.slang"
     {
         uint32 Status;
         uint32 Primitive;
+        uint32 Strand;
         float32x3 PositionWorld;
         float32x3 DirectionWorld;
         float32x3 Weight;

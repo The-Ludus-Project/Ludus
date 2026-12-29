@@ -350,6 +350,17 @@ Status AppendAnalyticSurfaces(const RenderGraphSceneDescription& input,
         ReferenceAnalyticSurface admitted;
         admitted.Surface = input.Inputs.AnalyticSurfaces[i];
         const AnalyticSurface& analytic = admitted.Surface;
+        const content::scene_format::PlanarMaskProblem maskProblem =
+            analytic.Kind == AnalyticSurfaceKind::PlanarMask
+                ? content::scene_format::FindPlanarMaskProblem(analytic.Mask)
+                : content::scene_format::PlanarMaskProblem{};
+        if (maskProblem.Error != PlanarMaskError::None)
+        {
+            report(AnalyticSurfaceError::Mask, analytic);
+            inoutDiagnostics.MaskError = maskProblem.Error;
+            inoutDiagnostics.ErrorOpening = maskProblem.Opening;
+            return Status::InvalidDescription;
+        }
         if (IsAnalyticSurfaceValid(analytic) == false ||
             math::TryNormalMatrix(analytic.ShapeToWorld, {}, admitted.NormalWorldMatrix) != math::MathStatus::Success)
         {
@@ -526,7 +537,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
     }
     if (input.Inputs.DetectorOrNull != nullptr)
     {
-        diagnostics.DetectorError = ValidateVirtualDetector(*input.Inputs.DetectorOrNull);
+        diagnostics.DetectorError = ValidateDetectorMeasurement(input.Inputs);
         if (diagnostics.DetectorError != VirtualDetectorError::None)
         {
             diagnostics.ErrorSourceId = input.Inputs.DetectorOrNull->SourceId;

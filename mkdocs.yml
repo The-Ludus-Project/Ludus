@@ -127,6 +127,7 @@ nav:
       - Your first rendered scene: examples/cornell-box.md
       - Edit the lighting in Light Court: examples/light-court.md
       - Cook and capture staircase2: examples/reference-scene.md
+      - Play a skinned character: examples/character-demo.md
   - Learn:
       - How Ludus fits together: wiki/learn/architecture.md
       - Reference reading paths: wiki/learn/references.md

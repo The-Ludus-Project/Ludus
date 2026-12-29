@@ -119,6 +119,22 @@ bool WriteAtomically(const QString& path, const QByteArray& bytes, QString& outE
     return true;
 }
 
+/// One sentence on the thin lens a capture traces; empty for a pinhole.
+QString DescribeLens(const renderer::ReferenceThinLens& lens)
+{
+    // Significant digits of a length, as the Camera tab's derived values show them.
+    constexpr int32 LENGTH_DIGITS = 4;
+    if (lens.ApertureDiameterWorld == 0)
+    {
+        return {};
+    }
+    const QString focus = lens.IsFocusedAtInfinity == true
+                              ? QStringLiteral("infinity")
+                              : QString::number(static_cast<float64>(lens.FocusDistanceWorld), 'g', LENGTH_DIGITS);
+    return QStringLiteral(" Traces the World camera's aperture of %1 world units, focused at %2.")
+        .arg(QString::number(static_cast<float64>(lens.ApertureDiameterWorld), 'g', LENGTH_DIGITS), focus);
+}
+
 /// One sentence on how a capture's images are displayed: the viewport's exposure when a ToneMap draws its output.
 QString DescribeDisplay(const renderer::ViewDescription& view, const ViewportDisplayTransform& display, bool hasToneMap)
 {
@@ -181,6 +197,20 @@ QString DescribeReferenceTraversal(renderer::ReferenceTraversal traversal)
         default:
             return QStringLiteral("native ray queries");
     }
+}
+
+QString DescribeGlassBlockedLight(const renderer::ReferenceCaptureInfo& info)
+{
+    if (info.GlassBlockedLightSamples == 0 || info.CommittedSamples == 0)
+    {
+        return {};
+    }
+    constexpr float64 PERCENT = 100;
+    const float64 share =
+        PERCENT * static_cast<float64>(info.GlassBlockedLightSamples) / static_cast<float64>(info.CommittedSamples);
+    return QStringLiteral("Light is missing behind solid glass: a light was blocked on %1% of samples. For flat window "
+                          "glass, use a thin dielectric material (pbrt thindielectric), which lets this light through.")
+        .arg(share, 0, 'g', 2);
 }
 
 void PopulateReferenceTraversalChoices(QComboBox& inoutChoice, renderer::ReferenceTraversal traversal)
@@ -536,8 +566,9 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
                              QStringLiteral("Measure signed wave flux on a closed surface around a PEC screen."));
     mDetectorView = CreateDetectorView(preview, workflows);
     const int32 detectorIndex = workflows->addTab(mDetectorView, QStringLiteral("Detector"));
-    workflows->setTabToolTip(detectorIndex,
-                             QStringLiteral("Measure the field behind half-planes on the World's Virtual Detector."));
+    workflows->setTabToolTip(
+        detectorIndex,
+        QStringLiteral("Measure the field behind half-planes and planar masks on the World's Virtual Detector."));
     // Its controls column and three image columns need more width than the floating window has; scroll them
     // there rather than widening every tab of the window.
     QScrollArea* reconstructionScroll = new QScrollArea(workflows);
@@ -1593,6 +1624,7 @@ bool ReferenceCaptureWindow::startPowerPairFrame(PowerCapturePair& inoutPair, QS
         inoutPair.Extent = extent;
         prepareCaptureView(inoutPair.View);
         inoutPair.Reference.Display = resolveDisplayTransform(inoutPair.View);
+        static_cast<void>(mPreview->TryResolveCamera(inoutPair.Reference.Camera));
     }
     if (extent != inoutPair.Extent)
     {
@@ -1832,6 +1864,7 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     }
     prepareCaptureView(view);
     settings.Display = mDisplay;
+    static_cast<void>(mPreview->TryResolveCamera(settings.Camera));
     if (mCapture
             .Start(mPreview->GetDevice(), mPreview->GetSurface(), mPreview->Scene(), view, extent, settings, error) ==
         false)
@@ -1861,6 +1894,12 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     hasToneMap = mProjectGraph.isNull() == false && mProjectGraph->GetRasterToneMappingExposure() > 0;
 #endif
     mMessage += DescribeDisplay(exposureView, mDisplay, hasToneMap);
+    mMessage += DescribeLens(mCapture.GetDescription().Lens);
+    if (mPreview->Scene().GroomOrNull != nullptr)
+    {
+        mMessage += QStringLiteral(" Static groom with backlight. Direct tracks one strand ID, Indirect tracks "
+                                   "two or more. Raster does not draw these strands.");
+    }
     const PreviewMedium& medium = mPreview->Scene().Medium;
     if (medium.IsPresent() == true)
     {
@@ -1967,6 +2006,8 @@ bool ReferenceCaptureWindow::saveComparison(const QString& hdrPath, QString& out
         reference.insert(QStringLiteral("error"), mCapture.GetError());
         reference.insert(QStringLiteral("traversal"), DescribeReferenceTraversal(info.Traversal));
         reference.insert(QStringLiteral("seed"), QString::number(info.Seed));
+        reference.insert(QStringLiteral("glassBlockedLightSamples"),
+                         static_cast<qint64>(info.GlassBlockedLightSamples));
         reference.insert(QStringLiteral("centerRays"), mCapture.AreRaysCentered());
         const ViewportDisplayTransform& display = mCapture.GetDisplayTransform();
         reference.insert(QStringLiteral("displayExposure"), static_cast<float64>(display.Exposure));
@@ -2465,6 +2506,7 @@ QString ReferenceCaptureWindow::GetStatusText() const
             return QStringLiteral("%1\n%2").arg(mMessage, mCapture.GetError());
     }
     QString progress;
+    QString glassWarning;
     graphics::renderer::ReferenceCaptureInfo info;
     if (mCapture.GetInfo(info) == true)
     {
@@ -2474,8 +2516,10 @@ QString ReferenceCaptureWindow::GetStatusText() const
                        .arg(mCapture.GetLightCount())
                        .arg(mCapture.HasAtmosphereSky() == true ? QStringLiteral(" · Atmosphere sky") : QString{})
                        .arg(static_cast<float64>(mCaptureTimer.elapsed()) / MILLISECONDS_PER_SECOND, 0, 'f', 1);
+        glassWarning = DescribeGlassBlockedLight(info);
     }
-    return QStringLiteral("%1\n%2%3").arg(mMessage, phase, progress);
+    const QString separator = glassWarning.isEmpty() == true ? QString{} : QStringLiteral("\n");
+    return QStringLiteral("%1\n%2%3").arg(mMessage, phase, progress) + separator + glassWarning;
 }
 
 void ReferenceCaptureWindow::updateStatus()
@@ -2538,6 +2582,11 @@ void ReferenceCaptureWindow::saveWithDialog()
     else
     {
         mMessage = QStringLiteral("Saved %1 and %2.").arg(path, ViewportReferenceCapture::GetDisplayImagePath(path));
+    }
+    if (error.isEmpty() == true && mIsCapturingGraph == false && mCapture.GetCamera().HasPhysicalSettings == true)
+    {
+        mMessage += QStringLiteral(" The camera's settings are in %1.")
+                        .arg(ViewportReferenceCapture::GetCameraReportPath(path));
     }
     updateStatus();
 }

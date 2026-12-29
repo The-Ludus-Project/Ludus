@@ -1,12 +1,20 @@
 #include "filesystem_fixture.h"
+#include "focus_fixture.h"
 
+#include "internal/code_conflict_banner.h"
+#include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
+#include "internal/code_editor_area.h"
+#include "internal/code_formatter.h"
+#include "internal/code_keymap.h"
+#include "internal/code_multi_cursor.h"
 #include "internal/code_navigation.h"
 #include "internal/error_list.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/renderer_workspace.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QByteArray>
@@ -20,6 +28,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
@@ -55,6 +64,82 @@ QString MakeSourcePackage(const QTemporaryDir& project, const QString& name)
         REQUIRE(output.write(bytes) == bytes.size());
     }
     return QDir(package).filePath(QStringLiteral("main.lurender.json"));
+}
+
+/// The SampleKnife statement of docs/architecture/shader-formatting.md after a non-ASCII comment.
+const QString KNIFE_FILE = QStringLiteral("main_shaders/knife.luslh");
+const QString KNIFE = QStringLiteral("// 日本 😀\r\nvoid Generate()\r\n{\r\n"
+                                     "    const bool hasValidSensorFootprint = TryComputeSensorFootprint(\r\n"
+                                     "        launch, float32x2(0), extent,\r\n"
+                                     "        out visibleSensorMinWorld, out visibleSensorMaxWorld, "
+                                     "out visibleSensorAreaWorld);\r\n"
+                                     "  next=1;\r\n}\r\n");
+
+[[nodiscard]] QString MakeKnifePackage(const QTemporaryDir& project)
+{
+    const QString graph = MakeSourcePackage(project, QStringLiteral("Knife"));
+    QFile output(QFileInfo(graph).dir().filePath(KNIFE_FILE));
+    REQUIRE(output.open(QIODevice::WriteOnly) == true);
+    REQUIRE(output.write(KNIFE.toUtf8()) == KNIFE.toUtf8().size());
+    return graph;
+}
+
+/// Press the shortcut at a caret in the SampleKnife statement, then Undo and Redo, in a real view.
+void CheckKnifeJourney(RendererWorkspace& inoutWorkspace, CodeEditor& inoutEditor)
+{
+    const QString token = QStringLiteral("visibleSensorAreaWorld");
+    const auto getDraft = [&inoutWorkspace]() {
+        return QString::fromUtf8(inoutWorkspace.GetDocument().GetDraft(KNIFE_FILE));
+    };
+    const auto place = [&inoutEditor](const QString& name) {
+        return static_cast<ludus::foundation::int32>(inoutEditor.toPlainText().indexOf(name));
+    };
+    // The caret and a second cursor in another statement stay at the start of their tokens.
+    const auto checkCursors = [&inoutEditor, &place, &token]() {
+        CHECK(inoutEditor.textCursor().position() == place(token));
+        CHECK(inoutEditor.textCursor().hasSelection() == false);
+        REQUIRE(inoutEditor.GetMultiCursor().GetSecondaryCursors().size() == 1);
+        CHECK(inoutEditor.GetMultiCursor().GetSecondaryCursors().first().Caret == place(QStringLiteral("next")));
+    };
+    ludus::editor::tests::SettleFocus(inoutEditor);
+    REQUIRE(getDraft() == KNIFE);
+    QTextCursor cursor(inoutEditor.document());
+    cursor.setPosition(place(token));
+    inoutEditor.setTextCursor(cursor);
+    const ludus::foundation::int32 next = place(QStringLiteral("next"));
+    inoutEditor.GetMultiCursor().AdoptSecondaryCursors({{next, next}});
+    checkCursors();
+    QTest::keyClick(&inoutEditor, Qt::Key_F, Qt::AltModifier | Qt::ShiftModifier);
+    const QString formatted = getDraft();
+    CHECK(formatted.contains(QStringLiteral("(launch, float32x2(0), extent,\r\n")) == true);
+    CHECK(formatted.contains(QStringLiteral("\r\n    next = 1;\r\n}\r\n")) == true);
+    CHECK(formatted.count(QStringLiteral("\r\n")) == formatted.count(QLatin1Char('\n')));
+    checkCursors();
+    inoutEditor.Undo();
+    CHECK(getDraft() == KNIFE);
+    checkCursors();
+    inoutEditor.Redo();
+    CHECK(getDraft() == formatted);
+    checkCursors();
+    inoutEditor.Undo();
+    REQUIRE(getDraft() == KNIFE);
+
+    // A reversed selection inside the statement changes nothing until its repair is chosen.
+    const ludus::foundation::int32 extent = place(QStringLiteral("extent"));
+    cursor.setPosition(extent + 6);
+    cursor.setPosition(extent - 3, QTextCursor::KeepAnchor);
+    inoutEditor.GetMultiCursor().AdoptSecondaryCursors({});
+    inoutEditor.setTextCursor(cursor);
+    QTest::keyClick(&inoutEditor, Qt::Key_F, Qt::AltModifier | Qt::ShiftModifier);
+    CHECK(getDraft() == KNIFE);
+    QMenu* menuOrNull = inoutEditor.findChild<QMenu*>(QStringLiteral("codeEditorFormatRepair"));
+    REQUIRE(menuOrNull != nullptr);
+    QTest::keyClick(menuOrNull, Qt::Key_Return);
+    CHECK(getDraft().contains(QStringLiteral("(launch, float32x2(0), extent,\r\n")) == true);
+    CHECK(getDraft().contains(QStringLiteral("\r\n  next=1;\r\n")) == true);
+    CHECK(inoutEditor.textCursor().selectedText().startsWith(QStringLiteral("const bool")) == true);
+    inoutEditor.Undo();
+    CHECK(getDraft() == KNIFE);
 }
 } // namespace
 
@@ -400,4 +485,87 @@ TEST_CASE("Error List groups invalid port types and activates the selected occur
     list.ReplaceEntries(ErrorListProducer::RenderGraph, MakeRenderGraphErrorEntries(result));
     REQUIRE(list.GetVisibleCount() == 2);
     CHECK(list.GetEntries().last().SourceProvenance.Sites.first().Row == 1);
+}
+
+TEST_CASE("Format Selection or Statement keeps cursors in the source view and shader tabs",
+          "[editor][render-graph][lusl][format-selection]")
+{
+    const CodeKeymapProfile profile = GENERATE(CodeKeymapProfile::Ludus, CodeKeymapProfile::VsCode);
+    const bool isShaderTab = GENERATE(false, true);
+    CAPTURE(isShaderTab);
+    CodeKeymap().SetActiveProfile(profile);
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString graph = MakeKnifePackage(project);
+    CodeEditorArea area;
+    RendererWorkspace workspace(ToolingPaths{});
+    if (isShaderTab == true)
+    {
+        workspace.SetCodeEditorArea(area);
+    }
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(graph) == true);
+    if (isShaderTab == true)
+    {
+        REQUIRE(workspace.OpenGraphSource(KNIFE_FILE) == true);
+        REQUIRE(area.GetActiveTabOrNull() != nullptr);
+        area.resize(900, 500);
+        area.show();
+        CheckKnifeJourney(workspace, area.GetActiveTabOrNull()->GetEditor());
+    }
+    else
+    {
+        REQUIRE(workspace.ShowSourceView() == true);
+        QComboBox* filesOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+        CodeEditor* sourceOrNull = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
+        REQUIRE(filesOrNull != nullptr);
+        REQUIRE(sourceOrNull != nullptr);
+        workspace.resize(1200, 800);
+        workspace.show();
+        filesOrNull->setCurrentText(KNIFE_FILE);
+        CheckKnifeJourney(workspace, *sourceOrNull);
+        // Slang formats a selection too, wherever clang-format can run.
+        filesOrNull->setCurrentText(QStringLiteral("main_shaders/color.slang"));
+        const QAction* action = sourceOrNull->findChild<QAction*>(QStringLiteral("codeEditorFormatSelection"));
+        REQUIRE(action != nullptr);
+        CHECK(action->isEnabled() == CodeFormatter::IsAvailable());
+    }
+    QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
+}
+
+TEST_CASE("Formatting generated shader source leads to the editable file",
+          "[editor][render-graph][lusl][format-selection]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString graph = MakeKnifePackage(project);
+    CodeEditorArea area;
+    RendererWorkspace workspace(ToolingPaths{});
+    workspace.SetCodeEditorArea(area);
+    workspace.SetProject(project.path(), 1);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.OpenGraph(graph) == true);
+    REQUIRE(workspace.OpenGraphSource(KNIFE_FILE) == true);
+    const QString generated = QStringLiteral("a=1;\n");
+    REQUIRE(area.GetActiveTabOrNull() != nullptr);
+    REQUIRE(area.GetActiveTabOrNull()->GetEditor().GetNavigation().Navigate(
+                {QStringLiteral("Wrapper"), KNIFE_FILE, generated, 0, 0, true}) == true);
+    CodeDocumentTab* tabOrNull = area.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    REQUIRE(tabOrNull->IsReadOnly() == true);
+    area.resize(900, 500);
+    area.show();
+    ludus::editor::tests::SettleFocus(tabOrNull->GetEditor());
+    QPushButton* ownerOrNull = tabOrNull->GetBanner().findChild<QPushButton*>(QStringLiteral("codeOpenOwner"));
+    REQUIRE(ownerOrNull != nullptr);
+    CHECK(ownerOrNull->isVisible() == false);
+    QTest::keyClick(&tabOrNull->GetEditor(), Qt::Key_F, Qt::AltModifier | Qt::ShiftModifier);
+    CHECK(tabOrNull->GetEditor().toPlainText() == generated);
+    REQUIRE(ownerOrNull->isVisible() == true);
+    CHECK(ownerOrNull->text() == QStringLiteral("Open ") + KNIFE_FILE);
+    ownerOrNull->click();
+    REQUIRE(area.GetActiveTabOrNull() != nullptr);
+    CHECK(area.GetActiveTabOrNull()->GetPath() == KNIFE_FILE);
+    CHECK(area.GetActiveTabOrNull()->IsReadOnly() == false);
 }

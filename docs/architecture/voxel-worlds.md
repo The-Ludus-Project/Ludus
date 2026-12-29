@@ -382,12 +382,11 @@ until the touched chunks are ready, and rejected edits report their cause
 where the user acted. Inspection shows the cell, block and chunk under the
 cursor, its material and, when present, its bounds.
 
-### Proposed recovery contract
+### Recovery contract
 
 The [voxel editing workflow](../development/editor-workspace.md#place-a-voxel-grid)
 includes saving and reopening an edited grid. The following failure cases
-come from reviewing the Editor code. Their recovery guarantees still need
-implementation and tests.
+come from reviewing the Editor code.
 
 **Keep edits with their World ([#4258](https://github.com/The-Ludus-Project/Ludus/issues/4258)).** `WorldVoxelPanel::Close` clears the session,
 and reimport can write the current asset before reopening it. Conversely,
@@ -406,21 +405,68 @@ late results from it.
 Exercise Close, Cancel, a failed import and Undo in the panel. Discard edits in
 World A, open B and save B, then verify A's asset bytes are unchanged.
 
-**Recover the World and its grid together ([#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259)).** `WorldWorkspace::Save` writes
-the World before saving the dirty grid. If the second write fails on a new
-World, retry can reject the World file it just created. The grid write also
-lacks a check against the asset revision opened for editing.
+**Recover the World and its grid together ([#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259)).**
+Renaming two files cannot commit both, in either order. When the open World
+has unsaved cells, Save therefore goes through
+`SaveWorldAndGrid` (`apps/editor/src/internal/world_grid_save.h`), which owns
+the files and knows nothing about the panel:
 
-Preserve the asset path used by other Worlds. Check both disk revisions
-and stage both outputs before publishing. Record enough recovery state to
-finish or restore a consistent pair after interruption. Renaming one file
-cannot commit both. Identify which writes succeeded, retain unsaved edits
-and offer retry without overwriting intervening changes. Acknowledge the
-save and clear recovery only after both writes succeed.
+1. Hold the World's lock and the grid's lock. Two Worlds that share a grid take
+   turns.
+2. Compare the World and the grid on disk with the revisions the Editor opened
+   or last saved. The session keeps the SHA-256 digest of its grid.
+3. Write `<World>.ludus-save` beside the World. The record holds the previous
+   World, the new World, the new grid and the previous grid's digest, with a
+   digest over all of it.
+4. Replace the World, then the grid. Each replacement is atomic.
+5. Remove the record. Then clear the unsaved state and `.ludus-recovery`.
 
-Fail the second write for new and existing Worlds, then verify retry and
-restart recovery. Modify a shared grid externally and verify that Save
-reports the conflict and preserves the other writer's bytes.
+Writing the record is the **durable commit point**: from then on both new files
+exist on disk. The record is a redo log, plus the previous World so that an
+interrupted save can also be undone. It adapts the write-ahead rule of
+[ARIES](https://doi.org/10.1145/128765.128770) (Mohan et al., 1992) to one save
+with whole-file images.
+
+| What happens | Files afterwards | What the Editor does |
+| --- | --- | --- |
+| Any write fails | Previous World and grid; a World that Save was creating is absent | Names the failed file, keeps the edits and undo history open and leaves the recovery baseline alone. Retry is an ordinary save. |
+| A write fails and the previous files cannot be put back | Possibly mixed; the record remains | Says so. The next Save or Discard settles its own record first, so its own write is never reported as an external change. |
+| The Editor stops before the record is written | Previous pair | Opens it. `.ludus-recovery` still offers the World edits. |
+| The Editor stops after the record is written | Previous or mixed pair, with the record | Offers **Finish Save**, **Restore Previous** and **Cancel**. Cancel is the default and writes nothing. Finishing can be repeated after another failure. |
+| The Editor stops after both files are written | New pair, with the record | Removes the record and opens the World. |
+| The World or grid changed after the save stopped | Unchanged | Offers **Keep Both Versions**, which writes the unfinished pair to new `-unfinished` files that name each other. |
+| The record is damaged | Unchanged | Refuses to open and names the record to inspect and move away. |
+
+Another writer's grid is never overwritten. If the grid changed or was removed
+since it was opened, Save offers **Save Private Copy**: it writes the cells to
+the next free name, such as `blocks-copy.luvox`, and points this entity to it
+as one undoable edit. The original path keeps the other version for every World
+and entity that uses it. The copy is written before the World names it, so an
+interruption leaves at most an unused file. Closing the panel with Save and
+importing over the grid make the same comparison and refuse in the panel.
+
+The panel says which saved Worlds and other entities share the grid, because
+saving a shared grid changes all of them. **Private Copy** separates one entity
+at any time.
+
+![Voxel panel after a failed grid write, naming the World that shares the grid, with the dialogs for an unfinished save and a changed grid](../assets/voxel/grid-save-recovery.png)
+
+A browser folder can hold new bytes in the session although their write to disk
+was refused. After a failed write the Editor reads the files again instead of
+assuming the old bytes, and puts the previous ones back through the same queue.
+Saves without grid edits keep their existing single-file path and its
+session-copy retry.
+
+Limits: the locks and comparisons coordinate Editors, not arbitrary programs
+that write between the comparison and the rename. Each file is synchronized
+before its rename, but the folder is not, so ordering across a power loss
+depends on the filesystem. A stopped process is covered. If a new World stopped
+before its first write, choose **New World** with the same name to reach its
+record.
+
+`world_grid_save_tests.cpp` fails every write for new and existing Worlds, with
+and without the bytes landing, reopens a copy of the project taken before every
+operation, and edits one grid from two Worlds.
 
 ## Delivery
 

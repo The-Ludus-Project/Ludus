@@ -1,11 +1,14 @@
 # Decoder for the cooked first-person playable World (.luplay). The first-person player, the
 # Editor's preparation tests and hosted Play read prepared content through this one owner
 # (docs/architecture/playable-world-workflow.md#prepare-a-first-person-world-snapshot).
-add_library(ludus_gameplay_playable_world STATIC src/playable_snapshot.cpp src/playable_lighting.cpp)
+add_library(ludus_gameplay_playable_world STATIC
+    src/playable_clouds.cpp src/playable_rain.cpp src/playable_snapshot.cpp src/playable_lighting.cpp)
 add_library(Ludus::GameplayPlayableWorld ALIAS ludus_gameplay_playable_world)
 set_target_properties(ludus_gameplay_playable_world PROPERTIES EXPORT_NAME GameplayPlayableWorld)
 target_sources(ludus_gameplay_playable_world PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/gameplay/playable_world/playable_clouds.h
     include/ludus/gameplay/playable_world/playable_lighting.h
+    include/ludus/gameplay/playable_world/playable_rain.h
     include/ludus/gameplay/playable_world/playable_resource_keys.h
     include/ludus/gameplay/playable_world/playable_snapshot.h)
 # The decoded snapshot exposes renderer atmosphere and lighting descriptions by value.

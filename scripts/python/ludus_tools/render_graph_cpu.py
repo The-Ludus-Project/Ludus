@@ -32,31 +32,45 @@ from . import render_graph_build as build
 from . import render_graph_language as language
 from . import render_graph_ray as ray
 from . import render_graph_ray_invocation as invocation
+from . import render_graph_scene as scene_bundle
 from .buildlock import BuildTreeLock
 from .errors import ToolingError
 
 # Mirrors modules/content/render_graph_format/include/ludus/content/render_graph_format/cpu_artifact.h.
-CPU_ARTIFACT_VERSION = 2
-CPU_ADAPTER_VERSION = 2
+CPU_ARTIFACT_VERSION = 3
+CPU_ADAPTER_VERSION = 4
 CPU_DISPATCH_VERSION = 1
 CPU_GROUP_RANGE_DIMENSIONS = 3
 MAX_CPU_BINDINGS = 32
 MAX_CPU_ARTIFACT_BYTES = build.MAX_ARTIFACT_BYTES
 CPU_LAYOUT_MAGIC = 0x4C4B434C
-CPU_LAYOUT_VERSION = 1
+CPU_LAYOUT_VERSION = 2
 CPU_PARAMETER_NAME_BYTES = 64
-CPU_LAYOUT_HEADER_BYTES = 72
+CPU_LAYOUT_HEADER_BYTES = 76
 CPU_PARAMETER_RECORD_BYTES = 96
+CPU_STAGE_FIELD_RECORD_BYTES = 20
+MAX_CPU_STAGE_LOCATIONS = 16
 MAX_CPU_GLOBAL_BYTES = 512
 CPU_KERNEL_FAILURE_SYMBOL = 'LudusCpuTakeAccessFailures'
-# CpuParameterKind, CpuResourceAccess, CpuComponentType and CpuTextureFormat values of that header.
+# CpuParameterKind, CpuResourceAccess, CpuComponentType, CpuTextureFormat, CpuStage and CpuInterpolation values of
+# that header.
 CPU_PARAMETER_KINDS = {'ConstantBuffer': 0, 'StructuredBuffer': 1, 'ByteAddressBuffer': 2, 'Texture2D': 3,
-                       'StorageTexture2D': 4, 'Sampler': 5}
+                       'StorageTexture2D': 4, 'Sampler': 5, 'StageInput': 6, 'StageOutput': 7, 'StageCoverage': 8}
 CPU_RESOURCE_ACCESSES = {'read': 0, 'readWrite': 1, 'constant': 2}
 CPU_COMPONENT_TYPES = {None: 0, 'float32': 1, 'uint32': 2}
 CPU_TEXTURE_FORMATS = {None: 0, 'rgba8': 1, 'rgba16f': 2, 'rgba32f': 3, 'r32f': 4, 'r32ui': 5, 'rgba32ui': 6}
-_LAYOUT_HEADER = struct.Struct('<10I32s')
+CPU_STAGES = {'compute': 0, 'vertex': 1, 'fragment': 2}
+CPU_STAGE_DIRECTIONS = {'input': 0, 'output': 1}
+CPU_INTERPOLATIONS = {'None': 0, 'Perspective': 1, 'Flat': 2, 'Position': 3}
+# Globals that the raster wrappers declare. The raster executor owns them, so a render graph never binds them.
+STAGE_INPUT_NAME = 'inputValues'
+STAGE_OUTPUT_NAME = 'outputValues'
+STAGE_COVERAGE_NAME = 'coverageValues'
+STAGE_BUFFERS = {STAGE_INPUT_NAME: ('StageInput', 'read'), STAGE_OUTPUT_NAME: ('StageOutput', 'readWrite'),
+                 STAGE_COVERAGE_NAME: ('StageCoverage', 'readWrite')}
+_LAYOUT_HEADER = struct.Struct('<11I32s')
 _PARAMETER_RECORD = struct.Struct(f'<8I{CPU_PARAMETER_NAME_BYTES}s')
+_STAGE_FIELD_RECORD = struct.Struct('<5I')
 LAYOUT_FILE_NAME = 'layout.bin'
 # Force-included before Slang's generated C++; it checks every buffer and array index.
 KERNEL_PRELUDE_NAME = 'cpu_kernel_prelude.h'
@@ -82,6 +96,8 @@ TRUST_FILE_NAME = 'trust.json'
 STAGE_TIMEOUT_SECONDS = 120
 HEX_DIGEST_PATTERN = re.compile(r'^[a-f0-9]{64}$')
 PROGRAM_REQUIREMENTS = ('float64', 'group_barriers', 'storage_atomics', 'group_atomics', 'derivatives')
+# scene_interface limits that the kernel enforces per launch item.
+RAY_QUERY_BUDGETS = ('surface_queries', 'visibility_queries', 'line_queries')
 PORTABLE_BUILT_INS = frozenset(('Clear', 'Accumulate', 'ToneMap', 'Upscale', 'Antialias', 'Raster', 'RayTracing',
                                 'Present', 'Export'))
 
@@ -180,7 +196,13 @@ _ATOMIC_STORAGE_TOKEN = re.compile(r'\bAtomic\s*<')
 _GROUP_SHARED_DECLARATION = re.compile(r'\bgroupshared\s+([^;=\[]*?)\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^;]*?\]\s*)*[;=]')
 _ATOMIC_BUFFER_DECLARATION = re.compile(
     r'\bRWStructuredBuffer\s*<\s*Atomic\s*<[^<>]*>\s*>\s*([A-Za-z_][A-Za-z0-9_]*)')
-_DERIVATIVE_TOKEN = re.compile(r'\b(?:ddx|ddy|ddx_coarse|ddx_fine|ddy_coarse|ddy_fine|fwidth)\b')
+_DERIVATIVE_TOKEN = re.compile(r'\b(?:ddx|ddy|ddx_coarse|ddx_fine|ddy_coarse|ddy_fine|fwidth|fwidth_coarse|'
+                               r'fwidth_fine)\b')
+# These methods select a level from quad derivatives. SampleLevel, SampleGrad and SampleCmpLevelZero name theirs.
+_IMPLICIT_LEVEL_TOKEN = re.compile(r'(?<=\.)(?:Sample|SampleBias|SampleCmp|CalculateLevelOfDetail|'
+                                   r'CalculateLevelOfDetailUnclamped)(?=\s*\()')
+# The same methods in Slang's emitted C++, which spells a call of an authored method differently.
+_IMPLICIT_LEVEL_CALL = re.compile(r'[.>](Sample|SampleBias|SampleCmp)\(')
 _IDENTIFIER_TOKEN = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*\b')
 _FUNCTION_HEAD = re.compile(
     r'(?:^|[;\n}])\s*(?:\[[^\]]*\]\s*)*(?:static\s+|inline\s+|export\s+|noinline\s+)*'
@@ -278,8 +300,8 @@ def host_profile(*, os_name=None, architecture=None, abi=None, isa=None, pointer
         'hardware_ray_queries': False,
         'hardware_ray_pipeline': False,
         'storage_atomics': True,
-        'group_barriers': False,
-        'group_atomics': False,
+        'group_barriers': True,
+        'group_atomics': True,
         'derivatives': False,
         'metalfx_spatial': False,
     }
@@ -439,6 +461,10 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         record('storage_atomics', source, base_line, snippet, _ATOMIC_TOKEN)
         if stage == 'fragment':
             record('derivatives', source, base_line, snippet, _DERIVATIVE_TOKEN)
+            # `proposal.Sample(...)` can also call an authored method. _compile_cpu_stage checks what was emitted.
+            method = _IMPLICIT_LEVEL_TOKEN.search(snippet)
+            if method is not None and method[0] not in functions:
+                record('derivatives', source, base_line, snippet, _IMPLICIT_LEVEL_TOKEN)
         for identifier in set(_IDENTIFIER_TOKEN.findall(snippet)):
             if identifier in global_storage:
                 reachable_storage[identifier] = global_storage[identifier]
@@ -492,9 +518,8 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                             'symbol': match[0],
                         })
 
-    # Slang's C++ target gives every lane its own copy of a groupshared variable. That matches the shader only while
-    # no lane observes another lane's value, which needs a barrier or an atomic update. A lexical scan cannot tell
-    # which operand an atomic call updates, so any atomic beside reachable groupshared storage is a group atomic.
+    # A lexical scan cannot tell which operand an atomic updates. Conservatively require
+    # group atomics whenever an atomic call accompanies reachable groupshared storage.
     for name, (is_group_shared, is_atomic, source, line) in sorted(reachable_storage.items()):
         finding = {'source': source, 'line': line, 'symbol': name}
         if is_group_shared and (is_atomic or findings['storage_atomics']):
@@ -578,12 +603,39 @@ def _check_feature_requirement(violations, *, configuration, node, program_id, s
             program=program_id, line=evidence.get('line')))
 
 
-def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=()):
+def describe_ray_pass(plan, operation, technique, programs, ray_profiles):
+    """Describe what one portable ray pass dispatches, in the values CpuRayPassDescription takes.
+
+    The kernel identity and program index select the authored callbacks. The traversal and query budgets are
+    compiled into that kernel and recorded for inspection; a CPU build never substitutes either.
+    """
+    kernel, program = ray.find_compute_kernel(ray_profiles, plan, operation, build)
+    interface = (technique or {}).get('scene_interface', {})
+    launch = {key: operation[key] for key in ('work_items', 'dimensions') if key in operation}
+    return {
+        'device': CPU_TARGET,
+        'kernel': kernel,
+        'program': program,
+        'traversal': invocation.resolve_traversal(operation['pipeline']),
+        'group_size': list(_program_workgroup_size(programs[kernel])),
+        'launch': launch,
+        'accumulation_samples': operation.get('accumulation', {}).get('samples', 0),
+        'tone_mapping_exposure': float(operation.get('tone_mapping', {}).get('exposure', 0)),
+        'scene_data': operation.get('scene_data', scene_bundle.ALL_DATA),
+        'query_budgets': {key: interface.get(key, 0) for key in RAY_QUERY_BUDGETS},
+        'buffers': [{'resource': use['resource'], 'slot': use.get('binding_slot', use['slot']),
+                     'input_version': use.get('input_version'), 'output_version': use.get('output_version')}
+                    for use in operation.get('persistent_buffers', ())],
+    }
+
+
+def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=()):
     """Derive requirements, source mappings and whole-plan admission against one CPU profile.
 
     Validates every reachable pass and program before any compilation or dispatch.
     Never modifies the plan, never falls back to another device or lower precision,
-    and collects all violations into the returned report.
+    and collects all violations into the returned report. ray_profiles, the linked ray kernels
+    from prepare_sources, adds the kernel, callback program and traversal of each portable ray pass.
     """
     configuration = plan['configuration']
     violations = []
@@ -646,6 +698,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             'derivatives': False,
         }
         pass_programs = []
+        ray_launch = None
 
         if kind not in PORTABLE_BUILT_INS:
             violations.append(_make_violation(
@@ -709,11 +762,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                         configuration, node_id, source, 'resource_limit.max_local_payload_bytes',
                         local_payload, host['max_local_payload_bytes'],
                         f"reduce scene_interface.local_payload_bytes to at most {host['max_local_payload_bytes']}"))
-                for field, limit_key in (
-                    ('surface_queries', 'max_surface_queries'),
-                    ('visibility_queries', 'max_visibility_queries'),
-                    ('line_queries', 'max_line_queries'),
-                ):
+                for field in RAY_QUERY_BUDGETS:
+                    limit_key = f'max_{field}'
                     requested = interface.get(field, 0)
                     if requested > host[limit_key]:
                         violations.append(_make_violation(
@@ -721,6 +771,9 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                             requested, host[limit_key],
                             f"reduce scene_interface.{field} to at most {host[limit_key]}"))
 
+            if ray_profiles and pass_requirements['software_ray_queries']:
+                ray_launch = describe_ray_pass(plan, operation, technique, programs, ray_profiles)
+                pass_programs.append(ray_launch['kernel'])
             assigned_programs = [shader['program'] for shader in pipeline.get('shaders', [])]
             for pid in assigned_programs:
                 if pid in programs:
@@ -733,6 +786,11 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
             for stage in ('vertex', 'fragment'):
                 if stage in technique and technique[stage] in programs:
                     pass_programs.append(technique[stage])
+
+        for use in operation.get('external_inputs', ()):
+            violations.append(_make_violation(
+                configuration, node_id, source, 'external_input', use['resource'], 'unsupported on CPU',
+                f"replace the external Buffer on port '{use['port']}' with graph-owned storage, or select a GPU"))
 
         # Check pass binding count against host budget.
         pass_bindings = (len(operation.get('persistent_buffers', ())) +
@@ -749,6 +807,12 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
         # Check each reachable program referenced by this pass.
         for pid in pass_programs:
             program = programs[pid]
+            if 'forward_wrapper' in program:
+                violations.append(_make_violation(
+                    configuration, node_id, source, 'forward_scene_interface', True, False,
+                    'use a raster technique whose vertex and fragment programs declare schemas, or select a GPU target; '
+                    'the CPU executor does not provide the forward scene, light and shadow bindings', program=pid))
+                continue
             if pid not in program_records:
                 closure = closures[pid]
                 entry_names = _program_entry_names(program)
@@ -775,6 +839,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 }
             record = program_records[pid]
             reqs = record['requirements']
+            # Raster wrappers evaluate a single value with no authored workgroup.
+            group_host = host if record['stage'] == 'compute' else {'supported_features': {}}
             for key in PROGRAM_REQUIREMENTS:
                 if reqs[key]:
                     pass_requirements[key] = True
@@ -786,15 +852,14 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 repair='select a CPU or GPU with native binary64 support, or author float32 arithmetic explicitly')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
-                requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='group_barriers',
+                requirements={**reqs, 'evidence': record['evidence']}, host=group_host, feature='group_barriers',
                 label='group_barriers',
-                repair='remove groupshared barriers or select a GPU target until phased CPU lowering is supported')
+                repair='use a compute stage on a host supporting group barriers')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
-                requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='group_atomics',
+                requirements={**reqs, 'evidence': record['evidence']}, host=group_host, feature='group_atomics',
                 label='group_atomics',
-                repair='move the atomic counter from groupshared memory to a storage buffer, or select a GPU target '
-                       'until CPU kernels share group memory between lanes')
+                repair='use a compute stage on a host supporting group atomics')
             _check_feature_requirement(
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='storage_atomics',
@@ -804,16 +869,22 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
                 violations, configuration=configuration, node=node_id, program_id=pid, source=record['source'],
                 requirements={**reqs, 'evidence': record['evidence']}, host=host, feature='derivatives',
                 label='derivatives',
-                repair='remove ddx/ddy/fwidth calls from fragment stages or select a GPU target until 2x2 quad dispatch is supported')
+                repair='remove ddx/ddy/fwidth from fragment stages, replace Sample and SampleBias with SampleLevel, or '
+                       'select a GPU target; the CPU rasterizer does not evaluate 2x2 quads')
 
-        pass_records.append({
+        record = {
             'node': node_id,
             'kind': kind,
             'technique': technique_id,
             'source': source,
             'programs': pass_programs,
             'requirements': pass_requirements,
-        })
+            **({'ray': ray_launch} if ray_launch is not None else {}),
+        }
+        if kind == 'Raster' and technique is not None and 'attachments' in operation:
+            # Fixed-function state that the host reproduces in CpuRasterPass: the recipes that the GPU package uses.
+            record['raster'] = {'recipes': technique['recipes'], 'attachments': operation['attachments']}
+        pass_records.append(record)
 
     return {
         'configuration': configuration,
@@ -838,6 +909,9 @@ def _raise_if_violations(analysis):
 
 def cpu_atomic_source():
     """Return Slang declarations that implement Interlocked functions and Atomic<T> for the C++ target."""
+    # This prelude is generated only for CPU builds. Use the default target arm because Slang
+    # checks every arm of an authored __target_switch, including LUSL's SPIR-V exchange loop.
+    # Constraining these intrinsics to cpp makes even that inactive arm fail capability checking.
     lines = ['// Generated CPU atomics; see cmake/shaders/cpu_kernel_prelude.h.', 'struct LudusCpuAtomic<T>', '{',
              '    T Value;', '};']
     for scalar in ATOMIC_SCALARS:
@@ -846,7 +920,7 @@ def cpu_atomic_source():
             function = f'LudusCpuAtomic{name}'
             interlocked = f'LudusCpuInterlocked{name}'
             lines += [f'{scalar} {function}(__ref {scalar} destination, {scalar} value)',
-                      '{', '    __target_switch', '    {', '    case cpp:',
+                      '{', '    __target_switch', '    {', '    default:',
                       f'        __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}($0, $1)";', '    }', '}',
                       f'void {interlocked}(__ref {scalar} destination, {scalar} value) {{ {function}(destination, value); }}',
                       f'void {interlocked}(__ref {scalar} destination, {scalar} value, out {scalar} outOriginal)'
@@ -854,7 +928,7 @@ def cpu_atomic_source():
             methods.append(f'    [mutating] {scalar} {method}({scalar} value) {{ return {function}(this.Value, value); }}')
         exchange = 'LudusCpuAtomicCompareExchange'
         lines += [f'{scalar} {exchange}(__ref {scalar} destination, {scalar} comparison, {scalar} value)',
-                  '{', '    __target_switch', '    {', '    case cpp:',
+                  '{', '    __target_switch', '    {', '    default:',
                   '        __intrinsic_asm "::ludus_cpu_kernel::AtomicCompareExchange($0, $1, $2)";', '    }', '}',
                   f'void LudusCpuInterlockedCompareExchange(__ref {scalar} destination, {scalar} comparison, '
                   f'{scalar} value, out {scalar} outOriginal) {{ outOriginal = {exchange}(destination, comparison, value); }}',
@@ -875,12 +949,19 @@ def cpu_atomic_source():
         function = f'LudusCpuRaw{name}'
         store = 'CompareStore' if name == 'CompareExchange' else name
         lines += [f'    uint {function}(uint offset, {operands})', '    {', '        __target_switch', '        {',
-                  '        case cpp:', f'            __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}'
+                  '        default:', f'            __intrinsic_asm "::ludus_cpu_kernel::Atomic{name}'
                   f'(::ludus_cpu_kernel::GetRawWord($0, $1), {values})";', '        }', '    }',
                   f'    void LudusCpuInterlocked{store}(uint offset, {operands}) {{ {function}(offset, {call}); }}',
                   f'    void LudusCpuInterlocked{name}(uint offset, {operands}, out uint outOriginal)'
                   f' {{ outOriginal = {function}(offset, {call}); }}']
-    lines += ['}', '#define Atomic LudusCpuAtomic']
+    lines += ['}', '#define Atomic LudusCpuAtomic',
+              'void LudusCpuGroupSync() { __target_switch { default: '
+              '__intrinsic_asm "::ludus_cpu_kernel::Sync()"; } }',
+              'void LudusCpuFence() { __target_switch { default: '
+              '__intrinsic_asm "::ludus_cpu_kernel::Fence()"; } }']
+    for scope in ('Group', 'Device', 'All'):
+        lines += [f'#define {scope}MemoryBarrierWithGroupSync LudusCpuGroupSync',
+                  f'#define {scope}MemoryBarrier LudusCpuFence']
     for name in [item[0] for item in ATOMIC_OPERATIONS] + ['CompareExchange', 'CompareStore']:
         lines.append(f'#define Interlocked{name} LudusCpuInterlocked{name}')
     return '\n'.join(lines) + '\n'
@@ -892,35 +973,36 @@ def cpu_stage_wrapper(program, schemas):
     stage = program['stage']
     if stage == 'compute':
         return base_source, 'rgEntry', _program_workgroup_size(program)
+    inputs = f"StructuredBuffer<{program['input']}> {STAGE_INPUT_NAME};"
     if stage == 'vertex':
         return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<{program['output']}> outputValues;
+{inputs}
+RWStructuredBuffer<{program['output']}> {STAGE_OUTPUT_NAME};
 [numthreads(1, 1, 1)]
 void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 {{
-    outputValues[index.x] = rgEntry(inputValues[index.x]);
+    {STAGE_OUTPUT_NAME}[index.x] = rgEntry({STAGE_INPUT_NAME}[index.x]);
 }}
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
-    if stage == 'fragment' and program['output'] == 'Color':
-        return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<float4> outputValues;
+    if stage == 'fragment' and program['output'] in ('Color', 'Depth'):
+        # A compute kernel has no `discard`. Record it and keep running, as a GPU helper lane does after a demotion.
+        # The prelude then ignores failed bounds checks until the fragment ends, and the host drops its color and
+        # depth. Raster programs cannot write any other resource.
+        discard = """void LudusCpuDiscard() { __target_switch { default: __intrinsic_asm "::ludus_cpu_kernel::Discard()"; } }
+uint LudusCpuTakeDiscard() { __target_switch { default: __intrinsic_asm "::ludus_cpu_kernel::TakeDiscard()"; } }
+#define discard LudusCpuDiscard()
+"""
+        has_color = program['output'] == 'Color'
+        outputs = f'RWStructuredBuffer<float4> {STAGE_OUTPUT_NAME};\n' if has_color else ''
+        result = f'{STAGE_OUTPUT_NAME}[index.x] = ' if has_color else ''
+        return (discard + base_source + f"""
+{inputs}
+{outputs}RWStructuredBuffer<uint> {STAGE_COVERAGE_NAME};
 [numthreads(1, 1, 1)]
 void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
 {{
-    outputValues[index.x] = rgEntry(inputValues[index.x]);
-}}
-""", EVALUATE_STAGE_ENTRY, [1, 1, 1])
-    if stage == 'fragment' and program['output'] == 'Depth':
-        return (base_source + f"""
-StructuredBuffer<{program['input']}> inputValues;
-RWStructuredBuffer<uint> outputValues;
-[numthreads(1, 1, 1)]
-void {EVALUATE_STAGE_ENTRY}(uint3 index : SV_DispatchThreadID)
-{{
-    rgEntry(inputValues[index.x]);
-    outputValues[index.x] = 1u;
+    {result}rgEntry({STAGE_INPUT_NAME}[index.x]);
+    {STAGE_COVERAGE_NAME}[index.x] = 1u - LudusCpuTakeDiscard();
 }}
 """, EVALUATE_STAGE_ENTRY, [1, 1, 1])
     _fail_cpu('UnsupportedStage', program['id'],
@@ -1050,14 +1132,40 @@ def encode_cpu_layout(layout, layout_digest):
     parameters = layout['parameters']
     data = _LAYOUT_HEADER.pack(
         CPU_LAYOUT_MAGIC, CPU_LAYOUT_VERSION, CPU_ADAPTER_VERSION, layout['pointer_bytes'], len(parameters),
-        layout['global_bytes'], *layout['workgroup_size'], 0, bytes.fromhex(layout_digest))
+        layout['global_bytes'], *layout['workgroup_size'], CPU_STAGES[layout['stage']], len(layout['fields']),
+        bytes.fromhex(layout_digest))
     for parameter in parameters:
         texel = parameter.get('texel', {})
         data += _PARAMETER_RECORD.pack(
             CPU_PARAMETER_KINDS[parameter['kind']], CPU_RESOURCE_ACCESSES[parameter['access']], parameter['offset'],
             parameter['size'], parameter['stride'], CPU_COMPONENT_TYPES[texel.get('component')], texel.get('count', 0),
             CPU_TEXTURE_FORMATS[texel.get('format')], parameter['name'].encode('utf-8'))
+    for field in layout['fields']:
+        data += _STAGE_FIELD_RECORD.pack(CPU_STAGE_DIRECTIONS[field['direction']],
+                                         CPU_INTERPOLATIONS[field['interpolation']], field['location'],
+                                         field['offset'], field['components'])
     return data
+
+
+def _describe_stage_fields(direction, schema, element, where):
+    """Locate one stage element's schema fields in its verified host layout."""
+    offsets = {field['name']: field['offset'] for field in element['fields']}
+    fields = []
+    for item in schema['fields']:
+        scalar, count = SCHEMA_SCALARS[item['type']]
+        _require_cpu(scalar == 'float32', 'Reflection', f"{where}.{item['id']}",
+                     f"stage field type '{item['type']}' is not a float32 scalar or vector")
+        is_position = item['semantic'] == 'SV_Position'
+        if is_position:
+            interpolation = 'Position'
+        elif schema['role'] == 'Vertex':
+            interpolation = 'None'
+        else:
+            interpolation = item.get('interpolation', 'Perspective')
+        fields.append({'name': item['id'], 'direction': direction, 'interpolation': interpolation,
+                       'location': 0 if is_position else item['location'], 'offset': offsets[item['id']],
+                       'components': count})
+    return fields
 
 
 def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, program, host):
@@ -1073,8 +1181,10 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
                  f"expected compute entry '{entry}'")
     _require_cpu(point.get('threadGroupSize') == list(workgroup_size), 'Reflection', where,
                  f"threadGroupSize {point.get('threadGroupSize')} does not match expected {list(workgroup_size)}")
+    # Slang derives these system values from ComputeThreadVaryingInput, without entry parameter storage.
+    system_values = ('SV_DISPATCHTHREADID', 'SV_GROUPID', 'SV_GROUPTHREADID', 'SV_GROUPINDEX')
     for parameter in point.get('parameters', ()):
-        _require_cpu(parameter.get('semanticName') == 'SV_DISPATCHTHREADID', 'Reflection', where,
+        _require_cpu(parameter.get('semanticName') in system_values, 'Reflection', where,
                      f"unsupported entry parameter semantic '{parameter.get('semanticName')}'")
     parameters = raw_reflection.get('parameters', [])
     _require_cpu(type(parameters) is list, 'Reflection', where, 'reflection parameters must be a list')
@@ -1091,6 +1201,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
     occupied_globals = []
     seen_names = set()
     normalized_parameters = []
+    stage = program['stage']
+    stage_fields = []
 
     for parameter in parameters:
         name = parameter.get('name')
@@ -1128,11 +1240,23 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             access = kind_info.get('access', 'read')
             _require_cpu(access in ('read', 'readWrite'), 'Reflection', param_where, f"unsupported access '{access}'")
             element_layout = _expected_type_layout(kind_info.get('resultType'), param_where)
-            if name == 'inputValues' and program['input'] in schemas:
-                _check_schema_matches_struct(element_layout, schemas[program['input']], param_where)
-            elif name == 'outputValues' and program['stage'] == 'vertex' and program['output'] in schemas:
-                _check_schema_matches_struct(element_layout, schemas[program['output']], param_where)
             parameter_kind = 'StructuredBuffer'
+            if stage != 'compute' and name in STAGE_BUFFERS:
+                parameter_kind, expected_access = STAGE_BUFFERS[name]
+                _require_cpu(access == expected_access, 'Reflection', param_where,
+                             f"stage buffer access '{access}' does not match '{expected_access}'")
+                direction, schema_name = (('input', program['input']) if name == STAGE_INPUT_NAME else
+                                          ('output', program['output']))
+                if name == STAGE_COVERAGE_NAME:
+                    _require_cpu(element_layout['kind'] == 'scalar' and element_layout['scalarType'] == 'uint32',
+                                 'Reflection', param_where, 'fragment coverage must be one uint')
+                elif direction == 'output' and stage == 'fragment':
+                    _require_cpu(element_layout['kind'] == 'vector' and element_layout['elementCount'] == 4 and
+                                 element_layout['elementType'] == 'float32',
+                                 'Reflection', param_where, 'fragment color must be one float4')
+                else:
+                    _check_schema_matches_struct(element_layout, schemas[schema_name], param_where)
+                    stage_fields += _describe_stage_fields(direction, schemas[schema_name], element_layout, param_where)
             normalized_type = element_layout
         elif kind == 'resource' and shape == 'byteAddressBuffer':
             _require_cpu(type(offset) is int and offset >= 0 and offset % host['pointer_bytes'] == 0 and
@@ -1168,6 +1292,8 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             normalized_type = None
         else:
             _fail_cpu('Reflection', param_where, f"unsupported global resource shape '{kind_info}'")
+        _require_cpu(stage == 'compute' or access != 'readWrite' or name in STAGE_BUFFERS, 'Reflection', param_where,
+                     f'a {stage} stage cannot write a storage resource on the CPU; write it from a compute pass')
         end = offset + size
         _require_cpu(all(end <= start or offset >= prior_end for start, prior_end in occupied_globals),
                      'Reflection', param_where, 'global parameter bindings overlap')
@@ -1181,8 +1307,21 @@ def verify_host_reflection(raw_reflection, *, entry, workgroup_size, schemas, pr
             record['texel'] = texel
         normalized_parameters.append(record)
 
+    if stage != 'compute':
+        expected_buffers = {STAGE_INPUT_NAME}
+        if stage == 'vertex' or program['output'] == 'Color':
+            expected_buffers.add(STAGE_OUTPUT_NAME)
+        if stage == 'fragment':
+            expected_buffers.add(STAGE_COVERAGE_NAME)
+        _require_cpu(expected_buffers == seen_names & set(STAGE_BUFFERS), 'Reflection', where,
+                     f'{stage} stage buffers do not match {sorted(expected_buffers)}')
+        # Inputs come first in the serialized field list.
+        stage_fields.sort(key=lambda field: CPU_STAGE_DIRECTIONS[field['direction']])
+
     layout = {
         'adapter_version': CPU_ADAPTER_VERSION,
+        'stage': stage,
+        'fields': stage_fields,
         'pointer_bytes': host['pointer_bytes'],
         'entry': entry,
         'workgroup_size': list(workgroup_size),
@@ -1309,6 +1448,123 @@ def resolve_downstream_compiler(compiler, host, *, cancel=None):
               f'on PATH reports that version; {DOWNSTREAM_REPAIR}')
 
 
+# Slang v2026.1.2 emits each groupshared global as a pointer in KernelContext, initialized with
+# the address of a lane-local variable. Ordinary static shader variables are by value and must stay
+# private. Check both sides of each binding before replacing the local with a reference to group data.
+_CONTEXT = re.compile(r'^struct KernelContext_\d+\n\{\n(.*?)^\};', re.M | re.S)
+_SHARED_BINDING = re.compile(r'^    \(&kernelContext_\d+\)->(\w+) = &(\w+);$', re.M)
+_SYNC = '::ludus_cpu_kernel::Sync();'
+
+
+def _lower_cpu_group(code, entry, size, program_id, host):
+    """Adapt the pinned cpp emitter's lane and group functions, retaining its range ABI."""
+    def require(condition, reason):
+        _require_cpu(condition, 'Admission', program_id, f'CPU workgroup: {reason}; use the pinned Slang '
+                     'compiler and put synchronization directly in the compute entry point')
+
+    contexts = _CONTEXT.findall(code)
+    fields = {}
+    for context in contexts:
+        for line in context.splitlines():
+            if '*' in line and 'GlobalParams_' not in line:
+                field = re.fullmatch(r'    ([\w<>, ]+?) *\* (\w+);', line)
+                require(field is not None, 'unsupported kernel context pointer')
+                fields[field[2]] = field[1]
+    bindings = _SHARED_BINDING.findall(code)
+    phased = _SYNC in code
+    if not fields and not bindings and not phased:
+        return code, False
+
+    require(entry == 'rgEntry', 'synchronization requires a compute program')
+    require(len(contexts) <= 1 and len(bindings) == len(fields) and
+            set(fields) == {field for field, _ in bindings}, 'unrecognized group storage')
+    require(len(size) == 3 and all(type(axis) is int and axis > 0 for axis in size), 'invalid group dimensions')
+    x, y, z = size
+    count = x * y * z
+    require(count <= min(DEFAULT_MAX_WORKGROUP_INVOCATIONS, host['max_workgroup_invocations']),
+            'group exceeds the CPU lane limit')
+    require(not phased or host['supported_features'].get('group_barriers', False), 'host disallows barriers')
+    # The lane must keep its own varying input alive across suspension. The other two pointers
+    # refer to the caller's pass bindings, which remain leased through the entire group range.
+    signature = re.search(rf'^void _{entry}\(void\* (\w+), void\* (\w+), void\* (\w+)\)\n\{{\n', code, re.M)
+    require(signature is not None, 'unknown lane signature')
+    end = code.find('\n}\n', signature.end())
+    exported = f'SLANG_PRELUDE_EXPORT\nvoid {entry}('
+    launch = code.find(exported, end)
+    require(end >= 0 and launch > end and f'{entry}_Group(&groupVaryingInput, entryPointParams, globalParams);'
+            in code[launch:], 'unknown range launcher')
+    body = code[signature.end():end]
+    require(body.count(_SYNC) == code.count(_SYNC), 'barrier in an out-of-line helper')
+    require(_SHARED_BINDING.findall(body) == bindings, 'group storage outside the lane entry')
+    members = []
+    for field, local in bindings:
+        members.append(f'{fields[field]} {local};')
+        body, matches = re.subn(rf'^    {re.escape(fields[field])} +{local};$',
+                                f'    {fields[field]}& {local} = sharedData.{local};', body, flags=re.M)
+        require(matches == 1, f'unknown storage declaration for {field}')
+
+    result = 'void'
+    setup = run = assign = ''
+    if phased:
+        # Use static site IDs as well as the dynamic iteration count. Each resume advances
+        # precisely one phase, including for loops with lane-local state live across iterations.
+        result = '::ludus_cpu_kernel::Lane'
+        body = re.sub(r'\breturn;', 'co_return;', body)
+        sites = iter(range(1, body.count(_SYNC) + 1))
+        body = re.sub(re.escape(_SYNC), lambda _: f'co_yield {next(sites)}u;', body)
+        setup = f'::ludus_cpu_kernel::Group<{count}> group;'
+        assign = 'group.Lanes[index] = '
+        run = 'group.Run();'
+
+    lowered = f"""
+struct LudusCpuShared
+{{
+    {' '.join(members)}
+}};
+static_assert(sizeof(LudusCpuShared) <= 32768, "CPU group scratch exceeds 32 KiB");
+
+static {result} _{entry}(ComputeThreadVaryingInput laneInput, void* {signature[2]}, void* {signature[3]},
+                      LudusCpuShared& sharedData)
+{{
+    void* {signature[1]} = &laneInput;
+{body}
+}}
+
+static void {entry}_Group(ComputeVaryingInput* varyingInput, void* entryPointParams, void* globalParams)
+{{
+    LudusCpuShared sharedData = {{}};
+    {setup}
+    for (uint32_t index = 0; index < {count}; ++index)
+    {{
+        ComputeThreadVaryingInput lane = {{}};
+        lane.groupID = varyingInput->startGroupID;
+        lane.groupThreadID.x = index % {x};
+        lane.groupThreadID.y = (index / {x}) % {y};
+        lane.groupThreadID.z = index / {x * y};
+        {assign}_{entry}(lane, entryPointParams, globalParams, sharedData);
+    }}
+    {run}
+}}
+"""
+    return code[:signature.start()] + lowered + code[launch:], phased
+
+
+def _adapt_cpu_range(code, entry, program_id):
+    """Match CpuKernelFunction exactly, including when UBSan checks indirect calls."""
+    # The host passes CpuGroupRange, not an instance of Slang's ComputeVaryingInput.
+    # Copy the six words into the emitter's own type instead of aliasing the two.
+    signature = (f'void {entry}(ComputeVaryingInput* varyingInput, void* entryPointParams, void* globalParams)\n'
+                 '{\n    ComputeVaryingInput vi = *varyingInput;')
+    _require_cpu(code.count(signature) == 1, 'Compiler', program_id,
+                 'unknown CPU range entry ABI; use the pinned Slang compiler')
+    return code.replace(signature, f'''void {entry}(void* groupRange, void* entryPointParams, void* globalParams)
+{{
+    static_assert(sizeof(ComputeVaryingInput) == 2 * {CPU_GROUP_RANGE_DIMENSIONS} * sizeof(uint32_t),
+                  "CPU group range layout changed");
+    ComputeVaryingInput vi;
+    memcpy(&vi, groupRange, sizeof(vi));''')
+
+
 def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, snapshot, work, compiler,
                        host, cancel, prelude):
     source_dir = work / 'source'
@@ -1321,30 +1577,47 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     artifact_path = output_dir / artifact_name
     reflection_path = output_dir / 'reflection.json'
     depfile_path = output_dir / 'stage.d'
-    command = [
-        str(compiler),
-        str(wrapper_path),
-        '-stage', 'compute',
-        '-entry', entry,
-        '-target', host['target_format'],
-        '-fp-mode', host['fp_mode'],
-        f'-O{host["optimization"]}',
-        '-o', str(artifact_path),
-        '-reflection-json', str(reflection_path),
-        '-depfile', str(depfile_path),
-        *_prelude_arguments(prelude, host),
-    ]
-    build.checkpoint(cancel)
-    try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
-    if completed.returncode != 0:
-        output_text = (completed.stderr or '') + (completed.stdout or '')
-        diagnostics = build.map_shader_diagnostics(output_text, program, CPU_TARGET, closure, compiled)
-        location = next((item['location'] for item in diagnostics if 'location' in item), {'source': _program_source_label(program)})
-        _fail_cpu('Compiler', program['id'], output_text.strip() or f'slangc exited with {completed.returncode}',
-                  diagnostics=diagnostics, location=location)
+
+    def compile_stage(command):
+        build.checkpoint(cancel)
+        try:
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
+        if completed.returncode != 0:
+            output_text = (completed.stderr or '') + (completed.stdout or '')
+            diagnostics = build.map_shader_diagnostics(output_text, program, CPU_TARGET, closure, compiled)
+            location = next((item['location'] for item in diagnostics if 'location' in item), {'source': _program_source_label(program)})
+            _fail_cpu('Compiler', program['id'], output_text.strip() or f'slangc exited with {completed.returncode}',
+                      diagnostics=diagnostics, location=location)
+
+    # Inspect emitted storage even when a macro or include hid it from the source feature scan.
+    # Keep slangc in charge of both downstream compiler selection and target-specific library flags.
+    cpp_path = work / 'kernel.cpp'
+    options = ['-stage', 'compute', '-entry', entry, '-fp-mode', host['fp_mode'], f'-O{host["optimization"]}']
+    compile_stage([str(compiler), str(wrapper_path), *options, '-target', 'cpp', '-o', str(cpp_path),
+                   '-reflection-json', str(reflection_path), '-depfile', str(depfile_path)])
+    build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
+    depfile_path.unlink()
+    emitted = cpp_path.read_text(encoding='utf-8')
+    if program['stage'] != 'compute':
+        # The source scan is lexical. A macro can still hide a call that selects its level from quad derivatives.
+        implicit = _IMPLICIT_LEVEL_CALL.search(emitted)
+        _require_cpu(implicit is None, 'Derivatives', program['id'],
+                     f"{implicit[1] if implicit else ''} selects its level from derivatives, which the CPU rasterizer "
+                     'does not evaluate; use SampleLevel or select a GPU target',
+                     location={'source': _program_source_label(program)})
+    code, phased = _lower_cpu_group(emitted, entry, workgroup_size, program['id'], host)
+    cpp_path.write_text(_adapt_cpu_range(code, entry, program['id']), encoding='utf-8')
+    flags = _prelude_arguments(prelude, host)
+    if phased:
+        if host['os'] == 'windows':
+            flags += ['-Xvisualstudio', '/std:c++20', '-Xvisualstudio', '/DLUDUS_CPU_PHASED']
+        else:
+            flags += ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-DLUDUS_CPU_PHASED',
+                      '-Xgenericcpp', '-fno-exceptions']
+    compile_stage([str(compiler), '-lang', 'cpp', str(cpp_path), *options, '-pass-through', 'genericcpp',
+                   '-target', host['target_format'], '-o', str(artifact_path), *flags])
     build.require(artifact_path.is_file(), 'Compiler', program['id'], 'CPU compiler produced no artifact library')
     artifact_bytes = artifact_path.stat().st_size
     _require_cpu(artifact_bytes <= host['max_artifact_bytes'], 'Capacity', program['id'],
@@ -1354,8 +1627,6 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     _require_cpu(CPU_KERNEL_FAILURE_SYMBOL.encode('ascii') in artifact_path.read_bytes(), 'Compiler', program['id'],
                  'the host C++ compiler ignored the checked kernel prelude; install the C++ compiler that the pinned '
                  'slangc selects by default (GCC or Clang on macOS and Linux, Visual Studio on Windows)')
-    build.verify_shader_dependencies(depfile_path, closure, source_dir, wrapper_path, program['id'])
-    depfile_path.unlink()
     (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
     return output_dir, artifact_name, reflection_path
 
@@ -1385,7 +1656,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                       luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=()):
     """Build and atomically publish CPU artifacts for one selected configuration.
 
-    Does not run any GPU compiler or enumerate GPU devices. Rejects unmet requirements
+    Does not run any GPU compiler or enumerate GPU devices; slangc only reflects the layout of Buffer records, so
+    that CPU and GPU kernels address the same bytes. Rejects unmet requirements
     for the whole configuration plan before compiling any stage. Preserves the prior
     `current.json` pointer on any error, stale input or cancellation.
     """
@@ -1398,7 +1670,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     lusl_style = lusl_style or os.environ.get('LUDUS_LUSL_STYLE') or 'strict'
 
     build.checkpoint(cancel)
-    snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, _ = (
+    snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, ray_profiles = (
         build.prepare_sources(
             manifest, helper, root=root, luslc=luslc, lusl_style=lusl_style, bounds_checks=bounds_checks,
             compiler=compiler, cancel=cancel, saved_buffer_layouts=saved_buffer_layouts,
@@ -1408,7 +1680,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     settings = value.get('settings', [])
 
     # Whole-plan admission BEFORE any stage compilation or output writes.
-    analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host, settings=settings)
+    analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host,
+                            settings=settings, ray_profiles=ray_profiles)
     _raise_if_violations(analysis)
 
     hash_file = build.ToolFileHashes()
@@ -1437,6 +1710,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
         generations.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.cpu-', dir=output) as stage_dir:
             stage_root = Path(stage_dir)
+            _, record_layouts = buffers.resolve_record_layouts(plans, snapshot, stage_root, compiler, cancel, build,
+                                                               programs, closures, schemas)
             hits = 0
             misses = 0
             loaded_keys = set()
@@ -1447,6 +1722,9 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 build.checkpoint(cancel)
                 program = programs[pid]
                 closure = closures[pid]
+                if program.get('native_graph_records'):
+                    program = {**program, 'ray_wrapper': buffers.define_record_storage(program, record_layouts, build,
+                                                                                       CPU_TARGET)}
                 wrapper_source, entry, workgroup_size = cpu_stage_wrapper(program, schemas)
                 used = {program['input'], *(binding['schema'] for binding in program.get('bindings', ()))}
                 if program['stage'] == 'vertex':

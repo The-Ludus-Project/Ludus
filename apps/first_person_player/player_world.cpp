@@ -1,5 +1,7 @@
 #include "player_world.h"
 
+#include <ludus/gameplay/playable_world/playable_rain.h>
+
 #include "player_file.h"
 #include "player_view.h"
 
@@ -233,7 +235,7 @@ bool PlayerWorld::Open(rhi::DeviceHandle device,
 
 bool PlayerWorld::HasAnimatedAtmosphere() const noexcept
 {
-    return Simulation.Clouds.IsActive() == true || mShouldAnimateAurora == true;
+    return Simulation.Weather.IsMounted() == true || mShouldAnimateAurora == true;
 }
 
 bool PlayerWorld::SampleEarthSky(float64 utcDays) noexcept
@@ -270,6 +272,7 @@ bool PlayerWorld::BuildView(const rhi::FrameTarget& target, float64 elapsed, rr:
     view.Depth = rr::DepthConvention::ReverseZ;
     view.WorldToClip = viewToClip * worldToView;
     view.Atmosphere = mAtmosphere;
+    view.Rain = MakePlayableRain(Snapshot.Rain, Simulation.Weather);
     view.ShouldRenderRasterWater = Scene.HasProceduralWater;
     Simulation.Clouds.Apply(view.Atmosphere);
     if (mShouldAnimateAurora == true)

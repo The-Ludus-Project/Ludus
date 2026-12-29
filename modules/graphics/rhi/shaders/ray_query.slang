@@ -79,7 +79,8 @@ bool IsOpacityAccepted(uint instance, uint primitive, float2 barycentrics)
     }
     return alpha * settings.x >= settings.y;
 }
-[numthreads(64, 1, 1)] void QueryMain(uint3 id : SV_DispatchThreadID) {
+[numthreads(64, 1, 1)] void QueryMain(uint3 id : SV_DispatchThreadID)
+{
     if (id.x >= parameters.x)
         return;
     float4 originWorld = rays[id.x * 3];
@@ -95,7 +96,10 @@ bool IsOpacityAccepted(uint instance, uint primitive, float2 barycentrics)
         flags |= RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
     // Offer even opaque candidates to the source filter. A rejected self-hit must
     // leave the rest of the interval open, including for first-hit visibility.
-    if (options.z != 0)
+    // In the RT3 World on Apple M5, mixing automatic opaque commits and filtered candidates
+    // lost hits even for duplicate closest rays. Metal requests explicit filtering across that
+    // dispatch. IsOpacityAccepted preserves opaque instances and the opaque primitive prefix.
+    if (parameters.y != 0 || options.z != 0)
         flags |= RAY_FLAG_FORCE_NON_OPAQUE;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(scene, flags, options.x, ray);

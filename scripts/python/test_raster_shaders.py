@@ -472,6 +472,11 @@ class RasterReflectionTests(unittest.TestCase):
         self.assertIn('@location(0) position_0',normalized);self.assertIn('@location(1) uv_0',normalized)
         self.assertIn('@location(3) uv_1',normalized)
         with self.assertRaisesRegex(RuntimeError,'differs from reflection'):wgsl_contract(code.replace('uv_0','unknown_0'),value,'vertex')
+        # Palette skinning also takes the vertex index; a second located parameter remains an error.
+        indexed=code.replace('(input : Input)','( input : Input, @builtin(vertex_index) vertexIndex_1 : u32)')
+        self.assertIn('@location(0) position_0',wgsl_contract(indexed,value,'vertex'))
+        with self.assertRaisesRegex(RuntimeError,'one reflected flat struct'):
+            wgsl_contract(code.replace('(input : Input)','(input : Input, @location(4) weight : f32)'),value,'vertex')
 
     def test_essl_stage_names_are_linked_by_verified_location(self):
         vertex='out vec2 vertex_uv; void main() { vertex_uv=vec2(0); }'
@@ -562,6 +567,18 @@ class RasterReflectionTests(unittest.TestCase):
         records['bindings'][1] = {'kind': 'shaderResource', 'index': 0, 'count': 1}
         with self.assertRaisesRegex(RuntimeError, 'one descriptor'):
             raster_interface(data, 'compute', metal=True)
+
+    def test_compute_only_slots_read_storage_but_never_write_it(self):
+        from compile_raster import RASTER_BINDING_COUNT, RASTER_COMPUTE_BINDING_COUNT
+        for index in range(RASTER_BINDING_COUNT, RASTER_COMPUTE_BINDING_COUNT):
+            with self.subTest(slot=index):
+                data = self.compute_fixture()
+                data['parameters'][0]['binding']['index'] = index
+                with self.assertRaisesRegex(RuntimeError, 'outside the bounded profile'):
+                    raster_interface(data, 'compute')
+                data['parameters'][0]['type']['access'] = 'read'
+                entry = raster_interface(data, 'compute')['entries'][0]
+                self.assertEqual((index, 'StorageRead', 8), (entry['binding'], entry['kind'], entry['size']))
 
     def test_fragment_storage_is_read_only_and_keeps_element_stride(self):
         data = self.compute_fixture()
@@ -881,6 +898,83 @@ class WgslFiniteConstantTests(unittest.TestCase):
             code = artifact.read_text()
         self.assertIn('bitcast<f32>', code)
         verify_wgsl_finite_constants(code)
+
+
+class GlslEsDerivativeTests(unittest.TestCase):
+    """WebGL renders bottom-up, so every GLSL ES path must reverse `ddy` and no other target may."""
+
+    SOURCE = '''#include "renderer_shadow_depth.slang"
+struct Varying { float4 Position : SV_Position; float Depth : TEXCOORD0; };
+[shader("vertex")] Varying VertexMain(uint index : SV_VulkanVertexID)
+{
+    float2 uv = float2(index & 1, index >> 1) * 2;
+    Varying output = { float4(uv * 2 - 1, 0, 1), uv.y };
+    return output;
+}
+[shader("fragment")] float4 FragmentMain(Varying input) : SV_Target { return EncodeShadowDepth(input.Depth); }
+'''
+
+    def test_only_the_vertical_derivative_operand_is_negated(self):
+        from compile_shader import reverse_vertical_derivatives
+        header = (0x07230203, 0x00010300, 0, 20, 0)
+        horizontal, vertical, width = (4 << 16 | 207, 2, 10, 5), (4 << 16 | 208, 2, 11, 5), (4 << 16 | 209, 2, 12, 5)
+
+        def pack(*instructions):
+            return struct.pack('<%dI' % (5 + 4 * len(instructions)), *header, *sum(instructions, ()))
+
+        unchanged = pack(horizontal, width)
+        self.assertEqual(reverse_vertical_derivatives(unchanged), unchanged)
+        reversed_module = reverse_vertical_derivatives(pack(horizontal, vertical, width))
+        words = struct.unpack('<%dI' % (len(reversed_module) // 4), reversed_module)
+        self.assertEqual(words, (0x07230203, 0x00010300, 0, 21, 0, *horizontal,
+                                 4 << 16 | 127, 2, 20, 5, 4 << 16 | 208, 2, 11, 20, *width))
+        with self.assertRaisesRegex(RuntimeError, 'truncated'):
+            reverse_vertical_derivatives(unchanged[:-2])
+
+    def test_every_translation_path_reverses_the_shadow_slope(self):
+        import re
+        import tempfile
+        tools = ROOT / 'out/shader-tools'
+        compiler, validator = tools / 'slang/bin/slangc', tools / 'spirv-tools/usr/bin/spirv-val'
+        translator = tools / 'spirv-cross/bin/spirv-cross'
+        if not all(tool.is_file() for tool in (compiler, validator, translator)):
+            self.skipTest('requires the pinned Linux shader tools')
+        from compile_graph_stage import translate_glsl
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            source = output / 'slope.slang'
+            source.write_text(self.SOURCE)
+            command = [sys.executable, str(ROOT / 'cmake/shaders/compile_shader.py'), '--raster',
+                       '--name', 'slope', '--source', str(source), '--output', str(output),
+                       '--vertex', 'VertexMain', '--fragment', 'FragmentMain', '--compiler', str(compiler),
+                       '--validator', str(validator), '--lock', str(ROOT / 'config/shader_toolchain.json'),
+                       '--spirv-cross', str(translator), '--spirv-cross-lock', str(ROOT / 'config/spirv_cross_toolchain.json'),
+                       '--include', str(ROOT / 'modules/graphics/renderer/shaders'),
+                       '--include', str(ROOT / 'modules/graphics/renderer/include/ludus/graphics/renderer/detail')]
+            subprocess.run(command, check=True)
+            raster = (output / 'slope.fragment.essl').read_text()
+            (output / 'fullscreen').mkdir()
+            source.write_text(self.SOURCE.replace('EncodeShadowDepth(input.Depth)', 'EncodeShadowDepth(input.Depth * scale.x)')
+                              + 'cbuffer Settings : register(b0) { float4 scale; };\n')
+            command.remove('--raster')
+            command[command.index('--output') + 1] = str(output / 'fullscreen')
+            subprocess.run(command, check=True)
+            fullscreen = (output / 'fullscreen/slope.fragment.essl').read_text()
+            module = output / 'slope.fragment.spv'
+            original = module.read_bytes()
+            subprocess.run([str(validator), '--target-env', 'vulkan1.1', str(output / 'slope.fragment.glsl-es.spv')], check=True)
+            graph, _, _ = translate_glsl(str(translator), module, output / 'artifact.essl', 'fragment')
+            for code in (raster, fullscreen, graph):
+                self.assertEqual(len(re.findall(r'\bdFdx\(\w', code)), 1)
+                self.assertEqual(re.findall(r'\bdFdy\(.', code), ['dFdy(-'])
+            # The Vulkan module and the WGSL keep the authored derivative.
+            self.assertEqual(module.read_bytes(), original)
+            self.assertNotEqual(original, (output / 'slope.fragment.glsl-es.spv').read_bytes())
+            direct = subprocess.run([str(translator), str(module), '--version', '300', '--es'], check=True, capture_output=True, text=True)
+            self.assertNotIn('dFdy(-', direct.stdout)
+            wgsl = (output / 'slope.fragment.wgsl').read_text()
+            self.assertIn('dpdy(', wgsl)
+            self.assertNotRegex(wgsl, r'dpdy\(+-')
 
 
 class NativeFloat64ShaderTests(unittest.TestCase):

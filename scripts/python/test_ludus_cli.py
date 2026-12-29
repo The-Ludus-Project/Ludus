@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import ludus_tools.cli as cli
-from ludus_tools.errors import EXIT_OK, EXIT_UNAVAILABLE
+from ludus_tools.errors import EXIT_FAILED, EXIT_OK, EXIT_UNAVAILABLE
 
 from test_ludus_tools import _make_sdk_tar, _manifest_json
 
@@ -59,6 +63,34 @@ class CliFlow(unittest.TestCase):
         g1 = self.root / "GameOne"
         self.assertEqual(self._run("project", "create", str(g1), "--name", "GameOne", "--engine", "0.1.0"), EXIT_OK)
         self.assertTrue((g1 / "ludus.project.json").is_file())
+
+    def test_archive_retries_require_explicit_repair(self):
+        # Host-tooling CI puts the freshly installed launcher on PATH.
+        launcher = shutil.which("ludus")
+        command = [launcher] if launcher else [sys.executable, "-m", "ludus_tools"]
+        env = dict(os.environ, PYTHONNOUSERSITE="1")
+        env.pop("PYTHONPATH", None)
+        if not launcher:
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parent)
+
+        def install(*args, status=EXIT_OK):
+            result = subprocess.run([*command, "--json", "--store", str(self.store), "sdk",
+                                     "install", "--archive", str(self.tar), *args],
+                                    cwd=self.root, env=env, capture_output=True)
+            self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
+            return json.loads(result.stdout)
+
+        installed = install()["installed"]
+        manifest = Path(installed["prefix"]) / "share/Ludus/LudusSdkManifest.json"
+        original = manifest.read_bytes()
+        manifest.write_bytes(b"{}")
+        for _ in range(3):
+            error = install(status=EXIT_FAILED)["error"]
+            self.assertEqual(error["code"], "SdkCorrupt")
+            self.assertIn("--repair", error["message"])
+            self.assertEqual(manifest.read_bytes(), b"{}")
+        self.assertEqual(install("--repair", "--digest", installed["digest"])["installed"], installed)
+        self.assertEqual(manifest.read_bytes(), original)
 
     def test_two_projects_one_sdk(self) -> None:
         self._run("--store", str(self.store), "sdk", "install", "--archive", str(self.tar))

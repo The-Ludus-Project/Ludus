@@ -96,6 +96,16 @@ public:
         return mImportSources;
     }
     [[nodiscard]] bool Save();
+    /// Simulate loss of the next Save or CommitImport response after the worker has published.
+    LUDUS_INLINE void DropNextPublicationResponseForTest() noexcept
+    {
+        LUDUS_ASSERT(CanStartOperation() == true);
+        mShouldDropPublicationResponse = true;
+    }
+    [[nodiscard]] LUDUS_INLINE const QString& GetPublicationNotice() const noexcept
+    {
+        return mPublicationNotice;
+    }
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool Dirty() const noexcept
     {
@@ -250,6 +260,12 @@ public:
     {
         return mImportedEntities;
     }
+    /// SceneCook's import_plan of the last import, empty unless its source was glTF. Pass it to
+    /// WorldDocument::ImportScene with Document().
+    [[nodiscard]] LUDUS_INLINE QJsonObject ImportPlan() const
+    {
+        return mImportPlan;
+    }
     /// Embedded viewport; borrowed for project render-graph binding.
     [[nodiscard]] LUDUS_INLINE PreviewViewport& GetViewport() noexcept
     {
@@ -315,6 +331,11 @@ private:
     bool PublishingCatalog_ = false;
     QByteArray Response_, SceneBytes_, CandidateCatalog_;
     QString OperationError_;
+    // The worker hands a verified revision to Completed independently of the JSON response.
+    QString mPublishedRevision;
+    QString mPublicationNotice;
+    bool mIsPublicationUnconfirmed = false;
+    bool mShouldDropPublicationResponse = false;
     QThread* Operate_ = nullptr;
     /// Browser builds run scene operations on the GUI thread from a queued timer.
     bool mIsOperationQueued = false;
@@ -336,6 +357,8 @@ private:
     [[nodiscard]] bool makeImportedEntities(const WorldDocument& world);
     /// Entities the import adds beside its cooked objects; see ImportedEntities().
     QJsonArray mImportedEntities;
+    /// Plan of the last accepted or pending operation; see ImportPlan().
+    QJsonObject mImportPlan;
     /// Start the cook of the presented derived scene when it is Pending and the operation thread is free.
     void startPlacementValidation();
     /// Settle a drained placement cook (GUI thread) and report it.
@@ -366,9 +389,17 @@ private:
     QThread Decode_;
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
+    WorldFoliageCache mPreviousFoliage;
     RenderScene Scene_;
     RenderScene PreviousScene_;
+    /// Whether the most recently completed preview frame authorizes the pending viewport wait.
+    [[nodiscard]] bool matchesPendingFrame() const noexcept;
+    /// Clear the pending viewport wait and release its matching validation request on RenderPreview.
+    void clearPendingViewportWait() noexcept;
     bool AwaitingViewport_ = false;
+    foundation::uint64 mPendingValidationRequest = 0;
+    foundation::uint64 mPendingWorldRevision = 0;
+    QByteArray mPendingSceneIdentity;
     /// PausePreview stopped the viewport; its stop does not roll back an operation awaiting its first frame.
     bool mIsPreviewPaused = false;
     QString Error_;

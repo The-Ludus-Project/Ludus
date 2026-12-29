@@ -8,7 +8,9 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 
@@ -32,7 +34,9 @@ constexpr StaticArray<renderer::WorldFeature, renderer::WORLD_FEATURE_COUNT> FEA
      renderer::WorldFeature::CloudLayer,
      renderer::WorldFeature::AnalyticSurfaces,
      renderer::WorldFeature::VoxelGrids,
-     renderer::WorldFeature::DistanceFields}};
+     renderer::WorldFeature::DistanceFields,
+     renderer::WorldFeature::Foliage,
+     renderer::WorldFeature::Rain}};
 
 renderer::AtmosphereDescription MakeAtmosphere()
 {
@@ -286,4 +290,267 @@ TEST_CASE("Ray kernels see the Atmosphere sky in place of the World environment 
     renderer::AtmosphereDescription invalid = atmosphere;
     invalid.DirectionToSunWorld = {};
     CHECK(tables.Resolve(invalid, eyeWorld, true, false, inputs) == rhi::RasterStatus::InvalidDescription);
+}
+
+TEST_CASE("Rain is bounded and anchored in World space, with a dry half-open overhang", "[renderer][rain]")
+{
+    constexpr usize CAPACITY = renderer::MAX_RAIN_PARTICLES;
+    StaticArray<renderer::WorldGridLine, CAPACITY> lines{};
+    constexpr math::Vector3 EYE{0, 1, 1};
+    renderer::RainDescription rain;
+    const auto build = [&](math::Vector3 eyeWorld) {
+        return renderer::BuildRainRibbons(rain, eyeWorld, {lines.GetData(), CAPACITY});
+    };
+    CHECK(build(EYE) == 0);
+    rain.Intensity = 1;
+    rain.ParticleBudget = renderer::MAX_RAIN_PARTICLES + 1;
+    CHECK(renderer::GetRainParticleCount(rain) == CAPACITY);
+    const usize outdoorCount = build(EYE);
+    REQUIRE(outdoorCount > 0);
+    const math::Vector3 start = lines[0].StartWorld;
+    const math::Vector3 end = lines[0].EndWorld;
+    REQUIRE(build({0.01F, 1, 1}) > 0);
+    CHECK(lines[0].StartWorld == start);
+    CHECK(lines[0].EndWorld == end);
+    rain.ParticleBudget = 0;
+    CHECK(build(EYE) == 0);
+    rain.ParticleBudget = CAPACITY;
+    CHECK(renderer::BuildRainRibbons(rain, EYE, {lines.GetData(), 1}) == 1);
+    rain.RoofBoundsWorld = {-5, -3, 0, 4};
+    rain.RoofYWorld = 3;
+    REQUIRE(build(EYE) < outdoorCount);
+    for (float32 drift : {0.0F, -4.0F, 4.0F})
+    {
+        rain.WindWorld = {drift, 0};
+        usize roofHits = 0;
+        usize floorHits = 0;
+        usize leaks = 0;
+        for (uint32 tick = 0; tick < 120; ++tick)
+        {
+            rain.PhaseSeconds = static_cast<float32>(tick) / 60;
+            const usize count = build(EYE);
+            for (usize i = 0; i < count; ++i)
+            {
+                const renderer::WorldGridLine& line = lines[i];
+                const bool isSplash = line.StartWorld.Y == line.EndWorld.Y;
+                const math::Vector3 point = isSplash == true ? (line.StartWorld + line.EndWorld) * 0.5F : line.EndWorld;
+                const bool isInside = point.X >= -5 && point.X < 0 && point.Z >= -3 && point.Z < 4;
+                if (point.Y < 0 || (point.Y < 3 && isInside == true))
+                {
+                    ++leaks;
+                }
+                if (isSplash == true)
+                {
+                    if (point.Y > 3)
+                    {
+                        ++roofHits;
+                        leaks += isInside == true ? 0U : 1U;
+                    }
+                    else
+                    {
+                        ++floorHits;
+                    }
+                }
+            }
+        }
+        CHECK(leaks == 0);
+        CHECK(roofHits > 0);
+        CHECK(floorHits > 0);
+    }
+    rain.PhaseSeconds = 0;
+    rain.ShouldSampleHeightMap = true;
+    CHECK(build(EYE) > 0);
+    rain.RoofYWorld = rain.GroundYWorld;
+    CHECK(renderer::IsValidRain(rain) == false);
+    CHECK(build(EYE) == 0);
+}
+
+TEST_CASE("Wet material stages are monotone, with a water interface at saturation", "[renderer][rain]")
+{
+    for (float32 porosity : {0.0F, 1.0F})
+    {
+        renderer::WetSurfaceResponse previous;
+        for (uint32 step = 0; step <= 1000; ++step)
+        {
+            const float32 wetness = static_cast<float32>(step) / 1000;
+            const renderer::WetSurfaceResponse response = renderer::ComputeWetSurfaceResponse(wetness, porosity);
+            const auto check = [](float32 prior, float32 current) {
+                REQUIRE(current >= prior);
+                REQUIRE(current <= 1);
+            };
+            check(previous.Darkening, response.Darkening);
+            check(previous.Smoothing, response.Smoothing);
+            check(previous.WaterInterface, response.WaterInterface);
+            check(previous.NormalFade, response.NormalFade);
+            check(previous.Puddle, response.Puddle);
+            if (step == 0 || porosity == 0)
+            {
+                CHECK(response.Darkening == 0);
+            }
+            if (step <= 200)
+            {
+                CHECK(response.Smoothing == 0);
+            }
+            if (step <= 250)
+            {
+                CHECK(response.WaterInterface == 0);
+            }
+            if (step <= 450)
+            {
+                CHECK(response.NormalFade == 0);
+            }
+            if (step <= 980)
+            {
+                CHECK(response.Puddle == 0);
+            }
+            previous = response;
+        }
+        CHECK(previous.Darkening == porosity);
+        CHECK(previous.Smoothing == 1);
+        CHECK(previous.WaterInterface == 1);
+        CHECK(previous.NormalFade == 1);
+        CHECK(previous.Puddle == 1);
+    }
+    // At normal incidence the water highlight dominates the saturated diffuse base. The raster lobe omits
+    // the oracle's internal walk. Compare that configuration, not an assertion of parity at all angles.
+    constexpr float32 ALBEDO = 0.6F;
+    constexpr float32 WATER_ROUGHNESS = 0.1F;
+    constexpr float32 WATER_F0 = 0.02F;
+    const renderer::WetSurfaceResponse response = renderer::ComputeWetSurfaceResponse(1, 1);
+    const float32 substrate = ALBEDO + response.Darkening * (ALBEDO * ALBEDO - ALBEDO);
+    const float32 alpha = WATER_ROUGHNESS * WATER_ROUGHNESS;
+    const float64 single = (static_cast<float64>(WATER_F0) / (4 * static_cast<float64>(alpha * alpha)) +
+                            static_cast<float64>(substrate * (1 - WATER_F0))) /
+                           math::kPi;
+    renderer::ReferenceBsdf coated;
+    coated.Scattering.Model = ludus::content::scene_format::MaterialModel::CoatedDiffuse;
+    coated.Scattering.AlphaU = alpha;
+    coated.Scattering.AlphaV = alpha;
+    coated.Scattering.CoatingEta = 1.33F;
+    coated.Scattering.CoatingThickness = 0.01F;
+    coated.BaseColor = {substrate, substrate, substrate};
+    renderer::ReferenceBsdfEvaluation evaluation;
+    constexpr math::Vector3 UP{0, 1, 0};
+    REQUIRE(renderer::EvaluateReferenceBsdf(coated, UP, UP, UP, evaluation) == rhi::RasterStatus::Ready);
+    const float64 layered = static_cast<float64>(evaluation.Value.X);
+    CAPTURE(single, layered);
+    CHECK(std::abs(single - layered) < 0.02 * layered);
+}
+
+TEST_CASE("Measure top-down rain interception against the authored eave", "[.rain-receivers]")
+{
+    constexpr usize CAPACITY = renderer::MAX_RAIN_PARTICLES;
+    constexpr usize TICKS = 120;
+    constexpr math::Vector3 OUTSIDE{0.75F, 1.6F, 3.8F};
+    constexpr math::Vector3 WINDOW{-2.5F, 1.6F, 1};
+    for (const math::Vector3 eyeWorld : {OUTSIDE, WINDOW})
+    {
+        for (float32 drift : {0.0F, -4.0F})
+        {
+            renderer::RainDescription rain;
+            rain.Intensity = 1;
+            rain.RoofBoundsWorld = {-5, -4, 0, 3};
+            rain.RoofYWorld = 3;
+            rain.WindWorld = {drift, 0};
+            StaticArray<renderer::WorldGridLine, CAPACITY> exact;
+            StaticArray<renderer::WorldGridLine, CAPACITY> sampled;
+            uint64 exactTime = 0;
+            uint64 sampledTime = 0;
+            usize leaked = 0;
+            usize lost = 0;
+            usize wrongSplashes = 0;
+            usize exposed = 0;
+            usize sheltered = 0;
+            usize roofHits = 0;
+            usize groundHits = 0;
+            usize peak = 0;
+            for (usize tick = 0; tick < TICKS; ++tick)
+            {
+                rain.PhaseSeconds = static_cast<float32>(tick) / 60;
+                rain.ShouldSampleHeightMap = false;
+                const uint64 start = ludus::foundation::time::NowTicks();
+                const usize count = renderer::BuildRainRibbons(rain, eyeWorld, {exact.GetData(), CAPACITY});
+                const uint64 split = ludus::foundation::time::NowTicks();
+                rain.ShouldSampleHeightMap = true;
+                const usize mapped = renderer::BuildRainRibbons(rain, eyeWorld, {sampled.GetData(), CAPACITY});
+                const uint64 end = ludus::foundation::time::NowTicks();
+                exactTime += split - start;
+                sampledTime += end - split;
+                peak = math::Max(peak, count);
+                // Trace a line at constant horizontal velocity back to y=3. A drop whose ray met the roof
+                // cannot reach the ground, even after it has drifted outside. The floor under the roof is dry.
+                const auto inside = [](math::Vector3 point) {
+                    return point.X >= -5 && point.X < 0 && point.Z >= -4 && point.Z < 3;
+                };
+                const auto classify = [&](const renderer::WorldGridLine& line, bool isSampled) {
+                    const bool isSplash = line.StartWorld.Y == line.EndWorld.Y;
+                    const math::Vector3 point =
+                        isSplash == true ? (line.StartWorld + line.EndWorld) * 0.5F : line.EndWorld;
+                    const float32 height = isSplash == true ? (point.Y > 3 ? 3.0F : 0.0F) : point.Y;
+                    const math::Vector3 intercept{point.X + drift * (height - 3) / 8, 3, point.Z};
+                    const bool isBlocked = height < 3 && (inside(point) == true || inside(intercept) == true);
+                    if (isSplash == true)
+                    {
+                        const bool isWrong = isBlocked == true || (height == 3 && inside(point) == false);
+                        if (isSampled == true)
+                        {
+                            wrongSplashes += isWrong == true ? 1U : 0U;
+                        }
+                        else
+                        {
+                            REQUIRE(isWrong == false);
+                            roofHits += height == 3 ? 1U : 0U;
+                            groundHits += height == 0 ? 1U : 0U;
+                        }
+                    }
+                    else if (isSampled == true)
+                    {
+                        leaked += isBlocked == true ? 1U : 0U;
+                    }
+                    else if (height < 3)
+                    {
+                        sheltered += isBlocked == true ? 1U : 0U;
+                        ++exposed;
+                        // Compare identical seeded trajectories; search only in the two eave-adjacent strips.
+                        if (point.X < -6 || point.X > 1 + math::Abs(drift) || point.Z < -5 || point.Z > 4)
+                        {
+                            return;
+                        }
+                        for (usize j = 0; j < mapped; ++j)
+                        {
+                            if (sampled[j].EndWorld == point)
+                            {
+                                return;
+                            }
+                        }
+                        ++lost;
+                    }
+                };
+                for (usize i = 0; i < count; ++i)
+                {
+                    classify(exact[i], false);
+                }
+                for (usize i = 0; i < mapped; ++i)
+                {
+                    classify(sampled[i], true);
+                }
+            }
+            CAPTURE(eyeWorld.X,
+                    drift,
+                    peak,
+                    exposed,
+                    sheltered,
+                    roofHits,
+                    groundHits,
+                    leaked,
+                    lost,
+                    wrongSplashes,
+                    exactTime / TICKS,
+                    sampledTime / TICKS);
+            CHECK(sheltered == 0);
+            CHECK(roofHits > 0);
+            CHECK(groundHits > 0);
+            CHECK(leaked + lost + wrongSplashes > 0);
+        }
+    }
 }

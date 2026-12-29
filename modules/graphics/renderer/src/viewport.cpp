@@ -43,9 +43,16 @@ struct RasterViewport::State final
     /// Borrowed debug overlay composed into the scene; null without one.
     OverlayRenderer* OverlaysOrNull = nullptr;
     PreparedOverlay Overlay{};
+    /// Whether Overlay came from UpdateWithOverlay, so this viewport releases it.
+    bool IsOverlayOwned = false;
+    /// Overlay of the pending candidate, always owned; null when the candidate has none.
+    OverlayRenderer* PendingOverlaysOrNull = nullptr;
+    PreparedOverlay PendingOverlay{};
     PreparedView View{};
     PreparedView PendingView{};
     bool HasPendingView = false;
+    /// Whether promoting the candidate replaces the current overlay, even with none.
+    bool ShouldReplaceOverlay = false;
     uint64 Owner = 0;
     uint32 Width = 0;
     uint32 Height = 0;
@@ -54,9 +61,60 @@ struct RasterViewport::State final
     ToneCurve Curve = ToneCurve::Reinhard;
     bool HasBackdrop = false;
     SpatialAntialiasing Antialiasing = SpatialAntialiasing::Off;
-    ~State() noexcept
+    /// Forget the current overlay, releasing it when this viewport owns it.
+    void DropOverlay() noexcept
+    {
+        if (IsOverlayOwned == true && OverlaysOrNull != nullptr)
+        {
+            static_cast<void>(OverlaysOrNull->Release(Overlay));
+        }
+        OverlaysOrNull = nullptr;
+        Overlay = {};
+        IsOverlayOwned = false;
+    }
+    /// Discard the pending view together with its overlay.
+    void DropCandidate() noexcept
     {
         static_cast<void>(SceneRenderer->Release(PendingView));
+        if (PendingOverlaysOrNull != nullptr)
+        {
+            static_cast<void>(PendingOverlaysOrNull->Release(PendingOverlay));
+        }
+        PendingOverlaysOrNull = nullptr;
+        PendingOverlay = {};
+        HasPendingView = false;
+        ShouldReplaceOverlay = false;
+    }
+    /// Status of the candidate as a whole: its view first, then its overlay.
+    [[nodiscard]] Status GetCandidateStatus() const noexcept
+    {
+        const Status view = SceneRenderer->GetStatus(PendingView);
+        return view == Status::Ready && PendingOverlaysOrNull != nullptr
+                   ? PendingOverlaysOrNull->GetStatus(PendingOverlay)
+                   : view;
+    }
+    /// Make the Ready candidate drawable, switching its view and overlay together.
+    void PromoteCandidate() noexcept
+    {
+        static_cast<void>(SceneRenderer->Release(View));
+        View = PendingView;
+        PendingView = {};
+        HasPendingView = false;
+        if (ShouldReplaceOverlay == true)
+        {
+            DropOverlay();
+            OverlaysOrNull = PendingOverlaysOrNull;
+            Overlay = PendingOverlay;
+            IsOverlayOwned = PendingOverlaysOrNull != nullptr;
+        }
+        PendingOverlaysOrNull = nullptr;
+        PendingOverlay = {};
+        ShouldReplaceOverlay = false;
+    }
+    ~State() noexcept
+    {
+        DropCandidate();
+        DropOverlay();
         static_cast<void>(SceneRenderer->Release(View));
         static_cast<void>(SceneRenderer->Release(Display));
         for (Presentation& display : SurfaceDisplays)
@@ -246,18 +304,14 @@ Status RasterViewport::Poll() noexcept
     }
     if (state.HasPendingView == true)
     {
-        const Status candidate = state.SceneRenderer->GetStatus(state.PendingView);
+        const Status candidate = state.GetCandidateStatus();
         if (candidate == Status::Ready)
         {
-            static_cast<void>(state.SceneRenderer->Release(state.View));
-            state.View = state.PendingView;
-            state.PendingView = {};
-            state.HasPendingView = false;
+            state.PromoteCandidate();
         }
         else if (candidate != Status::Pending)
         {
-            static_cast<void>(state.SceneRenderer->Release(state.PendingView));
-            state.HasPendingView = false;
+            state.DropCandidate();
             return candidate;
         }
     }
@@ -277,19 +331,64 @@ Status RasterViewport::Update(Snapshot snapshot, const ViewDescription& view, Vi
     {
         return status;
     }
-    static_cast<void>(mState->SceneRenderer->Release(mState->PendingView));
-    mState->HasPendingView = status == Status::Pending;
+    mState->DropCandidate();
+    mState->PendingView = candidate;
+    mState->HasPendingView = true;
     if (status == Status::Ready)
     {
-        static_cast<void>(mState->SceneRenderer->Release(mState->View));
-        mState->View = candidate;
-    }
-    else
-    {
-        mState->PendingView = candidate;
+        mState->PromoteCandidate();
     }
     report = candidateReport;
     return status;
+}
+Status RasterViewport::UpdateWithOverlay(Snapshot snapshot,
+                                         const ViewDescription& view,
+                                         OverlayRenderer* overlaysOrNull,
+                                         PreparedOverlay& inoutOverlay,
+                                         ViewReport& inoutReport) noexcept
+{
+    const Status setup = Poll();
+    if (setup != Status::Ready)
+    {
+        return setup == Status::Pending ? Status::NotReady : setup;
+    }
+    State& state = *mState;
+    if (overlaysOrNull != nullptr)
+    {
+        if (state.SceneFormat != rhi::RasterFormat::Rgba8Unorm)
+        {
+            return Status::Unsupported;
+        }
+        const Status overlay = overlaysOrNull->GetStatus(inoutOverlay);
+        if (Accepted(overlay) == false)
+        {
+            return overlay;
+        }
+    }
+    PreparedView candidate;
+    ViewReport candidateReport = inoutReport;
+    const Status status = state.SceneRenderer->PrepareView(snapshot, view, candidate, candidateReport);
+    if (Accepted(status) == false)
+    {
+        return status;
+    }
+    state.DropCandidate();
+    state.PendingView = candidate;
+    state.HasPendingView = true;
+    state.ShouldReplaceOverlay = true;
+    if (overlaysOrNull != nullptr)
+    {
+        state.PendingOverlaysOrNull = overlaysOrNull;
+        state.PendingOverlay = inoutOverlay;
+        inoutOverlay = {};
+    }
+    inoutReport = candidateReport;
+    const Status ready = state.GetCandidateStatus();
+    if (ready == Status::Ready)
+    {
+        state.PromoteCandidate();
+    }
+    return ready == Status::Ready ? Status::Ready : Status::Pending;
 }
 bool RasterViewport::HasPendingView() const noexcept
 {
@@ -376,8 +475,7 @@ Status RasterViewport::SetOverlay(OverlayRenderer* overlaysOrNull, PreparedOverl
     State& state = *mState;
     if (overlaysOrNull == nullptr)
     {
-        state.OverlaysOrNull = nullptr;
-        state.Overlay = {};
+        state.DropOverlay();
         return Status::Ready;
     }
     if (state.SceneFormat != rhi::RasterFormat::Rgba8Unorm)
@@ -389,6 +487,7 @@ Status RasterViewport::SetOverlay(OverlayRenderer* overlaysOrNull, PreparedOverl
     {
         return ready;
     }
+    state.DropOverlay();
     state.OverlaysOrNull = overlaysOrNull;
     state.Overlay = overlay;
     return Status::Ready;

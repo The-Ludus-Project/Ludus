@@ -181,6 +181,9 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_HALF_PLANE_QUERIES = 128U;
 /// Scene resource bit: the package declares the "Field" scene query provider, so interface v2 queries march the scene's
 /// bounded distance fields. Admitted like SCENE_RESOURCE_ANALYTIC_QUERIES, without a package version of its own.
 inline constexpr foundation::uint32 SCENE_RESOURCE_FIELD_QUERIES = 256U;
+/// Scene resource bit: the linked "Analytic" provider intersects planar masks. Set and used like
+/// SCENE_RESOURCE_HALF_PLANE_QUERIES.
+inline constexpr foundation::uint32 SCENE_RESOURCE_PLANAR_MASK_QUERIES = 512U;
 /// First generation carrying each pass's buffer-only scene dispatch work item count.
 inline constexpr foundation::uint32 SCENE_WORK_ITEMS_PACKAGE_VERSION = 39;
 /// First package whose deferred resolve blends a stabilized near directional region with its whole-scene region.
@@ -223,6 +226,12 @@ inline constexpr foundation::uint32 SPATIAL_ANTIALIASING_PACKAGE_VERSION = 55;
 inline constexpr foundation::uint32 SCENE_DOMAIN_PACKAGE_VERSION = 56;
 /// First package whose authored lit stages sample layered terrain materials.
 inline constexpr foundation::uint32 TERRAIN_LAYER_PACKAGE_VERSION = 57;
+/// First package carrying read-only external inputs (external_input.h). The cooker writes it only for a graph that
+/// declares one, and it implies every earlier capability. After the scene words follow a uint32 row count, up to
+/// MAX_EXTERNAL_INPUTS, and that many rows: Version, Stride, Count and TargetMask, one IDENTITY_BYTES layout digest for
+/// each set target in ascending ShaderTarget order, a uint32 name byte count and the name's UTF-8 bytes, zero-padded to
+/// four bytes and at most MAX_PASS_NAME_BYTES. Then each pass has MAX_PASS_EXTERNAL_INPUTS uint32 row indices.
+inline constexpr foundation::uint32 EXTERNAL_INPUT_PACKAGE_VERSION = 58;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.

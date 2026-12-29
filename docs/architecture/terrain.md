@@ -10,8 +10,9 @@ for inspection. Its visible mesh and surface image still rebuild in full.
 canonical tiled codec, CPU queries and mesh export alongside slope, drainage,
 wetness and material-rule kernels.
 [`Ludus::GraphicsTerrain`](../modules/graphics/terrain.md) draws an
-all-resident cooked revision with fixed patches and palette materials (T2). The
-separate runtime module, streaming renderer and physics adapter remain proposed. Sizes
+all-resident cooked revision with fixed patches and palette materials (T2).
+[Streamed terrain](../modules/graphics/terrain.md#stream-a-finest-detail-region)
+uses explicit finest-page sets and retained PhysicsCollision meshes (T5). Sizes
 and performance budgets are starting profiles and require measurements on the
 selected targets.
 
@@ -128,7 +129,7 @@ providers; no arrow permits a link cycle or a worker to mutate the world.
 | `modules/terrain/core`, `Ludus::Terrain` | Coordinates, immutable tile owners/views, topology, surface queries, bounds and CPU patch preparation | Base, Math, Containers |
 | `modules/terrain/content`, `Ludus::TerrainContent` | Terrain source schema, validation, recipe execution, codecs, cook manifests and loading | Terrain, Content, Parsing; Threading privately when used |
 | `modules/graphics/terrain`, `Ludus::GraphicsTerrain` ([T2 static adapter](../modules/graphics/terrain.md)) | Patch preparation, draw descriptions and GPU pages; visibility, detail cuts and retirement in later slices | ContentTerrain, GraphicsRhi |
-| Consumer-private physics adapter initially | Collision shapes, physical demand and tick-safe replacement | Terrain, selected physics API |
+| `Ludus::GameplayTerrain` | Bounded page admission, physical pins and tick-safe shape replacement | ContentTerrain, PhysicsCollision |
 | Editor-private terrain controller | Brush transactions, layers, undo, import UI and previews | TerrainContent, editor document/UI facilities |
 
 The [T0 in-tree implementation](../modules/content/terrain.md#canonical-tiled-terrain)
@@ -179,7 +180,11 @@ from `(0,0)` to `(1,1)` in every cell and upward triangle winding. Contact heigh
 is piecewise planar barycentric interpolation on those triangles. Bilinear
 height is a differently shaped surface inside a nonplanar cell; expose it only
 as an explicitly named field sample for tools/shading. Importers, queries and
-physics adapters must agree on the diagonal and hole convention.
+physics adapters must agree on the diagonal and hole convention. World terrain
+meshes, water sheets, landform guides and lake shores use the same diagonal, so
+foliage roots rest on the drawn ground between samples too. Worlds saved before
+this correction keep their sample heights; only the fold inside a nonplanar cell
+changes sides when they are opened.
 
 Use one height origin and quantum per terrain revision, with an explicit
 unsigned 16-bit or signed 32-bit encoding. Decode as origin plus quantum times
@@ -688,6 +693,9 @@ brush active. **Exit Terrain Edit** returns to ordinary selection.
 - **Paint** shows the available terrain materials, radius and strength. The
   brush previews the affected area on the selected surface. Material strokes
   get their own undo steps and preserve the authored heights.
+- **Paint Foliage…** is a separate viewport action. It grows and clears layers of
+  plants on the same terrain. See
+  [Paint foliage in World](foliage.md#paint-foliage-in-world).
 
 Source changes keep compatible edits in the same terrain coordinate domain.
 For example, regenerating a seed keeps a flatten stamp's target elevation as
@@ -858,8 +866,9 @@ Limits of this measurement:
   the viewport. Only the inspection revision reuses pages. Per-page viewport
   preparation and replacement belong to streamed pages in
   [T5](https://github.com/The-Ludus-Project/Ludus/issues/1202).
-- The inspection revision is not a physical revision. Committed collision
-  and the packaged runtime check are also T5.
+- The stroke test now passes the accepted revision to the
+  [streamed return route](../modules/graphics/terrain.md#measure-an-edited-return).
+  Editor inspection alone never changes gameplay collision.
 - Paint is a separate layer that leaves every height page unchanged. Its
   near-to-far colour check is part of the
   [layered terrain results](../modules/graphics/terrain.md#layered-terrain-results).

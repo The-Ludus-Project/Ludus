@@ -4,7 +4,8 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {PNG} from 'pngjs';
 import {installWebGlStateProbe} from './webgl_state_probe.mjs';
-import {exposeEditor, getImportedSlot, openProject, readSavedWorld, worldFile} from './editor_world_edit.mjs';
+import {exposeEditor, getImportedSlot, openProject, publishImport, traceWorldActions, waitForSavedWorld,
+  worldFile} from './editor_world_edit.mjs';
 
 const viewport = {width: 1440, height: 1000};
 const query = '?viewport-backend=webgl2';
@@ -38,21 +39,13 @@ async function seedWorld({context, click, importScene, open, rendered, output}) 
   const page = await context.newPage();
   try {
     await exposeEditor(page);
+    await traceWorldActions(page);
     await open(page, query, {beforeNewWorld: () => mount(page, click, true)});
-    await importScene(page, seedScene);
+    await publishImport(page, () => importScene(page, seedScene));
     await rendered(page);
     await click(page, 142, 157);
-    await page.waitForFunction(async name => {
-      try {
-        const file = await (await window.qaWorld.folder.getFileHandle(name)).getFile();
-        return JSON.parse(await file.text()).entities.filter(entity => entity.scene ||
-          entity.components?.renderable?.mesh?.startsWith('mesh/')).length === 2;
-      } catch (error) {
-        if (error.name === 'NotFoundError') return false;
-        throw error;
-      }
-    }, worldFile, {timeout: timeLimit});
-    const world = JSON.parse(await readSavedWorld(page));
+    const world = JSON.parse(await waitForSavedWorld(page,
+      saved => saved.entities.filter(entity => getImportedSlot(entity)).length === 2));
     const layouts = await page.evaluate(path => {
       const fs = window.qaEditor.FS;
       return fs.readdir(path).filter(name => name.endsWith('.json'))

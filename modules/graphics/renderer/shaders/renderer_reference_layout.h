@@ -3,9 +3,10 @@
 // Private GPU-compute RT1 ABI, shared verbatim by host dispatch/readback and
 // renderer_reference.slang. The packed scene and Parameters block reuse the GPU
 // preview layout (renderer_gpu_preview_layout.h) followed by a uint4 Band with
-// first row, exclusive end row and two reserved components. Strides count 16-byte words.
-// Update the kernel version when changing anything below.
-#define LUDUS_REFERENCE_KERNEL_VERSION 25
+// first row, exclusive end row, strand depth and strand pixel offset, then a uint4 LensLayout with the one-based start
+// of the optional thin-lens words and three reserved components. Strides count 16-byte words. Update the kernel version
+// when changing anything below.
+#define LUDUS_REFERENCE_KERNEL_VERSION 27
 
 #define LUDUS_REFERENCE_PARAMETERS_BINDING 0
 #define LUDUS_REFERENCE_SCENE_BINDING 1
@@ -162,6 +163,20 @@
 #define LUDUS_REFERENCE_MEDIUM_INCIDENT_SECOND_SLOT 4
 #define LUDUS_REFERENCE_MEDIUM_DISK_FIRST_SLOT 5
 #define LUDUS_REFERENCE_MEDIUM_DIRECTIONAL_SLOT 7
+// Thin lens (ReferenceThinLens; renderer-systems.md, "Thin-lens camera rays"): a camera ray draws its aperture point
+// from the two dimensions at LENS_FIRST, after every medium dimension. A pinhole draws none, so its addresses and
+// output are unchanged.
+#define LUDUS_REFERENCE_LENS_FIRST_DIMENSION                                                                           \
+    (LUDUS_REFERENCE_MEDIUM_FIRST_DIMENSION + LUDUS_REFERENCE_MEDIUM_DIMENSIONS * LUDUS_REFERENCE_MAX_DEPTH)
+#define LUDUS_REFERENCE_LENS_DIMENSIONS 2
+// LensLayout.x holds the one-based word offset of the lens words after the packed scene; zero is a pinhole. AXIS_X: the
+// unit world axis of the first blade vertex, with the aperture radius in world units in w. AXIS_Y: the axis completing
+// the aperture plane, with the reciprocal focus distance (zero at infinity) in w. FORWARD: the unit view axis, with the
+// blade count (zero for a circle) in w.
+#define LUDUS_REFERENCE_LENS_WORDS 3
+#define LUDUS_REFERENCE_LENS_AXIS_X_WORD 0
+#define LUDUS_REFERENCE_LENS_AXIS_Y_WORD 1
+#define LUDUS_REFERENCE_LENS_FORWARD_WORD 2
 // Probability that a skin vertex scatters below its surface; the remainder takes the surface lobes.
 #define LUDUS_REFERENCE_SUBSURFACE_EVENT_PROBABILITY 0.5
 // Probabilities of probing along the entry frame's normal and along each of its two tangents.
@@ -246,12 +261,19 @@
 // the pixel's dispatch status, word 2 indirect transport plus its validation failure code.
 #define LUDUS_REFERENCE_SUM_WORDS 3
 #define LUDUS_REFERENCE_PIXEL_WORDS 6
+// Strand kernels append the next ray, throughput and identity to the two sum planes.
+#define LUDUS_REFERENCE_STRAND_CONTINUATION_WORDS 3
 
 // Status words written by the reduction pass: (minimum samples, maximum samples,
 // committed pixels, invalid pixels), (closest, visibility, null BSDF, roulette),
-// (lowest failing pixel or INVALID_PIXEL, its depth, capacity failures, validation failure code).
-#define LUDUS_REFERENCE_STATUS_WORDS 3
+// (lowest failing pixel or INVALID_PIXEL, its depth, capacity failures, validation failure code),
+// (samples that lost a delta light behind solid glass, three reserved zeros).
+#define LUDUS_REFERENCE_STATUS_WORDS 4
 #define LUDUS_REFERENCE_INVALID_PIXEL 0xffffffff
+
+// Most dielectric triangles that one shadow segment of a delta light crosses; later ones block it as solid glass does.
+// This many index-1.5 panes at normal incidence transmit 0.6 % of the light.
+#define LUDUS_REFERENCE_MAX_SHADOW_INTERFACES 64
 
 #define LUDUS_REFERENCE_GROUP_WIDTH 64
 #define LUDUS_REFERENCE_STACK_SIZE 64
@@ -265,6 +287,8 @@
 #define LUDUS_REFERENCE_INVALID_FLAG 0x40000
 #define LUDUS_REFERENCE_COMMITTED_FLAG 0x80000
 #define LUDUS_REFERENCE_CAPACITY_FLAG 0x100000
+// Solid glass blocked a delta light of the sample (ReferenceCaptureInfo::GlassBlockedLightSamples).
+#define LUDUS_REFERENCE_GLASS_BLOCKED_FLAG 0x200000
 #define LUDUS_REFERENCE_DEPTH_SHIFT 24
 
 // Validation stages mirror ReferenceFailure; host assertions keep the ABI synchronized.

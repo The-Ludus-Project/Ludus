@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "python"))
+from webgpu_port import prepare_webgpu_port  # noqa: E402
 from formatting import format_source  # noqa: E402
 from engine import pinned_llvm_tool  # noqa: E402
 
@@ -39,13 +40,9 @@ def verify_sdk(sdk: Path, lock: dict[str, str]) -> tuple[Path, dict[str, str]]:
     version = run([str(emscripten / "em++"), "--version"])
     if not re.search(rf"\b{re.escape(lock['emscripten'])}\b", version):
         raise RuntimeError(f"Use Emscripten {lock['emscripten']}; see tools/webgpu-probe/README.md")
-    # Verify the vendored remote-port pin before allowing its automatic download.
-    port = (emscripten / "tools" / "ports" / "emdawnwebgpu.py").read_text()
-    if (f"_VERSION = '{lock['emdawnwebgpu']}'" not in port
-            or f"SHA512 = '{lock['emdawnwebgpu_sha512']}'" not in port):
-        raise RuntimeError("The SDK's Emdawnwebgpu version/checksum differs from the lock")
     env = os.environ.copy()
     env["PATH"] = str(emscripten) + os.pathsep + str(Path(tool("cmake")).parent) + os.pathsep + env["PATH"]
+    prepare_webgpu_port(ROOT, emscripten, lock, env)
     return emscripten, env
 
 
@@ -98,7 +95,7 @@ def main() -> int:
             raise RuntimeError("Cannot locate pinned WebGPU headers; build the probe first")
         run([pinned_llvm_tool(ROOT, "clang-tidy"), "--warnings-as-errors=*", str(source / "main.cpp"), "--", *flags,
              "--target=wasm32-unknown-emscripten", f"--sysroot={sysroot}",
-             "-DEMSCRIPTEN", "-isystem", str(sysroot / "include" / "compat"),
+             "-isystem", str(sysroot / "include" / "compat"),
              "-isystem", str(sysroot / "include" / "c++" / "v1"),
              "-isystem", str(headers[0].parent.parent)], env=env)
     else:

@@ -24,6 +24,8 @@
 
 int ExerciseInstalledWorld() noexcept;
 bool ExerciseInstalledWorldQuery() noexcept;
+bool ExerciseInstalledWorldData() noexcept;
+bool ExerciseInstalledWorldElements() noexcept;
 int ExerciseInstalledWorldGraph() noexcept;
 int ExerciseInstalledNetwork() noexcept;
 int ExerciseInstalledUi() noexcept;
@@ -37,6 +39,7 @@ int ExerciseInstalledPersistence() noexcept;
 bool ExerciseInstalledStrings() noexcept;
 bool ExerciseInstalledStringDictionary() noexcept;
 bool ExerciseInstalledFoliagePages() noexcept;
+bool ExerciseInstalledSprites() noexcept;
 bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledVoxel() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
@@ -60,8 +63,10 @@ bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
+bool ExerciseInstalledPhysicalCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
+bool ExerciseInstalledCameraVisibility() noexcept;
 bool ExerciseInstalledSequencer() noexcept;
 bool ExerciseInstalledAnimation() noexcept;
 bool ExerciseInstalledAnimationCodec() noexcept;
@@ -239,6 +244,8 @@ constexpr int ENVIRONMENT_PACK_FAILURE = 120;
 constexpr int WORLD_CELLS_FAILURE = 121;
 /// Exit code when the installed ambience targets do not generate, encode or mix a zone.
 constexpr int AMBIENCE_FAILURE = 122;
+/// Exit code of the installed sprite check.
+constexpr int SPRITES_FAILURE = 123;
 
 constexpr bool PrimitiveContract(ludus::foundation::usize increment = 1) noexcept
 {
@@ -282,7 +289,7 @@ int main()
     {
         return 91;
     }
-    if (ExerciseInstalledCamera() == false)
+    if (ExerciseInstalledCamera() == false || ExerciseInstalledPhysicalCamera() == false)
     {
         return 41;
     }
@@ -293,6 +300,10 @@ int main()
     if (ExerciseInstalledCameraCollision() == false)
     {
         return 112;
+    }
+    if (ExerciseInstalledCameraVisibility() == false)
+    {
+        return 117;
     }
     if (ExerciseInstalledSequencer() == false)
     {
@@ -373,6 +384,10 @@ int main()
     if (ExerciseInstalledFoliagePages() == false)
     {
         return 109;
+    }
+    if (ExerciseInstalledSprites() == false)
+    {
+        return SPRITES_FAILURE;
     }
     if (ExerciseInstalledWeather() == false)
     {
@@ -527,6 +542,16 @@ int main()
     {
         constexpr int WORLD_QUERY_FAILURE = 123;
         return WORLD_QUERY_FAILURE;
+    }
+    if (ExerciseInstalledWorldData() == false)
+    {
+        constexpr int WORLD_DATA_FAILURE = 124;
+        return WORLD_DATA_FAILURE;
+    }
+    if (ExerciseInstalledWorldElements() == false)
+    {
+        constexpr int WORLD_ELEMENTS_FAILURE = 125;
+        return WORLD_ELEMENTS_FAILURE;
     }
     if (const int graphResult = ExerciseInstalledWorldGraph(); graphResult != 0)
     {

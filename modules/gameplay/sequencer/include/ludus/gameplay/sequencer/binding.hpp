@@ -8,6 +8,7 @@
 #include <ludus/foundation/identity/uuid.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/physical_camera.hpp>
 #include <ludus/gameplay/sequencer/sequence.hpp>
 #include <ludus/gameplay/sequencer/time.hpp>
 
@@ -51,7 +52,8 @@ enum class SequenceBindingKind : foundation::uint8
 };
 
 /// The one value a track writes. Object channels replace parent-local values;
-/// camera channels replace a sequence camera's rigid world pose or lens.
+/// camera channels replace a sequence camera's rigid world pose, lens or one physical setting.
+/// A camera with physical settings takes the physical channels and rejects CameraLens; others do the reverse.
 enum class SequenceChannel : foundation::uint8
 {
     Translation,    ///< Object parent-local translation; SequenceVectorKey values in world units.
@@ -61,6 +63,16 @@ enum class SequenceChannel : foundation::uint8
     CameraPosition, ///< Sequence camera float64 world position; SequencePositionKey values.
     CameraRotation, ///< Sequence camera local-to-world orientation; SequenceRotationKey values.
     CameraLens,     ///< Sequence camera lens; SequenceLensKey values.
+    /// Physical camera focal length in millimetres; SequenceOpticsKey values. Its settings must author a focal length.
+    CameraFocalLength,
+    /// Physical camera f-number; SequenceOpticsKey values.
+    CameraFNumber,
+    /// Physical camera exposure time in seconds; SequenceOpticsKey values. Its settings must author an exposure time.
+    CameraExposureTime,
+    /// Physical camera ISO speed; SequenceOpticsKey values.
+    CameraIso,
+    /// Physical camera focus distance in world units, or infinity; SequenceOpticsKey values.
+    CameraFocusDistance,
 };
 
 /// The World a sequence was authored against. A nil document and an unpinned
@@ -91,6 +103,11 @@ struct SequenceBinding final
     std::string_view LegacyKey = "";
     /// SequenceCamera only: valid base camera, including output and revision metadata.
     camera::CameraSample Camera{};
+    /// SequenceCamera only: whether Physical and its channels define the lens; Camera.Lens then supplies the
+    /// perspective projection and clip planes.
+    bool HasPhysicalSettings = false;
+    /// Valid settings when HasPhysicalSettings; the defaults otherwise.
+    camera::PhysicalCameraSettings Physical{};
 };
 
 /// One channel writer. Exactly the key view that matches Channel is nonempty;
@@ -116,6 +133,8 @@ struct SequenceTrack final
     foundation::BorrowedView<const SequenceVisibilityKey> VisibilityKeys{nullptr, 0};
     /// CameraLens keys.
     foundation::BorrowedView<const SequenceLensKey> LensKeys{nullptr, 0};
+    /// Keys of a physical camera channel, CameraFocalLength to CameraFocusDistance.
+    foundation::BorrowedView<const SequenceOpticsKey> OpticsKeys{nullptr, 0};
 };
 
 /// One camera-selection interval [StartTick, EndTick) in authored ticks.
@@ -172,6 +191,8 @@ struct SequenceDiagnostic final
     foundation::uint64 OtherTrackId = 0;
     /// The camera interval or scene target involved, or SEQUENCE_NO_INDEX.
     foundation::usize Index = SEQUENCE_NO_INDEX;
+    /// InsufficientPrecision only: the float32 spacing at the object's largest world coordinate, in world units.
+    foundation::float64 AchievableResolutionWorld = 0;
 };
 
 /// One object the scene adapter can bind, valid for one scene revision.
@@ -192,6 +213,9 @@ struct SequenceSceneTarget final
     bool CanWriteVisibility = false;
     /// Frozen parent-local base transform used for unanimated channels.
     foundation::math::TransformTRS BaseTransformLocal{};
+    /// Fixed linear map between the parent-local translation and the rotation and scale: an adapter's import
+    /// basis, which may hold shear that no TRS can. Tracks never write it.
+    foundation::math::Matrix3 BasisLocal = foundation::math::Matrix3::Identity();
     /// Frozen base render inclusion used when visibility is unanimated.
     bool IsBaseVisible = true;
     /// Index of the parent target in the same catalog, or SEQUENCE_NO_INDEX for a root.

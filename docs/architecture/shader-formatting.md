@@ -58,24 +58,24 @@ binding order, reflection or render-graph execution.
 
 | Boundary | Current evidence | Proposed responsibility |
 | --- | --- | --- |
-| LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` keeps authored statement breaks and aligns multiline named bindings. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
-| Slang | `CodeFormatter` in `apps/editor/src/code_formatter.cpp` publishes clang-format replacement ranges. `scripts/python/formatting.py` works around the interpretation of `[noinline]`. | Share the Slang policy, translation tests and syntax guards between repository checks and the editor. Keep C++ policy independent. |
-| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` replaces the entire buffer and clamps offsets. | Send both shader paths through the same revision-checked edit transaction. |
+| LUSL | `FormatSource` in `modules/tooling/shader_language/src/formatter.cpp` packs calls and returns verified whitespace edits and protected spans. `formatter_tests.cpp` checks repeat formatting. | Extend the shared library with layout choices, ranges, diagnostics and an edit map. Use it from `luslc format`, LSP and the editor. |
+| Slang | `scripts/python/ludus_tools/slang_format.py` holds the style translation and syntax guards. The editor, repository checks and installed SDK run it. `tests/slang_format/cases.json` checks that they agree. | Keep one adapter for documents and ranges. Keep C++ policy independent. |
+| Editor | `FormatLuslDocument` in `apps/editor/src/lusl_formatting.cpp` publishes whitespace edits and maps each view's cursors and folds by token. `ShaderFormatting` in `shader_formatting.cpp` sends Slang through the same transaction. | Keep both shader paths on the one revision-checked edit transaction. |
 | SDK and CI | The installed `luslc` can check or write sources. Projects can include generated views and copied templates. | Ship the resolver with the tools. Resolve from each authored file and avoid mass rewrites of existing packages. |
 
 A local probe with clang-format 23.1.3 reproduced the three-line layout
 with the preset below. The same experiment on a call from
 `conditional_restir/main_shaders/shade.lusl` changed `outHit => primary` to
 `outHit = > primary`. Keep LUSL away from the C++ parser even when the file
-looks like Slang. The installed LUSL service preserved both the token and
+looks like Slang. The earlier LUSL service preserved both the token and
 the original SampleKnife breaks. These observations establish the gap.
 They do not qualify a new formatter.
 
 ## Configuration resolution
 
-The [version 1 resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
+The [project resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
 ships with the shader tools. That guide lists its YAML subset, filesystem
-limits and the options the current printer consumes. The inspector, watcher
+limits and the options the current printers consume. The inspector, watcher
 integration and additional layout rules below remain planned.
 
 The minimum project configuration is a single YAML mapping in `.lusl-format`.
@@ -219,6 +219,8 @@ BasedOnStyle: Ludus
 Ludus:
   Inheritance:
     UnsupportedOptions: Warn
+  Slang:
+    StyleSource: Shader
   Wrapping:
     MaxAlignmentColumn: 80
     PreferFewerLines: true
@@ -441,22 +443,90 @@ markers. A selected range cannot bypass them.
 
 ## Slang adapter
 
-Translate only supported properties into an explicit pinned style and pass
-the source filename and contents to a supervised formatter. Use the same
-version check, `[noinline]` handling, include protection, unchanged qualifier
-order and override semantics for the editor and repository tooling. Validate
-replacement boundaries against the original Slang tokens. Prevent a downstream
-comment pass from touching protected ranges. Where exact translation is
-unavailable, identify the affected option and offer a supported alternative.
-Never claim byte parity between *different* languages.
+`scripts/python/ludus_tools/slang_format.py` is the one Slang formatter. The
+editor starts it for **Format Document** and **Format Selection or Statement**,
+`formatting.py` imports it for the
+repository checks and the SDK installs it. The
+[user guide](../modules/tooling/shader-language.md#format-slang) covers its
+commands, style order and messages.
 
-Keep process startup off the input path. Compare a warm bounded worker using
-a pinned formatter library with the existing subprocess adapter before adding
-a packaging dependency. A persistent supervisor launching a new child per
-request still incurs startup cost. Keep an asynchronous explicit-format path
-and expose unavailable capabilities when the matching tool cannot run.
-Offer **Choose Formatter** or the pinned setup instructions. Never fall back
-to the other language. Preserve generated-source ownership and C++ checks.
+clang-format reads Slang as C++, so the adapter prepares the text and checks
+what comes back.
+
+1. Split the source into tokens, comments and directives. Refuse LUSL,
+   generated sources and unbalanced brackets before a tool starts.
+2. Give each construct that C++ reads differently a stand-in of the same width.
+   A declaration attribute such as `[noinline]` becomes a comment, a
+   `spirv_asm` block becomes one name, `public` and `private` become comments,
+   and a type that ends its line gets the semicolon Slang omits.
+3. Run clang-format with an explicit style. The resolver's compatible options
+   come first. The protected options follow, so no project can turn on include
+   sorting, qualifier reordering or token insertion.
+4. Split the result the same way and require the same tokens in the same order.
+   Take only the space between tokens from it. Anything else is an error that
+   names the line, and the source stays as it was.
+
+For a range, clang-format still lays out the whole document, with
+`ReflowComments: Never` so every comment stays comparable. `FormatSlangSelections`
+in the shader library then finds the complete units exactly as it does for LUSL
+and takes the new space only from inside them. clang-format's own `--lines` is
+not used: it works on lines, so it can reach a neighboring statement and cannot
+refuse a selection that cuts through one. The adapter pipes its layout to
+`luslc format --layout-stdin`; the editor calls the function in process.
+
+`tests/slang_format/cases.json` holds the shared cases. The Python tests, the
+editor tests and `tests/sdk_consumer/verify_slang_format.py` run all of them, so
+a difference between the source, editor and installed adapters fails a test.
+The adapter never claims to match the LUSL printer. A shader rule without a
+clang-format equivalent is reported with its nearest option. Formatting C++
+does not go through the adapter.
+
+### Process or library worker
+
+The adapter starts a process for each request. The alternative is a persistent
+worker linked to clang-format's library, which the comparison below includes as
+a prototype. Every case formats the same text, and both routes returned the
+same bytes.
+
+| Document | Editor request | Warm adapter, process | Warm adapter, library | Library alone |
+| --- | ---: | ---: | ---: | ---: |
+| 48 lines, 1.7 KiB | 55 / 56 / 57 ms | 13 / 14 / 14 ms | 1.8 / 2.0 / 2.1 ms | 0.5 / 0.6 / 0.6 ms |
+| 396 lines, 22 KiB | 72 / 73 / 74 ms | 31 / 32 / 33 ms | 17 / 18 / 21 ms | 4.3 / 4.4 / 4.5 ms |
+| 1,656 lines, 82 KiB | 160 / 161 / 162 ms | 118 / 121 / 125 ms | 100 / 103 / 106 ms | 40 / 41 / 42 ms |
+
+Each cell is p50 / p95 / p99 of 100 requests after five unrecorded ones, with no
+timeout and no omitted sample. The editor also checks the tool's version before
+each request, which adds 51 / 53 / 53 ms. Resolving the style takes under 2 ms.
+The largest process of a request held 77 MiB. The prototype held 20 MiB and is
+a 3.4 MB program. Stopping the adapter and a stuck clang-format took 1.3 ms at
+p50 and 1.4 ms at most in 20 cancellations, and a 250 ms deadline reported its error after 292 ms.
+The host was a four-processor Linux cloud machine with clang-format 23.1.8 and
+Python 3.13.18. It is not an editor reference host. The
+[raw results](../development/slang-formatting-measurements.json) record source
+and adapter hashes. The recorded revision is the commit the change is based on.
+
+**Decision.** Keep the process. An explicit command runs off the input path and
+finishes in about 0.1 to 0.2 s, so a packaged library would add a per-platform
+binary to save time nobody waits for. It would also leave most of the cost in
+place, because Python starts for each request. Formatting while typing (SF7)
+changes that. At 40 ms for 82 KiB, the library alone already misses the
+full-document budget below, so SF7 needs a persistent adapter **and** ranges
+before it can format Slang automatically.
+
+Repeat the measurement on an idle machine. The `--llvm-prefix` option needs the
+LLVM development package and is optional.
+
+```bash
+python3 scripts/python/measure_slang_format.py --clang-format clang-format-23 --luslc <luslc> --llvm-prefix /usr/lib/llvm-23 --json measurements.json
+```
+
+One request runs per document. A newer one replaces the request that waits, and
+runs when the active one ends. Cancelling, closing the document or reaching the
+deadline stops the adapter together with its clang-format and leaves the draft
+unchanged. The adapter leads a process group on Linux and macOS, and joins a
+job object that ends with it on Windows. This follows LLVM's [LibFormat](https://clang.llvm.org/docs/LibFormat.html)
+and [ClangFormat](https://clang.llvm.org/docs/ClangFormat.html) documentation.
+Thanks to their authors.
 
 ## Editing contract
 
@@ -490,6 +560,19 @@ view and a non-ASCII prefix. Check the main workspace and shader tabs.
 Expose equivalent range edits over LSP with the negotiated position encoding.
 The CLI, editor and LSP must agree for the same language, contents, root,
 style, range and tool version.
+
+**Delivered (SF6).** The commands and both default shortcuts work for LUSL and
+Slang in the graph source view, its shader tabs and shader files opened from the
+Project Explorer. `luslc format --range`, the Slang adapter's `--range` and the
+LUSL language server's range requests give the same edits; see
+[Format a selection or statement](../modules/tooling/shader-language.md#format-a-selection-or-statement)
+and [Format shader source](../development/render-graph-authoring.md#format-shader-source).
+`CodeWhitespaceMap` pairs the two texts token by token, so each view maps its own
+cursors, folds and scroll position on the edit, Undo and Redo. **Limits.** Slang's
+language server is `slangd`, which Ludus does not extend, so other editors get
+Slang ranges from the adapter instead of LSP. When Format Document reflows a
+Slang block comment, the marks inside it change; that edit places cursors by
+offset.
 
 ## Automatic formatting
 

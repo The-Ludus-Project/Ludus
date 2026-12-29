@@ -540,6 +540,238 @@ camera-relative projection and bound clock precision for long sessions.
 Invalidate optional previous-pose history on a clock or revision change.
 Calm reproduces rest pose, including on an explicitly reported lower profile.
 
+### Submit a cooked stand
+
+Read the page set against the accepted terrain binding with
+`ReadFoliagePageSet`. For each species key and variant, call `ExtractFoliage`
+with the sample spacing, World origin at lattice height zero and the remaining
+page and byte budgets. Charge the returned `FoliageResidency` once per shared
+stand. The owner copies transforms, ranks, keys and page runs. Its source may
+then expire. An empty variant needs no draw. A failed extraction preserves
+both the previous owner and its accounting.
+
+Use one `RenderGraphItem` per static mesh part. Set `FoliageOrNull` to the
+address of the stand owner and keep the item transform at identity. Share
+the same owner between bark and leaves. Set `FoliageLodMesh` and a positive
+`FoliageLodPixels` together for a single-material coarse part. Both levels
+use the near part's material. Advance the geometry revision on replacement.
+The default material graph accepts rigid opaque and masked parts. Keep
+the default solid draw family and set `SceneShaderMaterial::IsAlphaMasked`
+and `AlphaCutoff` on a leaf material. The separate static masked technique
+requires its own per-draw uniforms and is outside this profile. Ray and
+visibility-buffer graphs reject the stand. Dynamic diffuse probes also
+return `Unsupported` because their geometry builder cannot yet expand the
+placement transforms. Turn off dynamic probes before submitting the stand. Query
+`GetWorldFeatureSupport(programs, WorldFeature::Foliage)` before submitting.
+A lower-level player sets `SceneItem::FoliageOrNull` and uses `CreateSnapshot`
+and `PrepareView` on the portable raster profile.
+
+Set `EnableLod`, `LodWidth` and `LodHeight` from the physical viewport.
+For standalone views, pass the last accepted view of the same snapshot
+in `PreviousFoliageView`. For camera-only graph updates, keep a stable
+nonzero content revision until a non-camera input changes. The graph
+then carries the previous view automatically. A zero revision requests
+a fresh snapshot and loses the LOD history. Keep the accepted view
+until its replacement is ready. Density affects only stands
+extracted with `IsCosmetic`. `FoliageDensity` caps the fraction retained.
+A positive `FoliageDensityPixels` also caps it by projected diameter divided
+by that threshold. Light views retain the full authored casters. The
+addressed random rank uses the domain, layer, signed cell and slot.
+
+`Limits::FoliageInstances` counts submitted rows, including each mesh part.
+`FoliageUploadBytes` limits their upload per view and per deferred shadow
+atlas. Draw packet capacity remains separate. An exhausted limit returns
+`CapacityExceeded` before upload. Reduce the eligible stand, lower cosmetic
+density, or increase the relevant limit and the backing storage budget.
+The caller owns publication of matching terrain and stand revisions.
+
+For a standalone pick, use the same view and mesh selection with
+`ShouldEncodePicking` on a black linear RGBA8 target. Use `renderer_flat`
+or `renderer_material` with the same mask, UVs and cutoff. Supply
+`ViewReport::FoliageKeysOrNull` and `DetailCapacity` for all visible
+instances. Zero is background. For any other RGB value, subtract one from
+`R + 256 G + 65536 B` to index the returned keys. A key persists across
+views even when the pixel index changes.
+
+### Direct raster measurements
+
+The hidden `[foliage-stress]` case in `ludus_renderer_render_tests` encodes
+250,000 roots in 64 pages of 32 m, centred on the origin. It draws a
+single-triangle mesh across the stand and clips the left edge. The mixed
+case alternates two species and selects an authored smaller triangle on
+the second. The control submits intersecting pages whole. The test compares
+all RGBA bytes and requires visible green pixels. Run `[foliage]` separately
+for default graph color, depth and picking, and run the section
+`a cooked caster outside the camera still shadows the receiver` in the
+mesh area light test for the independent light view.
+
+Measured on Linux x86-64 with Mesa 25.0.7 software Vulkan, Clang 23
+Development, 1920 × 1080, one warm-up followed by 20 frames. Times are
+milliseconds, p50 / p95. CPU covers prepare and submit. Device timestamps
+cover the acquired frame including clear and exclude readback. These are
+absolute costs for the flat stand. The incremental physical GPU budgets
+below still require a matching terrain-only control and physical hardware.
+
+| Species | View | Cull | Draws | Instances | CPU ms | Device ms | Green pixels |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| One | Stand | Individual | 1 | 250,000 | 32.01 / 36.64 | 114.64 / 135.35 | 157,125 |
+| One | Stand | Page | 1 | 250,000 | 31.20 / 40.81 | 119.76 / 154.79 | 157,125 |
+| One | Edge | Individual | 1 | 16,500 | 4.72 / 5.64 | 7.01 / 9.20 | 10,475 |
+| One | Edge | Page | 1 | 29,000 | 4.10 / 6.11 | 10.67 / 15.87 | 10,475 |
+| Mixed | Stand | Individual | 2 | 250,000 | 43.97 / 65.87 | 123.93 / 179.08 | 100,375 |
+| Mixed | Stand | Page | 2 | 250,000 | 54.04 / 74.57 | 123.66 / 204.58 | 100,375 |
+| Mixed | Edge | Individual | 2 | 16,500 | 7.28 / 12.45 | 9.11 / 13.50 | 6,737 |
+| Mixed | Edge | Page | 2 | 29,000 | 5.50 / 9.66 | 14.68 / 20.03 | 6,737 |
+
+Individual culling at the edge saves 12,500 instances and 2,400,000
+upload bytes at constant draw count. It costs more median CPU time in
+both edge views. Keep the individual test on intersecting pages and skip
+it on contained pages. Each visible row costs 192 bytes, or 48,000,000
+bytes across the stand. The mesh allocation stays at 252 bytes for one
+mesh and 504 for two through snapshot creation. Peak logical RHI resource
+bytes were 48,000,252 and 48,000,504. Renderer host storage reached
+51,851,536 bytes excluding the extracted arrays. The green pixel counts
+measure final coverage only. This test does not measure masked overdraw.
+
+The installed SDK's `renderer.html?foliage&backend=webgpu` and
+`backend=webgl2` cases in `renderer-browser-test.mjs` compare three visible
+placements and a gap against four individual draws, including one beyond
+the clip volume. Pinned Chromium 140.0.7339.186 with SwiftShader matched
+both images over the two backends and completed 120 frames per case.
+Set `LUDUS_TEST_FOLIAGE=1` on the native SDK renderer consumer for the
+same scene and add `LUDUS_TEST_FOLIAGE_REFERENCE=1` for individual draws.
+Add `LUDUS_TEST_FOLIAGE_COARSE=1` or the browser's `coarse` query flag
+to enter the same 20 px threshold from below. Both paths check placement
+keys and the retained silhouette at 19.2 px. The editor preview fixture
+shares this stand, these meshes and thresholds. The portable browser
+checks cover flat instancing. They do not exercise deferred shadows,
+material cutouts or the native timing queries.
+
+### Ground-level cost and coverage
+
+The third `[foliage-stress]` route fills a 256 m square on a 0.5 m
+lattice. Two intersecting paths, a 16 m terrain hole and a rectangular
+exclusion leave exactly 250,000 placements. This synthetic input exercises
+the page writer, reader and World extraction. It bypasses procedural
+seeding. The smaller grass test below also exercises the cook.
+
+From 1.6 m up, move from z = 12 to 7 m along the path in 0.5 m steps
+and back, facing (0, 0, −32). Run the identical poses with terrain alone.
+Each frame draws terrain, then opaque red triangles, then green masked
+blades with a two-texel mask and an 8 px LOD threshold. Keep color and
+depth between passes. Each pass has a nonblank color probe. Measure one
+warm-up and 20 poses at 1920 × 1080. The camera retains the last ready
+view while preparing the next one.
+
+| Work | CPU ms p50 / p95 | Device ms p50 / p95 |
+| --- | ---: | ---: |
+| Terrain | 0.14 / 0.20 | 27.87 / 51.55 |
+| With both species | 93.28 / 152.49 | 188.78 / 237.25 |
+| Increment per paired pose | 93.14 / 152.35 | 160.71 / 227.03 |
+| Opaque pass, one triangle per instance | — | 76.22 / 116.45 |
+| Masked pass, two near triangles or one far | — | 82.61 / 105.10 |
+
+These software Vulkan measurements shared four virtual CPUs with a build.
+Per-pose increments clamp negative differences to zero. Both p95 values
+exceed the reference targets. The adapter runs rasterization on the CPU,
+so these measurements cannot isolate a physical GPU bottleneck. Three
+foliage draws per frame suffice. There is no evidence here for a merged
+mid-distance mesh or a change to indirect submission.
+
+Peaks by draw were 34,865 bark instances, 4,058 near and 30,813 far
+blades. Peaks need not coincide. Peak foliage upload was 13,389,312 bytes
+with zero deferred instances. Renderer host storage reached 8,215,220
+bytes plus the two stands (64 bytes per placement and one run per
+nonempty species-page). The device counter's session high-water mark
+was 48,000,504 bytes, including earlier views. Across 20 masked passes
+the driver reported 4,627,228 fragment invocations and the same number
+of passing samples for 3,655,703 final green pixels, a ratio of 1.27.
+The equal counters do not resolve rejected texture samples. Use the
+reported fragment work per final pixel as an overlap indicator.
+
+In a second run, a four-page burst changed yaw around the central seam.
+F1 retained the old snapshot and rebuilt both species, keeping every
+root and rank fixed. The full rebuild and validation took 279 ms on
+the loaded host, including encoding, decoding, negative budget tests
+and identity checks. This is an end-to-end test duration. Incremental
+page streaming belongs to [F5](https://github.com/The-Ludus-Project/Ludus/issues/1701).
+
+### Grass transitions and rank decision
+
+Run `[foliage-sweep]` in the native renderer pixel executable. Cook a
+16 m square with 4 m pages, a signed seam, a hole and an increasing
+density mask. Move 1 m towards the origin and back in 0.1 m steps from
+z = 11 m. Repeat the start pose. Use a 320 × 180 viewport, a 12 px
+density threshold, a 7 px mesh threshold and the same alpha mask.
+The eye heights are 1.6 m and 0.25 m. The fixed control keeps every
+eligible blade at the near LOD. Thin the same roots, then enable LOD.
+The unchanged pose must give zero change. The test checks clearing
+membership, unique IDs, inclusion in the control and unchanged cooked
+bytes. The renderer unit suite also checks nested ID sets and root
+contact within 1 mm on a refined cut where the coarse error is 0.5 m.
+
+Each error triple gives the maximum absolute difference in green pixel
+count from the full mask in the left, middle and right thirds of the
+lower half. Jump is the worst change in local coverage in percentage
+points. Reproject the terrain beneath each pixel into the previous
+view, excluding holes and terrain outside either frame. Count each ID
+entering or leaving across the sweep. CPU covers prepare and submit.
+Device time covers the masked pass. Times use the same software Vulkan
+setup in milliseconds over 20 moving frames.
+
+| View | Rank | Mesh | Error in pixels | Jump | ID changes | CPU p50 / p95 | Pass p50 / p95 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Ground | Full | Fixed | 0 / 0 / 0 | 0.94 | 104 | 0.54 / 3.74 | 2.32 / 3.41 |
+| Ground | Random | Fixed | 100 / 139 / 158 | 0.91 | 154 | 2.81 / 3.98 | 1.55 / 2.62 |
+| Ground | Random | LOD | 104 / 148 / 170 | 0.89 | 154 | 2.52 / 23.11 | 1.52 / 2.18 |
+| Ground | Spread | Fixed | 83 / 139 / 128 | 1.10 | 166 | 2.65 / 4.98 | 1.67 / 2.85 |
+| Ground | Spread | LOD | 88 / 146 / 156 | 1.10 | 166 | 3.03 / 6.55 | 1.77 / 3.56 |
+| Ground | No wrap | Fixed | 91 / 103 / 155 | 0.98 | 166 | 2.67 / 4.14 | 1.49 / 2.15 |
+| Ground | No wrap | LOD | 92 / 115 / 178 | 0.95 | 166 | 2.69 / 3.83 | 1.39 / 2.51 |
+| Grazing | Full | Fixed | 0 / 0 / 0 | 3.59 | 96 | 1.28 / 3.92 | 2.36 / 3.78 |
+| Grazing | Random | Fixed | 20 / 35 / 8 | 3.56 | 150 | 2.04 / 6.00 | 1.62 / 2.87 |
+| Grazing | Random | LOD | 20 / 37 / 7 | 3.63 | 150 | 2.42 / 5.18 | 1.57 / 2.78 |
+| Grazing | Spread | Fixed | 22 / 38 / 8 | 3.40 | 160 | 2.98 / 5.13 | 1.82 / 2.98 |
+| Grazing | Spread | LOD | 22 / 36 / 8 | 3.48 | 160 | 3.02 / 12.83 | 1.84 / 4.54 |
+| Grazing | No wrap | Fixed | 31 / 36 / 14 | 3.56 | 168 | 2.75 / 5.01 | 1.43 / 2.51 |
+| Grazing | No wrap | LOD | 31 / 35 / 14 | 3.63 | 168 | 2.71 / 15.09 | 1.32 / 3.76 |
+
+The fixture allows an extra 0.5 percentage point above the full-density
+jump. This regression limit isolates change added by thinning and LOD from
+motion in dense grass. The random route adds at most 0.04 point. Keep
+hard transitions for these blades. This test does not establish a crown
+coverage budget for a tree. There is no named failing tree or matched
+triangle budget here to trigger a leaf merge or atlas comparison.
+
+The rank comparison orders each page by addressed random sample or
+farthest-first weighted by the mask. Convert each order to rank midpoints
+so all methods retain the same count per page at a fixed fraction. Verify
+the ranks again in isolation in reverse page order. Production thresholds
+use the random samples directly. Variance is mean squared count error
+from the target share over 64 squares of 2 m. Gap is the maximum distance
+from a dropped root to a kept root in its page. Border is retention within
+0.25 m of page edges divided by the target. Gradient is the right minus
+left half-page retention in percentage points.
+
+| Kept | Rank | Variance | Gap m | Border | Gradient |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1/2 | Random | 3.07 | 1.39 | 1.02 | −0.18 |
+| 1/2 | Spread | 2.15 | 1.65 | 0.99 | +1.67 |
+| 1/2 | No wrap | 1.48 | 0.74 | 1.30 | −4.62 |
+| 1/4 | Random | 2.44 | 2.12 | 1.06 | −3.05 |
+| 1/4 | Spread | 0.90 | 2.08 | 1.04 | +4.72 |
+| 1/4 | No wrap | 1.39 | 1.50 | 1.72 | −0.83 |
+| 1/8 | Random | 1.51 | 2.71 | 1.17 | −5.06 |
+| 1/8 | Spread | 0.86 | 2.87 | 1.20 | +2.34 |
+| 1/8 | No wrap | 0.62 | 2.54 | 2.21 | +0.86 |
+
+Wrapping limits the control's border bias. Spread improves count variance,
+but increases the ground-level jump and does not consistently reduce
+grazing error. Ordering 4,096 roots took 0.59 ms for random, 46.34 ms
+for wrapped spread and 54.79 ms without wrapping. The comparison used
+65,536 scratch and 16,384 output bytes. Keep addressed random sampling.
+It needs neither a sort nor an additional per-page buffer in production.
+
 ### Density rank probe
 
 A standalone CPU probe thinned synthetic placements that follow the cook's
@@ -576,19 +808,98 @@ grid search or cook-time preparation.
 
 ## World authoring and packaged play
 
-Add **Paint Foliage** to the terrain viewport with Properties hidden. Use a
-dock for palette/layer selection, radius in metres, strength, density/erase and
-inspection. Persist sparse terrain-local mask strokes through World undo and
-save. Display the draft footprint, pending pages and counts. A pending or
-failed preparation retains the last drawable generation and reports the
-affected asset or layer and its repair in the dock. Apply the candidate only
-when it matches the current draft and World. Saving and reopening the same
-source reproduces the placement keys and bytes.
+### Paint foliage in World
 
-Qualify the selected native lit World viewport, WebGPU raster and the existing
-WebGL 2 raster profile. The installed SDK fixture mounts cooked assets shipped
-with the game. Verify camera motion, resize, reload, failed/successful
-replacement and explicit limitations of each profile in both routes.
+Select a terrain and choose **Paint Foliage…** in the viewport toolbar, its context
+menu or the World entity menu. The Terrain dock shows only the foliage rows, and
+every row works with Properties hidden.
+
+1. Choose a plant under **New layer** and use **Add layer**. The four built-in
+   plants are Broadleaf Tree, Conifer, Shrub and Grass. A layer starts empty.
+2. Choose **Paint**, set **Radius** and **Amount** and drag on the terrain. The plants
+   appear while you drag. Release keeps the stroke as one undo step, and Escape
+   brings back the previous view.
+3. Read the report. It gives the area under the brush and the plants standing
+   there. Crosses mark ground under the brush that grows nothing. The report names
+   the reason (too steep, erased, or water, a bank or a crossing) and what to change.
+4. Choose **Erase** to clear ground for the selected layer. Cleared ground stays free
+   under later strokes until you paint it with **Replant erased ground** on.
+5. Choose **Inspect** and click a plant to read its layer, cell and slot. **Remove
+   plant** takes away only that plant. **Restore removed plants** brings back every
+   plant removed from the layer.
+
+A brush changes only the layer selected in **Layers**. The label above the viewport
+names the tool and that layer, and the dock's status names it during a drag.
+Selecting another layer during a drag drops the stroke. **Density**, **Coverage without
+strokes**, **Steepest ground** and **Seed** are drafts, shown in the viewport until
+**Apply Layer Settings** keeps them as one undo step or **Cancel** drops them. Switching
+layers keeps each layer's draft. Adding or removing a layer, removing a plant and
+painting commit at once, so finish or cancel a settings draft first.
+
+![The Paint Foliage dock on macOS with a broadleaf and a grass layer. The label above the viewport names the tool and layer. The last erase stroke's outline surrounds the clearing it left in the grass. The panels and the Metal frame were captured separately at the same moment and joined](../assets/foliage/paint-dock.png)
+
+![The same World after the view turned and changed size. The black shapes are shadows: this World has a sun and no sky light](../assets/foliage/paint-world.png)
+
+**What is stored.** The terrain recipe (version 11) holds the layers, their strokes
+in terrain-local metres, the removed plants and the lattice identity. The plants are
+never stored: opening the World cooks the same keys, transforms and page bytes
+again. An edit recooks only the pages within its reach. The
+coverage, clearings and strokes of one layer never change another layer's mask.
+Layers of the same kind compete for room: Broadleaf Tree with Conifer, Shrub with
+Shrub and Grass with Grass. Editing one of them can add or remove plants of the
+other where they meet. Layers of different kinds never move each other's plants,
+although a stroke can recook a page that holds both.
+
+**In a sequence.** Plants are cooked in World space, so they do not follow a terrain
+that the [Sequencer](sequencer-cinematics.md) moves. The preview hides them while a
+sequence hides their terrain or takes it away from its place in the World, and the
+Sequencer status names the terrain. Keying the terrain at its authored transform
+shows them again.
+
+**Changing the ground.** Sculpting and new source heights keep every plant's key and
+move it to the new surface, or exclude it where the ground became too steep or
+wet. Changing Width, Depth or Samples per side can move the terrain samples that
+the lattice counts from. The dock then refuses the draft, keeps the last view and
+offers **Replace lattice…**. Its confirmation counts the removed-plant entries
+that will be dropped and defaults to **Cancel**. The strokes stay, but every plant gets
+a new identity. The replacement is part of the same undo step as the terrain edit.
+A smaller footprint that cuts strokes asks for the same kind of confirmation.
+
+**Placement and drawing.** A stroke stores its shape. The mask interpolates between
+terrain samples, so a plant can stand up to one sample outside the ring. Roots rest
+on the terrain's drawn triangles.
+
+| Limit | Value |
+| --- | ---: |
+| Layers per terrain | 8 |
+| Strokes per layer | 64 |
+| Removed plants per terrain | 1,024 |
+| Plants per terrain | 60,000 |
+| Plant parts drawn in one World | 250,000 |
+
+Foliage needs square terrain cells, a level terrain and a uniform scale. The dock
+names the value to change otherwise. Static light bakes, player collision and
+Explore as Player ignore plants.
+
+**Which graphs draw it.** The default raster graph draws painted foliage in the World
+viewport and in cooked scenes. A graph that traces rays, reads a visibility buffer or
+uses Dynamic GI draws the World without its plants, and the viewport says so. A
+packaged player with such a graph stops with
+`RenderGraphSceneRejection::Foliage` and names the repair instead of silently
+dropping the plants.
+
+### Check a cooked scene against its World
+
+The scene export manifest records one `foliage` entry per terrain with its
+placement count and `placementsSha256`, the SHA-256 of the page set after its
+header. Equal digests mean the same keys, transforms, layers, species and pages.
+`tests/sdk_consumer/cooked_foliage.cpp` mounts a cooked World with the installed SDK
+and prints the same values. `tests/sdk_consumer/cooked_foliage/` holds that World's
+scene and its manifest. A test of the Editor cooks the World again and compares
+them, so a changed cook cannot leave an old fixture behind. Regenerate both files with
+`cmake --build <build> --target ludus_generate_cooked_foliage`.
+
+![The cooked World mounted by the installed SDK: Vulkan on the left, WebGPU on the right, both with 686 plants. The flat colours belong to the sample's renderer](../assets/foliage/cooked-sdk.png)
 
 Interactive species later publish trunk proxies from canonical root transforms.
 At a simulation boundary, commit a harvest suppression and optional entity
@@ -616,7 +927,7 @@ declared hardware.
 | --- | --- |
 | [F0 — Terrain placement and cook](https://github.com/The-Ludus-Project/Ludus/issues/1694) | Serial, shuffled, parallel and isolated seam cooks match golden bytes in the declared native/browser profile. Exercise negative coordinates, holes, dirty halos, occupancy and rejection of corrupt or excessive input. |
 | [F1 — Direct raster](https://github.com/The-Ludus-Project/Ludus/issues/1695) | Verify depth, color, picking, off-camera shadows, LOD, failed uploads and the stress benchmark on declared profiles. |
-| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | Paint, erase, inspect, undo/redo, save, reopen and exercise pending/failure/retry with Properties hidden. Run the same source through the installed SDK. |
+| [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | [Paint Foliage](#paint-foliage-in-world) paints, erases, inspects, undoes, saves and reopens with Properties hidden, and keeps the last view while a draft is pending or refused. The [installed SDK](#check-a-cooked-scene-against-its-world) mounts the Editor's cooked scene natively and in a browser with the same placement digest. Physical Vulkan and D3D12 adapters remain open in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). |
 | [F3 — Wind](https://github.com/The-Ludus-Project/Ludus/issues/1697) | Verify exact calm, bounded gusts, roots, pass agreement, rebases, long clocks and measured deformation cost. |
 | [F4 — Interactive trees](https://github.com/The-Ludus-Project/Ludus/issues/1698) | Qualify one harvestable tree, matching collision, persistent promotion, failure rollback and independent collision residency. |
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |

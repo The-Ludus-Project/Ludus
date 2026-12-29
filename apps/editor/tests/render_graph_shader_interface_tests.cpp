@@ -71,6 +71,13 @@ TEST_CASE("Shader API describes the connected resource contract for either shade
     CHECK(text.contains(QStringLiteral("Store(index, value)")) == false);
     CHECK(text.contains(QStringLiteral("Edge Edges[256] · LoadEdges(recordIndex, elementIndex)")) == true);
     CHECK(text.contains(QStringLiteral("StoreEdges(")) == false);
+    CHECK(text.contains(QStringLiteral("GetActiveCount()")) == false);
+    field.insert(QStringLiteral("external"), true);
+    const QJsonArray externalResources{QJsonObject{{QStringLiteral("program"), QStringLiteral("Edges")},
+                                                   {QStringLiteral("fields"), QJsonArray{field}}}};
+    CHECK(DescribeShaderInterface(manifest, file, {}, externalResources)
+              .contains(QStringLiteral("Bound loops with GetActiveCount()")) == true);
+    field.remove(QStringLiteral("external"));
     field.insert(QStringLiteral("writable"), true);
     const QJsonArray writableResources{QJsonObject{{QStringLiteral("program"), QStringLiteral("Edges")},
                                                    {QStringLiteral("fields"), QJsonArray{field}}}};
@@ -222,6 +229,7 @@ TEST_CASE("Scene shader API exposes the engine functions templates share", "[edi
     CHECK(reference.contains(QStringLiteral("ComputeMultipleImportancePowerWeight")) == true);
     CHECK(reference.contains(QStringLiteral("MakeMultipleImportanceRule")) == true);
     CHECK(reference.contains(QStringLiteral("MakeOrthonormalBasis")) == true);
+    CHECK(reference.contains(QStringLiteral("float2 SampleUnitAperture(uint bladeCount, float2 unitSample)")) == true);
     CHECK(reference.contains(QStringLiteral("ComputeComplexExponential32")) == true);
     CHECK(reference.contains(QStringLiteral("DivideComplex64")) == true);
     CHECK(reference.contains(QStringLiteral("TraceAndStorePrimaryHit")) == true);

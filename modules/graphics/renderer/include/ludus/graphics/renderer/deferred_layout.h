@@ -20,8 +20,10 @@ static const LightingLayoutValue DEFERRED_TARGET_COUNT = 3;
 static const LightingLayoutValue DEFERRED_MAX_SKIN_PROFILES = 64;
 /// Rows of the inverse world-to-clip transform in the per-view uniform block.
 static const LightingLayoutValue DEFERRED_VIEW_ROWS = 4;
-/// Inverse transform, packed eye, target dimensions, view options and lighting view, in Float4 words.
-static const LightingLayoutValue DEFERRED_VIEW_WORDS = DEFERRED_VIEW_ROWS + 4;
+/// Film parameters, roof footprint, moving receiver limits and two surface responses in Float4 words.
+static const LightingLayoutValue DEFERRED_RAIN_WORDS = 6;
+/// Inverse transform, packed eye, dimensions, options, lighting view and rain in Float4 words.
+static const LightingLayoutValue DEFERRED_VIEW_WORDS = DEFERRED_VIEW_ROWS + 4 + DEFERRED_RAIN_WORDS;
 /// First resolve texture, following the unchanged authored material bindings.
 static const LightingLayoutValue DEFERRED_NORMAL_BINDING = LUDUS_DEFERRED_NORMAL_BINDING;
 /// Base-color/metallic resolve texture.

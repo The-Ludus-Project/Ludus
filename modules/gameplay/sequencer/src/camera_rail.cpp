@@ -206,6 +206,16 @@ SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
                                              foundation::BorrowedView<const SequenceRailShot> shots,
                                              SequenceRailCameraSample& outSample) noexcept
 {
+    return TryEvaluateSequenceRailCamera(plan, time, shouldLoop, shots, {}, outSample);
+}
+
+SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
+                                             SequenceTime time,
+                                             bool shouldLoop,
+                                             foundation::BorrowedView<const SequenceRailShot> shots,
+                                             const camera::PhysicalCameraView& view,
+                                             SequenceRailCameraSample& outSample) noexcept
+{
     if (shots.IsValid() == false)
     {
         return SequenceStatus::InvalidArgument;
@@ -230,7 +240,7 @@ SequenceStatus TryEvaluateSequenceRailCamera(const PreparedSequencePlan& plan,
         return SequenceStatus::InvalidArgument;
     }
     const uint64 bindingId = candidate.Selection.CameraBindingId;
-    status = TryEvaluateSequenceCamera(plan.GetSequence(), bindingId, time, candidate.Camera);
+    status = TryEvaluateSequenceCamera(plan.GetSequence(), bindingId, time, view, candidate.Camera);
     if (status != SequenceStatus::Success)
     {
         return status;

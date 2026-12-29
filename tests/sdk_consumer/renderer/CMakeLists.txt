@@ -14,6 +14,9 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(../masked_prepass masked-prepass)
 endif()
 
+# A World's cooked scene with painted foliage, natively and in the browser.
+add_subdirectory(../cooked_foliage cooked-foliage)
+
 add_executable(ludus_sdk_renderer_consumer ../renderer.cpp)
 target_link_libraries(ludus_sdk_renderer_consumer PRIVATE Ludus::Resources Ludus::GraphicsRenderer Ludus::FoundationTime)
 target_compile_options(ludus_sdk_renderer_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
@@ -133,6 +136,12 @@ endif()
 # Build the real offline scene consumer through the same installed-SDK boundary.
 if(NOT EMSCRIPTEN AND LUDUS_SPIRV_CROSS)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../examples/reference-scene" reference-scene)
+endif()
+
+# Build the character demo from the copy and character documents the SDK installs.
+if(NOT EMSCRIPTEN)
+    get_filename_component(ludus_share "${Ludus_SDK_MANIFEST}" DIRECTORY)
+    add_subdirectory("${ludus_share}/examples/character-demo" character-demo)
 endif()
 
 if(APPLE AND NOT EMSCRIPTEN)
@@ -576,6 +585,9 @@ endif()
 
 if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../world_records world-records)
+    add_subdirectory(../external_inputs external-inputs)
+    # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
+    add_subdirectory(../diffraction_worlds diffraction-worlds)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)
     target_link_libraries(ludus_sdk_ray_storage_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
         Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
@@ -624,6 +636,25 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
         # An adapter without native ray queries, including Apple's Paravirtual device, skips with 77.
         set_tests_properties(ludus_sdk_${name} PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
     endforeach()
+endif()
+
+if(NOT EMSCRIPTEN AND NOT WIN32)
+    # A graph of its own that reads the planar mask and detector frame queries (issue 4166), run on the GPU.
+    add_executable(ludus_sdk_planar_mask_consumer ../planar_mask.cpp)
+    target_link_libraries(ludus_sdk_planar_mask_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
+        Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
+    target_compile_options(ludus_sdk_planar_mask_consumer PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+    ludus_compile_renderer_shaders(TARGET ludus_sdk_planar_mask_consumer SHADERS renderer_composite)
+    set(planar_mask_source "${CMAKE_CURRENT_SOURCE_DIR}/../rg2/planar_mask")
+    set(planar_mask_staged "${CMAKE_CURRENT_BINARY_DIR}/rg3-inputs/planar_mask")
+    file(COPY "${planar_mask_source}/" DESTINATION "${planar_mask_staged}" PATTERN "*.in" EXCLUDE)
+    configure_file("${planar_mask_source}/main.lushader.json.in" "${planar_mask_staged}/main.lushader.json" @ONLY)
+    ludus_compile_render_graph(TARGET ludus_sdk_planar_mask_consumer NAME rg2_planar_mask
+        MANIFEST "${planar_mask_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_planar_mask_RUNTIME_PACKAGE PARENT_PATH planar_mask_directory)
+    add_test(NAME ludus_sdk_planar_mask COMMAND ludus_sdk_planar_mask_consumer
+        "${planar_mask_directory}" rg2_planar_mask.lurgrt)
+    set_tests_properties(ludus_sdk_planar_mask PROPERTIES TIMEOUT 210 SKIP_RETURN_CODE 77)
 endif()
 
 if(NOT EMSCRIPTEN)

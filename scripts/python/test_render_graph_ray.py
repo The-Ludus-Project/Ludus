@@ -30,7 +30,11 @@ HELPER_ROOTS = ('cmake/shaders', 'modules/graphics/renderer/shaders',
                 'modules/content/render_graph_format/include/ludus/content/render_graph_format',
                 'modules/foundation/math/shaders', 'modules/graphics/rhi/shaders',
                 'modules/graphics/renderer/include/ludus/graphics/renderer',
-                'modules/graphics/renderer/include/ludus/graphics/renderer/detail', 'config')
+                'modules/graphics/renderer/include/ludus/graphics/renderer/detail', 'config',
+                'modules/foundation/math/include/ludus/foundation/math/detail',
+                'modules/foundation/geometry/shaders',
+                'modules/foundation/geometry/include/ludus/foundation/geometry/detail',
+                'modules/content/render_graph_format/include/ludus/content/render_graph_format/detail')
 # Authored files a ray kernel's worker request must still accept beside the engine helpers: the
 # whole former 64-file request limit, so an authored closure that once fit alone still fits.
 AUTHORED_RAY_SOURCE_ALLOWANCE = 64
@@ -1453,10 +1457,13 @@ class RayCompilerAcceptance(unittest.TestCase):
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_ANALYTIC_QUERIES != 0)
                 self.assertEqual(has_analytic,
                                  parsed['scene_resources'] & execution.SCENE_RESOURCE_HALF_PLANE_QUERIES != 0)
+                self.assertEqual(has_analytic,
+                                 parsed['scene_resources'] & execution.SCENE_RESOURCE_PLANAR_MASK_QUERIES != 0)
                 execution.emit_runtime(str(package), root / 'graph.h', name='Graph', configuration='Default')
                 header = (root / 'graph.h').read_text()
                 self.assertEqual(has_analytic, 'result.HasAnalyticQueries = true;' in header)
                 self.assertEqual(has_analytic, 'result.HasHalfPlaneQueries = true;' in header)
+                self.assertEqual(has_analytic, 'result.HasPlanarMaskQueries = true;' in header)
                 has_field = 'Field' in providers
                 self.assertEqual(has_field, parsed['scene_resources'] & execution.SCENE_RESOURCE_FIELD_QUERIES != 0)
                 self.assertEqual(has_field, 'result.HasFieldQueries = true;' in header)

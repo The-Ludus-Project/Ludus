@@ -2,6 +2,14 @@
 /// The virtual detector's shared limits, its scene words and the records that a graph writes for it, shared by native
 /// consumers and scene_detector.slang. docs/development/render-graph-authoring.md, "Measure a field on a virtual
 /// detector", owns the contract.
+///
+/// The fixed knife-edge slice uses these constants on the CPU and GPU.
+/// - `LUDUS_SLICE_HALF_WIDTH_WORLD` and `LUDUS_SLICE_HEIGHT_WORLD` give the X half width and full Y height in metres.
+/// - `LUDUS_SLICE_SEED_LIMIT` is the first crossing seed without roots. Retain these null draws in the mean.
+/// - `LUDUS_SLICE_KEY` is the low word of the replay key. Its high word is zero.
+/// - `LUDUS_SLICE_DRAWS` counts all draws per estimate. `LUDUS_SLICE_GRID_SIDE` counts midpoints per axis.
+/// - `LUDUS_SLICE_UNIFORM_X` and `LUDUS_SLICE_UNIFORM_Y` select the random dimensions for uniform area sampling.
+/// - `LUDUS_SLICE_METHOD_COUNT` counts output powers, ordered slice, uniform area and midpoint.
 #pragma once
 
 // Most cells, and most field samples over all cells, of one detector. A buffer-only scene pass launches one work item
@@ -10,8 +18,8 @@
 #define LUDUS_DETECTOR_MAX_SAMPLES 65536U
 // Most midpoint samples per axis of a cell's footprint. One samples the cell's centre only.
 #define LUDUS_DETECTOR_MAX_FOOTPRINT_SAMPLES 4U
-// Most half-planes whose edges one measurement adds, and the visibility queries that one sample then spends: the
-// direct path and two legs per edge.
+// Most edges of half-planes and planar masks that one measurement adds, and the visibility queries that one sample then
+// spends: the direct path and two legs per edge.
 #define LUDUS_DETECTOR_MAX_EDGES 4U
 #define LUDUS_DETECTOR_VISIBILITY_QUERIES 9U
 
@@ -83,3 +91,14 @@
 #define LUDUS_DETECTOR_CELL_BYTES 48U
 #define LUDUS_DETECTOR_EXTENT_ROWS_SHIFT 16U
 #define LUDUS_DETECTOR_EXTENT_MASK 0xffffU
+
+// Fixed knife-edge slice experiment. See the file description for units and random dimensions.
+#define LUDUS_SLICE_HALF_WIDTH_WORLD 0.0625
+#define LUDUS_SLICE_HEIGHT_WORLD 0.0625
+#define LUDUS_SLICE_SEED_LIMIT 0.75
+#define LUDUS_SLICE_KEY 3690U
+#define LUDUS_SLICE_DRAWS 16384U
+#define LUDUS_SLICE_GRID_SIDE 128U
+#define LUDUS_SLICE_UNIFORM_X 3U
+#define LUDUS_SLICE_UNIFORM_Y 4U
+#define LUDUS_SLICE_METHOD_COUNT 3U

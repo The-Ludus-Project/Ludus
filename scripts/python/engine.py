@@ -19,7 +19,7 @@ import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Mapping, Sequence
 
 from formatting import FormattingError, format_source
 import init_cache
@@ -1385,11 +1385,13 @@ def locked_recipe_revisions(root: Path) -> dict[str, set[str]]:
     return result
 
 
-def export_local_recipes(root: Path, *, locked: bool = False) -> None:
+def export_local_recipes(root: Path, *, locked: bool = False) -> dict[str, str]:
+    """Export this checkout's recipes and return each exported reference with its revision."""
     # A locked install must use the recipes in this checkout. A cache that
     # already holds the pinned revision (a shared home, or one used by another
     # branch) would otherwise hide a recipe edit that conan.lock lacks.
     pinned = locked_recipe_revisions(root) if locked else {}
+    exported: dict[str, str] = {}
     for recipe in LOCAL_CONAN_RECIPES:
         recipe_dir = root / recipe
         if not (recipe_dir / "conanfile.py").is_file():
@@ -1412,6 +1414,8 @@ def export_local_recipes(root: Path, *, locked: bool = False) -> None:
             raise EngineError(
                 f"conan.lock pins {reference}#{', #'.join(sorted(expected))}, but {recipe} exports "
                 f"#{revision}. Run ./init.sh without --locked to update conan.lock.")
+        exported[reference] = revision
+    return exported
 
 
 def conan_stamp_inputs(root: Path, presets: Sequence[str], profile_path: Path, *, locked: bool) -> dict[str, object]:
@@ -1487,9 +1491,9 @@ def prepare_conan_artifacts(
             cwd=root,
             env=tool_env(root),
         )
-        export_local_recipes(root, locked=locked)
+        exported = export_local_recipes(root, locked=locked)
         if not locked:
-            create_conan_lock(root, profile_path)
+            create_conan_lock(root, profile_path, exported)
         for index, preset in enumerate(presets):
             init_progress.detail(index, len(presets), "conan install " + preset)
             conan_install_for_preset(root, profile_path, preset, locked=locked)
@@ -1558,14 +1562,44 @@ def repair_existing_cmake_caches(root: Path, presets: Sequence[str]) -> None:
         cmake_configure(root, preset)
 
 
-def create_conan_lock(root: Path, profile_path: Path) -> None:
-    print("Network access: resolving the Conan dependency graph and updating conan.lock.")
+def write_committed_pins(lockfile: Path, destination: Path, exported: Mapping[str, str]) -> None:
+    """Copy ``lockfile`` without pins that this checkout's ``exported`` local recipes supersede."""
+    try:
+        data = json.loads(lockfile.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EngineError(f"failed to read {lockfile}: {exc}") from exc
+
+    def is_current(entry: str) -> bool:
+        reference, _, revision = entry.partition("%")[0].partition("#")
+        return exported.get(reference, revision) == revision
+
+    for section in ("requires", "build_requires", "python_requires", "config_requires"):
+        if section in data:
+            data[section] = [entry for entry in data[section] if is_current(entry)]
+    destination.write_text(json.dumps(data, indent=4), encoding="utf-8")
+
+
+def create_conan_lock(root: Path, profile_path: Path, exported: Mapping[str, str]) -> None:
+    """Add pins that conan.lock lacks; keep every committed recipe revision.
+
+    ``exported`` maps each local recipe reference to the revision this checkout
+    exports. Only those pins follow the checkout: without them, upstream could
+    change a build by publishing a recipe revision under an unchanged version.
+    """
+    print("Network access: resolving the Conan dependency graph with the revisions pinned in conan.lock.")
     env = tool_env(root)
     lock_work_dir = root / "out" / "conan" / "lock-work"
     lock_work_dir.mkdir(parents=True, exist_ok=True)
     lockfile = root / "conan.lock"
+    committed = lock_work_dir / "conan.lock.committed"
     generated = lock_work_dir / "conan.lock.generated"
     merged = lock_work_dir / "conan.lock.merged"
+    has_committed_pins = lockfile.exists()
+    if has_committed_pins:
+        write_committed_pins(lockfile, committed, exported)
+        pin_arguments = ["--lockfile", str(committed), "--lockfile-partial"]
+    else:
+        pin_arguments = ["--lockfile="]
     run(
         [
             conan(root),
@@ -1580,18 +1614,18 @@ def create_conan_lock(root: Path, profile_path: Path) -> None:
             "build_type=Release",
             "--settings:build",
             "build_type=Release",
-            "--lockfile=",
+            *pin_arguments,
             "--lockfile-out",
             str(generated),
         ],
         cwd=lock_work_dir,
         env=env,
     )
-    if lockfile.exists():
+    if has_committed_pins:
         # Conditional requirements differ by host (Linux Vulkan vs. macOS).
         # Keep pins for other supported hosts, and publish only after both
         # graph resolution and merging succeed. Failures preserve the old lock.
-        run([conan(root), "lock", "merge", "--lockfile", str(lockfile),
+        run([conan(root), "lock", "merge", "--lockfile", str(committed),
              "--lockfile", str(generated), "--lockfile-out", str(merged)],
             cwd=lock_work_dir, env=env)
         merged.replace(lockfile)
@@ -1809,6 +1843,50 @@ def cmake_build(root: Path, preset: str, extra_args: Sequence[str] = ()) -> None
         run([*build_slots.priority_prefix(policy.priority), cmake(root), "--build", "--preset", preset,
              *build_slots.parallel_arguments(policy, extra_args, os.environ), *extra_args],
             cwd=root, env=tool_env(root))
+
+
+# Files another compilation can include or compile. Moc and rcc output is generated too.
+GENERATED_CXX_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".inc", ".ipp", ".c", ".cc", ".cpp", ".cxx", ".mm", ".moc")
+CUSTOM_COMMAND_RULE = ": CUSTOM_COMMAND"
+# Keeps each build command below the operating system's argument limits.
+MAX_GENERATED_TARGETS_PER_BUILD = 500
+
+
+def generated_cxx_files(target_listing: str, build_dir: Path) -> list[str]:
+    """Return the C and C++ files that custom commands write, from `ninja -t targets all`.
+
+    CMake lists an output in the build tree both by its relative and its absolute path; the
+    relative one is returned once.
+
+    The build graph is the only complete list: CMake's file API names generated sources a target
+    compiles but not headers that only a custom target produces.
+    Thanks to the Ninja project, "The Ninja build system", "Extra tools" (the targets tool):
+    https://ninja-build.org/manual.html#_extra_tools
+    """
+    names = {line.removesuffix(CUSTOM_COMMAND_RULE) for line in target_listing.splitlines()
+             if line.endswith(CUSTOM_COMMAND_RULE)}
+    prefix = f"{build_dir}/"
+    return sorted({name.removeprefix(prefix) for name in names if name.endswith(GENERATED_CXX_SUFFIXES)})
+
+
+def build_generated_sources(root: Path, preset: str) -> None:
+    """Build what static analysis reads: generated C++ files and the tools that write them.
+
+    Clang-tidy parses each source itself, so objects, libraries and executables that no generator
+    needs add nothing to the analysis. A generated file this misses fails the analysis with a
+    missing include; it cannot pass unnoticed.
+    """
+    build_dir = build_dir_for_preset(root, preset)
+    listing = subprocess.run([str(ninja(root)), "-C", str(build_dir), "-t", "targets", "all"], cwd=root,
+                             env=tool_env(root), capture_output=True, text=True, encoding="utf-8", check=False)
+    if listing.returncode != 0:
+        raise EngineError(f"Cannot list the generated files of {preset}: {listing.stderr.strip()}")
+    files = generated_cxx_files(listing.stdout, build_dir)
+    if not files:
+        raise EngineError(f"The {preset} build tree generates no C++ file; configure it again.")
+    print(f"Building {len(files)} generated C++ files for analysis.", flush=True)
+    for start in range(0, len(files), MAX_GENERATED_TARGETS_PER_BUILD):
+        cmake_build(root, preset, ["--target", *files[start:start + MAX_GENERATED_TARGETS_PER_BUILD]])
 
 
 def ctest(root: Path, preset: str, label: str | None = None) -> None:
@@ -2137,6 +2215,11 @@ def command_build(args: argparse.Namespace) -> int:
     # A build tree whose last configure used the same inputs goes straight to
     # the build, which reruns CMake itself when a CMake file changes.
     cmake_configure(root, args.preset, reuse_current_cache=True)
+    if getattr(args, "generated_sources", False):
+        if args.extra:
+            raise EngineError("--generated-sources selects its own targets; remove the other build arguments")
+        build_generated_sources(root, args.preset)
+        return 0
     cmake_build(root, args.preset, args.extra)
     return 0
 
@@ -2710,6 +2793,7 @@ def verify_sdk_install(root: Path, prefix: Path, build_dir: Path) -> None:
         prefix / "lib" / "cmake" / "Ludus" / "LudusRendererShaders.cmake",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "compile_shader.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "shader_toolchain.json",
+        prefix / "lib" / "cmake" / "Ludus" / "render_graph" / "ludus_tools" / "slang_format.py",
         prefix / "lib" / "cmake" / "Ludus" / "shaders" / "spirv_cross_toolchain.json",
         prefix / "share" / "Ludus" / "licenses" / "LICENSE",
         prefix / "share" / "Ludus" / "licenses" / "THIRD_PARTY_NOTICES.md",
@@ -2920,6 +3004,12 @@ def install_windows_runtime_sdk(root: Path, preset: str, *, behavior: bool = Fal
     return 0
 
 
+def verify_wildlife_replay(play: str, installed: str) -> None:
+    """Both programs emit one completed-tick checkpoint digest per line, in tick order."""
+    if not play.strip() or play != installed:
+        raise EngineError("Wildlife traces differ or are empty. Compare the Play and SDK --trace output.")
+
+
 def command_install_sdk(args: argparse.Namespace) -> int:
     root = repo_root()
     preset = args.preset
@@ -2941,6 +3031,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     bundle_sdk_dependencies(root, preset, prefix)
 
     verify_sdk_install(root, prefix, build_dir)
+    run([sys.executable, root / "tests/sdk_consumer/verify_slang_format.py", "--prefix", prefix, "--clang-format",
+         find_system_tool(root, "clang-format", load_tool_versions(root))], cwd=root, env=tool_env(root))
 
     consumer_source = root / "tests" / "sdk_consumer"
     consumer_build = root / "out" / "build" / "sdk-consumer" / preset
@@ -2974,11 +3066,18 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "ludus_sdk_game_checkpoint"], cwd=root, env=tool_env(root))
     run([consumer_build / "ludus_sdk_weather_player"], cwd=root, env=tool_env(root))
     run([consumer_build / "ludus_sdk_climate_player"], cwd=root, env=tool_env(root))
+    cmake_build(root, preset, ["--target", "ludus_wildlife_player"])
+    play = build_dir / "apps" / "first_person_player" / "ludus_wildlife_player"
+    reference = run([play, "--trace"], cwd=root, env=tool_env(root), capture=True)
+    wildlife = run([consumer_build / "ludus_sdk_wildlife_player", "--trace"], cwd=root, env=tool_env(root), capture=True)
+    verify_wildlife_replay(reference.stdout, wildlife.stdout)
     run([consumer_build / "fixed_tick" / "ludus_sdk_fixed_tick"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))
     cell_fixture = consumer_build / "gameplay_agents"
+    for phase in ("cook", "play"):
+        run([cell_fixture / "ludus_building_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
     run([cell_fixture / "ludus_world_cell_replay", cell_fixture], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "ludus_world_checkpoint_replay",
          root / "apps/world_demo/tests/checkpoints"], cwd=root, env=tool_env(root))
@@ -3207,6 +3306,21 @@ def command_profile_engine(args: argparse.Namespace) -> int:
     Writes report.json, summary.md, Perfetto traces and per-run logs. Fails on
     scenario correctness failures only; timings are report-only."""
     import runtime_profile
+
+    if args.review_drift:
+        import runtime_profile_history
+
+        if not args.baseline:
+            raise EngineError("--review-drift requires --baseline PATH to a monthly report.json")
+        if (args.preset or args.list or args.output or args.scenario or args.capability or args.device
+                or args.manifest or args.repetitions or args.no_build):
+            raise EngineError("use --review-drift only with nightly report paths and --baseline PATH")
+        try:
+            review = runtime_profile_history.review([Path(path) for path in args.review_drift], Path(args.baseline))
+        except runtime_profile.ProfileError as error:
+            raise EngineError(str(error)) from error
+        print(json.dumps(review, indent=2, sort_keys=True))
+        return 0
 
     root = repo_root()
     preset = args.preset or NATIVE_PRESET_PREFIX + "-profile"
@@ -3515,6 +3629,9 @@ def make_parser() -> argparse.ArgumentParser:
     build_parser = subparsers.add_parser("build", help="configure and build a preset")
     build_parser.add_argument("preset", nargs="?", default=DEFAULT_PRESET)
     build_parser.add_argument("extra", nargs=argparse.REMAINDER)
+    build_parser.add_argument("--generated-sources", action="store_true",
+                              help="build only generated C++ files and their tools, which static analysis reads;"
+                                   " pass it before the preset")
     build_parser.set_defaults(func=command_build)
 
     test_parser = subparsers.add_parser("test", help="build tests and run CTest")
@@ -3600,6 +3717,8 @@ def make_parser() -> argparse.ArgumentParser:
     runtime_parser.add_argument("--repetitions", type=int, choices=range(1, 51), metavar="1..50",
                                 help="override each scenario's measured repetitions")
     runtime_parser.add_argument("--output", help="report directory (default: out/runtime-profile/<preset>)")
+    runtime_parser.add_argument("--review-drift", nargs="+", metavar="REPORT",
+                                help="compare the newest comparable hosted report with a 4+ week --baseline, without building")
     runtime_parser.add_argument("--baseline", help="earlier report.json to compare medians against")
     runtime_parser.add_argument("--manifest", help="scenario manifest (default: config/runtime_profile_scenarios.json)")
     runtime_parser.add_argument("--no-build", action="store_true", help="run already-built executables")
@@ -3624,6 +3743,7 @@ def main(argv: Sequence[str]) -> int:
     parser = make_parser()
     args = parser.parse_args(argv)
     from init_options import OptionsError
+    from ludus_tools.errors import ToolingError
     try:
         if args.command == "init":
             from init_ui import prepare_init
@@ -3638,7 +3758,7 @@ def main(argv: Sequence[str]) -> int:
             from web_build import command
             return command(args, sys.modules[__name__])
         return int(args.func(args))
-    except (EngineError, OptionsError) as exc:
+    except (EngineError, OptionsError, ToolingError) as exc:
         sys.stdout.flush()
         print(init_terminal.error_line(str(exc), init_terminal.painter_for()))
         if args.command == "init" and not init_progress.is_machine_readable():

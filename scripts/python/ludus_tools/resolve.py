@@ -27,7 +27,7 @@ from .errors import SDK_INCOMPATIBLE, SDK_NOT_FOUND, STAMP_CHANGED, UNRESOLVED_L
 from .engine_pin import describe_prefix_problem, validate_install_prefix
 from .identity import SdkIdentity, load_prefix_manifest, require_compatible
 from .lockfile import Lock, LocalSettings
-from .sdkstore import SdkStore
+from .sdkstore import SdkStore, sha256_file
 
 # How the SDK was selected, for display/diagnostics.
 SOURCE_OPTION = "command-line --sdk override"
@@ -76,35 +76,37 @@ def resolve_sdk(
     """
     # 1) explicit per-operation override
     if cli_prefix is not None:
-        prefix = Path(cli_prefix)
-        identity = validate_install_prefix(prefix)
-        require_compatible(
-            identity, required_flavor=flavor, required_features=required_features, reference=host
-        )
-        return Resolution(prefix, identity, SOURCE_OPTION, True, compute_stamp(prefix))
+        prefix = Path(cli_prefix).resolve()
+        with store.read_prefix(prefix):
+            identity = validate_install_prefix(prefix)
+            require_compatible(
+                identity, required_flavor=flavor, required_features=required_features, reference=host
+            )
+            return Resolution(prefix, identity, SOURCE_OPTION, True, compute_stamp(prefix))
 
     # 2) saved local override
     override = local_settings.find(target, flavor)
     if override is not None:
-        prefix = Path(override.prefix)
-        problem = describe_prefix_problem(prefix)
-        if problem:
-            # A hand-edited or moved .ludus/local.json entry: name the fix, not just the missing file.
-            raise ToolingError(
-                SDK_NOT_FOUND,
-                f"saved engine selection in .ludus/local.json is unusable. {problem} "
-                + ("Automatic repair selects this editor's engine: Project > Repair Project Setup, or "
-                   "'ludus project repair <project> --tools <Ludus checkout>'. To use another install, choose it "
-                   "there or run 'ludus project engine <project> --sdk <install>'."
-                   if not prefix.exists() else
-                   "Select an install with Project > Repair Project Setup or "
-                   "'ludus project engine <project> --sdk <install>'."),
+        prefix = Path(override.prefix).resolve()
+        with store.read_prefix(prefix):
+            problem = describe_prefix_problem(prefix)
+            if problem:
+                # A hand-edited or moved .ludus/local.json entry: name the fix, not just the missing file.
+                raise ToolingError(
+                    SDK_NOT_FOUND,
+                    f"saved engine selection in .ludus/local.json is unusable. {problem} "
+                    + ("Automatic repair selects this editor's engine: Project > Repair Project Setup, or "
+                       "'ludus project repair <project> --tools <Ludus checkout>'. To use another install, choose it "
+                       "there or run 'ludus project engine <project> --sdk <install>'."
+                       if not prefix.exists() else
+                       "Select an install with Project > Repair Project Setup or "
+                       "'ludus project engine <project> --sdk <install>'."),
+                )
+            identity = load_prefix_manifest(prefix)
+            require_compatible(
+                identity, required_flavor=flavor, required_features=required_features, reference=host
             )
-        identity = load_prefix_manifest(prefix)
-        require_compatible(
-            identity, required_flavor=flavor, required_features=required_features, reference=host
-        )
-        return Resolution(prefix, identity, SOURCE_LOCAL, True, compute_stamp(prefix))
+            return Resolution(prefix, identity, SOURCE_LOCAL, True, compute_stamp(prefix))
 
     # 3) locked release in the store
     if not lock.resolved:
@@ -139,81 +141,59 @@ def resolve_sdk(
     require_compatible(
         installed.identity, required_flavor=flavor, required_features=required_features, reference=host
     )
-    return Resolution(installed.prefix, installed.identity, SOURCE_LOCKED, False, compute_stamp(installed.prefix))
+    with store.read_prefix(installed.prefix):
+        return Resolution(installed.prefix, installed.identity, SOURCE_LOCKED, False, compute_stamp(installed.prefix))
 
 
 # --- Resolved-input stamp -----------------------------------------------------
 
-_STAMP_FILES = (
-    "share/Ludus/LudusSdkManifest.json",
-    "lib/cmake/Ludus/LudusConfig.cmake",
-    "lib/cmake/Ludus/LudusTargets.cmake",
-    "lib/cmake/Ludus/LudusWindowsSdk.cmake",
-)
+_STAMP_VERSION = 2
 
 
 def compute_stamp(prefix: Path) -> str:
-    """A content fingerprint of the SDK inputs that affect a build.
-
-    Hashes the manifest, exported CMake metadata and contents of every
-    installed static library. A locally rebuilt engine changes these even when
-    the prefix path is unchanged, so the stamp — not path equality — gates
-    reconfigure/relink for mutable local prefixes.
-    """
-    h = hashlib.sha256()
+    """Fingerprint installed compile/link inputs, independent of size and mtime."""
     prefix = Path(prefix)
-    for rel in _STAMP_FILES:
-        p = prefix / rel
-        if p.is_file():
-            h.update(rel.encode("utf-8"))
-            h.update(p.read_bytes())
-    lib_dir = prefix / "lib"
-    if lib_dir.is_dir():
-        windows_exports = (prefix / "lib/cmake/Ludus").glob("LudusTargets-*.cmake")
-        inputs = [*lib_dir.glob("*.a"), *lib_dir.glob("*.lib"), *windows_exports]
-        for lib in sorted(inputs):
-            # Hash the library *content*, not just size+mtime: an in-place engine
-            # rebuild that lands a same-size archive within the same clock second (or
-            # with mtime restored by a packaging step) must still change the
-            # stamp so needs_reconfigure / assert_stamp_unchanged see it (P06).
-            h.update(lib.name.encode("utf-8"))
-            h.update(_hash_file(lib))
-    return h.hexdigest()
-
-
-def _hash_file(path: Path, *, chunk: int = 1024 * 1024) -> bytes:
     digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        while True:
-            block = fh.read(chunk)
-            if not block:
-                break
-            digest.update(block)
-    return digest.digest()
+    manifest = prefix / "share/Ludus/LudusSdkManifest.json"
+    inputs = [manifest] if manifest.is_file() else []
+    # Include generated policy and extensionless headers. The installed CMake
+    # package also contains nested exports and bundled dependency archives.
+    inputs.extend(path for path in (prefix / "include").rglob("*") if path.is_file())
+    inputs.extend(path for path in (prefix / "lib").rglob("*")
+                  if path.suffix.lower() in (".cmake", ".a", ".lib") and path.is_file())
+    for path in sorted(inputs):
+        # Frame each relative name followed by a fixed-width content digest.
+        digest.update(path.relative_to(prefix).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(sha256_file(path).encode("ascii"))
+    return digest.hexdigest()
 
 
 def stamp_path(build_dir: Path) -> Path:
     return Path(build_dir) / ".cmake" / ".ludus-sdk-stamp.json"
 
 
-def read_stamp(build_dir: Path) -> Optional[str]:
+def read_stamp(build_dir: Path) -> dict:
     p = stamp_path(build_dir)
-    if not p.is_file():
-        return None
     try:
-        return json.loads(p.read_text()).get("stamp")
+        record = json.loads(p.read_text(encoding="utf-8"))
     except (ValueError, OSError):
-        return None
+        return {}
+    if not isinstance(record, dict) or record.get("version") != _STAMP_VERSION:
+        return {}
+    return record
 
 
-def write_stamp(build_dir: Path, resolution: Resolution) -> None:
+def write_stamp(build_dir: Path, resolution: Resolution, *, clean_required: bool = False) -> None:
     p = stamp_path(build_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(
         json.dumps(
             {
+                "version": _STAMP_VERSION,
                 "stamp": resolution.stamp,
-                "prefix": str(resolution.prefix),
+                "prefix": str(resolution.prefix.resolve()),
+                "clean_required": clean_required,
                 "sdk_variant": resolution.identity.sdk_variant,
                 "source": resolution.source,
             },
@@ -225,13 +205,21 @@ def write_stamp(build_dir: Path, resolution: Resolution) -> None:
 
 def needs_reconfigure(build_dir: Path, resolution: Resolution) -> bool:
     """True when the SDK inputs changed since the last configure of this tree."""
-    return read_stamp(build_dir) != resolution.stamp
+    record = read_stamp(build_dir)
+    return (record.get("stamp") != resolution.stamp
+            or record.get("prefix") != str(resolution.prefix.resolve())
+            or record.get("sdk_variant") != resolution.identity.sdk_variant)
 
 
 def assert_stamp_unchanged(build_dir: Path, resolution: Resolution) -> None:
     """Fail if the SDK prefix content changed during an operation (P10)."""
-    current = compute_stamp(resolution.prefix)
+    try:
+        current = compute_stamp(resolution.prefix)
+    except OSError as exc:
+        stamp_path(build_dir).unlink(missing_ok=True)
+        raise ToolingError(STAMP_CHANGED, f"Cannot read SDK inputs: {exc}. Check the install and rebuild.") from exc
     if current != resolution.stamp:
+        stamp_path(build_dir).unlink(missing_ok=True)
         raise ToolingError(
             STAMP_CHANGED,
             "the resolved SDK changed on disk during this operation; aborting to avoid mixing "

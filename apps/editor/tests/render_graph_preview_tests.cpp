@@ -5,6 +5,8 @@
 // drawable view as documented, and that preview pixels equal the live path's pixels. Hosts
 // without a GPU adapter skip; this is not native Qt presentation evidence.
 #include "../../../tests/scenes/materials/normal_minification/sweep.h"
+#include "../../../tests/sdk_consumer/foliage_scene.h"
+#include "../../../tests/sdk_consumer/l0_scene.h"
 #include "../../../tests/sdk_consumer/scene_lifecycle.h"
 #include "editor_default_graph.h"
 #include "editor_renderer_static.h"
@@ -59,16 +61,19 @@
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
 #include "internal/world_document.h"
+#include "internal/world_environment_panel.h"
 #include "internal/world_graph_view.h"
 #include "internal/world_lighting_coverage.h"
 #include "internal/world_lights_panel.h"
 #include "internal/world_surface_bake.h"
 #include "internal/world_terrain.h"
+#include "internal/world_weather_start.h"
 #include "internal/world_workspace.h"
 #include "orbital_atmosphere_probes.hpp"
 #include "renderer_composite.h"
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
+#include "world_climate_fixture.h"
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
 #    include "internal/level.h"
@@ -90,6 +95,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling_config.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
+#include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
@@ -969,6 +975,78 @@ TEST_CASE("RG3b preview renders a cooked World through the editor camera", "[edi
     preview.Detach();
 }
 
+TEST_CASE("World extraction keeps the stand across camera changes and a rejected draft",
+          "[editor][render-graph][preview][foliage]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderScene scene = MakeScene({0, 1, 0, 1});
+    PreviewMesh coarse = scene.Meshes[0];
+    coarse.Id = QStringLiteral("coarse");
+    coarse.Positions = {ludus::qa::L0_TRIANGLE, ludus::qa::L0_TRIANGLE + 3};
+    scene.Meshes[0].Positions = {ludus::qa::L0_QUAD, ludus::qa::L0_QUAD + 4};
+    scene.Meshes[0].Normals.append({0, 0, 1});
+    scene.Meshes[0].Indices = {0, 1, 2, 0, 2, 3};
+    scene.Meshes.append(coarse);
+    REQUIRE(ludus::qa::ExtractFoliageFixture(scene.Objects[0].FoliageOrNull) == rhi::RasterStatus::Ready);
+    scene.Objects[0].FoliageLodMesh = 1;
+    scene.Objects[0].FoliageLodPixels = ludus::qa::FOLIAGE_LOD_PIXELS;
+    renderer::ViewDescription camera;
+    camera.EnableLod = true;
+    camera.LodWidth = WIDTH;
+    camera.LodHeight = HEIGHT;
+    RenderGraphExtraction extracted;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, camera, 1, extracted, error) == true);
+    // Match RendererWorkspace. A zero content revision requests a new snapshot on every update.
+    extracted.ContentRevision = extracted.Revision;
+    REQUIRE(extracted.Items.size() == 1);
+    REQUIRE(extracted.Items.at(0).FoliageOrNull != nullptr);
+    scene.Objects[0].FoliageLodMesh = 2;
+    CHECK(MakeRenderGraphExtraction(scene, camera, 2, extracted, error) == false);
+    CHECK(error.contains(QStringLiteral("coarse mesh")) == true);
+    scene.Objects.clear();
+    CHECK(extracted.Items.at(0).FoliageOrNull->Get() != nullptr);
+    RenderGraphPreview preview(
+        {default_graph::INTERFACE_IDENTITY.GetData(), default_graph::INTERFACE_IDENTITY.GetSize()},
+        shaders::renderer_composite::Vertex(),
+        shaders::renderer_composite::Fragment());
+    preview.SetReferenceSize({WIDTH, HEIGHT});
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    preview.SetExtraction(extracted);
+    REQUIRE(preview.Load(GetDefaultRenderGraphRuntime()) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 1; }) == true);
+    const QImage visible = preview.GetImage();
+    REQUIRE(visible.isNull() == false);
+    CHECK(visible.pixelColor(WIDTH / 2, HEIGHT / 2).green() > visible.pixelColor(0, 0).green());
+    camera.FoliageDensity = 0;
+    preview.SetCamera(camera, 3);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 3; }) == true);
+    CHECK(preview.GetImage().pixelColor(WIDTH / 2, HEIGHT / 2).green() <
+          visible.pixelColor(WIDTH / 2, HEIGHT / 2).green());
+    camera.FoliageDensity = 1;
+    preview.SetCamera(camera, 4);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 4; }) == true);
+    CHECK(preview.GetImage() == visible);
+    camera.LodWidth = ludus::qa::FOLIAGE_COARSE_WIDTH;
+    preview.SetCamera(camera, 5);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 5; }) == true);
+    const QImage reduced = preview.GetImage();
+    CHECK(reduced.pixelColor(41, 28).green() < visible.pixelColor(41, 28).green());
+    camera.LodWidth = WIDTH;
+    preview.SetCamera(camera, 6);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 6; }) == true);
+    CHECK(preview.GetImage() == reduced);
+    camera.LodWidth = ludus::qa::FOLIAGE_FINE_WIDTH;
+    preview.SetCamera(camera, 7);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedRevision() == 7; }) == true);
+    CHECK(preview.GetImage() == visible);
+    preview.Detach();
+}
+
 TEST_CASE("Procedural Water changes the rendered World in Edit", "[editor][render-graph][preview][procedural-water]")
 {
     DeviceFixture device;
@@ -1702,6 +1780,48 @@ TEST_CASE("RG3b preview publishes only complete frames and matches the live path
     // Preview/live parity on the frozen fixture: identical bytes from the compiled host path.
     const QImage live = RenderLive(device, tint);
     CHECK(live == presented);
+    preview.Detach();
+}
+
+TEST_CASE("A graph that reads unpublished World Data draws empty sets and names them",
+          "[editor][render-graph][preview][external-inputs]")
+{
+    DeviceFixture device({}, false);
+    if (device.IsAvailable == false)
+    {
+        SKIP("No GPU adapter on this host");
+    }
+    RenderGraphPreview preview = MakePreview();
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    // The pass traces scene queries, so it needs a World that packs for them.
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(MakeScene({1, 0, 0, 1}), {}, 1, extraction, error) == true);
+    extraction.View.OrthographicCamera = true;
+    preview.SetExtraction(extraction);
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const bool hasFrame = TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 1; });
+    INFO(preview.GetStatus().toStdString());
+    REQUIRE(hasFrame == true);
+    // No record is active, so no edge paints its color.
+    const QImage image = preview.GetImage();
+    REQUIRE(image.isNull() == false);
+    for (int32 y = 0; y < image.height(); ++y)
+    {
+        for (int32 x = 0; x < image.width(); ++x)
+        {
+            CHECK(image.pixelColor(x, y).rgb() == QColor(Qt::black).rgb());
+        }
+    }
+    const QString status = preview.GetDisplayStatus();
+    CHECK(status.contains(QStringLiteral("No World Data is published here for Main/edges")) == true);
+    CHECK(status.contains(QStringLiteral("0 active records")) == true);
+    CHECK(status.contains(QStringLiteral("RenderGraphActivation::SetExternalInput")) == true);
+
+    // The notice belongs to the drawn graph and leaves with it.
+    REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(TickUntil(preview, [&]() { return preview.GetPresentedGeneration() == 2; }) == true);
+    CHECK(preview.GetDisplayStatus().contains(QStringLiteral("World Data")) == false);
     preview.Detach();
 }
 
@@ -2794,7 +2914,7 @@ TEST_CASE("a failed candidate names the World input it cannot draw and the repai
     // Every stage other than None has its own clause and next step.
     QStringList clauses;
     for (uint8 value = static_cast<uint8>(renderer::RenderGraphFailureStage::Setup);
-         value <= static_cast<uint8>(renderer::RenderGraphFailureStage::RayScene);
+         value <= static_cast<uint8>(renderer::RenderGraphFailureStage::ExternalInputs);
          ++value)
     {
         const QString clause = DescribeRenderGraphFailureStage(static_cast<renderer::RenderGraphFailureStage>(value));
@@ -4588,6 +4708,164 @@ TEST_CASE("Cold project shader timeout keeps the default rendering the current W
     source.Stop();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
+}
+
+namespace
+{
+/// A renderer workspace drawing the engine's default graph for a delegating preview, serviced by the test.
+struct DelegatedPreviewFixture final
+{
+    QTemporaryDir Project;
+    RendererWorkspace Workspace{ToolingPaths{}};
+    RenderPreview Source;
+    bool IsAdmitted = false;
+
+    DelegatedPreviewFixture()
+    {
+        rhi::Shutdown();
+        QObject::connect(&Source, &RenderPreview::DeviceRequested, &Source, [this]() {
+            IsAdmitted = Source.AdmitOffscreenDevice();
+        });
+        Source.UseProjectGraph();
+        Source.Resize(WIDTH, HEIGHT);
+        Workspace.SetPreviewSource(&Source);
+        Workspace.SetProject(Project.path(), 1);
+        Workspace.EnableWorldRendering();
+    }
+
+    ~DelegatedPreviewFixture()
+    {
+        Source.Stop();
+        Workspace.SetPreviewSource(nullptr);
+        rhi::Shutdown();
+    }
+
+    DelegatedPreviewFixture(const DelegatedPreviewFixture&) = delete;
+    DelegatedPreviewFixture& operator=(const DelegatedPreviewFixture&) = delete;
+
+    template <typename Predicate>
+    [[nodiscard]] bool WaitFor(const Predicate& isReady)
+    {
+        const WaitBudget budget;
+        while (isReady() == false && budget.HasTime() == true)
+        {
+            QTest::qWait(1);
+            Workspace.ServicePreview();
+        }
+        return isReady();
+    }
+
+    /// Service without returning to the event loop until the graph submits another frame. Only a later
+    /// service observes its completion.
+    [[nodiscard]] bool SubmitFrame()
+    {
+        const uint64 next = Source.GetNextProfileFrameId();
+        const WaitBudget budget;
+        while (Source.GetNextProfileFrameId() == next && budget.HasTime() == true)
+        {
+            Workspace.ServicePreview();
+        }
+        return Source.GetNextProfileFrameId() != next;
+    }
+};
+} // namespace
+
+TEST_CASE("A delegated graph frame completes only the World request it extracted",
+          "[editor][render-graph][world-graph][gpu]")
+{
+    DelegatedPreviewFixture fixture;
+    RenderPreview& source = fixture.Source;
+    const RenderScene first = MakeScene({1, 0, 0, 1});
+    REQUIRE(source.SetScene(first) == true);
+    const bool hasStarted = source.Start();
+    if (fixture.IsAdmitted == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless Vulkan device; install lavapipe");
+    }
+    REQUIRE(hasStarted == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    RenderScene second = MakeScene({0, 1, 0, 1});
+    second.Identity = QByteArrayLiteral("second-world");
+    REQUIRE(source.SetScene(second) == true);
+    // The second World's frame is now in flight.
+    REQUIRE(fixture.SubmitFrame() == true);
+    const uint64 submittedRevision = source.GetWorldRevision();
+    REQUIRE(source.HasCurrentSceneFrame() == false);
+    RenderGraphPreview& graph = *fixture.Workspace.GetPreviewOrNull();
+    const uint64 firstRevision = graph.GetPresentedRevision();
+    QSignalSpy presented(&graph, &RenderGraphPreview::FramePresented);
+    QSignalSpy frames(&source, &RenderPreview::FrameReady);
+
+    SECTION("a World reopened with the same identity waits for its own frame")
+    {
+        REQUIRE(source.SetScene(first) == true);
+        REQUIRE(source.SetScene(second) == true);
+        REQUIRE(source.GetWorldRevision() != submittedRevision);
+        uint64 overtakenRevision = 0;
+        QObject::connect(&graph, &RenderGraphPreview::FramePresented, &source, [&]() {
+            if (frames.isEmpty() == true)
+            {
+                overtakenRevision = graph.GetPresentedRevision();
+            }
+        });
+        REQUIRE(fixture.WaitFor([&frames]() { return frames.isEmpty() == false; }) == true);
+        // The late frame was presented, and did not complete the reopened World.
+        CHECK(overtakenRevision > firstRevision);
+        CHECK(graph.GetPresentedRevision() > overtakenRevision);
+        CHECK(source.HasCurrentSceneFrame() == true);
+    }
+    SECTION("an empty World, which extracts nothing, is not completed by the frame before it")
+    {
+        RenderScene empty;
+        empty.Identity = QByteArrayLiteral("empty-world");
+        REQUIRE(empty.ShouldUseEmptyWorldView() == true);
+        REQUIRE(source.SetScene(empty) == true);
+        REQUIRE(fixture.WaitFor([&presented]() { return presented.isEmpty() == false; }) == true);
+        CHECK(frames.isEmpty() == true);
+        CHECK(source.HasCurrentSceneFrame() == false);
+    }
+}
+
+TEST_CASE("A World extraction failure belongs to the World that failed", "[editor][render-graph][world-graph][gpu]")
+{
+    DelegatedPreviewFixture fixture;
+    RenderPreview& source = fixture.Source;
+    const RenderScene accepted = MakeCookedScene();
+    REQUIRE(source.SetScene(accepted) == true);
+    const bool hasStarted = source.Start();
+    if (fixture.IsAdmitted == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless Vulkan device; install lavapipe");
+    }
+    REQUIRE(hasStarted == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    RendererWorkspace& workspace = fixture.Workspace;
+    QSignalSpy problems(&workspace, &RendererWorkspace::RenderProblemChanged);
+    // Extraction refuses a mesh table that differs from the cooked definition.
+    RenderScene firstRejected = accepted;
+    firstRejected.Meshes.append(firstRejected.Meshes.first());
+    firstRejected.Identity = QByteArrayLiteral("first-rejected");
+    REQUIRE(source.SetScene(firstRejected) == true);
+    workspace.ServicePreview();
+    const QString problem = workspace.GetScenePreparationProblem();
+    REQUIRE(problem.isEmpty() == false);
+    REQUIRE(problems.isEmpty() == false);
+
+    // Delivered late, that failure must not reject the World requested since.
+    RenderScene secondRejected = firstRejected;
+    secondRejected.Identity = QByteArrayLiteral("second-rejected");
+    REQUIRE(source.SetScene(secondRejected) == true);
+    CHECK(workspace.GetScenePreparationProblem().isEmpty() == true);
+    // Its own failure has the same text and is still announced, or its operation would wait forever.
+    problems.clear();
+    workspace.ServicePreview();
+    CHECK(workspace.GetScenePreparationProblem() == problem);
+    CHECK(problems.size() == 1);
+
+    REQUIRE(source.SetScene(accepted) == true);
+    CHECK(workspace.GetScenePreparationProblem().isEmpty() == true);
+    REQUIRE(fixture.WaitFor([&source]() { return source.HasCurrentSceneFrame(); }) == true);
+    CHECK(workspace.GetRenderProblem().isEmpty() == true);
 }
 
 TEST_CASE("Force raster starts a World with a decoded runtime after a project shader build fails",
@@ -9441,7 +9719,7 @@ TEST_CASE("Viewport Work Light follows the live camera without entering the scen
     // Moving the camera beyond the light's range leaves the test triangle dark even with Work Light on.
     const uint64 litRevision = graph->GetPresentedRevision();
     constexpr float32 DISTANCE_BEYOND_WORK_LIGHT_METRES = 24;
-    source.SetFocusDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
+    source.SetOrbitDistance(DISTANCE_BEYOND_WORK_LIGHT_METRES);
     REQUIRE(waitForRevision(litRevision) == true);
     const QImage distant = graph->GetImage();
     const uint64 distantRevision = graph->GetPresentedRevision();
@@ -9829,7 +10107,10 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     QJsonObject atmosphere = components.value(atmosphereComponent).toObject();
     atmosphere.insert(QStringLiteral("sun"), sunId);
     const auto extractSavedWorld = [&](bool hasClouds, uint64 revision, RenderGraphExtraction& outExtraction) {
-        atmosphere.insert(QStringLiteral("clouds"), hasClouds);
+        const QJsonValue climate =
+            hasClouds == true ? QJsonValue(tests::MakeGoldenWorldClimate()) : QJsonValue(QJsonValue::Undefined);
+        REQUIRE(document.SetClimate(climate, error) == true);
+        atmosphere.insert(QStringLiteral("clouds"), false);
         components.insert(atmosphereComponent, atmosphere);
         REQUIRE(document.Edit(atmosphereId, components, entity.value(QStringLiteral("name")).toString(), error) ==
                 true);
@@ -9849,6 +10130,8 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     };
     RenderGraphExtraction extraction;
     extractSavedWorld(true, 1, extraction);
+    const renderer::CloudWeatherMap authoredMap = extraction.View.Atmosphere.Clouds.Weather.Map;
+    REQUIRE(authoredMap.IsEnabled == true);
     preview.SetExtraction(extraction);
     const QString forward = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
     const QString raster = GetDefaultRenderGraphRuntime();
@@ -9916,6 +10199,10 @@ TEST_CASE("Force raster draws the engine default graph instead of an authored ra
     CHECK(support == renderer::WorldFeatureSupport::Supported);
     CHECK(preview.GetStatus().contains(QStringLiteral("Force raster")) == true);
     CHECK(preview.CanSwitchToRasterFallback() == false);
+    renderer::ViewDescription restored;
+    REQUIRE(preview.TryGetPresentedView(restored) == true);
+    CHECK(restored.Atmosphere.Clouds.Weather.Map == authoredMap);
+    CHECK(restored.Atmosphere.Clouds.Weather.Erosion > 0);
 
     // Reopen the valid project graph. Turning Force raster off makes it draw the World again.
     REQUIRE(preview.Load(forward, raster, source) == RenderGraphPreviewLoad::Staged);
@@ -11049,10 +11336,14 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     rhi::NativeDeviceLease nativeLease;
     REQUIRE(rhi::AcquireNativeDevice(device.Device, nativeLease) == rhi::RasterStatus::Ready);
     ViewportFrameRead cleanRead;
+    ViewportFrameRead restoredRead;
     const QScopeGuard releaseNativeRead([&]() {
-        if (cleanRead.Token != 0)
+        for (ViewportFrameRead* read : {&cleanRead, &restoredRead})
         {
-            display.DrainFrameRead(cleanRead);
+            if (read->Token != 0)
+            {
+                display.DrainFrameRead(*read);
+            }
         }
         static_cast<void>(rhi::ReleaseNativeDevice(nativeLease));
     });
@@ -11093,9 +11384,15 @@ TEST_CASE("Graph display frames draw the selection outline on the GPU and move i
     const uint64 movedSerial = display.GetLatestSerial();
     display.ClearSelectionOutline();
     REQUIRE(TickUntil(preview, [&]() { return display.GetLatestSerial() > movedSerial; }) == true);
-    // Qt can still hold a read of the clean snapshot from before the outline was shown.
+    // Qt can still hold a read of the clean snapshot from before the outline was shown, and takes another to show it
+    // again. The compositions sampled that snapshot in between, so its last submission is no longer its copy.
+    REQUIRE(display.TakeFrameRead(nativeLease, native.Identity, restoredRead) == rhi::RasterStatus::Ready);
+    CHECK(restoredRead.Slot == cleanRead.Slot);
+    CHECK(restoredRead.Token == display.GetLatestSerial());
     display.DrainFrameRead(cleanRead);
     CHECK(cleanRead.Token == 0);
+    display.DrainFrameRead(restoredRead);
+    CHECK(restoredRead.Token == 0);
     QImage restored;
     readShown(restored);
     CHECK(restored == clean);
@@ -11265,6 +11562,87 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
                 return world.GetRenderPreview().Scene().Atmosphere.IsEnabled == true &&
                        graphViewOrNull->GetImage() == resizedSky;
             }) == true);
+    // Apply a climate to the same selected World. Its regional controls must reach the actual presented view.
+    WorldEnvironmentPanel* environmentOrNull =
+        world.findChild<WorldEnvironmentPanel*>(QStringLiteral("worldEnvironmentPanel"));
+    REQUIRE(environmentOrNull != nullptr);
+    environmentOrNull->ApplyRequested(tests::MakeGoldenWorldClimate());
+    // The stars and aurora cases used midnight. Compare the actual cloud pixels under the same midday Sun.
+    ludus::gameplay::weather::WeatherSimulation simulation;
+    QString weatherError;
+    REQUIRE(TryMountWorldStartWeather(world.Document().Draft(), simulation, weatherError) == true);
+    PreviewEnvironment noonEnvironment;
+    noonEnvironment.HasCalendar = true;
+    noonEnvironment.UtcDays = 1;
+    noonEnvironment.HasWeather = true;
+    REQUIRE(ludus::first_person::TrySamplePlayableClouds(simulation, noonEnvironment.CloudDeck) == true);
+    REQUIRE(noonEnvironment.CloudDeck.Map.IsEnabled == true);
+    REQUIRE(waitFor([&]() { return noonEnvironment.CloudDeck.Map == source.Scene().Atmosphere.Clouds.Weather.Map; }) ==
+            true);
+    source.SetEnvironmentPreview(noonEnvironment);
+    const auto hasWeatherFrame = [&](float32 eyeHeightMetres) {
+        renderer::ViewDescription presented;
+        return previewOrNull->TryGetPresentedView(presented) == true &&
+               presented.Atmosphere.DirectionToSunWorld.Y > 0 &&
+               presented.Atmosphere.Clouds.Weather.Map.IsEnabled == true &&
+               presented.Atmosphere.Clouds.Weather.Erosion > 0 && presented.CameraPosition.Y == eyeHeightMetres &&
+               previewOrNull->GetUnrenderedWorldFeatures() == 0 && graphViewOrNull->GetImage().isNull() == false &&
+               graphViewOrNull->GetImage().cacheKey() == previewOrNull->GetImage().cacheKey();
+    };
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_CLOUD_CAPTURE");
+    const auto captureWeather = [&](const QString& name, float32 heightMetres, float32 slope) {
+        math::Vector3 directionWorld;
+        REQUIRE(math::TryNormalize(math::Vector3{0, slope, -1}, directionWorld) == math::MathStatus::Success);
+        math::Quaternion rotation;
+        REQUIRE(math::TryRotationBetween({0, 0, -1}, directionWorld, rotation) == math::MathStatus::Success);
+        navigation.insert(QStringLiteral("eyeY"), static_cast<float64>(heightMetres));
+        navigation.insert(QStringLiteral("rotationX"), static_cast<float64>(rotation.X));
+        navigation.insert(QStringLiteral("rotationY"), static_cast<float64>(rotation.Y));
+        navigation.insert(QStringLiteral("rotationZ"), static_cast<float64>(rotation.Z));
+        navigation.insert(QStringLiteral("rotationW"), static_cast<float64>(rotation.W));
+        const uint64 revision = previewOrNull->GetPresentedRevision();
+        source.RestoreNavigation(navigation);
+        REQUIRE(waitFor([&]() {
+                    return previewOrNull->GetPresentedRevision() > revision && hasWeatherFrame(heightMetres) == true;
+                }) == true);
+        if (captureDirectory.isEmpty() == false)
+        {
+            REQUIRE(graphViewOrNull->GetImage().save(QDir(captureDirectory).filePath(name)) == true);
+        }
+    };
+    constexpr float32 VIEW_SLOPE = 0.45F;
+    constexpr float32 ABOVE_METRES = 1000;
+    source.SetExposureMode(ViewportExposureMode::Automatic);
+    captureWeather(QStringLiteral("below.png"), 2, VIEW_SLOPE);
+    const QImage below = graphViewOrNull->GetImage();
+    const auto showWeather = [&](const PreviewEnvironment& environment) {
+        const uint64 revision = previewOrNull->GetPresentedRevision();
+        source.SetEnvironmentPreview(environment);
+        REQUIRE(waitFor([&]() {
+                    return previewOrNull->GetPresentedRevision() > revision && hasWeatherFrame(2) == true;
+                }) == true);
+    };
+    PreviewEnvironment empty = noonEnvironment;
+    for (renderer::CloudWeatherCell& cell : empty.CloudDeck.Map.Cells)
+    {
+        cell.Coverage = 0;
+    }
+    showWeather(empty);
+    CHECK(graphViewOrNull->GetImage() != below);
+    PreviewEnvironment moved = noonEnvironment;
+    constexpr math::Vector3d WIND_TRAVEL_METRES{-800, 0, -400};
+    moved.CloudDisplacementWorld = WIND_TRAVEL_METRES;
+    showWeather(moved);
+    CHECK(graphViewOrNull->GetImage() != below);
+    showWeather(noonEnvironment);
+    CHECK(graphViewOrNull->GetImage() == below);
+    const renderer::CloudLayerDescription clouds = source.Scene().Atmosphere.Clouds;
+    captureWeather(QStringLiteral("inside.png"), clouds.BaseHeightMetres + clouds.ThicknessMetres * 0.5F, 0);
+    CHECK(graphViewOrNull->GetImage() != below);
+    captureWeather(QStringLiteral("above.png"),
+                   clouds.BaseHeightMetres + clouds.ThicknessMetres + ABOVE_METRES,
+                   -VIEW_SLOPE);
+    CHECK(graphViewOrNull->GetImage() != below);
     world.StopPreview();
     rendererWorkspace.SetPreviewSource(nullptr);
     rhi::Shutdown();

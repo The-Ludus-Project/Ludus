@@ -24,6 +24,7 @@
 #include "internal/graph_bindings_document.h"
 #include "internal/graph_bindings_settings.h"
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
+#    include "internal/animation_workflow.h"
 #    include "internal/biome_workflow.h"
 #    include "internal/environment_graph.h"
 #    include "internal/environment_pack_workflow.h"
@@ -50,12 +51,15 @@
 #include "internal/search_tool_window.h"
 #include "internal/settings_page.h"
 #include "internal/setup_guidance.h"
+#include "internal/shader_formatting.h"
 #include "internal/state_view.h"
 #include "internal/status_readiness.h"
 #include "internal/target_platforms.h"
 #include "internal/theme_colour.h"
 #include "internal/timing_panel.h"
 #include "internal/workspace_style.h"
+#include "internal/world_data_document.h"
+#include "internal/world_document_data.h"
 #include "internal/world_json_references.h"
 #include "internal/world_workspace.h"
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -180,6 +184,18 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
             static_cast<void>(mDocuments->OpenDocument(mCodeArea));
         }
     });
+#if !defined(Q_OS_WASM)
+    connect(Configuration_,
+            &ConfigurationWorkspace::ConfigurationValidatorChanged,
+            Controller_,
+            &EditorController::SetConfigurationValidator);
+    connect(Controller_, &EditorController::StartupRecooked, this, [this]() {
+        constexpr int RECOOK_NOTICE_MILLISECONDS = 6000;
+        Configuration_->RefreshAfterRecook();
+        statusBar()->showMessage(QStringLiteral("Recooked the saved startup configuration for launch."),
+                                 RECOOK_NOTICE_MILLISECONDS);
+    });
+#endif
     setupProfiling();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     setupRayPaths();
@@ -445,6 +461,10 @@ MainWindow::~MainWindow()
     Renderer_->SetShaderTargetWindow(nullptr);
     Renderer_->SetShaderExplorerWindow(nullptr);
     Renderer_->SetProviderLibraryWindow(nullptr);
+    // The project settings own the graph bindings the Renderer reads, and destroying a focused dock reports a focus
+    // change. Stop both before the Renderer can follow one into bindings that are already gone.
+    disconnect(qApp, nullptr, Renderer_, nullptr);
+    Renderer_->SetGraphBindings(nullptr);
     // The Search tool window borrows the scope provider by reference, so destroy
     // the dock (and with it the tool window) before the non-QObject scope it used.
     delete mSearchDockOrNull;
@@ -775,10 +795,9 @@ void MainWindow::BuildMenus()
     PauseAction_->setObjectName(QStringLiteral("play.pause"));
     PauseAction_->setToolTip(QStringLiteral("Pause the running Live Play session. Available while Live Play runs."));
     StepAction_ = playMenu->addAction(QStringLiteral("Step"));
-    StepAction_->setToolTip(QStringLiteral("Advance the paused Live Play session by one step."));
+    StepAction_->setObjectName(QStringLiteral("play.step"));
     ResumeAction_ = playMenu->addAction(QStringLiteral("Resume"));
     ResumeAction_->setObjectName(QStringLiteral("play.resume"));
-    ResumeAction_->setToolTip(QStringLiteral("Resume the paused Live Play session."));
     playMenu->addAction(mFastForwardAction);
     mFastForwardAction->setObjectName(QStringLiteral("playFastForward"));
     mFastForwardAction->setIconText(QStringLiteral("Fast-forward"));
@@ -1098,6 +1117,9 @@ void MainWindow::BuildMenus()
     toolsMenu->addAction(QStringLiteral("UI Settings…"), this, [this]() {
         OpenUiWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
+    toolsMenu->addAction(QStringLiteral("Character Animation…"), this, [this]() {
+        OpenAnimationWorkflow(*this, Controller_->State().DescriptorPath, Controller_->Tooling().ToolingRoot);
+    });
     toolsMenu->addAction(QStringLiteral("Biome Definitions…"), this, [this]() {
         OpenBiomeWorkflow(*this, QFileInfo(Controller_->State().DescriptorPath).absolutePath());
     });
@@ -1112,6 +1134,7 @@ void MainWindow::BuildMenus()
     });
 #endif
     toolsMenu->setObjectName(QStringLiteral("toolsMenu"));
+    addWorldDataMenu(*toolsMenu);
     // The Configuration document works without a project, so it stays reachable when the Explorer hides it.
     toolsMenu->addAction(QStringLiteral("&Configuration"), this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(Configuration_));
@@ -1522,6 +1545,11 @@ bool MainWindow::SaveProjectSettings()
     {
         static_cast<void>(mGraphBindingsOrNull->Save());
     }
+    if (saveWorldData() == false)
+    {
+        StatusLabel_->setText(QStringLiteral("The World Data was not saved. Its edits remain in the draft."));
+        return false;
+    }
     const ResultCode result = Controller_->Save();
     if (result == ResultCode::Conflict)
     {
@@ -1598,8 +1626,12 @@ void MainWindow::OnStateChanged()
     {
         mDocuments->ClearClosedDocumentHistory();
 #if !defined(Q_OS_WASM)
-        const ToolingPaths& tooling = Controller_->Tooling();
-        Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        // Starting Play advances the epoch without changing projects. Keep unsaved preferences.
+        if (Controller_->PlayState().Phase != PlayPhase::Starting)
+        {
+            const ToolingPaths& tooling = Controller_->Tooling();
+            Configuration_->SetProject(Controller_->State().DescriptorPath, tooling.PythonPath, tooling.ToolingRoot);
+        }
 #endif
     }
     mProfilingPanel->SetProjectRoot(QFileInfo(Controller_->State().DescriptorPath).absolutePath());
@@ -1655,6 +1687,7 @@ void MainWindow::OnStateChanged()
         SetProjectWorkspace(root, false);
         World_->SetProject(root, state.ProjectEpoch);
         Renderer_->SetProject(QFileInfo(state.DescriptorPath).absolutePath(), state.ProjectEpoch);
+        mShaderFormatting->SetProjectRoot(QFileInfo(state.DescriptorPath).absolutePath());
         // A new epoch drops the previous project's code hosts; a reload reopens
         // them fresh, so no view keeps editing a stale document identity. Binding
         // recovery here reads the project's crash journal before tabs restore.
@@ -1669,6 +1702,7 @@ void MainWindow::OnStateChanged()
             // The bindings file sits beside ludus.project.json; a reload restarts its draft from disk.
             mGraphBindingsOrNull->SetProject(
                 QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
+            mWorldDataOrNull->SetProject(QFileInfo(QFileInfo(state.DescriptorPath).absolutePath()).canonicalFilePath());
             SetProjectWorkspace(root, true);
             // After the saved tab layout is restored, reopen any unsaved buffer
             // the journal held and re-anchor its draft to the current baseline.
@@ -1691,9 +1725,11 @@ void MainWindow::OnStateChanged()
     {
         SetProjectWorkspace({}, false);
         mGraphBindingsOrNull->SetProject({});
+        mWorldDataOrNull->SetProject({});
         World_->SetProject({}, state.ProjectEpoch);
         Scripts_->SetProject({}, {}, {});
         Renderer_->SetProject({}, state.ProjectEpoch);
+        mShaderFormatting->SetProjectRoot({});
         // Closing the project flushes a final recovery checkpoint, then retires
         // its code hosts and tabs and unbinds the journal (empty project root).
         mCodeArea->FlushRecovery();
@@ -2044,8 +2080,16 @@ void MainWindow::RenderCapabilities()
         mSessionToolbar->setVisible(isSessionLive);
     }
     PauseAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Running);
-    ResumeAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
-    StepAction_->setEnabled(debuggerStopped == false && play == PlayPhase::Paused);
+    const bool isPausedInScript = Controller_->PlayState().IsPausedInScript();
+    const QString scriptPauseReason =
+        QStringLiteral("A script is stopped inside this paused tick. Continue or step it in Scripts first, or Stop.");
+    ResumeAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    ResumeAction_->setToolTip(isPausedInScript == true ? scriptPauseReason
+                                                       : QStringLiteral("Resume the paused Live Play session."));
+    StepAction_->setEnabled(Controller_->CanAdvancePausedPlay());
+    StepAction_->setToolTip(isPausedInScript == true
+                                ? scriptPauseReason
+                                : QStringLiteral("Advance the paused Live Play session by one step."));
     RefreshPropertiesAction_->setEnabled(play == PlayPhase::Running || play == PlayPhase::Paused);
     ApplySessionButton_->setEnabled(Controller_->CanEditProperties());
     ApplyDocumentButton_->setEnabled(Controller_->CanApplyToTuningDocument(Properties_->currentRow()));
@@ -2162,8 +2206,10 @@ void MainWindow::RenderCapabilities()
     mUseEditorEngineButtonOrNull->setEnabled(shouldOfferEditorEngine && SetupProjectAction_->isEnabled());
     const bool canSaveRendering = caps.CanEdit == true && Renderer_->IsDirty() == true && Renderer_->CanSave() == true;
     const bool canSaveBindings = caps.CanEdit == true && mGraphBindingsOrNull->IsDirty() == true;
-    ProjectSaveButton_->setEnabled((caps.CanSave == true || canSaveRendering == true || canSaveBindings == true) &&
-                                   Content_->Importing() == false);
+    const bool canSaveWorldData = caps.CanEdit == true && mWorldDataOrNull->IsDirty() == true;
+    ProjectSaveButton_->setEnabled(
+        (caps.CanSave == true || canSaveRendering == true || canSaveBindings == true || canSaveWorldData == true) &&
+        Content_->Importing() == false);
     mRenderingSettingsOrNull->SetProjectEditable(caps.CanEdit);
     mGraphBindingsSettingsOrNull->SetProjectEditable(caps.CanEdit);
 #if defined(Q_OS_WASM)
@@ -2679,8 +2725,14 @@ void MainWindow::RenderStatus()
     else if (Controller_->PlayState().Phase != PlayPhase::Stopped)
     {
         const auto& play = Controller_->PlayState();
+        // The host's Busy reply to an interrupted Step names protocol commands; name the Editor's controls instead.
+        const QString message =
+            play.IsPausedInScript() == true
+                ? QStringLiteral("Paused inside a script. Continue or step it in Scripts to finish this tick; Play "
+                                 "then stays paused.")
+                : play.Message;
         RuntimeLabel_->setText(QStringLiteral("Play session %1 · generation %2 · PID %4\n%3")
-                                   .arg(play.Session, play.Generation, play.Message)
+                                   .arg(play.Session, play.Generation, message)
                                    .arg(play.HostPid));
     }
     else if (state.OperationPhase == Phase::Running)
@@ -2698,7 +2750,13 @@ void MainWindow::RenderStatus()
                 "for the launch command."));
         }
     }
-    else if (state.Result.Code == ResultCode::GameWindowMissing)
+    else if (Controller_->PlayState().Epoch == state.ProjectEpoch &&
+             Controller_->PlayState().StartupError.isEmpty() == false)
+    {
+        RuntimeLabel_->setText(Controller_->PlayState().StartupError);
+    }
+    else if (state.Result.Code == ResultCode::GameWindowMissing ||
+             (state.Result.Stage == Phase::Launching && state.Result.Code == ResultCode::InvalidProject))
     {
         RuntimeLabel_->setText(state.Result.Message);
     }
@@ -2790,8 +2848,12 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
 {
     CommitProjectFields();
     const bool areBindingsDirty = mGraphBindingsOrNull->IsDirty() == true;
+    if (Renderer_->ConfirmLeaveWorldData() == false)
+    {
+        return false;
+    }
     if (Controller_->State().Document != DocumentState::ProjectLoaded ||
-        (Controller_->State().Dirty() == false && areBindingsDirty == false))
+        (Controller_->State().Dirty() == false && areBindingsDirty == false && mWorldDataOrNull->IsDirty() == false))
     {
         return true;
     }
@@ -2813,6 +2875,10 @@ bool MainWindow::ConfirmProjectChange(const QString& action)
                                      ? QStringLiteral("The graph bindings could not be saved. Repair them in Project "
                                                       "Settings, then try again.")
                                      : mGraphBindingsOrNull->GetMessage());
+            return false;
+        }
+        if (saveWorldData() == false)
+        {
             return false;
         }
         return Controller_->State().Dirty() == false || SaveProjectSettings();

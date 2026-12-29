@@ -1013,11 +1013,11 @@ float32x3 Integrate(uint32 pixel, uint32 sample)
                 float32 distance = range;
                 if (emitter != LUDUS_GPU_PREVIEW_INVALID_TRIANGLE)
                 {
+                    // End clear of the emitter's own surface, whose hit distance rounds by several steps.
                     float32x3 shadowEndWorld = OffsetPositionWorld(lightPositionWorld, emitter, -lightDirectionWorld);
                     float32x3 offsetWorld = shadowEndWorld - shadowOriginWorld;
-                    distance = length(offsetWorld);
+                    distance = length(offsetWorld) * LUDUS_REFERENCE_SURFACE_ENDPOINT_FRACTION;
                     shadowDirectionWorld = NormalizeOrZero(offsetWorld);
-                    distance = asfloat(asuint(distance) - 1);
                 }
                 else if (hasFiniteEndpoint == true)
                 {
