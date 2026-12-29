@@ -148,7 +148,15 @@ def css_variable(name: str) -> str:
 
 
 def render_css(document: dict) -> str:
-    """The generated block, markers included, with dark values by default and light ones on request."""
+    """The generated block, markers included, with dark values by default and light ones on request.
+
+    Each high-contrast block names its colour scheme, so a colour replaced for one appearance keeps its
+    normal value in the other, as ``colour`` and the contrast pairs assume.
+    """
+    # Thanks to Patrick Clancey, "Mobile-First CSS: Is It Time for a Rethink?", A List Apart, "Closed media
+    # query ranges in practice": bound an exception to the range it is for instead of overriding it later.
+    # https://alistapart.com/article/mobile-first-css-is-it-time-for-a-rethink/
+    # Ludus applies the idea to colour schemes; the article discusses viewport widths.
     def declarations(appearance: str, indent: str, is_high_contrast: bool = False) -> list[str]:
         names = document["colours"]
         if is_high_contrast:
@@ -164,7 +172,7 @@ def render_css(document: dict) -> str:
     lines += [f"  --ludus-size-{key}: {value}px;" for key, value in document.get("size", {}).items()]
     lines += ["}", "@media (prefers-color-scheme: light) {", "  :root {"]
     lines += declarations(LIGHT, "    ")
-    lines += ["  }", "}", "@media (prefers-contrast: more) {", "  :root {"]
+    lines += ["  }", "}", "@media (prefers-contrast: more) and (prefers-color-scheme: dark) {", "  :root {"]
     lines += declarations(DARK, "    ", True)
     lines += ["  }", "}", "@media (prefers-contrast: more) and (prefers-color-scheme: light) {", "  :root {"]
     lines += declarations(LIGHT, "    ", True)
