@@ -394,7 +394,16 @@ TEST_CASE("A sprite view that is still uploading is kept until it is drawable", 
         renderer::ViewDescription view;
         view.ScheduledUpload = true;
         renderer::ViewReport report;
-        REQUIRE(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::Pending);
+        // A software GPU can finish a small upload before the call returns, and that view is drawable at once. Ask
+        // until one is still uploading.
+        rhi::RasterStatus requested = rhi::RasterStatus::Ready;
+        static_cast<void>(QTest::qWaitFor(
+            [&]() {
+                requested = generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report);
+                return requested != rhi::RasterStatus::Ready;
+            },
+            WAIT_MILLISECONDS));
+        REQUIRE(requested == rhi::RasterStatus::Pending);
         REQUIRE(generation.Viewport.HasPendingView() == true);
         // A camera that moves on every tick asks again before the upload is done.
         CHECK(generation.UpdateView(view, EXTENT_PIXELS, EXTENT_PIXELS, report) == rhi::RasterStatus::NotReady);
