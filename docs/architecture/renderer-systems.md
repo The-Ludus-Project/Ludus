@@ -1232,6 +1232,12 @@ differ from it by more than two. The lights cast no shadow maps, because the ren
 at most 64 shadow faces per submission and a still view would otherwise depend on
 how many submissions it had drawn.
 
+![The same lit cube and floor three times, with identical highlights and falloff](../assets/renderer/light-overflow-editor.png)
+
+*The World after the light edit and camera move, on an Apple M5: the live viewport,
+a clustered capture and a full-list capture. The edited light makes the bright circle
+on the right; it and the falloff across the floor match in all three.*
+
 With `LUDUS_LIGHT_OVERFLOW_OUTPUT` naming an existing directory, the test also writes
 the World, its Play package, a Raster graph authored in the Editor and the compared
 images. `tests/sdk_consumer/light_overflow` cooks that graph with an installed SDK and
