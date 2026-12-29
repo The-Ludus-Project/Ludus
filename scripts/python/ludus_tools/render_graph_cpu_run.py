@@ -246,7 +246,7 @@ def _configure_command(host, tools, *, os_name=os.name, find=shutil.which):
     command = ['cmake', '-G', 'Ninja', '-S', str(host), '-B', '.', f'-DLudus_DIR={tools}',
                '-DCMAKE_BUILD_TYPE=RelWithDebInfo']
     if os_name == 'nt':
-        # With Ninja, CMake would prefer a MinGW c++ on PATH, which cannot link the SDK's MSVC libraries.
+        # With Ninja, CMake can pick a MinGW c++ from PATH, which cannot link the SDK's MSVC libraries.
         _require(find('cl'), 'compiler',
                  'cl.exe is not on PATH. Run this command from an x64 Native Tools Command Prompt for Visual Studio')
         command.append('-DCMAKE_CXX_COMPILER=cl.exe')
