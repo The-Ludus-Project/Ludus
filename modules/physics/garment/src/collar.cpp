@@ -177,6 +177,17 @@ bool CollarPlayback::advance(const CollarStep& step) noexcept
     {
         float64& inner = mLining.Depth[i];
         float64& outer = mShell.Depth[i];
+        // Measure the free trial before either contact projection changes its endpoints.
+        const float64 start = shell[i] - (lining[i] + CLEARANCE);
+        const float64 end = outer - (inner + CLEARANCE);
+        if (start <= 0)
+        {
+            mFrame.FirstTouch = 0;
+        }
+        else if (end <= 0)
+        {
+            mFrame.FirstTouch = Min(mFrame.FirstTouch, start / (start - end));
+        }
         if (inner <= CLEARANCE)
         {
             inner = CLEARANCE;
@@ -184,10 +195,6 @@ bool CollarPlayback::advance(const CollarStep& step) noexcept
         }
         if (outer <= inner + CLEARANCE)
         {
-            const float64 start = Max(0.0, shell[i] - lining[i] - CLEARANCE);
-            const float64 end = outer - (inner + CLEARANCE);
-            const float64 touch = start > 0 ? start / (start - end) : 0;
-            mFrame.FirstTouch = Min(mFrame.FirstTouch, touch);
             outer = inner + CLEARANCE;
             ++mFrame.FoldContacts;
         }

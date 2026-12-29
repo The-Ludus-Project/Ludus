@@ -205,4 +205,24 @@ TEST_CASE("One coarse sweep catches layer crossing and preserves the near miss",
         }
     }
 }
+
+TEST_CASE("Body projection does not advance the unconstrained layer touch", "[collar][procedural]")
+{
+    GenerationByteWriter bytes;
+    CollarPlayback player;
+    REQUIRE(TryCookCollar(MakeStormCollar(), bytes) == CollarIssue::None);
+    REQUIRE(player.TryLoad(bytes.GetBytes()) == true);
+    CollarStep step;
+    step.Seconds = 1.0 / 30;
+    step.Pose.Forward = 0.020;
+    // Both unconstrained panels translate equally, preserving their 5–20 mm gap.
+    REQUIRE(player.TryStep(step) == true);
+    CHECK(player.GetFrame().BodyContacts > 0);
+    CHECK(player.GetFrame().FoldContacts > 0);
+    CHECK(player.GetFrame().FirstTouch == 1);
+    // The projected pose now starts in contact even when the shell moves away.
+    step.Pressure = 60;
+    REQUIRE(player.TryStep(step) == true);
+    CHECK(player.GetFrame().FirstTouch == 0);
+}
 } // namespace

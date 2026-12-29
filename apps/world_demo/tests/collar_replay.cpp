@@ -211,13 +211,30 @@ bool CheckBudget(CollarPlayback& inoutPlayer) noexcept
 
 bool CheckReplay(CollarPlayback& inoutPlayer) noexcept
 {
+    const CollarPlayback initial = inoutPlayer;
     CollarMesh reference;
     CollarMesh replay;
     for (const uint32 tick : {0U, BENT_TICK, REACH_TICKS})
     {
+        const CollarStep step = EvaluateReach(tick);
+        CollarPlayback fresh = initial;
         if (TryPreviewReach(tick, CollarLevel::Dynamic, inoutPlayer, reference) == false ||
-            inoutPlayer.TryReset({}, CollarLevel::Bound) == false ||
-            inoutPlayer.TryStep(EvaluateReach(tick)) == false ||
+            fresh.TryReset(step.Pose, CollarLevel::Dynamic) == false ||
+            inoutPlayer.TryReset(step.Pose, CollarLevel::Bound) == false || inoutPlayer.TryStep(step) == false)
+        {
+            return false;
+        }
+        const CollarFrame& bound = inoutPlayer.GetFrame();
+        if (bound.Shell != fresh.GetFrame().Shell || bound.Lining != fresh.GetFrame().Lining ||
+            bound.BodyContacts != 0 || bound.FoldContacts != 0 || bound.FirstTouch != 1 || bound.PeakSpeed != 0)
+        {
+            return false;
+        }
+        // Restart at this pose. Residual slip or speed would change the next dynamic step.
+        if (inoutPlayer.TryReset(step.Pose, CollarLevel::Dynamic) == false || inoutPlayer.TryStep(step) == false ||
+            fresh.TryStep(step) == false || inoutPlayer.GetFrame().Shell != fresh.GetFrame().Shell ||
+            inoutPlayer.GetFrame().Lining != fresh.GetFrame().Lining ||
+            inoutPlayer.GetFrame().FirstTouch != fresh.GetFrame().FirstTouch ||
             inoutPlayer.TryReset({}, CollarLevel::Dynamic) == false)
         {
             return false;
