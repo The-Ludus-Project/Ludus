@@ -14,6 +14,8 @@ namespace ludus::tooling::shader_language
 {
 /// Increment when the Ludus defaults or the interpretation of an option changes.
 inline constexpr foundation::uint32 FORMAT_STYLE_VERSION = 4;
+/// Maximum bytes in one on-disk or staged shader configuration.
+inline constexpr foundation::usize MAX_STYLE_BYTES = foundation::usize{64} * 1024;
 /// Maximum UTF-8 bytes in a dotted option name.
 inline constexpr foundation::usize MAX_STYLE_KEY_BYTES = 128;
 /// Maximum UTF-8 bytes in one scalar, serialized list or repair.
@@ -92,6 +94,28 @@ struct FormatStyle final
     /// @param key Dotted UTF-8 name without a trailing terminator.
     [[nodiscard]] const StyleProperty* FindOrNull(foundation::BorrowedView<const char> key) const noexcept;
 };
+
+/// A mapping entry in a staged configuration. Offsets count UTF-8 bytes from the start of the draft.
+struct StyleBinding final
+{
+    foundation::StaticString<MAX_STYLE_KEY_BYTES> Key; ///< Dotted key including parent mappings.
+    foundation::usize Start = 0;                       ///< First byte of the key.
+    foundation::usize Value = 0; ///< First byte of the value or end of the opening line for block containers.
+    foundation::usize End = 0;   ///< Exclusive end of the pair, including any block list items.
+    bool IsFlow = false;         ///< Pair inside braces, separated by commas.
+};
+
+/// Resolve as if the source directory contained the supplied .lusl-format bytes. Does not write any file.
+/// The root, source and dialect have the same contract as ResolveFormatStyle. An untitled buffer can
+/// preview a standalone preset. Both input views must remain valid until return. The snapshot and the
+/// mapping locations are replaced on each call. Only use them on Ready. The revision includes the
+/// staged bytes and inherited probes. Returns Failed for invalid style or OutOfMemory on allocation failure.
+[[nodiscard]] Status PreviewFormatStyle(const foundation::filesystem::Directory& root,
+                                        foundation::BorrowedView<const char> source,
+                                        ShaderDialect dialect,
+                                        foundation::BorrowedView<const char> draft,
+                                        foundation::Array<StyleBinding>& outBindings,
+                                        FormatStyle& outStyle) noexcept;
 
 /// Resolve the Ludus preset and project overrides without writing or launching another tool.
 /// @param root Pinned owning workspace, unused for an untitled source.

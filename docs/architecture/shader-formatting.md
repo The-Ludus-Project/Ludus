@@ -75,8 +75,9 @@ They do not qualify a new formatter.
 
 The [project resolver](../modules/tooling/shader-language.md#inspect-project-formatting)
 ships with the shader tools. That guide lists its YAML subset, filesystem
-limits and the options the current printers consume. The inspector, watcher
-integration and additional layout rules below remain planned.
+limits and the options the current printers consume. The [style inspector](../modules/tooling/shader-language.md#preview-a-shader-style-in-the-editor)
+uses the same resolver for staged edits. Watcher integration and additional
+layout rules below remain planned.
 
 The minimum project configuration is a single YAML mapping in `.lusl-format`.
 
@@ -629,27 +630,14 @@ write. Do not schedule another format from the automatic edit.
 
 ## Style inspector
 
-Under **Settings → Code Editor → Shader Formatting**, keep project style
-and personal triggers in distinct groups. Start with a preset selector,
-the resolved file path and **Inspect**. Show inheritance without requiring
-authors to read YAML. The following is a proposed interaction sketch.
-
-```text
-Shader Formatting                         SampleKnife.lusl
-Style    Ludus    Open configuration      Inspect effective style
-Preview  Example | Current file | Selection     Before | After | Diff
-
-Property               Value     Origin                    Action
-Column limit             120     Project/.lusl-format      Reset
-Indent width               2     Water/.lusl-format        Reset
-Include sorting     Disabled     Protected                 Explain
-Alignment limit           80     Ludus preset              Override
-
-Personal preferences
-On save    Modified functions     [x] On ;     [x] On }
-
-Restore defaults     Export style                Cancel    Apply
-```
+Open **Shader Formatting** from a shader view or the command palette.
+The [inspector guide](../modules/tooling/shader-language.md#preview-a-shader-style-in-the-editor)
+shows the project and personal settings and the preview workflow.
+The editor passes the staged local mapping to `PreviewFormatStyle`.
+It records key and value offsets while parsing, so an override edits
+the selected leaf using the same syntax as the normal resolver. Apply
+rechecks both the original file and the staged resolution's revision
+before conditional publication.
 
 Select a property to show the source line, overridden value, language
 availability, reason and repair. Reset removes the local override. Preview

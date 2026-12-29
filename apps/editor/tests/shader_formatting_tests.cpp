@@ -20,6 +20,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QMenu>
@@ -324,6 +325,26 @@ TEST_CASE("Both keymap profiles format a Slang statement from the keyboard",
     view.Wait();
     CHECK(draft.GetText() == QStringLiteral("void F()\n{\n    a = 1;\nb=2;\n}\n"));
     QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
+}
+
+TEST_CASE("Both keymaps open the shader inspector without changing the document", "[editor][keymap][shader-style]")
+{
+    const CodeKeymapProfile profile = GENERATE(CodeKeymapProfile::Ludus, CodeKeymapProfile::VsCode);
+    CodeKeymap keymap;
+    keymap.SetActiveProfile(profile);
+    const QString source = QStringLiteral("void F() { a=1; }\n");
+    SlangDraft draft(source);
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
+    view.Editor.show();
+    ludus::editor::tests::SettleFocus(view.Editor);
+    QTest::keyClick(&view.Editor, Qt::Key_I, Qt::ControlModifier | Qt::AltModifier);
+    QDialog* inspectorOrNull = view.Editor.findChild<QDialog*>(QStringLiteral("shaderStyleInspector"));
+    REQUIRE(inspectorOrNull != nullptr);
+    REQUIRE(inspectorOrNull->isVisible() == true);
+    QTest::keyClick(inspectorOrNull, Qt::Key_Escape);
+    CHECK(draft.GetText() == source);
+    CHECK(view.Editor.toPlainText() == source);
 }
 
 TEST_CASE("A Slang selection that cuts a statement offers its repair where the user acted",
