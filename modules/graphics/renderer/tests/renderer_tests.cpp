@@ -2508,17 +2508,23 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
     CHECK(viewport.Render(session.Surface, earlier) == rhi::RasterStatus::InvalidDescription);
     rhi::FrameInfo closed;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, closed) == rhi::DeviceStatus::InvalidState);
+    CHECK(viewport.HasOpenFrame() == false);
     rhi::reference::Submission = rhi::RasterStatus::CapacityExceeded;
     rhi::SubmissionToken partial;
     CHECK(partial.IsNull());
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
     rhi::FrameInfo frameInfo;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::Ready);
+    CHECK(viewport.HasOpenFrame() == true);
+    // A retry that is refused again keeps the same frame.
+    CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == true);
     rhi::reference::Completed = rhi::reference::Submitted;
     rhi::reference::Submission = rhi::RasterStatus::Ready;
     // Retry closes exactly the owned frame, preserves the recording failure and
     // publishes completion for any accepted partial work; no false image success.
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == false);
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::InvalidState);
     rhi::reference::Completed = rhi::reference::Submitted;
     REQUIRE(viewport.Poll() == rhi::RasterStatus::Ready);

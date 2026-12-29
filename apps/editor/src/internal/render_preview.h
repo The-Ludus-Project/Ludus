@@ -793,7 +793,6 @@ private:
     bool mHasFrame = false;
     bool mIsPresentationVisible = true;
     bool mIsValidationFrameNeeded = false;
-    bool mIsRasterSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
     bool mIsHostingPlay = false;
     bool mIsPlayingElsewhere = false;

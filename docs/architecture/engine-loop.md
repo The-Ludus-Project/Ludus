@@ -464,8 +464,13 @@ atlas. A
 runs it beside `RasterViewport` on one device. While the shadow frame is open,
 the viewport neither publishes, submits nor closes it.
 
-**Remaining work.** [Editor render preview](../../apps/editor/src/render_preview.cpp)
-still tracks when to re-enter `RasterViewport::Render` for a retained recording.
+[Editor render preview](../../apps/editor/src/render_preview.cpp) asks
+`RasterViewport::HasOpenFrame` whether to re-enter `Render` for a retained
+recording. After a refused frame closes, the preview keeps its last image and
+draws the view again.
+
+**Remaining work.** The Editor's GPU preview job and graph display frames still
+track their own submissions.
 [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) calls for
 adoption one producer at a time. Force close reservation to fail, then verify
 that only the owner retries, pending preparation preserves the last drawable

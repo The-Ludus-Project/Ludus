@@ -885,7 +885,6 @@ bool RenderPreview::beginResourceRestart() noexcept
     mPreparedFrameIdentity = {};
     mSubmittedFrameIdentity = {};
     mIsAwaitingProducer = false;
-    mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
     mNeedsResourceRestart = false;
     mPreparationFailure.clear();
@@ -1787,7 +1786,8 @@ bool RenderPreview::IsPausedForPlay() const noexcept
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true);
+    return mResources.Get() != nullptr &&
+           (mResources->Viewport.HasOpenFrame() == true || mResources->ShadowFrame.IsOpen() == true);
 #else
     return false;
 #endif
@@ -2470,7 +2470,6 @@ void RenderPreview::resetFrames() noexcept
     mSubmittedFrameIdentity = {};
     mCompletedFrameIdentity = {};
     mIsAwaitingProducer = false;
-    mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
 }
 bool RenderPreview::TakeFrame(rr::ViewportFrame& outFrame, rr::ViewportImage& outImage) noexcept
@@ -2752,22 +2751,23 @@ void RenderPreview::Tick()
         }
         return;
     }
-    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true)
+    if (ready == rhi::DeviceStatus::Ready && mResources.Get() != nullptr && mResources->Viewport.HasOpenFrame() == true)
     {
-        if (mIsRasterSubmissionOpen == false)
-        {
-            return;
-        }
-        // RasterViewport retains recording when completion admission is full.
-        // Retry that owned frame before lifetime service or new setup work.
+        // The viewport owns the open frame: retry its close before lifetime service or new setup work.
         mProducer = {};
         const rhi::RasterStatus retried = mResources->Viewport.Render(Surface_, mProducer);
-        rhi::DeviceInfo after;
-        if (rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true)
+        if (mResources->Viewport.HasOpenFrame() == true)
         {
             return;
         }
-        mIsRasterSubmissionOpen = false;
+        if (retried == rhi::RasterStatus::CapacityExceeded)
+        {
+            // The refusal that left the frame open also refused its draws, so the closed frame published
+            // nothing. Keep the last image and draw the view again on the next tick.
+            mFramePump.SetProducerPending(false);
+            mFramePump.Wake();
+            return;
+        }
         if (retried != rhi::RasterStatus::Ready)
         {
             fail(QStringLiteral("GPU viewport submission failed. World edits are preserved."));
@@ -2776,6 +2776,11 @@ void RenderPreview::Tick()
         NotifyGpuProfileSubmission();
         mIsAwaitingProducer = true;
         mFramePump.SetProducerPending(true);
+        return;
+    }
+    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true)
+    {
+        // Another producer on this device owns the open frame and retries it.
         return;
     }
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
@@ -3008,14 +3013,16 @@ void RenderPreview::Tick()
     mSubmittedWorldLighting.SubmittedTicks = time::NowTicks();
 #    endif
     const rhi::RasterStatus rendered = mResources->Viewport.Render(Surface_, mProducer);
+    if (mResources->Viewport.HasOpenFrame() == true)
+    {
+        // A refused submission reports its own status, such as CapacityExceeded. The next tick retries the close.
+        mFramePump.SetProducerPending(true);
+        return;
+    }
     if (rendered == rhi::RasterStatus::NotReady || rendered == rhi::RasterStatus::Pending)
     {
-        rhi::DeviceInfo after;
-        mIsRasterSubmissionOpen =
-            rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
-        mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
-        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
-            HasCurrentSceneFrame() == false)
+        mFramePump.SetProducerPending(false);
+        if (rendered == rhi::RasterStatus::NotReady && mHasPendingFrame == true && HasCurrentSceneFrame() == false)
         {
             // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
             // one holds its shown image. Return it, or the current scene never gets an image to draw into.
