@@ -339,8 +339,10 @@ The tokens live in one file, [`config/design-tokens.json`](../../config/design-t
 The Editor reads a header generated from it at configure time
 (`apps/editor/DesignTokens.cmake`), the setup window reads it through
 `scripts/python/design_tokens.py`, and the browser editor's `editor.css` carries a
-generated block of `--ludus-*` custom properties (`python3
-scripts/python/design_tokens.py --write` refreshes it). The file also lists the
+generated block of `--ludus-*` custom properties. The wiki's `wiki.css` carries a
+smaller block for links, focus and accent buttons; its reading surfaces stay those
+of the Material theme. `python3 scripts/python/design_tokens.py --write` refreshes
+both stylesheets. The file also lists the
 contrast pairs that must hold in both appearances; the Editor tests
 (`[design-tokens]`) and `scripts/python/test_design_tokens.py` fail when a value
 breaks one, when a colour is in no pair without a `contrastExempt` reason, or
