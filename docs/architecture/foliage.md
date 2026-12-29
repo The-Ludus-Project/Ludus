@@ -99,7 +99,9 @@ placement identities.
 `Ludus::FoliageCook` (`modules/content/foliage_cook`) implements the rules
 above for one finite terrain snapshot. It depends on ContentTerrain,
 FoliagePages and the Foundation modules, and it builds for native and browser
-targets. Like ContentTerrain, it stays in-tree until an SDK consumer needs it.
+targets. The installed SDK includes the cook. See
+[Highland dressing](environment-generation.md#highland-dressing-eg3) for a
+two-tile example with woodland, exposed rock and scree.
 
 The input borrows the following:
 

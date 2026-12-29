@@ -1194,6 +1194,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_landform_editor.cpp
     src/internal/world_terrain_materials.h
     src/world_terrain_materials.cpp
+    src/internal/world_biome_dressing.h
+    src/world_biome_dressing.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
     src/internal/world_terrain_foliage_editor.h
@@ -2128,6 +2130,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
         tests/world_foliage_tests.cpp
+        tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_settlements_tests.cpp

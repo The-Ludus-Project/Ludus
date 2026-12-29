@@ -960,6 +960,10 @@ that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
 
+To generate woodland, scree and rock together, use the
+[Highland preset](../architecture/environment-generation.md#highland-dressing-eg3).
+It uses elevation alone and keeps the marked routes and building footprints clear.
+
 To replace the snow line profile, enable **Paint surface materials**, choose
 **Start with example rules** and edit the JSON in the Terrain panel. For
 example, these rules favour exposed rock on steep ground and snow in
