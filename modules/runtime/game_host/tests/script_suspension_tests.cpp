@@ -549,7 +549,7 @@ TEST_CASE("an Editor Step suspended at a breakpoint withholds the World until th
         {
             inoutTrace.Send(CommandKind::Pause);
         }
-        else if (poll == STEP_POLL)
+        else if (poll == STEP_POLL || poll == SECOND_STEP_POLL)
         {
             inoutTrace.Send(CommandKind::Step);
         }
@@ -561,10 +561,6 @@ TEST_CASE("an Editor Step suspended at a breakpoint withholds the World until th
         else if (poll == RESUME_POLL)
         {
             inoutTrace.ResumeScript();
-        }
-        else if (poll == SECOND_STEP_POLL)
-        {
-            inoutTrace.Send(CommandKind::Step);
         }
         else if (poll == STOP_POLL)
         {
