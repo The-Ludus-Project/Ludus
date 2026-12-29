@@ -6029,7 +6029,7 @@ These quantities exclude host copies, driver metadata and allocator padding.
 
 ##### Replay the mixed motion sequence
 
-Build `ludus_dynamic_ray_tests` and `ludus_dynamic_bvh` with tests and the
+Build `ludus_dynamic_ray_check` and `ludus_dynamic_bvh` with tests and the
 native shader tools enabled. Run CTest with
 `-V -R '^ludus_dynamic_(ray_scene|bvh)$'`. The deterministic RHI tests
 in `ludus_renderer_tests "[rt3]"` also inject pending work, failure and loss.
@@ -6041,7 +6041,7 @@ share a rigid mesh. The replay attaches independent two-joint surfaces to
 the other two placements at runtime. Configure a standalone copy of
 `tests/sdk_consumer/dynamic_ray` with the installed Ludus prefix and pinned
 shader tools, then pass that directory of captured data as the sole argument
-to `ludus_dynamic_ray_tests`. Both paths use the same cooked transforms and
+to `ludus_dynamic_ray_check`. Both paths use the same cooked transforms and
 source IDs. This is a native query replay, separate from viewport drawing.
 
 Each `frame` line gives route, step, BLAS builds, refits and reuses, TLAS
@@ -6063,7 +6063,7 @@ in-memory triangle fixture.
 
 ```bash
 python3 tests/sdk_consumer/dynamic_ray/measure.py \
-    "$consumer/ludus_dynamic_ray_tests" "$renderer/ludus_dynamic_bvh" \
+    "$consumer/ludus_dynamic_ray_check" "$renderer/ludus_dynamic_bvh" \
     out/rt3-results --world "$LUDUS_RT3_DIRECTORY" --runs 11
 ```
 
