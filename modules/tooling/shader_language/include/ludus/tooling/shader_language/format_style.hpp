@@ -96,6 +96,7 @@ struct FormatStyle final
 };
 
 /// A mapping entry in a staged configuration. Offsets count UTF-8 bytes from the start of the draft.
+/// For an empty root flow mapping, Key is empty and Value points just after the opening brace.
 struct StyleBinding final
 {
     foundation::StaticString<MAX_STYLE_KEY_BYTES> Key; ///< Dotted key including parent mappings.

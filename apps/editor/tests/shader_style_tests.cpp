@@ -13,12 +13,14 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -305,4 +307,70 @@ TEST_CASE("Shader style inspection explains protected options and refuses a read
     CHECK(conflict.IsResolved == false);
     CHECK(conflict.Error.contains(QStringLiteral("Remove the duplicate")) == true);
     CHECK(conflict.Error.contains(QStringLiteral("Shaders/.lusl-format:2")) == true);
+}
+
+TEST_CASE("Export writes separate presets for a shader without a file", "[editor][shader-style]")
+{
+    const bool hasNonNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    const QScopeGuard restoreDialogs(
+        [hasNonNativeDialogs]() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, hasNonNativeDialogs); });
+    StyleProject project;
+    QWidget host;
+    QDialog* dialog = CreateShaderStyleInspector(project.Input, host);
+    dialog->show();
+    QPushButton* expanded = Find<QPushButton>(*dialog, QStringLiteral("exportExpanded"));
+    QPushButton* overrides = Find<QPushButton>(*dialog, QStringLiteral("exportOverrides"));
+    const QByteArray local = QByteArrayLiteral("IndentWidth: 8\n");
+    Find<QPlainTextEdit>(*dialog, QStringLiteral("styleDraft"))->setPlainText(QString::fromUtf8(local));
+    REQUIRE(QTest::qWaitFor([expanded]() { return expanded->isEnabled(); }) == true);
+    const auto save = [](QPushButton& inoutButton, const QString& path) {
+        inoutButton.click();
+        QFileDialog* pickerOrNull = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        REQUIRE(pickerOrNull != nullptr);
+        pickerOrNull->selectFile(path);
+        REQUIRE(QMetaObject::invokeMethod(pickerOrNull, "accept") == true);
+    };
+    save(*overrides, project.Input.Paths.SourcePath);
+    CHECK(QFile::exists(project.Input.Paths.SourcePath) == false);
+    for (QPushButton* button : {overrides, expanded})
+    {
+        QFile file(project.Root.filePath(button->objectName() + QStringLiteral(".yaml")));
+        save(*button, file.fileName());
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        project.Input.Draft = file.readAll();
+        const ShaderStylePreview preview = PreviewShaderStyle(project.Input);
+        REQUIRE(preview.IsResolved == true);
+        CHECK(preview.Options.value(QStringLiteral("IndentWidth")).Value == QStringLiteral("8"));
+        CHECK(project.Input.Draft == (button == expanded ? preview.Expanded : local));
+    }
+    dialog->reject();
+    CHECK(QFile::exists(project.Local) == false);
+}
+
+TEST_CASE("An empty flow style accepts quoted marker overrides and replacements", "[editor][shader-style]")
+{
+    StyleProject project;
+    ShaderStyleInput& input = project.Input;
+    input.Draft = QByteArrayLiteral("# {} is an empty mapping\n---\n{ } # local\n");
+    const QString key = QStringLiteral("Ludus.Overrides.Disable");
+    const QString marker = QStringLiteral("// format: off");
+    ShaderStylePreview preview = PreviewShaderStyle(input);
+    REQUIRE(preview.IsResolved == true);
+    input.Draft = EditShaderStyle(input.Draft, preview, key, marker);
+    CHECK(input.Draft ==
+          QByteArrayLiteral(
+              "# {} is an empty mapping\n---\n{Ludus: {Overrides: {Disable: '// format: off'}} } # local\n"));
+    preview = PreviewShaderStyle(input);
+    REQUIRE(preview.IsResolved == true);
+    const QString decoded = preview.Options.value(key).Value;
+    CHECK(decoded == marker);
+    CHECK(EditShaderStyle(input.Draft, preview, key, decoded) == input.Draft);
+    const QString replacement = QStringLiteral("// don't format: #1");
+    input.Draft = EditShaderStyle(input.Draft, preview, key, replacement);
+    preview = PreviewShaderStyle(input);
+    REQUIRE(preview.IsResolved == true);
+    CHECK(preview.Options.value(key).Value == replacement);
+    input.Draft = preview.Expanded;
+    CHECK(PreviewShaderStyle(input).Options.value(key).Value == replacement);
 }

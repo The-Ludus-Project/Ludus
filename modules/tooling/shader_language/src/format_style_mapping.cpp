@@ -316,7 +316,25 @@ private:
         {
             return reject();
         }
+        const std::string_view mapping = text;
         text = Trim(text.substr(1, text.size() - 2));
+        if (depth == 0 && text.empty() == true && mLayer.BindingsOrNull != nullptr)
+        {
+            // An empty root has no first key to anchor an insertion. Record the space inside its braces.
+            const usize start = static_cast<usize>(mapping.data() - mStart);
+            const StyleBinding root =
+            {
+                .Key = {},
+                .Start = start,
+                .Value = start + 1,
+                .End = start + mapping.size(),
+                .IsFlow = true,
+            };
+            if (mLayer.BindingsOrNull->TryAdd(root) == false)
+            {
+                return Status::OutOfMemory;
+            }
+        }
         while (text.empty() == false)
         {
             const usize comma = FindDelimiter(text, ',');

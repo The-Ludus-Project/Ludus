@@ -61,6 +61,8 @@ struct ShaderStylePreview final
 ApplyShaderStyle(const ShaderStyleInput& input, const ShaderStyleFile& original, const ShaderStylePreview& preview);
 /// Operates only on captured bytes and paths. Safe to run on a worker.
 [[nodiscard]] ShaderStylePreview PreviewShaderStyle(const ShaderStyleInput& input);
+/// Encode a decoded option for a local assignment or a standalone export.
+[[nodiscard]] QByteArray EncodeShaderStyleValue(const QString& key, const QString& value);
 /// Change one parsed leaf, preserving unrelated comments and mapping entries. Empty resets the leaf.
 [[nodiscard]] QByteArray
 EditShaderStyle(const QByteArray& draft, const ShaderStylePreview& preview, const QString& key, const QString& value);

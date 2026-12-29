@@ -50,14 +50,7 @@ QByteArray Expand(const QMap<QString, ShaderStyleOption>& options)
         {
             result += QByteArray(depth * 2, ' ') + path.at(depth).toUtf8() + ":\n";
         }
-        QByteArray scalar = value.toUtf8();
-        if (name.startsWith(QStringLiteral("Ludus.Overrides.")) == true)
-        {
-            // Markers can contain YAML punctuation. The reader permits either quote around a scalar.
-            const char quote = scalar.contains('\'') == true ? '"' : '\'';
-            scalar = quote + scalar + quote;
-        }
-        result += QByteArray(depth * 2, ' ') + leaf.toUtf8() + ": " + scalar + '\n';
+        result += QByteArray(depth * 2, ' ') + leaf.toUtf8() + ": " + EncodeShaderStyleValue(name, value) + '\n';
         previous = path;
     }
     return result;

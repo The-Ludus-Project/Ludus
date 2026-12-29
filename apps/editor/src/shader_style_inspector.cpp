@@ -486,8 +486,11 @@ private:
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         connect(dialog, &QFileDialog::fileSelected, this, [this, bytes](const QString& path) {
             const QFileInfo target(path);
-            if (target.isSymLink() == true || target == QFileInfo(mInput.Paths.SourcePath) ||
-                target.fileName() == QStringLiteral(".lusl-format") ||
+            const QFileInfo shader(mInput.Paths.SourcePath);
+            // Two missing files can compare equal in QFileInfo because neither has a canonical path.
+            const bool isShader =
+                target.absoluteFilePath() == shader.absoluteFilePath() || (target.exists() == true && target == shader);
+            if (target.isSymLink() == true || isShader == true || target.fileName() == QStringLiteral(".lusl-format") ||
                 target.fileName() == QStringLiteral(".clang-format"))
             {
                 mStatus->setText(QStringLiteral("Export to a separate YAML file. Use Apply for the project style."));

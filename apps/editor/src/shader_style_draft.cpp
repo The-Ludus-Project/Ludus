@@ -31,9 +31,8 @@ QByteArray GetLocalPath(const SlangFormatRequest& paths)
     return source.left(source.lastIndexOf('/') + 1) + QByteArrayLiteral(".lusl-format");
 }
 
-QByteArray GetPair(QString key, const QString& value)
+QByteArray GetPair(QString key, QByteArray pair)
 {
-    QByteArray pair = value.toUtf8();
     while (key.contains(QLatin1Char('.')) == true)
     {
         const isize last = key.lastIndexOf(QLatin1Char('.'));
@@ -43,6 +42,18 @@ QByteArray GetPair(QString key, const QString& value)
     return key.toUtf8() + ": " + pair;
 }
 } // namespace
+
+QByteArray EncodeShaderStyleValue(const QString& key, const QString& value)
+{
+    const QByteArray scalar = value.toUtf8();
+    if (key.startsWith(QStringLiteral("Ludus.Overrides.")) == false)
+    {
+        return scalar;
+    }
+    // Markers can contain YAML punctuation. The reader permits either quote around a scalar.
+    const char quote = scalar.contains('\'') == true ? '"' : '\'';
+    return quote + scalar + quote;
+}
 
 ShaderStyleFile ReadShaderStyleFile(const SlangFormatRequest& paths)
 {
@@ -135,6 +146,7 @@ QByteArray
 EditShaderStyle(const QByteArray& draft, const ShaderStylePreview& preview, const QString& key, const QString& value)
 {
     QByteArray edited = draft;
+    const QByteArray scalar = EncodeShaderStyleValue(key, value);
     const QMap<QString, language::StyleBinding>& bindings = preview.Bindings;
     const QByteArray newline = draft.contains("\r\n") == true ? QByteArrayLiteral("\r\n") : QByteArrayLiteral("\n");
     if (bindings.contains(key) == true)
@@ -147,7 +159,7 @@ EditShaderStyle(const QByteArray& draft, const ShaderStylePreview& preview, cons
             const bool isBlockList = draft.mid(location, length).contains('\n');
             return edited.replace(location,
                                   length,
-                                  (isBlockList == true ? QByteArrayLiteral(" ") : QByteArray()) + value.toUtf8());
+                                  (isBlockList == true ? QByteArrayLiteral(" ") : QByteArray()) + scalar);
         }
         // Remove empty parent mappings too. For a flow pair take exactly one adjacent comma.
         isize end = static_cast<isize>(binding.End);
@@ -227,7 +239,7 @@ EditShaderStyle(const QByteArray& draft, const ShaderStylePreview& preview, cons
             continue;
         }
         const language::StyleBinding container = bindings.value(parent);
-        const QByteArray pair = GetPair(key.mid(parent.size() + 1), value);
+        const QByteArray pair = GetPair(key.mid(parent.size() + 1), scalar);
         if (container.Value < container.End)
         {
             const isize position = static_cast<isize>(container.Value) + 1;
@@ -252,7 +264,11 @@ EditShaderStyle(const QByteArray& draft, const ShaderStylePreview& preview, cons
             return edited.insert(position, pair + newline + QByteArray(indent, ' '));
         }
     }
-    const QByteArray pair = GetPair(key, value);
+    const QByteArray pair = GetPair(key, scalar);
+    if (bindings.contains(QString()) == true)
+    {
+        return edited.insert(static_cast<isize>(bindings.value(QString()).Value), pair);
+    }
     if (bindings.isEmpty() == false)
     {
         language::StyleBinding earliest = bindings.first();
