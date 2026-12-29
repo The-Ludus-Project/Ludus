@@ -306,7 +306,47 @@ line, and a device that must have the feature is not created. A CPU host profile
 binary64 rejects the graph before anything compiles, with the node, the source line and a
 repair. No case converts the graph to binary32.
 
-@@RESULTS@@
+### Results
+
+| Comparison | Apple M5, Metal, macOS 26.6 | llvmpipe, Vulkan, Ubuntu 24.04 | WARP, Direct3D 12, Windows Server 2022 |
+| --- | --- | --- | --- |
+| Pixels in the edge mask, of 6144 | 325 | 325 | 325 |
+| Different identities outside / inside the mask | 0 / 0 | 0 / 1 | 0 / 0 |
+| Largest depth difference | 4.0 × 10⁻⁴ | 2.7 × 10⁻⁴ | 8.2 × 10⁻⁵ |
+| Largest surface displacement, pixels | 0.0015 | 0.0049 | 0.0031 |
+| Starter color difference | 0 | 0 | Not cooked |
+| UTD samples compared / different statuses | 5294 / 0 | 5294 / 0 | Not cooked |
+| Largest UTD field difference | 1.29 × 10⁻⁴ | 1.29 × 10⁻⁴ | Not cooked |
+| Hit records compared / different | 4608 / 0 | 4608 / 0 | Not cooked |
+| Largest accumulated mean difference | 6.0 × 10⁻⁸ | 6.0 × 10⁻⁸ | Not cooked |
+| Binary64 path error, CPU and device | 2.2 × 10⁻¹⁶, CPU only | 2.2 × 10⁻¹⁶ | 2.2 × 10⁻¹⁶ |
+| Binary64 field difference, CPU and device | No binary64 | 8.2 × 10⁻⁸ | 8.2 × 10⁻⁸ |
+
+llvmpipe and WARP are software adapters. They test the comparison and the shader translation, not
+a GPU. The [coverage ledger](../../development/gpu-coverage-ledger.md) lists the physical adapters
+that remain ([#4519](https://github.com/The-Ludus-Project/Ludus/issues/4519)).
+
+These comparisons run one shader on two executors, so an error in the shader appears in both. They
+do not replace the binary64 UTD reference or the
+[CPU reference path tracer](../../architecture/renderer-systems.md#cpu-and-gpu-reference-implementation-requirement),
+which share no code with the shaders.
+
+### Reproducibility
+
+One host and compiler reproduce every byte for any number of workers and in every frame. The
+tests require this for raw buffers, history and pictures.
+
+Different hosts agree within the bounds above, not in every byte. The host test prints a digest
+of each raw output as `cpu_digest <name>=<16 hexadecimal digits>`. macOS on arm64 with Clang and
+Windows on x64 with MSVC gave the same digests for the starter's identities and picture and for the UTD
+picture. Their depth, UTD samples and cells, hit records, accumulation and binary64 records differ
+in low-order bits. The builder disables fast math, but the C++ compiler and its math library
+still choose contraction and the last bits of functions such as `sin`. Compare stored
+captures from another host with tolerances.
+
+### Timings
+
+@@TIMINGS@@
 
 ## Execution guarantees
 
