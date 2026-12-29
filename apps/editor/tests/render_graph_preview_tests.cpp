@@ -11724,10 +11724,20 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
     REQUIRE(waitForFrame([&]() { return source.HasDevice() == true && source.Scene().Identity.isEmpty() == false; }) ==
             true);
     source.SetExposureMode(ViewportExposureMode::Graph);
+    const bool isEvidence = qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE");
+    // Linux CI draws on a software Vulkan device. A 1080p fog frame there outlasted the preview's 10 s producer
+    // deadline on every retry (batch 52436951882), so the journey draws at the viewport's own size and resizes by
+    // aspect ratio.
+#if defined(Q_OS_LINUX)
+    const bool shouldUseFixedSizes = isEvidence;
+#else
+    constexpr bool shouldUseFixedSizes = true;
+#endif
+    const QString windowSize = shouldUseFixedSizes == true ? QStringLiteral("720p") : QStringLiteral("16:9");
+    const QString exteriorSize = shouldUseFixedSizes == true ? QStringLiteral("1080p") : QStringLiteral("21:9");
     const auto capture = [&](const QString& name,
                              int32 eyeZ,
                              const QString& size,
-                             int32 height,
                              float32 extinction = 0,
                              float32 stride = 0,
                              const ludus::testing::FogProbe* probeOrNull = nullptr) {
@@ -11750,6 +11760,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             REQUIRE(source.SetScene(control) == true);
         }
         sizeOrNull->setCurrentIndex(index);
+        const QSize drawable = source.GetDrawableSize();
         QJsonObject navigation = source.Navigation();
         navigation.insert(QStringLiteral("camera"), QString{});
         const float32 x = probeOrNull == nullptr ? 0 : probeOrNull->EyeX;
@@ -11771,7 +11782,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
                                                          : view.Atmosphere.Fog.LocalExtinctionPerMetre > 0) &&
                    (graphOrNull->HasGpuFrame() == true ? viewportOrNull->GetPresentedGraphFrameSerial() ==
                                                              graphOrNull->GetDisplayFrames().GetLatestSerial()
-                                                       : graphOrNull->GetImage().height() == height);
+                                                       : graphOrNull->GetImage().size() == drawable);
         };
         const bool isPresented = waitForFrame(hasPresented);
         CAPTURE(revision,
@@ -11794,18 +11805,23 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         REQUIRE(viewportOrNull->GetScreenshotError().isEmpty() == true);
         REQUIRE(viewportOrNull->GetScreenshotPath() == path);
         const QImage image(path);
-        REQUIRE(image.height() == height);
+        REQUIRE(image.size() == drawable);
         return image;
     };
-    const QImage window = capture(QStringLiteral("window.png"), 0, QStringLiteral("720p"), 720);
-    const QImage exterior = capture(QStringLiteral("exterior.png"), -5, QStringLiteral("1080p"), 1080);
+    const QImage window = capture(QStringLiteral("window.png"), 0, windowSize);
+    const QImage exterior = capture(QStringLiteral("exterior.png"), -5, exteriorSize);
+    CHECK(exterior.height() != window.height());
+    if (shouldUseFixedSizes == true)
+    {
+        CHECK(window.size() == QSize(1280, 720));
+        CHECK(exterior.size() == QSize(1920, 1080));
+    }
     CHECK(exterior.pixelColor(exterior.width() / 2, exterior.height() / 2) !=
           window.pixelColor(window.width() / 2, window.height() / 2));
-    CHECK(capture(QStringLiteral("returned.png"), 0, QStringLiteral("720p"), 720) == window);
+    CHECK(capture(QStringLiteral("returned.png"), 0, windowSize) == window);
     // The renderer's repartitioning case checks every extinction against its analytic value. One of them shows here
     // that the viewport presents the same result; the evidence capture still draws them all.
     constexpr float32 PRESENTED_EXTINCTION = 0.15F;
-    const bool isEvidence = qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE");
     for (const float32 extinction : {0.0F, 0.00001F, PRESENTED_EXTINCTION, 2.0F})
     {
         if (isEvidence == false && extinction != PRESENTED_EXTINCTION)
@@ -11818,7 +11834,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             const QString path = QStringLiteral("partition-%1-%2.png")
                                      .arg(static_cast<float64>(extinction))
                                      .arg(static_cast<float64>(stride));
-            const QImage image = capture(path, 0, QStringLiteral("720p"), 720, extinction, stride);
+            const QImage image = capture(path, 0, windowSize, extinction, stride);
             const int32 green = image.pixelColor(image.width() / 2, image.height() / 2).green();
             if (stride == 7)
             {
@@ -11833,7 +11849,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         int32 index = 0;
         const auto captureProbe = [&](const ludus::testing::FogProbe& probe) {
             const QString path = QStringLiteral("probe-%1.png").arg(++index);
-            const QImage image = capture(path, probe.EyeZ, QStringLiteral("720p"), 720, probe.Extinction, 0, &probe);
+            const QImage image = capture(path, probe.EyeZ, windowSize, probe.Extinction, 0, &probe);
             return image.isNull() == false;
         };
         REQUIRE(ludus::testing::CheckFogProbes(captureProbe) == true);
