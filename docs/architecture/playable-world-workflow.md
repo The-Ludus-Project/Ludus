@@ -274,6 +274,10 @@ start for distribution. A device demo needs neither a spawn nor a change to
 either workflow. Leave `ludus.start.json`, authored files and undo history
 alone. Keep device selection and signing choices local to the developer.
 
+The proposed [Virtual Camera](virtual-camera.md#device-rendering) uses this
+snapshot for offline tracked navigation. Its host-rendered viewfinder can
+show live edits without deploying a package.
+
 ### What travels with the demo
 
 Freeze one immutable revision when the author starts the job. Show its identity

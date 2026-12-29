@@ -2721,13 +2721,21 @@ architecture fits Ludus or that current features exist on our pinned tools.
   techniques by material family and role. It does not derive the filter from a
   material's queue number: coverage class is a required contract that a query
   filter must not hide (see [scene coverage](#cameras-reusable-raster-graphs-and-scene-coverage)).
-  A pass that draws transparent items therefore declares that selection and its
-  back-to-front order on its Graphics Pipeline node, and coverage still reports
-  every unselected item. Per-object data follows the scene-interface functions
-  a compiled kernel calls rather than per-draw flags. Admission still rejects
-  Transparent items; [issue 2980](https://github.com/The-Ludus-Project/Ludus/issues/2980)
-  tracks the node fields.
+  In a flat `RendererStatic` graph, a second Graphics Pipeline can
+  [select `Transparent` items in `BackToFront` order](../development/render-graph-authoring.md#select-and-order-draw-items).
+  It loads the opaque pass's color and depth, blends premultiplied color and
+  leaves depth unchanged. The default lit graph cannot use this unlit pass.
+  Coverage still reports intended items that no pass draws. The scene-interface
+  functions a compiled kernel calls determine which per-object data it needs.
   [Archived post](https://web.archive.org/web/20180202205816/https://blogs.unity3d.com/2018/01/31/srp-overview/)
+- Thanks to Aras Pranckevičius, [**Programmability of Graphics Pipelines**](https://aras-p.info/texts/files/2018-i3D-ProgrammabilityOfGraphicsPipelines.pdf#page=58),
+  I3D 2018, slides 58–66, for separating project control of passes from native
+  culling and drawing, and illustrating pipelines with different hardware
+  requirements. In Ludus, the project can author a compute configuration and
+  [ordered raster alternatives](../development/render-graph-authoring.md#choose-a-browser-raster-fallback)
+  over the same World. When WebGL 2 cannot run the request, the renderer selects
+  the first compatible alternative or reports the missing capabilities. The
+  saved request survives so a later WebGPU launch can use it again.
 
 ## Delivery, optimization gates and acceptance
 

@@ -30,6 +30,9 @@ owns camera evaluation; [geometry](curves-surfaces.md) owns prepared curves and
 distance maps; [frame capture](render-graph-frame-capture.md) owns converging and
 reading one frozen render-graph image. Keep those contracts in their owners.
 
+The proposed [Virtual Camera recorder](virtual-camera.md#record-a-take)
+turns tracked performances into editable camera and physical lens tracks.
+
 ## Runtime sampling
 
 The installed `Ludus::GameplaySequencer` target under `modules/gameplay/sequencer`
@@ -1207,6 +1210,12 @@ sequence/preset for a supported native runner. Do not advertise native filesyste
 or GPU behavior as browser support.
 
 ## Delivery and acceptance
+
+The separate [phone performance capture plan](phone-performance-capture.md#delivery-plan)
+proposes character and dialogue bindings for a playable shot. Its
+[timing contract](phone-performance-capture.md#share-a-clock-with-sequencer)
+covers voice scheduling, cuts, seeks and handoff to gameplay. SQ0–SQ4 retain
+their camera, object and image capture scope.
 
 | Phase | Deliverable | Required evidence |
 | --- | --- | --- |

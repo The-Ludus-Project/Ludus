@@ -23,6 +23,10 @@
 | String index | An index meaningful only with its enclosing table or dictionary owner |
 | Fingerprint | A hash of specified bytes; equality does not establish unique identity or authenticate content |
 | RHI | Rendering Hardware Interface, the engine's graphics backend boundary |
+| Render graph | The passes and resources that turn a World into an image; edit one in [the graph canvas](../../development/render-graph-authoring.md) |
+| RT1 | The Ludus reference path tracer. **RT1 reference** in the Editor renders a slow, progressively refined image for judging other renderers; check [what it models](../../architecture/reference-renderer.md) first |
+| ReSTIR | Reservoir-based spatiotemporal importance resampling, a family of ray-tracing techniques that reuse light samples between pixels and frames; see [the ReSTIR DI template](../../development/render-graph-authoring.md#use-the-built-in-restir-di-template) |
+| LUSL | [Ludus Shading Language](../../architecture/shading-language.md), the engine's own shader language (`.lusl` and `.luslh` files) |
 | GameHost | Runtime host for supported game-module and Play workflows |
 | S1 / S2 | Editor milestone names: workspace shell, then document interactions/undo |
 
