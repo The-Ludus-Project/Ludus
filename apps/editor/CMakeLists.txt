@@ -948,6 +948,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_logic_actions.h src/render_logic_actions.cpp
     src/internal/render_logic_dialogs.h src/render_logic_dialogs.cpp
     src/internal/render_logic_panel.h src/render_logic_panel.cpp
+    src/internal/render_result_capture.h src/render_result_capture.cpp
+    src/internal/render_result_dialogs.h src/render_result_dialogs.cpp
     src/internal/render_script_operations.h src/render_script_operations.cpp
     src/internal/render_script_panel.h src/render_script_panel.cpp
     src/internal/render_script_sources.h src/render_script_sources.cpp
@@ -3214,7 +3216,8 @@ if(TARGET ludus_render_graph_configuration_tests)
         tests/render_script_worker_tests.cpp tests/render_script_controller_tests.cpp
         tests/render_script_workspace_tests.cpp tests/render_script_fixture.h
         tests/render_logic_document_tests.cpp tests/render_logic_controller_tests.cpp
-        tests/render_logic_workspace_tests.cpp)
+        tests/render_logic_workspace_tests.cpp tests/render_logic_fixture.h tests/render_dialog_fixture.h
+        tests/render_result_dialog_tests.cpp)
     if(TARGET ludus_render_script_worker)
         add_dependencies(ludus_render_graph_configuration_tests ludus_render_script_worker)
     endif()
