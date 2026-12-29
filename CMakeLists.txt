@@ -794,6 +794,7 @@ endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
     set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
     install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        examples/character-demo/profile_skinning.py
         DESTINATION "${character_demo_install}")
     install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
         DESTINATION "${character_demo_install}")
