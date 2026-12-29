@@ -224,6 +224,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [Terrain systems architecture](architecture/terrain.md)
 - [Threading architecture](architecture/threading.md)
 - [Touch input contract](architecture/touch-input.md)
+- [Virtual Camera](architecture/virtual-camera.md)
 - [Voxel worlds](architecture/voxel-worlds.md)
 - [Windows and Direct3D 12 backend](architecture/windows-direct3d12.md)
 - [World environment architecture](architecture/world-environment.md)

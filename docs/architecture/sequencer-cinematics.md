@@ -30,6 +30,9 @@ owns camera evaluation; [geometry](curves-surfaces.md) owns prepared curves and
 distance maps; [frame capture](render-graph-frame-capture.md) owns converging and
 reading one frozen render-graph image. Keep those contracts in their owners.
 
+The proposed [Virtual Camera recorder](virtual-camera.md#record-a-take)
+turns tracked performances into editable camera and physical lens tracks.
+
 ## Runtime sampling
 
 The installed `Ludus::GameplaySequencer` target under `modules/gameplay/sequencer`
