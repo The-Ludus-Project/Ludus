@@ -270,6 +270,7 @@ private:
     };
 
     friend class TriangleMeshBuilder;
+    friend class TriangleMeshWorkload;
     friend class TriangleMeshRaycaster;
     friend class TriangleMeshBoxCaster;
     friend class TriangleMeshConvexCaster;

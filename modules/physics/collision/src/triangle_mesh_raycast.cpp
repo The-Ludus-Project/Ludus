@@ -3,6 +3,10 @@
 #include "internal/mesh_arithmetic.h"
 #include "internal/query_validation.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/workload.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -109,6 +113,9 @@ float64 RoundDownBound(const RayContext& ray, float64 value) noexcept
 /// [0, limit] along the ray. A zero direction component is tested exactly.
 bool IntersectsBounds(const RayContext& ray, const math::Aabb3& boundsMesh, float64 limit, float64& outEntry) noexcept
 {
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    ++benchmark::Visits.Bounds;
+#endif
     float64 entry = 0;
     float64 exit = RoundUpBound(ray, limit);
     for (uint32 axis = 0; axis < internal::AXIS_COUNT; ++axis)
@@ -277,6 +284,9 @@ void TriangleMeshRaycaster::testTriangle(const TriangleMesh& mesh,
                                          uint32 stored,
                                          RayCandidate& inoutBest) noexcept
 {
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    ++benchmark::Visits.Triangles;
+#endif
     const TriangleMesh::Triangle& triangle = mesh.mTriangles[stored];
     const internal::TriangleCorners corners
     {
@@ -327,6 +337,9 @@ void TriangleMeshRaycaster::traverse(const TriangleMesh& mesh,
     pending[pendingCount++] = { .Node = 0, .Entry = rootEntry };
     while (pendingCount > 0)
     {
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+        ++benchmark::Visits.Nodes;
+#endif
         const PendingNode visit = pending[--pendingCount];
         const float64 limit = inoutBest.HasHit == true ? inoutBest.Distance : ray.MaxDistance;
         if (visit.Entry > RoundUpBound(ray, limit))
