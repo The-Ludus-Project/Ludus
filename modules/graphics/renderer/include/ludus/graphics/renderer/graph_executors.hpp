@@ -78,7 +78,7 @@ struct GraphExecutorPlan final
 {
     foundation::Sha256Digest Identity{}; ///< Nonzero digest of requirements, sources, settings and admitted artifacts.
     GraphRequirements Configuration{};   ///< Hard restrictions applied independently to every candidate.
-    foundation::BorrowedView<const GraphPassRequirements> Passes{}; ///< Live operations only.
+    foundation::BorrowedView<const GraphPassRequirements> Passes; ///< Live operations only.
 };
 
 /// Allowed devices only. No discovery, device creation or implicit host fallback.
@@ -87,6 +87,8 @@ struct GraphExecutorRequest final
 {
     bool IsCpuAllowed = false; ///< Include the host profile used to cook the plan as the first executor.
     bool HasCpuFloat64 = true; ///< Host profile enables native binary64.
+    // The initializer lets callers omit this field without a missing-field warning.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const rhi::DeviceHandle> Devices{}; ///< Unique sessions, in caller order.
     rhi::SurfaceHandle Presentation{};                           ///< Optional surface on one allowed device.
 };
