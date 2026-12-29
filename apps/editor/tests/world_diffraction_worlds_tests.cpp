@@ -1,7 +1,8 @@
-// The shipped virtual detector Worlds in tests/scenes/diffraction/virtual-detector (issue 4165): what they hold, how
-// they save and edit, and their measured fields against wave_screens_reference.h, which shares no code with the
-// detector.
+// The shipped virtual detector Worlds in tests/scenes/diffraction/virtual-detector (issues 4165 and 4167): what they
+// hold, how they save and edit, and their measured fields against wave_screens_reference.h, which shares no code with
+// the detector.
 
+#include "../../../modules/graphics/renderer/tests/wave_fresnel_reference.h"
 #include "../../../modules/graphics/renderer/tests/wave_screens_reference.h"
 #include "internal/detector_measurement.h"
 #include "internal/render_graph_extraction.h"
@@ -10,23 +11,39 @@
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 #include "internal/world_virtual_detector.h"
+#include "internal/world_workspace.h"
 #include "viewport_project_graph.h"
 #include "virtual_detector_world.h"
 
+#include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #include <QByteArray>
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QList>
 #include <QObject>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSaveFile>
+#include <QScopedPointer>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
+#include <QWidget>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -57,6 +74,12 @@ constexpr float64 SOURCE_DEPTH_WORLD = 0.5;
 constexpr float64 WINDOW_DEPTH_WORLD = -1;
 constexpr float64 WINDOW_SIZE_WORLD = 0.8;
 constexpr float64 SLIT_EDGE_WORLD = 0.025;
+/// The double slit's openings: two of 40 mm, centred 100 mm from the axis, with 160 mm of screen between them.
+constexpr float64 DOUBLE_SLIT_INNER_WORLD = 0.08;
+constexpr float64 DOUBLE_SLIT_OUTER_WORLD = 0.12;
+/// Where the straight rays past the double slit's edges meet the window: three times farther out.
+constexpr float64 DOUBLE_SHADOW_INNER_WORLD = 0.24;
+constexpr float64 DOUBLE_SHADOW_OUTER_WORLD = 0.36;
 /// Where the straight rays past the slit's edges meet the window: 0.025 m times (0.5 + 1) / 0.5.
 constexpr float64 SLIT_SHADOW_WORLD = 0.075;
 constexpr usize ODD_CELLS = 121;
@@ -80,11 +103,13 @@ enum class Experiment : foundation::uint8
 {
     KnifeEdge,
     SingleSlit,
+    DoubleSlit,
 };
 QString GetWorldPath(Experiment experiment)
 {
-    const QString name =
-        experiment == Experiment::KnifeEdge ? QStringLiteral("knife-edge") : QStringLiteral("single-slit");
+    const QString name = experiment == Experiment::KnifeEdge    ? QStringLiteral("knife-edge")
+                         : experiment == Experiment::SingleSlit ? QStringLiteral("single-slit")
+                                                                : QStringLiteral("double-slit");
     return QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT
                           "/tests/scenes/diffraction/virtual-detector/authoring/%1.world.json")
         .arg(name);
@@ -172,6 +197,16 @@ ScreenBench MakeReference(Experiment experiment)
         bench.ScreenCount = 1;
         return bench;
     }
+    if (experiment == Experiment::DoubleSlit)
+    {
+        bench.Screens[0] = { .EdgeXWorld = -DOUBLE_SLIT_OUTER_WORLD, .IsCoveringPositiveX = false };
+        bench.Screens[1] = { .EdgeXWorld = -DOUBLE_SLIT_INNER_WORLD, .IsCoveringPositiveX = true };
+        bench.Screens[2] = { .EdgeXWorld = DOUBLE_SLIT_INNER_WORLD, .IsCoveringPositiveX = false };
+        bench.Screens[3] = { .EdgeXWorld = DOUBLE_SLIT_OUTER_WORLD, .IsCoveringPositiveX = true };
+        bench.ScreenCount = 4;
+        bench.OpeningCount = 2;
+        return bench;
+    }
     bench.Screens[0] = { .EdgeXWorld = -SLIT_EDGE_WORLD, .IsCoveringPositiveX = false };
     bench.Screens[1] = { .EdgeXWorld = SLIT_EDGE_WORLD, .IsCoveringPositiveX = true };
     bench.ScreenCount = 2;
@@ -215,18 +250,50 @@ void RequireMeasured(const DetectorMeasurement& measurement)
     }
     REQUIRE(measured == measurement.Cells.size());
 }
+/// Require that a graph drawing `scene` reads exactly the bench's edges: places, opaque sides and distinct identities.
+void RequireBoundaries(const RenderScene& scene, const ScreenBench& bench)
+{
+    const renderer::ViewDescription view;
+    RenderGraphExtraction extraction;
+    QString error;
+    const bool isExtracted = MakeRenderGraphExtraction(scene, view, 1, extraction, error);
+    INFO(error.toStdString());
+    REQUIRE(isExtracted == true);
+    const foundation::BorrowedView<const renderer::AnalyticSurface> surfaces = extraction.ShaderInputs.AnalyticSurfaces;
+    usize boundary = 0;
+    for (foundation::uint32 surface = 0; surface < surfaces.GetSize(); ++surface)
+    {
+        const foundation::uint32 edgeCount = renderer::GetAnalyticEdgeCount(surfaces[surface]);
+        const bool isMask = surfaces[surface].Kind == renderer::AnalyticSurfaceKind::PlanarMask;
+        for (foundation::uint32 index = 0; index < edgeCount; ++index)
+        {
+            renderer::AnalyticEdge edge;
+            REQUIRE(boundary < bench.ScreenCount);
+            REQUIRE(renderer::TryGetAnalyticEdge(surfaces, surface, index, edge) == true);
+            CAPTURE(boundary);
+            CHECK(edge.SourceId == scene.AnalyticSurfaces[static_cast<qsizetype>(surface)].SourceId);
+            // 2 * opening + end for a mask with both ends of each opening, and always 1 for a half-plane.
+            CHECK(edge.BoundaryId == (isMask == true ? index : 1U));
+            CHECK(math::Abs(edge.PointWorld.X - bench.Screens[boundary].EdgeXWorld) < EXACT_TOLERANCE);
+            CHECK((edge.OpaqueSideWorld.X > 0) == bench.Screens[boundary].IsCoveringPositiveX);
+            ++boundary;
+        }
+    }
+    CHECK(boundary == bench.ScreenCount);
+}
 } // namespace
 
 TEST_CASE("The shipped diffraction Worlds hold only their boundaries, source and detector",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
-    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit);
+    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit);
     const WorldDocument world = OpenWorld(GetWorldPath(experiment));
-    const usize screens = MakeReference(experiment).ScreenCount;
+    // Two half-planes make the slit; one mask holds all four edges of the double slit.
+    const qsizetype screens = experiment == Experiment::SingleSlit ? 2 : 1;
     const QJsonObject draft = world.Draft();
     CHECK(draft.value(QStringLiteral("version")).toInt() == 1);
     CHECK(draft.contains(QStringLiteral("scene")) == false);
-    CHECK(draft.value(QStringLiteral("entities")).toArray().size() == static_cast<qsizetype>(screens + 2));
+    CHECK(draft.value(QStringLiteral("entities")).toArray().size() == screens + 2);
     for (const QJsonValue entity : draft.value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject components = entity.toObject().value(QStringLiteral("components")).toObject();
@@ -252,7 +319,7 @@ TEST_CASE("The shipped diffraction Worlds hold only their boundaries, source and
 TEST_CASE("The shipped diffraction Worlds match an exact point-source solution at cell centres",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
-    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit);
+    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit);
     const usize cells = GENERATE(ODD_CELLS, EVEN_CELLS);
     CAPTURE(experiment, cells);
     WorldDocument world = OpenWorld(GetWorldPath(experiment));
@@ -277,16 +344,7 @@ TEST_CASE("The shipped diffraction Worlds match an exact point-source solution a
             CHECK(math::Abs(cell.PositionWorld.Y - positionWorld.Y) < EXACT_TOLERANCE);
             CHECK(wave_test::ComputeDistance(cell.Field, expected) < fieldBound);
             CHECK(math::Abs(cell.RelativePower - power) < GetPowerBound(fieldBound, power));
-            // The same edges without their mutual interference.
-            const float64 direct = cell.IsDirectVisible == true ? 1 : 0;
-            float64 incoherentPower = direct;
-            for (usize index = 0; index < bench.ScreenCount; ++index)
-            {
-                const wave_test::WaveField field = EvaluateScreenField(bench, bench.Screens[index], positionWorld);
-                // An edge's own field is at most half the source's, so the total tells whether this screen is passed.
-                const float64 passed = field.Real > 0.5 ? 1 : 0;
-                incoherentPower += wave_test::ComputePower({field.Real - passed, field.Imaginary});
-            }
+            const float64 incoherentPower = EvaluateIncoherentPower(bench, positionWorld);
             largestInterference = math::Max(largestInterference, math::Abs(power - incoherentPower));
         }
     }
@@ -298,7 +356,7 @@ TEST_CASE("The shipped diffraction Worlds match an exact point-source solution a
 TEST_CASE("Finite footprints of the shipped diffraction Worlds average the exact power",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
-    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit);
+    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit);
     const usize cells = GENERATE(ODD_FOOTPRINT_CELLS, EVEN_FOOTPRINT_CELLS);
     CAPTURE(experiment, cells);
     constexpr usize FOOTPRINT = 4;
@@ -339,7 +397,13 @@ TEST_CASE("Finite footprints of the shipped diffraction Worlds average the exact
         CHECK(math::Abs(measured - expected) < GetPowerBound(GetFieldBound(bench), expected));
     }
     // Sixteen samples across the fringes stand for the cell's integral: four are nearer to it than the centre is.
-    const wave_test::ReceiverCell bright{ .Column = cells / 2 + 2, .Row = cells / 2 };
+    // The double slit's bright cells lie around x = 0.3 m, behind an opening.
+    constexpr float64 BRIGHT_WORLD = 0.3;
+    const usize brightColumn =
+        experiment == Experiment::DoubleSlit
+            ? static_cast<usize>((BRIGHT_WORLD / WINDOW_SIZE_WORLD + 0.5) * static_cast<float64>(cells))
+            : cells / 2 + 2;
+    const wave_test::ReceiverCell bright{ .Column = brightColumn, .Row = cells / 2 };
     const float64 integral = AverageScreensPower(bench, window, bright, { .AcrossX = 4 * FOOTPRINT, .AcrossY = 2 });
     CHECK(math::Abs(GetCell(averages, bright).RelativePower - integral) <
           math::Abs(GetCell(points, bright).RelativePower - integral));
@@ -355,7 +419,7 @@ TEST_CASE("The shipped diffraction Worlds switch the direct field at the geometr
         /// +1 when larger x is lit, otherwise -1.
         float64 LitSide = 1;
     };
-    constexpr usize TRANSITIONS = 3;
+    constexpr usize TRANSITIONS = 7;
     constexpr float64 STEP_WORLD = 1e-5;
     // The field turns by under 0.03 per millimetre here, so the step moves it by under 1e-3.
     constexpr float64 STEP_TOLERANCE = 1e-3;
@@ -363,6 +427,10 @@ TEST_CASE("The shipped diffraction Worlds switch the direct field at the geometr
         { .World = Experiment::KnifeEdge, .ShadowXWorld = 0, .LitSide = 1 },
         { .World = Experiment::SingleSlit, .ShadowXWorld = -SLIT_SHADOW_WORLD, .LitSide = 1 },
         { .World = Experiment::SingleSlit, .ShadowXWorld = SLIT_SHADOW_WORLD, .LitSide = -1 },
+        { .World = Experiment::DoubleSlit, .ShadowXWorld = -DOUBLE_SHADOW_OUTER_WORLD, .LitSide = 1 },
+        { .World = Experiment::DoubleSlit, .ShadowXWorld = -DOUBLE_SHADOW_INNER_WORLD, .LitSide = -1 },
+        { .World = Experiment::DoubleSlit, .ShadowXWorld = DOUBLE_SHADOW_INNER_WORLD, .LitSide = 1 },
+        { .World = Experiment::DoubleSlit, .ShadowXWorld = DOUBLE_SHADOW_OUTER_WORLD, .LitSide = -1 },
     }};
     for (const Transition& transition : transitions)
     {
@@ -391,7 +459,7 @@ TEST_CASE("The shipped diffraction Worlds switch the direct field at the geometr
     }
 }
 
-TEST_CASE("The shipped knife edge darkens steadily into its shadow and the slit is symmetric",
+TEST_CASE("The shipped knife edge darkens steadily into its shadow and both slit Worlds are symmetric",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
     const usize cells = GENERATE(ODD_CELLS, EVEN_CELLS);
@@ -407,21 +475,25 @@ TEST_CASE("The shipped knife edge darkens steadily into its shadow and the slit 
             REQUIRE(previous < GetCell(shadow, { .Column = column, .Row = row }).RelativePower);
         }
     }
-    WorldDocument slit = OpenWorld(GetWorldPath(Experiment::SingleSlit));
-    const DetectorMeasurement image = MeasureGrid(slit, { .Cells = cells });
-    float64 largestAsymmetry = 0;
-    for (usize row = 0; row < cells; ++row)
+    for (const Experiment experiment : {Experiment::SingleSlit, Experiment::DoubleSlit})
     {
-        for (usize column = 0; column < cells; ++column)
+        CAPTURE(experiment);
+        WorldDocument slit = OpenWorld(GetWorldPath(experiment));
+        const DetectorMeasurement image = MeasureGrid(slit, { .Cells = cells });
+        float64 largestAsymmetry = 0;
+        for (usize row = 0; row < cells; ++row)
         {
-            const VirtualDetectorCell& cell = GetCell(image, { .Column = column, .Row = row });
-            const VirtualDetectorCell& acrossX = GetCell(image, { .Column = cells - 1 - column, .Row = row });
-            const VirtualDetectorCell& acrossY = GetCell(image, { .Column = column, .Row = cells - 1 - row });
-            largestAsymmetry = math::Max(largestAsymmetry, wave_test::ComputeDistance(cell.Field, acrossX.Field));
-            largestAsymmetry = math::Max(largestAsymmetry, wave_test::ComputeDistance(cell.Field, acrossY.Field));
+            for (usize column = 0; column < cells; ++column)
+            {
+                const VirtualDetectorCell& cell = GetCell(image, { .Column = column, .Row = row });
+                const VirtualDetectorCell& acrossX = GetCell(image, { .Column = cells - 1 - column, .Row = row });
+                const VirtualDetectorCell& acrossY = GetCell(image, { .Column = column, .Row = cells - 1 - row });
+                largestAsymmetry = math::Max(largestAsymmetry, wave_test::ComputeDistance(cell.Field, acrossX.Field));
+                largestAsymmetry = math::Max(largestAsymmetry, wave_test::ComputeDistance(cell.Field, acrossY.Field));
+            }
         }
+        CHECK(largestAsymmetry < SYMMETRY_TOLERANCE);
     }
-    CHECK(largestAsymmetry < SYMMETRY_TOLERANCE);
 }
 
 TEST_CASE("The shipped diffraction Worlds save, reopen, move and undo each boundary and the detector",
@@ -485,7 +557,8 @@ TEST_CASE("The shipped diffraction Worlds save, reopen, move and undo each bound
 TEST_CASE("A saved slit keeps its field while its power response changes",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
-    WorldDocument world = OpenWorld(GetWorldPath(Experiment::SingleSlit));
+    const Experiment experiment = GENERATE(Experiment::SingleSlit, Experiment::DoubleSlit);
+    WorldDocument world = OpenWorld(GetWorldPath(experiment));
     const DetectorMeasurement uniform =
         MeasureGrid(world, { .Cells = CALIBRATION_CELLS, .Footprint = CALIBRATION_SAMPLES });
     RequireMeasured(uniform);
@@ -500,7 +573,7 @@ TEST_CASE("A saved slit keeps its field while its power response changes",
     REQUIRE(linear.Detector.Response == renderer::VirtualDetectorResponse::LinearXV1);
     CHECK(AreDetectorsEqual(linear.Detector, uniform.Detector) == false);
     CHECK(HasMatchingDetectorSampling(linear.Detector, uniform.Detector) == true);
-    const ScreenBench bench = MakeReference(Experiment::SingleSlit);
+    const ScreenBench bench = MakeReference(experiment);
     const wave_test::ReceiverWindow window = MakeWindow(CALIBRATION_CELLS);
     const wave_test::CellSamples samples{ .AcrossX = CALIBRATION_SAMPLES, .AcrossY = CALIBRATION_SAMPLES };
     float64 largestChange = 0;
@@ -529,10 +602,384 @@ TEST_CASE("A saved slit keeps its field while its power response changes",
     RequireEqualCells(uniform, Measure(LoadScene(world)));
 }
 
-TEST_CASE("Presets in an empty World rebuild both shipped diffraction Worlds",
+TEST_CASE("The shipped double slit changes only the screen of the shipped single slit",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    const QJsonArray single =
+        OpenWorld(GetWorldPath(Experiment::SingleSlit)).Draft().value(QStringLiteral("entities")).toArray();
+    const QJsonArray both =
+        OpenWorld(GetWorldPath(Experiment::DoubleSlit)).Draft().value(QStringLiteral("entities")).toArray();
+    // The point source and the detector end both files, with their identities.
+    REQUIRE(single.size() == 4);
+    REQUIRE(both.size() == 3);
+    CHECK(both[1] == single[2]);
+    CHECK(both[2] == single[3]);
+}
+
+TEST_CASE("The shipped diffraction Worlds give the renderer one, two and four edges",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    struct Count final
+    {
+        Experiment World = Experiment::KnifeEdge;
+        usize Edges = 0;
+    };
+    const foundation::StaticArray<Count, 3> counts{{
+        { .World = Experiment::KnifeEdge, .Edges = 1 },
+        { .World = Experiment::SingleSlit, .Edges = 2 },
+        { .World = Experiment::DoubleSlit, .Edges = 4 },
+    }};
+    for (const Count& count : counts)
+    {
+        CAPTURE(count.World);
+        CHECK(MakeReference(count.World).ScreenCount == count.Edges);
+        RequireBoundaries(LoadScene(OpenWorld(GetWorldPath(count.World))), MakeReference(count.World));
+    }
+}
+
+TEST_CASE("A light off the axis moves the direct bands and the field still follows the exact solution",
           "[editor][world][virtual-detector][diffraction-worlds]")
 {
-    // The steps of "Measure the shipped knife edge and slit" in docs/development/editor-workspace.md.
+    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit);
+    CAPTURE(experiment);
+    constexpr float64 SOURCE_X_WORLD = 0.03;
+    constexpr float64 SOURCE_Y_WORLD = 0.05;
+    constexpr float64 STEP_WORLD = 1e-5;
+    WorldDocument world = OpenWorld(GetWorldPath(experiment));
+    Place(world,
+          QStringLiteral("Point source"),
+          {{QStringLiteral("x"), SOURCE_X_WORLD}, {QStringLiteral("y"), SOURCE_Y_WORLD}});
+    ScreenBench bench = MakeReference(experiment);
+    bench.SourceWorld = {SOURCE_X_WORLD, SOURCE_Y_WORLD, SOURCE_DEPTH_WORLD};
+    const DetectorMeasurement measurement = Measure(LoadScene(world));
+    RequireMeasured(measurement);
+    const wave_test::ReceiverWindow window = MakeWindow(ODD_CELLS);
+    constexpr usize COLUMN_STRIDE = 5;
+    for (const usize row : {usize{0}, ODD_CELLS / 2})
+    {
+        for (usize column = 0; column < ODD_CELLS; column += COLUMN_STRIDE)
+        {
+            const wave_test::ReceiverCell position{ .Column = column, .Row = row };
+            const wave_test::WaveField expected = EvaluateScreensField(bench, ComputeReceiverCenter(window, position));
+            const VirtualDetectorCell& cell = GetCell(measurement, position);
+            CAPTURE(row, column, cell.Field.Real, cell.Field.Imaginary, expected.Real, expected.Imaginary);
+            CHECK(wave_test::ComputeDistance(cell.Field, expected) < GetFieldBound(bench));
+        }
+    }
+    // The straight ray through an edge at x lands at 3 x - 2 s for a light at s.
+    for (usize index = 0; index < bench.ScreenCount; ++index)
+    {
+        const wave_test::Screen& screen = bench.Screens[index];
+        const float64 shadowXWorld = 3 * screen.EdgeXWorld - 2 * SOURCE_X_WORLD;
+        const float64 litSide = screen.IsCoveringPositiveX == true ? -1 : 1;
+        CAPTURE(index, shadowXWorld);
+        CHECK(MeasureAt(world, shadowXWorld + litSide * STEP_WORLD).IsDirectVisible == true);
+        CHECK(MeasureAt(world, shadowXWorld - litSide * STEP_WORLD).IsDirectVisible == false);
+    }
+}
+
+TEST_CASE("Refining the double slit's footprint converges to the cell's exact mean power",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    // Two by two cells with four samples each hold the samples of one cell with sixteen.
+    constexpr usize WHOLE_CELLS = 50;
+    WorldDocument world = OpenWorld(GetWorldPath(Experiment::DoubleSlit));
+    const DetectorMeasurement parts = MeasureGrid(world, { .Cells = 2 * WHOLE_CELLS, .Footprint = 2 });
+    const DetectorMeasurement wholes = MeasureGrid(world, { .Cells = WHOLE_CELLS, .Footprint = 4 });
+    RequireMeasured(parts);
+    RequireMeasured(wholes);
+    float64 largestChange = 0;
+    for (usize row = 0; row < WHOLE_CELLS; ++row)
+    {
+        for (usize column = 0; column < WHOLE_CELLS; ++column)
+        {
+            float64 power = 0;
+            for (usize part = 0; part < 4; ++part)
+            {
+                power += GetCell(parts, { .Column = 2 * column + part % 2, .Row = 2 * row + part / 2 }).RelativePower;
+            }
+            const float64 whole = GetCell(wholes, { .Column = column, .Row = row }).RelativePower;
+            largestChange = math::Max(largestChange, math::Abs(whole - power / 4));
+        }
+    }
+    CHECK(largestChange < EXACT_TOLERANCE);
+
+    foundation::StaticArray<DetectorMeasurement, 3> levels;
+    usize footprint = 1;
+    for (DetectorMeasurement& level : levels)
+    {
+        level = MeasureGrid(world, { .Cells = EVEN_FOOTPRINT_CELLS, .Footprint = footprint });
+        RequireMeasured(level);
+        footprint *= 2;
+    }
+    // Each halving of the sample spacing divides a midpoint sum's error by about four.
+    constexpr usize FINE_SAMPLES = 24;
+    constexpr usize COLUMN_STRIDE = 5;
+    const ScreenBench bench = MakeReference(Experiment::DoubleSlit);
+    const wave_test::ReceiverWindow window = MakeWindow(EVEN_FOOTPRINT_CELLS);
+    foundation::StaticArray<float64, 3> squaredErrors{};
+    for (usize column = 2; column < EVEN_FOOTPRINT_CELLS; column += COLUMN_STRIDE)
+    {
+        const wave_test::ReceiverCell cell{ .Column = column, .Row = EVEN_FOOTPRINT_CELLS / 2 };
+        const float64 integral = AverageScreensPower(bench, window, cell, { .AcrossX = FINE_SAMPLES, .AcrossY = 1 });
+        for (usize level = 0; level < levels.GetSize(); ++level)
+        {
+            const float64 error = GetCell(levels[level], cell).RelativePower - integral;
+            squaredErrors[level] += error * error;
+        }
+    }
+    CAPTURE(squaredErrors[0], squaredErrors[1], squaredErrors[2]);
+    // At least three times smaller per halving, so nine times smaller squared.
+    constexpr float64 SQUARED_REDUCTION = 9;
+    CHECK(squaredErrors[1] * SQUARED_REDUCTION < squaredErrors[0]);
+    CHECK(squaredErrors[2] * SQUARED_REDUCTION < squaredErrors[1]);
+}
+
+TEST_CASE("The paraxial double slit is a separate approximation of the shipped World",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    // Fresnel-Kirchhoff keeps only the quadratic phase of each path; docs/architecture/scene-source-format.md reports
+    // its difference. It is no reference for this window, whose rays leave the axis by up to 15 degrees.
+    constexpr float64 SMALLEST_DIFFERENCE = 0.01;
+    constexpr float64 LARGEST_DIFFERENCE = 0.5;
+    constexpr usize COLUMN_STRIDE = 10;
+    const DetectorMeasurement measurement = Measure(LoadScene(OpenWorld(GetWorldPath(Experiment::DoubleSlit))));
+    const ScreenBench bench = MakeReference(Experiment::DoubleSlit);
+    // Fresnel numbers per metre on the screen: sqrt(2 / (lambda L)) with L = 0.5 * 1 / (0.5 + 1).
+    const float64 scale = math::Sqrt(2 * 3 / WAVELENGTH_WORLD);
+    float64 largestDifference = 0;
+    for (usize column = 0; column < ODD_CELLS; column += COLUMN_STRIDE)
+    {
+        const VirtualDetectorCell& cell = GetCell(measurement, { .Column = column, .Row = ODD_CELLS / 2 });
+        const float64 crossingXWorld = cell.PositionWorld.X / 3;
+        wave_test::WaveField paraxial{static_cast<float64>(bench.OpeningCount), 0};
+        for (usize index = 0; index < bench.ScreenCount; ++index)
+        {
+            const wave_test::Screen& screen = bench.Screens[index];
+            const float64 side = screen.IsCoveringPositiveX == true ? -1 : 1;
+            const wave_test::WaveField field =
+                wave_test::EvaluateFresnelEdge(side * (screen.EdgeXWorld - crossingXWorld) * scale);
+            paraxial = {paraxial.Real + field.Real - 1, paraxial.Imaginary + field.Imaginary};
+        }
+        largestDifference = math::Max(largestDifference, wave_test::ComputeDistance(cell.Field, paraxial));
+    }
+    CAPTURE(largestDifference);
+    CHECK(largestDifference > SMALLEST_DIFFERENCE);
+    CHECK(largestDifference < LARGEST_DIFFERENCE);
+}
+
+TEST_CASE("Editing the double slit's gap, width and screen reaches the renderer after save and reopen",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    const QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString copy = directory.filePath(QStringLiteral("double-slit.world.json"));
+    const QString screen = QStringLiteral("Double-slit screen");
+    const QString surface = QStringLiteral("analyticSurface");
+    WorldDocument world = OpenWorld(GetWorldPath(Experiment::DoubleSlit));
+    const QByteArray shippedIdentity = LoadScene(world).Identity;
+    ScreenBench bench = MakeReference(Experiment::DoubleSlit);
+    const auto checkSaved = [&]() {
+        SaveWorld(copy, world);
+        const RenderScene scene = LoadScene(OpenWorld(copy));
+        CHECK(scene.Identity != shippedIdentity);
+        RequireBoundaries(scene, bench);
+        const DetectorMeasurement measurement = Measure(scene);
+        RequireMeasured(measurement);
+        RequireEqualCells(Measure(LoadScene(world)), measurement);
+        constexpr usize COLUMN_STRIDE = 12;
+        for (usize column = 0; column < ODD_CELLS; column += COLUMN_STRIDE)
+        {
+            const wave_test::ReceiverCell cell{ .Column = column, .Row = ODD_CELLS / 2 };
+            CAPTURE(column);
+            CHECK(wave_test::ComputeDistance(
+                      GetCell(measurement, cell).Field,
+                      EvaluateScreensField(bench, ComputeReceiverCenter(MakeWindow(ODD_CELLS), cell))) <
+                  GetFieldBound(bench));
+        }
+    };
+    // A 120 mm gap between the same outer ends.
+    constexpr float64 NARROW_GAP_WORLD = 0.06;
+    Edit(world,
+         screen,
+         surface,
+         {{QStringLiteral("opening1End"), -NARROW_GAP_WORLD}, {QStringLiteral("opening2Begin"), NARROW_GAP_WORLD}});
+    bench.Screens[1].EdgeXWorld = -NARROW_GAP_WORLD;
+    bench.Screens[2].EdgeXWorld = NARROW_GAP_WORLD;
+    checkSaved();
+    // One wider opening.
+    constexpr float64 WIDE_END_WORLD = 0.14;
+    Edit(world, screen, surface, {{QStringLiteral("opening2End"), WIDE_END_WORLD}});
+    bench.Screens[3].EdgeXWorld = WIDE_END_WORLD;
+    checkSaved();
+    // The Transform moves the mask and stretches its openings.
+    constexpr float64 MOVED_WORLD = 0.02;
+    constexpr float64 STRETCH = 1.25;
+    Place(world, screen, {{QStringLiteral("x"), MOVED_WORLD}, {QStringLiteral("sx"), STRETCH}});
+    for (wave_test::Screen& edge : bench.Screens)
+    {
+        edge.EdgeXWorld = MOVED_WORLD + STRETCH * edge.EdgeXWorld;
+    }
+    checkSaved();
+    for (usize edit = 0; edit < 3; ++edit)
+    {
+        REQUIRE(world.Undo() == true);
+    }
+    CHECK(LoadScene(world).Identity == shippedIdentity);
+    CHECK(world.Draft() == OpenWorld(GetWorldPath(Experiment::DoubleSlit)).Draft());
+}
+
+TEST_CASE("Refused edits of the double slit keep the accepted measurement",
+          "[editor][world][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    constexpr int32 WAIT_MILLISECONDS = 60000;
+    constexpr float32 CAMERA_Z_WORLD = 10;
+    WorldDocument world = OpenWorld(GetWorldPath(Experiment::DoubleSlit));
+    const RenderScene accepted = LoadScene(world);
+    const DetectorMeasurement reference = Measure(accepted);
+    RenderPreview preview;
+    tests::ShowScene(preview, accepted, CAMERA_Z_WORLD);
+    const QScopedPointer<QWidget> view(CreateDetectorView(&preview, nullptr));
+    const QPushButton* save = view->findChild<QPushButton*>(QStringLiteral("saveDetector"));
+    const QPlainTextEdit* report = view->findChild<QPlainTextEdit*>(QStringLiteral("detectorReport"));
+    REQUIRE(save != nullptr);
+    REQUIRE(report != nullptr);
+    view->findChild<QPushButton*>(QStringLiteral("measureDetector"))->click();
+    REQUIRE(QTest::qWaitFor([save]() { return save->isEnabled(); }, WAIT_MILLISECONDS) == true);
+    const QString measured = report->toPlainText();
+    CHECK(measured.contains(QStringLiteral("14641 of 14641 cells measured")) == true);
+    const QJsonObject draft = world.Draft();
+    const QString key = FindEntity(world, QStringLiteral("Double-slit screen"));
+    struct Refusal final
+    {
+        QString Field;
+        float64 Value = 0;
+        QString Repair;
+    };
+    const foundation::StaticArray<Refusal, 4> refusals{{
+        // The gap closes: the openings touch, then overlap.
+        {QStringLiteral("opening2Begin"), -DOUBLE_SLIT_INNER_WORLD, QStringLiteral("Openings 1 and 2 touch at -0.08")},
+        {QStringLiteral("opening2Begin"), -0.1, QStringLiteral("Set Opening 2 begin above -0.08")},
+        // A width without extent, then an inverted one.
+        {QStringLiteral("opening1End"), -DOUBLE_SLIT_OUTER_WORLD, QStringLiteral("Set Opening 1 end above -0.12")},
+        {QStringLiteral("opening2End"), 0, QStringLiteral("Set Opening 2 end above 0.08")},
+    }};
+    for (const Refusal& refusal : refusals)
+    {
+        QString error;
+        CHECK(EditComponent(world, key, QStringLiteral("analyticSurface"), {{refusal.Field, refusal.Value}}, error) ==
+              false);
+        INFO(error.toStdString());
+        CHECK(error.contains(refusal.Repair) == true);
+        CHECK(world.Draft() == draft);
+        CHECK(world.Dirty() == false);
+        // The viewport reloads the World after each command, refused or not.
+        const RenderScene scene = LoadScene(world);
+        CHECK(scene.Identity == accepted.Identity);
+        RequireEqualCells(reference, Measure(scene));
+        tests::ShowScene(preview, scene, CAMERA_Z_WORLD);
+        QCoreApplication::processEvents();
+        CHECK(save->isEnabled() == true);
+        CHECK(report->toPlainText() == measured);
+    }
+    // An accepted edit does make it stale.
+    Edit(world,
+         QStringLiteral("Double-slit screen"),
+         QStringLiteral("analyticSurface"),
+         {{QStringLiteral("opening2End"), 0.14}});
+    REQUIRE(preview.SetScene(LoadScene(world)) == true);
+    REQUIRE(QTest::qWaitFor([save]() { return save->isEnabled() == false; }, WAIT_MILLISECONDS) == true);
+    CHECK(report->toPlainText().contains(QStringLiteral("Measure again")) == true);
+}
+
+TEST_CASE("Properties edits the double slit in a copy of the shipped project and refuses a closed gap",
+          "[editor][world][inspector][virtual-detector][diffraction-worlds][planar-mask]")
+{
+    constexpr int32 WAIT_MILLISECONDS = 60000;
+    constexpr int32 WORKSPACE_WIDTH = 1200;
+    constexpr int32 WORKSPACE_HEIGHT = 900;
+    const QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/scenes/diffraction/virtual-detector"));
+    const QDir project(QFileInfo(directory.path()).canonicalFilePath());
+    REQUIRE(project.mkpath(QStringLiteral("authoring")) == true);
+    const QStringList files{QStringLiteral("CMakeLists.txt"),
+                            QStringLiteral("CMakePresets.json"),
+                            QStringLiteral("ludus.project.json"),
+                            QStringLiteral("authoring/knife-edge.world.json"),
+                            QStringLiteral("authoring/single-slit.world.json"),
+                            QStringLiteral("authoring/double-slit.world.json")};
+    for (const QString& file : files)
+    {
+        REQUIRE(QFile::copy(source.filePath(file), project.filePath(file)) == true);
+    }
+    const QString path = project.filePath(files.last());
+    WorldWorkspace workspace;
+    workspace.SetProject(project.path(), 1);
+    // The controls open on their own from the clean project.
+    for (const Experiment experiment : {Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit})
+    {
+        CAPTURE(experiment);
+        const QString name = QFileInfo(GetWorldPath(experiment)).fileName();
+        REQUIRE(workspace.Open(project.filePath(QStringLiteral("authoring/") + name)) == true);
+        RequireBoundaries(LoadScene(workspace.Document()), MakeReference(experiment));
+    }
+    workspace.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    workspace.show();
+    QTreeWidget* entitiesOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(entitiesOrNull != nullptr);
+    const QList<QTreeWidgetItem*> screens =
+        entitiesOrNull->findItems(QStringLiteral("Double-slit screen"), Qt::MatchExactly | Qt::MatchRecursive);
+    REQUIRE(screens.size() == 1);
+    entitiesOrNull->setCurrentItem(screens.first(), 0, QItemSelectionModel::ClearAndSelect);
+    const auto type = [&workspace](const QString& field, const QString& value) {
+        QLineEdit* editOrNull =
+            workspace.window()->findChild<QLineEdit*>(QStringLiteral("worldField:analyticSurface/") + field);
+        REQUIRE(editOrNull != nullptr);
+        editOrNull->selectAll();
+        QTest::keyClicks(editOrNull, value);
+    };
+    const auto apply = [&workspace]() {
+        QPushButton* applyOrNull = workspace.window()->findChild<QPushButton*>(QStringLiteral("worldApply"));
+        REQUIRE(applyOrNull != nullptr);
+        REQUIRE(applyOrNull->isEnabled() == true);
+        applyOrNull->click();
+    };
+    const QJsonObject accepted = workspace.Document().Draft();
+    const DetectorMeasurement shipped = Measure(LoadScene(workspace.Document()));
+    const QString firstEnd = QStringLiteral("opening1End");
+    const QString secondBegin = QStringLiteral("opening2Begin");
+    // The openings would overlap: Apply reports the repair and keeps the World.
+    type(firstEnd, QStringLiteral("0.09"));
+    apply();
+    CHECK(workspace.Document().Draft() == accepted);
+    CHECK(workspace.Document().CanUndo() == false);
+    const QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldStatus"));
+    REQUIRE(statusOrNull != nullptr);
+    INFO(statusOrNull->text().toStdString());
+    CHECK(statusOrNull->text().contains(QStringLiteral("Set Opening 2 begin above 0.09")) == true);
+    RequireEqualCells(shipped, Measure(LoadScene(workspace.Document())));
+    // Repair the value in place, then narrow the gap from the other side too.
+    type(firstEnd, QStringLiteral("-0.06"));
+    type(secondBegin, QStringLiteral("0.06"));
+    apply();
+    REQUIRE(workspace.Dirty() == true);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(QTest::qWaitFor([&workspace]() { return workspace.Dirty() == false; }, WAIT_MILLISECONDS) == true);
+    workspace.StopPreview();
+    constexpr float64 NARROW_GAP_WORLD = 0.06;
+    ScreenBench bench = MakeReference(Experiment::DoubleSlit);
+    bench.Screens[1].EdgeXWorld = -NARROW_GAP_WORLD;
+    bench.Screens[2].EdgeXWorld = NARROW_GAP_WORLD;
+    const RenderScene saved = LoadScene(OpenWorld(path));
+    RequireBoundaries(saved, bench);
+    RequireEqualCells(Measure(LoadScene(workspace.Document())), Measure(saved));
+}
+
+TEST_CASE("Presets in an empty World rebuild the shipped diffraction Worlds",
+          "[editor][world][virtual-detector][diffraction-worlds]")
+{
+    // The steps of "Measure the shipped diffraction Worlds" in docs/development/editor-workspace.md.
     constexpr float64 SOURCE_Z_WORLD = 0.5;
     constexpr float64 HALF_SLIT_WORLD = 0.025;
     constexpr float64 HALF_TURN_DEGREES = 180;
@@ -559,6 +1006,18 @@ TEST_CASE("Presets in an empty World rebuild both shipped diffraction Worlds",
     const QString right = AddPreset(world, QStringLiteral("Analytic Half-Plane"));
     REQUIRE(EditComponent(world, right, transform, {{QStringLiteral("x"), HALF_SLIT_WORLD}}, error) == true);
     RequireEqualCells(Measure(LoadScene(OpenWorld(GetWorldPath(Experiment::SingleSlit)))), Measure(LoadScene(world)));
+
+    const QString mask = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    REQUIRE(world.RemoveEntity(left, error) == true);
+    REQUIRE(world.RemoveEntity(right, error) == true);
+    REQUIRE(EditComponent(world,
+                          mask,
+                          QStringLiteral("analyticSurface"),
+                          {{QStringLiteral("maskOpenings"), 2},
+                           {QStringLiteral("opening1Begin"), -DOUBLE_SLIT_OUTER_WORLD},
+                           {QStringLiteral("opening1End"), -DOUBLE_SLIT_INNER_WORLD}},
+                          error) == true);
+    RequireEqualCells(Measure(LoadScene(OpenWorld(GetWorldPath(Experiment::DoubleSlit)))), Measure(LoadScene(world)));
 }
 
 TEST_CASE("Disabling one screen of the shipped slit leaves the shipped knife edge",
@@ -719,7 +1178,7 @@ TEST_CASE("The Virtual detector graph measures the shipped diffraction Worlds as
 {
     constexpr int32 VIEW_PIXELS = 256;
     constexpr float32 CAMERA_Z_WORLD = -4;
-    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit);
+    const Experiment experiment = GENERATE(Experiment::KnifeEdge, Experiment::SingleSlit, Experiment::DoubleSlit);
     CAPTURE(experiment);
     WorldDocument world = OpenWorld(GetWorldPath(experiment));
     const RenderScene shipped = LoadScene(world);
@@ -762,15 +1221,23 @@ TEST_CASE("The Virtual detector graph measures the shipped diffraction Worlds as
     RequireEqualCells(measured, orbited);
 
     // Move a boundary and the detector, then undo both.
-    const QString screen =
-        experiment == Experiment::KnifeEdge ? QStringLiteral("Knife") : QStringLiteral("Left screen");
+    const QString screen = experiment == Experiment::KnifeEdge    ? QStringLiteral("Knife")
+                           : experiment == Experiment::SingleSlit ? QStringLiteral("Left screen")
+                                                                  : QStringLiteral("Double-slit screen");
     constexpr float64 MOVED_EDGE_WORLD = -0.05;
     constexpr float64 MOVED_WINDOW_WORLD = 0.1;
     Place(world, screen, {{QStringLiteral("x"), MOVED_EDGE_WORLD}});
     Place(world, QStringLiteral("Virtual Detector"), {{QStringLiteral("x"), MOVED_WINDOW_WORLD}});
     Submit(preview, graph, world, resized, ++revision);
     const DetectorMeasurement movedReference = Measure(LoadScene(world));
-    CheckGraph(movedReference, ReadGraph(graph, preview.Scene(), movedReference));
+    // Until the edited World is drawn, its cells are not available; the old World's are not handed out for it.
+    QString problem;
+    CHECK(graph.RequestDetector(preview.Scene().Identity, problem) == RenderGraphDetectorRequest::Waiting);
+    const DetectorMeasurement movedCells = ReadGraph(graph, preview.Scene(), movedReference);
+    CheckGraph(movedReference, movedCells);
+    CHECK(movedCells.SourceGeneration == revision);
+    CHECK(movedCells.SourceGeneration != orbited.SourceGeneration);
+    CHECK(graph.RequestDetector(shipped.Identity, problem) == RenderGraphDetectorRequest::Waiting);
     REQUIRE(world.Undo() == true);
     REQUIRE(world.Undo() == true);
     Submit(preview, graph, world, resized, ++revision);
@@ -782,6 +1249,35 @@ TEST_CASE("The Virtual detector graph measures the shipped diffraction Worlds as
     const DetectorMeasurement averages = Measure(LoadScene(world));
     CheckGraph(averages, ReadGraph(graph, preview.Scene(), averages));
 
+    if (experiment == Experiment::DoubleSlit)
+    {
+        // Close the gap by half and widen one opening. Nothing of the earlier measurements may remain.
+        WorldDocument edited = OpenWorld(GetWorldPath(experiment));
+        const QString surface = QStringLiteral("analyticSurface");
+        constexpr float64 HALF_GAP_WORLD = 0.04;
+        constexpr float64 WIDE_END_WORLD = 0.14;
+        Edit(edited,
+             screen,
+             surface,
+             {{QStringLiteral("opening1End"), -HALF_GAP_WORLD},
+              {QStringLiteral("opening2Begin"), HALF_GAP_WORLD},
+              {QStringLiteral("opening2End"), WIDE_END_WORLD}});
+        Submit(preview, graph, edited, resized, ++revision);
+        const DetectorMeasurement editedReference = Measure(LoadScene(edited));
+        const DetectorMeasurement editedCells = ReadGraph(graph, preview.Scene(), editedReference);
+        CheckGraph(editedReference, editedCells);
+        // A refused edit submits the accepted World again, and drawing it again adds nothing to its cells.
+        CHECK(EditComponent(edited,
+                            FindEntity(edited, screen),
+                            surface,
+                            {{QStringLiteral("opening2Begin"), -HALF_GAP_WORLD}},
+                            error) == false);
+        for (usize frame = 0; frame < 2; ++frame)
+        {
+            Submit(preview, graph, edited, resized, ++revision);
+            RequireEqualCells(editedCells, ReadGraph(graph, preview.Scene(), editedReference));
+        }
+    }
     if (experiment == Experiment::KnifeEdge)
     {
         // A blocker outside the window's extent and out of the camera's sight still blocks its paths.

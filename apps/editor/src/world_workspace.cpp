@@ -58,6 +58,7 @@
 #if !defined(Q_OS_WASM)
 #    include "internal/world_cells_dialog.h"
 #endif
+#include "internal/world_camera_panel.h"
 #include "internal/world_climate.h"
 #include "internal/world_climate_generation.h"
 #include "internal/world_climate_terrain.h"
@@ -184,6 +185,17 @@ EM_JS(void, TraceWorldApplyAvailability, (foundation::int32 isEnabled), {
     const screen = document.getElementById('screen');
     if (screen?.dataset.measureWorldEdits !== 'true') return;
     screen.dataset.worldApplyEnabled = isEnabled !== 0 ? 'true' : 'false';
+});
+EM_JS(void, TraceImportedWorldScene, (), {
+    const screen = document.getElementById('screen');
+    if (screen?.dataset.measureWorldEdits !== 'true') return;
+    screen.dataset.worldImports = Number(screen.dataset.worldImports ?? 0) + 1;
+});
+EM_JS(void, TraceWorldSceneActions, (foundation::int32 canSave, foundation::int32 canImport), {
+    const screen = document.getElementById('screen');
+    if (screen?.dataset.measureWorldEdits !== 'true') return;
+    screen.dataset.worldSaveEnabled = canSave !== 0 ? 'true' : 'false';
+    screen.dataset.worldImportEnabled = canImport !== 0 ? 'true' : 'false';
 });
 EM_JS(foundation::int32, IsWorldEditMeasurementEnabled, (), {
     return document.getElementById('screen')?.dataset.measureWorldEdits === 'true' ? 1 : 0;
@@ -1537,6 +1549,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mMaterialsPanel = new WorldMaterialsPanel(mWorldLists);
     mWorldLists->addTab(mLightsPanel, QStringLiteral("Lights"));
     mWorldLists->addTab(mMaterialsPanel, QStringLiteral("Materials"));
+    mCameraPanel = new WorldCameraPanel(mWorldLists);
+    mWorldLists->addTab(mCameraPanel, QStringLiteral("Camera"));
     mEnvironmentPanel = new WorldEnvironmentPanel(mWorldLists);
     mWorldLists->addTab(mEnvironmentPanel, QStringLiteral("Environment"));
     mComparisonPanel = new WorldEnvironmentComparisonPanel(mWorldLists);
@@ -3024,6 +3038,9 @@ void WorldWorkspace::SceneCompleted(bool accepted)
             Changed(error);
             return;
         }
+#if defined(Q_OS_WASM)
+        TraceImportedWorldScene();
+#endif
         Render();
         Snapshot();
     }
@@ -3108,6 +3125,7 @@ void WorldWorkspace::Render()
     renderLights();
     mMaterialsPanel->SetRows(
         CollectWorldMaterialRows(Document_, Scene_->GetPresentedLevel(), Scene_->GetPresentedScene()));
+    renderCamera();
     mEnvironmentPanel->SetTerrains(ListClimateTerrains(Document_));
     mEnvironmentPanel->SetRainSettings(Document_.Draft().value(WORLD_RAIN));
     mEnvironmentPanel->SetCommittedClimate(Document_.Draft().value(WORLD_CLIMATE),
@@ -6615,6 +6633,7 @@ void WorldWorkspace::Changed(const QString& message)
     mEntitySearch->setEnabled(mEntities->isEnabled());
     mLightsPanel->setEnabled(Pending_ == false && isBusy == false);
     mMaterialsPanel->setEnabled(Pending_ == false && isBusy == false);
+    mCameraPanel->setEnabled(Pending_ == false && isBusy == false);
     mEnvironmentPanel->setEnabled(Pending_ == false && isBusy == false);
     mComparisonPanel->setEnabled(Pending_ == false && isBusy == false);
     const bool isWorkerActive = isSceneWorkerActive();
@@ -6646,6 +6665,7 @@ void WorldWorkspace::Changed(const QString& message)
     Apply_->setEnabled(Pending_ && (isBusy == false || DraftPreview_ == true));
 #if defined(Q_OS_WASM)
     TraceWorldApplyAvailability(Apply_->isEnabled() == true ? 1 : 0);
+    TraceWorldSceneActions(CanSave() == true ? 1 : 0, Import_->isEnabled() == true ? 1 : 0);
 #endif
     Reset_->setEnabled(Pending_ && isBusy == false);
     updateCommitFooter();

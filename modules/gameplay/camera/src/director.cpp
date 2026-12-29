@@ -585,6 +585,12 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         .PresentationSequence = input.PresentationSequence,
         .DiscontinuityRevision = history.DiscontinuityRevision,
         .Control = input.Control,
+        .View =
+        {
+            .ViewportAspect = input.ViewportAspect,
+            .HasMeterReading = input.HasMeterReading,
+            .MeterExposureValue100 = input.MeterExposureValue100,
+        },
     };
     Endpoint& incoming = history.Incoming;
     const bool wasPrimed = incoming.State.IsPrimed;
@@ -661,6 +667,7 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
             {
                 return CameraStatus::OutOfRange;
             }
+            result.Optics = BlendCameraOptics(outgoing.Sample.Optics, incoming.Sample.Optics, eased);
             isBlending = true;
         }
     }
@@ -669,6 +676,8 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
     {
         FitCameraFraming(framing, input, result);
     }
+    // A blend or group framing may have changed the field of view after the optics were resolved.
+    RefitCameraOptics(result.Lens, result.Optics);
 
     const CameraCollisionParameters& collision = incoming.Request.Definition.Collision;
     CameraCollisionResult collisionResult;

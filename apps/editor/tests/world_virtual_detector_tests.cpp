@@ -820,23 +820,27 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
         return result.Values;
     };
     // Four edges of the only surface, in boundary order, then four empty slots.
-    const foundation::StaticArray<float64, WORDS> positions{{-0.12, -0.08, 0.08, 0.12}};
-    for (foundation::int32 first = 0; first < EDGE_RECORDS; first += READ_RECORDS)
-    {
-        const QVector<float64> edges = read(QStringLiteral("Main/edges"), first, EDGE_BYTES, QStringLiteral("Float32"));
-        for (foundation::int32 index = 0; index < READ_RECORDS; ++index)
+    using Positions = foundation::StaticArray<float64, WORDS>;
+    const auto checkEdges = [&](const Positions& positions) {
+        for (foundation::int32 first = 0; first < EDGE_RECORDS; first += READ_RECORDS)
         {
-            const foundation::int32 edge = first + index;
-            CAPTURE(edge);
-            const qsizetype base = qsizetype{index} * READ_WORDS;
-            CHECK(edges[base + 3] == (edge < WORDS ? 1 : 0));
-            if (edge < WORDS)
+            const QVector<float64> edges =
+                read(QStringLiteral("Main/edges"), first, EDGE_BYTES, QStringLiteral("Float32"));
+            for (foundation::int32 index = 0; index < READ_RECORDS; ++index)
             {
-                CHECK(edges[base + 1] == edge);
-                CHECK(edges[base + WORDS] == Catch::Approx(positions[static_cast<foundation::usize>(edge)]));
+                const foundation::int32 edge = first + index;
+                CAPTURE(edge);
+                const qsizetype base = qsizetype{index} * READ_WORDS;
+                CHECK(edges[base + 3] == (edge < WORDS ? 1 : 0));
+                if (edge < WORDS)
+                {
+                    CHECK(edges[base + 1] == edge);
+                    CHECK(edges[base + WORDS] == Catch::Approx(positions[static_cast<foundation::usize>(edge)]));
+                }
             }
         }
-    }
+    };
+    checkEdges({{-0.12, -0.08, 0.08, 0.12}});
     // Every cell's line of sight to the light, against the openings written out by hand.
     const DetectorMeasurement reference = Measure(scene);
     foundation::uint32 openCells = 0;
@@ -854,6 +858,34 @@ TEST_CASE("A graph of its own reads a saved World's double slit in the Editor",
     }
     CHECK(openCells > 0);
     CHECK(openCells < CELL_COUNT);
+
+    // Edit the gap, one width and the mask's Transform. The GPU's boundary records follow the reopened World.
+    WorldDocument edited = Reopen(bench.World);
+    REQUIRE(EditComponent(edited,
+                          bench.EdgeId,
+                          GetAnalyticSurfaceComponentId(),
+                          {{QStringLiteral("opening1End"), -0.06},
+                           {QStringLiteral("opening2Begin"), 0.06},
+                           {QStringLiteral("opening2End"), 0.14}},
+                          error) == true);
+    REQUIRE(EditComponent(edited,
+                          bench.EdgeId,
+                          QStringLiteral("transform"),
+                          {{QStringLiteral("x"), 0.02}, {QStringLiteral("sx"), 1.25}},
+                          error) == true);
+    ShowScene(preview, LoadScene(Reopen(edited)), -4);
+    renderer::ViewDescription view;
+    RenderGraphExtraction extraction;
+    REQUIRE(preview.DescribeConventionalView(VIEW_PIXELS, VIEW_PIXELS, view, error) == true);
+    REQUIRE(MakeRenderGraphExtraction(preview.Scene(), view, 2, extraction, error) == true);
+    graph.SetExtraction(extraction);
+    REQUIRE(QTest::qWaitFor(
+                [&graph]() {
+                    graph.Tick();
+                    return graph.GetPresentedRevision() == 2;
+                },
+                TIMEOUT_MILLISECONDS) == true);
+    checkEdges({{-0.13, -0.055, 0.095, 0.195}});
 }
 #endif
 

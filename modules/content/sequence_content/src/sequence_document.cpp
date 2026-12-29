@@ -1,5 +1,6 @@
 #include <ludus/content/sequence_content/sequence_content.h>
 
+#include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/content/sequence_format/luseq.h>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -83,6 +84,15 @@ Fail(SequenceContentError& outError, SequenceContentStatus status, std::string_v
     return status;
 }
 
+SequenceContentStatus FailWithReason(SequenceContentError& outError,
+                                     SequenceContentStatus status,
+                                     const FieldPath& field,
+                                     std::string_view reason) noexcept
+{
+    [[maybe_unused]] const bool isSet = outError.Reason.Set(reason.substr(0, MAX_MESSAGE_BYTES));
+    return Fail(outError, status, field.GetView());
+}
+
 namespace
 {
 bool IsLensFinite(const gameplay::camera::CameraLens& lens) noexcept
@@ -99,7 +109,46 @@ bool HasOnlySavedCameraFields(const gameplay::camera::CameraSample& camera) noex
     const gameplay::camera::CameraSample defaults{};
     return camera.PreviousTick == defaults.PreviousTick && camera.CurrentTick == defaults.CurrentTick &&
            camera.RenderAlpha == defaults.RenderAlpha && camera.PresentationSequence == defaults.PresentationSequence &&
-           camera.DiscontinuityRevision == defaults.DiscontinuityRevision;
+           camera.DiscontinuityRevision == defaults.DiscontinuityRevision && camera.Optics == defaults.Optics;
+}
+
+/// Check a camera's settings on their own, so a failure can name the setting and its accepted range.
+SequenceContentStatus ValidatePhysicalSettings(const SequenceBindingRecord& binding,
+                                               const FieldPath& path,
+                                               SequenceContentError& outError) noexcept
+{
+    const gameplay::camera::PhysicalCameraSettings& settings = binding.Physical;
+    if (binding.HasPhysicalSettings == false)
+    {
+        return settings == gameplay::camera::PhysicalCameraSettings{}
+                   ? SequenceContentStatus::Success
+                   : Fail(outError, SequenceContentStatus::Malformed, path.GetView());
+    }
+    gameplay::camera::PhysicalCameraDiagnostic diagnostic;
+    if (gameplay::camera::ValidatePhysicalCameraSettings(settings, diagnostic) !=
+        gameplay::camera::CameraStatus::Success)
+    {
+        foundation::StaticString<camera_source::MAX_PHYSICAL_CAMERA_MESSAGE_BYTES> message;
+        camera_source::DescribePhysicalCameraDiagnostic(diagnostic, message);
+        const std::string_view setting = gameplay::camera::GetPhysicalCameraSettingName(diagnostic.Setting);
+        return FailWithReason(outError, SequenceContentStatus::Malformed, path.Member(setting), message.GetView());
+    }
+    if (binding.Camera.Lens.Projection == gameplay::camera::CameraProjection::OrthographicFinite)
+    {
+        return FailWithReason(outError,
+                              SequenceContentStatus::Malformed,
+                              path,
+                              "physical settings need a perspective lens; change the camera's projection");
+    }
+    if (settings.Lens.Authority == gameplay::camera::CameraFieldOfViewAuthority::VerticalFov &&
+        settings.Lens.VerticalFov != binding.Camera.Lens.VerticalFov)
+    {
+        return FailWithReason(outError,
+                              SequenceContentStatus::Malformed,
+                              path,
+                              "the settings and the camera lens must have the same vertical field of view");
+    }
+    return SequenceContentStatus::Success;
 }
 
 SequenceContentStatus
@@ -127,7 +176,7 @@ ValidateBindingRecord(const SequenceDocument& document, usize index, SequenceCon
             {
                 return Fail(outError, SequenceContentStatus::Malformed, path.Member("camera").GetView());
             }
-            break;
+            return ValidatePhysicalSettings(binding, path.Member("camera").Member("physical"), outError);
     }
     return SequenceContentStatus::Success;
 }
@@ -226,6 +275,12 @@ bool TryBorrowTrackKeys(const SequenceDocument& document,
             return TryBorrowKeys(document.VisibilityKeys, record, outTrack.VisibilityKeys);
         case sequencer::SequenceChannel::CameraLens:
             return TryBorrowKeys(document.LensKeys, record, outTrack.LensKeys);
+        case sequencer::SequenceChannel::CameraFocalLength:
+        case sequencer::SequenceChannel::CameraFNumber:
+        case sequencer::SequenceChannel::CameraExposureTime:
+        case sequencer::SequenceChannel::CameraIso:
+        case sequencer::SequenceChannel::CameraFocusDistance:
+            return TryBorrowKeys(document.OpticsKeys, record, outTrack.OpticsKeys);
     }
     // An unknown channel keeps empty views; definition validation reports it.
     return true;
@@ -265,6 +320,8 @@ SequenceContentStatus TryMakeSequenceDefinition(const SequenceDocument& document
             .SubobjectKey = record.SubobjectKey,
             .LegacyKey = record.LegacyKey.View(),
             .Camera = record.Camera,
+            .HasPhysicalSettings = record.HasPhysicalSettings,
+            .Physical = record.Physical,
         };
         [[maybe_unused]] const bool isAdded = candidate.mBindings.TryAdd(binding);
         LUDUS_ASSERT(isAdded == true);
@@ -305,6 +362,19 @@ SequenceContentStatus TryValidateSequenceDocument(const SequenceDocument& docume
 {
     outError = {};
     return internal::ValidateDocument(document, outError);
+}
+
+bool HasPhysicalCameras(const SequenceDocument& document) noexcept
+{
+    for (const SequenceBindingRecord& binding : document.Bindings)
+    {
+        if (binding.HasPhysicalSettings == true)
+        {
+            // A valid document has physical channels only on such a camera.
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string_view GetSequenceContentStatusName(SequenceContentStatus status) noexcept

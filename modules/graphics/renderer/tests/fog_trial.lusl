@@ -1,0 +1,170 @@
+// Frozen green-channel shaft from render_graph_fog_tests.cpp. Three float4 records describe the
+// viewport and the trial. Full-resolution results precede the radial or frustum samples.
+// Thanks to Engelhardt and Dachsbacher, Epipolar Sampling for Shadows and Crepuscular Rays
+// in Participating Media, I3D 2010, and Wronski, Volumetric Fog, SIGGRAPH 2014.
+#include "foundation_math.luslh"
+
+RWStructuredBuffer<float32x4> samples;
+static const uint32 HEADER = 3;
+static const float32 HALF_WIDTH = 4;
+static const float32 EXTINCTION = 0.15;
+static const float32 AIR = 0.000018;
+static const float32 ALBEDO = 0.8;
+static const float32 INTENSITY = 240;
+static const float32 RANGE_METRES = 16;
+static const float32 SHADOW_HALF_WIDTH = 0.5;
+static const float32 PLATE_NEAR = 1.95;
+static const float32 PLATE_FAR = 2.05;
+static const float32 SEPARATION = 0.625;
+static const uint32 STEPS = 32;
+static const float32 EPSILON = 0.000001;
+static const float32 MINIMUM_SQUARE_METRES = 0.0001;
+
+float32 GetReceiver(in float32x2 pixel)
+{
+    return pixel.x > samples[0].x * 0.5 ? samples[0].w : 1;
+}
+
+float32x3 GetRayWorld(in float32x2 pixel)
+{
+    return float32x3((pixel - samples[0].xy * 0.5) / (samples[0].x * 0.5), -1);
+}
+
+// Integrate one interval along an unnormalised view ray. The light is at (4,2,0) and the ray
+// stays on the same side of both plates until it reaches x=1.95. Project the light chord
+// onto the two faces and intersect the resulting z interval with both opaque plates.
+float32x2 IntegrateStep(in float32x3 rayWorld, float32 start, float32 end, in float32x2 accumulated)
+{
+    float32 eye = samples[0].z;
+    float32 entry = max(eye - HALF_WIDTH, 0);
+    float32 exit = min(eye + HALF_WIDTH, min(HALF_WIDTH / max(abs(rayWorld.x), EPSILON), 1 / max(abs(rayWorld.y), EPSILON)));
+    float32 near = max(start, entry);
+    float32 far = min(end, exit);
+    if (near >= far)
+    {
+        return accumulated;
+    }
+    float32x3 positionWorld = float32x3(0, 2, eye) + rayWorld * ((near + far) * 0.5);
+    float32x3 offsetWorld = float32x3(HALF_WIDTH, 2, 0) - positionWorld;
+    float32 slope = abs(positionWorld.z) / max(offsetWorld.x, EPSILON);
+    bool isBlocked = offsetWorld.x >= PLATE_NEAR && slope * PLATE_NEAR <= SEPARATION + SHADOW_HALF_WIDTH &&
+        slope * min(offsetWorld.x, PLATE_FAR) >= SEPARATION - SHADOW_HALF_WIDTH;
+    float32 square = dot(offsetWorld, offsetWorld);
+    float32 ratio = square / (RANGE_METRES * RANGE_METRES);
+    float32 edge = max(0, 1 - ratio * ratio);
+    float32 incident = isBlocked == true ? 0 : edge * edge / max(square, MINIMUM_SQUARE_METRES) * exp(-(EXTINCTION + AIR) * sqrt(square));
+    if (samples[2].x > 0)
+    {
+        incident = 1;
+    }
+    float32 transmission = exp(-(EXTINCTION + AIR) * (far - near) * length(rayWorld));
+    float32 scatter = (1 - transmission) * (EXTINCTION / (EXTINCTION + AIR)) * ALBEDO * INTENSITY / (4 * PI);
+    return float32x2(accumulated.x + accumulated.y * incident * scatter, accumulated.y * transmission);
+}
+
+float32x2 March(in float32x2 pixel, float32 receiver)
+{
+    float32x3 rayWorld = GetRayWorld(pixel);
+    float32 eye = samples[0].z;
+    float32 start = max(0, eye - HALF_WIDTH);
+    float32 end = min(eye - receiver, min(eye + HALF_WIDTH, min(HALF_WIDTH / max(abs(rayWorld.x), EPSILON), 1 / max(abs(rayWorld.y), EPSILON))));
+    float32 span = max(0, end - start) / float32(STEPS);
+    float32x2 pair = float32x2(0, exp(-AIR * start * length(rayWorld)));
+    [loop] for (uint32 i = 0; i < STEPS; ++i)
+    {
+        pair = IntegrateStep(rayWorld, start + span * float32(i), start + span * float32(i + 1), pair);
+    }
+    return pair;
+}
+
+float32x2 GetLightPixel()
+{
+    return samples[0].xy * 0.5 + float32x2(samples[0].x * 0.5 * HALF_WIDTH / max(samples[0].z, EPSILON), 0);
+}
+
+uint32 GetBase()
+{
+    return HEADER + uint32(samples[0].x) * uint32(samples[0].y);
+}
+
+[stage(compute), threads(8, 8, 1)]
+void BuildMain(in uint32x3 id : DispatchThreadId)
+{
+    uint32 slices = uint32(samples[1].x);
+    float32 pitch = samples[1].y;
+    uint32 columns = uint32(samples[1].z);
+    uint32 rows = uint32(samples[1].w);
+    if (id.x >= columns || id.y >= rows)
+    {
+        return;
+    }
+    uint32 index = GetBase() + id.x + id.y * columns;
+    if (slices == 1)
+    {
+        float32 angle = (2 * PI) * float32(id.y) / float32(rows);
+        float32x2 pixel = GetLightPixel() + float32x2(cos(angle), sin(angle)) * (float32(id.x) * pitch);
+        float32 receiver = GetReceiver(pixel);
+        samples[index] = float32x4(March(pixel, receiver), receiver, 0);
+        return;
+    }
+    float32x3 rayWorld = GetRayWorld((float32x2(id.xy) + 0.5) * pitch);
+    float32 start = max(0, samples[0].z - HALF_WIDTH);
+    float32 span = (samples[0].z + HALF_WIDTH - start) / float32(slices);
+    float32x2 pair = float32x2(0, exp(-AIR * start * length(rayWorld)));
+    [loop] for (uint32 i = 0; i < slices; ++i)
+    {
+        pair = IntegrateStep(rayWorld, start + span * float32(i), start + span * float32(i + 1), pair);
+        samples[index + columns * rows * i] = float32x4(pair, 0, 0);
+    }
+}
+
+[stage(compute), threads(8, 8, 1)]
+void ResolveMain(in uint32x3 id : DispatchThreadId)
+{
+    if (id.x >= uint32(samples[0].x) || id.y >= uint32(samples[0].y))
+    {
+        return;
+    }
+    uint32 index = HEADER + id.x + id.y * uint32(samples[0].x);
+    float32x2 pixel = float32x2(id.xy);
+    float32 receiver = GetReceiver(pixel);
+    uint32 slices = uint32(samples[1].x);
+    float32 pitch = samples[1].y;
+    uint32 columns = uint32(samples[1].z);
+    uint32 rows = uint32(samples[1].w);
+    if (slices > 1)
+    {
+        uint32 column = GetBase() + uint32(pixel.x / pitch) + uint32(pixel.y / pitch) * columns;
+        float32 start = max(0, samples[0].z - HALF_WIDTH);
+        float32 fraction = saturate((samples[0].z - receiver - start) / (samples[0].z + HALF_WIDTH - start)) * float32(slices);
+        uint32 lower = min(uint32(fraction), slices - 1);
+        float32x2 first = float32x2(0, exp(-AIR * start * length(GetRayWorld(pixel))));
+        if (lower > 0)
+        {
+            first = samples[column + columns * rows * (lower - 1)].xy;
+        }
+        float32x2 last = samples[column + columns * rows * lower].xy;
+        samples[index] = float32x4(lerp(first, last, fraction - float32(lower)), receiver, 0);
+        return;
+    }
+    if (slices == 1 && samples[0].z > 0)
+    {
+        float32x2 delta = pixel - GetLightPixel();
+        float32 radius = length(delta) / pitch;
+        uint32 lower = uint32(radius);
+        if (lower > 0 && lower + 1 < columns)
+        {
+            float32 angle = atan2(delta.y, delta.x) / (2 * PI);
+            uint32 row = uint32(frac(angle) * float32(rows) + 0.5) % rows;
+            uint32 base = GetBase() + row * columns + lower;
+            float32x4 first = samples[base];
+            float32x4 last = samples[base + 1];
+            if (first.z == receiver && last.z == receiver)
+            {
+                samples[index] = float32x4(lerp(first.xy, last.xy, frac(radius)), receiver, 0);
+                return;
+            }
+        }
+    }
+    samples[index] = float32x4(March(pixel, receiver), receiver, 1);
+}

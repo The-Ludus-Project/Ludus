@@ -1,0 +1,64 @@
+#include "renderer_atmosphere_layout.luslh"
+static const uint32 ROW_COUNT = LUDUS_CLOUD_LAYER_UNIFORM_ROWS;
+extern slang "renderer_cloud_layer.slang"
+{
+    struct CloudLayerParameters
+    {
+        float32x4 FogMedium;
+        float32x4 FogCenterWorld;
+        float32x4 FogHalfSizeWorld;
+        float32x4 FogLightWorld;
+        float32x4 FogLightIntensity;
+        float32x4 BlockerCenterWorld;
+        float32x4 SecondBlockerCenterWorld;
+        float32x4 BlockerHalfSizeWorld;
+        float32x4 SecondBlockerHalfSizeWorld;
+        float32x4 ShelterCenterWorld;
+        float32x4 ShelterHalfSizeWorld;
+    };
+    CloudLayerParameters UnpackCloudLayer(in float32x4 rows[ROW_COUNT]);
+    void ComposeFog(Texture2D<float32x4> transmittanceTable, Texture2D<float32x4> multipleTable,
+                    Texture2D<float32x4> skyTable, in CloudLayerParameters cloud, in float32x3 directionWorld,
+                    in float32x3 upWorld, in float32x3 sunWorld, in float32x3 solarIlluminance, float32 height,
+                    float32 limit, inout float32x3 radiance, inout float32x3 transmittance);
+};
+
+Texture2D<float32x4> blank;
+struct FogVarying
+{
+    float32x4 PositionClip : ClipPosition;
+};
+// Six adjacent pixels vary only the light visibility and the opaque endpoint.
+[stage(fragment)]
+float32x4 FogMain(in FogVarying input)
+{
+    float32x4 positionPixel = input.PositionClip;
+    float32x4 rows[ROW_COUNT] = 0;
+    CloudLayerParameters cloud = UnpackCloudLayer(rows);
+    cloud.FogMedium = float32x4(positionPixel.x >= 4 ? 0.1 : 0, 2, 0.15, 0.8);
+    cloud.FogCenterWorld = float32x4(0, 0, -6, 0);
+    cloud.FogHalfSizeWorld = float32x4(4, 1, 4, 0);
+    cloud.FogLightWorld = float32x4(4, 0, -6, 16);
+    cloud.FogLightIntensity = float32x4(240, 240, 240, 0);
+    if (positionPixel.x >= 1 && positionPixel.x < 4)
+    {
+        float extent = positionPixel.x < 2 ? 0.625 : 0;
+        cloud.BlockerCenterWorld = float32x4(2, 0, -6 + extent, 0);
+        cloud.SecondBlockerCenterWorld = float32x4(2, 0, -6 - extent, 0);
+        cloud.BlockerHalfSizeWorld = float32x4(0.05, 1, positionPixel.x < 3 ? 0.5 : 4, 0);
+        cloud.SecondBlockerHalfSizeWorld = cloud.BlockerHalfSizeWorld;
+    }
+    if (positionPixel.x >= 4)
+    {
+        cloud.FogLightWorld.w = 0;
+        cloud.ShelterCenterWorld = float32x4(0, 0, -1, 0);
+        cloud.ShelterHalfSizeWorld = float32x4(1, 1, 1, 0);
+    }
+    float32x3 radiance = 0;
+    float32x3 transmission = float32x3(1);
+    ComposeFog(transmittanceTable = blank, multipleTable = blank, skyTable = blank, cloud = cloud,
+               directionWorld     = float32x3(0, 0, -1), upWorld = float32x3(0, 1, 0), sunWorld = float32x3(0, 1, 0),
+               solarIlluminance   = float32x3(0), height = 0.002, limit = positionPixel.x >= 5 ? 5 : 11,
+               radiance          <=> radiance, transmittance <=> transmission);
+    return float32x4(radiance.y, transmission.y, 0, 1);
+}

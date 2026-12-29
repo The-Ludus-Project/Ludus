@@ -19,6 +19,9 @@ struct SkinInfluenceRecord final
     StaticArray<uint32, MAX_SKIN_INFLUENCES> Entries{};
     StaticArray<float32, MAX_SKIN_INFLUENCES> Weights{};
 };
+/// Share raster weight admission and normalization with posed ray geometry.
+[[nodiscard]] bool
+TryNormalizeInfluence(const SkinInfluence& influence, uint32 paletteSize, SkinInfluence& outNormalized) noexcept;
 /// Validate and encode mesh influences and bound each palette entry's vertices.
 /// @param outBounds One bind-mesh box per palette entry around the vertices it moves; inverted for an unused entry.
 /// @return InvalidDescription for a bad size, entry or weight, OutOfMemory when storage cannot grow. Outputs are

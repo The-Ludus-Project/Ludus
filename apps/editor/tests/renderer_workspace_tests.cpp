@@ -1803,6 +1803,7 @@ namespace
 constexpr int32 CLOSE_WINDOW_WIDTH = 1440;
 constexpr int32 CLOSE_WINDOW_HEIGHT = 900;
 constexpr int32 PROMPT_POLL_MILLISECONDS = 10;
+constexpr int32 CLOSE_WAIT_MILLISECONDS = 20000;
 constexpr int32 TYPED_COORDINATE = 7;
 constexpr float64 LONG_EXPOSURE = 1.2345;
 constexpr float64 LONG_SETTING = 0.12345678;
@@ -1887,6 +1888,13 @@ public:
     {
         return QDir(mPackage).filePath(ROOT_GRAPH);
     }
+    /// Close the window and wait until it is gone. Opening the project starts a background catalog refresh, and an
+    /// accepted close() returns false and retries until that job retires.
+    [[nodiscard]] bool Close()
+    {
+        return mWindow.close() == true ||
+               QTest::qWaitFor([this]() { return mWindow.isVisible() == false; }, CLOSE_WAIT_MILLISECONDS) == true;
+    }
     /// Dock or float Properties and focus the selected node's layout x, as a click in the field does.
     [[nodiscard]] QSpinBox& FocusLayoutX(bool isFloating)
     {
@@ -1962,7 +1970,7 @@ TEST_CASE("Closing the editor asks about a typed Properties value that still has
     SECTION("Save writes the typed value")
     {
         const UnsavedGraphPrompt prompt(QMessageBox::Save);
-        CHECK(editor.GetWindow().close() == true);
+        CHECK(editor.Close() == true);
         CHECK(prompt.GetCount() == 1);
         CHECK(prompt.GetOthers().isEmpty() == true);
         CHECK(editor.GetRenderer().IsDirty() == false);
@@ -1971,7 +1979,7 @@ TEST_CASE("Closing the editor asks about a typed Properties value that still has
     SECTION("Discard closes and writes nothing")
     {
         const UnsavedGraphPrompt prompt(QMessageBox::Discard);
-        CHECK(editor.GetWindow().close() == true);
+        CHECK(editor.Close() == true);
         CHECK(prompt.GetCount() == 1);
         CHECK(prompt.GetOthers().isEmpty() == true);
         CHECK(ReadFile(editor.GetGraphPath()) == saved);
@@ -1986,13 +1994,28 @@ TEST_CASE("Closing the editor ignores a focused Properties field nobody edited",
     OpenGraphWindow editor;
     static_cast<void>(editor.FocusLayoutX(isFloating));
     const UnsavedGraphPrompt prompt(QMessageBox::Cancel);
-    CHECK(editor.GetWindow().close() == true);
+    CHECK(editor.Close() == true);
     CHECK(prompt.GetCount() == 0);
     CHECK(prompt.GetOthers().isEmpty() == true);
     // Hiding the window takes the focus; that must not edit the draft either.
     QCoreApplication::processEvents();
     CHECK(editor.GetRenderer().IsDirty() == false);
     CHECK(editor.GetRenderer().GetDocument().GetRevision() == 0);
+}
+
+TEST_CASE("Destroying the editor with a focused Properties field publishes no document change",
+          "[editor][render-graph][unsaved-changes]")
+{
+    const bool isFloating = GENERATE(false, true);
+    CAPTURE(isFloating);
+    int32 changes = 0;
+    {
+        OpenGraphWindow editor;
+        static_cast<void>(editor.FocusLayoutX(isFloating));
+        QObject::connect(&editor.GetRenderer(), &RendererWorkspace::DocumentChanged, [&changes]() { ++changes; });
+    }
+    // Destroying the dock moves the focus. By then the graph bindings that a change reads may be gone.
+    CHECK(changes == 0);
 }
 
 TEST_CASE("Replacing the open graph or project asks about a typed Properties value",

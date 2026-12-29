@@ -7,6 +7,7 @@
 #include "internal/world_absorbing_medium.h"
 #include "internal/world_ambience_zones.h"
 #include "internal/world_aperture.h"
+#include "internal/world_camera.h"
 #include "internal/world_celestial_light.h"
 #include "internal/world_climate.h"
 #include "internal/world_coverage.h"
@@ -1802,7 +1803,9 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
                          property == QStringLiteral("aurora") || property == QStringLiteral("auroraEmission") ||
-                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")));
+                         property == QStringLiteral("auroraTime") || property.startsWith(QStringLiteral("cloud")) ||
+                         property == QStringLiteral("climateFog") || property == QStringLiteral("heightFog") ||
+                         property == QStringLiteral("localFog") || property.startsWith(QStringLiteral("fog")));
                     const bool isNewTerrainField =
                         HasBuiltInTerrain() == true && c.key() == terrainComponent &&
                         (IsTerrainSurfaceProperty(property) == true || property == GetTerrainNoiseLayoutKey());
@@ -2058,10 +2061,7 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             }
         }
         const auto camera = scene.value(QStringLiteral("camera")).toObject();
-        if (camera.size() != 4 ||
-            Fields(camera,
-                   {QStringLiteral("eye"), QStringLiteral("target"), QStringLiteral("up"), QStringLiteral("fov")}) ==
-                false)
+        if (HasStartViewMembers(camera) == false)
         {
             return Fail(error, QStringLiteral("Invalid scene camera."));
         }
@@ -2094,6 +2094,12 @@ bool WorldDocument::Validate(const QJsonObject& candidate, QString& outError, QS
             foundation::math::Dot(cross, cross) <= 1e-12F)
         {
             return Fail(error, QStringLiteral("Degenerate scene camera."));
+        }
+        PreviewStartView cameraView{ .VerticalFov = static_cast<foundation::float32>(fov.toDouble()) };
+        QString cameraError;
+        if (TryReadPhysicalCamera(camera, cameraView, cameraError) == false)
+        {
+            return Fail(error, QStringLiteral("The scene camera's physical settings: %1").arg(cameraError));
         }
         const auto imports = scene.value(QStringLiteral("imports")).toArray();
         if (imports.size() > 128)
@@ -2968,7 +2974,7 @@ QJsonObject WorldDocument::GetSceneMaterialDefinition(const QString& material) c
         .toObject();
 }
 
-bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outError)
+bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outError, const char* commandName)
 {
     QJsonObject scene = Draft_.value(QStringLiteral("scene")).toObject();
     if (scene.isEmpty() == true)
@@ -2978,7 +2984,7 @@ bool WorldDocument::SetSceneStartView(const QJsonObject& camera, QString& outErr
     scene.insert(QStringLiteral("camera"), camera);
     QJsonObject candidate = Draft_;
     candidate.insert(QStringLiteral("scene"), scene);
-    return commit(candidate, outError, "Set Start View");
+    return commit(candidate, outError, commandName);
 }
 LightSwitchSet WorldDocument::GetLightSwitches() const
 {

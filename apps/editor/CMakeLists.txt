@@ -440,6 +440,7 @@ function(ludus_editor_add_shader_api target)
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/complex.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/double_float.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/orthonormal_basis.slang"
+              "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/aperture.slang"
               "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders/ray_triangle.slang")
     # The headers LUSL programs include from the SDK (PROVIDED_HEADERS in render_graph_language.py), for
     # language assistance where no SDK is installed: the browser Editor.
@@ -1031,6 +1032,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/preview_viewport.h
     ${editor_viewport_sources}
     src/render_scene.cpp
+    src/internal/world_camera.h
+    src/world_camera.cpp
     src/internal/world_static_groom.h src/world_static_groom.cpp
     src/render_graph_luminaire_world.cpp
     src/world_lighting_scene.cpp
@@ -1089,6 +1092,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_material_creation.cpp
     src/internal/world_materials_panel.h
     src/world_materials_panel.cpp
+    src/internal/world_camera_panel.h
+    src/world_camera_panel.cpp
     src/internal/world_map.h
     src/world_map.cpp
     src/internal/world_map_view.h
@@ -1336,6 +1341,7 @@ target_link_libraries(ludus_editor_application
         Ludus::RuntimeConfigurationSchemas
         Ludus::FoundationMath
         Ludus::GameplayCamera
+        Ludus::PhysicalCameraSource
         Ludus::SequenceContent
         ludus_editor_file_write
         Ludus::GameplayWorld
@@ -2133,6 +2139,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_property_transactions_tests.cpp
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
+        tests/world_camera_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -2302,6 +2309,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             Ludus::RuntimeConfigurationSchemas
             Ludus::FoundationMath
             Ludus::GameplayCamera
+            Ludus::PhysicalCameraSource
             Ludus::GameplayWorld
             Ludus::GraphicsRenderer
             Ludus::Resources
@@ -2392,6 +2400,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 LUDUS_EDITOR_MODEL_PACKAGE="$<TARGET_PROPERTY:ludus_light_transformer_preview_fixture,GRAPH_PACKAGE>"
                 LUDUS_EDITOR_MODEL_ENCODER="$<TARGET_PROPERTY:ludus_light_transformer_preview_fixture,ENCODER_ASSET>"
                 LUDUS_EDITOR_MODEL_DECODER="$<TARGET_PROPERTY:ludus_light_transformer_preview_fixture,DECODER_ASSET>")
+        endif()
+        if(TARGET ludus_dynamic_ray_replay)
+            target_sources(ludus_editor_tests PRIVATE tests/dynamic_ray_world_tests.cpp)
+            target_link_libraries(ludus_editor_tests PRIVATE ludus_dynamic_ray_replay)
+            get_target_property(replay_timeout ludus_dynamic_ray_replay LUDUS_REPLAY_TIMEOUT)
+            add_test(NAME ludus_editor_dynamic_ray_world COMMAND ludus_editor_tests "[rt3-world]")
+            set_tests_properties(ludus_editor_dynamic_ray_world PROPERTIES LABELS "editor;renderer;gpu;ray"
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT "${replay_timeout}"
+                SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:inline-ray-queries\]]=])
         endif()
         set(editor_ray_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/raytracing")
         set(editor_ray_staged "${CMAKE_CURRENT_BINARY_DIR}/render-graph-host/raytracing")

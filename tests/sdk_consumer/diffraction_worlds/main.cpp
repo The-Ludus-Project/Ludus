@@ -1,9 +1,10 @@
-// Measure a saved diffraction World (issue 4165) through the installed SDK: read its half-planes, point light and
+// Measure a saved diffraction World (issues 4165 and 4167) through the installed SDK: read its screens, point light and
 // virtual detector from the authored file, measure them with the installed CPU reference, compare that with an exact
 // solution, then run the installed Virtual detector graph and compare its raw cells with the CPU reference.
 //
-// The World reader accepts what those experiments hold: half-planes turned about Z only, one point light and one
-// detector without rotation or scale. It reports anything else instead of measuring another scene.
+// The World reader accepts what those experiments hold: half-planes turned about Z only or one unturned planar mask,
+// one point light and one detector without rotation or scale. It reports anything else instead of measuring another
+// scene.
 #include "../../../modules/graphics/renderer/tests/wave_screens_reference.h"
 #include "renderer_composite.h"
 
@@ -69,6 +70,13 @@ constexpr uint32 FOOTPRINT_CELLS = 61;
 constexpr uint32 CALIBRATION_CELLS = 5;
 constexpr float32 DETECTOR_SHIFT_WORLD = 0.1F;
 constexpr float64 POSITION_TOLERANCE_WORLD = 1e-6;
+/// About 25 cells for each fringe of the double slit.
+constexpr uint32 PROFILE_CELLS = 801;
+/// The light's place for the off-axis comparison. The screen and the detector stay where the World has them.
+constexpr math::Vector3d OFF_AXIS_SOURCE_WORLD{0.03, 0.05, 0.5};
+/// How far a power without interference must miss the measurement somewhere: over a hundred times any admitted error.
+constexpr float64 MINIMUM_INTERFERENCE = 0.1;
+constexpr float64 BOUNDARY_TOLERANCE_WORLD = 1e-7;
 
 // A quad on the illuminated side of the saved knife-edge World blocks only some source connections.
 constexpr usize QUAD_VERTICES = 4;
@@ -79,9 +87,18 @@ constexpr StaticArray<uint32, QUAD_INDICES> INDICES{{0, 1, 2, 0, 2, 3}};
 constexpr uint64 BLOCKER_ID = 100;
 using Powers = StaticArray<renderer::OpticalPower, LUDUS_SLICE_METHOD_COUNT>;
 
+/// Identity that one screen edge must have in the renderer.
+struct Boundary final
+{
+    uint64 SourceId = 0;
+    uint32 BoundaryId = 0;
+};
 struct Experiment final
 {
     StaticArray<renderer::AnalyticSurface, wave_test::MAX_SCREENS> Surfaces;
+    usize SurfaceCount = 0;
+    /// One for each of Reference.Screens.
+    StaticArray<Boundary, wave_test::MAX_SCREENS> Boundaries{};
     renderer::DirectLight Light;
     renderer::VirtualDetector Detector;
     wave_test::ScreenBench Reference;
@@ -150,38 +167,107 @@ math::Vector3 ToFloat(math::Vector3d value) noexcept
 {
     return {static_cast<float32>(value.X), static_cast<float32>(value.Y), static_cast<float32>(value.Z)};
 }
+bool AddScreen(const wave_test::Screen& screen, const Boundary& boundary, Experiment& inoutExperiment) noexcept
+{
+    usize& count = inoutExperiment.Reference.ScreenCount;
+    if (count == wave_test::MAX_SCREENS)
+    {
+        return Refuse("Use at most four screen edges.");
+    }
+    inoutExperiment.Reference.Screens[count] = screen;
+    inoutExperiment.Boundaries[count] = boundary;
+    ++count;
+    return true;
+}
+/// Read a mask's openings and add the half-plane beyond each of their ends.
+bool ReadMask(JsonValue surface,
+              const Placement& placement,
+              renderer::AnalyticSurface& inoutScreen,
+              Experiment& inoutExperiment) noexcept
+{
+    struct OpeningKeys final
+    {
+        std::string_view Begin;
+        std::string_view End;
+    };
+    constexpr StaticArray<OpeningKeys, renderer::MAX_PLANAR_MASK_OPENINGS> KEYS{{
+        {"opening1Begin", "opening1End"},
+        {"opening2Begin", "opening2End"},
+    }};
+    bool isOpenBelow = true;
+    bool isOpenAbove = true;
+    renderer::PlanarMask& mask = inoutScreen.Mask;
+    if (inoutExperiment.SurfaceCount != 0 || placement.TurnDegrees != 0 ||
+        ReadCount(surface, "maskOpenings", mask.OpeningCount) == false || mask.OpeningCount == 0 ||
+        mask.OpeningCount > KEYS.GetSize() || surface.Get("maskOpenBelow").Boolean(isOpenBelow) == false ||
+        surface.Get("maskOpenAbove").Boolean(isOpenAbove) == false || isOpenBelow == true || isOpenAbove == true)
+    {
+        return Refuse("Use one unturned planar mask, whose openings have both ends, as the only screen.");
+    }
+    for (uint32 index = 0; index < mask.OpeningCount; ++index)
+    {
+        float64 begin = 0;
+        float64 end = 0;
+        if (ReadNumber(surface, KEYS[index].Begin, begin) == false ||
+            ReadNumber(surface, KEYS[index].End, end) == false)
+        {
+            return Refuse("A planar mask's opening has no numeric ends.");
+        }
+        mask.Openings[index] = {static_cast<float32>(begin), static_cast<float32>(end)};
+        const uint64 sourceId = inoutScreen.SourceId;
+        if (AddScreen({ .EdgeXWorld = placement.PositionWorld.X + begin, .IsCoveringPositiveX = false },
+                      { .SourceId = sourceId, .BoundaryId = 2 * index },
+                      inoutExperiment) == false ||
+            AddScreen({ .EdgeXWorld = placement.PositionWorld.X + end, .IsCoveringPositiveX = true },
+                      { .SourceId = sourceId, .BoundaryId = 2 * index + 1 },
+                      inoutExperiment) == false)
+        {
+            return false;
+        }
+    }
+    inoutExperiment.Reference.OpeningCount = mask.OpeningCount;
+    inoutScreen.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
+    inoutScreen.ShapeToWorld = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, ToFloat(placement.PositionWorld)};
+    return true;
+}
 bool ReadScreen(JsonValue surface, const Placement& placement, uint64 sourceId, Experiment& inoutExperiment) noexcept
 {
     std::string_view shape;
     bool isEnabled = false;
-    if (surface.Get("shape").String(shape) == false || shape != "halfPlane" ||
+    if (surface.Get("shape").String(shape) == false || (shape != "halfPlane" && shape != "planarMask") ||
         surface.Get("enabled").Boolean(isEnabled) == false)
     {
-        return Refuse("Use Half Plane analytic surfaces only.");
+        return Refuse("Use Half Plane or Planar Mask analytic surfaces only.");
     }
     if (isEnabled == false)
     {
         return true;
     }
     const bool isTurned = placement.TurnDegrees == HALF_TURN_DEGREES;
-    usize& count = inoutExperiment.Reference.ScreenCount;
     if ((isTurned == false && placement.TurnDegrees != 0) || placement.PositionWorld.Z != 0 ||
-        count == wave_test::MAX_SCREENS)
+        inoutExperiment.SurfaceCount == inoutExperiment.Surfaces.GetSize())
     {
-        return Refuse("Use one or two half-planes at z = 0, turned by 0 or 180 degrees.");
+        return Refuse("Use screens at z = 0, turned by 0 or 180 degrees.");
+    }
+    renderer::AnalyticSurface& screen = inoutExperiment.Surfaces[inoutExperiment.SurfaceCount];
+    screen.SourceId = sourceId;
+    if (shape == "planarMask")
+    {
+        if (ReadMask(surface, placement, screen, inoutExperiment) == false)
+        {
+            return false;
+        }
+        ++inoutExperiment.SurfaceCount;
+        return true;
     }
     const float32 side = isTurned == true ? -1.0F : 1.0F;
-    renderer::AnalyticSurface& screen = inoutExperiment.Surfaces[count];
-    screen.SourceId = sourceId;
     screen.Kind = renderer::AnalyticSurfaceKind::HalfPlane;
     screen.ShapeToWorld = {{{side, 0, 0}, {0, side, 0}, {0, 0, 1}}, ToFloat(placement.PositionWorld)};
-    inoutExperiment.Reference.Screens[count] =
-    {
-        .EdgeXWorld = placement.PositionWorld.X,
-        .IsCoveringPositiveX = isTurned == false,
-    };
-    ++count;
-    return true;
+    ++inoutExperiment.SurfaceCount;
+    // A half-plane's only opening is x < 0, so its edge is that opening's upper end.
+    return AddScreen({ .EdgeXWorld = placement.PositionWorld.X, .IsCoveringPositiveX = isTurned == false },
+                     { .SourceId = sourceId, .BoundaryId = 1 },
+                     inoutExperiment);
 }
 bool ReadLight(JsonValue light, const Placement& placement, uint64 sourceId, Experiment& inoutExperiment) noexcept
 {
@@ -291,9 +377,46 @@ renderer::SceneShaderInputs MakeInputs(const Experiment& experiment) noexcept
 {
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&experiment.Light, 1};
-    inputs.AnalyticSurfaces = {experiment.Surfaces.GetData(), experiment.Reference.ScreenCount};
+    inputs.AnalyticSurfaces = {experiment.Surfaces.GetData(), experiment.SurfaceCount};
     inputs.DetectorOrNull = &experiment.Detector;
     return inputs;
+}
+/// The renderer must see every authored edge once, with its identity, place and opaque side.
+bool CheckBoundaries(const Experiment& experiment) noexcept
+{
+    const renderer::SceneShaderInputs inputs = MakeInputs(experiment);
+    usize boundary = 0;
+    for (uint32 surface = 0; surface < experiment.SurfaceCount; ++surface)
+    {
+        const uint32 edgeCount = renderer::GetAnalyticEdgeCount(experiment.Surfaces[surface]);
+        for (uint32 index = 0; index < edgeCount; ++index)
+        {
+            renderer::AnalyticEdge edge;
+            if (boundary == experiment.Reference.ScreenCount ||
+                renderer::TryGetAnalyticEdge(inputs.AnalyticSurfaces, surface, index, edge) == false)
+            {
+                return Refuse("The renderer has another number of screen edges than the World.");
+            }
+            const Boundary& expected = experiment.Boundaries[boundary];
+            const wave_test::Screen& screen = experiment.Reference.Screens[boundary];
+            const float64 opaqueSide = screen.IsCoveringPositiveX == true ? 1 : -1;
+            if (edge.SourceId != expected.SourceId || edge.BoundaryId != expected.BoundaryId ||
+                math::Abs(edge.PointWorld.X - screen.EdgeXWorld) > BOUNDARY_TOLERANCE_WORLD ||
+                edge.OpaqueSideWorld.X * opaqueSide <= 0)
+            {
+                return Refuse("A screen edge has another identity, place or opaque side than the World.");
+            }
+            LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                           "Edge {}: surface {}, boundary {}, x = {} m, opaque toward x {}",
+                           boundary,
+                           edge.SourceId,
+                           edge.BoundaryId,
+                           edge.PointWorld.X,
+                           opaqueSide);
+            ++boundary;
+        }
+    }
+    return boundary == experiment.Reference.ScreenCount;
 }
 bool MeasureReference(const Experiment& experiment, Cells& outCells) noexcept
 {
@@ -327,13 +450,14 @@ bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
     const wave_test::CellSamples samples{ .AcrossX = detector.FootprintSamples, .AcrossY = detector.FootprintSamples };
     float64 largestField = 0;
     float64 largestPower = 0;
+    float64 largestInterference = 0;
     const usize stride = window.Columns <= CALIBRATION_CELLS ? 1 : REFERENCE_COLUMN_STRIDE;
     for (usize column = 0; column < window.Columns; column += stride)
     {
         const wave_test::ReceiverCell position{ .Column = column, .Row = window.Rows / 2 };
         const VirtualDetectorCell& cell = cells[position.Row * window.Columns + column];
-        const wave_test::WaveField expected =
-            EvaluateScreensField(experiment.Reference, ComputeReceiverCenter(window, position));
+        const math::Vector3d centerWorld = ComputeReceiverCenter(window, position);
+        const wave_test::WaveField expected = EvaluateScreensField(experiment.Reference, centerWorld);
         const float64 power = AverageScreensPower(experiment.Reference,
                                                   window,
                                                   position,
@@ -342,6 +466,10 @@ bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
         const float64 powerError = math::Abs(cell.RelativePower - power);
         largestField = math::Max(largestField, wave_test::ComputeDistance(cell.Field, expected));
         largestPower = math::Max(largestPower, powerError);
+        largestInterference =
+            math::Max(largestInterference,
+                      math::Abs(wave_test::ComputePower(cell.Field) -
+                                wave_test::EvaluateIncoherentPower(experiment.Reference, centerWorld)));
         if (cell.Status != VirtualDetectorStatus::Measured ||
             powerError > fieldBound * (2 * math::Sqrt(power) + fieldBound))
         {
@@ -349,12 +477,14 @@ bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
         }
     }
     LUDUS_LOG_INFO(LOG_DIFFRACTION,
-                   "CPU against the exact solution, footprint {}: largest field error {}, power error {}, bound {}",
+                   "CPU against the exact solution, footprint {}: largest field error {}, power error {}, bound {}; "
+                   "without interference the power misses by up to {}",
                    detector.FootprintSamples,
                    largestField,
                    largestPower,
-                   fieldBound);
-    return largestField < fieldBound;
+                   fieldBound,
+                   largestInterference);
+    return largestField < fieldBound && largestInterference > MINIMUM_INTERFERENCE;
 }
 template <typename Poll>
 bool WaitUntilReady(std::string_view operation, Status status, Poll poll) noexcept
@@ -459,7 +589,7 @@ bool DecodeCell(const Array<uint8>& bytes, usize index, VirtualDetectorRecord& o
         outRecord);
 }
 /// Draw from two cameras: every cell must match the CPU reference, and no value may follow the camera.
-bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& reference) noexcept
+bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& reference, Cells& outCells) noexcept
 {
     renderer::ViewDescription front;
     front.OrthographicCamera = true;
@@ -470,7 +600,7 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
     Array<uint8> frontBytes;
     Array<uint8> sideBytes;
     if (DrawCells(inoutRun, experiment, front, frontBytes) == false ||
-        DrawCells(inoutRun, experiment, side, sideBytes) == false)
+        DrawCells(inoutRun, experiment, side, sideBytes) == false || outCells.TryResize(reference.GetSize()) == false)
     {
         return Refuse("The installed graph did not draw the World.");
     }
@@ -498,6 +628,7 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
         {
             return Refuse("A graph cell changed with the inspection camera.");
         }
+        outCells[index] = first.Cell;
         largestField = math::Max(largestField, wave_test::ComputeDistance(first.Cell.Field, reference[index].Field));
         largestPower = math::Max(largestPower, math::Abs(first.Cell.RelativePower - reference[index].RelativePower));
     }
@@ -625,8 +756,48 @@ bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& 
     return true;
 }
 
-int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
+/// Measure one fine row across the saved window and write both measurements' raw cells, which plot.py reads.
+bool WriteProfile(GraphRun& inoutRun, const Experiment& saved) noexcept
 {
+    Experiment experiment = saved;
+    experiment.Detector.Columns = PROFILE_CELLS;
+    experiment.Detector.Rows = 1;
+    Cells reference;
+    Cells graph;
+    if (MeasureReference(experiment, reference) == false || CheckGraph(inoutRun, experiment, reference, graph) == false)
+    {
+        return false;
+    }
+    for (usize column = 0; column < reference.GetSize(); ++column)
+    {
+        const VirtualDetectorCell& cpu = reference[column];
+        const VirtualDetectorCell& gpu = graph[column];
+        const wave_test::WaveField exact = EvaluateScreensField(experiment.Reference, cpu.PositionWorld);
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "profile,{},{},{},{},{},{},{},{},{},{}",
+                       cpu.PositionWorld.X,
+                       cpu.Field.Real,
+                       cpu.Field.Imaginary,
+                       cpu.RelativePower,
+                       gpu.Field.Real,
+                       gpu.Field.Imaginary,
+                       gpu.RelativePower,
+                       exact.Real,
+                       exact.Imaginary,
+                       wave_test::EvaluateIncoherentPower(experiment.Reference, cpu.PositionWorld));
+    }
+    return true;
+}
+/// What a run measures and reports.
+enum class RunMode : uint8
+{
+    Compare, ///< Check every experiment.
+    Profile, ///< Also write a fine row through the window's middle.
+    Slice,   ///< Qualify the extended source instead.
+};
+int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
+{
+    const bool isSlice = mode == RunMode::Slice;
     Experiment saved;
     if (LoadExperiment(world.Directory, world.Name, saved) == false)
     {
@@ -636,6 +807,9 @@ int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
     finite.Detector.Columns = FOOTPRINT_CELLS;
     finite.Detector.Rows = FOOTPRINT_CELLS;
     finite.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
+    Experiment offAxis = saved;
+    offAxis.Light.Position = ToFloat(OFF_AXIS_SOURCE_WORLD);
+    offAxis.Reference.SourceWorld = OFF_AXIS_SOURCE_WORLD;
     Experiment uniform = finite;
     uniform.Detector.Columns = CALIBRATION_CELLS;
     uniform.Detector.Rows = CALIBRATION_CELLS;
@@ -644,8 +818,8 @@ int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
     linear.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
     Experiment moved = linear;
     moved.Detector.CenterWorld.X += DETECTOR_SHIFT_WORLD;
-    constexpr usize EXPERIMENT_COUNT = 5;
-    StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, uniform, linear, moved}};
+    constexpr usize EXPERIMENT_COUNT = 6;
+    StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, offAxis, uniform, linear, moved}};
     StaticArray<Cells, EXPERIMENT_COUNT> references{};
     Powers powers{};
     for (usize index = 0; index < experiments.GetSize(); ++index)
@@ -659,7 +833,9 @@ int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
             }
             break;
         }
-        if (MeasureReference(experiment, references[index]) == false ||
+        // The other experiments keep the saved screen.
+        if ((index == 0 && CheckBoundaries(experiment) == false) ||
+            MeasureReference(experiment, references[index]) == false ||
             CheckExact(experiment, references[index]) == false)
         {
             return 1;
@@ -689,28 +865,33 @@ int Run(const InputFile& package, const InputFile& world, bool isSlice) noexcept
     }
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {
-        if (CheckGraph(run, experiments[index], references[index]) == false)
+        Cells cells;
+        if (CheckGraph(run, experiments[index], references[index], cells) == false)
         {
             return 1;
         }
     }
-    return 0;
+    return mode != RunMode::Profile || WriteProfile(run, experiments[0]) == true ? 0 : 1;
 }
 } // namespace
 
 int main(int argumentCount, char** arguments)
 {
     constexpr int ARGUMENT_COUNT = 5;
-    const bool isSlice =
-        argumentCount == ARGUMENT_COUNT + 1 && std::string_view{arguments[ARGUMENT_COUNT]} == "--slice";
-    if (argumentCount != ARGUMENT_COUNT && isSlice == false)
+    RunMode mode = RunMode::Compare;
+    if (argumentCount == ARGUMENT_COUNT + 1)
+    {
+        const std::string_view option{arguments[ARGUMENT_COUNT]};
+        mode = option == "--slice" ? RunMode::Slice : (option == "--profile" ? RunMode::Profile : RunMode::Compare);
+    }
+    if (argumentCount != ARGUMENT_COUNT && mode == RunMode::Compare)
     {
         return 1;
     }
     static_cast<void>(logging::LogSystem::Initialize({ .EnableFile = false, .Directory = {} }));
     const InputFile package{ .Directory = arguments[1], .Name = arguments[2] };
     const InputFile world{ .Directory = arguments[ARGUMENT_COUNT - 2], .Name = arguments[ARGUMENT_COUNT - 1] };
-    const int result = Run(package, world, isSlice);
+    const int result = Run(package, world, mode);
     rhi::Shutdown();
     static_cast<void>(logging::LogSystem::Shutdown());
     return result;

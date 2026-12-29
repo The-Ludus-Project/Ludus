@@ -34,6 +34,12 @@ private:
 SequenceContentStatus
 Fail(SequenceContentError& outError, SequenceContentStatus status, std::string_view field) noexcept;
 
+/// Record a failure with its field and an actionable reason, and return its status.
+SequenceContentStatus FailWithReason(SequenceContentError& outError,
+                                     SequenceContentStatus status,
+                                     const FieldPath& field,
+                                     std::string_view reason) noexcept;
+
 /// Validate a document after reading or decoding it, filling outError on failure.
 [[nodiscard]] SequenceContentStatus ValidateDocument(const SequenceDocument& document,
                                                      SequenceContentError& outError) noexcept;

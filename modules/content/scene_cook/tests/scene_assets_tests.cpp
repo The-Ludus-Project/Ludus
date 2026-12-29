@@ -580,6 +580,24 @@ TEST_CASE("Invalid levels report the reference messages", "[scene_assets]")
     CHECK(error.Message.View() == "Degenerate authored camera");
 }
 
+TEST_CASE("Level cameras accept valid physical settings and name an invalid one", "[scene_assets][physical]")
+{
+    const auto makeLevel = [](std::string_view physical) {
+        return R"({"camera":{"eye":[0,0,3],"fov":1.0,"physical":)" + std::string(physical) +
+               R"(,"target":[0,0,0],"up":[0,1,0]},)"
+               R"("id":"00000000-0000-0000-0000-000000000001","imports":[],"name":"x","objects":[],)"
+               R"("profile":"resident-reference-v1","version":1})";
+    };
+    AssetError error;
+    CHECK(ValidateLevel(ToSpan(makeLevel("{}")), error));
+    // The level's fov is the resolved copy of the focal length, not a second authored value.
+    CHECK(ValidateLevel(ToSpan(makeLevel(R"({"lens":{"focal_length_mm":50}})")), error));
+    CHECK_FALSE(ValidateLevel(ToSpan(makeLevel(R"({"lens":{"f_number":0}})")), error));
+    CHECK(error.Message.View() == "Invalid camera.physical.lens.f_number: 0 is outside 0.1 to 1000");
+    CHECK_FALSE(ValidateLevel(ToSpan(makeLevel("3")), error));
+    CHECK(error.Message.View() == "Invalid camera.physical: must be an object");
+}
+
 TEST_CASE("Level hair-card slots cook into LUSCN v13 and reject unusable overrides", "[scene_assets][hair-card]")
 {
     namespace format = ludus::content::scene_format;
@@ -1750,6 +1768,47 @@ TEST_CASE("local smoke test: a licensed scene imports through the editor catalog
     }
     std::error_code ignored;
     std::filesystem::remove_all(work, ignored);
+}
+
+TEST_CASE("A scene source's physical camera reaches the World level", "[scene_assets][ludus-scene][physical]")
+{
+    const std::filesystem::path project = MakeWorkDirectory();
+    const std::filesystem::path sourceDirectory = project / "source";
+    std::filesystem::create_directories(sourceDirectory);
+    {
+        std::ofstream file(sourceDirectory / "room.luscene.json", std::ios::binary);
+        file << R"({"format": "ludus.scene", "version": 1, "name": "Room",
+            "camera": {"eye": [0, 0, 4], "target": [0, 0, 0], "up": [0, 1, 0],
+                       "physical": {"lens": {"focal_length_mm": 50, "f_number": 1.4, "focus_distance": 4},
+                                    "effects": {"depth_of_field": "physical"}}},
+            "materials": [{"name": "Grey", "model": "diffuse", "base_color": [0.5, 0.5, 0.5]}],
+            "objects": [{"name": "Triangle", "material": "Grey", "positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                         "polygons": [[0, 1, 2]]}]})";
+        REQUIRE(file.good());
+    }
+    SequentialUuids counter;
+    const UuidSource uuids{&SequentialUuids::Generate, &counter};
+    AssetOptions options;
+    options.UuidsOrNull = &uuids;
+    options.SourceEntry = "room.luscene.json";
+    AssetError error;
+    Array<uint8> level;
+    REQUIRE(CreateLevel("Room", options, level, error));
+    Array<uint8> candidate;
+    const bool isImported =
+        ImportScene(project.string(), sourceDirectory.string(), ToSpan(level), options, candidate, error);
+    INFO(Describe(error));
+    REQUIRE(isImported);
+    const std::string camera = GetResponseMember(candidate, "camera");
+    CAPTURE(camera);
+    CHECK(camera.find(R"("focal_length_mm":50.0)") != std::string::npos);
+    CHECK(camera.find(R"("f_number":1.4)") != std::string::npos);
+    CHECK(camera.find(R"("depth_of_field":"physical")") != std::string::npos);
+    // 2 atan(12 / 50) radians, the field of view the bundle stores for readers without physical settings.
+    CHECK(camera.find(R"("fov":0.4710)") != std::string::npos);
+    CHECK(ValidateLevel(ToSpan(candidate), error));
+    std::error_code ignored;
+    std::filesystem::remove_all(project, ignored);
 }
 
 TEST_CASE("Main Sponza and its curtains fit one assembled World", "[scene_assets][licensed][sponza]")

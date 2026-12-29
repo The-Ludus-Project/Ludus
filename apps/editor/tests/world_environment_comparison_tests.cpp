@@ -108,6 +108,10 @@ struct ComparisonWorld final
         QJsonObject skyComponents = world.Entity(atmosphere).value("components"_L1).toObject();
         QJsonObject sky = skyComponents.value("atmosphere"_L1).toObject();
         sky.insert("sun"_L1, sun);
+        sky.insert("climateFog"_L1, true);
+        sky.insert("localFog"_L1, 0.2);
+        sky.insert("fogVolume"_L1, atmosphere);
+        sky.insert("fogShelter"_L1, sun);
         skyComponents.insert("atmosphere"_L1, sky);
         REQUIRE(world.Edit(atmosphere, skyComponents, u"Bind Sun"_s, error) == true);
         REQUIRE(world.SetClimate(tests::MakeGoldenWorldClimate(), error) == true);
@@ -167,6 +171,50 @@ void AnswerStartRemoval(bool shouldRemove)
     });
 }
 } // namespace
+
+TEST_CASE("Switching off a fog light keeps the saved medium and dry shelter", "[editor][world][fog]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QString relative = u"fog-window.world.json"_s;
+    const QString path = project.filePath(relative);
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/fixtures/first_play/fog-window.world.json"),
+                        path) == true);
+    WorldDocument world;
+    QString error;
+    REQUIRE(LoadSavedProjectWorld(root, relative, world, error) == true);
+    QJsonObject components = world.Entity(u"light"_s).value("components"_L1).toObject();
+    QJsonObject light = components.value("light"_L1).toObject();
+    light.insert("enabled"_L1, false);
+    components.insert("light"_L1, light);
+    REQUIRE(world.Edit(u"light"_s, components, u"Switch off the shaft"_s, error) == true);
+    RenderScene scene;
+    REQUIRE(RenderScene::Load(root, world, scene, error) == true);
+    const auto checkMedium = [](const graphics::renderer::FogDescription& fog) {
+        CHECK(fog.LightRangeMetres == 0);
+        CHECK(fog.HeightExtinctionPerMetre == 0.01F);
+        CHECK(fog.LocalExtinctionPerMetre == 0.15F);
+        CHECK(fog.Volume.HalfSizeWorld.Z > 0);
+        CHECK(fog.Shelter.HalfSizeWorld.Z > 0);
+    };
+    checkMedium(scene.Atmosphere.Fog);
+    QFile file(path);
+    const QByteArray saved = world.Encode();
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(saved) == saved.size());
+    file.close();
+    const QString output = project.filePath(u"disabled.luplay"_s);
+    REQUIRE(PrepareSavedPlayableWorld(root, relative, u"raster"_s, output, error) == true);
+    QFile prepared(output);
+    REQUIRE(prepared.open(QIODevice::ReadOnly) == true);
+    const QByteArray bytes = prepared.readAll();
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(first_person::DecodePlayableSnapshot(
+                {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())},
+                snapshot) == true);
+    checkMedium(snapshot.Atmosphere.Fog);
+}
 
 TEST_CASE("Save the two-region rain trial project", "[.rain-project]")
 {
@@ -626,6 +674,13 @@ TEST_CASE("A chosen starting state is one undoable edit that Play loads", "[worl
     REQUIRE(first_person::TrySamplePlayableClouds(simulation, clouds) == true);
     REQUIRE(first_person::TryApplyPlayableClouds(clouds, simulation.GetCloudDisplacementWorld(), snapshot.Atmosphere) ==
             true);
+    CHECK(snapshot.Atmosphere.Fog.ShouldUseClimate == true);
+    CHECK(snapshot.Atmosphere.Fog.HeightExtinctionPerMetre == clouds.FogExtinctionPerMetre);
+    CHECK(snapshot.Atmosphere.Fog.HeightExtinctionPerMetre == scene.Atmosphere.Fog.HeightExtinctionPerMetre);
+    CHECK(snapshot.Atmosphere.Fog.ScaleHeightMetres == scene.Atmosphere.Fog.ScaleHeightMetres);
+    CHECK(snapshot.Atmosphere.Fog.LocalExtinctionPerMetre == 0.2F);
+    CHECK(snapshot.Atmosphere.Fog.Volume.HalfSizeWorld.X > 0);
+    CHECK(snapshot.Atmosphere.Fog.Shelter.HalfSizeWorld.Y > 0);
     const graphics::renderer::CloudLayerWeather& edited = scene.Atmosphere.Clouds.Weather;
     const graphics::renderer::CloudLayerWeather& played = snapshot.Atmosphere.Clouds.Weather;
     CHECK(played.Map == edited.Map);

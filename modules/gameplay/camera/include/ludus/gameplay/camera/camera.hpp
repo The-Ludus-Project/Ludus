@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/math/quaternion.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/gameplay/camera/optics.hpp>
 
 namespace ludus::gameplay::camera
 {
@@ -93,11 +94,14 @@ struct CameraSample final
     /// Reset revision for world replacement, cuts or binding changes; game-owned for C0 evaluation and owned
     /// by the director for its publications.
     foundation::uint64 DiscontinuityRevision = 0;
+    /// Resolved aperture, shutter, exposure and white point; a pinhole with the view's own exposure by default.
+    /// Metadata for rendering and capture: evaluation never reads it for placement, framing or collision.
+    CameraOptics Optics{};
     /// Exact memberwise comparison.
     [[nodiscard]] friend constexpr bool operator==(const CameraSample&, const CameraSample&) = default;
 };
 
-/// Check finite pose, unit orientation, active lens fields and sample metadata.
+/// Check finite pose, unit orientation, active lens fields, optics and sample metadata.
 /// No allocation or thread affinity. Inactive lens fields are ignored.
 [[nodiscard]] CameraStatus ValidateCameraSample(const CameraSample& sample) noexcept;
 } // namespace ludus::gameplay::camera
