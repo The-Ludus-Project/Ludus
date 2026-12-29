@@ -18,12 +18,14 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCursor>
+#include <QDialog>
 #include <QDockWidget>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QMainWindow>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -191,6 +193,40 @@ bool IsStyledPushButton(const QStyleOptionButton* buttonOrNull)
 bool HasProperty(const QWidget* widgetOrNull, const char* name, const char* value)
 {
     return widgetOrNull != nullptr && widgetOrNull->property(name).toString() == QLatin1String(value);
+}
+
+/// Whether the button is the default of a dialog, the one Return presses.
+bool IsDefaultButton(const QStyleOptionButton* buttonOrNull)
+{
+    return buttonOrNull != nullptr && buttonOrNull->features.testFlag(QStyleOptionButton::DefaultButton);
+}
+
+/// Whether a button takes the accent fill: the declared primary action, or the default button of a dialog that shows
+/// none. Qt moves the default to the button with keyboard focus, so filling both would light up two buttons.
+// Thanks to Rune Madsen, "Figure and ground", Programming Design Systems: an interface that fails to emphasize its
+// important button is a figure and ground problem. https://programmingdesignsystems.com/shape/figure-and-ground/
+// Ludus applies it as one filled button per dialog.
+bool IsPrimaryAction(const QStyleOptionButton* buttonOrNull, const QWidget* widgetOrNull)
+{
+    if (HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "primary") == true)
+    {
+        return true;
+    }
+    if (IsDefaultButton(buttonOrNull) == false)
+    {
+        return false;
+    }
+    const QDialog* dialogOrNull =
+        widgetOrNull == nullptr ? nullptr : qobject_cast<const QDialog*>(widgetOrNull->window());
+    if (dialogOrNull == nullptr)
+    {
+        return true;
+    }
+    const QList<QPushButton*> buttons = dialogOrNull->findChildren<QPushButton*>();
+    return std::none_of(buttons.cbegin(), buttons.cend(), [dialogOrNull](const QPushButton* button) {
+        return HasProperty(button, VISUAL_ROLE_PROPERTY, "primary") == true &&
+               button->isVisibleTo(dialogOrNull) == true;
+    });
 }
 
 /// Whether tab is the north or south tab of a tab bar or tab widget, the ones the editor draws itself.
@@ -904,10 +940,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                                     HasProperty(widgetOrNull, SEGMENT_POSITION_PROPERTY, "first") == false);
                 return;
             }
-            const bool isPrimary =
-                isEnabled == true &&
-                (HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "primary") == true ||
-                 (button != nullptr && button->features.testFlag(QStyleOptionButton::DefaultButton)));
+            const bool isPrimary = isEnabled == true && IsPrimaryAction(button, widgetOrNull) == true;
             QColor fill = mColours.Raised;
             QColor edge = getRestingEdge(isHovered);
             if (isEnabled == false)
@@ -930,6 +963,11 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             else if (isHovered == true)
             {
                 fill = mColours.Hover;
+            }
+            if (isEnabled == true && IsDefaultButton(button) == true)
+            {
+                // Return presses this button even when another one is the primary action.
+                edge = mColours.Accent;
             }
             // Hover lifts the fill and strengthens the edge (getRestingEdge); the accent stays for focus, selection
             // and the primary action, so a row of buttons does not light up as the pointer crosses it.
@@ -1407,9 +1445,7 @@ void EditorStyle::drawControl(ControlElement element,
             const bool isSelectedSegment = isEnabled == true && option->state.testFlag(State_On) == true &&
                                            HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "segment") == true;
             const bool isPrimary =
-                isEnabled == true &&
-                (isSelectedSegment == true || HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "primary") == true ||
-                 button->features.testFlag(QStyleOptionButton::DefaultButton));
+                isEnabled == true && (isSelectedSegment == true || IsPrimaryAction(button, widgetOrNull) == true);
             // The common style draws the label in the palette's button text; a platform style may swap that colour
             // for its own bevel (white on a default macOS button), which would not suit the editor's body.
             QStyleOptionButton label = *button;

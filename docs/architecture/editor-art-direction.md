@@ -324,7 +324,13 @@ inherit palette changes normally, keep platform metrics where they are not
 overridden, and show the focus ring in the same widths (2 px, 3 px in high
 contrast) in both appearances. `visualRole` (`primary`, `secondary`, `toggle`) and
 `density=compact` properties are read by the style, and `itemPadding` pads a list's
-rows. A `toggle` is a switch (Force raster, Work Light, Stats, the Content filter
+rows. A dialog fills one button with the accent: its visible `primary` button, or its
+default button when it shows none. Qt moves the default to the button with keyboard
+focus, so a default button beside a `primary` one takes the accent edge without the
+fill. This applies the closing point of Rune Madsen's
+[Figure and ground](https://programmingdesignsystems.com/shape/figure-and-ground/)
+(*Programming Design Systems*), that an interface can fail to emphasize its important
+button. A `toggle` is a switch (Force raster, Work Light, Stats, the Content filter
 chips): on, it fills with the accent; off, it keeps the `BorderControl` edge
 (`BorderSubtle` when disabled), even as an auto-raise toolbar button at rest, so it
 reads as something to press rather than as a label. The few per-widget `setStyleSheet` calls that remain (graph node details,
@@ -332,6 +338,8 @@ quick add, the world graph view and the state view) are local and are the
 candidates for the next pass. The `[style][.gallery]` test writes a gallery of the
 controls in dark, light and high contrast to `LUDUS_STYLE_GALLERY_DIR` for visual
 comparison.
+
+![New Project with keyboard focus on Browse, before and after: only Create Project stays filled](../assets/editor/one-primary-button.png)
 
 The tokens live in one file, [`config/design-tokens.json`](../../config/design-tokens.json).
 The Editor reads a header generated from it at configure time
