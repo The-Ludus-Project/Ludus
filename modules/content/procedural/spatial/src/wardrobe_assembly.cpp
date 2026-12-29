@@ -30,6 +30,18 @@ void SortSlotSelections(foundation::Array<usize>& inoutOrder, const foundation::
     }
 }
 
+[[nodiscard]] const SocketDescriptor* FindSocket(const WardrobeCatalog& catalog, uint32 socketId) noexcept
+{
+    for (usize i = 0; i < catalog.Sockets.GetSize(); ++i)
+    {
+        if (catalog.Sockets[i].SocketId == socketId)
+        {
+            return &catalog.Sockets[i];
+        }
+    }
+    return nullptr;
+}
+
 [[nodiscard]] const WardrobePart* FindPart(const WardrobeCatalog& catalog, uint32 partId) noexcept
 {
     for (usize i = 0; i < catalog.Parts.GetSize(); ++i)
@@ -383,6 +395,13 @@ public:
     {
         return false;
     }
+    if (overrides.IsValid() == false)
+    {
+        outDiagnostic.Kind = WardrobeIssueKind::LimitExceeded;
+        outDiagnostic.ChoiceId = requestedChoiceId;
+        detail::SetMessage(outDiagnostic.Message, "Wardrobe overrides view is invalid.");
+        return false;
+    }
     if (overrides.GetSize() > MAX_WARDROBE_SLOTS)
     {
         outDiagnostic.Kind = WardrobeIssueKind::LimitExceeded;
@@ -549,9 +568,23 @@ public:
             return false;
         }
 
+        const SocketDescriptor* socketOrNull = FindSocket(catalog, part.SocketId);
+        if (socketOrNull == nullptr)
+        {
+            outDiagnostic.Kind = WardrobeIssueKind::MissingSocket;
+            outDiagnostic.ChoiceId = outfit.ChoiceId;
+            outDiagnostic.SlotId = selection.SlotId;
+            outDiagnostic.PartId = part.PartId;
+            outDiagnostic.SocketId = part.SocketId;
+            detail::SetMessage(outDiagnostic.Message, "Part references a missing rig socket.");
+            return false;
+        }
+
         outGeometryParameters.WriteUInt32(selection.SlotId);
         outGeometryParameters.WriteUInt32(part.PartId);
         outGeometryParameters.WriteUInt32(part.SocketId);
+        outGeometryParameters.WriteUInt32(socketOrNull->TypeId);
+        WriteSocketFrame(outGeometryParameters, socketOrNull->LocalFrame);
         outGeometryParameters.WriteUInt32(part.MeshId);
         outGeometryParameters.WriteUInt32(part.VertexCount);
         outGeometryParameters.WriteUInt64(part.GeometryBytes);
@@ -907,12 +940,26 @@ GenerationStatus TryWriteWardrobeBinary(const ResolvedWardrobe& resolved, Genera
         outWriter.WriteUInt32(binding.VertexCount);
         outWriter.WriteUInt64(binding.GeometryBytes);
     }
+    if (outWriter.HasFailed())
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    // Trailing integrity digest covers magic through the final binding field so any tampered byte is rejected.
+    const GenerationDigest payloadDigest = outWriter.ComputeDigest();
+    outWriter.WriteDigest(payloadDigest);
     return outWriter.HasFailed() ? GenerationStatus::OutOfMemory : GenerationStatus::Success;
 }
 
 GenerationStatus TryReadWardrobeBinary(foundation::BorrowedView<const uint8> bytes,
                                        ResolvedWardrobe& outResolved) noexcept
 {
+    if (bytes.IsValid() == false || bytes.GetSize() < GENERATION_DIGEST_BYTES)
+    {
+        return GenerationStatus::InvalidInput;
+    }
+    const usize payloadSize = bytes.GetSize() - GENERATION_DIGEST_BYTES;
+    const GenerationDigest computedDigest =
+        ComputeGenerationDigest(foundation::BorrowedView<const uint8>(bytes.GetDataOrNull(), payloadSize));
     GenerationByteReader reader(bytes);
     const uint32 magic = reader.ReadUInt32();
     const uint32 version = reader.ReadUInt32();
@@ -968,7 +1015,8 @@ GenerationStatus TryReadWardrobeBinary(foundation::BorrowedView<const uint8> byt
             return GenerationStatus::InvalidInput;
         }
     }
-    if (reader.HasFailed() || reader.IsAtEnd() == false)
+    const GenerationDigest storedPayloadDigest = reader.ReadDigest();
+    if (reader.HasFailed() || reader.IsAtEnd() == false || storedPayloadDigest != computedDigest)
     {
         return GenerationStatus::InvalidInput;
     }

@@ -1,5 +1,8 @@
 #include <ludus/content/procedural/character/aquatic_family.h>
 
+#include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/scalar.hpp>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -56,4 +59,40 @@ TEST_CASE("Aquatic variants share rig identities, pass swim loop checks and reje
     REQUIRE(TryReadAquaticVariantBinary(writer.GetBytes(), reloaded, diagnostic) == GenerationStatus::Success);
     CHECK(reloaded.Digest == variantB.Digest);
     CHECK(reloaded.Skeleton.GetCompatibility() == variantA.Skeleton.GetCompatibility());
+
+    // A clip that folds the dorsal fin smoothly into the deformed body hull must fail clearance even though
+    // fin tip-to-base length is unchanged.
+    const ludus::foundation::BorrowedView<const ludus::animation::SkeletonJointRecord> joints =
+        variantA.Skeleton.GetJoints();
+    constexpr uint32 FOLD_SAMPLE_COUNT = 8;
+    const uint64 dorsalTrackId = AQUATIC_BONE_IDS[4];
+    ludus::foundation::Array<ludus::foundation::math::TransformTRS> foldSamples;
+    REQUIRE(foldSamples.TryEnsureCapacity(FOLD_SAMPLE_COUNT) == true);
+    for (uint32 i = 0; i < FOLD_SAMPLE_COUNT; ++i)
+    {
+        ludus::foundation::math::TransformTRS local = joints[4].RestLocal;
+        const ludus::foundation::float32 angle =
+            ludus::foundation::math::kPiF * (static_cast<ludus::foundation::float32>(i) / (FOLD_SAMPLE_COUNT - 1));
+        REQUIRE(ludus::foundation::math::TryFromAxisAngle({0.0F, 0.0F, 1.0F}, angle, local.Rotation) ==
+                ludus::foundation::math::MathStatus::Success);
+        REQUIRE(foldSamples.TryAdd(local) == true);
+    }
+    ludus::animation::ClipPackage foldPackage;
+    foldPackage.Identity = {0xF01D0001ULL, 1};
+    foldPackage.DurationSeconds = 1.0;
+    foldPackage.SampleRateHertz = static_cast<ludus::foundation::float64>(FOLD_SAMPLE_COUNT - 1);
+    foldPackage.SampleCount = FOLD_SAMPLE_COUNT;
+    foldPackage.WrapMode = ludus::animation::ClipWrapMode::Clamp;
+    foldPackage.TrackJointIds = {&dorsalTrackId, 1};
+    foldPackage.Samples = {foldSamples.GetData(), foldSamples.GetSize()};
+    foldPackage.RootMode = ludus::animation::RootMotionMode::None;
+    ludus::animation::Clip foldClip;
+    REQUIRE(
+        ludus::animation::TryPrepareClip(foldPackage, variantA.Skeleton, ludus::animation::ClipLimits{}, foldClip) ==
+        ludus::animation::AnimationStatus::Success);
+    AquaticSwimEvaluation foldEvaluation;
+    REQUIRE(TryEvaluateAquaticSwimLoop(variantA, foldClip, FOLD_SAMPLE_COUNT, foldEvaluation, diagnostic) ==
+            GenerationStatus::ConstraintFailed);
+    CHECK(diagnostic.Issue == AquaticShapeIssue::FinBodyClearanceFailed);
+    CHECK(diagnostic.Value < AQUATIC_MIN_FIN_CLEARANCE_METRES);
 }

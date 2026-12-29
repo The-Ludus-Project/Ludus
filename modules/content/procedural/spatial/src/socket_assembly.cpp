@@ -5,8 +5,6 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
-#include <cmath>
-
 namespace ludus::content::procedural
 {
 namespace
@@ -29,16 +27,16 @@ using foundation::float64;
                                 static_cast<float64>(rotation.Y) * static_cast<float64>(rotation.Y) +
                                 static_cast<float64>(rotation.Z) * static_cast<float64>(rotation.Z) +
                                 static_cast<float64>(rotation.W) * static_cast<float64>(rotation.W);
-    return std::fabs(squaredNorm - 1.0) <= SOCKET_ROTATION_UNIT_TOLERANCE;
+    return math::Abs(squaredNorm - 1.0) <= SOCKET_ROTATION_UNIT_TOLERANCE;
 }
 
 [[nodiscard]] float64 ComputeRotationAngleRadians(const math::Quaternion& rotation) noexcept
 {
-    const float64 vectorLength = std::sqrt(static_cast<float64>(rotation.X) * static_cast<float64>(rotation.X) +
-                                           static_cast<float64>(rotation.Y) * static_cast<float64>(rotation.Y) +
-                                           static_cast<float64>(rotation.Z) * static_cast<float64>(rotation.Z));
-    const float64 absW = std::fabs(static_cast<float64>(rotation.W));
-    return 2.0 * std::atan2(vectorLength, absW);
+    const float64 vectorLength = math::Sqrt(static_cast<float64>(rotation.X) * static_cast<float64>(rotation.X) +
+                                            static_cast<float64>(rotation.Y) * static_cast<float64>(rotation.Y) +
+                                            static_cast<float64>(rotation.Z) * static_cast<float64>(rotation.Z));
+    const float64 absW = math::Abs(static_cast<float64>(rotation.W));
+    return 2.0 * math::Atan2(vectorLength, absW);
 }
 
 [[nodiscard]] const SocketDescriptor* FindSocketById(foundation::BorrowedView<const SocketDescriptor> sockets,
@@ -323,7 +321,7 @@ bool TryValidateSocketAttachments(foundation::BorrowedView<const SocketDescripto
                 static_cast<float64>(worldFrames[i].Translation.Y) - static_cast<float64>(worldFrames[j].Translation.Y);
             const float64 deltaZ =
                 static_cast<float64>(worldFrames[i].Translation.Z) - static_cast<float64>(worldFrames[j].Translation.Z);
-            const float64 distance = std::sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
+            const float64 distance = math::Sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
             const float64 minimumDistance = first.ClearanceRadiusMetres + second.ClearanceRadiusMetres;
             if (distance < minimumDistance)
             {

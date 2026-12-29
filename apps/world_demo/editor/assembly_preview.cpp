@@ -20,8 +20,6 @@
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 
-#include <cmath>
-
 namespace ludus::editor
 {
 namespace

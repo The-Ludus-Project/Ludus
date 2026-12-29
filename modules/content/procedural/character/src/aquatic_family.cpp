@@ -7,7 +7,6 @@
 #include <ludus/animation/pose.hpp>
 
 #include <bit>
-#include <cmath>
 
 namespace ludus::content::procedural
 {
@@ -352,8 +351,8 @@ void BuildLandmarks(const AquaticShapeParameters& parameters,
         {
             const float64 angle = math::kTau * (static_cast<float64>(segment) / AQUATIC_BODY_SEGMENTS);
             AquaticSkinVertex vertex;
-            vertex.PositionBind = {static_cast<float32>(radiusX * std::cos(angle)),
-                                   static_cast<float32>(radiusY * std::sin(angle)),
+            vertex.PositionBind = {static_cast<float32>(radiusX * math::Cos(angle)),
+                                   static_cast<float32>(radiusY * math::Sin(angle)),
                                    static_cast<float32>(zPosition)};
             vertex.Region = AquaticSkinRegion::Body;
             if (ring <= RING_INDEX_SHOULDER)
@@ -478,7 +477,7 @@ void BuildLandmarks(const AquaticShapeParameters& parameters,
             }
             sum += static_cast<float64>(vertex.Weights[j]);
         }
-        if (std::fabs(sum - 1.0) > AQUATIC_WEIGHT_TOLERANCE)
+        if (math::Abs(sum - 1.0) > AQUATIC_WEIGHT_TOLERANCE)
         {
             outDiagnostic.Issue = AquaticShapeIssue::SkinWeightInvalid;
             outDiagnostic.Value = sum;
@@ -494,38 +493,171 @@ void BuildLandmarks(const AquaticShapeParameters& parameters,
     const float64 dx = static_cast<float64>(first.X) - static_cast<float64>(second.X);
     const float64 dy = static_cast<float64>(first.Y) - static_cast<float64>(second.Y);
     const float64 dz = static_cast<float64>(first.Z) - static_cast<float64>(second.Z);
-    return std::sqrt(dx * dx + dy * dy + dz * dz);
+    return math::Sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-struct FinEndpoints final
+struct BodyRingHull final
 {
-    math::Vector3 DorsalTip;
-    math::Vector3 DorsalBase;
-    math::Vector3 PectoralLeftTip;
-    math::Vector3 PectoralLeftBase;
-    math::Vector3 PectoralRightTip;
-    math::Vector3 PectoralRightBase;
-    math::Vector3 TailUpperTip;
-    math::Vector3 TailBase;
+    float64 CenterX = 0;
+    float64 CenterY = 0;
+    float64 CenterZ = 0;
+    float64 RadiusX = 0;
+    float64 RadiusY = 0;
 };
 
-[[nodiscard]] float64 ComputeMinFinClearance(const FinEndpoints& endpoints) noexcept
+struct FinTipSet final
 {
-    float64 minimum = DistancePoint(endpoints.DorsalTip, endpoints.DorsalBase);
-    const float64 leftDist = DistancePoint(endpoints.PectoralLeftTip, endpoints.PectoralLeftBase);
-    const float64 rightDist = DistancePoint(endpoints.PectoralRightTip, endpoints.PectoralRightBase);
-    const float64 tailDist = DistancePoint(endpoints.TailUpperTip, endpoints.TailBase);
-    if (leftDist < minimum)
+    math::Vector3 DorsalTip;
+    math::Vector3 PectoralLeftTip;
+    math::Vector3 PectoralRightTip;
+    math::Vector3 TailUpperTip;
+    math::Vector3 TailLowerTip;
+};
+
+[[nodiscard]] math::Vector3
+SkinVertexPosition(const AquaticSkinVertex& vertex,
+                   const foundation::BorrowedView<const math::Affine3>* paletteOrNull) noexcept
+{
+    if (paletteOrNull == nullptr)
     {
-        minimum = leftDist;
+        return vertex.PositionBind;
     }
-    if (rightDist < minimum)
+    math::Vector3 skinned{0.0F, 0.0F, 0.0F};
+    for (uint8 i = 0; i < vertex.InfluenceCount; ++i)
     {
-        minimum = rightDist;
+        const math::Vector3 transformed =
+            math::TransformPoint((*paletteOrNull)[vertex.JointIndices[i]], vertex.PositionBind);
+        skinned = skinned + transformed * vertex.Weights[i];
     }
-    if (tailDist < minimum)
+    return skinned;
+}
+
+[[nodiscard]] float64
+ComputeSignedClearanceToBodyHull(const math::Vector3& tip,
+                                 const foundation::StaticArray<BodyRingHull, AQUATIC_BODY_RINGS>& rings) noexcept
+{
+    constexpr float64 MIN_RADIUS_METRES = 1e-6;
+    const float64 tipX = static_cast<float64>(tip.X);
+    const float64 tipY = static_cast<float64>(tip.Y);
+    const float64 tipZ = static_cast<float64>(tip.Z);
+    const float64 frontZ = rings[0].CenterZ;
+    const float64 tailZ = rings[AQUATIC_BODY_RINGS - 1].CenterZ;
+    if (tipZ > frontZ || tipZ < tailZ)
     {
-        minimum = tailDist;
+        const BodyRingHull& endRing = tipZ > frontZ ? rings[0] : rings[AQUATIC_BODY_RINGS - 1];
+        const float64 dx = tipX - endRing.CenterX;
+        const float64 dy = tipY - endRing.CenterY;
+        const float64 dz = tipZ - endRing.CenterZ;
+        const float64 radial = math::Sqrt(dx * dx + dy * dy);
+        const float64 rX = math::Max(endRing.RadiusX, MIN_RADIUS_METRES);
+        const float64 rY = math::Max(endRing.RadiusY, MIN_RADIUS_METRES);
+        const float64 ellipse = math::Sqrt((dx / rX) * (dx / rX) + (dy / rY) * (dy / rY));
+        const float64 radialClearance = ellipse > 1.0 ? (1.0 - 1.0 / ellipse) * radial : 0.0;
+        return math::Sqrt(dz * dz + radialClearance * radialClearance);
+    }
+
+    float64 bestClearance = 0.0;
+    bool hasBest = false;
+    for (usize r = 0; r + 1 < AQUATIC_BODY_RINGS; ++r)
+    {
+        const BodyRingHull& start = rings[r];
+        const BodyRingHull& end = rings[r + 1];
+        const float64 spanZ = end.CenterZ - start.CenterZ;
+        float64 t = 0.0;
+        if (math::Abs(spanZ) > MIN_RADIUS_METRES)
+        {
+            t = math::Clamp((tipZ - start.CenterZ) / spanZ, 0.0, 1.0);
+        }
+        const float64 centerX = start.CenterX + (end.CenterX - start.CenterX) * t;
+        const float64 centerY = start.CenterY + (end.CenterY - start.CenterY) * t;
+        const float64 centerZ = start.CenterZ + (end.CenterZ - start.CenterZ) * t;
+        const float64 rX = math::Max(start.RadiusX + (end.RadiusX - start.RadiusX) * t, MIN_RADIUS_METRES);
+        const float64 rY = math::Max(start.RadiusY + (end.RadiusY - start.RadiusY) * t, MIN_RADIUS_METRES);
+        const float64 dx = tipX - centerX;
+        const float64 dy = tipY - centerY;
+        const float64 dz = tipZ - centerZ;
+        const float64 ellipse = math::Sqrt((dx / rX) * (dx / rX) + (dy / rY) * (dy / rY));
+        const float64 radial = math::Sqrt(dx * dx + dy * dy);
+        float64 signedCrossSection = 0.0;
+        if (ellipse >= 1.0)
+        {
+            const float64 outside = (1.0 - 1.0 / ellipse) * radial;
+            signedCrossSection = math::Sqrt(outside * outside + dz * dz);
+        }
+        else
+        {
+            signedCrossSection = (ellipse - 1.0) * math::Min(rX, rY);
+        }
+        if (hasBest == false || signedCrossSection < bestClearance)
+        {
+            bestClearance = signedCrossSection;
+            hasBest = true;
+        }
+    }
+    return bestClearance;
+}
+
+[[nodiscard]] float64 ComputeMinFinClearance(const foundation::Array<AquaticSkinVertex>& vertices,
+                                             const foundation::BorrowedView<const math::Affine3>* paletteOrNull,
+                                             const FinTipSet& tips) noexcept
+{
+    foundation::StaticArray<BodyRingHull, AQUATIC_BODY_RINGS> rings{};
+    const float64 invSegments = 1.0 / static_cast<float64>(AQUATIC_BODY_SEGMENTS);
+    for (usize ring = 0; ring < AQUATIC_BODY_RINGS; ++ring)
+    {
+        float64 sumX = 0.0;
+        float64 sumY = 0.0;
+        float64 sumZ = 0.0;
+        foundation::StaticArray<math::Vector3, AQUATIC_BODY_SEGMENTS> ringPoints{};
+        for (usize segment = 0; segment < AQUATIC_BODY_SEGMENTS; ++segment)
+        {
+            const usize vertexIndex = ring * AQUATIC_BODY_SEGMENTS + segment;
+            if (vertexIndex >= vertices.GetSize())
+            {
+                return -1.0;
+            }
+            const math::Vector3 point = SkinVertexPosition(vertices[vertexIndex], paletteOrNull);
+            ringPoints[segment] = point;
+            sumX += static_cast<float64>(point.X);
+            sumY += static_cast<float64>(point.Y);
+            sumZ += static_cast<float64>(point.Z);
+        }
+        BodyRingHull hull;
+        hull.CenterX = sumX * invSegments;
+        hull.CenterY = sumY * invSegments;
+        hull.CenterZ = sumZ * invSegments;
+        for (usize segment = 0; segment < AQUATIC_BODY_SEGMENTS; ++segment)
+        {
+            const float64 dx = math::Abs(static_cast<float64>(ringPoints[segment].X) - hull.CenterX);
+            const float64 dy = math::Abs(static_cast<float64>(ringPoints[segment].Y) - hull.CenterY);
+            if (dx > hull.RadiusX)
+            {
+                hull.RadiusX = dx;
+            }
+            if (dy > hull.RadiusY)
+            {
+                hull.RadiusY = dy;
+            }
+        }
+        rings[ring] = hull;
+    }
+
+    constexpr usize FIN_TIP_COUNT = 5;
+    const foundation::StaticArray<math::Vector3, FIN_TIP_COUNT> tipList{{
+        tips.DorsalTip,
+        tips.PectoralLeftTip,
+        tips.PectoralRightTip,
+        tips.TailUpperTip,
+        tips.TailLowerTip,
+    }};
+    float64 minimum = ComputeSignedClearanceToBodyHull(tipList[0], rings);
+    for (usize i = 1; i < tipList.GetSize(); ++i)
+    {
+        const float64 clearance = ComputeSignedClearanceToBodyHull(tipList[i], rings);
+        if (clearance < minimum)
+        {
+            minimum = clearance;
+        }
     }
     return minimum;
 }
@@ -594,9 +726,9 @@ struct LandmarkSkinWeights final
 
 [[nodiscard]] float64 QuaternionAngleDelta(const math::Quaternion& first, const math::Quaternion& second) noexcept
 {
-    const float64 dotAbs = std::fabs(static_cast<float64>(math::Dot(first, second)));
-    const float64 clamped = dotAbs > 1.0 ? 1.0 : dotAbs;
-    return 2.0 * std::acos(clamped);
+    const float64 dotAbs = math::Abs(static_cast<float64>(math::Dot(first, second)));
+    const float64 clamped = math::Clamp(dotAbs, 0.0, 1.0);
+    return 2.0 * math::Atan2(math::Sqrt(math::Max(0.0, 1.0 - clamped * clamped)), clamped);
 }
 } // namespace
 
@@ -629,16 +761,20 @@ GenerationStatus TryCookAquaticVariant(uint32 variantId,
     candidate.BoneIds = AQUATIC_BONE_IDS;
     candidate.SocketIds = AQUATIC_SOCKET_IDS;
     BuildLandmarks(parameters, candidate.Landmarks);
-    candidate.RestFinClearanceMetres = ComputeMinFinClearance({
-        candidate.Landmarks[LANDMARK_DORSAL_TIP].PositionBind,
-        candidate.Landmarks[LANDMARK_DORSAL_BASE].PositionBind,
-        candidate.Landmarks[LANDMARK_PECTORAL_LEFT_TIP].PositionBind,
-        candidate.Landmarks[LANDMARK_PECTORAL_LEFT_BASE].PositionBind,
-        candidate.Landmarks[LANDMARK_PECTORAL_RIGHT_TIP].PositionBind,
-        candidate.Landmarks[LANDMARK_PECTORAL_RIGHT_BASE].PositionBind,
-        candidate.Landmarks[LANDMARK_TAIL_UPPER_TIP].PositionBind,
-        candidate.Landmarks[LANDMARK_TAIL_BASE].PositionBind,
-    });
+    if (BuildVertices(parameters, candidate.Landmarks, candidate.Vertices) == false)
+    {
+        return GenerationStatus::OutOfMemory;
+    }
+    candidate.RestFinClearanceMetres =
+        ComputeMinFinClearance(candidate.Vertices,
+                               nullptr,
+                               {
+                                   candidate.Landmarks[LANDMARK_DORSAL_TIP].PositionBind,
+                                   candidate.Landmarks[LANDMARK_PECTORAL_LEFT_TIP].PositionBind,
+                                   candidate.Landmarks[LANDMARK_PECTORAL_RIGHT_TIP].PositionBind,
+                                   candidate.Landmarks[LANDMARK_TAIL_UPPER_TIP].PositionBind,
+                                   candidate.Landmarks[LANDMARK_TAIL_LOWER_TIP].PositionBind,
+                               });
     if (candidate.RestFinClearanceMetres < AQUATIC_MIN_FIN_CLEARANCE_METRES)
     {
         outDiagnostic.Issue = AquaticShapeIssue::FinBodyClearanceFailed;
@@ -646,10 +782,6 @@ GenerationStatus TryCookAquaticVariant(uint32 variantId,
         outDiagnostic.MinimumLimit = AQUATIC_MIN_FIN_CLEARANCE_METRES;
         SetText(outDiagnostic.Message, "Fin tip clearance dropped below minimum 0.02 m.");
         return GenerationStatus::ConstraintFailed;
-    }
-    if (BuildVertices(parameters, candidate.Landmarks, candidate.Vertices) == false)
-    {
-        return GenerationStatus::OutOfMemory;
     }
     if (ValidateSkinWeights(candidate.Vertices, outDiagnostic) == false)
     {
@@ -697,12 +829,12 @@ GenerationStatus TryCookAquaticSwimClip(const animation::Skeleton& sharedSkeleto
     {
         const float64 phase = math::kTau * (static_cast<float64>(sampleIndex) / AQUATIC_SWIM_SAMPLE_COUNT);
         const float64 angles[AQUATIC_TRACK_COUNT]{
-            SPINE_YAW_AMPLITUDE_RAD * std::sin(phase),
-            PEDUNCLE_YAW_AMPLITUDE_RAD * std::sin(phase - PEDUNCLE_PHASE_LAG_RAD),
-            CAUDAL_YAW_AMPLITUDE_RAD * std::sin(phase - CAUDAL_PHASE_LAG_RAD),
-            DORSAL_ROLL_AMPLITUDE_RAD * std::sin(phase),
-            PECTORAL_FLAP_AMPLITUDE_RAD * std::sin(phase),
-            -PECTORAL_FLAP_AMPLITUDE_RAD * std::sin(phase),
+            SPINE_YAW_AMPLITUDE_RAD * math::Sin(phase),
+            PEDUNCLE_YAW_AMPLITUDE_RAD * math::Sin(phase - PEDUNCLE_PHASE_LAG_RAD),
+            CAUDAL_YAW_AMPLITUDE_RAD * math::Sin(phase - CAUDAL_PHASE_LAG_RAD),
+            DORSAL_ROLL_AMPLITUDE_RAD * math::Sin(phase),
+            PECTORAL_FLAP_AMPLITUDE_RAD * math::Sin(phase),
+            -PECTORAL_FLAP_AMPLITUDE_RAD * math::Sin(phase),
         };
         const math::Vector3 axes[AQUATIC_TRACK_COUNT]{
             {0.0F, 1.0F, 0.0F},
@@ -864,24 +996,14 @@ GenerationStatus TryEvaluateAquaticSwimLoop(const AquaticVariantCook& variant,
                                                  TAIL_WEIGHT_PEDUNCLE,
                                                  TAIL_WEIGHT_CAUDAL});
 
-        const math::Vector3 dorsalBase =
-            math::TransformPoint(paletteView[JOINT_ROOT], variant.Landmarks[LANDMARK_DORSAL_BASE].PositionBind);
-        const math::Vector3 pectoralLeftBase =
-            math::TransformPoint(paletteView[JOINT_ROOT], variant.Landmarks[LANDMARK_PECTORAL_LEFT_BASE].PositionBind);
-        const math::Vector3 pectoralRightBase =
-            math::TransformPoint(paletteView[JOINT_ROOT], variant.Landmarks[LANDMARK_PECTORAL_RIGHT_BASE].PositionBind);
-        const math::Vector3 tailBase =
-            math::TransformPoint(paletteView[JOINT_PEDUNCLE], variant.Landmarks[LANDMARK_TAIL_BASE].PositionBind);
-
         sample.LocalTwistDeltaRadians = maxDelta;
-        sample.BodyToFinClearanceMetres = ComputeMinFinClearance({sample.DorsalTip,
-                                                                  dorsalBase,
+        sample.BodyToFinClearanceMetres = ComputeMinFinClearance(variant.Vertices,
+                                                                 &paletteView,
+                                                                 {sample.DorsalTip,
                                                                   sample.PectoralLeftTip,
-                                                                  pectoralLeftBase,
                                                                   sample.PectoralRightTip,
-                                                                  pectoralRightBase,
                                                                   sample.TailUpperTip,
-                                                                  tailBase});
+                                                                  sample.TailLowerTip});
         if (maxDelta > AQUATIC_MAX_TWIST_STEP_RADIANS)
         {
             outDiagnostic.Issue = AquaticShapeIssue::TwistDiscontinuity;

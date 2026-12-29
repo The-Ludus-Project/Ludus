@@ -7,8 +7,6 @@
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
-#include <cmath>
-
 namespace ludus::content::procedural
 {
 namespace
@@ -378,7 +376,7 @@ GenerationStatus TryAssembleChassis(const ChassisFamilySpec& family,
             static_cast<float64>(leftWorld.Translation.X) - static_cast<float64>(rightWorld.Translation.X);
         const float64 trackZ =
             static_cast<float64>(leftWorld.Translation.Z) - static_cast<float64>(rightWorld.Translation.Z);
-        const float64 trackWidth = std::sqrt(trackX * trackX + trackZ * trackZ);
+        const float64 trackWidth = math::Sqrt(trackX * trackX + trackZ * trackZ);
         if (trackWidth < axle.MinTrackMetres || trackWidth > axle.MaxTrackMetres)
         {
             outDiagnostic.Issue = ChassisIssue::InvalidTrack;

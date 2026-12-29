@@ -375,6 +375,36 @@ TEST_CASE("Wardrobe assembly is order-independent, caches geometry on recolour, 
     CHECK(loaded.ManifestDigest == resolvedForward.ManifestDigest);
     CHECK(loaded.Cost.TotalUniqueBytes == resolvedForward.Cost.TotalUniqueBytes);
     REQUIRE(loaded.Bindings.GetSize() == resolvedForward.Bindings.GetSize());
+
+    // Tampering with a binding field (PartId, MeshId, MaterialId) must be rejected without mutating outResolved.
+    ludus::foundation::Array<uint8> tampered;
+    const ludus::foundation::BorrowedView<const uint8> originalBytes = writer.GetBytes();
+    REQUIRE(tampered.TryEnsureCapacity(originalBytes.GetSize()) == true);
+    for (usize i = 0; i < originalBytes.GetSize(); ++i)
+    {
+        REQUIRE(tampered.TryAdd(originalBytes[i]) == true);
+    }
+    // Header (20B) + cost (48B) + 3 digests (96B) + binding count (4B) = offset 168; binding[0].PartId is at +4.
+    const usize bindingStart = 20 + 48 + 3 * GENERATION_DIGEST_BYTES + 4;
+    const GenerationDigest previousLoadedDigest = loaded.ManifestDigest;
+    tampered[bindingStart + 4] ^= 0x01U;
+    REQUIRE(TryReadWardrobeBinary({tampered.GetData(), tampered.GetSize()}, loaded) == GenerationStatus::InvalidInput);
+    CHECK(loaded.ManifestDigest == previousLoadedDigest);
+
+    // Invalid borrowed override view {nullptr, 1} returns InvalidInput cleanly instead of asserting.
+    const ludus::foundation::BorrowedView<const WardrobeOverride> invalidOverrides(nullptr, 1);
+    REQUIRE(TryResolveWardrobeChoice(forward, 2, invalidOverrides, cache, rejected, diagnostic, nullptr) ==
+            GenerationStatus::InvalidInput);
+
+    // Changing a referenced socket's LocalFrame invalidates geometry cache and changes digests.
+    WardrobeCatalog movedSocket = MakeTwoOutfitCatalog(false);
+    movedSocket.Sockets[1].LocalFrame.Translation.Y += 0.05F;
+    ResolvedWardrobe movedResolved;
+    REQUIRE(TryResolveWardrobeChoice(movedSocket, 2, {}, cache, movedResolved, diagnostic, &stats) ==
+            GenerationStatus::Success);
+    CHECK(stats.DidExecuteGeometry == true);
+    CHECK(movedResolved.GeometryDigest != resolvedForward.GeometryDigest);
+    CHECK(movedResolved.ManifestDigest != resolvedForward.ManifestDigest);
 }
 
 TEST_CASE("Chassis assembly validates clearance, aggregates physics and ignores decorative edits",
