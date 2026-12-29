@@ -1,5 +1,6 @@
 #include "internal/render_target_reader.h"
 
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -172,14 +173,15 @@ RenderTargetReadStatus RenderTargetReader::Poll(bool shouldRequestBands) noexcep
     texture.Height = mRegion.Height;
     // Packed depth bytes are already the little-endian binary32 words InspectedTexture stores.
     const usize rowBytes = static_cast<usize>(mRegion.Width) * PACKED_TEXEL_BYTES;
-    texture.Bytes.resize(static_cast<qsizetype>(rowBytes * mRegion.Height));
+    const usize textureBytes = rowBytes * mRegion.Height;
+    texture.Bytes.resize(static_cast<qsizetype>(textureBytes));
     for (uint32 y = 0; y < mRegion.Height; ++y)
     {
         std::memcpy(texture.Bytes.data() + static_cast<qsizetype>(rowBytes * y),
                     image.constScanLine(static_cast<int32>(y)),
                     rowBytes);
     }
-    mTexture = texture;
+    mTexture = Move(texture);
     mIsComplete = true;
     return RenderTargetReadStatus::Complete;
 }

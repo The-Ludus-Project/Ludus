@@ -32,7 +32,8 @@ extern Backend ActiveKind;
 namespace
 {
 constexpr uint32 IMAGE_PIXELS = 8;
-constexpr uint32 DEPTH_TEXEL_BYTES = 4;
+/// One Depth32Float word per texel.
+constexpr usize DEPTH_IMAGE_BYTES = usize{IMAGE_PIXELS} * IMAGE_PIXELS * sizeof(float32);
 constexpr uint32 POLL_LIMIT = 16;
 constexpr uint32 MAX_TEXTURE_PIXELS = 4096;
 constexpr uint32 UNIFORM_BYTES = 16384;
@@ -124,7 +125,7 @@ struct ReaderSession final
         CHECK(depth.Encoding == TexelEncoding::Depth32Float);
         CHECK(depth.Width == IMAGE_PIXELS);
         CHECK(depth.Height == IMAGE_PIXELS);
-        CHECK(depth.Bytes.size() == IMAGE_PIXELS * IMAGE_PIXELS * DEPTH_TEXEL_BYTES);
+        CHECK(static_cast<usize>(depth.Bytes.size()) == DEPTH_IMAGE_BYTES);
     }
 };
 } // namespace
