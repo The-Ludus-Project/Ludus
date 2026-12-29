@@ -15,10 +15,13 @@
 #include "internal/world_document.h"
 #include "internal/world_workspace.h"
 #include "voxel_golden_corpus.h"
+#include "voxel_physics_fixture.h"
 
 #include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/voxel/magica_voxel.h>
+#include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_raycast.h>
+#include <ludus/content/voxel/voxel_surface.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -37,6 +40,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -620,7 +624,181 @@ void RequirePlaySnapshot(const QDir& project, const VoxelGrid& grid, const QStri
     }
     CHECK(wrongCount == 0);
 }
+
+constexpr QLatin1StringView CELLS_FILE{"cells.luvox"};
+
+/// A World whose Voxel Grid entity Play collides with, and the entity keys tests need.
+struct CollidingWorld
+{
+    QString Grid;  ///< The Voxel Grid entity.
+    QString Spawn; ///< The First Person Player entity.
+};
+
+/// Write a project World that places a cooked grid with a Static Collider and a player at an eye position.
+CollidingWorld WriteCollidingWorld(const QDir& project, const VoxelGrid& grid, math::Vector3d eyeWorld)
+{
+    Array<uint8> cooked;
+    REQUIRE(content::voxel::TryCookVoxelGrid(grid, cooked).IsSuccess() == true);
+    WriteBytes(project.filePath(CELLS_FILE),
+               {reinterpret_cast<const char*>(cooked.GetData()), static_cast<qsizetype>(cooked.GetSize())});
+    CollidingWorld result;
+    QString floor;
+    WriteStageWorld(project, grid, floor, result.Spawn);
+    QString error;
+    QByteArray schema;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.Load(ReadBytes(project.filePath(WORLD_FILE)), error) == true);
+    const identity::EntropySource entropy = platform::GetSystemEntropySource();
+    REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Voxel Grid"), result.Grid, error) == true);
+    QJsonObject components = world.Entity(result.Grid).value("components"_L1).toObject();
+    components.insert(GetVoxelComponentId(), QJsonObject{{"asset"_L1, QString(CELLS_FILE)}, {"enabled"_L1, true}});
+    REQUIRE(world.Edit(result.Grid, components, QStringLiteral("Course"), error) == true);
+    CHECK(CanAttachWorldStaticCollider(world.Entity(result.Grid)) == true);
+    REQUIRE(world.Attach(result.Grid, error, GetStaticColliderComponentId()) == true);
+    QJsonObject player = world.Entity(result.Spawn).value("components"_L1).toObject();
+    player.insert("transform"_L1,
+                  QJsonObject{{"x"_L1, eyeWorld.X},
+                              {"y"_L1, eyeWorld.Y},
+                              {"z"_L1, eyeWorld.Z},
+                              {"rx"_L1, 0},
+                              {"ry"_L1, 0},
+                              {"rz"_L1, 0},
+                              {"sx"_L1, 1},
+                              {"sy"_L1, 1},
+                              {"sz"_L1, 1}});
+    REQUIRE(world.Edit(result.Spawn, player, QStringLiteral("Player"), error) == true);
+    WriteBytes(project.filePath(WORLD_FILE), world.Encode());
+    return result;
+}
+
+void PrepareSnapshot(const QDir& project, first_person::PlayableSnapshot& outSnapshot, QStringList& outWarnings)
+{
+    const QString output = project.filePath(SNAPSHOT_FILE);
+    QString error;
+    const bool isPrepared =
+        PrepareSavedPlayableWorld(project.path(), WORLD_FILE, QStringLiteral("raster"), output, error, &outWarnings);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    const QByteArray bytes = ReadBytes(output);
+    REQUIRE(first_person::DecodePlayableSnapshot(
+                {reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())},
+                outSnapshot) == true);
+}
 } // namespace
+
+TEST_CASE("Play receives the cells of a Voxel Grid that has a Static Collider",
+          "[editor][world][playable-world][voxel-world]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    VoxelGrid grid;
+    REQUIRE(voxel_physics_fixture::MakeCourse(grid) == true);
+    const CollidingWorld keys = WriteCollidingWorld(project, grid, {3, 2.2, 2});
+    first_person::PlayableSnapshot snapshot;
+    QStringList warnings;
+    PrepareSnapshot(project, snapshot, warnings);
+    CHECK(warnings.isEmpty() == true);
+    REQUIRE(snapshot.VoxelGrids.GetSize() == 1);
+    const first_person::PlayerVoxelGrid& prepared = snapshot.VoxelGrids[0];
+    CHECK(QString::fromUtf8(prepared.Entity.data(), static_cast<qsizetype>(prepared.Entity.size())) == keys.Grid);
+    REQUIRE(prepared.Grid.Cells.GetSize() == grid.Cells.GetSize());
+    bool hasEqualCells = true;
+    for (usize cell = 0; cell < grid.Cells.GetSize(); ++cell)
+    {
+        hasEqualCells = hasEqualCells == true && prepared.Grid.Cells[cell] == grid.Cells[cell];
+    }
+    CHECK(hasEqualCells == true);
+    // Every palette material has its own drawn object, whose colour is that entry's.
+    REQUIRE(prepared.Objects.GetSize() == grid.Palette.GetSize());
+    for (const first_person::PlayerVoxelObject& object : prepared.Objects)
+    {
+        const resources::SceneObject& drawn = snapshot.Scene.Objects[object.ObjectIndex];
+        const content::voxel::VoxelSurface surface =
+            content::voxel::ResolveVoxelSurface(grid.Palette[object.Material - 1]);
+        CHECK(math::Length(snapshot.Scene.Materials[drawn.Material].Reflectance - surface.BaseColor) < 1.0e-5F);
+    }
+
+    // Without the component Play still draws the grid, as a surface that nothing collides with.
+    QString error;
+    WorldDocument world;
+    REQUIRE(LoadSavedProjectWorld(project.path(), WORLD_FILE, world, error) == true);
+    REQUIRE(CollectRasterPlayOmissions(world).isEmpty() == true);
+    QJsonObject components = world.Entity(keys.Grid).value("components"_L1).toObject();
+    components.remove(GetStaticColliderComponentId());
+    REQUIRE(world.Edit(keys.Grid, components, QStringLiteral("Course"), error) == true);
+    WriteBytes(project.filePath(WORLD_FILE), world.Encode());
+    first_person::PlayableSnapshot drawnOnly;
+    PrepareSnapshot(project, drawnOnly, warnings);
+    CHECK(drawnOnly.VoxelGrids.IsEmpty() == true);
+    CHECK(drawnOnly.Scene.Objects.GetSize() == snapshot.Scene.Objects.GetSize());
+}
+
+#if defined(LUDUS_FIRST_PERSON_PLAYER)
+TEST_CASE("The player edits a prepared voxel World while boxes and the player collide with it",
+          "[editor][play][voxel-world][.play-native]")
+{
+#    if !defined(LUDUS_FIRST_PERSON_PLAYER)
+    SKIP("Needs the macOS Metal first-person player.");
+#    else
+    if (HasRasterAdapter() == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    VoxelGrid grid;
+    REQUIRE(voxel_physics_fixture::MakeCourse(grid) == true);
+    const CollidingWorld keys = WriteCollidingWorld(project, grid, {3, 2.2, 2});
+    first_person::PlayableSnapshot snapshot;
+    QStringList warnings;
+    PrepareSnapshot(project, snapshot, warnings);
+    // One box slides over the seam at 4 m and stops at the one-cell step at 6 m. Another rests across that seam,
+    // loses its floor and falls. An edit into the player's feet is refused, then the player climbs the step.
+    WriteBytes(project.filePath("plan.json"_L1),
+               R"({"version":1,"steps":[
+                   {"dropBox":[4,1.2,1],"grid":0,"halfExtents":[0.2,0.2,0.2]},
+                   {"dropBox":[3,0.75,3.2],"grid":0,"halfExtents":[0.2,0.2,0.2],"velocity":[8,0,0]},
+                   {"waitTicks":90},
+                   {"editVoxels":"remove","grid":0,"minimum":[14,0,2],"maximum":[17,1,5]},
+                   {"editVoxels":"add","grid":0,"minimum":[11,2,7],"maximum":[12,3,8],"material":3},
+                   {"waitTicks":30},
+                   {"walkTo":[8.5,2],"within":0.3}]})");
+    REQUIRE(project.mkdir("walk"_L1) == true);
+    QProcess player;
+    player.start(QStringLiteral(LUDUS_FIRST_PERSON_PLAYER),
+                 {project.filePath(SNAPSHOT_FILE),
+                  keys.Spawn,
+                  QStringLiteral("--verify-walk"),
+                  project.filePath("plan.json"_L1),
+                  project.filePath("walk"_L1)});
+    REQUIRE(player.waitForFinished(TIMEOUT_MILLISECONDS) == true);
+    const QString log = QString::fromUtf8(player.readAllStandardOutput() + player.readAllStandardError());
+    INFO(log.toStdString());
+    REQUIRE(player.exitCode() == 0);
+    const QJsonObject record = QJsonDocument::fromJson(ReadBytes(project.filePath("walk/voxels.json"_L1))).object();
+    CHECK(record.value("revision"_L1).toInt() == 2);
+    const QJsonArray edits = record.value("edits"_L1).toArray();
+    REQUIRE(edits.size() == 2);
+    CHECK(edits[0].toObject().value("status"_L1).toString() == "success"_L1);
+    CHECK(edits[0].toObject().value("rebuiltColliders"_L1).toInt() == 2);
+    CHECK(edits[1].toObject().value("status"_L1).toString() == "occupied"_L1);
+    const QJsonArray boxes = record.value("boxes"_L1).toArray();
+    REQUIRE(boxes.size() == 2);
+    CHECK(boxes[0].toObject().value("positionWorld"_L1).toArray()[1].toDouble() < 0.5);
+    constexpr float64 BLOCKED_METRES = voxel_physics_fixture::STEP_FIRST_X * voxel_physics_fixture::CELL_METRES - 0.2;
+    constexpr float64 STOP_TOLERANCE_METRES = 0.1;
+    const float64 stop = boxes[1].toObject().value("positionWorld"_L1).toArray()[0].toDouble();
+    CHECK(stop > BLOCKED_METRES - STOP_TOLERANCE_METRES);
+    CHECK(stop < BLOCKED_METRES + STOP_TOLERANCE_METRES);
+    const QJsonObject walk = QJsonDocument::fromJson(ReadBytes(project.filePath("walk/walk.json"_L1))).object();
+    CHECK(walk.value("outcome"_L1).toString() == "reached"_L1);
+#    endif
+}
+#endif
 
 TEST_CASE("A .vox file draws in the World viewport, survives save and reopen, and reaches Play",
           "[editor][world][playable-world][voxel-world]")
@@ -672,5 +850,33 @@ TEST_CASE("Prepare a named voxel World for measurement", "[.voxel-world-trial]")
     const ReopenedWorld reopened = ImportAndReopen(project, grid, false);
     REQUIRE(reopened.Image.save(project.filePath(QStringLiteral("editor.png"))) == true);
     RequirePlaySnapshot(project, grid, floor);
+}
+
+// Cook LUDUS_VOXEL_WORLD/model.vox, or the course fixture when that file is missing, into a Voxel Grid that Play
+// collides with, and write world.luplay beside it. The player starts at LUDUS_VOXEL_EYE, "x,y,z" in metres.
+// docs/modules/content/voxel.md gives the commands.
+TEST_CASE("Prepare a named voxel World whose cells Play can edit", "[.voxel-collision-trial]")
+{
+    const QDir project(qEnvironmentVariable("LUDUS_VOXEL_WORLD"));
+    REQUIRE(project.isAbsolute() == true);
+    constexpr qsizetype COORDINATES = 3;
+    const QStringList eye = qEnvironmentVariable("LUDUS_VOXEL_EYE").split(u',');
+    REQUIRE(eye.size() == COORDINATES);
+    VoxelGrid grid;
+    if (project.exists(SOURCE_FILE) == true)
+    {
+        grid = ReadGrid(ReadBytes(project.filePath(SOURCE_FILE)));
+    }
+    else
+    {
+        REQUIRE(voxel_physics_fixture::MakeCourse(grid) == true);
+    }
+    const CollidingWorld keys =
+        WriteCollidingWorld(project, grid, {eye[0].toDouble(), eye[1].toDouble(), eye[2].toDouble()});
+    first_person::PlayableSnapshot snapshot;
+    QStringList warnings;
+    PrepareSnapshot(project, snapshot, warnings);
+    REQUIRE(snapshot.VoxelGrids.GetSize() == 1);
+    WriteBytes(project.filePath("spawn.txt"_L1), keys.Spawn.toUtf8());
 }
 } // namespace ludus::editor::tests

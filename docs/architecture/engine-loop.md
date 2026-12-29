@@ -136,7 +136,8 @@ is a separate opt-in route. World Demo integration is optional through
 ### First-person player
 
 [`PlayerSimulation`](../../apps/first_person_player/player_simulation.h)
-owns a GameplayWorld driver for real-time weather and fluid ticks. Scripted
+owns a GameplayWorld driver for real-time weather, fluid and
+[voxel grid](voxel-worlds.md#collide-in-play) ticks. Scripted
 ticks and paused steps are explicit. The [player loop](../../apps/first_person_player/main.cpp)
 advances the control view before motion and supplies elapsed time separately
 to [`WalkingController`](../../modules/gameplay/traversal/src/walking_controller.cpp).

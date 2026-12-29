@@ -19,8 +19,9 @@ defines the cooked grid in V1. Choose how to use it in a World.
 - For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
   using the V4 scene importer.
 
-Cell collision remains future work. See [Edit cells in the World](#edit-cells-in-the-world)
-for V5 editing, undo/redo, incremental chunk updates and measured latency.
+See [Edit cells in the World](#edit-cells-in-the-world) for V5 editing, undo/redo,
+incremental chunk updates and measured latency, and
+[Collide with edited cells](#collide-with-edited-cells) for V6 collision in Play.
 
 ## Cells, palette and limits
 
@@ -188,6 +189,11 @@ triangles. `GetVoxelChunkCounts` gives the number of chunks on each axis.
 - One texture repeat covers one cell face, continuously across coplanar faces.
 - A chunk's mesh depends only on its own cells and those one step outside it.
 
+`TryBuildVoxelMaterialMeshes` (`voxel_surface.h`) joins the chunk meshes into one
+mesh per palette entry, and `ResolveVoxelSurface` converts an entry to linear base
+color, roughness, metallic and emission. The Editor viewport and Play both draw
+through them.
+
 The tests check the triangles against the cells face by face, and cast rays at
 both the mesh and the CPU oracle: they must report the same face and palette
 index.
@@ -277,6 +283,71 @@ the `x = 15/16` chunk seam (`ludus_editor_tests "[.voxel-edit-trial]"`):
 
 Each seam edit rebuilt exactly 2 of 192 chunks; every chunk matched a clean
 `TryBuildVoxelChunkMesh` cook after all 20 edits.
+
+## Collide with edited cells
+
+To let the player and dropped bodies collide with a placed grid in Play, select
+the **Voxel Grid** entity and add a **Static Collider**. Without it, Play draws the
+grid and everything passes through. An imported `.vox` scene is a set of ordinary
+meshes: a Static Collider on one of its objects collides, but its cells cannot be
+edited in Play.
+
+Game code uses `VoxelSimulation` from the installed `Ludus::GameplayPhysics`
+target:
+
+```cpp
+#include <ludus/gameplay/physics/voxel_simulation.h>
+
+namespace voxel = ludus::gameplay::voxel;
+
+voxel::VoxelSimulation world;
+voxel::VoxelSimulationStatus status =
+    world.TryInitialize(Move(grid), { .ObjectToWorld = placement, .TickSeconds = 1.0 / 60.0 });
+
+physics::rigid::BodyHandle box;
+status = world.TryAddBody({ .Shape = MakeBoxShape({0.2, 0.2, 0.2}), .PositionWorld = {4.0, 1.5, 1.0} }, box);
+status = world.TryStep(); // Once per fixed tick.
+
+const voxel::VoxelEditOutcome outcome = world.TryEdit(request);
+if (outcome.Status != voxel::VoxelSimulationStatus::Success)
+{
+    // Nothing changed. Occupied means that a body stands where the edit would add cells.
+    ShowMessage(voxel::DescribeVoxelSimulationFailure(outcome.Status));
+}
+```
+
+If the game also has its own collision, such as a walking controller, publish both
+together. `TryStageEdit` prepares an edit and `GetStagedSurfaces` gives the changed
+chunk surfaces in World metres. Give them to `WalkingController::ReplaceGroups`,
+then call `PublishEdit`, or `DiscardEdit` if the controller refused. Pass the
+player's box to `TryStageEdit` so that an edit cannot fill the cells it stands in.
+[`PlayerVoxels`](../../../apps/first_person_player/player_voxels.cpp) in the
+first-person player is a complete example.
+
+The [design](../../architecture/voxel-worlds.md#collide-in-play) gives the rules,
+the limits and the measured edit times.
+
+### Check a Release package
+
+On a Mac with a desktop session, this packages the test course, Voxel Courtyard and a
+2 × 2 tiling of it as signed World Release apps. It needs a Development build of the
+Editor and its tests, and a Release SDK that contains the player:
+
+```sh
+cmake --preset macos-clang-release -DLUDUS_BUILD_SHADER_WORKER=ON -DLUDUS_COMPILED_LOG_LEVEL=2 \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc"
+cmake --build out/build/macos-clang-release --target install
+build="$PWD/out/build/macos-clang-development/apps/editor"
+python3 tests/sdk_consumer/voxel_world/verify_collision.py --sdk out/install/macos-clang-release \
+  --editor "$build/ludus_editor.app/Contents/MacOS/ludus_editor" \
+  --editor-tests "$build/ludus_editor_tests" --output out/voxel-collision
+```
+
+The script deletes the projects, then runs each app with an empty environment. On the
+course, a box slides over a chunk seam and stops at a one-cell step, another box falls
+when its floor is removed, an edit into the player's feet is refused, and the player
+climbs the step and is stopped by the wall. On the courtyards, 96 edits give the times
+in `results.json`. Use a new output folder for each run.
 
 ## Measure a voxel World
 

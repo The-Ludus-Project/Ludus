@@ -725,6 +725,25 @@ is a renderer the player cannot draw (the player draws only `raster`), the decod
 rejected renderer by name so the player can tell the author to select Raster in the Editor and
 prepare the World again, rather than emitting the generic "Cannot read the cooked World" message.
 
+### Voxel grids
+
+A World with a colliding [Voxel Grid](voxel-worlds.md#collide-in-play) is written as
+version 16. It has every member of version 15, with `null` for those the World does
+not use, and adds `voxelGrids`. `sceneBytes` always gives the size of the LUSCN
+payload. The cooked LUVOX assets follow it, one after another, up to the end of the
+file. Each record names one grid:
+
+| Member | Value |
+| --- | --- |
+| `entity` | Stable key of the Voxel Grid entity |
+| `objectToWorld` | Twelve numbers: the three basis columns, then the translation in metres |
+| `bytes`, `sha256` | Size and digest of the grid's LUVOX asset |
+| `palette` | The palette index drawn by each of the entity's scene objects, in object order |
+
+The entity's scene objects have `staticCollider: false`, because the cells collide
+instead. A snapshot holds at most 16 grids and 128 MiB of cells, and no cooked
+lighting. Without a colliding grid, the snapshot keeps its earlier version.
+
 The redistributable acceptance fixture uses SceneCook's CC0 `gltf/maps` source. It checks a
 moved instance, mapped material textures, lighting, spawn identity and collider membership
 through the runtime decoder. The installed-SDK game and relocated Release qualification
@@ -1798,7 +1817,8 @@ Write the route as steps, in World metres:
 ```
 
 `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
-that many times, released between presses. Add the plan and an existing empty
+that many times, released between presses. `waitTicks` stands still for that many
+60 Hz ticks. A plan holds up to 128 steps. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
 ```sh
@@ -1821,6 +1841,29 @@ final eye position and sampled path:
 In a World with ambience zones, the walk also saves `result/ambience.json` with the cues,
 events, gains and voice counts it accepted. See
 [Compare Play with an exported app](world-building.md#compare-play-with-an-exported-app).
+
+In a World with a [colliding Voxel Grid](voxel-worlds.md#collide-in-play), a plan can
+also change its cells and drop boxes onto them. `grid` counts the colliding grids in
+World order, `minimum` and `maximum` are inclusive cells, and lengths are in metres:
+
+```json
+{"version": 1, "steps": [
+  {"dropBox": [4, 1.2, 1], "grid": 0, "halfExtents": [0.2, 0.2, 0.2]},
+  {"waitTicks": 60},
+  {"editVoxels": "remove", "grid": 0, "minimum": [14, 0, 2], "maximum": [17, 1, 5]},
+  {"editVoxels": "add", "grid": 0, "minimum": [30, 2, 7], "maximum": [30, 2, 7], "material": 3},
+  {"waitTicks": 30}
+]}
+```
+
+A box starts at rest unless the step adds a `velocity` in metres per second.
+`editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
+with each edit's status, revision, rebuilt chunks and times, and the final position
+of every box. A refused edit, such as one that would fill the player's cells, is
+recorded there and does not end the walk.
+
+Add `--raster-trial <empty directory>` after the walk arguments to time the view where
+the walk ends and save it as `frame.rgba`.
 
 A stall is reported and never worked around, because a blocked route is the
 result the check looks for. The rule is the one in

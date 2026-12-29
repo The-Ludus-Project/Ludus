@@ -2,6 +2,8 @@
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
+
+#include <ludus/content/voxel/voxel_edit.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -31,6 +33,23 @@ struct WalkPose final
     foundation::float32 SpeedMetresPerSecond = 0; ///< Speed that a held movement key requests.
 };
 
+/// Change to a World voxel grid that a plan makes on one tick, beside the player's controls.
+struct WalkVoxelAction final
+{
+    enum class Kind : foundation::uint8
+    {
+        None,    ///< No change on this tick.
+        Edit,    ///< Apply Edit to the grid.
+        DropBox, ///< Drop a box that collides with the grid.
+    };
+    Kind Kind = Kind::None;
+    foundation::usize Grid = 0;                     ///< Grid index in the prepared World's order.
+    content::voxel::VoxelEditRequest Edit{};        ///< Cells to change, for Edit.
+    foundation::math::Vector3d CenterWorld{};       ///< Box centre in World metres, for DropBox.
+    foundation::math::Vector3d HalfExtentsMetres{}; ///< Half the box size, for DropBox.
+    foundation::math::Vector3d VelocityWorld{};     ///< Initial velocity in metres per second, for DropBox.
+};
+
 /// Player controls to apply to one simulation tick, before the player samples its input.
 struct WalkControls final
 {
@@ -38,6 +57,7 @@ struct WalkControls final
     bool IsForwardDown = false;
     bool IsJumpDown = false;
     bool IsInteractDown = false;
+    WalkVoxelAction Voxels{}; ///< Applied after the controls and before the player moves.
 };
 
 /// Walks the player to authored destinations through its ordinary look, movement, jump and interact controls. It
@@ -82,6 +102,8 @@ private:
         WalkTo,
         Interact,
         Timeline,
+        Wait,
+        ChangeVoxels,
     };
 
     struct Step final
@@ -94,6 +116,8 @@ private:
         foundation::usize ForwardTicks = 0;
         foundation::StaticArray<foundation::usize, MAX_TIMELINE_JUMPS> JumpTicks{};
         foundation::usize JumpCount = 0;
+        foundation::usize WaitTicks = 0;
+        WalkVoxelAction Voxels{};
     };
 
     struct PathSample final
@@ -103,10 +127,12 @@ private:
         foundation::float32 Yaw = 0;
     };
 
+    [[nodiscard]] static bool readVoxelStep(const void* jsonNode, Step& outStep) noexcept;
     [[nodiscard]] static bool readStep(const void* jsonNode, Step& outStep) noexcept;
     [[nodiscard]] WalkControls steer(const Step& step, const WalkPose& pose) noexcept;
     [[nodiscard]] WalkControls replayTimeline(const Step& step, const WalkPose& pose) noexcept;
     [[nodiscard]] WalkControls pressInteract(const Step& step) noexcept;
+    void wait(const Step& step) noexcept;
     /// Mean planar speed over the last ticks with forward held, in metres per second.
     [[nodiscard]] foundation::float64 computeAverageSpeed(foundation::math::Vector3d eyeWorld,
                                                           foundation::usize ticks) const noexcept;

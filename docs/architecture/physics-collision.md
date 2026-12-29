@@ -116,6 +116,13 @@ not a clean two-triangle seam. `IsTriangleEdgeActive` and
 `TriangleMesh::TryGetTriangleFeatures` returns them for one source triangle,
 as a diagnostic that searches the cooked triangles linearly.
 
+A mesh that is one piece of a larger surface, such as a voxel or terrain chunk,
+has edges that only look like boundaries because the neighbouring triangles lie
+in another mesh. List those triangles in `TriangleMeshSource::NeighbourIndices`,
+as index triples into the same positions. They take part in the classification
+and are left out of the cooked mesh, so nothing collides with them twice. Both
+pieces must be cooked again when the surface at their seam changes.
+
 The adjacency search is linear in the triangle count. It files each edge under
 its lower vertex index, sorts each file by the higher index and classifies
 equal neighbours. Its temporary storage is eight bytes per triangle edge plus
@@ -755,6 +762,13 @@ on a read view:
   `PositionWorld` is midway between the closest surface points. Further apart
   than `MaxDistanceMeters` reports `IsWithinReach` false with the reach as the
   separation. A moving mesh is `Unsupported`.
+
+  A sweep may also pass up to `MAX_SEPARATION_PATH_POSES` later poses of the same
+  motion in `PathPosesWorld`, with a depth in `PathDepthMeters`. A triangle whose
+  plane the collider never goes deeper into than that depth, at the current pose
+  and at every path pose, is then left out. A body sliding along a floor made of several
+  meshes is therefore not stopped by the coplanar triangles of the next one,
+  while a triangle that the motion crosses still counts.
 
 ## Query debug lines
 

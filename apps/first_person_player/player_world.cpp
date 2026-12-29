@@ -128,7 +128,8 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
         return false;
     }
     const foundation::parsing::JsonValue sceneBytes = Snapshot.Manifest.Root().Get("sceneBytes");
-    if (sceneBytes.Valid() == true && sceneBytes.Null() == false && Snapshot.Lighting.Charts.IsEmpty() == true)
+    if (sceneBytes.Valid() == true && sceneBytes.Null() == false && Snapshot.Lighting.Charts.IsEmpty() == true &&
+        Snapshot.VoxelGrids.IsEmpty() == true)
     {
         LUDUS_LOG_WARN(LOG_WORLD,
                        "Using realtime lighting for {}. Check that the cooked bake matches this World and its "
@@ -142,12 +143,27 @@ bool PlayerWorld::Prepare(std::string_view path, std::string_view spawnKey, bool
                         "you prepared with the paired project cooker.");
         return false;
     }
+    Array<gameplay::traversal::StaticColliderInstance> voxelColliders;
+    if (Simulation.Voxels.TryInitialize(Snapshot.VoxelGrids, GetFirstFreeColliderGroup(Snapshot)) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_WORLD,
+                        "Cannot collide with a Voxel Grid of {}. {}",
+                        path,
+                        gameplay::voxel::DescribeVoxelSimulationFailure(Simulation.Voxels.GetFailure()));
+        return false;
+    }
+    if (Simulation.Voxels.TryAppendColliders(voxelColliders) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_WORLD, "Not enough memory for the Voxel Grids of {}. Close other applications.", path);
+        return false;
+    }
     for (const PlayerSpawn& spawn : Snapshot.Spawns)
     {
         if (spawn.Entity == spawnKey)
         {
             Spawn = spawn;
-            const WalkingController::StartStatus status = StartWalking(Snapshot, Spawn, Walk);
+            const WalkingController::StartStatus status = StartWalking(Snapshot, Spawn, Walk, voxelColliders.AsView());
+            Simulation.Voxels.ReleaseColliders();
             if (status != WalkingController::StartStatus::Ready)
             {
                 LUDUS_LOG_ERROR(LOG_WORLD, "Cannot start at spawn {}. {}", spawnKey, DescribeCollisionRepair(status));
@@ -187,6 +203,7 @@ bool PlayerWorld::Open(rhi::DeviceHandle device,
                        FlashlightState previous) noexcept
 {
     if (Scene.Build(Snapshot) == false || Simulation.Fluids.Open(Snapshot, Scene.Meshes, Scene.Items) == false ||
+        Simulation.Voxels.Open(Snapshot.VoxelGrids.AsView(), Scene) == false ||
         Behavior.Open(Snapshot, Scene) == false || Sequences.Open(Snapshot, Scene) == false ||
         Switches.Open(Snapshot, Scene) == false || Flashlight.Open(Snapshot, Spawn, previous, Scene) == false ||
         Pickups.Open(routeOrNull != nullptr ? routeOrNull->GetPickups() : BorrowedView<WorldPickup>{},

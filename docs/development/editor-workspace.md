@@ -1643,8 +1643,12 @@ color plus emission. Surfaces that the World's first directional light does not
 reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
-`VoxelGrids` natively). Play collision for edited voxels remains tracked in
-[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+`VoxelGrids` natively).
+
+Play draws the grid too. Add a **Static Collider** to the same entity to let the
+player and other bodies collide with its cells. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
 
 ### Place a distance field
 

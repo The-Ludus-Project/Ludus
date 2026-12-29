@@ -606,6 +606,21 @@ the tick (`InitialOverlapCount`) is left to the discrete contacts while it
 stays that close, so a body resting on or sliding along a floor is not frozen
 by its own sweep.
 
+A floor is often several meshes, such as one per voxel or terrain chunk, and the
+body does not touch the next one yet. The sweep therefore passes the poses of
+the rest of the tick to `MeasureSeparation`, which leaves out mesh triangles
+that the motion stays on one side of. Four limits follow:
+
+- A body may end the tick up to the target gap deep in such a triangle's plane.
+  The next tick's contacts push it out.
+- A body that turns more than one radian in a substep is swept against every
+  triangle, so a small, fast-rolling ball can still stop for a tick at a seam
+  between two meshes.
+- The rule reads mesh triangles only. Neighbouring convex colliders, such as a
+  row of static boxes, can still stop a sliding body at their seams.
+- A mesh the body touches at the start of the tick is left to discrete contacts
+  as a whole, including a wall in the same mesh as the floor.
+
 ### Sweep export and diagnostics
 
 `TryExportSweeps` writes one `SweepState` per continuous body of the last
@@ -1220,6 +1235,8 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
   either creation order, within its analytic bracket.
 - **Budget:** budgets of one and two passes report `BudgetStop` at a fraction
   short of contact, with the body really there.
+- **Mesh seams:** a box and a ball slide from one coplanar mesh onto the next
+  without losing speed, and a wall beyond the seam still stops them.
 - **Capability matrix and settings:** every unsupported mode, the capacity and
   its release, a kinematic wall skipped and counted, and settings validation.
 
