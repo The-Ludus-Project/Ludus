@@ -364,7 +364,7 @@ DeferredRadiance ResolveDeferredRadiance(in DeferredVarying value, bool shouldSe
         float32x4 response;
         float32 snowCover;
         float32 wetness = GetSurfaceWetness(positionWorld = input.PositionWorld, exposedIntensity => intensity,
-                                            response => response, snowCover => snowCover);
+                                            response      => response, snowCover => snowCover);
         float32 alignment = dot(faceWorld, surface.NormalWorld);
         faceWorld = abs(alignment) < 0.5 ? surface.NormalWorld : (alignment < 0 ? -faceWorld : faceWorld);
         float32 upWeight = saturate(faceWorld.y);
