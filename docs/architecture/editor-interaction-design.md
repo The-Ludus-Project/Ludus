@@ -14,7 +14,7 @@ owns their user interaction. Existing functionality remains documented in the
 Native: OS decoration + platform menu conventions
 Browser: app container, without simulated OS title bar
 
-Project / document / save state       Save   useful context actions   Search
+Project / document / save state       Same command groups on every tab   Search
 +--------------------------------------------------+-------------------+
 | Active document tabs                             | Inspector         |
 |                                                  | when applicable   |
@@ -28,11 +28,24 @@ Project / document / save state       Save   useful context actions   Search
 ```
 
 The drawing describes roles, not fixed sizes or a promise of a particular viewport layout.
-Menus retain common commands, View tool windows and Window → Reset Window Layout. The context strip presents
-frequent actions for the current task; native-only actions do not consume a
-permanently disabled browser row. Advanced commands remain discoverable through
-stable menus and command search. Context menus and shortcuts provide faster
-access without being the only way to find an action.
+Menus retain common commands, View tool windows and Window → Reset Window Layout. The main toolbar row keeps
+the same commands in the same places on every document tab, so switching tabs
+never moves a button. Commands that apply to one document sit in that document's
+own row or on its canvas. A group that applies only sometimes, such as the Live
+Play session's, appears after every other group. Native-only actions do not
+consume a permanently disabled browser row. Advanced commands remain discoverable
+through stable menus and command search. Context menus and shortcuts provide
+faster access without being the only way to find an action. The
+[workspace guide](../development/editor-workspace.md#workspace-layout) lists the
+current groups.
+
+An earlier version swapped in a Render Graph strip with the active tab. It was
+replaced because the row moved on each switch, while graph commands also apply
+from the World that previews the graph. Thanks to Jorge Arango,
+[Thoughts on the Office 12 UI](https://www.jarango.com/2005/09/14/thoughts-on-the-office-12-ui/)
+(2005), for describing both the appeal of a ribbon filtered by task and the
+learning cost when tabs and menus behave differently within one product. Ludus
+keeps the menus and puts context beside the document instead of adopting a ribbon.
 
 Native windows retain OS decoration and macOS menu conventions. Browser windows
 use the website/application container without a second imitation title bar.
@@ -143,8 +156,9 @@ become variables, dragging connects them, and drafts, reasons, reuse and replay
 are shown. It differs from the proposal below in four ways. The view is a tab of
 Rendering named **Variables**, and code opens in **Scripts**. A scope conflict
 offers to match the scopes; **Select view** and **Reduce** remain proposed. C++
-callbacks stay in **View > Logic**. **Save as baseline** is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921).
+callbacks stay in **View > Logic**.
+[**Save as Baseline**](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+keeps an accepted value.
 
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the
@@ -334,8 +348,8 @@ the workspace guide owns the implemented behavior and limits.
 - Labels name data, tooltips explain consequences, and status reports state.
   Document draft, live session and imported artifact scopes remain visible.
   Applying live values and copying them to a draft are distinct operations.
-- Keep common actions visibly available; reduce cursor travel with contextual
-  tools and stable ordering. Allow user customization without dynamically moving
+- Keep common actions visibly available; reduce cursor travel with tools beside
+  the document or selection, and keep their order stable. Allow user customization without dynamically moving
   commands based on usage. Advanced options may be disclosed without hiding the
   next step of the main task.
 - Ordinary validation and progress remain in the workspace. Use Save/Discard/
@@ -387,6 +401,19 @@ Routine status that never needs a decision, such as validation and frame
 statistics, stays out of the way: frequent announcements teach authors to ignore
 all of them. The [workspace layout](../development/editor-workspace.md#workspace-layout)
 owns the activity chip, its update rate and what it announces.
+
+### Button labels and empty searches
+
+The button that confirms an action names that action: **Delete**, **Package**,
+**Save and Open**. An author who reads only the buttons still knows what happens.
+Do not label a confirmation **Yes**, **No** or **OK**, and use **Save** only when
+the button saves. Keep **OK** and **Cancel** for a dialog that only edits
+properties, such as Options, where the platform convention is clear.
+
+A search or filter that hides every row says so beside the list, quotes the
+search text and names the way back. An empty list otherwise reads as missing
+project data. Keep any other notice about the list, such as a truncated scan,
+visible at the same time.
 
 ### Heuristic pass before an author session
 
@@ -458,6 +485,15 @@ pp. 121–126, using Nielsen's ten heuristics) and measured iteration (ch. 4,
 Ludus departs from the book by requiring slow work off the GUI thread instead of
 a wait cursor, by restating the heuristics as questions about Ludus contracts,
 and by comparing time saved per task rather than the cost of staff time.
+
+Thanks to the **Zendesk Garden** team for the button-label guidance, from the
+Garden design system's *Buttons* pattern
+([Content guidelines](https://garden.zendesk.com/patterns/buttons), read
+2026-12-29), and for its advice in *Filters*
+([Surfacing filters and results](https://garden.zendesk.com/patterns/filters)) to
+keep the effect of a filter visible. Ludus keeps **OK** in property dialogs, where
+Garden asks for a specific verb, and states the empty result in words instead of a
+result count.
 
 Thanks to **Laura Teeples** (343 Industries) for the guidance on tasks repeated
 days apart, from *The System of Tools: Reducing Frustration in a Daily Workflow*

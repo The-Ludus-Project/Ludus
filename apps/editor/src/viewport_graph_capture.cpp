@@ -141,6 +141,17 @@ ViewportGraphCapture::~ViewportGraphCapture() noexcept
     Release();
 }
 
+bool ViewportGraphCapture::ReadPackage(const QString& path, QByteArray& outBytes)
+{
+    return ReadPackageBytes(path, outBytes) == true && outBytes.isEmpty() == false;
+}
+
+bool ViewportGraphCapture::EncodeLinear(foundation::Array<foundation::uint8>& outBytes) const noexcept
+{
+    return GetPhase() == renderer::RenderGraphCapturePhase::Complete &&
+           mCapture.Encode(outBytes) == graphics::rhi::RasterStatus::Ready;
+}
+
 bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                 graphics::rhi::SurfaceHandle surface,
                                 const ViewportRasterSource& source,
@@ -149,7 +160,9 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                 uint32 samples,
                                 QSize& outExtent,
                                 QString& outError,
-                                const QByteArray& sceneIdentity)
+                                const QByteArray& sceneIdentity,
+                                const QByteArray& frozenPackage,
+                                const QByteArray& generation)
 {
     Release();
     mError.clear();
@@ -178,8 +191,8 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
     // output resource and pass indices apply to it unchanged.
     mIsCaptureProfile = captureProfilePath.isEmpty() == false;
     const QString path = mIsCaptureProfile == true ? captureProfilePath : source.PackagePath;
-    QByteArray bytes;
-    if (ReadPackageBytes(path, bytes) == false)
+    QByteArray bytes = frozenPackage;
+    if (bytes.isEmpty() == true && ReadPackageBytes(path, bytes) == false)
     {
         outError = mIsCaptureProfile == true
                        ? QStringLiteral("No readable capture profile at %1; capture again to rebuild it.")
@@ -201,6 +214,15 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                        .arg(mIsCaptureProfile == true ? QStringLiteral("capture profile")
                                                       : QStringLiteral("runtime generation"),
                             QFileInfo(path).fileName());
+        Release();
+        return false;
+    }
+    const BorrowedView<const uint8> decodedGeneration = mPackage->GetGenerationIdentity();
+    if (generation.isEmpty() == false &&
+        (static_cast<usize>(generation.size()) != decodedGeneration.GetSize() ||
+         std::memcmp(generation.constData(), decodedGeneration.GetDataOrNull(), decodedGeneration.GetSize()) != 0))
+    {
+        outError = QStringLiteral("The capture package changed. Rebuild the selected graph and start a new run.");
         Release();
         return false;
     }

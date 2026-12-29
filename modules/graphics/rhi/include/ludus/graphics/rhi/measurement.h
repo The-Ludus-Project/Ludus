@@ -114,6 +114,10 @@ struct MeasurementAdapter final
     bool Software = false;
     /// Copied implementation details of the measured adapter, subject to backend availability.
     AdapterDriverInfo Driver{};
+    /// Browser-reported GPUAdapterInfo vendor, empty outside WebGPU or when withheld.
+    AdapterName WebGpuVendor{};
+    /// Browser-reported GPUAdapterInfo architecture, empty outside WebGPU or when withheld.
+    AdapterName WebGpuArchitecture{};
 };
 /// Copy backend adapter identity, without allocation/wait; owner-thread only.
 /// InvalidHandle preserves output; unavailable device states zero it. Ready may still contain

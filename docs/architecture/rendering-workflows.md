@@ -489,9 +489,9 @@ construction active. Four independent opaque half-planes close the openings.
 
 ### Send the double slit from CSG to LUSL
 
-**Proposed.** [Element expansion](../development/render-graph-authoring.md#expand-entities-into-elements)
-works on host records. The evaluated screen adapter in this example is
-[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+The [boundary provider](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+supplies the records of this section. The field estimator at its end is
+**proposed**, and [#4218](https://github.com/The-Ludus-Project/Ludus/issues/4218) qualifies the whole example.
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
 Never add the four lines as independent half-plane blockers.
@@ -511,20 +511,21 @@ Plane − Array(Strip) → Screen ──→ scene visibility ──────�
    and declare `KnifeEdgeData` with the three `float32x3` fields below
    in order. Keep the same declaration for all constructions.
 3. From the canvas menu choose **World Data → New World Data…**. Name the array
-   `DiffractionEdges`. In **Selection** match enabled geometry with
-   `DiffractionGeometry`. Under **Extraction** choose **Evaluated Geometry →
-   Enumerate Boundaries**, transform to **World** space and filter for
-   **Infinite Lines**. Require full coverage for the control. An unsupported
-   boundary must produce a diagnostic instead of vanishing from the result.
+   `DiffractionEdges`. In **Selection** match the **Analytic Surface** component
+   with the tag `DiffractionGeometry`. Under **Extraction** choose **Evaluated
+   Geometry → Enumerate Boundaries**, transform to **World** space and add the
+   condition **Domain** equal to 1, an infinite line. Require full coverage for
+   the control. An unsupported shape produces a diagnostic instead of vanishing
+   from the result.
 4. In **Output Layout** choose `KnifeEdgeData` under **Array of**.
    In **Mapping** drag from the extracted **Boundary** element. The
    Transform on the root cannot supply four different edge positions.
 
 | Record field | Source | Meaning |
 | --- | --- | --- |
-| `OriginWorld` | `Boundary.OriginWorld` | Point at local slit coordinate v = 0, in metres |
-| `DirectionWorld` | `Boundary.DirectionWorld` | Unit vector along the common slit axis |
-| `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` | Unit vector from the edge into the opaque region |
+| `OriginWorld` | `Origin` | Point at local slit coordinate v = 0, in metres |
+| `DirectionWorld` | `Direction` | Unit vector along the common slit axis |
+| `CoveredDirectionWorld` | `CoveredDirection` | Unit vector from the edge into the opaque region |
 
 Keep **World → Inputs Changed** in **Scheduling**. In the packed records below the
 tabs expect one match, four extracted lines and four active records. For the
