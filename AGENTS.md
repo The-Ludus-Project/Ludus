@@ -519,6 +519,17 @@ rejects the explicit `== true`/`== false` style.
   satisfy is an engine defect: fix the owner and add a regression that checks
   the built-in content against it, rather than asking users to work around it.
 
+### Record changes that projects must follow
+
+- When a change stops existing game projects from building or loading, or changes
+  their results until someone edits them, add a line to one of its commit messages:
+  `Project-Change: <what stops working and what to edit>`. Name the diagnostic or
+  setting, keep it on one line, and link the migration guide if there is one.
+- Published SDK release notes list these lines first
+  (`scripts/python/sdk_release.py changes`). Omit the line for changes that need no
+  project edit or that a tool migrates automatically. Whether one is needed is a
+  review decision; no check infers it.
+
 ### Public SDK documentation
 
 - Treat documentation as part of every new feature. Include appropriate Doxygen
