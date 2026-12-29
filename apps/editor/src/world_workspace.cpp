@@ -5998,11 +5998,11 @@ void WorldWorkspace::RenderInspector()
                         // show the name a person gave them, and keep the key in the item's tooltip.
                         const QString key = isEntity == true ? Document_.GetEntityKey(entry)
                                                              : entry.value(QStringLiteral("id")).toString();
-                        const QString label = isEntity == true ? Document_.GetEntityLabel(entry) : key;
+                        const QString referenceLabel = isEntity == true ? Document_.GetEntityLabel(entry) : key;
                         const QString name =
                             entry.value(isEntity == true ? QStringLiteral("name") : QStringLiteral("label")).toString();
-                        names.append(name.isEmpty() == true ? label : name);
-                        labels.append(label);
+                        names.append(name.isEmpty() == true ? referenceLabel : name);
+                        labels.append(referenceLabel);
                         keys.append(key);
                     }
                     const QStringList choiceNames = MakeChoiceNames(names, labels);
