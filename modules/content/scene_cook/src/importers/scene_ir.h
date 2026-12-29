@@ -20,6 +20,7 @@
 #include <ludus/content/scene_format/material.h>
 #include <ludus/content/scene_format/material_program.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/strings/string.hpp>
@@ -98,10 +99,10 @@ struct IrTexture final
     bool IsInverted = false;
     bool IsRepeated = true;
     /// The source reflects every second repeat along u or v (glTF MIRRORED_REPEAT); set only when IsRepeated.
-    bool IsMirrored[IR_TEXTURE_AXIS_COUNT] = {false, false};
+    foundation::StaticArray<bool, IR_TEXTURE_AXIS_COUNT> IsMirrored{};
     /// Copies of the image baked along u and v, 1 or 2. The second copy is reflected when IsMirrored,
     /// and the coordinates of every mesh that samples the texture are divided by the count.
-    uint32 CopyCount[IR_TEXTURE_AXIS_COUNT] = {1, 1};
+    foundation::StaticArray<uint32, IR_TEXTURE_AXIS_COUNT> CopyCount{{1, 1}};
     /// A PBRT float texture occupies a separate declaration namespace from spectrum textures.
     bool IsScalar = false;
     /// Source location of the declaration.

@@ -409,7 +409,9 @@ constexpr uint32 GL_MIRRORED_REPEAT = 33648;
 constexpr std::string_view QUADRANT_IMAGE =
     R"({"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC"})";
 constexpr uint32 QUADRANT_EXTENT = 2;
-constexpr uint32 QUADRANT_RGB[QUADRANT_EXTENT][QUADRANT_EXTENT] = {{0xff0000, 0x00ff00}, {0x0000ff, 0xffffff}};
+/// Colors by row, then column.
+constexpr ludus::foundation::StaticArray<ludus::foundation::StaticArray<uint32, QUADRANT_EXTENT>, QUADRANT_EXTENT>
+    QUADRANT_RGB{{{{0xff0000, 0x00ff00}}, {{0x0000ff, 0xffffff}}}};
 /// Three positions, then UVs (-1,-1) (2,-1) (-1,2): one and a half reflected cells around the origin.
 constexpr std::string_view WIDE_UV_BUFFER =
     "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAvwAAgL8AAABAAACAvwAAgL8AAABA";
@@ -430,15 +432,15 @@ std::string MakeTexturedTriangles(std::span<const std::string_view> buffers, std
         const std::string position = std::to_string(i * 2);
         const std::string texcoord = std::to_string(i * 2 + 1);
         const std::string buffer = std::to_string(i);
-        primitives += separator + R"({"attributes":{"POSITION":)" + position + R"(,"TEXCOORD_0":)" + texcoord +
-                      R"(},"material":)" + buffer + "}";
-        data += separator + R"({"byteLength":60,"uri":"data:application/octet-stream;base64,)" +
-                std::string(buffers[i]) + R"("})";
-        views += separator + R"({"buffer":)" + buffer + R"(,"byteLength":36},{"buffer":)" + buffer +
-                 R"(,"byteOffset":36,"byteLength":24})";
-        accessors += separator + R"({"bufferView":)" + position +
-                     R"(,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":)" + texcoord +
-                     R"(,"componentType":5126,"count":3,"type":"VEC2"})";
+        primitives.append(separator).append(R"({"attributes":{"POSITION":)").append(position);
+        primitives.append(R"(,"TEXCOORD_0":)").append(texcoord).append(R"(},"material":)").append(buffer).append("}");
+        data.append(separator).append(R"({"byteLength":60,"uri":"data:application/octet-stream;base64,)");
+        data.append(buffers[i]).append(R"("})");
+        views.append(separator).append(R"({"buffer":)").append(buffer).append(R"(,"byteLength":36},{"buffer":)");
+        views.append(buffer).append(R"(,"byteOffset":36,"byteLength":24})");
+        accessors.append(separator).append(R"({"bufferView":)").append(position);
+        accessors.append(R"(,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":)").append(texcoord);
+        accessors.append(R"(,"componentType":5126,"count":3,"type":"VEC2"})");
     }
     return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
            R"("meshes":[{"primitives":[)" +
@@ -451,16 +453,23 @@ std::string MakeSampler(uint32 wrapS, uint32 wrapT)
     return R"({"wrapS":)" + std::to_string(wrapS) + R"(,"wrapT":)" + std::to_string(wrapT) + "}";
 }
 
+/// Texels and wrap mode along one texture axis.
+struct WrappedAxis final
+{
+    uint32 Extent = 0;
+    uint32 Mode = GL_REPEAT;
+};
+
 /// Texel that nearest sampling selects, written from the glTF 2.0 / OpenGL wrap definitions rather than the importer.
-uint32 WrapTexel(float64 coordinate, uint32 extent, uint32 mode)
+uint32 WrapTexel(float64 coordinate, const WrappedAxis& axis)
 {
     const float64 tile = std::floor(coordinate);
     float64 fraction = coordinate - tile;
-    if (mode == GL_MIRRORED_REPEAT && std::fmod(std::fabs(tile), 2.0) == 1.0)
+    if (axis.Mode == GL_MIRRORED_REPEAT && std::fmod(std::fabs(tile), 2.0) == 1.0)
     {
         fraction = 1.0 - fraction;
     }
-    return static_cast<uint32>(fraction * extent);
+    return static_cast<uint32>(fraction * axis.Extent);
 }
 
 /// Compare a cooked triangle with the authored sampler on a grid of points that avoids texel borders.
@@ -482,7 +491,7 @@ void CheckAuthoredSampling(const ludus::resources::SceneMesh& mesh,
             const float64 s = (i + OFFSET) / STEPS;
             const float64 t = (j + OFFSET) / STEPS;
             // Object position (s, t) carries authored UV (-1 + 3s, -1 + 3t); interpolate the cooked UV there.
-            float64 cooked[UV_AXES] = {0.0, 0.0};
+            ludus::foundation::StaticArray<float64, UV_AXES> cooked{};
             for (usize corner = 0; corner < 3; ++corner)
             {
                 const ludus::foundation::math::Vector3& position = mesh.Positions[corner];
@@ -490,13 +499,13 @@ void CheckAuthoredSampling(const ludus::resources::SceneMesh& mesh,
                 cooked[0] += weight * static_cast<float64>(mesh.Texcoords[corner].X);
                 cooked[1] += weight * static_cast<float64>(mesh.Texcoords[corner].Y);
             }
-            const uint32 x = WrapTexel(cooked[0], texture.Width, GL_REPEAT);
-            const uint32 y = WrapTexel(cooked[1], texture.Height, GL_REPEAT);
+            const uint32 x = WrapTexel(cooked[0], { .Extent = texture.Width });
+            const uint32 y = WrapTexel(cooked[1], { .Extent = texture.Height });
             const usize texel = (usize{y} * texture.Width + x) * ludus::content::scene_format::TEXEL_BYTES;
             const uint32 actual = uint32{texture.Pixels[texel]} << 16 | uint32{texture.Pixels[texel + 1]} << 8 |
                                   uint32{texture.Pixels[texel + 2]};
-            const uint32 column = WrapTexel(UV_ORIGIN + UV_SPAN * s, QUADRANT_EXTENT, wrapS);
-            const uint32 row = WrapTexel(UV_ORIGIN + UV_SPAN * t, QUADRANT_EXTENT, wrapT);
+            const uint32 column = WrapTexel(UV_ORIGIN + UV_SPAN * s, { .Extent = QUADRANT_EXTENT, .Mode = wrapS });
+            const uint32 row = WrapTexel(UV_ORIGIN + UV_SPAN * t, { .Extent = QUADRANT_EXTENT, .Mode = wrapT });
             CAPTURE(s, t, x, y, column, row);
             REQUIRE(actual == QUADRANT_RGB[row][column]);
             ++compared;
@@ -520,7 +529,7 @@ void ImportTextured(const std::string& document, ludus::resources::SceneDefiniti
 
 TEST_CASE("glTF mirrored-repeat samplers keep their reflection on each axis", "[scene_cook][gltf][mirrored]")
 {
-    const std::string_view buffers[] = {WIDE_UV_BUFFER};
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
     for (const uint32 wrapS : {GL_REPEAT, GL_MIRRORED_REPEAT})
     {
         for (const uint32 wrapT : {GL_REPEAT, GL_MIRRORED_REPEAT})
@@ -554,7 +563,7 @@ TEST_CASE("glTF mirrored-repeat samplers keep their reflection on each axis", "[
 TEST_CASE("glTF mirrored cells are baked only for materials whose coordinates leave the tile",
           "[scene_cook][gltf][mirrored]")
 {
-    const std::string_view buffers[] = {WIDE_UV_BUFFER, UNIT_UV_BUFFER};
+    const ludus::foundation::StaticArray<std::string_view, 2> buffers{{WIDE_UV_BUFFER, UNIT_UV_BUFFER}};
     ludus::resources::SceneDefinition scene;
     std::string report;
     ImportTextured(MakeTexturedTriangles(
@@ -593,7 +602,7 @@ TEST_CASE("glTF mirrored cells are baked only for materials whose coordinates le
 
 TEST_CASE("glTF mirrored wrapping beside a clamped map is reported with its material", "[scene_cook][gltf][mirrored]")
 {
-    const std::string_view buffers[] = {WIDE_UV_BUFFER};
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
     ludus::resources::SceneDefinition scene;
     std::string report;
     ImportTextured(MakeTexturedTriangles(

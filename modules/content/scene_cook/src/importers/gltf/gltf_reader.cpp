@@ -597,6 +597,9 @@ struct MeshPlacement final
     math::Matrix4d Transform = math::Matrix4d::Identity();
 };
 
+/// Textures of one IR material that the cook can store.
+constexpr usize COOKED_TEXTURE_SLOT_COUNT = 5;
+
 /// One flag for each texture coordinate axis, u then v.
 using TextureAxes = foundation::StaticArray<bool, IR_TEXTURE_AXIS_COUNT>;
 
@@ -2436,11 +2439,11 @@ Status GltfReader::bakeMirroredMaterial(usize index,
 {
     outIsDoubled = {};
     IrMaterial& material = mScene.Materials[index];
-    uint32* const textures[] = {&material.BaseColourTexture,
-                                &material.MetallicTexture,
-                                &material.RoughnessTexture,
-                                &material.NormalTexture,
-                                &material.EmissionTexture};
+    const foundation::StaticArray<uint32*, COOKED_TEXTURE_SLOT_COUNT> textures{{&material.BaseColourTexture,
+                                                                                &material.MetallicTexture,
+                                                                                &material.RoughnessTexture,
+                                                                                &material.NormalTexture,
+                                                                                &material.EmissionTexture}};
     bool isEveryTextureRepeated = true;
     bool isMirrorVisible = false;
     for (const uint32* texture : textures)
