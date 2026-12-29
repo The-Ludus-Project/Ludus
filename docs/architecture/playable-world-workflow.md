@@ -199,7 +199,11 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
+project source tree. Its application menu shows the project's name. macOS
+keeps an app's preferences under its bundle identifier, which Release derives
+from that name (`org.ludus.game.courtyard` for a project named `courtyard`), so
+two games stay separate. Renaming the project makes the next package a new app
+to macOS. `build-info.json` records the SDK and target identities,
 World and start digests, and the exact runtime snapshot digest.
 
 **Review gap for bound graphs.** The player can come from an explicit
