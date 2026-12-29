@@ -143,6 +143,7 @@ ludus_procedural_storage_tests
 ludus_project_explorer_tests
 ludus_reflection_generator_tests
 ludus_reflection_tests
+ludus_region_tests
 ludus_render_callback_worker_tests
 ludus_render_callbacks_tests
 ludus_render_graph_bindings

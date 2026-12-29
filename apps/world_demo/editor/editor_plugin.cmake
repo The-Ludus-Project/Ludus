@@ -6,6 +6,8 @@
 set(world_demo_editor_directory "${CMAKE_CURRENT_LIST_DIR}")
 add_library(ludus_editor_world_demo OBJECT
     "${world_demo_editor_directory}/building_preview.cpp"
+    "${world_demo_editor_directory}/plan_grid.cpp"
+    "${world_demo_editor_directory}/region_preview.cpp"
     "${world_demo_editor_directory}/internal/world_demo_editor.h"
     "${world_demo_editor_directory}/world_demo_editor.cpp"
     "${world_demo_editor_directory}/internal/world_demo_adapter.h"
@@ -24,6 +26,7 @@ target_compile_definitions(ludus_editor_world_demo PRIVATE QT_NO_KEYWORDS QT_NO_
 target_link_libraries(ludus_editor_world_demo
     PUBLIC
         ludus_building_world
+        ludus_region_world
         ludus_world_demo_model
         ludus_world_render_items
         # The Scatter tab stages room scatter on the generation executor (Generation P1).

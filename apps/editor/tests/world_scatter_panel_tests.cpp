@@ -7,6 +7,7 @@
 // (https://dcascaval.github.io/lineage-based-cad-referencing-pldi23.pdf).
 
 #include "internal/building_preview.h"
+#include "internal/region_preview.h"
 #include "internal/world.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_demo_support.h"
@@ -1039,4 +1040,68 @@ TEST_CASE("Courtyard links checks to clearance and forgets the old revision on r
     example->setCurrentText(QStringLiteral("Skip a route step"));
     CHECK(status->text().contains(QStringLiteral("Invalid route step at (8, 1)")) == true);
     CHECK(publish->isEnabled() == false);
+}
+
+TEST_CASE("The regional trial names the boundary to repair and keeps the accepted World",
+          "[editor][world][world-demo][scatter]")
+{
+    QWidget owner;
+    QDialog* preview = CreateRegionPreview(owner);
+    preview->show();
+    QApplication::processEvents();
+    QComboBox* example = Find<QComboBox>(*preview, QStringLiteral("regionExample"));
+    QCheckBox* eastFirst = Find<QCheckBox>(*preview, QStringLiteral("regionEastFirst"));
+    QCheckBox* hold = Find<QCheckBox>(*preview, QStringLiteral("regionHold"));
+    QPushButton* restore = Find<QPushButton>(*preview, QStringLiteral("regionRestore"));
+    QPushButton* publish = Find<QPushButton>(*preview, QStringLiteral("regionPublish"));
+    QLabel* status = Find<QLabel>(*preview, QStringLiteral("regionStatus"));
+    QTableWidget* candidate = Find<QTableWidget>(*preview, QStringLiteral("regionCandidate"));
+    QTableWidget* world = Find<QTableWidget>(*preview, QStringLiteral("regionWorld"));
+    constexpr int NEAR_ROW = 9;
+    constexpr int FAR_ROW = 13;
+    constexpr int WEST_COLUMN = 15;
+    constexpr int EAST_COLUMN = 16;
+    const QString road = QStringLiteral("•");
+    REQUIRE(status->text().contains(QStringLiteral("Accepted candidate")) == true);
+    REQUIRE(world->item(NEAR_ROW, EAST_COLUMN)->text() == road);
+
+    for (const bool isEastFirst : {false, true})
+    {
+        eastFirst->setChecked(isEastFirst);
+        example->setCurrentText(QStringLiteral("Leave no common crossing"));
+        CHECK(publish->isEnabled() == false);
+        CHECK(status->text().contains(QStringLiteral("Tiles 0 and 1 have no common crossing")) == true);
+        CHECK(status->text().contains(QStringLiteral("The west can use 1 and the east can use 2")) == true);
+        CHECK(candidate->item(NEAR_ROW, EAST_COLUMN)->toolTip().contains(QStringLiteral("closed")) == true);
+        CHECK(candidate->item(FAR_ROW, WEST_COLUMN)->toolTip().contains(QStringLiteral("closed")) == true);
+        CHECK(candidate->item(NEAR_ROW, WEST_COLUMN)->toolTip().contains(QStringLiteral("closed")) == false);
+        CHECK(world->item(NEAR_ROW, EAST_COLUMN)->text() == road);
+        restore->click();
+        CHECK(publish->isEnabled() == true);
+    }
+
+    example->setCurrentText(QStringLiteral("Leave one common crossing"));
+    CHECK(status->text().contains(QStringLiteral("Crossing 2 suits both tiles")) == true);
+    hold->setChecked(true);
+    CHECK(status->text().contains(QStringLiteral("Waiting for tile 0")) == true);
+    CHECK(publish->isEnabled() == false);
+    CHECK(world->item(NEAR_ROW, EAST_COLUMN)->text() == road);
+    hold->setChecked(false);
+    REQUIRE(publish->isEnabled() == true);
+    publish->click();
+    CHECK(world->item(NEAR_ROW, EAST_COLUMN)->text() != road);
+    CHECK(world->item(FAR_ROW, EAST_COLUMN)->text() == road);
+
+    const auto expect = [&](const QString& name, const QString& message) {
+        example->setCurrentText(name);
+        CHECK(status->text().contains(message) == true);
+        CHECK(publish->isEnabled() == false);
+        CHECK(world->item(FAR_ROW, EAST_COLUMN)->text() == road);
+    };
+    expect(QStringLiteral("Cut off the western junction"), QStringLiteral("cannot reach junction 3 at (8, 7)"));
+    expect(QStringLiteral("Widen lots, landmark by lot"), QStringLiteral("No lot matches assignment 8 at anchor 7"));
+    expect(QStringLiteral("Two equal landmark lots"), QStringLiteral("Several lots match assignment 8 at anchor 7"));
+    expect(QStringLiteral("No matching landmark lot"), QStringLiteral("No lot matches assignment 8 at anchor 7"));
+    expect(QStringLiteral("Shorten the street"), QStringLiteral("0 of the required edges on street 5"));
+    expect(QStringLiteral("Draw a lot over the notch"), QStringLiteral("leaves the block at (18, 2)"));
 }
