@@ -40,6 +40,7 @@
 
 namespace ludus::editor
 {
+struct CpuGraphImage;
 /// Work admitted by a graph preview tick. In-flight frames are always serviced.
 enum class RenderGraphPreviewWork : foundation::uint8
 {
@@ -293,6 +294,11 @@ public:
     [[nodiscard]] QSize GetTargetSize() const noexcept;
     /// Stop new submissions at a frame boundary. Work already submitted still drains.
     void SetPaused(bool isPaused);
+    /// Publish the paused CPU image and its raw attachments without changing the live GPU generation.
+    void PresentCpuStep(const CpuGraphImage& image,
+                        const GraphFrameOrigin& origin,
+                        const graphics::renderer::ViewDescription& view);
+    [[nodiscard]] bool HasCpuStep() const noexcept;
     [[nodiscard]] bool IsPaused() const noexcept;
     /// Request one submission, waiting for the selected generation and World revision to become drawable.
     /// Returns false outside pause, while a frame is in flight or if the request cannot run.

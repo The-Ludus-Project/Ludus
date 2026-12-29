@@ -732,6 +732,12 @@ public:
     {
         return mPreviewOrNull;
     }
+    /// Select only the shader helper and compiler. A CPU build never requires a GPU profile or worker.
+    [[nodiscard]] LUDUS_INLINE const ToolingPaths& GetCpuBuildTools(QStringList& inoutArguments) const
+    {
+        appendShaderToolArguments(inoutArguments);
+        return mTooling;
+    }
     /// Shared World graph controls in native GPU builds.
     [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
     {

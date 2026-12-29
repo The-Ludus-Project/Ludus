@@ -2762,13 +2762,28 @@ World, even with Properties hidden.
 4. Choose **Resume** to return to live rendering. Closing the panel alone
    leaves the graph paused.
 
+For an explicit CPU step, choose **Step on CPU…** in the same menu or
+inspector. Review the selected graph and its shader sources before choosing
+**Run on CPU**. The Editor runs compiled native code with your permissions.
+It builds a private snapshot of the selected World binding's saved graph or,
+without a binding, the open graph draft. A successful GPU build is unnecessary.
+No graph file or device preference changes. The ordinary **Step** and
+**Resume** commands still use the viewport GPU.
+
+The inspector shows compilation and pass progress. **Cancel CPU step** keeps
+the prior frame and its raw values. Repeat **Step on CPU…** to advance the
+same graph's history once. A change of graph, World, camera or drawable size
+starts a fresh sequence. A rejected requirement names the pass and a repair.
+For example, a hardware inline ray query needs a capable GPU. Select a portable
+ComputeBvh or TriangleLoop configuration to run on CPU.
+
 Values come from the graph attachments before the viewer applies exposure,
 range mapping or overlays. RGBA8Unorm shows the stored bytes and normalized
 channels. Depth32Float shows depth and its exact bits. A display-encoded
 target already contains the graph's display transform. Inspect a linear
 intermediate to see the values before that transform. Discarded or overwritten
-attachments show a reason and a repair in their row. The native reader
-cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
+attachments show a reason and a repair in their row. CPU steps also expose RGBA16Float and RGBA32Float values and their stored bits.
+The GPU reader cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
 an RGBA8Unorm target in the graph and account for its eight-bit precision.
 Buffers have no pixel coordinates. Pixel reads run only while paused.
 
@@ -5920,6 +5935,19 @@ for output channels and [paired reproduction](benchmark-scenes.md#reproduce-the-
 for the exact dimensions and seeds.
 
 #### Capture the render graph
+
+For one CPU frame, open **Capture images**, choose **Render graph · CPU** as the source, set **Long side** and choose **Capture**.
+Confirm only reviewed native shaders. This freezes the current World and
+camera, uses the same configuration and output as [Step on CPU](#pause-the-world-graph-and-inspect-a-pixel)
+and leaves the live viewport alone. **Stop** cancels the run. **Save…** writes
+the displayed frame as a PNG. Use the paused inspector to read raw pixels
+or advance an accumulation.
+
+The native preview build uses the project's selected SDK, Slang compiler
+and a host C++ compiler. Start with **Visibility + secondary rays — barebones**
+and offscreen exports. The [CPU executor limits](../modules/graphics/render-graph-cpu.md#baseline-gaps)
+apply, including opaque static raster geometry. CPU graph execution runs
+the authored shaders. Use **RT1 reference** for the independent path tracer.
 
 In the native editor, the **Render graph** source runs the World viewport's
 render graph, with its package and output, to the requested samples per pixel at

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from ludus_tools.errors import ToolingError
-from ludus_tools.render_graph_cpu_run import run_graph, select_frame
+from ludus_tools.render_graph_cpu_run import prepare_editor_frame, run_graph, select_frame
 
 
 class SelectedFrameTests(unittest.TestCase):
@@ -17,6 +17,16 @@ class SelectedFrameTests(unittest.TestCase):
         for executor, trusted in [('auto', True), ('cpu', False)]:
             with self.assertRaises(ToolingError):
                 run_graph('missing', 'unused', executor=executor, trust_source=trusted, sdk='', compiler='')
+
+    def test_editor_only_compiles_trusted_source_in_a_new_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'host'
+            with self.assertRaisesRegex(ToolingError, 'trust'):
+                prepare_editor_frame('missing', output, width=1, height=1, trust_source=False)
+            self.assertFalse(output.exists())
+            output.mkdir()
+            with self.assertRaisesRegex(ToolingError, 'fresh private'):
+                prepare_editor_frame('missing', output, width=1, height=1, trust_source=True)
 
     def test_serial_position_does_not_replace_semantic_edges(self):
         target = {'format': 'RGBA16Float', 'extent': [4, 4], 'samples': 1}
