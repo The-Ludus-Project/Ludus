@@ -71,6 +71,7 @@ for content changes. Module/sample/tool READMEs link to these owners.
 - [LTC table fitting and accuracy](development/ltc-table.md)
 - [Ludus Wiki: development and publication](development/wiki.md)
 - [ludus-tools](development/host-tools.md)
+- [Make a two-shot sequence](wiki/guides/first-sequence.md)
 - [Memory Phase 0: Trace Prerequisites and Baselines](development/memory-phase-0.md)
 - [Memory Phase 1: Domain Counters, Registry and Gauges](development/memory-phase-1.md)
 - [Mobile support implementation plan](development/mobile-support-plan.md)
