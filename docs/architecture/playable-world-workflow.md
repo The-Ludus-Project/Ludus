@@ -185,8 +185,23 @@ app from its own window. A fixed camera and additional control schemes can join
 the same start, session, behavior and package contracts as they qualify.
 
 For a built-in Raster World on macOS, use a saved version-2 project and choose
-**Release → Package Release → macos-world-release**. Select a macOS Release SDK
-with `PlayableWorldRaster`. A World with Interact Behavior also needs the SDK's
+**Release → Package Release → macos-world-release**. The package needs a macOS
+Release SDK with `PlayableWorldRaster`. **New Project** selects a Development SDK
+only, so prepare a Release one before the first package. The first run builds
+the engine.
+
+```sh
+ludus project repair /path/to/MyRoom --tools /path/to/Ludus --profile macos-clang-release
+```
+
+This saves the Release SDK in the project's local settings and keeps the
+Development one. Leave **SDK** empty in the dialog to use it, or enter another
+Release SDK's folder. If `ludus` is not installed, see
+[Equivalent CLI creation](../wiki/getting-started/first-project.md#equivalent-cli-creation).
+[#4655](https://github.com/The-Ludus-Project/Ludus/issues/4655) tracks preparing
+it from the dialog.
+
+A World with Interact Behavior also needs the SDK's
 optional Behavior provider. The dialog shows the saved Starting World and
 spawn from Play Settings. **Save and Continue** writes pending edits for that
 World and the open script before preparing the package. **Cancel** keeps the
