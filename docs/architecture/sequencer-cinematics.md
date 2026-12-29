@@ -1238,6 +1238,20 @@ World**. Each case checks that the World document and file stay unchanged.
 The `[sequence-viewport]` case renders on the device: it checks that tracked poses
 reach the pixels, that a hidden object disappears and that the last image survives
 a failed edit. It needs `portable-raster`; the evidence so far is lavapipe.
+[#4503](https://github.com/The-Ludus-Project/Ludus/issues/4503) tracks the
+physical Vulkan, Metal, D3D12 and WebGPU object-track gaps.
+
+In batch [52477526652](https://github.com/The-Ludus-Project/Ludus/actions/runs/52477526652)
+(`e4ea8521f`, containing PR #4364 merge `6edffaa76`), the Linux Editor job
+passed `ludus_gameplay_sequencer_tests`, `ludus_sequence_format_tests`,
+`ludus_sequence_content_tests`, `ludus_runtime_sequence_capture_tests`,
+`ludus_player_sequence_tests`, `ludus_editor_world_sequence_rebind` and
+`ludus_editor_world_sequence_timeline`, and the Development and SDK job passed
+the installed-SDK consumer (`ExerciseInstalledSequencer()`, including
+`ExerciseInstalledSceneExtraction()`). All four Linux ASan/UBSan shards,
+formatting, static analysis, browser software GPU tests, Windows MSVC/D3D12
+jobs and the macOS native/oracle jobs also passed; `native / macOS ASan and
+UBSan` was cancelled, so promotion to `main` remains pending.
 
 The generator tests reopen saved clips and compare nine quarter-second
 samples from the capture plan with the World preview. They cover a manually
@@ -1256,8 +1270,9 @@ comparison helps. Automated pose checks cannot answer those questions.
 These author trials from the SQ2 plan need people and have not been run: spatial
 motion traces and trajectory scrubbing, spatial markers, low-resolution scrubbing,
 performed motion, adjustable drag precision, coupled dolly and zoom, paint-style
-muting, and density or overview strips. Add one only after authors report the
-problem it addresses.
+muting, and density or overview strips. They are tracked in
+[#4504](https://github.com/The-Ludus-Project/Ludus/issues/4504); add one only
+after authors report the problem it addresses.
 
 ## Integration and ownership
 
