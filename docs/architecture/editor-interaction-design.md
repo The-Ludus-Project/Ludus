@@ -14,7 +14,7 @@ owns their user interaction. Existing functionality remains documented in the
 Native: OS decoration + platform menu conventions
 Browser: app container, without simulated OS title bar
 
-Project / document / save state       Save   useful context actions   Search
+Project / document / save state       Same command groups on every tab   Search
 +--------------------------------------------------+-------------------+
 | Active document tabs                             | Inspector         |
 |                                                  | when applicable   |
@@ -28,11 +28,24 @@ Project / document / save state       Save   useful context actions   Search
 ```
 
 The drawing describes roles, not fixed sizes or a promise of a particular viewport layout.
-Menus retain common commands, View tool windows and Window → Reset Window Layout. The context strip presents
-frequent actions for the current task; native-only actions do not consume a
-permanently disabled browser row. Advanced commands remain discoverable through
-stable menus and command search. Context menus and shortcuts provide faster
-access without being the only way to find an action.
+Menus retain common commands, View tool windows and Window → Reset Window Layout. The main toolbar row keeps
+the same commands in the same places on every document tab, so switching tabs
+never moves a button. Commands that apply to one document sit in that document's
+own row or on its canvas. A group that applies only sometimes, such as the Live
+Play session's, appears after every other group. Native-only actions do not
+consume a permanently disabled browser row. Advanced commands remain discoverable
+through stable menus and command search. Context menus and shortcuts provide
+faster access without being the only way to find an action. The
+[workspace guide](../development/editor-workspace.md#workspace-layout) lists the
+current groups.
+
+An earlier version swapped in a Render Graph strip with the active tab. It was
+replaced because the row moved on each switch, while graph commands also apply
+from the World that previews the graph. Thanks to Jorge Arango,
+[Thoughts on the Office 12 UI](https://www.jarango.com/2005/09/14/thoughts-on-the-office-12-ui/)
+(2005), for describing both the appeal of a ribbon filtered by task and the
+learning cost when tabs and menus behave differently within one product. Ludus
+keeps the menus and puts context beside the document instead of adopting a ribbon.
 
 Native windows retain OS decoration and macOS menu conventions. Browser windows
 use the website/application container without a second imitation title bar.
@@ -334,8 +347,8 @@ the workspace guide owns the implemented behavior and limits.
 - Labels name data, tooltips explain consequences, and status reports state.
   Document draft, live session and imported artifact scopes remain visible.
   Applying live values and copying them to a draft are distinct operations.
-- Keep common actions visibly available; reduce cursor travel with contextual
-  tools and stable ordering. Allow user customization without dynamically moving
+- Keep common actions visibly available; reduce cursor travel with tools beside
+  the document or selection, and keep their order stable. Allow user customization without dynamically moving
   commands based on usage. Advanced options may be disclosed without hiding the
   next step of the main task.
 - Ordinary validation and progress remain in the workspace. Use Save/Discard/
