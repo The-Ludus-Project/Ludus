@@ -1065,12 +1065,22 @@ lights intersect every cell. A rounding margin protects tangencies. Assignment
 never depends on opaque depth or normals, so it also covers painter recipients.
 
 Each cell stores up to 32 ascending light indices in a fixed stride. Zero
-terminates a partial list; byte 255 marks overflow. Overflow and samples outside
-the box evaluate **all** admitted lights in stable order, preserving lighting
-instead of reducing quality. The reference view also evaluates all lights. `DirectLighting` evaluates that same
+terminates a partial list; byte 255 marks overflow. The renderer can encode an
+exact 128-bit mask inside the same stride when an overflowing cell contains
+fewer than all the admitted lights. A second byte of 255 identifies the mask,
+which starts at the next RGBA8 texel and is traversed in ascending light order.
+Older shaders still read the first byte and evaluate the full list. New shaders
+do the same for older payloads, cells containing all lights, and samples outside
+the box. The public `BuildLightClusters` inspection still returns the original
+index-list payload. `Counts` and overflow counters describe compact-list capacity.
+Empty cells skip direct evaluation.
+
+The reference view evaluates all lights. `DirectLighting` evaluates that same
 full list while retaining optimized geometry packets, isolating shading cost.
-`Counts` reports written entries, never attempted append counts. Empty cells
-skip direct evaluation. Overflow costs are observable and must be measured.
+Thanks to Michal Drobot, [*Improved Culling for Tiled and Clustered Rendering*,
+SIGGRAPH 2017, PDF pp. 15–18](https://www.activision.com/cdn/research/2017_Sig_Improved_Culling_final.pdf),
+for flat bit arrays. The overflow encoding uses the existing 3D cell membership
+and needs neither a depth-bin lookup nor subgroup operations.
 
 The portable GPU representation is a 64×64 nearest-sampled RGBA8 index texture
 (16 KiB), plus an 8800-byte fragment uniform containing the lights, existing

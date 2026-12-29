@@ -1,4 +1,7 @@
-#include <ludus/graphics/renderer/lighting.hpp>
+#include "internal/light_cluster_texture.h"
+
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/lighting_layout.h>
 
 #include <ludus/graphics/renderer/renderer.hpp>
 
@@ -526,16 +529,34 @@ rhi::RasterStatus SelectDirectLights(const DirectLight* lights, usize count, Lig
     output = result;
     return rhi::RasterStatus::Ready;
 }
-rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
-                                     const DirectLight* lights,
-                                     usize count,
-                                     LightClusters& output) noexcept
+namespace
 {
-    if (count > 128)
+constexpr usize CLUSTER_CELL_COUNT = usize{CLUSTER_GRID_EXTENT} * CLUSTER_GRID_EXTENT * CLUSTER_GRID_EXTENT;
+constexpr usize CLUSTER_MASK_BYTES = CLUSTER_MASK_WORDS * CLUSTER_TEXEL_BYTES;
+static_assert(sizeof(LightClusters::Counts) == CLUSTER_CELL_COUNT);
+static_assert(sizeof(LightClusters::Texels) == CLUSTER_CELL_COUNT * CLUSTER_CELL_BYTES);
+static_assert(sizeof(LightClusters::Texels) ==
+              usize{CLUSTER_TEXTURE_EXTENT} * CLUSTER_TEXTURE_EXTENT * CLUSTER_TEXEL_BYTES);
+static_assert(CLUSTERED_LIGHT_COUNT <= CLUSTER_MASK_BYTES * CLUSTER_MASK_BYTE_BITS);
+static_assert(CLUSTER_TEXEL_BYTES + CLUSTER_MASK_BYTES <= CLUSTER_CELL_BYTES);
+static_assert(CLUSTER_OVERFLOW_MASK_TAG > CLUSTERED_LIGHT_COUNT);
+
+// Thanks to Michal Drobot, "Improved Culling for Tiled and Clustered Rendering,"
+// SIGGRAPH 2017, PDF pp. 15-18, for flat bit arrays:
+// https://www.activision.com/cdn/research/2017_Sig_Improved_Culling_final.pdf
+// Keep the conservative 3D cells and encode only overflowing subsets as bitsets.
+// The legacy shader sees the first overflow tag and reads the complete light list.
+rhi::RasterStatus BuildLightClusterData(const LightClusterDescription& description,
+                                        const DirectLight* lightsOrNull,
+                                        usize count,
+                                        bool shouldEncodeMasks,
+                                        LightClusters& outClusters) noexcept
+{
+    if (count > CLUSTERED_LIGHT_COUNT)
     {
         return rhi::RasterStatus::CapacityExceeded;
     }
-    if ((count != 0 && lights == nullptr) || math::IsFinite(description.WorldToGrid) == false ||
+    if ((count != 0 && lightsOrNull == nullptr) || math::IsFinite(description.WorldToGrid) == false ||
         math::IsFinite(description.Bounds) == false || math::IsEmpty(description.Bounds))
     {
         return rhi::RasterStatus::InvalidDescription;
@@ -561,17 +582,17 @@ rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
     LightClusters result;
     for (usize i = 0; i < count; ++i)
     {
-        auto validated = lights[i];
+        DirectLight validated = lightsOrNull[i];
         if (NormalizeLight(validated) == false)
         {
             return rhi::RasterStatus::InvalidDescription;
         }
         usize at = 0;
-        while (at < result.Count && result.Lights[at].SourceId < lights[i].SourceId)
+        while (at < result.Count && result.Lights[at].SourceId < lightsOrNull[i].SourceId)
         {
             ++at;
         }
-        if (at < result.Count && result.Lights[at].SourceId == lights[i].SourceId)
+        if (at < result.Count && result.Lights[at].SourceId == lightsOrNull[i].SourceId)
         {
             return rhi::RasterStatus::InvalidDescription;
         }
@@ -587,7 +608,7 @@ rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
     // Adopt spatial grouping from the authors' abstract; this portable CPU grid uses
     // linear cells and conservative range spheres, without depth/normal pruning.
     // See docs/architecture/renderer-systems.md for capacity and overflow departures.
-    for (usize cell = 0; cell < 512; ++cell)
+    for (usize cell = 0; cell < CLUSTER_CELL_COUNT; ++cell)
     {
         const math::Vector3 coordinate{static_cast<float32>(cell % 8),
                                        static_cast<float32>((cell / 8) % 8),
@@ -596,6 +617,9 @@ rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
             description.Bounds.Min +
             math::Vector3{extent.X * coordinate.X / 8, extent.Y * coordinate.Y / 8, extent.Z * coordinate.Z / 8};
         const auto maximum = minimum + extent / 8.0F;
+        const usize cellStart = cell * CLUSTER_CELL_BYTES;
+        StaticArray<uint8, CLUSTER_MASK_BYTES> mask{};
+        usize intersections = 0;
         for (usize i = 0; i < count; ++i)
         {
             const auto& light = result.Lights[i];
@@ -633,26 +657,52 @@ rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
             {
                 continue;
             }
-            auto& written = result.Counts[cell];
-            if (written < 32)
+            if (intersections < CLUSTER_CELL_BYTES)
             {
-                result.Texels[cell * 32 + written] = static_cast<uint8>(i + 1);
-                ++written;
-                ++result.Assignments;
+                result.Texels[cellStart + intersections] = static_cast<uint8>(i + 1);
             }
-            else if (result.Overflow[cell] == false)
+            if (shouldEncodeMasks == true)
             {
-                result.Overflow[cell] = true;
-                ++result.OverflowCells;
+                const usize byteIndex = i / CLUSTER_MASK_BYTE_BITS;
+                mask[byteIndex] = static_cast<uint8>(mask[byteIndex] | (1U << (i % CLUSTER_MASK_BYTE_BITS)));
             }
+            ++intersections;
         }
-        if (result.Overflow[cell])
+        const usize written = math::Min(intersections, static_cast<usize>(CLUSTER_CELL_BYTES));
+        result.Counts[cell] = static_cast<uint8>(written);
+        result.Assignments += static_cast<uint32>(written);
+        if (intersections > CLUSTER_CELL_BYTES)
         {
-            result.Texels[cell * 32] = 255;
+            result.Overflow[cell] = true;
+            ++result.OverflowCells;
+            result.Texels[cellStart] = static_cast<uint8>(CLUSTER_OVERFLOW_TAG);
+            if (shouldEncodeMasks == true && intersections < count)
+            {
+                result.Texels[cellStart + 1] = static_cast<uint8>(CLUSTER_OVERFLOW_MASK_TAG);
+                for (usize i = 0; i < CLUSTER_MASK_BYTES; ++i)
+                {
+                    result.Texels[cellStart + CLUSTER_TEXEL_BYTES + i] = mask[i];
+                }
+            }
         }
     }
-    output = result;
+    outClusters = result;
     return rhi::RasterStatus::Ready;
+}
+} // namespace
+rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
+                                     const DirectLight* lightsOrNull,
+                                     usize count,
+                                     LightClusters& outClusters) noexcept
+{
+    return BuildLightClusterData(description, lightsOrNull, count, false, outClusters);
+}
+rhi::RasterStatus internal::BuildLightClusterTexture(const LightClusterDescription& description,
+                                                     const DirectLight* lightsOrNull,
+                                                     usize count,
+                                                     LightClusters& outClusters) noexcept
+{
+    return BuildLightClusterData(description, lightsOrNull, count, count > CLUSTER_CELL_BYTES, outClusters);
 }
 rhi::RasterStatus EvaluateLitBrdf(math::Vector3 baseColor,
                                   float32 metallic,
