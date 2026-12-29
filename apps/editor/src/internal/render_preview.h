@@ -700,6 +700,8 @@ private:
     EditorCameraController mFirstPersonCamera;
     gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
+    bool mHasPendingWalkGeometry = false;
+    void publishWalkGeometryForFrame() noexcept;
     foundation::float32 mLookSensitivity = 1;
     foundation::float32 mFlySpeed = 1;
     foundation::float32 mRasterExposureStops = 0;

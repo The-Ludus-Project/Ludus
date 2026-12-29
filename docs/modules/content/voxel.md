@@ -291,7 +291,10 @@ Play loads the saved triangles and their cell scale and World transform.
 In Explore as Player, a live edit stages drawing and collision together.
 Removing support lets the player fall. Adding cells through the player or
 the recovery spawn rejects the edit before it enters history. The previous
-scene remains usable. An empty grid supplies no support. Starting a new walk
+scene remains usable. Undo and redo stage restored cells against the same
+body before moving the history cursor. While the viewport prepares a
+replacement frame, movement pauses at the accepted pose. Earlier frames
+cannot publish new collision. An empty grid supplies no support. Starting a new walk
 still requires at least one colliding surface.
 
 An SDK client can pass each section to `WalkingController` as a
@@ -299,7 +302,9 @@ An SDK client can pass each section to `WalkingController` as a
 all sections of one closed grid and leave `Group` zero. Call
 `ReplaceStaticGeometry` with the full static scene after the chunk cache
 updates. It cooks all supplied sections, preserves the active walk on
-failure and rejects moving groups. See
+failure and rejects moving groups. For asynchronous drawing, call
+`StageStaticGeometry`, hold the pose fixed and call `PublishStaticGeometry`
+only for the matching completed frame. See
 [the collision design](../../architecture/voxel-worlds.md#draw-and-collide).
 
 The installed SDK exercise in `tests/sdk_consumer/voxel_play.cpp` cooks and

@@ -58,6 +58,9 @@ public:
                                  bool shouldPublishImmediately = true,
                                  foundation::uint64* outRequestedRevisionOrNull = nullptr);
 
+    /// Stage a history jump against a live player before the World commits its history cursor.
+    [[nodiscard]] bool ReplayEdits(const QVector<foundation::uint64>& revisions, bool isUndo, QString& outError);
+
     /// Publish a pending rebuild for candidateRevision into the active RenderScene.
     [[nodiscard]] bool
     TryPublishRebuild(foundation::uint64 candidateRevision, QString& outError, bool shouldSimulateFailure = false);
@@ -124,6 +127,8 @@ Q_SIGNALS:
     void PrivateCopyRequested();
 
 private:
+    [[nodiscard]] bool hasLiveCollider() const noexcept;
+    [[nodiscard]] bool acceptLiveEdit(VoxelEditSession&& candidate, QString& outError);
     void applyFromControls();
     void updateRegionVisibility();
     void refreshPalette();

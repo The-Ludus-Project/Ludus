@@ -76,11 +76,11 @@ StartStatus StartWorldWalk(const RenderScene& scene,
     return inoutWalk.Start({instances.GetData(), instances.GetSize()}, eyeWorld);
 }
 
-StartStatus RefreshWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept
+StartStatus StageWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept
 {
     Array<gameplay::traversal::StaticColliderInstance> instances;
     const StartStatus collected = CollectStaticColliders(scene, instances);
-    return collected == StartStatus::Ready ? inoutWalk.ReplaceStaticGeometry(instances.AsView()) : collected;
+    return collected == StartStatus::Ready ? inoutWalk.StageStaticGeometry(instances.AsView()) : collected;
 }
 
 StartStatus CookWorldWalk(const RenderScene& scene, gameplay::traversal::WalkingController& inoutWalk) noexcept

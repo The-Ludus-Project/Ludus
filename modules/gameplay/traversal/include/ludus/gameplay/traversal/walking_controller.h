@@ -223,6 +223,13 @@ public:
     [[nodiscard]] StartStatus
     ReplaceStaticGeometry(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
 
+    /// Prepare an edit while retaining the current colliders for queries. Failure also preserves any earlier
+    /// candidate. Hold the pose fixed until PublishStaticGeometry, another successful stage or Reset.
+    [[nodiscard]] StartStatus
+    StageStaticGeometry(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    /// Adopt the last successfully staged surfaces when their matching scene is drawable. No effect without a stage.
+    void PublishStaticGeometry() noexcept;
+
     /// Cook the instances and validate the dimensions and jump settings. On Ready, call Place to activate the new
     /// walk. Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
     [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances,
@@ -347,6 +354,7 @@ private:
 
     /// The permanent geometry, then one set per collider group.
     foundation::Array<ColliderSet> mColliders;
+    foundation::Array<ColliderSet> mStagedColliders;
     foundation::math::Vector3d mSpawnCenterWorld{};
     foundation::math::Vector3d mCenterWorld{};
     /// Lowest collider point; falling this far below it returns the player to the spawn.

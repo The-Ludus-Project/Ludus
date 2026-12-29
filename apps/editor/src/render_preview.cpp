@@ -789,7 +789,7 @@ bool RenderPreview::SetScene(const RenderScene& scene, bool isVoxelEdit)
     if (isVoxelEdit == true && mIsExploringFirstPerson == true)
     {
         using StartStatus = gameplay::traversal::WalkingController::StartStatus;
-        const StartStatus refreshed = RefreshWorldWalk(scene, mFirstPersonCollision);
+        const StartStatus refreshed = StageWorldWalk(scene, mFirstPersonCollision);
         if (refreshed != StartStatus::Ready)
         {
             Status_ = refreshed == StartStatus::SpawnObstructed
@@ -799,6 +799,12 @@ bool RenderPreview::SetScene(const RenderScene& scene, bool isVoxelEdit)
                                            "origin. Previous view and collision kept.");
             Q_EMIT Changed();
             return false;
+        }
+        mHasPendingWalkGeometry = OwnsDevice_;
+        if (mHasPendingWalkGeometry == false)
+        {
+            // A CPU-only preview has no asynchronous frame producer.
+            mFirstPersonCollision.PublishStaticGeometry();
         }
     }
     else
@@ -2047,6 +2053,7 @@ bool RenderPreview::BeginFirstPerson(const gameplay::camera::CameraSample& spawn
             break;
     }
     mFirstPersonCamera = camera;
+    mHasPendingWalkGeometry = false;
     mIsExploringFirstPerson = true;
     outError.clear();
     invalidateView();
@@ -2057,6 +2064,7 @@ void RenderPreview::EndFirstPerson()
     if (mIsExploringFirstPerson == true)
     {
         mIsExploringFirstPerson = false;
+        mHasPendingWalkGeometry = false;
         mFirstPersonCollision.Reset();
         invalidateView();
     }
@@ -2102,7 +2110,9 @@ void RenderPreview::AdvanceFirstPerson(math::Vector3 movementControls,
                                        bool shouldJump)
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    if (mIsExploringFirstPerson == false || math::IsFinite(speed) == false || speed <= 0)
+    // The candidate was admitted at the current pose. Keep it fixed while the last image is retained.
+    if (mIsExploringFirstPerson == false || mHasPendingWalkGeometry == true || math::IsFinite(speed) == false ||
+        speed <= 0)
     {
         return;
     }
@@ -2698,6 +2708,16 @@ void RenderPreview::SetProjectGraphProblem(const QString& problem)
         }
     }
 }
+void RenderPreview::publishWalkGeometryForFrame() noexcept
+{
+    if (mHasPendingWalkGeometry == true && HasCurrentSceneFrame() == true &&
+        mCompletedFrameIdentity.DeviceSerial == mDeviceSerial)
+    {
+        mFirstPersonCollision.PublishStaticGeometry();
+        mHasPendingWalkGeometry = false;
+    }
+}
+
 void RenderPreview::NotifyProjectFrame(const PreviewFrameIdentity& frame)
 {
     if (isDelegatingToProjectGraph() == true && OwnsDevice_ == true)
@@ -2714,6 +2734,7 @@ void RenderPreview::NotifyProjectFrame(const PreviewFrameIdentity& frame)
         ++Frames_;
         Status_ = QStringLiteral("World viewport updated.");
         const uint64 presentedFrame = Frames_;
+        publishWalkGeometryForFrame();
         Q_EMIT FrameReady();
         if (OwnsDevice_ == true && Frames_ == presentedFrame)
         {
@@ -2867,6 +2888,7 @@ void RenderPreview::Tick()
         {
             mPresentedShaders = mResources->Shaders;
         }
+        publishWalkGeometryForFrame();
         Q_EMIT FrameReady();
         // A receiver can stop/replace the preview at this transaction boundary.
         if (OwnsDevice_ == false || Frames_ != ownerFrame)
@@ -2919,6 +2941,7 @@ void RenderPreview::Tick()
                 };
                 mHasFrame = true;
                 ++Frames_;
+                publishWalkGeometryForFrame();
                 Q_EMIT FrameReady();
             }
             return;

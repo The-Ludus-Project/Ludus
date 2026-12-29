@@ -436,6 +436,38 @@ TEST_CASE("Delegated project graph notifications require matching device, revisi
     CHECK(preview.GetCompletedFrameIdentity().WorldRevision == worldRevisionB);
     CHECK(preview.GetCompletedFrameIdentity().ValidationRequest == attempt2);
     preview.EndValidationFrame(attempt2);
+
+    SECTION("Only the drawable revision releases a walk after the last support is removed")
+    {
+        RenderScene floor = MakeScene(QByteArrayLiteral("walk-floor"));
+        floor.Meshes[0].Positions = {{-2, 0, -2}, {0, 0, 2}, {2, 0, -2}};
+        floor.StaticColliderEntityIds.insert(floor.Objects[0].Id);
+        REQUIRE(preview.SetScene(floor) == true);
+        const PreviewFrameIdentity supported
+        {
+            .WorldRevision = preview.GetWorldRevision(),
+            .DeviceSerial = deviceSerial,
+            .SceneIdentity = floor.Identity,
+        };
+        preview.NotifyProjectFrame(supported);
+        ludus::gameplay::camera::CameraSample spawn = preview.GetVisibleCameraSample();
+        spawn.Pose.Position = {0, 1.6, 0};
+        QString error;
+        REQUIRE(preview.BeginFirstPerson(spawn, error) == true);
+        RenderScene hole = MakeScene(QByteArrayLiteral("walk-hole"));
+        REQUIRE(preview.SetScene(hole, true) == true);
+        preview.NotifyProjectFrame(supported);
+        preview.AdvanceFirstPerson({}, 0.1F, 1, false);
+        CHECK(preview.GetVisibleCameraSample().Pose.Position == spawn.Pose.Position);
+        preview.NotifyProjectFrame(
+        {
+            .WorldRevision = preview.GetWorldRevision(),
+            .DeviceSerial = deviceSerial,
+            .SceneIdentity = hole.Identity,
+        });
+        preview.AdvanceFirstPerson({}, 0.1F, 1, false);
+        CHECK(preview.GetVisibleCameraSample().Pose.Position.Y < spawn.Pose.Position.Y);
+    }
     preview.Stop();
 #else
     SKIP("Headless preview generation regression requires the native Linux preview");

@@ -292,6 +292,17 @@ WalkingController::StartStatus WalkingController::Cook(BorrowedView<const Static
 WalkingController::StartStatus
 WalkingController::ReplaceStaticGeometry(BorrowedView<const StaticColliderInstance> instances) noexcept
 {
+    const StartStatus staged = StageStaticGeometry(instances);
+    if (staged == StartStatus::Ready)
+    {
+        PublishStaticGeometry();
+    }
+    return staged;
+}
+
+WalkingController::StartStatus
+WalkingController::StageStaticGeometry(BorrowedView<const StaticColliderInstance> instances) noexcept
+{
     if (mIsPlaced == false || instances.IsValid() == false)
     {
         return StartStatus::GeometryUnavailable;
@@ -323,10 +334,24 @@ WalkingController::ReplaceStaticGeometry(BorrowedView<const StaticColliderInstan
     {
         return StartStatus::SpawnObstructed;
     }
-    mLowestWorldY = candidate.hasGeometry() == true ? candidate.mLowestWorldY : mCenterWorld.Y;
-    mColliders = Move(candidate.mColliders);
-    mIsGrounded = mVerticalSpeed <= 0 && cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable == true;
+    // build always makes a permanent set, even when the last triangle was removed.
+    mStagedColliders = Move(candidate.mColliders);
     return StartStatus::Ready;
+}
+
+void WalkingController::PublishStaticGeometry() noexcept
+{
+    if (mStagedColliders.IsEmpty() == true)
+    {
+        return;
+    }
+    mColliders = Move(mStagedColliders);
+    refreshLowestWorldY();
+    if (hasGeometry() == false)
+    {
+        mLowestWorldY = mCenterWorld.Y;
+    }
+    mIsGrounded = mVerticalSpeed <= 0 && cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable == true;
 }
 
 // An overlap cast alone cannot see a body entirely surrounded by filled cells. Across all sections of

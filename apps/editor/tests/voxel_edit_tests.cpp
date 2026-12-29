@@ -288,6 +288,19 @@ TEST_CASE("A live voxel walk rejects occupied cells before history and falls wit
     REQUIRE(preview.IsExploringFirstPerson() == true);
     preview.AdvanceFirstPerson({}, 0.1F, 1, false);
     CHECK(preview.GetVisibleCameraSample().Pose.Position.Y < EYE_WORLD.Y);
+    // Undo would restore the top course through the falling body. Neither grid may advance.
+    const uint64 removal = panel.GetSession().GetPublishedRevision();
+    const QByteArray withoutSupport = preview.Scene().Identity;
+    REQUIRE(panel.ReplayEdits({removal}, true, error) == false);
+    CHECK(panel.GetSession().GetRequestedRevision() == removal);
+    CHECK(panel.GetSession().GetPublishedRevision() == removal);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 19, 5) == 0);
+    CHECK(preview.Scene().Identity == withoutSupport);
+    REQUIRE(preview.BeginFirstPerson(spawn, error) == true);
+    REQUIRE(panel.ReplayEdits({removal}, true, error) == true);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 19, 5) == 1);
+    REQUIRE(panel.ReplayEdits({removal}, false, error) == true);
+    CHECK(voxel::GetVoxelCell(panel.GetSession().GetWorkingGrid(), 15, 19, 5) == 0);
 }
 
 TEST_CASE("Pending, failed and stale voxel rebuilds keep the previous revision and report rejected edits",
