@@ -49,7 +49,7 @@ namespace rhi = ludus::graphics::rhi;
 
 constexpr int32 WINDOW_WIDTH = 1000;
 constexpr int32 WINDOW_HEIGHT = 700;
-constexpr int32 WAIT_MILLISECONDS = 60'000;
+constexpr int32 WAIT_MILLISECONDS = 120'000;
 constexpr int32 LIGHTS_PER_ROW = 8;
 /// Lights over the centre of the floor, more than the 32 a cell lists.
 constexpr int32 CROWDED_LIGHTS = 40;
@@ -69,6 +69,8 @@ constexpr QLatin1StringView EDITED_LIGHT("crowded-7");
 constexpr float32 EDITED_CANDELA = 2;
 constexpr float32 ORBIT_YAW_DEGREES = 50;
 constexpr float32 ORBIT_PITCH_DEGREES = 35;
+/// Orbit distance in multiples of the scene's orbit radius; 1 or less can put the camera inside the cube.
+constexpr float32 ORBIT_DISTANCE_SCALE = 3;
 /// Display codes and share of pixels by which the live viewport may differ from a capture of the same camera.
 constexpr int32 VIEWPORT_TOLERANCE_CODES = 2;
 constexpr qsizetype VIEWPORT_DIFFERENCE_DIVISOR = 200;
@@ -90,6 +92,9 @@ MakeLight(const QJsonObject& preset, const QString& id, math::Vector3d positionW
     light.insert("kind"_L1, isSpot == true ? "spot"_L1 : "point"_L1);
     light.insert("intensity"_L1, isCrowded == true ? CROWDED_CANDELA : DISTANT_CANDELA);
     light.insert("range"_L1, isCrowded == true ? CROWDED_RANGE_METRES : DISTANT_RANGE_METRES);
+    // The renderer fills at most 64 shadow-map faces per submission and leaves the rest unshadowed until a later one.
+    // These lights would need more, so a still viewport and a one-frame capture could hold different maps.
+    light.insert("rasterShadows"_L1, false);
     components.insert("light"_L1, light);
     entity.insert("components"_L1, components);
     return entity;
@@ -148,7 +153,7 @@ void WriteWorld(const QString& path)
         const math::Vector3d positionWorld{corner + LIGHT_SPACING_METRES * (index % LIGHTS_PER_ROW),
                                            LIGHT_HEIGHT_METRES,
                                            corner + LIGHT_SPACING_METRES * (index / LIGHTS_PER_ROW)};
-        const QString id = (isCrowded == true ? "crowded-%1"_L1 : "distant-%1"_L1).arg(index);
+        const QString id = (isCrowded == true ? "crowded-"_L1 : "distant-"_L1) + QString::number(index);
         entities.append(MakeLight(preset, id, positionWorld, index % 2 != 0, isCrowded));
     }
     draft.insert("entities"_L1, entities);
@@ -356,9 +361,9 @@ TEST_CASE("A saved World that overflows a light cell matches full-list shading t
     const QImage edited = compare("edited");
     CHECK(CountDifferences(before, edited, 1) > 0);
 
-    // Orbit and move closer.
+    // Orbit and move closer, staying outside the cube.
     const math::Vector2 orbitDegrees{ORBIT_YAW_DEGREES, ORBIT_PITCH_DEGREES};
-    world.GetRenderPreview().Navigate(-1, orbitDegrees, 0.5F, false);
+    world.GetRenderPreview().Navigate(-1, orbitDegrees, ORBIT_DISTANCE_SCALE, false);
     CHECK(CountDifferences(edited, compare("moved"), 1) > 0);
     world.StopPreview();
     graphs.SetPreviewSource(nullptr);

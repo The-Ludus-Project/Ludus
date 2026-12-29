@@ -106,7 +106,7 @@ bool Draw(const PlayerScene& scene,
         LUDUS_LOG_ERROR(LOG_OVERFLOW, "Scene update failed ({}).", static_cast<uint32>(status));
         return false;
     }
-    const uint32 overflowCells = player.GetReport().OverflowClusters;
+    const uint32 overflowCells = player.GetReport().Resources.OverflowClusters;
     LUDUS_LOG_INFO(LOG_OVERFLOW, "{}: {} overflowing cells", destination, overflowCells);
     if (view.DirectLighting == false && overflowCells == 0)
     {
