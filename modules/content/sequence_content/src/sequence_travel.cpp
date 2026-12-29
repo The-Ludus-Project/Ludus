@@ -180,9 +180,11 @@ private:
         {
             Knot& knot = mKnots[i];
             const float64 fraction = static_cast<float64>(knot.Tick - start) / static_cast<float64>(duration);
-            knot.Tick = i + 1 == mKnots.GetSize()
-                            ? end
-                            : start + static_cast<uint64>(fraction * static_cast<float64>(mTravel.Duration) + 0.5);
+            const float64 scaled = fraction * static_cast<float64>(mTravel.Duration);
+            // Compare the remainder directly so a value just below half a tick cannot round up on addition.
+            const uint64 whole = static_cast<uint64>(scaled);
+            const uint64 offset = scaled - static_cast<float64>(whole) >= 0.5 ? whole + 1 : whole;
+            knot.Tick = i + 1 == mKnots.GetSize() ? end : start + offset;
             if (knot.Tick <= previous)
             {
                 return reject("Increase duration to give each waypoint a distinct tick.");
@@ -262,7 +264,7 @@ private:
         return Status::Success;
     }
 
-    SequenceKey makeKey(uint64 tick, math::Vector3d position) const noexcept
+    [[nodiscard]] SequenceKey makeKey(uint64 tick, math::Vector3d position) const noexcept
     {
         SequenceKey key{ .Tick = tick, .Channel = mChannel };
         if (mChannel == SequenceChannel::CameraPosition)

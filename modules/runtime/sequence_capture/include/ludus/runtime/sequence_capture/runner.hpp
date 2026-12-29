@@ -43,7 +43,7 @@ struct SequenceFrameImage final
     /// Height in pixels; must equal the plan's height.
     foundation::uint32 Height = 0;
     /// Encoded .lurgcap bytes for graph runs only. Borrowed with Pixels until the next Begin.
-    foundation::BorrowedView<const foundation::uint8> Linear{};
+    foundation::BorrowedView<const foundation::uint8> Linear{nullptr, 0};
     /// Declared discarded invocations included in the graph's raw counts.
     foundation::uint32 Warmup = 0;
 };
@@ -107,7 +107,7 @@ struct SequenceCaptureRunDescription final
     /// Base sampling identity for independent graph images.
     foundation::uint64 Seed = 1;
     /// Increasing absolute ordinals for a proof, copied by Start. Empty renders the entire plan.
-    foundation::BorrowedView<const foundation::uint64> Proof{};
+    foundation::BorrowedView<const foundation::uint64> Proof{nullptr, 0};
 };
 
 /// Run state recorded in the manifest.
