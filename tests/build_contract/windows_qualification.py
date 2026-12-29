@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 PRESET = "windows-msvc-runtime"
+ASAN_PRESET = "windows-msvc-asan"
 COMMAND_TIMEOUT_SECONDS = 45 * 60
 # Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
@@ -70,6 +71,10 @@ SANITIZER_TARGET_TESTS = (
 )
 # The Editor lanes' CTest inventory. Shard counts come from CTest, so they can change without a workflow edit.
 EDITOR_SHARDED_TARGET_TESTS = ("ludus_editor_tests", "ludus_render_graph_configuration_tests")
+# The sanitized Editor lane leaves the render-graph configuration suite to the uninstrumented Editor lane and to ASan on
+# Linux and macOS. Its four shards took 15 min on a slow hosted runner, where the lane then reached its 75 min limit
+# with three tests left (batch 52436951882).
+ASAN_SKIPPED_EDITOR_SHARDED_TESTS = ("ludus_render_graph_configuration_tests",)
 EDITOR_TESTS = (
     "ludus_editor_d3d12_viewport", "ludus_editor_d3d12_high_dpi", "ludus_editor_hosted_play",
     "ludus_editor_startup_sound", "ludus_document_well_tests", "ludus_code_editor_tests",
@@ -170,10 +175,12 @@ def check_results(path, expected):
 
 def run_editor_tests(preset, report):
     """Run the Editor lane's CTest tests, including every registered shard, and require each to pass."""
+    skipped = ASAN_SKIPPED_EDITOR_SHARDED_TESTS if preset == ASAN_PRESET else ()
+    sharded = tuple(target for target in EDITOR_SHARDED_TARGET_TESTS if target not in skipped)
     ctest = ("ctest", "--preset", preset, "--tests-regex",
-             test_inventory(EDITOR_TESTS, shard_inventory(EDITOR_SHARDED_TARGET_TESTS)))
+             test_inventory(EDITOR_TESTS, shard_inventory(sharded)))
     tests = json.loads(run(*ctest, "--show-only=json-v1", capture=True))["tests"]
-    expected = EDITOR_TESTS + tuple(name for target in EDITOR_SHARDED_TARGET_TESTS
+    expected = EDITOR_TESTS + tuple(name for target in sharded
                                     for name in find_shards(target, tests))
     require_inventory(expected, [test["name"] for test in tests])
     run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
@@ -288,7 +295,7 @@ def qualify(args):
     environment["LUDUS_DIAGNOSTIC_INTERACTIVE"] = "0"
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
-    sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == "windows-msvc-asan" else ()
+    sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == ASAN_PRESET else ()
     allocation_tests = () if sanitizer_tests else ALLOCATION_TARGET_TESTS
     targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
                                   + allocation_tests))
@@ -325,7 +332,7 @@ def qualify(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True)
-    parser.add_argument("--preset", choices=(PRESET, "windows-msvc-asan"), default=PRESET)
+    parser.add_argument("--preset", choices=(PRESET, ASAN_PRESET), default=PRESET)
     parser.add_argument("--adapter", choices=("warp", "hardware"), required=True)
     parser.add_argument("--adapter-name")
     parser.add_argument("--driver")

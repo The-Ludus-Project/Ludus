@@ -1,14 +1,17 @@
 # Unit and Editor CTest entries that every pull request runs on its Linux Editor build.
-# Each finished in under a second in the batch's Linux Editor job (about 7 s together), so a
+# Each finished in under a second in the batch's Linux Editor job (about 10 s together), so a
 # behavior change and the test it breaks meet in the pull request, not only in the batch.
+# ludus_compile_policy is the one longer entry (about 7 s): it reads every target's compiler flags.
 # The batch's full unit/Editor run excludes these names, so it still runs each test once.
 # One exact CTest name per line, sorted, defined on both Linux and macOS. pull_request_tests.py
-# checks that every name exists, is a unit or editor test and needs no GPU, fixture or long timeout
+# checks that every name exists, is a unit, editor or build-contract test and needs no GPU, fixture or long timeout
 # (docs/development/continuous-integration.md#quick-pull-request-tests).
 ludus_animation_allocation_tests
+ludus_animation_codec_qualification_tests
 ludus_animation_editor_tests
 ludus_animation_tests
 ludus_audio_alloc_tests
+ludus_audio_configuration_tests
 ludus_audio_content_tests
 ludus_audio_content_worker_tests
 ludus_audio_tests
@@ -17,6 +20,7 @@ ludus_biome_cli_tests
 ludus_building_tests
 ludus_camera_allocation_tests
 ludus_climate_play
+ludus_compile_policy
 ludus_configuration_cooker_tests
 ludus_containers_alloc_tests
 ludus_content_ambience_tests
@@ -24,15 +28,37 @@ ludus_content_identity_tests
 ludus_content_save_fault_tests
 ludus_content_terrain_tests
 ludus_content_tests
+ludus_content_voxel_tests
 ludus_content_weather_tests
 ludus_content_world_restore_tests
+ludus_device_package_tests
 ludus_document_well_tests
 ludus_editor_biome_tests
 ludus_editor_browser_dependencies
 ludus_editor_command_line_exit
 ludus_editor_cooked_content_recovery_tests
+ludus_editor_copernicus
 ludus_editor_crash_diagnostics_tests
+ludus_editor_descriptor_invalid_absolute_source.json
+ludus_editor_descriptor_invalid_bad_target.json
+ludus_editor_descriptor_invalid_bad_version.json
+ludus_editor_descriptor_invalid_duplicate_field.json
+ludus_editor_descriptor_invalid_unknown_field.json
+ludus_editor_descriptor_invalid_v2_cmake_no_engine.json
+ludus_editor_descriptor_invalid_v2_floating_version.json
+ludus_editor_descriptor_invalid_v2_ludus_with_engine.json
+ludus_editor_descriptor_invalid_v2_release_in_v1.json
+ludus_editor_descriptor_valid_cmake_unicode_args.json
+ludus_editor_descriptor_valid_ludus.json
+ludus_editor_descriptor_valid_v2_cmake.json
+ludus_editor_descriptor_valid_v2_ludus.json
+ludus_editor_descriptor_valid_v2_macos_debug.json
+ludus_editor_descriptor_valid_v2_macos_development.json
+ludus_editor_descriptor_valid_v2_macos_release.json
+ludus_editor_descriptor_valid_v2_windows_profile.json
+ludus_editor_descriptor_valid_v2_windows_visual_studio.json
 ludus_editor_detector_sweep
+ludus_editor_document_core_tests
 ludus_editor_environment_pack_tests
 ludus_editor_geometry_tests
 ludus_editor_problem_report_tests
@@ -61,6 +87,7 @@ ludus_filesystem_persistence_fault_tests
 ludus_filesystem_tests
 ludus_filesystem_watch_fault_tests
 ludus_first_person_device_tests
+ludus_first_person_response_analysis
 ludus_first_person_view_tests
 ludus_first_person_walking_tests
 ludus_foliage_cook_tests
@@ -94,6 +121,7 @@ ludus_geometry_content_alloc_tests
 ludus_geometry_content_tests
 ludus_geometry_format_tests
 ludus_graphics_sprites_tests
+ludus_graphics_terrain_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_human_population_tests
@@ -126,7 +154,9 @@ ludus_platform_pacing_tests
 ludus_player_ambience_tests
 ludus_player_ambience_walk
 ludus_player_cloud_weather_tests
+ludus_player_earth_sky_tests
 ludus_player_fluid_surface_tests
+ludus_player_graph_binding_tests
 ludus_player_pickup_tests
 ludus_player_render_logic_tests
 ludus_player_sequence_tests
@@ -141,6 +171,8 @@ ludus_procedural_core_tests
 ludus_procedural_environment_tests
 ludus_procedural_storage_tests
 ludus_project_explorer_tests
+ludus_reference_fiber_tests
+ludus_reference_hdr_reference-hdr
 ludus_reflection_generator_tests
 ludus_reflection_tests
 ludus_render_callback_worker_tests
@@ -159,6 +191,7 @@ ludus_scene_cook_tests
 ludus_scene_format_tests
 ludus_scene_source_tests
 ludus_sequence_content_tests
+ludus_sequence_format_tests
 ludus_shader_compiler_tests
 ludus_shader_interface_tests
 ludus_shader_language_tests
@@ -167,8 +200,10 @@ ludus_smoke_simulation_tests
 ludus_sprite_atlas_tests
 ludus_sprite_format_tests
 ludus_static_game_host_tests
+ludus_strand_proxy_preflight_tests
 ludus_string_dictionary_format_tests
 ludus_string_dictionary_tests
+ludus_surface_points_tests
 ludus_text_alloc_tests
 ludus_text_tests
 ludus_texture_display_conversion_tests
@@ -176,12 +211,16 @@ ludus_threading_alloc_tests
 ludus_threading_profiling_tests
 ludus_threading_startup_tests
 ludus_ui_allocation_tests
+ludus_ui_render_tests
 ludus_ui_tests
+ludus_ui_text_tests
+ludus_voxel_format_tests
 ludus_weather_format_tests
 ludus_weather_play
 ludus_wildlife_play
 ludus_world_agent_replay
 ludus_world_boundary_tests
+ludus_world_budget_tests
 ludus_world_camera_view_tests
 ludus_world_cell_cook_tests
 ludus_world_cell_format_tests
@@ -198,6 +237,8 @@ ludus_world_gameplay_audio_tests
 ludus_world_harvest_tests
 ludus_world_identity_tests
 ludus_world_render_items_tests
+ludus_world_room_cue_tests
 ludus_world_scatter_tests
 ludus_world_session_flow_tests
+luslc_package_migration_tests
 luslc_tests

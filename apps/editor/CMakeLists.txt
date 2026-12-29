@@ -2865,7 +2865,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_world_grid_saves PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         string(APPEND editor_shard_filter "~[voxel-edit]")
-        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]~[world-fog]")
         # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
         # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
         set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
@@ -2917,6 +2917,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        # The fog journey draws full-size viewport images. Its fifteen had not finished after 295 s on Linux ASan's
+        # software renderer when ludus_editor_world_graphs reached its 600 s (run 52431629007), so it draws six and
+        # has its own deadline.
+        add_test(NAME ludus_editor_world_fog COMMAND ludus_editor_tests "[world-fog]" --durations yes)
+        set_tests_properties(ludus_editor_world_fog PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
             "${editor_world_graph_filter}" --durations yes)
         set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
