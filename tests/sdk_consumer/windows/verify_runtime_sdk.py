@@ -105,12 +105,9 @@ def consume_cpu_capture(sdk, workspace):
     """Run a render graph through the installed CLI and the SDK's CPU capture host, without a graphics device."""
     print("\n=== CPU render-graph capture / installed CLI ===", flush=True)
     tools = workspace / "host tools"
-    # A copy keeps setuptools' build output out of the checkout.
-    package = workspace / "host-tools-source"
-    shutil.rmtree(package, ignore_errors=True)
-    shutil.copytree(ROOT / "scripts/python", package)
     run(sys.executable, "-m", "venv", "--clear", tools)
-    run(tools / "Scripts/python.exe", "-m", "pip", "install", "--disable-pip-version-check", "--quiet", package)
+    run(tools / "Scripts/python.exe", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps",
+        ROOT / "scripts/python")
     environment = dict(os.environ, LUDUS_CPU_SDK=str(sdk),
                        LUDUS_SLANG_COMPILER=str(ROOT / "out/shader-tools/slang/bin/slangc.exe"),
                        PATH=os.pathsep.join((str(tools / "Scripts"), os.environ["PATH"])))
