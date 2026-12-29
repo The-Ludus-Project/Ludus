@@ -748,6 +748,11 @@ with a dedicated late-update policy. Never smooth, shake or override tracked hea
 motion through ordinary follow stages. Comfort locomotion and tracking loss require
 an explicit XR design and device validation before this path is offered.
 
+The [Virtual Camera roadmap](virtual-camera.md#delivery-roadmap) covers
+handheld tracking for a single World view, independent monitors and recorded
+takes. Its [calibration](virtual-camera.md#from-tracking-space-to-world-space)
+maps room movement to a camera pose before view extraction.
+
 ## Camera authoring tiers
 
 Status: the [physical camera model](#physical-camera-model) (C6) is implemented;
