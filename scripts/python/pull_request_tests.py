@@ -5,9 +5,9 @@ Linux Editor build, which already compiles them. CTest's ``--tests-from-file``
 silently skips a name that no longer exists, so a renamed test would drop out of
 pull-request coverage. This check runs before those tests and fails instead.
 
-It also keeps the list quick and self-contained: each entry must be a ``unit`` or
-``editor`` test (the batch's run of those labels excludes the list, so each test
-runs once there), must not need a GPU, fixtures or a resource lock, and must not
+It also keeps the list quick and self-contained: each entry must be a ``unit``,
+``editor`` or ``build-contract`` test (the batch Editor job's label run excludes the
+list and selects no other label, so each test runs once in that job), must not need a GPU, fixtures or a resource lock, and must not
 declare a timeout above MAX_TIMEOUT_SECONDS. Measured duration is not checked
 here; the list's header records how its entries were chosen.
 """
@@ -25,7 +25,7 @@ LIST = ROOT / "config/pull_request_tests.txt"
 # The bound quick generated-source checks also keep; pull requests pass it to ctest --timeout
 # for entries that declare none.
 MAX_TIMEOUT_SECONDS = 120
-REQUIRED_LABELS = {"unit", "editor"}
+REQUIRED_LABELS = {"unit", "editor", "build-contract"}
 REJECTED_LABELS = {"gpu", "generated-source"}
 REJECTED_PROPERTIES = ("FIXTURES_REQUIRED", "FIXTURES_SETUP", "FIXTURES_CLEANUP", "RESOURCE_LOCK")
 
@@ -56,7 +56,7 @@ def test_failures(names: list[str], tests: list[dict]) -> list[str]:
         properties = {entry["name"]: entry["value"] for entry in record.get("properties", [])}
         labels = set(properties.get("LABELS", []))
         if not labels & REQUIRED_LABELS:
-            failures.append(f"{name}: label it unit or editor, or remove it from the list")
+            failures.append(f"{name}: label it unit, editor or build-contract, or remove it from the list")
         rejected = sorted(labels & REJECTED_LABELS)
         if rejected:
             failures.append(f"{name}: labelled {', '.join(rejected)}; it belongs to a batch suite")

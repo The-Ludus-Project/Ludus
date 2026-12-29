@@ -1,12 +1,13 @@
 #include "internal/world_data_document.h"
 
+#include "internal/editor_file_write.h"
+
 #include <ludus/foundation/base/core.h>
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
-#include <QSaveFile>
 #include <QTimer>
 
 namespace ludus::editor
@@ -171,16 +172,15 @@ bool WorldDataDocument::Save(bool shouldReplaceFile)
         return true;
     }
     const QByteArray bytes = WriteWorldDataProject(mDraft);
-    QSaveFile file(getPath());
-    if (bytes.size() > MAX_WORLD_DATA_BYTES || file.open(QIODevice::WriteOnly) == false ||
-        file.write(bytes) != bytes.size() || file.commit() == false)
+    QString writeError;
+    if (bytes.size() > MAX_WORLD_DATA_BYTES || WriteEditorFileAtomically(getPath(), bytes, writeError) == false)
     {
         report(bytes.size() > MAX_WORLD_DATA_BYTES
                    ? QStringLiteral("World Data exceeds %L1 bytes. Remove unused declarations, then save again.")
                          .arg(MAX_WORLD_DATA_BYTES)
                    : QStringLiteral("%1 could not be written (%2). Check the folder's permissions and free space, "
                                     "then save again. Your edits are kept.")
-                         .arg(GetWorldDataFileName(), file.errorString()),
+                         .arg(GetWorldDataFileName(), writeError),
                true);
         Q_EMIT Changed();
         return false;
