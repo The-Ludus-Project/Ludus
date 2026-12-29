@@ -65,6 +65,7 @@ ludus_editor_geometry_tests
 ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
 ludus_editor_scene_publication
+ludus_editor_shadow_frame_tests
 ludus_editor_spacing_lint
 ludus_editor_terrain_probe
 ludus_editor_terrain_stream

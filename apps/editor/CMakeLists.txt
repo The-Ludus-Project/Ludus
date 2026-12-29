@@ -644,6 +644,14 @@ target_link_libraries(ludus_editor_viewport_trace
 )
 ludus_apply_project_defaults(ludus_editor_viewport_trace)
 
+# The preview's standalone shadow frame needs only the renderer and RHI, so its tests drive it on
+# the reference backend, which can refuse a submission; the editor's own tests use a real adapter.
+add_library(ludus_editor_shadow_frame STATIC src/internal/preview_shadow_frame.h src/preview_shadow_frame.cpp)
+target_include_directories(ludus_editor_shadow_frame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_shadow_frame PUBLIC Ludus::GraphicsRenderer Ludus::GraphicsRhi
+    PRIVATE Ludus::FoundationBase)
+ludus_apply_project_defaults(ludus_editor_shadow_frame)
+
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
@@ -1350,6 +1358,7 @@ endif()
 target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
+        ludus_editor_shadow_frame
         ludus_editor_render_graph_authoring
         ludus_editor_world_data
         ludus_editor_content
@@ -1943,6 +1952,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_document_well_tests COMMAND ludus_document_well_tests)
     set_tests_properties(ludus_document_well_tests PROPERTIES LABELS "unit;editor;layout" TIMEOUT 30
         ENVIRONMENT "${editor_test_environment}")
+    # The preview's shadow frame and viewport as two producers on the reference backend. Needs no Qt and no GPU.
+    add_executable(ludus_editor_shadow_frame_tests tests/preview_shadow_frame_tests.cpp)
+    target_include_directories(ludus_editor_shadow_frame_tests PRIVATE src
+        "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests"
+        "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
+    target_link_libraries(ludus_editor_shadow_frame_tests PRIVATE ludus_editor_shadow_frame Ludus::GraphicsRenderer
+        ludus_rhi_reference_backend ludus_rhi_reference_device Ludus::FoundationContainers Ludus::FoundationMath
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_shadow_frame_tests)
+    ludus_enable_test_exceptions(ludus_editor_shadow_frame_tests)
+    add_test(NAME ludus_editor_shadow_frame_tests COMMAND ludus_editor_shadow_frame_tests)
+    set_tests_properties(ludus_editor_shadow_frame_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
     # Launches the real editor: an invalid command line or --help returns from main.
     add_test(NAME ludus_editor_command_line_exit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_command_line_exit.py"

@@ -1817,7 +1817,7 @@ bool RenderPreview::IsPausedForPlay() const noexcept
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->IsShadowFrameOpen == true);
+    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true);
 #else
     return false;
 #endif
@@ -2773,16 +2773,10 @@ void RenderPreview::Tick()
     {
         return;
     }
-    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true && mResources.Get() != nullptr &&
-        mResources->IsShadowFrameOpen == true)
+    if (ready == rhi::DeviceStatus::Ready && mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true)
     {
-        const rhi::RasterStatus ended = rhi::EndFrame(Device_, mResources->ShadowProducer);
-        if (ended == rhi::RasterStatus::Ready)
-        {
-            mResources->IsShadowFrameOpen = false;
-            mResources->LightingStage = PreviewLightingStage::Materials;
-        }
-        else if (ended != rhi::RasterStatus::Pending)
+        // The shadow producer owns the open frame: retry its close before any other device work.
+        if (mResources->RetryShadowFrame() == PreviewPreparationStatus::Failed)
         {
             fail(QStringLiteral("Shadow submission failed; previous frame retained."));
         }
