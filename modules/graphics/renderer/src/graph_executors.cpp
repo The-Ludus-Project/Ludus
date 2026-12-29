@@ -55,7 +55,8 @@ CheckRequirements(const GraphRequirements& requirements, const GraphExecutor& ex
         return GraphExclusion::Float64;
     }
     if (requirements.IsInlineQueryRequired == true &&
-        (executor.Enabled.RayQueries == false || executor.Rays.InlineQueries == false))
+        (executor.Enabled.RayQueries == false || executor.Rays.StaticTriangles == false ||
+         executor.Rays.InlineQueries == false))
     {
         return GraphExclusion::InlineQueries;
     }
@@ -125,8 +126,8 @@ GraphExclusion internal::CheckGraphExecutor(const GraphRequirements& configurati
                                             const GraphPassRequirements& pass,
                                             const GraphExecutor& executor) noexcept
 {
-    const uint32 target =
-        executor.IsCpu == true ? 0 : uint32{1} << static_cast<uint32>(GetShaderTarget(executor.Backend));
+    const uint32 index = static_cast<uint32>(GetShaderTarget(executor.Backend));
+    const uint32 target = executor.IsCpu == true ? 0 : uint32{1} << index;
     if (CheckRequirements(configuration, executor, target) != GraphExclusion::None)
     {
         return GraphExclusion::Configuration;
@@ -135,6 +136,21 @@ GraphExclusion internal::CheckGraphExecutor(const GraphRequirements& configurati
     if (exclusion != GraphExclusion::None)
     {
         return exclusion;
+    }
+    if (executor.IsCpu == false)
+    {
+        const GraphShaderLayout& layout = pass.Layouts[index];
+        if (layout.BindingSpan > executor.Profile.Interface.MaxBindings ||
+            layout.StorageBindings > executor.Profile.Compute.MaxStorageBindings)
+        {
+            return GraphExclusion::Limit;
+        }
+        if (layout.HasRayScene == true &&
+            (executor.Enabled.RayQueries == false || executor.Rays.StaticTriangles == false ||
+             executor.Rays.InlineQueries == false))
+        {
+            return GraphExclusion::InlineQueries;
+        }
     }
     switch (pass.Operation)
     {
@@ -155,7 +171,7 @@ GraphExclusion internal::CheckGraphExecutor(const GraphRequirements& configurati
             {
                 return GraphExclusion::RayPipeline;
             }
-            break;
+            [[fallthrough]];
         case GraphOperation::Compute:
             if (executor.IsCpu == false)
             {

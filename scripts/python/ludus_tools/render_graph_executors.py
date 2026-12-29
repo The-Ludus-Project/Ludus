@@ -16,13 +16,6 @@ def _target_mask(targets):
     return sum(1 << execution.TARGET_CODES[target] for target in set(targets))
 
 
-def _dimensions(resource, view):
-    if 'view_scale' not in resource:
-        return resource.get('extent', (0, 0))
-    numerator, denominator = resource['view_scale']
-    return tuple(max(1, (axis * numerator + denominator - 1) // denominator) for axis in view)
-
-
 def _limits(plan, operation, view):
     names = {name for name, *_ in graph._operation_resource_uses(operation)}
     if 'resource' in operation:
@@ -30,19 +23,19 @@ def _limits(plan, operation, view):
     extent = storage = 0
     for name in names:
         resource = plan['resources'][name]
-        width, height = _dimensions(resource, view)
-        if resource['type'] != 'Buffer':
-            extent = max(extent, width, height)
-            continue
         if 'stride' in resource:
             count = resource['count']
             if count == 'ColorTarget':
                 color = operation['attachments']['color']['resource']
-                width, height = _dimensions(plan['resources'][color], view)
+                width, height = graph.resolve_resource_extent(plan['resources'][color], view)
                 count = width * height
             size = resource['stride'] * count
         else:
-            size = width * height * resource['bytes_per_pixel'] if 'bytes_per_pixel' in resource else width
+            width, height = graph.resolve_resource_extent(resource, view)
+            if resource['type'] != 'Buffer':
+                extent = max(extent, width, height)
+                continue
+            size = graph.resolved_buffer_bytes(resource, width, height)
         storage = max(storage, size)
     return extent, storage
 
@@ -77,7 +70,40 @@ def _gpu_programs(package, expected_generation, sources, plan):
                       entry['semantic_digest'] == plan['semantic_digest'] for entry in payload['plans']) and
                   all(payload['provenance'].get(key) == value for key, value in sources.items()),
                   'Stale', str(path), 'rebuild GPU artifacts for the selected graph and sources')
-    return {(entry['id'], entry['profile']) for entry in payload['programs']}
+    return {(entry['id'], entry['profile']): entry['descriptor']['interface']
+            for entry in payload['programs']}
+
+
+def _gpu_layouts(operation, selected, profiles, targets, gpu):
+    # Renderer binds the image stages and the base compute kernel even for a native ray pipeline.
+    # Do not include a sibling's optional per-program kernels in this pass's requirements.
+    stages = list(selected)
+    if operation['kind'] == 'RayTracing':
+        stages.extend((ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID))
+        if invocation.resolve_type(operation['pipeline']) == invocation.HARDWARE_PIPELINE:
+            stages.extend(profile['compute'] for profile in profiles if profile.get('native_compute') in selected)
+    available = []
+    groups = set()
+    layouts = []
+    for target in sorted(execution.TARGET_CODES, key=execution.TARGET_CODES.get):
+        layout = {'BindingSpan': 0, 'StorageBindings': 0, 'HasRayScene': False}
+        if target in targets and stages and all((name, target) in gpu for name in stages):
+            available.append(target)
+            for name in stages:
+                interface = gpu[name, target]
+                entries = interface['entries']
+                for entry in entries:
+                    layout['BindingSpan'] = max(layout['BindingSpan'], entry['binding'] + 1)
+                    layout['HasRayScene'] |= entry['kind'] == 'RayScene'
+                if operation['kind'] == 'RayTracing' and name not in (ray.IMAGE_VERTEX_ID, ray.IMAGE_FRAGMENT_ID):
+                    groups.add(tuple(interface['workgroup']))
+                    count = sum(entry['kind'] in ('StorageRead', 'StorageReadWrite') for entry in entries)
+                    layout['StorageBindings'] = max(layout['StorageBindings'], count)
+        layouts.append(layout)
+    # A bundle links one workgroup shape across its configurations. A selected source configuration
+    # alone can have a different default. Use the compiled shape for GPU dispatch checks.
+    build.require(len(groups) <= 1, 'Package', operation['id'], 'rebuild GPU stages with matching workgroups')
+    return _target_mask(available), layouts, list(groups.pop()) if groups else None
 
 
 def describe_executor_plan(manifest, *, helper, view, configuration='Default', compiler=None, luslc=None,
@@ -98,7 +124,7 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
     plan = plans[0]
     settings = manifest_data.get('settings', [])
     sources = {name: build.digest(data) for name, data in snapshot.files.items()}
-    gpu = set() if gpu_package is None else _gpu_programs(gpu_package, expected_gpu_generation, sources, plan)
+    gpu = {} if gpu_package is None else _gpu_programs(gpu_package, expected_gpu_generation, sources, plan)
     admitted = {}
     if cpu_package is not None:
         admitted = cpu.admit_cpu_package(cpu_package, host=host, trust_policy=trust_policy,
@@ -138,11 +164,11 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
                     len(operation.get('buffers', ())) + int('visibility' in operation) + int('visibility_depth' in operation) +
                     len(operation.get('sampled_textures', ())) + len(operation.get('external_inputs', ())) +
                     len({binding['slot'] for program in live.values() for binding in program.get('bindings', ())}))
-        group = cpu._program_workgroup_size(live[selected[0]]) if kind == 'Compute' else [1, 1, 1]
+        group = cpu._program_workgroup_size(live[selected[0]]) if kind in ('Compute', 'RayPipeline') else [1, 1, 1]
         launch = operation.get('dimensions', [1, 1, 1])
-        if kind == 'Compute' and operation['pipeline']['invocation'].get('dimensions') == 'ColorTarget':
+        if kind in ('Compute', 'RayPipeline') and operation['pipeline']['invocation'].get('dimensions') == 'ColorTarget':
             color = operation['attachments']['color']['resource']
-            launch = [*_dimensions(plan['resources'][color], view), 1]
+            launch = [*graph.resolve_resource_extent(plan['resources'][color], view), 1]
         can_run_on_cpu = ('denoising' not in operation and 'antialiasing' not in operation and
                           not (kind == 'Raster' and 'tone_mapping' in operation) and
                           not analysis['violations'] and extent <= host['max_texture_extent'] and
@@ -154,15 +180,15 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
                                                                  'sampled_textures', 'external_inputs')))
         keys = host_passes.get(node, {}).get('artifact_keys', {})
         has_host = bool(selected) and all(keys.get(name) in admitted.get('programs', {}) for name in selected)
-        available = [target for target in targets if selected and all((name, target) in gpu for name in selected)]
+        mask, layouts, compiled_group = _gpu_layouts(operation, selected, profiles, targets, gpu)
         rows.append({'node': node, 'operation': kind, 'programs': selected,
                      'requirements': {'CanRunOnCpu': can_run_on_cpu, 'TargetMask': _target_mask(targets),
                                       'IsFloat64Required': requirements['float64'],
                                       'IsInlineQueryRequired': requirements['hardware_ray_queries'],
                                       'IsRayPipelineRequired': requirements['hardware_ray_pipeline'],
                                       'TextureExtent': extent, 'StorageBytes': storage, 'Bindings': bindings},
-                     'cpu_artifact': has_host, 'artifact_mask': _target_mask(available),
-                     'group': group, 'launch': launch, 'work_items': operation.get('work_items', 0)})
+                     'cpu_artifact': has_host, 'artifact_mask': mask, 'layouts': layouts,
+                     'group': compiled_group or group, 'launch': launch, 'work_items': operation.get('work_items', 0)})
         for field in ('accumulation', 'tone_mapping', 'denoising', 'antialiasing'):
             if field in operation:
                 fused[operation[field]['id']] = rows[-1]
@@ -195,9 +221,10 @@ def executor_header(description):
     for row in description['passes']:
         group = ', '.join(map(str, row['group']))
         launch = ', '.join(map(str, row['launch']))
+        layouts = ', '.join(requirements(layout) for layout in row['layouts'])
         lines.append('    {' + requirements(row['requirements']) + ', GraphOperation::' + row['operation'] +
                      ', ' + literal(row['cpu_artifact']) + ', ' + str(row['artifact_mask']) + ', {' + group + '}, {' +
-                     launch + '}, ' + str(row['work_items']) + '},')
+                     launch + '}, ' + str(row['work_items']) + ', {{' + layouts + '}}},')
     digest = ', '.join(map(str, bytes.fromhex(description['identity'])))
     lines.extend(['}};', 'inline constexpr GraphExecutorPlan PLAN{ {{' + digest + '}}, ' +
                   requirements(description['configuration']) + ', PASSES };', '}', ''])

@@ -923,6 +923,19 @@ class _Value:
     scene_data: int = scene_bundle.ALL_DATA
 
 
+def resolve_resource_extent(resource, view):
+    """Return texture dimensions or a fixed Buffer byte extent. View-scaled buffers resolve to pixels."""
+    if 'view_scale' not in resource:
+        return resource['extent']
+    numerator, denominator = resource['view_scale']
+    return tuple(max(1, (axis * numerator + denominator - 1) // denominator) for axis in view)
+
+
+def resolved_buffer_bytes(resource, width, height):
+    """Fixed buffers already carry the total byte capacity, including per-pixel records."""
+    return width * height * resource['bytes_per_pixel'] if 'view_scale' in resource else width
+
+
 def _operation_resource_uses(operation):
     """Yield resource ID, read version, write version and write definedness."""
     for use in operation.get('attachments', {}).values():

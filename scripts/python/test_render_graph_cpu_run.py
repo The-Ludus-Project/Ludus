@@ -10,10 +10,22 @@ import tempfile
 import unittest
 
 from ludus_tools.errors import ToolingError
-from ludus_tools.render_graph_cpu_run import run_graph, select_frame
+from ludus_tools import render_graph_executors as executors
+from ludus_tools.render_graph_cpu_run import _resource, run_graph, select_frame
 
 
 class SelectedFrameTests(unittest.TestCase):
+    def test_executor_and_cpu_agree_on_fixed_and_view_scaled_buffer_capacity(self):
+        fixed = {'type': 'Buffer', 'format': 'Bytes', 'extent': [196608, 1], 'bytes_per_pixel': 32, 'samples': 1}
+        operation = {'persistent_buffers': [{'resource': 'hits', 'input_version': 0, 'output_version': 1}]}
+        view = (191, 127)
+        for resource, expected in ((fixed, 196608), (dict(fixed, view_scale=[1, 2]), 96 * 64 * 32),
+                                   (dict(fixed, view_scale=[1, 1]), 191 * 127 * 32)):
+            with self.subTest(resource=resource):
+                plan = {'resources': {'hits': resource}}
+                self.assertEqual(executors._limits(plan, operation, view), (0, expected))
+                self.assertEqual(_resource('hits', resource, view)['buffer_bytes'], expected)
+
     def test_no_implicit_executor_or_native_trust(self):
         for executor, trusted in [('auto', True), ('cpu', False)]:
             with self.assertRaises(ToolingError):

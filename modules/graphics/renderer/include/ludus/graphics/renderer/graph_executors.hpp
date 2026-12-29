@@ -46,6 +46,14 @@ enum class GraphOperation : foundation::uint8
 using GraphDispatchDimensions =
     foundation::StaticArray<foundation::uint32, content::render_graph_format::CPU_GROUP_RANGE_DIMENSIONS>;
 
+/// Limits from the stages compiled for one GPU target.
+struct GraphShaderLayout final
+{
+    foundation::uint32 BindingSpan = 0;     ///< One past the highest occupied group-zero slot.
+    foundation::uint32 StorageBindings = 0; ///< Largest per-kernel storage buffer descriptor count.
+    bool HasRayScene = false;               ///< The compiled kernel binds an acceleration structure.
+};
+
 /// One selected pass in the same order as the portable plan. Artifact flags are
 /// set only after matching all required stages to the trusted generation.
 struct GraphPassRequirements final
@@ -57,6 +65,8 @@ struct GraphPassRequirements final
     GraphDispatchDimensions GroupSize{1, 1, 1};         ///< Local compute dimensions, one along unused axes.
     GraphDispatchDimensions LaunchSize{1, 1, 1};        ///< Resolved image launch dimensions in threads.
     foundation::uint32 WorkItems = 0;                   ///< Nonzero for a buffer launch instead of an image.
+    /// Per-target reflection in ShaderTarget order, independent of the CPU interface.
+    foundation::StaticArray<GraphShaderLayout, content::render_graph_format::SHADER_TARGET_COUNT> Layouts{};
 };
 
 /// Frozen eligibility inputs for a selected configuration. Keep the pass table alive through admission.
