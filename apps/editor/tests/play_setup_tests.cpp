@@ -671,8 +671,10 @@ TEST_CASE("Set Up Play asks which of several spawns starts the game", "[editor][
     REQUIRE(accept != nullptr);
     REQUIRE(show != nullptr);
     REQUIRE(spawn->count() == 2);
-    // Both presets share a name, so each row also names its entity key.
-    CHECK(spawn->itemText(0).contains(keys[0]) == true);
+    // Both presets share a name, so each row adds the entity's label, which is its ID in this version-1 World.
+    CHECK(spawn->itemText(0) == QStringLiteral("First Person Player (%1)").arg(keys[0]));
+    CHECK(spawn->itemText(1) == QStringLiteral("First Person Player (%1)").arg(keys[1]));
+    CHECK(spawn->itemData(0, Qt::ToolTipRole).toString() == keys[0]);
     CHECK(spawn->currentIndex() == -1);
     CHECK(dialog.CanAccept() == false);
     CHECK(accept->isEnabled() == false);

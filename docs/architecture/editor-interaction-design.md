@@ -345,6 +345,8 @@ the workspace guide owns the implemented behavior and limits.
   temporary buffer. Undo back to saved content can be clean at a newer revision.
   Saving during another edit acknowledges only the captured snapshot.
 - Labels name data, tooltips explain consequences, and status reports state.
+  A chooser shows an entity by its name and adds the entity's label (its ID in a
+  version-1 World) in parentheses only when the list holds another entity of that name.
   Document draft, live session and imported artifact scopes remain visible.
   Applying live values and copying them to a draft are distinct operations.
 - Keep common actions visibly available; reduce cursor travel with tools beside
@@ -480,3 +482,9 @@ used it over several days and had to relearn its interface and rebuild their wor
 each time. Slides 60–70 judge a tool by its function, duration and frequency
 together with the other tools in the same workflow. Ludus applies this to its
 own measurements and does not adopt the talk's group workshops.
+
+Thanks to **Gustavs Cirulis** (Intercom) for the advice to present the same object
+in a familiar way everywhere, from
+[*Building a foundation of excellence: Intercom's 9 fundamentals of great interaction design*](https://www.intercom.com/blog/fundamentals-good-interaction-design)
+(2021), section 1. Ludus applies it to how choosers tell entities with the same
+name apart.
