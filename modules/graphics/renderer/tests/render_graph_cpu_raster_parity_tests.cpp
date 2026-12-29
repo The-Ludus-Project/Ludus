@@ -992,13 +992,13 @@ TEST_CASE("Measure the secondary-ray starter on the CPU and the GPU", "[.][cpu-t
     const SubmittedScene submitted(scene);
     const core::UniquePtr<renderer::RenderGraphPackage> package =
         PrepareOnGpu(fixture, STARTER_PACKAGE, submitted, TIMED_VIEW_SCALE);
-    const float64 gpuMilliseconds = MeasureGpuFrames(fixture.Device, [&fixture] {
+    const FrameTime gpuTime = MeasureGpuFrames(fixture.Device, [&fixture] {
         rhi::SubmissionToken completion;
         REQUIRE(fixture.Graph.Render(fixture.Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
         WaitForSubmission(fixture.Device, completion);
     });
     CpuGraphCapture capture("starter", { .Width = WIDTH * TIMED_VIEW_SCALE, .Height = HEIGHT * TIMED_VIEW_SCALE });
     capture.Prepare(submitted.Describe(), submitted.Camera);
-    ReportFrameTimes("starter 960x640", fixture.Device, gpuMilliseconds, capture);
+    ReportFrameTimes("starter 960x640", fixture.Device, gpuTime, capture);
 }
 #endif

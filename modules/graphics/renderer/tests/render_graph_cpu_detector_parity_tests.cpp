@@ -274,9 +274,9 @@ TEST_CASE("Measure the UTD detector graph on the CPU and the GPU", "[.][cpu-timi
     DetectorBench bench;
     MakeDetectorScenario(DetectorScenario::SkewedPlaneWave, bench);
     static_cast<void>(DrawOnGpu(run, bench, DETECTOR_FIRST_REVISION));
-    const float64 gpuMilliseconds = MeasureGpuFrames(run.GetDevice(), [&run] { run.Render(); });
+    const FrameTime gpuTime = MeasureGpuFrames(run.GetDevice(), [&run] { run.Render(); });
     CpuGraphCapture capture("virtual_detector");
     capture.Prepare(DescribeBench(bench, DETECTOR_FIRST_REVISION), MakeInspectionCamera());
-    ReportFrameTimes("virtual detector, 48x6 cells, 3x3 samples", run.GetDevice(), gpuMilliseconds, capture);
+    ReportFrameTimes("virtual detector, 48x6 cells, 3x3 samples", run.GetDevice(), gpuTime, capture);
 }
 #endif

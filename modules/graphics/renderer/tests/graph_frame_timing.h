@@ -21,9 +21,15 @@ namespace ludus::graphics::renderer::testing
 inline constexpr foundation::usize TIMING_WARM_UP_FRAMES = 3;
 inline constexpr foundation::usize TIMING_FRAMES = 15;
 
-/// Median of the measured frames.
+/// Milliseconds of the measured frames. Other processes only delay a CPU frame, so the minimum varies least.
+struct FrameTime final
+{
+    foundation::float64 Median = 0;
+    foundation::float64 Minimum = 0;
+};
+
 template <typename MeasureFrame>
-[[nodiscard]] foundation::float64 MeasureMedian(const MeasureFrame& measureFrame)
+[[nodiscard]] FrameTime MeasureFrames(const MeasureFrame& measureFrame)
 {
     foundation::StaticArray<foundation::float64, TIMING_FRAMES> milliseconds{};
     for (foundation::usize frame = 0; frame < TIMING_WARM_UP_FRAMES; ++frame)
@@ -41,7 +47,7 @@ template <typename MeasureFrame>
         }
         milliseconds[position] = duration;
     }
-    return milliseconds[TIMING_FRAMES / 2];
+    return { .Median = milliseconds[TIMING_FRAMES / 2], .Minimum = milliseconds[0] };
 }
 
 /// Poll a submission without yielding the measured clock to a long sleep.
@@ -57,11 +63,11 @@ inline void WaitForSubmission(rhi::DeviceHandle device, rhi::SubmissionToken com
     REQUIRE(status == rhi::RasterStatus::Ready);
 }
 
-/// Median device time of whole frames, from the device's timestamps. renderFrame renders and waits for one frame.
+/// Device time of whole frames, from the device's timestamps. renderFrame renders and waits for one frame.
 template <typename RenderFrame>
-[[nodiscard]] foundation::float64 MeasureGpuFrames(rhi::DeviceHandle device, const RenderFrame& renderFrame)
+[[nodiscard]] FrameTime MeasureGpuFrames(rhi::DeviceHandle device, const RenderFrame& renderFrame)
 {
-    return MeasureMedian([device, &renderFrame] {
+    return MeasureFrames([device, &renderFrame] {
         const rhi::RasterStatus armed = rhi::ArmGpuTiming(device);
         if (armed == rhi::RasterStatus::Unsupported)
         {
@@ -78,14 +84,13 @@ template <typename RenderFrame>
 }
 
 /// Measure a prepared capture with several worker counts and print one table row per count.
-inline void ReportFrameTimes(const char* name,
-                             rhi::DeviceHandle device,
-                             foundation::float64 gpuMilliseconds,
-                             CpuGraphCapture& inoutCapture)
+inline void
+ReportFrameTimes(const char* name, rhi::DeviceHandle device, const FrameTime& gpuTime, CpuGraphCapture& inoutCapture)
 {
     rhi::DeviceInfo information;
     REQUIRE(rhi::GetDeviceInfo(device, information) == rhi::DeviceStatus::Ready);
-    WARN(name << ": adapter=" << information.Adapter.Name.GetData() << " gpu_milliseconds=" << gpuMilliseconds);
+    WARN(name << ": adapter=" << information.Adapter.Name.GetData() << " gpu_median_ms=" << gpuTime.Median
+              << " gpu_minimum_ms=" << gpuTime.Minimum);
     for (const foundation::uint32 workers : {0U, 3U, 7U})
     {
         foundation::threading::JobSystem jobs;
@@ -93,14 +98,15 @@ inline void ReportFrameTimes(const char* name,
         {
             REQUIRE(jobs.Initialize({ .WorkerCount = workers }) == foundation::threading::JobStatus::Ok);
         }
-        const foundation::float64 cpuMilliseconds = MeasureMedian([&inoutCapture, &jobs, workers] {
+        const FrameTime cpuTime = MeasureFrames([&inoutCapture, &jobs, workers] {
             const foundation::uint64 beginning = foundation::time::NowTicks();
             inoutCapture.Execute(workers == 0 ? nullptr : &jobs);
             return static_cast<foundation::float64>(foundation::time::NowTicks() - beginning) /
                    static_cast<foundation::float64>(foundation::time::NANOSECONDS_PER_MILLISECOND);
         });
         // The calling thread works as well.
-        WARN(name << ": cpu_threads=" << workers + 1 << " cpu_milliseconds=" << cpuMilliseconds);
+        WARN(name << ": cpu_threads=" << workers + 1 << " cpu_median_ms=" << cpuTime.Median
+                  << " cpu_minimum_ms=" << cpuTime.Minimum);
     }
 }
 } // namespace ludus::graphics::renderer::testing
