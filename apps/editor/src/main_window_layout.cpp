@@ -746,7 +746,7 @@ void MainWindow::BuildUi()
     mSearchScopeOrNull = new CodeAreaSearchScope(mCodeArea->GetRegistry());
     mSearchDockOrNull = new QDockWidget(QStringLiteral("Search"), this);
     mSearchDockOrNull->setObjectName(QStringLiteral("searchDock"));
-    mSearchDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mSearchDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Search));
     mSearchOrNull = new SearchToolWindow(mCodeArea->GetRegistry(), *mSearchScopeOrNull, mSearchDockOrNull);
     mSearchDockOrNull->setWidget(mSearchOrNull);
     connect(mSearchOrNull,
@@ -760,7 +760,7 @@ void MainWindow::BuildUi()
     // shader lists its result here, kept while the author follows it.
     mReferencesDockOrNull = new QDockWidget(QStringLiteral("References"), this);
     mReferencesDockOrNull->setObjectName(QStringLiteral("referencesDock"));
-    mReferencesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mReferencesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::References));
     mReferencesOrNull = new CodeReferencesWindow(mReferencesDockOrNull);
     mReferencesDockOrNull->setWidget(mReferencesOrNull);
     Renderer_->SetReferencesWindow(mReferencesOrNull);
@@ -773,7 +773,7 @@ void MainWindow::BuildUi()
     // Content browser the Worlds that use an asset.
     mShaderUsagesDockOrNull = new QDockWidget(QStringLiteral("Used By"), this);
     mShaderUsagesDockOrNull->setObjectName(QStringLiteral("shaderUsagesDock"));
-    mShaderUsagesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderUsagesDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::UsedBy));
     // It shows the latest result: a shader's programs, or the Worlds that use a catalog asset.
     QStackedWidget* usedByPages = new QStackedWidget(mShaderUsagesDockOrNull);
     usedByPages->setObjectName(QStringLiteral("usedByPages"));
@@ -797,7 +797,7 @@ void MainWindow::BuildUi()
     // context compiles to, linked to its source line by line.
     mShaderTargetDockOrNull = new QDockWidget(QStringLiteral("Target Code"), this);
     mShaderTargetDockOrNull->setObjectName(QStringLiteral("shaderTargetDock"));
-    mShaderTargetDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderTargetDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::TargetCode));
     mShaderTargetOrNull = new RenderGraphShaderTargetWindow(mShaderTargetDockOrNull);
     mShaderTargetDockOrNull->setWidget(mShaderTargetOrNull);
     Renderer_->SetShaderTargetWindow(mShaderTargetOrNull);
@@ -806,7 +806,7 @@ void MainWindow::BuildUi()
     // of the open render graph, opened in its program context without the canvas.
     mShaderExplorerDockOrNull = new QDockWidget(QStringLiteral("Shader Explorer"), this);
     mShaderExplorerDockOrNull->setObjectName(QStringLiteral("shaderExplorerDock"));
-    mShaderExplorerDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mShaderExplorerDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::ShaderExplorer));
     mShaderExplorerOrNull = new RenderGraphShaderExplorerWindow(mShaderExplorerDockOrNull);
     mShaderExplorerDockOrNull->setWidget(mShaderExplorerOrNull);
     Renderer_->SetShaderExplorerWindow(mShaderExplorerOrNull);
@@ -822,7 +822,7 @@ void MainWindow::BuildUi()
     // The Algorithm Library tool window (#3695): the query providers a pass can bind, from the project and the SDK.
     mProviderLibraryDockOrNull = new QDockWidget(QStringLiteral("Algorithm Library"), this);
     mProviderLibraryDockOrNull->setObjectName(QStringLiteral("algorithmLibraryDock"));
-    mProviderLibraryDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::Error));
+    mProviderLibraryDockOrNull->setWindowIcon(GetEditorIcon(EditorIcon::AlgorithmLibrary));
     // The library stacks more controls than its neighbors, and the bottom area takes its tallest page's minimum
     // height. It scrolls instead, so a small window keeps its World.
     QScrollArea* libraryScroll = new QScrollArea(mProviderLibraryDockOrNull);

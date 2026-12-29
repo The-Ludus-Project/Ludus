@@ -7771,7 +7771,8 @@ Text that does not fit is cut where it costs the least, and never silently:
   not around the text alone, which put the ring on the first letter.
 - **Tool window tab bars** show each window's icon and title while they fit. When
   the dock is too narrow for every title, the tab bar switches to icons only; every
-  tab keeps its full title as its tooltip.
+  tab keeps its full title as its tooltip. Each tool window has an icon no other
+  tool window uses, so the tabs stay distinguishable without their titles.
 - Anything that is cut shows its full text as a tooltip.
 
 `PathItemDelegate`, `PathLabel` and `ElidePathText` in `apps/editor/src/path_text.cpp`

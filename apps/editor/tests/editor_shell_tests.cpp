@@ -56,10 +56,12 @@
 #include <QLabel>
 #include <QLatin1StringView>
 #include <QLineEdit>
+#include <QList>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPalette>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -557,6 +559,29 @@ TEST_CASE("Tool window tabs keep their icons and drop their text when the dock i
     for (int index = 0; index < tabBarOrNull->count(); ++index)
     {
         CHECK(tabBarOrNull->tabToolTip(index) == tabBarOrNull->tabText(index));
+    }
+}
+
+TEST_CASE("Every tool window has an icon that no other tool window draws", "[editor][layout][shell][icons]")
+{
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    const QList<QDockWidget*> docks = window.findChildren<QDockWidget*>(Qt::FindDirectChildrenOnly);
+    REQUIRE(docks.size() > GetToolWindows().size());
+    const QSize size(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
+    for (int i = 0; i < docks.size(); ++i)
+    {
+        INFO(docks[i]->objectName().toStdString());
+        // One dock without an icon keeps its whole tab bar from dropping its titles when it is narrow.
+        CHECK(docks[i]->windowIcon().isNull() == false);
+        // Compare drawings: two EditorIcon values can share one file.
+        const QImage image = docks[i]->windowIcon().pixmap(size).toImage();
+        for (int j = i + 1; j < docks.size(); ++j)
+        {
+            INFO(docks[j]->objectName().toStdString());
+            CHECK(docks[j]->windowIcon().pixmap(size).toImage() != image);
+        }
     }
 }
 
