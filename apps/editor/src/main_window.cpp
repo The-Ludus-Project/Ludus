@@ -838,8 +838,9 @@ void MainWindow::BuildMenus()
     mPlaySettingsAction->setToolTip(QStringLiteral("Choose the Starting World, spawn and renderer that Play uses. "
                                                    "The choice is saved with the project."));
     mPlaySelectedSpawnAction->setObjectName(QStringLiteral("play.selectedSpawn"));
-    mPlaySelectedSpawnAction->setToolTip(QStringLiteral("Play the open saved World from the selected First Person "
-                                                        "Player. The project's saved start does not change."));
+    mPlaySelectedSpawnAction->setToolTip(QStringLiteral("Play the open World's latest applied snapshot (including "
+                                                        "unsaved edits) from the selected First Person Player. The "
+                                                        "project's saved start does not change."));
     connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
     // Enabled only where the built-in player runs; launchBuiltInWorld reports anything else that blocks it.
     connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() { playOpenWorld(World_->GetPlayMode()); });
@@ -1330,18 +1331,29 @@ void MainWindow::launchAfterPreview(LaunchAction action,
 
 void MainWindow::stopRun()
 {
-    // Stop also retires a project Play still waiting for its World save, viewport, spawn check or audio shutdown.
+    // Stop also retires a project Play still waiting for its World save, viewport, spawn check or audio shutdown,
+    // plus any Play With Latest Edits replacement preparation.
     ++mPlayWaitGeneration;
+    mIsPlayTransitioning = false;
+    mPromotedPlay = {};
+    cancelPlayReplacement();
     if (mPlayProgressOrNull->GetStage() != PlayProgressStage::Hidden &&
         Controller_->State().OperationPhase == Phase::Idle)
     {
         // No job exists yet, so nothing was launched or written by Play. A launch still waiting for audio rolls the
         // viewport back when its wait ends.
+        mIsPlayUnsaved = false;
+        mPlayReplacementNote.clear();
         showPlayStage(PlayProgressStage::Hidden);
         StatusLabel_->setText(QStringLiteral("Play cancelled before the game started. The saved World, the editor "
                                              "camera and the selection are unchanged."));
         return;
     }
+    stopActivePlaySession();
+}
+
+void MainWindow::stopActivePlaySession()
+{
     if (mIsPlayRunInViewport == false || World_->IsPlayingInViewport() == false ||
         Controller_->State().OperationPhase != Phase::Running)
     {
@@ -2677,7 +2689,8 @@ void MainWindow::RenderStatus()
         mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable && state.OperationPhase == Phase::Running;
     if (isPlaying == true)
     {
-        phase = QStringLiteral("Playing %1").arg(mPlayWorldName);
+        phase = mIsPlayUnsaved == true ? QStringLiteral("Playing %1 (unsaved edits)").arg(mPlayWorldName)
+                                       : QStringLiteral("Playing %1").arg(mPlayWorldName);
     }
     QStringList parts{state.OperationPhase == Phase::Idle ? QStringLiteral("Ready") : phase};
     // A failed setup check is described by the setup problem, in its own words; a generic code description beside

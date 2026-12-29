@@ -36,13 +36,17 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QTimer>
+
+#include <new>
 
 #if !defined(Q_OS_WASM)
 #    include <QFutureWatcher>
@@ -78,6 +82,33 @@ QString GetWorldName(const QString& relativeWorld)
     QString name = QFileInfo(relativeWorld).fileName();
     name.chop(QStringLiteral(".world.json").size());
     return name.isEmpty() == true ? relativeWorld : name;
+}
+
+bool CreatePlaySnapshotDirectory(foundation::UniquePtr<QTemporaryDir>& outDirectory, QString& outError)
+{
+    foundation::UniquePtr<QTemporaryDir> directory;
+    directory.Reset(new (std::nothrow)
+                        QTemporaryDir(QDir::temp().filePath(QStringLiteral("ludus-play-snapshot-XXXXXX"))));
+    if (directory.Get() == nullptr || directory->isValid() == false)
+    {
+        outError = QStringLiteral("Could not create temporary Play snapshot storage. Free disk space and try again.");
+        return false;
+    }
+    outDirectory = foundation::Move(directory);
+    outError.clear();
+    return true;
+}
+
+bool WriteDraftSnapshotFile(const QString& path, const QByteArray& bytes, QString& outError)
+{
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly) == false || file.write(bytes) != bytes.size() || file.commit() == false)
+    {
+        outError = QStringLiteral("Could not write the applied World draft for Play. %1").arg(file.errorString());
+        return false;
+    }
+    outError.clear();
+    return true;
 }
 
 /// The entity's display name, or its key when it has none.
@@ -297,27 +328,52 @@ void MainWindow::playOpenWorld(PlayMode mode)
 
 void MainWindow::playOpenWorldFromSpawn(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
 {
-    if (World_->Dirty() == true)
+    if (World_->HasPendingInspectorEdits() == true)
     {
-        QMessageBox box(QMessageBox::Question,
-                        QStringLiteral("Save World Before Play"),
-                        QStringLiteral("%1 has unsaved changes. Play starts the saved World. Save the changes, then "
-                                       "play?")
-                            .arg(GetWorldName(World_->Path())),
-                        QMessageBox::NoButton,
-                        this);
-        box.setObjectName(QStringLiteral("playSaveWorld"));
-        QPushButton* save = box.addButton(QStringLiteral("Save and Play"), QMessageBox::AcceptRole);
-        QPushButton* cancel = box.addButton(QMessageBox::Cancel);
-        box.setDefaultButton(cancel);
-        static_cast<void>(box.exec());
-        if (box.clickedButton() == save)
-        {
-            playAfterSave(mode, spawn, shouldWaitForViewport);
-        }
+        StatusLabel_->setText(World_->FocusPendingInspectorEdit());
+        return;
+    }
+    if (World_->NeedsSavePath() == true)
+    {
+        promptSavePathAndPlay(mode, spawn, shouldWaitForViewport);
         return;
     }
     launchBuiltInWorld(mode, spawn, shouldWaitForViewport);
+}
+
+void MainWindow::promptSavePathAndPlay(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
+{
+    const QString initialPath = World_->Path().isEmpty() == false
+                                    ? World_->Path()
+                                    : QDir(GetProjectRoot(*Controller_)).filePath(QStringLiteral("world.world.json"));
+    QFileDialog dialog(this,
+                       QStringLiteral("Save New World Before Play"),
+                       initialPath,
+                       QStringLiteral("World documents (*.world.json *.lulevel *.json)"));
+    dialog.setObjectName(QStringLiteral("playSaveNewWorld"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setDefaultSuffix(QStringLiteral("world.json"));
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    const QStringList selectedFiles = dialog.selectedFiles();
+    if (selectedFiles.isEmpty() == true)
+    {
+        return;
+    }
+    const QString chosenPath = selectedFiles.front();
+    if (chosenPath != World_->Path())
+    {
+        QString error;
+        if (World_->SetNewWorldSavePath(chosenPath, error) == false)
+        {
+            StatusLabel_->setText(error);
+            return;
+        }
+    }
+    playAfterSave(mode, spawn, shouldWaitForViewport);
 }
 
 void MainWindow::playAfterSave(PlayMode mode, const QString& spawn, bool shouldWaitForViewport)
@@ -426,11 +482,12 @@ void MainWindow::checkSpawnThenPlay(PlayMode mode, const ToolLaunch& launch, fou
                     {
                         return;
                     }
-                    if (World_->Path() != world || World_->Dirty() == true || World_->Document().Draft() != draft)
+                    if (World_->Path() != world || World_->HasPendingInspectorEdits() == true ||
+                        World_->Document().Draft() != draft)
                     {
                         showPlayStage(PlayProgressStage::Hidden);
-                        StatusLabel_->setText(QStringLiteral("The World changed while Play checked the spawn. Save "
-                                                             "it and choose Play again."));
+                        StatusLabel_->setText(QStringLiteral("The World changed while Play checked the spawn. Apply "
+                                                             "your edits and choose Play again."));
                         return;
                     }
                     // The check is over; what follows reports its own outcome.
@@ -670,6 +727,11 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         refuse(QStringLiteral("Install an Editor build with the Metal first-person player."));
         return;
     }
+    if (World_->HasPendingInspectorEdits() == true)
+    {
+        refuse(World_->FocusPendingInspectorEdit());
+        return;
+    }
     if (World_->CheckBuiltInPlaySpawn(spawn, launch.WorldPath, error) == false)
     {
         refuse(error);
@@ -690,6 +752,25 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
         refuse(error);
         return;
     }
+    const bool isUnsaved = World_->HasUnsavedAppliedEdits();
+    AcceptedPlaySnapshot accepted;
+    if (CreatePlaySnapshotDirectory(accepted.Directory, error) == false)
+    {
+        refuse(error);
+        return;
+    }
+    accepted.SnapshotPath = accepted.Directory->filePath(QStringLiteral("world.luplay"));
+    if (isUnsaved == true)
+    {
+        const QString draftPath = accepted.Directory->filePath(QStringLiteral("draft.world.json"));
+        if (WriteDraftSnapshotFile(draftPath, World_->Document().Encode(), error) == false)
+        {
+            refuse(error);
+            return;
+        }
+        launch.WorldDraftPath = draftPath;
+    }
+    launch.SnapshotOutputPath = accepted.SnapshotPath;
     launch.SpawnEntity = spawn;
     launch.CaptureNextFrameDirectory = captureDirectory;
     // A one-run choice applies to this launch only; the next Play starts with the World's bound default again.
@@ -697,11 +778,23 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     mNextPlayGraph.clear();
     mLastPlayMode = mode;
     mLastPlaySpawn = spawn;
+    accepted.WorldPath = launch.WorldPath;
+    accepted.SpawnEntity = launch.SpawnEntity;
+    accepted.Mode = mode;
+    accepted.WorldName = GetWorldName(launch.WorldPath);
+    accepted.SpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
+    accepted.RasterNote =
+        DescribeRasterPlayOmissions(accepted.WorldName, CollectRasterPlayOmissions(World_->Document()));
+    accepted.WorldGraph = launch.WorldGraph;
+    accepted.IsUnsaved = isUnsaved;
+    mAcceptedPlay = foundation::Move(accepted);
+    mPlayReplacementNote.clear();
     const foundation::uint64 generation = ++mPlayWaitGeneration;
-    mPlayWorldName = GetWorldName(launch.WorldPath);
-    mPlaySpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
-    // The World is saved here, so its draft is what the player prepares.
-    mPlayRasterNote = DescribeRasterPlayOmissions(mPlayWorldName, CollectRasterPlayOmissions(World_->Document()));
+    mPlayWorldName = mAcceptedPlay.WorldName;
+    mPlaySpawnName = mAcceptedPlay.SpawnName;
+    // Play prepares the World's latest applied draft (saved or unsaved).
+    mPlayRasterNote = mAcceptedPlay.RasterNote;
+    mIsPlayUnsaved = mAcceptedPlay.IsUnsaved;
     mIsPlayProgressInViewport = mode == PlayMode::InViewport;
     auto start = [this, mode, launch, generation]() {
         if (generation != mPlayWaitGeneration)
@@ -747,14 +840,276 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     timer->start();
 }
 
+void MainWindow::restartBuiltInPlay()
+{
+    if (mAcceptedPlay.SnapshotPath.isEmpty() == true || QFileInfo(mAcceptedPlay.SnapshotPath).isFile() == false ||
+        Controller_->State().ActiveAction != ActionKind::PlayWorld)
+    {
+        StatusLabel_->setText(QStringLiteral("Start Play before restarting."));
+        return;
+    }
+    cancelPlayReplacement();
+    mPlayReplacementNote.clear();
+    mIsPlayTransitioning = true;
+    const foundation::uint64 generation = ++mPlayWaitGeneration;
+    stopActivePlaySession();
+    transitionToAcceptedPlay(generation);
+}
+
+void MainWindow::cancelPlayReplacement()
+{
+    ++mCandidatePlayGeneration;
+    mCandidatePlay = {};
+    if (mCandidatePlayToolOrNull != nullptr)
+    {
+        mCandidatePlayToolOrNull->Cancel();
+        mCandidatePlayToolOrNull = nullptr;
+    }
+    if (mPlayProgressOrNull != nullptr)
+    {
+        mPlayProgressOrNull->SetReplacementBusy(false);
+    }
+}
+
+void MainWindow::playWithLatestEdits()
+{
+    if (mAcceptedPlay.SnapshotPath.isEmpty() == true || Controller_->State().ActiveAction != ActionKind::PlayWorld ||
+        mPlayProgressOrNull->GetStage() != PlayProgressStage::Controllable)
+    {
+        return;
+    }
+    if (mCandidatePlayToolOrNull != nullptr)
+    {
+        return;
+    }
+    const auto showReplacementFailure = [this](const QString& reason) {
+        mPlayReplacementNote =
+            QStringLiteral("Could not prepare the latest edits: %1 The current session keeps running.").arg(reason);
+        mPlayProgressOrNull->SetNote(mPlayReplacementNote);
+        StatusLabel_->setText(mPlayReplacementNote);
+    };
+    if (World_->HasPendingInspectorEdits() == true)
+    {
+        showReplacementFailure(World_->FocusPendingInspectorEdit());
+        return;
+    }
+    QString relativeWorld;
+    QString error;
+    if (World_->CheckBuiltInPlaySpawn(mAcceptedPlay.SpawnEntity, relativeWorld, error) == false)
+    {
+        showReplacementFailure(error);
+        return;
+    }
+    QString flashlightField;
+    const QString flashlightOwner = FindFlashlightProblem(World_->Document(), flashlightField, error);
+    if (flashlightOwner.isEmpty() == false)
+    {
+        World_->RevealFlashlightField(flashlightOwner, flashlightField);
+        showReplacementFailure(error);
+        return;
+    }
+    const QString switchNeedingRepair = FindWorldSwitchProblem(World_->Document(), error);
+    if (switchNeedingRepair.isEmpty() == false)
+    {
+        World_->RevealSwitchRule(switchNeedingRepair, error);
+        showReplacementFailure(error);
+        return;
+    }
+    AcceptedPlaySnapshot candidate;
+    if (CreatePlaySnapshotDirectory(candidate.Directory, error) == false)
+    {
+        showReplacementFailure(error);
+        return;
+    }
+    candidate.SnapshotPath = candidate.Directory->filePath(QStringLiteral("world.luplay"));
+    const bool isUnsaved = World_->HasUnsavedAppliedEdits();
+    QString draftPath;
+    if (isUnsaved == true)
+    {
+        draftPath = candidate.Directory->filePath(QStringLiteral("draft.world.json"));
+        if (WriteDraftSnapshotFile(draftPath, World_->Document().Encode(), error) == false)
+        {
+            showReplacementFailure(error);
+            return;
+        }
+    }
+    candidate.WorldPath = relativeWorld;
+    candidate.SpawnEntity = mAcceptedPlay.SpawnEntity;
+    candidate.Mode = mAcceptedPlay.Mode;
+    candidate.WorldName = GetWorldName(relativeWorld);
+    candidate.SpawnName = GetEntityName(World_->Document(), candidate.SpawnEntity);
+    candidate.RasterNote =
+        DescribeRasterPlayOmissions(candidate.WorldName, CollectRasterPlayOmissions(World_->Document()));
+    candidate.WorldGraph = mAcceptedPlay.WorldGraph;
+    candidate.IsUnsaved = isUnsaved;
+    const ToolingPaths& tooling = Controller_->Tooling();
+    ToolLaunch launch;
+    launch.Operation = ToolOperation::PlayWorld;
+    launch.PythonPath = tooling.PythonPath;
+    launch.AdapterPath = tooling.AdapterPath;
+    launch.ToolingRoot = tooling.ToolingRoot;
+    launch.EditorExecutable = tooling.EditorExecutablePath.isEmpty() == true ? QCoreApplication::applicationFilePath()
+                                                                             : tooling.EditorExecutablePath;
+    launch.BuiltInPlayer =
+        tooling.BuiltInPlayerPath.isEmpty() == true
+            ? QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_first_person_player"))
+            : tooling.BuiltInPlayerPath;
+    launch.ProjectPath = Controller_->State().DescriptorPath;
+    launch.ExpectedSha256 = Controller_->State().SavedDigest;
+    launch.WorldPath = candidate.WorldPath;
+    launch.SpawnEntity = candidate.SpawnEntity;
+    launch.WorldDraftPath = draftPath;
+    launch.SnapshotOutputPath = candidate.SnapshotPath;
+    launch.WorldGraph = candidate.WorldGraph;
+    launch.IsPrepareOnly = true;
+    launch.Job = ++mCandidatePlayGeneration;
+    mCandidatePlay = foundation::Move(candidate);
+    ToolProcess* tool = new ToolProcess(this);
+    mCandidatePlayToolOrNull = tool;
+    const foundation::uint64 candidateGeneration = mCandidatePlayGeneration;
+    const foundation::uint64 waitGeneration = mPlayWaitGeneration;
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    mPlayReplacementNote.clear();
+    mHasCandidatePlayResult = false;
+    mIsCandidatePlaySucceeded = false;
+    mCandidatePlayMessage.clear();
+    mPlayProgressOrNull->SetNote(QStringLiteral("Preparing latest applied edits..."));
+    mPlayProgressOrNull->SetReplacementBusy(true);
+    connect(tool, &ToolProcess::Event, this, [this, candidateGeneration](const ProtocolEvent& event) {
+        if (candidateGeneration == mCandidatePlayGeneration && event.Kind == ProtocolEvent::Type::Result)
+        {
+            mHasCandidatePlayResult = true;
+            mIsCandidatePlaySucceeded = event.Outcome == QStringLiteral("success");
+            mCandidatePlayMessage = event.Message;
+        }
+    });
+    connect(tool, &ToolProcess::Finished, this, [this, tool, candidateGeneration, waitGeneration, epoch]() {
+        tool->deleteLater();
+        if (candidateGeneration != mCandidatePlayGeneration)
+        {
+            return;
+        }
+        const bool hasResult = mHasCandidatePlayResult;
+        const bool isOk = mIsCandidatePlaySucceeded;
+        const QString message = mCandidatePlayMessage;
+        mCandidatePlayToolOrNull = nullptr;
+        mPlayProgressOrNull->SetReplacementBusy(false);
+        const bool isSessionStillActive = waitGeneration == mPlayWaitGeneration &&
+                                          epoch == Controller_->State().ProjectEpoch &&
+                                          Controller_->State().ActiveAction == ActionKind::PlayWorld &&
+                                          mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable;
+        if (isSessionStillActive == false)
+        {
+            mCandidatePlay = {};
+            return;
+        }
+        if (hasResult == false || isOk == false || QFileInfo(mCandidatePlay.SnapshotPath).isFile() == false)
+        {
+            mCandidatePlay = {};
+            const QString reason = message.isEmpty() == true
+                                       ? QStringLiteral("Preparation did not produce a replacement snapshot.")
+                                       : message;
+            mPlayReplacementNote =
+                QStringLiteral("Could not prepare the latest edits: %1 The current session keeps running.").arg(reason);
+            mPlayProgressOrNull->SetNote(mPlayReplacementNote);
+            StatusLabel_->setText(mPlayReplacementNote);
+            return;
+        }
+        mPromotedPlay = foundation::Move(mCandidatePlay);
+        mCandidatePlay = {};
+        mPlayReplacementNote.clear();
+        mIsPlayTransitioning = true;
+        const foundation::uint64 transitionGeneration = ++mPlayWaitGeneration;
+        stopActivePlaySession();
+        transitionToAcceptedPlay(transitionGeneration);
+    });
+    if (tool->Start(launch) == false)
+    {
+        tool->deleteLater();
+        mCandidatePlayToolOrNull = nullptr;
+        mCandidatePlay = {};
+        mPlayProgressOrNull->SetReplacementBusy(false);
+        showReplacementFailure(QStringLiteral("The preparation helper could not start."));
+    }
+}
+
+void MainWindow::transitionToAcceptedPlay(foundation::uint64 generation)
+{
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    QTimer* timer = new QTimer(this);
+    timer->setInterval(PLAY_WAIT_POLL_MILLISECONDS);
+    connect(timer, &QTimer::timeout, this, [this, timer, generation, epoch]() {
+        if (generation != mPlayWaitGeneration || epoch != Controller_->State().ProjectEpoch)
+        {
+            timer->stop();
+            timer->deleteLater();
+            return;
+        }
+        if (Controller_->State().OperationPhase != Phase::Idle || Controller_->CanPlayWorld() == false)
+        {
+            return;
+        }
+        timer->stop();
+        timer->deleteLater();
+        if (mPromotedPlay.SnapshotPath.isEmpty() == false)
+        {
+            mAcceptedPlay = foundation::Move(mPromotedPlay);
+            mPromotedPlay = {};
+        }
+        mIsPlayTransitioning = false;
+        launchAcceptedPlaySnapshot();
+    });
+    timer->start();
+}
+
+void MainWindow::launchAcceptedPlaySnapshot()
+{
+    if (mAcceptedPlay.SnapshotPath.isEmpty() == true || QFileInfo(mAcceptedPlay.SnapshotPath).isFile() == false)
+    {
+        showPlayStage(PlayProgressStage::Hidden);
+        StatusLabel_->setText(QStringLiteral("The accepted Play snapshot is no longer available. Choose Play again."));
+        return;
+    }
+    const ToolingPaths& tooling = Controller_->Tooling();
+    ToolLaunch launch;
+    launch.EditorExecutable = tooling.EditorExecutablePath.isEmpty() == true ? QCoreApplication::applicationFilePath()
+                                                                             : tooling.EditorExecutablePath;
+    launch.BuiltInPlayer =
+        tooling.BuiltInPlayerPath.isEmpty() == true
+            ? QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_first_person_player"))
+            : tooling.BuiltInPlayerPath;
+    launch.WorldPath = mAcceptedPlay.WorldPath;
+    launch.SpawnEntity = mAcceptedPlay.SpawnEntity;
+    launch.SnapshotOutputPath = mAcceptedPlay.SnapshotPath;
+    launch.ShouldReuseSnapshot = true;
+    launch.WorldGraph = mAcceptedPlay.WorldGraph;
+    mPlayWorldName = mAcceptedPlay.WorldName;
+    mPlaySpawnName = mAcceptedPlay.SpawnName;
+    mPlayRasterNote = mAcceptedPlay.RasterNote;
+    mIsPlayUnsaved = mAcceptedPlay.IsUnsaved;
+    mPlayReplacementNote.clear();
+    mIsPlayProgressInViewport = mAcceptedPlay.Mode == PlayMode::InViewport;
+    prepareBuiltInPlay(mAcceptedPlay.Mode, launch);
+}
+
 void MainWindow::showPlayStage(PlayProgressStage stage)
 {
     if (stage == mPlayProgressOrNull->GetStage() && stage != PlayProgressStage::Hidden)
     {
         return;
     }
+    if (stage == PlayProgressStage::Hidden && mIsPlayTransitioning == false)
+    {
+        mIsPlayUnsaved = false;
+        mPlayReplacementNote.clear();
+    }
+    mPlayProgressOrNull->SetUnsavedEdits(stage != PlayProgressStage::Hidden && IsPlayWaitStage(stage) == false &&
+                                         mIsPlayUnsaved == true);
     mPlayProgressOrNull->ShowStage(stage, mPlayWorldName, mPlaySpawnName, mIsPlayProgressInViewport);
-    mPlayProgressOrNull->SetNote(stage == PlayProgressStage::Hidden ? QString() : mPlayRasterNote);
+    const QString note = stage == PlayProgressStage::Hidden
+                             ? QString()
+                             : (mPlayReplacementNote.isEmpty() == false ? mPlayReplacementNote : mPlayRasterNote);
+    mPlayProgressOrNull->SetNote(note);
     // The status line names a game that is playing; a stage change is its cue.
     RenderStatus();
     // Stop and Cancel retire a Play that is still waiting, before any job exists to stop.
