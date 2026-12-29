@@ -28,6 +28,11 @@
 
 #include <ludus/graphics/render_graph_cpu/raster.hpp>
 
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstring>
+
 namespace
 {
 using namespace ludus::foundation;
@@ -800,7 +805,7 @@ struct StarterImage final
 /// The bytes that the starter's shader stores for a world normal: 0.5 n + 0.5, rounded to eight bits.
 [[nodiscard]] uint8 EncodeNormal(float64 component)
 {
-    return static_cast<uint8>((component * 0.5 + 0.5) * 255 + 0.5);
+    return static_cast<uint8>(std::lround((component * 0.5 + 0.5) * 255));
 }
 
 /// Largest byte difference of two RGB texels.

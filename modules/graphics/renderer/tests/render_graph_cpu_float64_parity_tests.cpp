@@ -22,17 +22,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstring>
-
 namespace
 {
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
 namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
-namespace cpu_tests = ludus::graphics::render_graph_cpu::tests;
 
 constexpr usize RECEIVER_COUNT = 64;
+constexpr float64 CENTER_RECEIVER = 32;
 constexpr float64 PATH_TOLERANCE = 1e-15;
 constexpr float64 FIELD_TOLERANCE = 1e-5;
 constexpr float64 DISTANCE_WORLD = 64;
@@ -87,7 +85,7 @@ struct RecordErrors final
         const OpticalPathRecord& record = records[index];
         CAPTURE(index);
         REQUIRE(record.IsWritten == 1);
-        const float64 receiverWorld = (static_cast<float64>(index) - RECEIVER_COUNT / 2) * RECEIVER_SPACING_WORLD;
+        const float64 receiverWorld = (static_cast<float64>(index) - CENTER_RECEIVER) * RECEIVER_SPACING_WORLD;
         const ExpectedPath first = GetExpectedPath(receiverWorld - SOURCE_OFFSET_WORLD);
         const ExpectedPath second = GetExpectedPath(receiverWorld + SOURCE_OFFSET_WORLD);
         const float64 real = (math::Cos(first.PhaseRadians) + math::Cos(second.PhaseRadians)) / 2;
@@ -144,8 +142,7 @@ TEST_CASE("The CPU keeps binary64 through a graph that binary32 cannot evaluate"
     REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
     capture.Execute(&jobs);
     const Array<OpticalPathRecord> parallelRecords = capture.Read<OpticalPathRecord>(resource);
-    CHECK(std::memcmp(parallelRecords.GetData(), records.GetData(), records.GetSize() * sizeof(OpticalPathRecord)) ==
-          0);
+    CHECK(HasSameBytes(parallelRecords, records) == true);
 }
 
 TEST_CASE("A device with binary64 shaders evaluates the CPU's binary64 graph",

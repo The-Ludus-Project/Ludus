@@ -21,7 +21,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <bit>
-#include <cstring>
 
 namespace
 {
@@ -145,10 +144,8 @@ TEST_CASE("Hit records and accumulated history of the unchanged graph repeat on 
     threading::JobSystem jobs;
     REQUIRE(jobs.Initialize({ .WorkerCount = 3 }) == threading::JobStatus::Ok);
     const HistoryOutput parallel = DrawOnCpu(scene, &jobs);
-    CHECK(std::memcmp(parallel.Records.GetData(), output.Records.GetData(), PIXEL_COUNT * sizeof(HitRecord)) == 0);
-    CHECK(std::memcmp(parallel.Accumulation.GetData(),
-                      output.Accumulation.GetData(),
-                      output.Accumulation.GetSize() * sizeof(math::Vector4)) == 0);
+    CHECK(HasSameBytes(parallel.Records, output.Records) == true);
+    CHECK(HasSameBytes(parallel.Accumulation, output.Accumulation) == true);
 }
 
 // The Direct3D 12 profile cannot cook this graph: its passes share a packed Buffer, not one ordered structured record.

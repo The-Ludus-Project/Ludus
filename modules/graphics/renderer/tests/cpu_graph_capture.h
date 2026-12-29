@@ -87,6 +87,16 @@ private:
     foundation::Sha256Hasher mHasher;
 };
 
+/// Whether two outputs hold the same bytes, also where a floating-point comparison would treat them differently.
+template <typename Element>
+[[nodiscard]] bool HasSameBytes(const foundation::Array<Element>& first, const foundation::Array<Element>& second)
+{
+    const foundation::usize bytes = first.GetSize() * sizeof(Element);
+    return first.GetSize() == second.GetSize() &&
+           foundation::ComputeSha256({reinterpret_cast<const foundation::uint8*>(first.GetData()), bytes}) ==
+               foundation::ComputeSha256({reinterpret_cast<const foundation::uint8*>(second.GetData()), bytes});
+}
+
 /// One selected graph: its compiled programs, resources and passes. Prepare it with a scene, then execute frames.
 class CpuGraphCapture final
 {

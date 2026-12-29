@@ -33,7 +33,6 @@ using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
 namespace renderer = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
-namespace cpu_tests = ludus::graphics::render_graph_cpu::tests;
 
 constexpr uint32 STATUS_MASK = LUDUS_DETECTOR_HEADER_STATUS_MASK << LUDUS_DETECTOR_HEADER_STATUS_SHIFT;
 
@@ -72,14 +71,8 @@ struct DetectorOutput final
 
 [[nodiscard]] bool AreOutputsEqual(const DetectorOutput& first, const DetectorOutput& second)
 {
-    return first.Samples.GetSize() == second.Samples.GetSize() && first.Cells.GetSize() == second.Cells.GetSize() &&
-           std::memcmp(first.Samples.GetData(),
-                       second.Samples.GetData(),
-                       first.Samples.GetSize() * sizeof(DetectorSampleRecord)) == 0 &&
-           std::memcmp(first.Cells.GetData(),
-                       second.Cells.GetData(),
-                       first.Cells.GetSize() * sizeof(DetectorCellBytes)) == 0 &&
-           cpu_tests::AreEqual(first.Colors, second.Colors) == true;
+    return HasSameBytes(first.Samples, second.Samples) == true && HasSameBytes(first.Cells, second.Cells) == true &&
+           HasSameBytes(first.Colors, second.Colors) == true;
 }
 
 [[nodiscard]] renderer::RenderGraphSceneDescription DescribeBench(DetectorBench& inoutBench, uint64 revision)
