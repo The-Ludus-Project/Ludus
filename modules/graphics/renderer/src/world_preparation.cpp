@@ -223,7 +223,7 @@ struct WorldPreparation::State final
             .ActiveCount = count,
             .Records = {},
         };
-        const Status created = Candidate.create(Device, description, true);
+        const Status created = Candidate.create(Device, description, RenderGraphExternalInput::DataSource::Gpu);
         if (IsAccepted(created) == true)
         {
             Frozen = snapshot;

@@ -70,28 +70,23 @@ can build on those controls separately.
 
 ## Send tagged knife edges to LUSL
 
-**Editor journey for [#4201](https://github.com/The-Ludus-Project/Ludus/issues/4201). The analytic
-half-plane, passive plane binding and installed player steps are proposed.**
-The goal is to turn a knife into a slit by duplicating and moving a World
-entity, keeping the shader and its bindings unchanged. The Editor already
-[creates shared headers](../development/render-graph-authoring.md#create-a-shared-shader-file)
-and [reflects buffer records](../development/render-graph-authoring.md#size-an-ordered-buffer-from-a-shader-struct).
-[Project tags and World queries](../development/editor-workspace.md#create-a-project-tag-and-inspect-matches),
-[SDK host packing](../development/render-graph-authoring.md#pack-world-data-from-typed-host-values)
-and [SDK publication across frames](../development/render-graph-authoring.md#publish-world-data-across-frames-in-flight)
-are available. A host can also [publish packed records to a named input](../development/render-graph-authoring.md#publish-world-data-to-a-named-graph-input),
-and the shader reads their active count. The
-[World Data window](../development/render-graph-authoring.md#map-world-fields-in-the-editor)
-provides the selection, mapping and inspection steps below. For a distance that
-follows both the knife and the source,
-[compute the field in project C++](../development/render-graph-authoring.md#compute-world-data-in-project-c)
-without changing the graph input.
+The native Editor and the [installed SDK example](#reproduce-the-knife-in-an-installed-project)
+use the same LUSL graph and the same three-vector record. Start with one
+tagged half-plane. Duplicate it to make a slit without changing the graph.
+The [Virtual detector controls](../development/editor-workspace.md#measure-the-shipped-knife-edge-and-slit)
+remain available independently. They include every edge.
 
-The [World optical queries](../development/render-graph-authoring.md#resolve-world-optical-geometry)
-and [viewport controls](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector)
-use the existing Virtual Detector as the passive frame. Track [half-plane support](https://github.com/The-Ludus-Project/Ludus/issues/3689)
-and the [World Data delivery plan](render-graph-authoring.md#world-data-delivery)
-separately. This example uses one record per half-plane.
+For a runnable graph, run the following from a checkout with Python 3.10 or
+later, replacing `metal` with `spirv` on Vulkan.
+
+```sh
+python3 tests/sdk_consumer/external_inputs/prepare.py out/optics metal
+```
+
+Copy the generated `out/optics-knife` directory to `graphs/UTD` in the
+project and open its `main.lurender.json`. The sibling `out/optics` directory
+contains the direction diagnostic. Each graph uses a named `Main/edges`
+input. Mappings belong to a graph, so apply them in each graph you use.
 
 ### Place the experiment in the viewport
 
@@ -107,7 +102,7 @@ separately. This example uses one record per half-plane.
    along the World axes and the front facing the source. Use it only as a
    measurement frame. Bind a 0.8 m square window with 121 × 121 centre
    samples in the measurement settings. The outline shows the finite window
-   on the infinite plane. No special sensor component is required.
+   on the infinite plane. Set **Footprint samples** to 1 in **Properties**.
 4. Place an analytic half-plane named `Knife` through the origin, facing +Z.
    Drag the edge and rotate the plane. Show the line, front normal and a
    hatched occupied side even when the surface is selected edge-on. **Flip
@@ -120,9 +115,8 @@ separately. This example uses one record per half-plane.
 
 ### Declare and pack just three fields
 
-Create a render graph named `UTD` and add a scene compute pass named
-`Measure`. In Code choose **Source → New Shared Shader File** and save
-`main_shaders/knife_edge.luslh` in the graph package.
+The example includes this record in `main_shaders/records.luslh`. For a
+new package, use **Source → New Shared Shader File** in Code to create it.
 
 ```c
 #pragma once
@@ -135,14 +129,15 @@ struct KnifeEdgeData
 };
 ```
 
-Choose **Tools → World Data → New World Data…** and name the resource `KnifeEdges`.
-From the canvas background menu, **World Data → New World Data…** opens the same document.
+Right-click the **edges** Buffer on the graph canvas and choose **Map World Data**.
+Name the declaration `KnifeEdges`. The [World Data window](../development/render-graph-authoring.md#map-world-fields-in-the-editor)
+also creates inputs for new graphs.
 
 | Tab | Action | Check before applying |
 | --- | --- | --- |
 | Selection | Match enabled analytic half-planes carrying `Optics.KnifeEdge`. | One match. **Locate** and **Highlight All** identify `Knife`. Remove only the tag predicate to select all eligible half-planes. |
 | Extraction | Keep **Read Component**, world space and all elements. | One half-plane yields one element. The [extraction pipeline](render-graph-authoring.md#world-data-extraction-pipeline) can also enumerate multiple elements before mapping. |
-| Output Layout | Choose `KnifeEdgeData` from the shared header under **Array of** and set **Capacity** to 16 for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
+| Output Layout | Choose `KnifeEdgeData` from the shared header under **Array of** and set **Capacity** to 4 for this experiment. | Inspect reflected field offsets, stride, active bytes and capacity. The tag occupies no record bytes. |
 | Mapping | Drag the three sources below or review **Auto Map…**. | Every destination has one compatible source. Locate and fix missing or ambiguous rows here. |
 | Scheduling | Keep **World**, **Inputs Changed**, automatic dependencies. | Check membership and resolved transforms, including parents. The inspection camera should be absent. |
 
@@ -150,7 +145,7 @@ From the canvas background menu, **World Data → New World Data…** opens the 
 | --- | --- | --- |
 | `OriginWorld` | World position of the local edge origin, metres | (0, 0, 0) |
 | `DirectionWorld` | Unit tangent along local +Y | (0, 1, 0) |
-| `CoveredDirectionWorld` | Unit in-plane direction into the occupied side | (1, 0, 0) |
+| `CoveredDirectionWorld` | **World covered direction**, including **Flip Covered Side** | (1, 0, 0) |
 
 Read the packed records below the tabs. Rotate the knife +90° about World Z. Expect
 (−1, 0, 0) for the tangent and (0, 1, 0) for the covered direction.
@@ -160,38 +155,37 @@ changed fields, last update reason, bytes transferred and pending work.
 
 ### Read the array and test motion
 
-Drag `KnifeEdges` to the canvas. Connect its array output to a read-only
-`knifeEdges` port on `Measure`. The connection carries its populated count.
-Bind `Source` and `Sensor` as exactly-one inputs by picking the light and
-plane in this World's graph configuration. Keep the visibility scene separate.
-Use **Shader API → Add Buffer Access** if the callback lacks the generated
-`MeasureResources resources` parameter and `graph_resources.luslh` include.
-For a first check, route the pass
-colour to the display and use this LUSL callback body.
+On a new graph connect the external **edges** Buffer to a read-only
+`edges` port on the scene compute pass. Use the **Analytic** and **TriangleBvh**
+providers and allow nine visibility queries. The scene supplies the one
+coherent light and the passive detector together with visibility. Set
+**Footprint** to 1 for this example. Use the built-in Virtual detector
+graph for finite-footprint measurements.
 
-```c
-uint32 count = resources.KnifeEdges.GetActiveCount();
-if (count == 0)
-{
-    return float32x3(0.0);
-}
-KnifeEdgeData edge = resources.KnifeEdges.Load(0);
-return edge.CoveredDirectionWorld * 0.5 + 0.5;
-```
+Before measuring, **Build & Preview** the **Directions** configuration in
+the diagnostic package. Each occupied quarter of the image represents one
+active row. For the first row the tangent maps to raw (0.5, 1, 0.5), then
+(0, 0.5, 0.5) after a +90° turn. Empty quarters are black. Check the covered
+direction in the packed preview too. Undo the rotation.
 
-**Compile Shaders**. Check the raw colour (1, 0.5, 0.5) before display
-conversion. Repeat the rotation and expect (0.5, 1, 0.5). Removing the tag
-turns the diagnostic black. Undo both edits, save and reopen. If the count is
-zero, inspect **Selection**. If the direction is wrong, inspect **Mapping**
-and the World axes before debugging diffraction.
+In **Knife**, **Build & Preview** runs `MeasureKnife` once per cell and
+`DisplayKnife` shows the window independently of the camera. Use the
+Detector tab's graph readback for the raw field. The display scales relative
+power by 1/1.5 and clips it. Magenta means unresolved. Amber marks omitted
+diffraction terms. An empty **published** selection measures the direct
+path alone. A missing mapping produces `QueryFailure`. Check the tag,
+shape, mapping and admitted count before interpreting the result.
 
-Replace the diagnostic with the [bench estimator](rendering-algorithms.md#reusable-utd-test-bench).
-Launch one work item per physical sample. Iterate `Load(i)` for all
-`i < GetActiveCount()`. [GetCount](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
-still reports capacity. Resolve each record's owner for endpoint visibility.
-Sum the direct field once and the admitted complex edge fields before
-squaring. A zero count removes edge contributions only. An untagged screen
-still blocks rays. Mark this deliberate omission in the measurement.
+The shader matches each row to a unique scene half-plane by its exact
+origin and its two unit directions (Euclidean tolerance 0.00001 for
+independent binary32 normalizations). The scene owns endpoint exclusions.
+Duplicate, stale or ambiguous rows fail the measurement. Keep distinct
+rigid frames. The three vectors cannot disambiguate coincident frames.
+The four-edge limit includes unselected screens. The estimator evaluates
+the straight path once, tests both legs of each selected term against the
+whole scene, adds complex fields, then squares. A screen blocking another
+edge requires multiple diffraction and leaves the sample unresolved.
+See the [detector operations](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector).
 
 - **Match the control.** Cover negative X for the
   [knife control](scene-source-format.md#analytic-diffraction-controls).
@@ -209,6 +203,55 @@ still blocks rays. Mark this deliberate omission in the measurement.
   upload. Follow the [snapshot rules](render-graph-authoring.md#publish-a-consistent-render)
   in two views and a frozen capture. Compare the saved and reopened graph
   with a clean installed project using identical inputs.
+
+### Inspect the measured slit
+
+In this Editor run, the two selected half-planes share a hinge. Read the
+last two rows of the Mapping tab. Both edges point along +Y. The covered
+directions point away from the opening and the admitted render uses both
+records, 96 bytes in total.
+
+![The World Data Mapping tab shows two admitted edges at −25 and +25 mm with opposite covered directions](../assets/editor/moving-knife.png)
+
+The [saved graph measurement](../assets/editor/moving-knife-slit.ludetector)
+and the power image below come from the same reopened World at `bc96e401a`
+on Apple M5 Metal. Open the measurement with **Reference… → Detector → Open…**.
+For this capture use 65 columns and 33 rows with the 0.8 m square window.
+At zero-based column 32, row 16, the normalized field was
+1.060819 + 0.445365i and the relative power was 1.323688. Selecting just
+the left edge reduced centre power to 1.111332. With no tagged edges it was
+1.0. The direct path stayed open in all three measurements.
+
+![Slit relative power across the same detector window, with a bright central band and dimmer side bands](../assets/editor/moving-knife-slit-power.png)
+
+### Reproduce the knife in an installed project
+
+Copy `tests/sdk_consumer/external_inputs`, `tests/sdk_consumer/world_records`
+and `tests/sdk_consumer/rg2/native_edge_table` with their relative paths
+intact outside the checkout. From the copy of `sdk_consumer`, use the
+installed native SDK, matching dependencies and shader tools. Supply
+`LUDUS_SPIRV_CROSS` on Metal or the SPIR-V validator on Vulkan.
+
+```sh
+cmake -S external_inputs -B build -G Ninja -DCMAKE_PREFIX_PATH="$SDK;$DEPS" \
+  -DLUDUS_SLANG_COMPILER="$SLANGC" -DLUDUS_SPIRV_CROSS="$SPIRV_CROSS"
+cmake --build build
+ctest --test-dir build -V -R ludus_sdk_ray_storage_external_inputs
+```
+
+`knife.cpp` supplies the Editor mapping in C++ and holds the matching
+light, visibility and detector with each snapshot. It uses a 65 × 1
+centre row to keep readback small. The middle cell coincides with the
+middle of the 121 × 121 window and the 65 × 33 Editor regression grid. Compare equal physical positions only.
+The run prints normalized real and imaginary fields, power, status and
+omissions. It compares raw GPU records with the binary64
+`MeasureSelectedDetectorEdges` oracle before display conversion.
+The absolute complex error limit is 0.0015, allowing the transition
+approximation and admitted binary32 phase error. The absolute power limit
+is 0.004 for these fields, allowing the change on squaring. Positions must
+agree within one micrometre. Status and omission flags must agree exactly.
+The independent shadow and coherent-sum checks run with
+`ludus_renderer_tests "[moving-knife]"`.
 
 ## Workflows by contributor
 

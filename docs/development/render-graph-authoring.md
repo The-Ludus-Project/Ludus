@@ -2636,7 +2636,10 @@ for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
 }
 ```
 
-`GetActiveCount()` is the number of published records. `GetCount()` is the
+`HasProvider()` is false for a placeholder supplied by `UseEmpty` and true for a
+publication, including one with zero matches. A placeholder reserves revision
+zero in the GPU header. Rebuild the graph and update the runtime together
+before using this distinction. `GetActiveCount()` is the number of published records. `GetCount()` is the
 declared capacity, 16 here, and never a loop bound over the records. `Load`,
 `LoadWord` and the element accessors return zero at or beyond the active count,
 so unused records stay unreachable. **Shader API** and completion after
@@ -2959,13 +2962,15 @@ renamed field. The confirmation lists what changes and
   sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
 - A vector field needs a vector source. The window does not combine three number
   properties into one vector.
-- The World axes are those of the Transform. A half-plane with **Flip Covered
-  Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
-  as well and negate the axis in the shader.
+- The World axes follow the Transform. Select **Analytic Surface** with
+  **Kind or shape → halfPlane** to map **World covered direction**. This
+  unit vector follows visibility through **Flip Covered Side**. Keep **World
+  X axis** for the unflipped axis. **World Y axis** gives the tangent.
 - No production provider ships yet, so projects see only **Read Component**. The
   first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
-- An installed player does not read `ludus.world-data.json`. The host publishes
-  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The [moving knife host](../architecture/rendering-workflows.md#reproduce-the-knife-in-an-installed-project)
+  declares the same mapping in C++. Loading the Editor's `ludus.world-data.json`
+  automatically in a player remains outside this workflow.
 - The browser Editor cannot reflect a struct, so it neither packs nor draws
   records.
 
@@ -7844,6 +7849,10 @@ whose providers include `Analytic`:
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
+| `TrySelectDetectorKnife` | Match one three-vector record to a unique half-plane and set its bit in a mask initially zero. Rebuild the mask for every scene. |
+| `MeasureSelectedDetectorPoint` | As `MeasureSceneDetectorPoint`, with a final `edgeMask` argument. Bits count boundaries in surface order then local boundary order. All screens still block. |
+| `ApplySceneDetectorResponse` | After a custom point estimate, pass the detector, cell index, sample index within the cell and the sample by `inout` before accumulating. This preserves the calibrated response, including for unresolved cells. |
+| `HasOmittedDetectorEdges(header)` | Whether a measured result left out diffraction terms. The CPU cell and decoded GPU record expose `HasOmittedEdges`. |
 | `TryIntersectSceneDetector(detector, ray, out distanceWorld, out cellIndex)` | Find the cell under an inspection ray, for display |
 
 #### What a cell holds

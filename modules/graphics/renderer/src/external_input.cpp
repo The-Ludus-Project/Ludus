@@ -52,12 +52,12 @@ template <typename Input>
 Status RenderGraphExternalInput::Publish(rhi::DeviceHandle device,
                                          const RenderGraphExternalInputDescription& description) noexcept
 {
-    return create(device, description, false);
+    return create(device, description, DataSource::Host);
 }
 
 Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
                                         const RenderGraphExternalInputDescription& description,
-                                        bool isGpuOutput) noexcept
+                                        DataSource source) noexcept
 {
     const usize stride = description.Stride;
     if (description.LayoutDigest.IsValid() == false || description.LayoutDigest.GetSize() != format::IDENTITY_BYTES ||
@@ -74,6 +74,7 @@ Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
     {
         return Status::CapacityExceeded;
     }
+    const bool isGpuOutput = source == DataSource::Gpu;
     const usize recordBytes = isGpuOutput == true ? description.ActiveCount * stride : description.Records.GetSize();
     if (recordBytes % stride != 0 || recordBytes < description.ActiveCount * stride)
     {
@@ -96,12 +97,15 @@ Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
     {
         return Status::OutOfMemory;
     }
+    // Revision zero on the wire distinguishes a missing provider from a published empty selection.
+    const bool isPlaceholder = source == DataSource::Placeholder;
+    const uint64 revision = isPlaceholder == true ? 0 : description.Revision;
     WriteHeader(
         {
             .ActiveCount = static_cast<uint32>(description.ActiveCount),
             .Capacity = static_cast<uint32>(description.Capacity),
-            .RevisionLow = static_cast<uint32>(description.Revision),
-            .RevisionHigh = static_cast<uint32>(description.Revision >> HALF_REVISION_BITS),
+            .RevisionLow = static_cast<uint32>(revision),
+            .RevisionHigh = static_cast<uint32>(revision >> HALF_REVISION_BITS),
         },
         {contents.GetData(), sizeof(format::ExternalInputHeader)});
     if (isGpuOutput == false && recordBytes != 0)
@@ -134,6 +138,7 @@ Status RenderGraphExternalInput::create(rhi::DeviceHandle device,
     candidate->Capacity = description.Capacity;
     candidate->ActiveCount = description.ActiveCount;
     candidate->Revision = description.Revision;
+    candidate->IsPlaceholder = isPlaceholder;
     mPublication = Move(candidate);
     return created;
 }

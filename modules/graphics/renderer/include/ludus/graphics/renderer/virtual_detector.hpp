@@ -127,6 +127,8 @@ struct VirtualDetectorCell final
     bool IsDirectVisible = false; ///< Nothing crosses the straight path from the source to the centre.
     /// Under VirtualDetectorGeometry::BlockOnly, geometry whose edges are not modelled blocked a path of the cell.
     bool HasBlockedPath = false;
+    /// At least one screen edge was intentionally excluded from diffraction, never from visibility.
+    bool HasOmittedEdges = false;
 };
 /// Check a detector's identity, frame, window, sampling and wavelength.
 /// @return The first problem, or None.
@@ -232,6 +234,19 @@ IntegrateVirtualDetectorPower(const VirtualDetector& detector,
 [[nodiscard]] rhi::RasterStatus MeasureVirtualDetector(const RenderGraphSceneDescription& scene,
                                                        foundation::usize byteBudget,
                                                        foundation::BorrowedView<VirtualDetectorCell> outCells) noexcept;
+/// Measure as in MeasureVirtualDetector, adding only selected diffraction terms. Low bits of edgeMask select
+/// boundaries in scene surface order, then local boundary order. Rebuild the mask for every scene. Zero measures
+/// direct light only. All screens still block every path. Unused high bits are ignored.
+/// @param scene Scene and detector borrowed for the call.
+/// @param byteBudget Host scene budget in bytes.
+/// @param edgeMask One bit per boundary, starting at bit zero.
+/// @param outCells One value per cell, unchanged on failure.
+/// @return As for MeasureVirtualDetector.
+[[nodiscard]] rhi::RasterStatus
+MeasureSelectedDetectorEdges(const RenderGraphSceneDescription& scene,
+                             foundation::usize byteBudget,
+                             foundation::uint32 edgeMask,
+                             foundation::BorrowedView<VirtualDetectorCell> outCells) noexcept;
 /// Visibility of one segment in a CPU centre sample. Queries short-circuit on a rejected path.
 enum class DetectorLeg : foundation::uint8
 {

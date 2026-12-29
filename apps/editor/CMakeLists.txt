@@ -2501,6 +2501,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs}/directions.lusl"
+            "${editor_external_inputs}/knife.lusl" "${editor_external_inputs}/knife_cell.luslh"
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
