@@ -199,9 +199,8 @@ inline constexpr usize REGION_ROAD_RECORD_BYTES = GetRecordBytes<RegionRoadRecor
 /// Bytes of one RegionLotRecord, without its cells.
 inline constexpr usize REGION_LOT_RECORD_BYTES = GetRecordBytes<RegionLotRecord>();
 
-static_assert(REGION_TILE_HEADER_BYTES == 18 && REGION_CELL_RECORD_BYTES == 4 && REGION_ROAD_RECORD_BYTES == 6 &&
-                  REGION_LOT_RECORD_BYTES == 15,
-              "A changed record needs a new REGION_TILE_SCHEMA");
+// modules/content/region_tiles/tests/region_tile_tests.cpp pins the widths. A changed record needs a new
+// REGION_TILE_SCHEMA.
 
 /// @brief Write a record's fields.
 /// @param record The record.

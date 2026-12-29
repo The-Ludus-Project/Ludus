@@ -12,6 +12,13 @@ using namespace ludus::content::region_tiles;
 using ludus::foundation::Array;
 using ludus::foundation::StaticArray;
 
+// Record widths of schema 1. A changed record needs a new REGION_TILE_SCHEMA.
+static_assert(REGION_TILE_SCHEMA == 1);
+static_assert(REGION_TILE_HEADER_BYTES == 18);
+static_assert(REGION_CELL_RECORD_BYTES == 4);
+static_assert(REGION_ROAD_RECORD_BYTES == 6);
+static_assert(REGION_LOT_RECORD_BYTES == 15);
+
 constexpr uint16 EDGE = 2;
 constexpr uint32 REGION = 7;
 constexpr uint16 INTERFACE = 3;
