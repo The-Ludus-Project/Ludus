@@ -103,7 +103,7 @@ Q_SIGNALS:
     void Finished(const ludus::editor::RenderGraphJobResult& result);
 
 private:
-    void start(RenderGraphJobRequest request);
+    void start(const RenderGraphJobRequest& request);
     void run();
 
     ToolingPaths mTooling;

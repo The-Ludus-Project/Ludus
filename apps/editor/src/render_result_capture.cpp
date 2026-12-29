@@ -112,10 +112,10 @@ void RenderResultTool::Compare(const RenderResultCapture& capture,
     start(request);
 }
 
-void RenderResultTool::start(RenderGraphJobRequest request)
+void RenderResultTool::start(const RenderGraphJobRequest& request)
 {
-    request.Request = ++mSerial;
     mNext = request;
+    mNext.Request = ++mSerial;
     mHasNext = true;
     if (mJob.IsActive() == true)
     {
