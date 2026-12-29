@@ -3075,6 +3075,10 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))
+    wardrobe = consumer_build / "human_wardrobe"
+    for phase in ("cook", "reopen"):
+        run([wardrobe / "ludus_human_wardrobe_replay", phase,
+             root / "tests/scenes/characters/neutral-human", wardrobe], cwd=root, env=tool_env(root))
     cell_fixture = consumer_build / "gameplay_agents"
     for phase in ("cook", "play"):
         run([cell_fixture / "ludus_building_replay", phase, cell_fixture], cwd=root, env=tool_env(root))
