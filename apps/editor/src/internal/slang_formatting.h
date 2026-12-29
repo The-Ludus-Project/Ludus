@@ -2,6 +2,11 @@
 
 #include <QString>
 
+namespace ludus::tooling::shader_language
+{
+struct FormatStyle;
+}
+
 namespace ludus::editor
 {
 struct CodeFormatterTool;
@@ -33,4 +38,9 @@ struct SlangFormatRequest final
                                          LuslFormatCache& inoutCache,
                                          CodeFormatterTool& outTool,
                                          QString& outMessage);
+/// Prepare the same adapter from an already resolved snapshot, including a staged inspector style.
+[[nodiscard]] bool PrepareResolvedSlangFormatter(const SlangFormatRequest& request,
+                                                 const tooling::shader_language::FormatStyle& style,
+                                                 CodeFormatterTool& outTool,
+                                                 QString& outMessage);
 } // namespace ludus::editor

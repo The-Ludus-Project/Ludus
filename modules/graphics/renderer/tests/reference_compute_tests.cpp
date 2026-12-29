@@ -8032,7 +8032,7 @@ const char* StartPairedSessions(PairedSessions& outSessions)
 {
     if (StartComputeDevice(outSessions.Device, outSessions.Surface) == false)
     {
-        return "No Metal adapter";
+        return "[capability-unavailable:compute-storage] No Metal adapter";
     }
     const S enabled = Prepare(outSessions.Device, rr::ReferenceTraversal::GpuCompute, outSessions.Gpu);
     if (enabled == S::Unsupported)
@@ -8131,6 +8131,72 @@ LobeShape MeasureLobe(const StaticArray<float64, COUNT>& degrees, const StaticAr
     return {degrees[peak], right - left};
 }
 } // namespace
+
+// Thanks to Eric Mellino, "Writing a Portable CPU/GPU Ray Tracer in C#" (2018), Results and Limitations,
+// https://mellinoe.github.io/graphics/2018/05/19/writing-a-portable-cpu-gpu-ray-tracer-in-c.html
+// The demo's two Color loops motivated checking each tracer against known pixels, including rejected reflections
+// and the environment reached after the last allowed scatter.
+TEST_CASE("RT1 addressed rough-metal samples preserve direct light and the final environment miss",
+          "[renderer][gpu][reference-compute][materials]")
+{
+    struct Shutdown final
+    {
+        ~Shutdown()
+        {
+            rhi::Shutdown();
+        }
+    } shutdown;
+    PairedSessions sessions;
+    if (const char* skipReasonOrNull = StartPairedSessions(sessions); skipReasonOrNull != nullptr)
+    {
+        SKIP(skipReasonOrNull);
+    }
+    UsePlane(sessions, MakeWhiteMetalPlane(1));
+
+    constexpr uint32 EXTENT = 2;
+    constexpr uint32 PIXEL_COUNT = EXTENT * EXTENT;
+    constexpr uint64 SEED = 53;
+    rr::ReferenceCaptureDescription capture = MakeTiltedCapture({0, 0, 1}, 1, EXTENT);
+    capture.Seed = SEED;
+    capture.TargetSamples = 1;
+    capture.MaxDepth = 1;
+    capture.RouletteDepth = 2;
+    capture.Environment = {1, 1, 1};
+
+    // Sampler v1, row-major pixel scopes 0..3, event 0. At normal incidence on white metal with alpha = 1,
+    // both proposal densities are 1/(4*pi). Each contributes z/(1+z) for positive cosine z, zero otherwise.
+    // For the -Z plane use z = 2*u[3]-1 for the environment draw and 1-2*u[6] for the disk-warp reflection.
+    // Freeze the results independently of either tracer: neither, reflection only, light only, then both.
+    constexpr StaticArray<float32, PIXEL_COUNT> EXPECTED_DIRECT{{0, 0.34664641F, 0.24581610F, 0.95375797F}};
+    constexpr uint32 REFLECTED_RAYS = 2;
+    constexpr float32 RADIANCE_TOLERANCE = 1e-5F;
+    for (const bool isGpu : {false, true})
+    {
+        CAPTURE(isGpu);
+        Session& session = isGpu == true ? sessions.Gpu : sessions.Cpu;
+        Array<rr::ReferencePixel> pixels;
+        rr::ReferenceCaptureInfo info;
+        Capture(session, capture, sessions.Surface, pixels, info);
+        CHECK(info.Traversal ==
+              (isGpu == true ? rr::ReferenceTraversal::GpuCompute : rr::ReferenceTraversal::CpuOracle));
+        CHECK(info.SamplerVersion == 1);
+        CHECK(info.InvalidContributions == 0);
+        CHECK(info.NullBsdfSamples == PIXEL_COUNT - REFLECTED_RAYS);
+        CHECK(info.ClosestQueries == PIXEL_COUNT + REFLECTED_RAYS);
+        REQUIRE(pixels.GetSize() == PIXEL_COUNT);
+        for (usize i = 0; i < PIXEL_COUNT; ++i)
+        {
+            CAPTURE(i);
+            const rr::ReferencePixel& pixel = pixels[i];
+            const float32 expected = EXPECTED_DIRECT[i];
+            CHECK(pixel.Samples == 1);
+            CHECK(pixel.Emission == math::Vector3{});
+            CHECK(pixel.Indirect == math::Vector3{});
+            CHECK(pixel.Radiance == pixel.Direct);
+            CHECK(math::Distance(pixel.Direct, {expected, expected, expected}) <= RADIANCE_TOLERANCE);
+        }
+    }
+}
 
 TEST_CASE("RT1 directional GGX matches brush rotation and null events in paired captures",
           "[renderer][gpu][reference-compute][materials][anisotropy]")

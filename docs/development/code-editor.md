@@ -346,7 +346,10 @@ renamed call in the editor and evaluates the rebuilt program independently.
 ### Commands
 
 In the table, Ctrl is Cmd on macOS. The source context menu lists every
-command.
+command. Right-click a name or line to act on it: the caret moves there first,
+so **Go to Definition**, **Rename Symbol** and **Toggle Breakpoint** apply to
+the text under the pointer. Right-click inside a selection to act on the whole
+selection. The keyboard's menu key acts at the caret.
 
 | Command | Default | What it does |
 | --- | --- | --- |
@@ -567,6 +570,28 @@ the selected target. With explicit tools, supply `--validator` and
 `--spirv-cross` for GLSL ES or `--dxc-path` for DXIL alongside `--helper`
 and `--compiler`.
 
+To compare a result with a teammate's build, save the JSON report. For
+example, from a raster package with a Metal profile, run
+
+```sh
+ludus --json render-graph shader-target main.lushader.json ../target-work \
+  --source main_shaders/color.slang --context Color --target metal \
+  --project "$PROJECT" > ../color-target.json
+```
+
+Use your project's path and the source and program IDs in its manifest.
+The report records the selected package-relative `source` and its
+`source_sha256` even if no line from that file survives compilation.
+Compare `artifact_sha256` with `sha256` in the matching build's `stage.json`.
+For assembly views this identifies the binary. Check `compiler_options` for
+the stage's optimization and debug settings. An older helper that omits
+these settings produces `null`.
+
+The source hash covers only the selected file. To repeat the compile, use
+the same package revision, including any draft edits, and matching SDK and
+shader tools. Review the generated text and file names before sharing the
+report. The command does not upload them.
+
 The package must build the chosen target. Otherwise the window names the
 targets it builds and says which profile to add to the build manifest.
 
@@ -635,10 +660,9 @@ not. The constructor can be `ColorRgb`, `ColorRgba`, `float3`, `float4`,
 RGB, as the renderer reads them, and shows them as display (sRGB) colors, like
 the World inspector's tint swatches. The fourth component is the alpha.
 
-- **Pick a color.** Click the swatch, or choose **Pick Color...** from the
-  source context menu with the caret in the constructor. The text changes as
-  you move in the picker. **OK** keeps the color; **Cancel** puts the original
-  text back. Components are written with up to three decimals, keeping their
+- **Pick a color.** Click the swatch, or right-click the constructor and choose
+  **Pick Color...**. The text changes as you move in the picker. **OK** keeps
+  the color; **Cancel** puts the original text back. Components are written with up to three decimals, keeping their
   suffixes and the spacing between them. A color brighter than 1 keeps its
   intensity: the picker edits the color divided by its brightest component,
   and the result is multiplied back.

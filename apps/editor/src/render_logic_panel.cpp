@@ -255,6 +255,9 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
           MakeButton(QStringLiteral("Replay Last Inputs"), QStringLiteral("renderLogicReplayLast"), *mDetailPage)),
       mBypass(MakeButton(QStringLiteral("Bypass"), QStringLiteral("renderLogicBypass"), *mDetailPage)),
       mCode(MakeButton(QStringLiteral("Edit Code"), QStringLiteral("renderLogicCode"), *mDetailPage)),
+      mSaveBaseline(MakeButton(QStringLiteral("Save as Baseline..."), QStringLiteral("renderLogicSave"), *mDetailPage)),
+      mCompareBaseline(
+          MakeButton(QStringLiteral("Compare with Baseline..."), QStringLiteral("renderLogicCompare"), *mDetailPage)),
       mRemove(MakeButton(QStringLiteral("Remove..."), QStringLiteral("renderLogicRemove"), *mDetailPage)),
       mFacts(MakeText(QStringLiteral("renderLogicFacts"), *mDetailPage)), mLog(new QPlainTextEdit(mDetailPage))
 {
@@ -307,7 +310,11 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
     QFont bold = mTitle->font();
     bold.setBold(true);
     mTitle->setFont(bold);
-    for (QPushButton* button : {mEdit, mConnect, mRun, mReplayLast, mBypass, mCode, mRemove})
+    mSaveBaseline->setToolTip(QStringLiteral("Keep this value in the project with its inputs, method and samples, to "
+                                             "check a later implementation against it."));
+    mCompareBaseline->setToolTip(QStringLiteral("Compare the live values with a saved baseline. Nothing changes."));
+    for (QPushButton* button :
+         {mEdit, mConnect, mRun, mReplayLast, mBypass, mCode, mSaveBaseline, mCompareBaseline, mRemove})
     {
         mCommands->AddAction(*button);
     }
@@ -398,6 +405,15 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
         }
         refresh();
     });
+    connect(mSaveBaseline, &QPushButton::clicked, this, [this]() {
+        const QString path = mActions.SaveBaseline(*this, mSelected);
+        if (path.isEmpty() == false)
+        {
+            mSaved = path;
+            scheduleRefresh();
+        }
+    });
+    connect(mCompareBaseline, &QPushButton::clicked, this, [this]() { mActions.CompareBaseline(*this, mSelected); });
     connect(mReturnToLive, &QPushButton::clicked, this, [this]() {
         mActions.GetController().GetLogic().ReturnToLive();
         refresh();
@@ -442,6 +458,7 @@ void RenderLogicPanel::select(const QString& id, bool isEvent)
     mSelected = id;
     mIsEvent = isEvent;
     mProblem.clear();
+    mSaved.clear();
     mIsRefreshing = true;
     mVariableTree->Select(isEvent == true ? QString() : id);
     mEventTree->Select(isEvent == true ? id : QString());
@@ -598,6 +615,10 @@ QString RenderLogicPanel::describeVariable(const RenderVariable& variable) const
                      .arg(value.Text.isEmpty() == true ? QStringLiteral("none") : value.Text,
                           variable.Unit.isEmpty() == true ? QString() : QLatin1Char(' ') + variable.Unit,
                           DescribeRenderLogicState(value.State)));
+    if (mSaved.isEmpty() == false)
+    {
+        lines.append(QStringLiteral("Saved in %1").arg(mSaved));
+    }
     if (value.Reason.isEmpty() == false)
     {
         lines.append(QStringLiteral("Changed by: %1").arg(value.Reason));
@@ -772,6 +793,11 @@ void RenderLogicPanel::refreshDetails()
     mCommands->SetActionVisible(*mReplayLast, mIsEvent == true && isNative == false);
     mCommands->SetActionVisible(*mBypass, mIsEvent == true && isNative == false);
     mCommands->SetActionVisible(*mCode, mIsEvent == true && isNative == false);
+    mCommands->SetActionVisible(*mSaveBaseline, mIsEvent == false);
+    mCommands->SetActionVisible(*mCompareBaseline, mIsEvent == false);
+    // A replay shows private results; only live values may become a baseline.
+    mSaveBaseline->setEnabled(logic.HasPlan() == true && logic.GetReplay().Id.isEmpty() == true);
+    mCompareBaseline->setEnabled(mSaveBaseline->isEnabled());
     mCommands->SetActionVisible(*mRemove, isOwned == false && isNative == false);
     mReplayLast->setEnabled(mIsEvent == true && logic.GetEvent(mSelected).Runs != 0);
     const QString text = log.join(QLatin1Char('\n'));
@@ -786,10 +812,11 @@ void RenderLogicPanel::refreshDetails()
 
 void RenderLogicPanel::addCommands(QMenu& inoutMenu)
 {
-    for (QPushButton* button : {mEdit, mRun, mReplayLast, mBypass, mCode, mRemove})
+    for (QPushButton* button : {mEdit, mRun, mReplayLast, mBypass, mCode, mSaveBaseline, mCompareBaseline, mRemove})
     {
         const bool isForEvent = button == mRun || button == mReplayLast || button == mBypass || button == mCode;
-        if (isForEvent == true && mIsEvent == false)
+        const bool isForVariable = button == mSaveBaseline || button == mCompareBaseline;
+        if ((isForEvent == true && mIsEvent == false) || (isForVariable == true && mIsEvent == true))
         {
             continue;
         }

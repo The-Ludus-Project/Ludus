@@ -117,13 +117,13 @@ and command path.
   **Shift+F1** convention to return focus and release the pointer, with the hint
   visible when capture begins. Focus loss and Stop both release capture and
   clear held inputs.
-- Play starts from the saved World. When the open World has unsaved edits,
-  **Save World Before Play** offers **Save and Play**; **Cancel** keeps the file
-  and starts nothing. Playing applied but unsaved edits, with **Playing unsaved
-  edits** beside the session status, is planned and not yet available. If the
-  World has never been saved, prompt for its path before persisting it as the
-  project start. Export uses the saved project and Worlds and offers **Save and
-  Continue** for valid unsaved documents.
+- Play starts from the latest applied World snapshot, including applied edits
+  that are still unsaved, and shows **Playing unsaved edits** beside the
+  session status while that session runs. An incomplete inspector edit must be
+  applied or corrected before launch. If the World has never been saved, prompt
+  for its path before persisting it as the project start. Export uses the saved
+  project and Worlds and offers **Save and Continue** for valid unsaved
+  documents.
 - **Restart** starts from the same accepted launch snapshot. An explicit
   **Play With Latest Edits** prepares a replacement. If preparation fails, show
   the failure and keep the accepted session available. **Stop** returns to the
@@ -199,8 +199,11 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
-World and start digests, and the exact runtime snapshot digest.
+project source tree. From the first controllable frame, its window title names
+the movement, jump and mouse look keys. The player also logs them, but Release
+SDKs compile those Info lines out by default. `build-info.json` records the SDK
+and target identities, World and start digests, and the exact runtime snapshot
+digest.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
@@ -239,11 +242,13 @@ The Cocoa Editor journey uses the actual **Package Release** dialog. It first
 uses **Play From Selected Spawn** on a second First Person Player, Lookout,
 and checks that the launched session starts there while `ludus.start.json`
 keeps Entrance. Every package then starts at Entrance. The journey packages
-Lamp A, applies an unsaved retarget to Lamp B and cancels both the
-Play and Release save prompts. The World file must stay at revision A, the A
-archive must keep its digest and no package may appear. **Save and Continue**
-then writes revision B and packages it beside the unchanged A package. Each
-package is replayed from a moved extraction.
+Lamp A, applies an unsaved retarget to Lamp B and starts **Play**: the session
+shows **Playing unsaved edits** and toggles Lamp B once while Lamp A stays in
+its initial state, leaving revision A on disk and the World dirty. It then
+cancels the **Release** save prompt so the A archive keeps its digest and no
+package appears. **Save and Continue** then writes revision B and packages it
+beside the unchanged A package. Each package is replayed from a moved
+extraction.
 
 ```sh
 QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
@@ -273,6 +278,10 @@ spawn and Engine Raster. [Release](#hand-the-app-to-someone) packages a saved
 start for distribution. A device demo needs neither a spawn nor a change to
 either workflow. Leave `ludus.start.json`, authored files and undo history
 alone. Keep device selection and signing choices local to the developer.
+
+The proposed [Virtual Camera](virtual-camera.md#device-rendering) uses this
+snapshot for offline tracked navigation. Its host-rendered viewfinder can
+show live edits without deploying a package.
 
 ### What travels with the demo
 
@@ -1046,6 +1055,8 @@ When the game shows its first frame, the notice says how to control it and its
   the Editor.
 - In its own window, click the game window, then **WASD** moves, **Space**
   jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+  The window title names these keys until an action such as **E: Pick up** is in
+  reach.
 
 **Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
 in the viewport, the Editor sees the first frame arrive itself. A game in its own
@@ -1797,7 +1808,7 @@ Write the route as steps, in World metres:
 ]}
 ```
 
-`walkTo` is an X and Z destination with an arrival distance. `interact` presses E
+A plan has at most 128 steps. `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
 that many times, released between presses. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
