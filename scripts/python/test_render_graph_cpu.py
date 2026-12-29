@@ -495,6 +495,19 @@ class CpuArtifactBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, 'stale'):
             executors.describe_executor_plan(self.manifest, **options)
 
+    def test_executor_stage_set_preserves_the_whole_cpu_generation(self):
+        complete = self._run_build()
+        raster = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(96, 64))['passes'][0]
+        for nodes in ([], ['missing'], [raster['node']] * 2):
+            with self.subTest(nodes=nodes), self.assertRaisesRegex(ToolingError, 'unique live shader'):
+                self._run_build(stage_nodes=nodes)
+        subset = self._run_build(stage_nodes=[raster['node']])
+        self.assertNotEqual(complete['generation'], subset['generation'])
+        self.assertEqual(cpu.resolve_cpu_generation(self.output).name, complete['generation'])
+        self.assertEqual(cpu.verify_cpu_package(subset['package'])['target'], cpu.CPU_STAGE_TARGET)
+        with self.assertRaisesRegex(ToolingError, 'stage packages'):
+            cpu.admit_cpu_package(subset['package'], host=self.host)
+
     def test_executor_precision_and_limits_are_local_to_each_pass(self):
         source = self.package_root / 'main_shaders/color.slang'
         source.write_text(source.read_text().replace('return ', 'double phase = 1.0; return float(phase) * '))
@@ -1399,6 +1412,19 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         self.assertEqual(tone['requirements'], trace['requirements'])
         self.assertEqual(export['operation'], 'BuiltIn')
         self.assertIn(raster['node'], description['plan']['passes'][1]['dependencies'])
+
+        options = dict(helper=self.helper, compiler=self.slangc, luslc=self.luslc)
+        with self.assertRaisesRegex(ToolingError, 'hardware_ray_queries'):
+            cpu.build_cpu_package(manifest, self.root / 'host', **options)
+        subset = cpu.build_cpu_package(manifest, self.root / 'host', stage_nodes=[raster['node']], **options)
+        with self.assertRaisesRegex(ToolingError, 'denied by default'):
+            executors.describe_executor_plan(manifest, view=(96, 64), cpu_package=subset['package'], **options)
+        cpu.sign_cpu_package(subset['package'], key_id='release', signing_key=TEST_SIGNING_KEY)
+        partial = executors.describe_executor_plan(
+            manifest, view=(96, 64), cpu_package=subset['package'], **options,
+            trust_policy={'mode': 'authenticated', 'trusted_keys': {'release': TEST_SIGNING_KEY}})
+        self.assertTrue(partial['passes'][0]['cpu_artifact'])
+        self.assertFalse(partial['passes'][1]['cpu_artifact'])
 
     def test_scene_compute_passes_name_their_kernel_launch_and_traversal(self):
         for configuration, traversal in (('Bvh', 'ComputeBvh'), ('Loop', 'TriangleLoop')):

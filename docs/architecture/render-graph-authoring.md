@@ -242,6 +242,13 @@ description = executors.describe_executor_plan(
 Path("selected_graph.hpp").write_text(executors.executor_header(description), encoding="utf-8")
 ```
 
+If another pass requires hardware queries, first describe the graph without
+packages. Pick the live shader node IDs for which `CanRunOnCpu` is true.
+Pass those IDs as `stage_nodes` to `render_graph_cpu.build_cpu_package`.
+This builds only those stages under `output/stages` and preserves the current
+whole-frame package. Sign the returned generation and supply it as
+`cpu_package` above. A stage package cannot run as a single-device CPU frame.
+
 Supply the [CPU trust policy](#admission-and-native-boundary) for the deployment
 and the same sources used to build the package. To include GPU artifacts, supply
 `gpu_package` and an independently trusted `expected_gpu_generation` digest.

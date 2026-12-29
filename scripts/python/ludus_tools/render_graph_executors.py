@@ -24,12 +24,7 @@ def _limits(plan, operation, view):
     for name in names:
         resource = plan['resources'][name]
         if 'stride' in resource:
-            count = resource['count']
-            if count == 'ColorTarget':
-                color = operation['attachments']['color']['resource']
-                width, height = graph.resolve_resource_extent(plan['resources'][color], view)
-                count = width * height
-            size = resource['stride'] * count
+            size = graph.resolve_structured_buffer_bytes(plan['resources'], operation, resource, view)
         else:
             width, height = graph.resolve_resource_extent(resource, view)
             if resource['type'] != 'Buffer':
@@ -129,7 +124,7 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
     if cpu_package is not None:
         admitted = cpu.admit_cpu_package(cpu_package, host=host, trust_policy=trust_policy,
                                          expected_project_id=expected_project_id, expected_sources=sources,
-                                         expected_settings_digest=build.identity(settings))
+                                         expected_settings_digest=build.identity(settings), allow_stage_package=True)
         build.require(admitted['configuration'] == configuration, 'Configuration', configuration,
                       'select the CPU generation for this configuration')
     host_passes = {item['node']: item for item in admitted.get('passes', ())}
