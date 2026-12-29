@@ -39,7 +39,7 @@ struct Rig final
         Array<uint64> ids;
         Array<math::TransformTRS> samples;
         if (joints.TryResize(count) == false || palette.TryResize(count) == false || ids.TryResize(count) == false ||
-            samples.TryResize(count * 2) == false)
+            samples.TryResize(usize{2} * count) == false)
         {
             return false;
         }
@@ -189,7 +189,7 @@ struct JobTimes final
 };
 struct Pool final
 {
-    static constexpr usize JOB_LIMIT = RANGE_LIMIT * 2;
+    static constexpr usize JOB_LIMIT = usize{2} * RANGE_LIMIT;
     StaticArray<JobTimes, JOB_LIMIT> Times{};
     jobs::JobSystem System;
 
@@ -463,7 +463,7 @@ bool TryCompare(const Rig& first, const Rig& second, uint32 count, Policy policy
             events += actors[i].Advance.EventCount;
         }
     }
-    if (before.IsUnchanged() == false || events != 2 * count)
+    if (before.IsUnchanged() == false || events != usize{2} * count)
     {
         return false;
     }
