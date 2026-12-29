@@ -3389,12 +3389,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         {
             return formatStatus;
         }
-        if (information.Profile.Interface.MaxColorAttachments < DEFERRED_TARGET_COUNT ||
-            information.Profile.Interface.MaxBindings < DEFERRED_BINDING_COUNT ||
-            information.Profile.Compute.MaxStorageBindings < 2 ||
-            information.Profile.Compute.MaxStorageRange < sizeof(internal::LTC_TABLE) ||
-            formatCapabilities.DepthSampled == false || formatCapabilities.AttachmentViews == false ||
-            formatCapabilities.Uses.ColorAttachment == false)
+        if (internal::HasDeferredProfile(information.Profile, formatCapabilities) == false)
         {
             return Status::Unsupported;
         }

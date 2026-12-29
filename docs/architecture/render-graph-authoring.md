@@ -268,6 +268,9 @@ Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
 with the CPU first when allowed, then devices in request order. A value of
 `GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
 retains all rows so the caller can identify a missing stage, feature or limit.
+`GraphExclusion::Operation` includes a GPU without the clustered deferred profile,
+RGBA16Float rendering, the target's sample count or the optional denoiser when
+the pass needs one. The renderer refuses the same graphs on that GPU.
 `Ready` establishes candidates only. It says nothing about transfer feasibility,
 simultaneous storage, shader pipeline readiness or launch success. Two sessions
 can have the same physical identity. `CompareGraphAdapters` reports unknown
