@@ -395,8 +395,8 @@ public:
     /// @param publication Published records; Ready or still validating.
     /// @param expectedRevision Nonzero revision the caller's extraction was built with.
     /// @return Ready when retained. InvalidState before Initialize; InvalidDescription for an invalid name, an empty
-    /// owner or another revision, which keeps the previous publication; CapacityExceeded when every retained
-    /// publication is still declared by a live generation.
+    /// owner or another revision. InvalidHandle for another device. CapacityExceeded when every retained publication
+    /// is still declared by a live generation. Failure keeps the previous publication.
     [[nodiscard]] rhi::RasterStatus SetExternalInput(foundation::BorrowedView<const char> name,
                                                      const RenderGraphExternalInput& publication,
                                                      foundation::uint64 expectedRevision) noexcept;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.29)
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(ExternalInputConsumer LANGUAGES CXX)
-    find_package(Ludus CONFIG REQUIRED COMPONENTS RenderScriptStaging GraphicsRenderer WorldData)
+    find_package(Ludus CONFIG REQUIRED COMPONENTS RenderScriptStaging GraphicsRenderer WorldData WorldDataPublication)
     enable_testing()
 endif()
 
@@ -25,6 +25,7 @@ target_compile_features(ludus_sdk_external_inputs PRIVATE cxx_std_23)
 set_target_properties(ludus_sdk_external_inputs PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ludus_sdk_external_inputs PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
 target_link_libraries(ludus_sdk_external_inputs PRIVATE ludus_edge_projection Ludus::RenderScriptStaging Ludus::GraphicsRenderer
+    Ludus::WorldDataPublication
     Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
 ludus_compile_renderer_shaders(TARGET ludus_sdk_external_inputs SHADERS renderer_composite)
 foreach(configuration Directions Probe Pair)

@@ -1406,20 +1406,24 @@ struct RenderGraph::State final
         for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
         {
             const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
-            storage[slot] = {inputs[input]->Buffer, inputs[input]->Bytes};
+            storage[slot] = {inputs[input]->Buffer, inputs[input]->ByteSize};
         }
         return storage;
     }
     /// Whether the kernel of a pass binds other external input storage after a replacement. Unread slots count, because
     /// they borrow the table's first input.
     [[nodiscard]] bool HasReplacedExternalInputs(const format::Pass& pass,
-                                                 const ExternalInputSet& bound,
                                                  const ExternalInputSet& replacement) const noexcept
     {
         for (uint32 slot = 0; slot < KernelExternalInputCount; ++slot)
         {
             const uint32 input = pass.ExternalInputs[slot] == format::ABSENT ? 0 : pass.ExternalInputs[slot];
-            if (bound[input].Get() != replacement[input].Get())
+            // A new scene snapshot can retain the very same stream. Adopt its owner on commit without recreating
+            // the work-item binding. A different publisher or device may have its own version sequence.
+            const internal::ExternalInputPublication& previous = *Current->ExternalInputs[input];
+            const internal::ExternalInputPublication& next = *replacement[input];
+            if (previous.Buffer != next.Buffer || previous.Revision != next.Revision ||
+                previous.Activation != next.Activation)
             {
                 return true;
             }
@@ -1502,6 +1506,8 @@ struct RenderGraph::State final
         StaticArray<Snapshot, format::MAX_PASSES> Snapshots{};
         StaticArray<PreparedView, format::MAX_PASSES> Views{};
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredPass>, format::MAX_PASSES> DeferredPasses{};
+        // Destroy ray bindings before the last snapshot owner can retire their buffers.
+        ExternalInputSet ExternalInputs{};
         StaticArray<internal::RenderGraphRayPass, format::MAX_PASSES> RayPasses{};
         StaticArray<internal::RenderGraphUpscalePass, format::MAX_PASSES> UpscalePasses{};
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
@@ -1512,8 +1518,6 @@ struct RenderGraph::State final
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
         PassInputs Inputs{};
-        /// Publications the committed ray bindings read; retained until this scene or its next camera replaces them.
-        ExternalInputSet ExternalInputs{};
         StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
         StaticArray<usize, format::MAX_PASSES> Counts{};
         StaticArray<bool, format::MAX_PASSES> HasSnapshots{};
@@ -1701,8 +1705,7 @@ struct RenderGraph::State final
             const bool isBufferDispatch = pass.WorkItemCount != 0;
             // A pass without a camera keeps its bindings unless they name storage that this update releases.
             if (format::IsImageTechnique(pass.Program) == true ||
-                (isBufferDispatch == true &&
-                 HasReplacedExternalInputs(pass, Current->ExternalInputs, candidate->ExternalInputs) == false))
+                (isBufferDispatch == true && HasReplacedExternalInputs(pass, candidate->ExternalInputs) == false))
             {
                 continue;
             }
@@ -2756,6 +2759,10 @@ Status RenderGraph::SetExternalInput(uint32 input,
     {
         return state.RejectExternalInput(Error::Uninitialized, input, Status::InvalidDescription);
     }
+    if (recordsOrNull->Device != state.Device)
+    {
+        return state.RejectExternalInput(Error::DeviceMismatch, input, Status::InvalidHandle);
+    }
     const Status ready = rhi::GetStatus(state.Device, recordsOrNull->Buffer);
     if (ready == Status::Pending || ready == Status::NotReady)
     {
@@ -2876,6 +2883,7 @@ bool RenderGraph::GetExternalInputState(uint32 input, RenderGraphExternalInputSt
         result.IsBound = true;
         result.IsPlaceholder = boundOrNull->IsPlaceholder;
         result.ActiveCount = boundOrNull->ActiveCount;
+        result.Activation = boundOrNull->Activation;
         result.Revision = boundOrNull->IsPlaceholder == true ? 0 : boundOrNull->Revision;
     }
     outState = result;

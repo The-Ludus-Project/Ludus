@@ -19,8 +19,9 @@ namespace ludus::runtime::world_data
 /// @cond INTERNAL
 struct internal::SnapshotAccess final
 {
-    static void SetId(WorldDataSnapshot& outSnapshot, uint64 id) noexcept
+    static void SetIdentity(WorldDataSnapshot& outSnapshot, graphics::rhi::DeviceHandle device, uint64 id) noexcept
     {
+        outSnapshot.mDevice = device;
         outSnapshot.mId = id;
     }
     static void SetRevision(WorldDataSnapshot& outSnapshot, uint64 revision) noexcept
@@ -391,7 +392,7 @@ struct WorldDataPublisher::State final
         {
             return Fail(WorldDataPublicationCause::HostMemory, MAX_DECLARATIONS);
         }
-        SnapshotAccess::SetId(*snapshot, Preparing.Id);
+        SnapshotAccess::SetIdentity(*snapshot, Context.Device, Preparing.Id);
         SnapshotAccess::SetRevision(*snapshot, Preparing.Revision);
         SnapshotAccess::SetStreamCount(*snapshot, GetStreamCount());
         for (usize i = 0; i < GetStreamCount(); ++i)
