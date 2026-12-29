@@ -664,14 +664,14 @@ if(LUDUS_BUILD_THREADING_BENCHMARK AND NOT EMSCRIPTEN)
         Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
     ludus_apply_project_defaults(ludus_static_lighting_benchmark)
 endif()
+# The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
+# Share the cold capture and per-case budgets with the editor's reference tests.
+set(renderer_test_reference_cold_gpu_timeout_seconds 180)
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Software-adapter shader preparation belongs to correctness qualification.
     # Sanitizer allocation interception also affects the driver's compiler;
     # give that cold work room without changing warm-frame or numerical checks.
     set(renderer_test_cold_gpu_timeout_seconds 120)
-    # The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
-    # Share the cold capture and per-case budgets with the editor's reference tests.
-    set(renderer_test_reference_cold_gpu_timeout_seconds 180)
     set(renderer_test_case_timeout_seconds 300)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted runners differ by up to three times on the same case. Batch 52253218714 spent 300 s on the
@@ -693,9 +693,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
-        LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
 endif()
+set_target_properties(ludus_graphics_renderer PROPERTIES
+    LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}")
 if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
     add_executable(ludus_native_float64_tests tests/native_float64_tests.cpp)

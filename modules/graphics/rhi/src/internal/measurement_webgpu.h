@@ -99,6 +99,14 @@ MeasurementAdapter TimingAdapter() noexcept
         {
             internal::CopyMeasurementName(info.device.data, info.device.length, output.Name);
         }
+        if (info.vendor.data != nullptr)
+        {
+            internal::AssignAdapterName({info.vendor.data, info.vendor.length}, output.WebGpuVendor);
+        }
+        if (info.architecture.data != nullptr)
+        {
+            internal::AssignAdapterName({info.architecture.data, info.architecture.length}, output.WebGpuArchitecture);
+        }
         output.VendorId = info.vendorID;
         output.DeviceId = info.deviceID;
         output.Software = info.adapterType == WGPUAdapterType_CPU;
