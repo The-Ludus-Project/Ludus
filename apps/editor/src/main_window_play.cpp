@@ -154,6 +154,28 @@ QString DescribeCollisionProblem(gameplay::traversal::WalkingController::StartSt
     return QStringLiteral("The World's collision geometry cannot be prepared. Remove Static Collider from unneeded "
                           "surfaces or reimport invalid geometry.");
 }
+
+QString DescribeSpawnFootingProblem(const QString& worldName, const QString& spawnName, const SpawnFooting& footing)
+{
+    switch (footing.Problem)
+    {
+        case SpawnFootingProblem::Obstructed:
+            return QStringLiteral("%1 overlaps a Static Collider surface in %2, so the player would start stuck "
+                                  "inside it.")
+                .arg(spawnName, worldName);
+        case SpawnFootingProblem::NoFloor:
+            return QStringLiteral("Nothing the player can stand on lies below %1 in %2, so the player would fall.")
+                .arg(spawnName, worldName);
+        case SpawnFootingProblem::NoColliders:
+            return QStringLiteral("No entity in %1 has Static Collider, so nothing holds the player up at %2.")
+                .arg(worldName, spawnName);
+        case SpawnFootingProblem::CollisionUnavailable:
+            return DescribeCollisionProblem(footing.Collision);
+        case SpawnFootingProblem::None:
+            return {};
+    }
+    return {};
+}
 } // namespace
 
 bool MainWindow::hasCustomGamePlay() const
@@ -521,13 +543,10 @@ void MainWindow::prepareBuiltInPlay(PlayMode mode, ToolLaunch launch)
         return;
     }
     mIsPlayProgressInViewport = window == PlayWindow::InViewport;
-    const bool hasSky = launch.CaptureNextFrameDirectory.isEmpty() == true &&
-                        GetWorldEarthObserver(World_->Document().Draft()).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true;
-    const bool hasClimate = launch.CaptureNextFrameDirectory.isEmpty() == true &&
-                            World_->Document().Draft().contains(WORLD_CLIMATE) == true;
-    const bool hasHostedAmbience =
-        mIsPlayProgressInViewport == true && (World_->Document().Draft().contains(QStringLiteral("ambience")) == true ||
-                                              World_->Document().Draft().contains(WORLD_AMBIENCE_ZONES) == true);
+    const bool hasSky = launch.CaptureNextFrameDirectory.isEmpty() == true && mAcceptedPlay.HasSkyControls == true;
+    const bool hasClimate =
+        launch.CaptureNextFrameDirectory.isEmpty() == true && mAcceptedPlay.HasClimateControls == true;
+    const bool hasHostedAmbience = mIsPlayProgressInViewport == true && mAcceptedPlay.HasHostedAmbienceControls == true;
     if (hasSky == true || hasClimate == true || hasHostedAmbience == true)
     {
         launch.SkyControlDirectory = mPlayProgressOrNull->BeginSessionControls(hasSky, hasClimate);
@@ -549,28 +568,7 @@ bool MainWindow::confirmPlaySpawnFooting(const QString& spawn, const SpawnFootin
     const QString worldName = GetWorldName(World_->Path());
     const bool canMakeSolid =
         footing.FloorObjectId.isEmpty() == false && CanAttachWorldStaticCollider(world.Entity(footing.FloorObjectId));
-    QString text;
-    switch (footing.Problem)
-    {
-        case SpawnFootingProblem::Obstructed:
-            text = QStringLiteral("%1 overlaps a Static Collider surface in %2, so the player would start stuck "
-                                  "inside it.")
-                       .arg(spawnName, worldName);
-            break;
-        case SpawnFootingProblem::NoFloor:
-            text = QStringLiteral("Nothing the player can stand on lies below %1 in %2, so the player would fall.")
-                       .arg(spawnName, worldName);
-            break;
-        case SpawnFootingProblem::NoColliders:
-            text = QStringLiteral("No entity in %1 has Static Collider, so nothing holds the player up at %2.")
-                       .arg(worldName, spawnName);
-            break;
-        case SpawnFootingProblem::CollisionUnavailable:
-            text = DescribeCollisionProblem(footing.Collision);
-            break;
-        case SpawnFootingProblem::None:
-            return true;
-    }
+    const QString text = DescribeSpawnFootingProblem(worldName, spawnName, footing);
     QStringList repairs;
     if (footing.HasClearEye == true)
     {
@@ -785,8 +783,14 @@ void MainWindow::launchBuiltInWorld(PlayMode mode, const QString& spawn, bool sh
     accepted.SpawnName = GetEntityName(World_->Document(), launch.SpawnEntity);
     accepted.RasterNote =
         DescribeRasterPlayOmissions(accepted.WorldName, CollectRasterPlayOmissions(World_->Document()));
+    const QJsonObject draft = World_->Document().Draft();
     accepted.WorldGraph = launch.WorldGraph;
     accepted.IsUnsaved = isUnsaved;
+    accepted.HasSkyControls = GetWorldEarthObserver(draft).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true;
+    accepted.HasClimateControls = draft.contains(WORLD_CLIMATE) == true;
+    accepted.HasHostedAmbienceControls =
+        mode == PlayMode::InViewport &&
+        (draft.contains(QStringLiteral("ambience")) == true || draft.contains(WORLD_AMBIENCE_ZONES) == true);
     mAcceptedPlay = foundation::Move(accepted);
     mPlayReplacementNote.clear();
     const foundation::uint64 generation = ++mPlayWaitGeneration;
@@ -940,8 +944,14 @@ void MainWindow::playWithLatestEdits()
     candidate.SpawnName = GetEntityName(World_->Document(), candidate.SpawnEntity);
     candidate.RasterNote =
         DescribeRasterPlayOmissions(candidate.WorldName, CollectRasterPlayOmissions(World_->Document()));
+    const QJsonObject draft = World_->Document().Draft();
     candidate.WorldGraph = mAcceptedPlay.WorldGraph;
     candidate.IsUnsaved = isUnsaved;
+    candidate.HasSkyControls = GetWorldEarthObserver(draft).value(WORLD_DAY_NIGHT_CYCLE).toBool() == true;
+    candidate.HasClimateControls = draft.contains(WORLD_CLIMATE) == true;
+    candidate.HasHostedAmbienceControls =
+        candidate.Mode == PlayMode::InViewport &&
+        (draft.contains(QStringLiteral("ambience")) == true || draft.contains(WORLD_AMBIENCE_ZONES) == true);
     const ToolingPaths& tooling = Controller_->Tooling();
     ToolLaunch launch;
     launch.Operation = ToolOperation::PlayWorld;
@@ -964,8 +974,6 @@ void MainWindow::playWithLatestEdits()
     launch.IsPrepareOnly = true;
     launch.Job = ++mCandidatePlayGeneration;
     mCandidatePlay = foundation::Move(candidate);
-    ToolProcess* tool = new ToolProcess(this);
-    mCandidatePlayToolOrNull = tool;
     const foundation::uint64 candidateGeneration = mCandidatePlayGeneration;
     const foundation::uint64 waitGeneration = mPlayWaitGeneration;
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
@@ -975,25 +983,11 @@ void MainWindow::playWithLatestEdits()
     mCandidatePlayMessage.clear();
     mPlayProgressOrNull->SetNote(QStringLiteral("Preparing latest applied edits..."));
     mPlayProgressOrNull->SetReplacementBusy(true);
-    connect(tool, &ToolProcess::Event, this, [this, candidateGeneration](const ProtocolEvent& event) {
-        if (candidateGeneration == mCandidatePlayGeneration && event.Kind == ProtocolEvent::Type::Result)
-        {
-            mHasCandidatePlayResult = true;
-            mIsCandidatePlaySucceeded = event.Outcome == QStringLiteral("success");
-            mCandidatePlayMessage = event.Message;
-        }
-    });
-    connect(tool, &ToolProcess::Finished, this, [this, tool, candidateGeneration, waitGeneration, epoch]() {
-        tool->deleteLater();
+    const auto startReplacementTool = [this, launch, candidateGeneration, waitGeneration, epoch]() {
         if (candidateGeneration != mCandidatePlayGeneration)
         {
             return;
         }
-        const bool hasResult = mHasCandidatePlayResult;
-        const bool isOk = mIsCandidatePlaySucceeded;
-        const QString message = mCandidatePlayMessage;
-        mCandidatePlayToolOrNull = nullptr;
-        mPlayProgressOrNull->SetReplacementBusy(false);
         const bool isSessionStillActive = waitGeneration == mPlayWaitGeneration &&
                                           epoch == Controller_->State().ProjectEpoch &&
                                           Controller_->State().ActiveAction == ActionKind::PlayWorld &&
@@ -1001,36 +995,136 @@ void MainWindow::playWithLatestEdits()
         if (isSessionStillActive == false)
         {
             mCandidatePlay = {};
+            mPlayProgressOrNull->SetReplacementBusy(false);
             return;
         }
-        if (hasResult == false || isOk == false || QFileInfo(mCandidatePlay.SnapshotPath).isFile() == false)
-        {
+        ToolProcess* tool = new ToolProcess(this);
+        mCandidatePlayToolOrNull = tool;
+        connect(tool, &ToolProcess::Event, this, [this, candidateGeneration](const ProtocolEvent& event) {
+            if (candidateGeneration == mCandidatePlayGeneration && event.Kind == ProtocolEvent::Type::Result)
+            {
+                mHasCandidatePlayResult = true;
+                mIsCandidatePlaySucceeded = event.Outcome == QStringLiteral("success");
+                mCandidatePlayMessage = event.Message;
+            }
+        });
+        connect(tool, &ToolProcess::Finished, this, [this, tool, candidateGeneration, waitGeneration, epoch]() {
+            tool->deleteLater();
+            if (candidateGeneration != mCandidatePlayGeneration)
+            {
+                return;
+            }
+            const bool hasResult = mHasCandidatePlayResult;
+            const bool isOk = mIsCandidatePlaySucceeded;
+            const QString message = mCandidatePlayMessage;
+            mCandidatePlayToolOrNull = nullptr;
+            mPlayProgressOrNull->SetReplacementBusy(false);
+            const bool isStillActive = waitGeneration == mPlayWaitGeneration &&
+                                       epoch == Controller_->State().ProjectEpoch &&
+                                       Controller_->State().ActiveAction == ActionKind::PlayWorld &&
+                                       mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable;
+            if (isStillActive == false)
+            {
+                mCandidatePlay = {};
+                return;
+            }
+            if (hasResult == false || isOk == false || QFileInfo(mCandidatePlay.SnapshotPath).isFile() == false)
+            {
+                mCandidatePlay = {};
+                const QString reason = message.isEmpty() == true
+                                           ? QStringLiteral("Preparation did not produce a replacement snapshot.")
+                                           : message;
+                mPlayReplacementNote =
+                    QStringLiteral("Could not prepare the latest edits: %1 The current session keeps running.")
+                        .arg(reason);
+                mPlayProgressOrNull->SetNote(mPlayReplacementNote);
+                StatusLabel_->setText(mPlayReplacementNote);
+                return;
+            }
+            mPromotedPlay = foundation::Move(mCandidatePlay);
             mCandidatePlay = {};
-            const QString reason = message.isEmpty() == true
-                                       ? QStringLiteral("Preparation did not produce a replacement snapshot.")
-                                       : message;
-            mPlayReplacementNote =
-                QStringLiteral("Could not prepare the latest edits: %1 The current session keeps running.").arg(reason);
+            mPlayReplacementNote.clear();
+            mIsPlayTransitioning = true;
+            const foundation::uint64 transitionGeneration = ++mPlayWaitGeneration;
+            stopActivePlaySession();
+            transitionToAcceptedPlay(transitionGeneration);
+        });
+        if (tool->Start(launch) == false)
+        {
+            tool->deleteLater();
+            mCandidatePlayToolOrNull = nullptr;
+            mCandidatePlay = {};
+            mPlayProgressOrNull->SetReplacementBusy(false);
+            mPlayReplacementNote = QStringLiteral(
+                "Could not prepare the latest edits: The preparation helper could not start. The current session "
+                "keeps running.");
             mPlayProgressOrNull->SetNote(mPlayReplacementNote);
             StatusLabel_->setText(mPlayReplacementNote);
-            return;
         }
-        mPromotedPlay = foundation::Move(mCandidatePlay);
-        mCandidatePlay = {};
-        mPlayReplacementNote.clear();
-        mIsPlayTransitioning = true;
-        const foundation::uint64 transitionGeneration = ++mPlayWaitGeneration;
-        stopActivePlaySession();
-        transitionToAcceptedPlay(transitionGeneration);
-    });
-    if (tool->Start(launch) == false)
+    };
+#if !defined(Q_OS_WASM)
+    RenderScene spawnScene;
+    foundation::math::Vector3d spawnEyeWorld;
+    bool hasSpawnScene = World_->GetPlaySpawnCheck(launch.SpawnEntity, spawnScene, spawnEyeWorld);
+    if (hasSpawnScene == false && World_->Document().SceneLevel().isEmpty() == true)
     {
-        tool->deleteLater();
-        mCandidatePlayToolOrNull = nullptr;
-        mCandidatePlay = {};
-        mPlayProgressOrNull->SetReplacementBusy(false);
-        showReplacementFailure(QStringLiteral("The preparation helper could not start."));
+        gameplay::camera::CameraSample camera;
+        foundation::float32 speed = 0;
+        QString sceneError;
+        if (RenderScene::Load(GetProjectRoot(*Controller_), World_->Document(), spawnScene, sceneError, false) ==
+                true &&
+            ReadWorldFirstPersonPlayer(World_->Document(), launch.SpawnEntity, camera, speed, sceneError) == true)
+        {
+            spawnEyeWorld = camera.Pose.Position;
+            hasSpawnScene = true;
+        }
     }
+    if (hasSpawnScene == true)
+    {
+        const QString worldName = mCandidatePlay.WorldName;
+        const QString spawnName = mCandidatePlay.SpawnName;
+        QFutureWatcher<SpawnFooting>* watcher = new QFutureWatcher<SpawnFooting>(this);
+        connect(
+            watcher,
+            &QFutureWatcherBase::finished,
+            this,
+            [this, watcher, candidateGeneration, waitGeneration, epoch, worldName, spawnName, startReplacementTool]() {
+                const SpawnFooting footing = watcher->result();
+                watcher->deleteLater();
+                if (candidateGeneration != mCandidatePlayGeneration)
+                {
+                    return;
+                }
+                const bool isStillActive = waitGeneration == mPlayWaitGeneration &&
+                                           epoch == Controller_->State().ProjectEpoch &&
+                                           Controller_->State().ActiveAction == ActionKind::PlayWorld &&
+                                           mPlayProgressOrNull->GetStage() == PlayProgressStage::Controllable;
+                if (isStillActive == false)
+                {
+                    mCandidatePlay = {};
+                    mPlayProgressOrNull->SetReplacementBusy(false);
+                    return;
+                }
+                if (footing.Problem != SpawnFootingProblem::None)
+                {
+                    mCandidatePlay = {};
+                    mPlayProgressOrNull->SetReplacementBusy(false);
+                    const QString reason = DescribeSpawnFootingProblem(worldName, spawnName, footing);
+                    mPlayReplacementNote =
+                        QStringLiteral("Could not prepare the latest edits: %1 The current session keeps running.")
+                            .arg(reason);
+                    mPlayProgressOrNull->SetNote(mPlayReplacementNote);
+                    StatusLabel_->setText(mPlayReplacementNote);
+                    return;
+                }
+                startReplacementTool();
+            });
+        watcher->setFuture(
+            QtConcurrent::run([spawnScene, spawnEyeWorld]() { return CheckSpawnFooting(spawnScene, spawnEyeWorld); }));
+        return;
+    }
+#endif
+    startReplacementTool();
 }
 
 void MainWindow::transitionToAcceptedPlay(foundation::uint64 generation)

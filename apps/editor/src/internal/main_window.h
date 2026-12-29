@@ -754,6 +754,9 @@ private:
         QString RasterNote;
         QString WorldGraph;
         bool IsUnsaved = false;
+        bool HasSkyControls = false;
+        bool HasClimateControls = false;
+        bool HasHostedAmbienceControls = false;
     };
     /// Identifies the newest project Play waiting before its job starts (World save, World viewport, spawn check,
     /// audio shutdown); a newer request, Stop or Cancel retires older ones.
