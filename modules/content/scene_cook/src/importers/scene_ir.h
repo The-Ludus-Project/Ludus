@@ -45,6 +45,8 @@ inline constexpr usize IR_RGB_CHANNEL_COUNT = 3;
 inline constexpr usize IR_VECTOR_COMPONENT_COUNT = 3;
 /// Components of an IR tangent: xyz and the bitangent sign w (IrMesh::Tangents stride).
 inline constexpr usize IR_TANGENT_COMPONENT_COUNT = 4;
+/// Texture coordinate axes, u then v (IrMesh::Uvs stride).
+inline constexpr usize IR_TEXTURE_AXIS_COUNT = 2;
 /// Corners of an IR triangle (IrMesh::Indices stride).
 inline constexpr usize IR_TRIANGLE_CORNER_COUNT = 3;
 /// IrMaterial::OpacityChannel: choose alpha when the opacity image has any, else red.
@@ -95,6 +97,11 @@ struct IrTexture final
     float64 Gamma = IR_DEFAULT_TEXTURE_GAMMA;
     bool IsInverted = false;
     bool IsRepeated = true;
+    /// The source reflects every second repeat along u or v (glTF MIRRORED_REPEAT); set only when IsRepeated.
+    bool IsMirrored[IR_TEXTURE_AXIS_COUNT] = {false, false};
+    /// Copies of the image baked along u and v, 1 or 2. The second copy is reflected when IsMirrored,
+    /// and the coordinates of every mesh that samples the texture are divided by the count.
+    uint32 CopyCount[IR_TEXTURE_AXIS_COUNT] = {1, 1};
     /// A PBRT float texture occupies a separate declaration namespace from spectrum textures.
     bool IsScalar = false;
     /// Source location of the declaration.
