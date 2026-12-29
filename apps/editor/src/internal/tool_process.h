@@ -186,6 +186,14 @@ struct ToolLaunch
     QString BuiltInPlayer;
     QString WorldPath;
     QString SpawnEntity;
+    /// PlayWorld: optional absolute path to an applied World draft JSON file used instead of the saved World file.
+    QString WorldDraftPath;
+    /// PlayWorld: optional absolute `.luplay` path where preparation writes the snapshot so Restart can reuse it.
+    QString SnapshotOutputPath;
+    /// PlayWorld: when true, launch SnapshotOutputPath directly without preparing again.
+    bool ShouldReuseSnapshot = false;
+    /// PlayWorld: when true, prepare SnapshotOutputPath and stop before launching the player.
+    bool IsPrepareOnly = false;
     /// BuildRun and PlayWorld: the game's hosted-window channel address (Play in the editor viewport).
     /// Empty launches the game in its own window. Sent only to the adapter, never logged.
     QString HostedWindowAddress;

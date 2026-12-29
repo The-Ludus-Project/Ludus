@@ -7,6 +7,7 @@ not a claim of production readiness on every platform.
 | Area | Available starting point | Boundary |
 | --- | --- | --- |
 | Desktop editor | Project setup, build and run, [document undo](../../development/editor-workspace.md#undo-history), and [World authoring with a rendered viewport](../../development/editor-workspace.md#world-renderer-and-camera-preview) | Linux x64, macOS and Windows x64 have native paths. See [platform coverage](../guides/platform-targets.md#recognition-is-not-engine-support). |
+| Sequencer | [Two-shot walkthrough](../guides/first-sequence.md) and [object, camera and cut authoring](../../architecture/sequencer-cinematics.md#author-a-sequence-in-the-world-viewport) in the native World viewport | See [image capture](../../architecture/sequencer-cinematics.md#run-a-sequence-capture) for supported Worlds and platforms. |
 | Independent games | [Installed CLI, SDK selection, local presets, setup checks and staged creation](../../development/project-sdk-workflow.md) | Linux x64 and macOS use the Clang SDK workflow. Windows x64 uses MSVC SDKs with Ninja and Visual Studio project workflows. |
 | Audio | Native content definitions, catalog, editing and runtime-backed preview | Check the audio evidence for device and hosted acceptance limits |
 | Configuration | Typed runtime schema, cooked layers, sparse preferences and offline editor preview | Preference edits apply to a future launch, not the running host |

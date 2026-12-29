@@ -16,7 +16,7 @@ namespace
 {
 constexpr usize TICKS_PER_SECOND = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
 constexpr usize MAX_PLAN_BYTES = usize{16} * 1024;
-constexpr usize MAX_STEPS = 32;
+constexpr usize MAX_STEPS = 128;
 constexpr usize STEP_LIMIT_TICKS = TICKS_PER_SECOND * 30;
 constexpr float64 MAX_COORDINATE_METRES = 10'000;
 constexpr float64 MIN_ARRIVAL_METRES = 0.1;

@@ -44,6 +44,7 @@ add_executable(ludus_cook
     tool/biome_classify_command.cpp
     tool/environment_inputs.cpp
     tool/habitat_command.cpp
+    tool/kit_command.cpp
     tool/pack_command.cpp
     tool/sprite_command.cpp
     tool/tool_output.cpp)
