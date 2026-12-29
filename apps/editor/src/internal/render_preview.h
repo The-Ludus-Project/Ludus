@@ -86,6 +86,10 @@ struct SequencePreviewSample final
     QHash<QString, foundation::math::Affine3> Transforms;
     /// Objects that draw nothing.
     QSet<QString> HiddenObjects;
+    /// Project graph direct lights explicitly hidden at this sample.
+    QSet<foundation::uint64> HiddenLights;
+    /// Apply this sample to a private copy of the authored World for graph preview or capture.
+    void ApplyToScene(RenderScene& inoutScene) const;
     /// The view when HasCamera is true.
     gameplay::camera::CameraSample Camera;
     /// Look through Camera and ignore navigation; the free or authored camera is kept for later.

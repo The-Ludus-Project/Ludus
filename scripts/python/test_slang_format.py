@@ -242,6 +242,16 @@ class FormatterTests(unittest.TestCase):
         self.assertEqual(slang_format.format_text(result, self.path, CLANG_FORMAT), result, "second pass differs")
         return result
 
+    def test_automatic_editor_request_returns_verified_source(self):
+        rows = b"Ludus v1\nLudus:0: ColumnLimit = 120\n"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(ADAPTER), "--clang-format", CLANG_FORMAT,
+             "--verified-layout", "--keep-comments", "--root", str(self.root),
+             "--assume-filename", str(self.path), "--style-bytes", str(len(rows))],
+            input=rows + b"int x=2; // keep\n", capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"int x = 2; // keep\n")
+
     def test_functions_after_any_attribute_break_normally(self):
         for attribute in ("[noinline]", "[ForceInline]", "[Differentiable]", "[require(spirv)]",
                           '[shader("compute")][numthreads(8, 8, 1)]', "[mutating] [noinline]"):
