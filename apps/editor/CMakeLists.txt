@@ -1238,6 +1238,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_viewport_editing.cpp
     src/world_sequence_timeline.cpp
     src/world_sequence_editing.cpp
+    src/sequence_generator.cpp
     src/sequence_document_session.cpp
     src/sequence_scene_adapter.cpp
     src/sequence_time_text.cpp
@@ -1456,9 +1457,10 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
-    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Qt6::Quick)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()

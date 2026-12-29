@@ -96,6 +96,10 @@ struct SequenceCaptureFrame final
     /// Sampled camera. PresentationSequence holds Ordinal and DiscontinuityRevision holds
     /// CameraIntervalIndex, so a renderer resets per-shot state across a cut.
     gameplay::camera::CameraSample Camera{};
+    /// Nonzero independent image revision assigned by the runner for graph capture.
+    foundation::uint64 SamplingRevision = 0;
+    /// Requested post-warmup samples per pixel, zero for raster.
+    foundation::uint32 Samples = 0;
 };
 
 /// An admitted capture: the prepared sequence and hierarchy, its frame range and extent.

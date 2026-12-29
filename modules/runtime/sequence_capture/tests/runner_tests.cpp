@@ -1,6 +1,7 @@
 #include "capture_fixture.h"
 #include "png_encoder.h"
 
+#include <ludus/content/render_graph_format/capture.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -45,6 +46,10 @@ class FakeRenderer final : public SequenceFrameRenderer
 {
 public:
     uint32 DelayPolls = 0;
+    uint64 ShortOrdinal = ~uint64{0};
+    uint64 StaleOrdinal = ~uint64{0};
+    foundation::Array<uint8> Linear;
+    foundation::Array<SequenceCaptureFrame> Samples;
     uint64 FailingOrdinal = ~uint64{0};
     SequenceCaptureStatus FailureStatus = SequenceCaptureStatus::ReadbackFailed;
     foundation::Array<uint64> Begun;
@@ -65,6 +70,7 @@ public:
         LastOverrides = ludus::runtime::sequence_capture::HashSequenceOverrides(overrides);
         OverrideCount = overrides.GetSize();
         mFrame = frame;
+        (void)Samples.TryAdd(frame);
         mWidth = width;
         mHeight = height;
         mPolls = 0;
@@ -107,6 +113,42 @@ public:
             .Width = mWidth,
             .Height = mHeight,
         };
+        if (mFrame.Samples != 0)
+        {
+            namespace format = ludus::content::render_graph_format;
+            if (Linear.TryResize(format::CAPTURE_HEADER_BYTES + usize{mWidth} * mHeight * format::CAPTURE_PIXEL_BYTES,
+                                 0) == false)
+            {
+                return SequenceCaptureStatus::OutOfMemory;
+            }
+            for (usize index = 0; index < format::CAPTURE_MAGIC_BYTES; ++index)
+            {
+                Linear[index] = static_cast<uint8>(format::CAPTURE_MAGIC[index]);
+            }
+            const auto write = [this](usize offset, uint32 value) {
+                (void)foundation::TryWriteLittleEndian(value, {Linear.GetData() + offset, sizeof(value)});
+            };
+            const uint32 count = mFrame.Samples + 1;
+            write(format::CAPTURE_VERSION_OFFSET, format::CAPTURE_VERSION);
+            write(format::CAPTURE_HEADER_SIZE_OFFSET, format::CAPTURE_HEADER_BYTES);
+            write(format::CAPTURE_PIXEL_SIZE_OFFSET, format::CAPTURE_PIXEL_BYTES);
+            write(format::CAPTURE_WIDTH_OFFSET, mWidth);
+            write(format::CAPTURE_HEIGHT_OFFSET, mHeight);
+            write(format::CAPTURE_TARGET_SAMPLES_OFFSET, count);
+            write(format::CAPTURE_SUBMITTED_SAMPLES_OFFSET, count);
+            const uint64 revision = mFrame.Ordinal == StaleOrdinal ? 0 : mFrame.SamplingRevision;
+            (void)foundation::TryWriteLittleEndian(
+                revision,
+                {Linear.GetData() + format::CAPTURE_SCENE_REVISION_OFFSET, sizeof(revision)});
+            for (usize end = format::CAPTURE_HEADER_BYTES + format::CAPTURE_PIXEL_BYTES; end <= Linear.GetSize();
+                 end += format::CAPTURE_PIXEL_BYTES)
+            {
+                write(end - sizeof(uint32),
+                      end == Linear.GetSize() && mFrame.Ordinal == ShortOrdinal ? count - 1 : count);
+            }
+            outImage.Linear = {Linear.GetData(), Linear.GetSize()};
+            outImage.Warmup = 1;
+        }
         return SequenceCaptureStatus::Success;
     }
 
@@ -603,4 +645,118 @@ TEST_CASE("The PNG encoder writes checksummed chunks around stored rows", "[sequ
     {
         CHECK(decoded[index] == expected[index]);
     }
+}
+
+TEST_CASE("Proof and full graph runs resolve the same absolute samples across a moved cut", "[sequence_capture]")
+{
+    CorridorFixture fixture;
+    for (const uint64 cut : {48U, 49U})
+    {
+        fixture.Document.CameraSelection[0].EndTick = cut * 2000;
+        fixture.Document.CameraSelection[1].StartTick = cut * 2000;
+        fixture.Rebuild();
+        SequenceCapturePlan plan;
+        REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, plan) == SequenceCaptureStatus::Success);
+        const foundation::StaticArray<uint64, 4> ordinals{{0, cut - 1, cut, 95}};
+        FakeRenderer full;
+        FakeRenderer proof;
+        proof.DelayPolls = 5;
+        for (FakeRenderer* renderer : {&full, &proof})
+        {
+            ScratchDirectory directory;
+            SequenceCaptureRunner runner;
+            SequenceCaptureRunDescription description = DESCRIPTION;
+            description.RendererProfile = "independent-graph";
+            description.Seed = 712;
+            description.Samples = renderer == &full ? 32 : 2;
+            if (renderer == &proof)
+            {
+                description.Proof = ordinals;
+            }
+            REQUIRE(runner.Start(plan, description, directory.Path.GetView()) == SequenceCaptureStatus::Success);
+            SequenceCaptureStatus status = SequenceCaptureStatus::Pending;
+            for (usize step = 0; status == SequenceCaptureStatus::Pending && step < MAX_SERVICE_CALLS; ++step)
+            {
+                status = runner.Service(*renderer);
+            }
+            REQUIRE(status == SequenceCaptureStatus::Success);
+            const Manifest manifest(ReadText(directory.Join("run.json")));
+            CHECK(manifest.GetText("state") == "complete");
+            CHECK(test_support::IsExistingPath(directory.Join("frame-000048.lurgcap")) == true);
+            CHECK(test_support::IsExistingPath(directory.Join("frame-000001.png")) == (renderer == &full));
+        }
+        REQUIRE(full.Samples.GetSize() == FRAME_COUNT);
+        REQUIRE(proof.Samples.GetSize() == ordinals.GetSize());
+        for (usize index = 0; index < ordinals.GetSize(); ++index)
+        {
+            const SequenceCaptureFrame& expected = full.Samples[ordinals[index]];
+            const SequenceCaptureFrame& actual = proof.Samples[index];
+            CHECK(actual.CameraBindingId == (ordinals[index] < cut ? 1 : 2));
+            CHECK(actual.Camera == expected.Camera);
+            CHECK(actual.Time.Tick == expected.Time.Tick);
+            CHECK(actual.Time.Numerator == expected.Time.Numerator);
+            CHECK(actual.Time.Denominator == expected.Time.Denominator);
+            CHECK(actual.SamplingRevision == expected.SamplingRevision);
+            CHECK(actual.SamplingRevision == 712 + ordinals[index]);
+        }
+    }
+}
+
+TEST_CASE("A stale or partially converged graph frame cannot commit", "[sequence_capture]")
+{
+    CorridorFixture fixture(OBJECT_FIXTURE);
+    SequenceCapturePlan plan;
+    REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, plan) == SequenceCaptureStatus::Success);
+    ScratchDirectory directory;
+    SequenceCaptureRunner runner;
+    FakeRenderer renderer;
+    SECTION("short final pixel")
+    {
+        renderer.ShortOrdinal = 1;
+    }
+    SECTION("previous lighting generation")
+    {
+        renderer.StaleOrdinal = 1;
+    }
+    SequenceCaptureRunDescription description = DESCRIPTION;
+    description.Samples = 4;
+    const foundation::StaticArray<uint64, 2> duplicate{{1, 1}};
+    description.Proof = duplicate;
+    CHECK(runner.Start(plan, description, directory.Path.GetView()) == SequenceCaptureStatus::OutOfRange);
+    description.Proof = {};
+    REQUIRE(runner.Start(plan, description, directory.Path.GetView()) == SequenceCaptureStatus::Success);
+    CHECK(RunToEnd(runner, renderer, directory) == SequenceCaptureStatus::ReadbackFailed);
+    CHECK(runner.GetCommittedFrameCount() == 1);
+    CHECK(runner.GetFailure().Ordinal == 1);
+    CHECK(test_support::IsExistingPath(directory.Join("frame-000001.lurgcap")) == false);
+}
+
+TEST_CASE("Cancelling a delayed proof preserves only complete graph pairs", "[sequence_capture]")
+{
+    CorridorFixture fixture;
+    SequenceCapturePlan plan;
+    REQUIRE(fixture.Prepare({ .Width = WIDTH, .Height = HEIGHT }, plan) == SequenceCaptureStatus::Success);
+    ScratchDirectory directory;
+    FakeRenderer renderer;
+    renderer.DelayPolls = 4;
+    SequenceCaptureRunner runner;
+    SequenceCaptureRunDescription description = DESCRIPTION;
+    description.Samples = 2;
+    const foundation::StaticArray<uint64, 2> ordinals{{47, 48}};
+    description.Proof = ordinals;
+    REQUIRE(runner.Start(plan, description, directory.Path.GetView()) == SequenceCaptureStatus::Success);
+    for (usize call = 0; call < MAX_SERVICE_CALLS && runner.GetCommittedFrameCount() == 0; ++call)
+    {
+        REQUIRE(runner.Service(renderer) == SequenceCaptureStatus::Pending);
+    }
+    REQUIRE(runner.GetCommittedFrameCount() == 1);
+    REQUIRE(runner.Service(renderer) == SequenceCaptureStatus::Pending);
+    CHECK(runner.Cancel(renderer) == SequenceCaptureStatus::Cancelled);
+    CHECK(renderer.AbandonCount == 1);
+    CHECK(test_support::IsExistingPath(directory.Join("frame-000047.lurgcap")) == true);
+    CHECK(test_support::IsExistingPath(directory.Join("frame-000047.png")) == true);
+    CHECK(test_support::IsExistingPath(directory.Join("frame-000048.lurgcap")) == false);
+    CHECK(test_support::IsExistingPath(directory.Join("frame-000048.png")) == false);
+    const Manifest manifest(ReadText(directory.Join("run.json")));
+    CHECK(manifest.GetText("state") == "cancelled");
 }

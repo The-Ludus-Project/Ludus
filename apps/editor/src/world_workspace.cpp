@@ -8259,6 +8259,10 @@ void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     enterScripts(Path_);
     connectRenderVariables(inoutWorkspace);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mSequenceTimelineOrNull != nullptr)
+    {
+        mSequenceTimelineOrNull->SetCaptureWorkspace(inoutWorkspace);
+    }
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);
     connect(this, &WorldWorkspace::RenderTargetChanged, binding, [binding](const QString& path) {

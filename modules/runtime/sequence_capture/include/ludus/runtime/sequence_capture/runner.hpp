@@ -42,6 +42,10 @@ struct SequenceFrameImage final
     foundation::uint32 Width = 0;
     /// Height in pixels; must equal the plan's height.
     foundation::uint32 Height = 0;
+    /// Encoded .lurgcap bytes for graph runs only. Borrowed with Pixels until the next Begin.
+    foundation::BorrowedView<const foundation::uint8> Linear{};
+    /// Declared discarded invocations included in the graph's raw counts.
+    foundation::uint32 Warmup = 0;
 };
 
 /// Produces one independent image per frame for SequenceCaptureRunner. Implementations own
@@ -98,6 +102,12 @@ struct SequenceCaptureRunDescription final
     std::string_view Adapter = "";
     /// Renderer profile and its lighting limits, such as `raster-flat-unlit`.
     std::string_view RendererProfile = "";
+    /// Zero selects raster. Graph runs require this many retained samples per pixel.
+    foundation::uint32 Samples = 0;
+    /// Base sampling identity for independent graph images.
+    foundation::uint64 Seed = 1;
+    /// Increasing absolute ordinals for a proof, copied by Start. Empty renders the entire plan.
+    foundation::BorrowedView<const foundation::uint64> Proof{};
 };
 
 /// Run state recorded in the manifest.
@@ -196,6 +206,10 @@ public:
         content::Digest OverridesDigest{};
         /// SHA-256 of the published PNG bytes.
         content::Digest FileDigest{};
+        /// SHA-256 of the committed linear file, zero for raster.
+        content::Digest LinearDigest{};
+        /// Total invocations per pixel including warm-up, zero for raster.
+        foundation::uint32 Invocations = 0;
     };
 
 private:
@@ -217,6 +231,9 @@ private:
     content::MessageText mBackend{};
     content::MessageText mAdapter{};
     content::MessageText mRendererProfile{};
+    foundation::Array<foundation::uint64> mProof;
+    foundation::uint32 mSamples = 0;
+    foundation::uint64 mSeed = 1;
     foundation::Array<FrameRecord> mRecords;
     foundation::Array<foundation::uint8> mManifest;
     foundation::Array<foundation::uint8> mImage;
