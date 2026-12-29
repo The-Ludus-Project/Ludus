@@ -18,6 +18,7 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
 
+#include <ludus/foundation/base/assert.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -55,6 +56,10 @@ constexpr int32 NAVIGATION_STATE_VERSION = 2;
 constexpr float32 MINIMUM_ORBIT_RADIUS_WORLD = 0.000001F;
 /// Minimum interval between statistics overlay refreshes, so the text stays readable.
 constexpr int64 STATISTICS_REFRESH_MILLISECONDS = 250;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+/// Extent of the surface that the RHI requires of a device shared with Qt. Nothing draws to it.
+constexpr uint32 SHARED_SURFACE_PIXELS = 8;
+#endif
 /// Nanoseconds per millisecond, for GPU timestamp durations.
 constexpr float64 NANOSECONDS_PER_MILLISECOND = 1000000.0;
 constexpr float64 METRES_PER_KILOMETRE = 1000.0;
@@ -958,6 +963,16 @@ bool RenderPreview::Start()
     return false;
 #endif
 }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void RenderPreview::disableSurfacePresentation(const rhi::FrameTarget& extent) noexcept
+{
+    rhi::FrameTarget target = extent;
+    target.ShouldPresentToSurface = false;
+    const rhi::DeviceStatus targeted = rhi::SetFrameTarget(Device_, Surface_, target);
+    LUDUS_ASSERT(targeted == rhi::DeviceStatus::Ready, "The device was just admitted at this extent");
+    static_cast<void>(targeted);
+}
+#endif
 bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -969,8 +984,8 @@ bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
     const rhi::DeviceStatus started = rhi::CreateNativeDevice({ .Name = "Ludus shared editor viewport", .Version = 1 },
                                                               native,
                                                               description,
-                                                              8,
-                                                              8,
+                                                              SHARED_SURFACE_PIXELS,
+                                                              SHARED_SURFACE_PIXELS,
                                                               Device_,
                                                               Surface_);
     if (started != rhi::DeviceStatus::Ready)
@@ -981,6 +996,7 @@ bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
         Q_EMIT Failed(Status_);
         return false;
     }
+    disableSurfacePresentation({ .Width = SHARED_SURFACE_PIXELS, .Height = SHARED_SURFACE_PIXELS });
     mIsStarting = false;
     OwnsDevice_ = true;
     ++mDeviceSerial;
@@ -1019,6 +1035,7 @@ bool RenderPreview::AdmitOffscreenDevice()
         Q_EMIT Failed(Status_);
         return false;
     }
+    disableSurfacePresentation({ .Width = headless.Width, .Height = headless.Height });
     mIsStarting = false;
     OwnsDevice_ = true;
     ++mDeviceSerial;

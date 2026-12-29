@@ -799,6 +799,11 @@ private:
     bool mHasViewport = false;
     bool mHasPreparedView = false;
     bool mIsAwaitingProducer = false;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    /// Record every frame of the admitted device offscreen. Qt shows the published images, so no producer on this
+    /// device draws to or waits for its surface.
+    void disableSurfacePresentation(const graphics::rhi::FrameTarget& extent) noexcept;
+#endif
     [[nodiscard]] bool prepare();
     void restartResources() noexcept;
     bool mIsInspectingRayPaths = false;
