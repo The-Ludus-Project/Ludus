@@ -11,7 +11,7 @@ from body import Camera, LANDMARKS, bake, rig
 from capture import read, solve
 from fixture import FLOOR, RATE, SIZE, author, generate, settings
 from markers import track
-from replay import seek, sole
+from replay import rotation, seek, sole
 
 
 def observed():
@@ -39,9 +39,11 @@ class BodyTake(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.output = Path(temporary.name) / "motion.json"
 
-    def test_h5_replay(self):
         executable = os.environ.get("LUDUS_INSPECT_HUMAN")
-        solve(self.doc, self.output, inspector=Path(executable) if executable else None)
+        self.inspector = Path(executable) if executable else None
+
+    def test_h5_replay(self):
+        solve(self.doc, self.output, inspector=self.inspector)
         motion = read(self.output)
         self.assertEqual(motion["rig"], "ludus/neutral-adult/rig")
         self.assertAlmostEqual(motion["travel"][0] * rig.LEG, 0.09)
@@ -57,6 +59,29 @@ class BodyTake(unittest.TestCase):
         self.assertEqual(seek(motion, 0), seek(motion, -1))
         self.assertEqual(seek(motion, 3), seek(motion, 5))
         self.assertEqual(self.output.read_bytes(), bake(self.doc, True)[0])
+
+    def test_overhead_reach(self):
+        camera = Camera(FLOOR)
+        last = len(self.doc["frames"]) - 1
+        for i, frame in enumerate(self.doc["frames"]):
+            angle = math.radians(132) * i / last
+            pose = rig.pose({"left-shoulder": rig.turn(x=angle)}, (0, -0.048, 0))
+            for name in LANDMARKS:
+                point = pose[name][1]
+                frame["joints"][name] = [*camera.project(point), point[2], 1]
+        solve(self.doc, self.output, inspector=self.inspector)
+        motion = read(self.output)
+        end = seek(motion, motion["durationSeconds"])
+        for joint in ("left-elbow", "left-wrist"):
+            self.assertLess(math.dist(end[joint][1], pose[joint][1]), 1e-6)
+
+    def test_large_rotation_axes(self):
+        for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1), rig.normalize((-2, 1, 3))):
+            for angle in (math.pi, -2.5, 2.5):
+                frame = rig.rotate_about(axis, angle)
+                rebuilt = rotation(rig.to_quaternion(frame))
+                for actual, expected in zip(rebuilt, frame):
+                    self.assertLess(math.dist(actual, expected), 1e-6)
 
     def test_bad_candidate_keeps_clip(self):
         solve(self.doc, self.output)
@@ -103,7 +128,7 @@ class BodyTake(unittest.TestCase):
         observations = track(directory / "step.mkv", read(directory / "setup.json"))
         self.assertEqual(len(observations["frames"]), 61)
         truth = read(directory / "marks.json")
-        report = solve(observations, self.output, truth)
+        report = solve(observations, self.output, truth, self.inspector)
         self.assertEqual(len(report["flags"]), 2)
         for key, threshold in truth["limits"].items():
             self.assertLess(report["clean"][key], threshold)
