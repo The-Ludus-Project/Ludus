@@ -64,7 +64,16 @@ struct ViewPose final
     return pose;
 }
 
-/// Writes one World; every ID follows from the seed, the assembly and the entity's name.
+/// What an ID identifies. Placement names are free, so a placement may be called "sun" beside the World's own Sun.
+enum class IdentityKind : uint8
+{
+    Scene,
+    Sun,
+    Player,
+    Piece,
+};
+
+/// Writes one World; every ID follows from the seed, the assembly, the kind of entity and its name.
 class WorldWriter final
 {
 public:
@@ -103,15 +112,21 @@ public:
     }
 
 private:
-    /// RFC 9562 version 8 UUID: the first bytes of a SHA-256 over the seed, the assembly, the name and the part.
-    [[nodiscard]] UuidText makeId(std::string_view name, usize part) const noexcept
+    /// RFC 9562 version 8 UUID: the first bytes of a SHA-256 over the kind, the seed, the assembly, the name and the
+    /// part. Only pieces have a name and parts.
+    [[nodiscard]] UuidText makeId(IdentityKind kind, std::string_view name = {}, usize part = 0) const noexcept
     {
         constexpr uint8 VERSION_MASK = 0x0f;
         constexpr uint8 VERSION_BITS = 0x80;
         content::Hasher hasher;
+        const UnsignedText kindText = FormatUnsigned(static_cast<usize>(kind));
         const UnsignedText partText = FormatUnsigned(part);
-        for (const std::string_view text :
-             {std::string_view("ludus.kit"), mOptions.IdentitySeed, mAssembly.Id.GetView(), name, partText.GetView()})
+        for (const std::string_view text : {std::string_view("ludus.kit"),
+                                            kindText.GetView(),
+                                            mOptions.IdentitySeed,
+                                            mAssembly.Id.GetView(),
+                                            name,
+                                            partText.GetView()})
         {
             static constexpr uint8 SEPARATOR = 0;
             // SHA-256 admits far more input than these bounded texts.
@@ -134,10 +149,8 @@ private:
         return text;
     }
 
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the key precedes its value, as in the document.
-    void writeId(std::string_view key, std::string_view name, usize part) noexcept
+    void writeId(std::string_view key, const UuidText& text) noexcept
     {
-        const UuidText text = makeId(name, part);
         mWriter.Member(key, std::string_view(text.GetData(), text.GetSize()));
     }
 
@@ -148,7 +161,7 @@ private:
         mWriter.BeginObject();
         mWriter.Key("version");
         mWriter.Integer(1);
-        writeId("id", "scene", 0);
+        writeId("id", makeId(IdentityKind::Scene));
         mWriter.Member("name", mAssembly.Id.GetView());
         mWriter.Member("profile", scene_cook::LEVEL_PROFILE);
         mWriter.Key("camera");
@@ -189,7 +202,7 @@ private:
     void writeSun() noexcept
     {
         mWriter.BeginObject();
-        writeId("id", "sun", 0);
+        writeId("id", makeId(IdentityKind::Sun));
         mWriter.Member("name", "Sun");
         mWriter.Key("components");
         mWriter.BeginObject();
@@ -215,7 +228,7 @@ private:
         const ViewPose view = MakeStartView(mLayout);
         const math::Vector3d forward = view.TargetWorld - view.EyeWorld;
         mWriter.BeginObject();
-        writeId("id", "player", 0);
+        writeId("id", makeId(IdentityKind::Player));
         mWriter.Member("name", "First Person Player");
         mWriter.Key("components");
         mWriter.BeginObject();
@@ -241,7 +254,7 @@ private:
             const KitPlacedPiece& pose = i == 0 ? placed : relative;
             AssignParts(name, {placement.Id, i == 0 ? "" : " ", i == 0 ? std::string_view() : part.Surface.GetView()});
             mWriter.BeginObject();
-            writeId("id", placement.Id.GetView(), i);
+            writeId("id", makeId(IdentityKind::Piece, placement.Id.GetView(), i));
             mWriter.Member("name", name.View());
             mWriter.Key("components");
             mWriter.BeginObject();
@@ -256,7 +269,7 @@ private:
             }
             else
             {
-                writeId("parent", placement.Id.GetView(), 0);
+                writeId("parent", makeId(IdentityKind::Piece, placement.Id.GetView()));
             }
             foundation::StaticArray<float64, KIT_BASIS_ELEMENTS> basis{};
             GetKitGradeBasis(pose, basis);

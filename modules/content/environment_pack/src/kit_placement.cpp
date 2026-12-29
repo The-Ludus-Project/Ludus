@@ -598,10 +598,18 @@ PackStatus PlaceKitAssembly(const ConstructionKit& kit,
 void GetKitGradeBasis(const KitPlacedPiece& piece,
                       foundation::StaticArray<float64, KIT_BASIS_ELEMENTS>& outBasis) noexcept
 {
-    // Only the Z column differs from the identity: a point at -Z rises by the grade.
+    // A point rises by the grade along the piece's -Z axis. The yaw comes first, so that axis is a turned one here.
+    constexpr usize X_AXIS_Y_ELEMENT = 1;
     constexpr usize Z_AXIS_Y_ELEMENT = 7;
     outBasis = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    outBasis[Z_AXIS_Y_ELEMENT] = piece.GradePercent == 0 ? 0 : -piece.GradePercent / PERCENT;
+    if (piece.GradePercent != 0)
+    {
+        const YawRotation rotation = MakeYawRotation(piece.YawDegrees);
+        const float64 risePerMetre = -piece.GradePercent / PERCENT;
+        // Adding zero turns a negative zero into zero, which keeps the written text canonical.
+        outBasis[X_AXIS_Y_ELEMENT] = risePerMetre * rotation.Sine + 0.0;
+        outBasis[Z_AXIS_Y_ELEMENT] = risePerMetre * rotation.Cosine + 0.0;
+    }
 }
 
 math::Vector3d TransformKitPoint(const KitPlacedPiece& piece, const math::Vector3d& pointPiece) noexcept

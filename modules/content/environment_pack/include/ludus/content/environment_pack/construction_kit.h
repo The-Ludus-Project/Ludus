@@ -239,7 +239,8 @@ TryReadKitAssembly(std::string_view text, KitAssembly& outAssembly, PackFindings
                                           KitLayout& outLayout,
                                           PackFindings& outFindings) noexcept;
 
-/// @brief Linear part of a placed piece's piece-to-world transform, without its yaw: the shear of its grade.
+/// @brief Shear that gives a placed piece its grade after its yaw, as a World's Renderable applies them: the basis
+/// times the yaw rotation is the linear part of TransformKitPoint.
 /// @param piece A piece of a KitLayout.
 /// @param outBasis Nine column-major elements; the identity for a level piece.
 void GetKitGradeBasis(const KitPlacedPiece& piece,
