@@ -2,14 +2,15 @@
 # validates and reads them at runtime without allocating, and publishes
 # validated replacements while keeping the previous generation (foliage F0).
 # The golden fixture is shared with the WebAssembly math probe.
-add_library(ludus_foliage_pages STATIC src/foliage_pages.cpp src/foliage_page_publication.cpp)
+add_library(ludus_foliage_pages STATIC src/foliage_transform.cpp src/foliage_pages.cpp src/foliage_page_publication.cpp)
 add_library(Ludus::FoliagePages ALIAS ludus_foliage_pages)
 set_target_properties(ludus_foliage_pages PROPERTIES EXPORT_NAME FoliagePages)
 target_sources(ludus_foliage_pages PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/content/foliage_pages/foliage_pages.h
+        include/ludus/content/foliage_pages/foliage_transform.h
         include/ludus/content/foliage_pages/foliage_page_publication.h)
 target_link_libraries(ludus_foliage_pages
-    PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoliageFormat)
+    PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoliageFormat)
 ludus_apply_project_defaults(ludus_foliage_pages)
 
 install(TARGETS ludus_foliage_pages EXPORT LudusTargets

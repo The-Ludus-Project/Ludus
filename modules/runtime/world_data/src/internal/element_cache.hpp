@@ -33,6 +33,8 @@ struct SourceElements final
     Array<HostValue> World;
     /// Hashed keys of other entities.
     Array<uint64> Dependencies;
+    /// Keys whose elements now coincide with others.
+    Array<Digest> Merged;
     /// One flag per element that passed the filter.
     Array<uint8> IsKept;
     foundation::math::Affine3 Pose;
@@ -45,6 +47,8 @@ struct SourceElements final
 
     /// Find an element by key. Returns the element count when it is absent.
     [[nodiscard]] usize Find(const Digest& key) const noexcept;
+    /// Whether the element of a key now shares another element.
+    [[nodiscard]] bool IsMerged(const Digest& key) const noexcept;
 };
 
 /// Extracted, placed and filtered elements of the newest gathered members.

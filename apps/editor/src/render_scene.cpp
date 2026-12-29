@@ -2246,10 +2246,7 @@ bool RenderScene::Load(const QString& root,
                 for (qsizetype part = 0; part < masks.size(); ++part)
                 {
                     // The viewport selects the one World entity. Cooked analytic records require unique source IDs.
-                    if (part != 0)
-                    {
-                        surface.SourceId = ComputeSourceId(id + QStringLiteral("/screen/%1").arg(part));
-                    }
+                    surface.SourceId = ComputeScreenIntervalSourceId(id, part);
                     surface.Mask = masks.at(part);
                     candidate.AnalyticSurfaces.append(surface);
                 }
@@ -2738,6 +2735,10 @@ bool IntersectRenderSceneTriangle(const math::Ray3& rayMesh,
 uint64 ComputeRenderSceneSourceId(const QString& entityKey)
 {
     return ComputeSourceId(entityKey);
+}
+uint64 ComputeScreenIntervalSourceId(const QString& entityKey, qsizetype interval)
+{
+    return ComputeSourceId(interval == 0 ? entityKey : entityKey + QStringLiteral("/screen/%1").arg(interval));
 }
 bool TryTraceRenderSceneRay(const RenderScene& scene,
                             const math::Ray3& rayWorld,

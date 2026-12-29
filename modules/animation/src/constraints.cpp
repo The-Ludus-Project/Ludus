@@ -88,7 +88,8 @@ AnimationStatus SolveAim(const PoseModifier& operation,
 {
     const SolverSettings& settings = operation.Settings;
     const uint32 index = operation.Joints[0].Index;
-    const Quaternion current = parent * inoutPose.GetJoints()[index].Rotation;
+    math::TransformTRS value = inoutPose.GetJoints()[index];
+    const Quaternion current = parent * value.Rotation;
     const Vector3 target = goal.Point - origin;
     // Intersect the offset local aim ray with the sphere swept by the target about the joint.
     const float32 along = Dot(settings.OffsetLocal, settings.ForwardLocal);
@@ -107,7 +108,8 @@ AnimationStatus SolveAim(const PoseModifier& operation,
         return AnimationStatus::Success;
     }
     const Vector3 ray = lateral + settings.ForwardLocal * math::Sqrt(square);
-    const Quaternion aligned = LimitSwing(Rotate(current, ray), target, settings.SwingLimit) * current;
+    const Quaternion swing = LimitSwing(Rotate(current, ray), target, settings.SwingLimit);
+    const Quaternion aligned = swing * current;
     Vector3 axis{};
     if (TryNormalize(Rotate(aligned, ray), axis) != math::MathStatus::Success)
     {
@@ -115,7 +117,7 @@ AnimationStatus SolveAim(const PoseModifier& operation,
     }
     Vector3 desiredUp{};
     Vector3 up{};
-    Quaternion twist{};
+    Quaternion twistLocal{};
     bool hasTwistTarget = false;
     if (TryProject(goal.Pole, axis, desiredUp) == true &&
         TryProject(Rotate(aligned, settings.UpLocal), axis, up) == true)
@@ -123,12 +125,25 @@ AnimationStatus SolveAim(const PoseModifier& operation,
         const float32 roll = MeasureTurn(up, desiredUp, axis);
         const float32 bounded = math::Clamp(roll, -settings.TwistLimit, settings.TwistLimit);
         hasTwistTarget = true;
-        if (TryFromAxisAngle(axis, bounded, twist) != math::MathStatus::Success)
+        if (TryFromAxisAngle(ray, bounded * goal.Weight, twistLocal) != math::MathStatus::Success)
         {
             return AnimationStatus::OutOfRange;
         }
     }
-    const AnimationStatus status = ApplyRotation(index, Conjugate(parent) * twist * aligned, goal.Weight, inoutPose);
+    // Thanks to Allen Chou, "Game Math: Swing-Twist Interpolation (…Sterp?)", Swing-Twist Interpolation,
+    // https://allenchou.net/2018/05/game-math-swing-twist-interpolation-sterp/
+    // Weight the solver's existing swing and roll separately. Twisting about the local ray before
+    // swinging it keeps the offset target point on the same arc for every choice of preferred up.
+    if (goal.Weight > 0)
+    {
+        const Quaternion weighted = goal.Weight == 1 ? aligned : SlerpShortest({}, swing, goal.Weight) * current;
+        value.Rotation = Conjugate(parent) * weighted * twistLocal;
+        const AnimationStatus status = inoutPose.TrySetJoint(index, value);
+        if (status != AnimationStatus::Success)
+        {
+            return status;
+        }
+    }
     const Quaternion finalRotation = parent * inoutPose.GetJoints()[index].Rotation;
     outReport.Iterations = 1;
     outReport.AngleError = MeasureAngle(Rotate(finalRotation, settings.ForwardLocal),
@@ -141,7 +156,7 @@ AnimationStatus SolveAim(const PoseModifier& operation,
     {
         outReport.Result = SolveResult::Limited;
     }
-    return status;
+    return AnimationStatus::Success;
 }
 
 bool IsValidHit(const ContactQuery& query) noexcept

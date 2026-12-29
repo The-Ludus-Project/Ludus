@@ -437,6 +437,18 @@ Compared against the baseline observation in batch
 | Replacement capture | [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000) | 2026-12-26 19:51:35 | 2026-12-26 19:52:18 | 43s | 4m 48s | Captured `05da36b8b` above `8de1a98f6` ([outcome 52022439693](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022439693)) |
 | No-op skip | [52044911801](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044911801) | 2026-12-27 02:32:34 | 2026-12-27 02:32:54 | — | — | Logged `develop cd57ea871... was already attempted`; cancelled at 02:33:03 ([outcome 52044989819](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044989819)) |
 | Starter deferral | [52174696415](https://github.com/The-Ludus-Project/Ludus/actions/runs/52174696415) | — | — | — | — | Refused duplicate batch behind red `52170809548` lacking `Batch-Fix:` for `windows / MSVC host and D3D12 / Ninja` |
+| Duplicate dispatch race (fixed) | [52546398056](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546398056) / [52546455935](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546455935) | 2026-12-29 14:55:31 / 14:55:50 | — | — | — | Retry [52517771151](https://github.com/The-Ludus-Project/Ludus/actions/runs/52517771151) dispatched `52546398056` while starter [52546320620](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546320620) ran `decide()`, which then blindly dispatched `52546455935` 19 s later |
+
+To close the cross-workflow coalescing race between `batch-start.yml` and
+`batch-runner-retry.yml`, `batch_start.py` now records the highest run ID seen
+by `evaluate()` and skips dispatching if a newer run appears before `POST`,
+while `start_held_batch()` in `scripts/python/batch_ci.py` re-checks
+`newer_batch_snapshot()` immediately before `POST` and waits for the
+dispatched run to appear in the run listing (sharing
+`APPEARANCE_INTERVAL_SECONDS` / `MAX_APPEARANCE_POLLS` with `batch_start.py`).
+The `push` path of `batch-start.yml` takes effect as soon as this change lands
+on `develop`; `start_held_batch()` and the `workflow_run` / `workflow_dispatch`
+paths of `batch-start.yml` take effect after promotion to `main`.
 
 **Captured revision survival across a newer `develop` advance (IEEE Software 35(2))**
 
@@ -1680,7 +1692,10 @@ The Ninja runtime job checks out the candidate and runs the D7 source suite
 on WARP. It checks the exact CTest inventory, fails if a required test is skipped,
 and archives the candidate, Windows build, toolchain, inventory and JUnit results
 under `out/windows-qualification`. The suite includes the DXIL compiler and
-named-pipe [worker protocol](render-graph-authoring.md#windows-worker).
+named-pipe [worker protocol](render-graph-authoring.md#windows-worker). The
+[terrain GPU suite](../modules/graphics/terrain.md) and the two allocation-failure
+suites run only here: `UNSANITIZED_TARGET_TESTS` in
+`tests/build_contract/windows_qualification.py` keeps them out of the MSVC ASan job.
 Separate runtime SDK jobs build Debug, Development, Profile and Release with
 Ninja, relocate each prefix, then build and run the same external consumer with
 both generators. The Development SDK also runs the project create, repair and

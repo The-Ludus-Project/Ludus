@@ -212,7 +212,7 @@ bool ValidateAddressedIncidentSampling(SceneContext scene, RayLaunch launch, Ray
         }
         else
         {
-            evaluatedPdf = EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+            evaluatedPdf = EvaluateIncidentEnvironmentPdfSolidAngle(scene, incident.DirectionWorld);
             evaluatedIndex = GetEnvironmentLightIndex(scene);
         }
         if (incident.Measure != IncidentLightMeasure::SolidAngle || evaluatedIndex != lightIndex || evaluatedPdf <= 0 ||

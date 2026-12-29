@@ -820,6 +820,49 @@ bool PreparePlayableWorld(const QString& root,
     outError.clear();
     return true;
 }
+namespace
+{
+bool LoadProjectWorldSchema(const QString& projectRoot, WorldDocument& outWorld, QString& outError)
+{
+    const QString schemaPath = QDir(projectRoot).filePath(QStringLiteral("authoring/world.schema.json"));
+    const QFileInfo schemaFile(schemaPath);
+    QByteArray schema;
+    const bool hasSchema = schemaFile.exists() == true || schemaFile.isSymLink() == true;
+    if ((hasSchema == true
+             ? ProjectFiles::Read(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
+             : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
+        outWorld.LoadSchema(schema, outError, projectRoot) == false)
+    {
+        return false;
+    }
+    return true;
+}
+
+bool ReadDraftWorldFile(const QString& draftPath, QByteArray& outBytes, QString& outError)
+{
+    const QFileInfo info(draftPath);
+    if (info.isSymLink() == true || info.isFile() == false)
+    {
+        outError = QStringLiteral("The World draft snapshot is missing or is not a regular file.");
+        return false;
+    }
+    QFile file(draftPath);
+    if (file.open(QIODevice::ReadOnly) == false)
+    {
+        outError = QStringLiteral("Could not open the World draft snapshot: %1").arg(file.errorString());
+        return false;
+    }
+    const QByteArray bytes = file.read(WorldDocument::MAX_BYTES + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() > WorldDocument::MAX_BYTES || file.atEnd() == false)
+    {
+        outError = QStringLiteral("The World draft snapshot could not be read or exceeds the World byte limit.");
+        return false;
+    }
+    outBytes = bytes;
+    return true;
+}
+} // namespace
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool LoadSavedProjectWorld(const QString& root,
                            const QString& relativeWorld,
@@ -831,16 +874,9 @@ bool LoadSavedProjectWorld(const QString& root,
     const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
     const QString projectRoot = canonicalRoot.isEmpty() == true ? root : canonicalRoot;
     const QString path = QDir(projectRoot).filePath(relativeWorld);
-    const QString schemaPath = QDir(projectRoot).filePath(QStringLiteral("authoring/world.schema.json"));
-    const QFileInfo schemaFile(schemaPath);
-    QByteArray schema;
     QByteArray bytes;
     WorldDocument world;
-    const bool hasSchema = schemaFile.exists() == true || schemaFile.isSymLink() == true;
-    if ((hasSchema == true
-             ? ProjectFiles::Read(projectRoot, schemaPath, WorldDocument::MAX_SCHEMA_BYTES, schema, outError)
-             : ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, outError)) == false ||
-        world.LoadSchema(schema, outError, projectRoot) == false ||
+    if (LoadProjectWorldSchema(projectRoot, world, outError) == false ||
         ProjectFiles::Read(projectRoot, path, WorldDocument::MAX_BYTES, bytes, outError) == false ||
         world.Load(bytes, outError) == false)
     {
@@ -863,6 +899,34 @@ bool PrepareSavedPlayableWorld(const QString& root,
         return false;
     }
     return PreparePlayableWorld(root,
+                                relativeWorld,
+                                world,
+                                renderer,
+                                destination,
+                                nullptr,
+                                outError,
+                                warningsOrNull,
+                                cookedBehaviorPackage);
+}
+bool PrepareDraftPlayableWorld(const QString& root,
+                               const QString& relativeWorld,
+                               const QString& draftPath,
+                               const QString& renderer,
+                               const QString& destination,
+                               QString& outError,
+                               QStringList* warningsOrNull,
+                               const QByteArray& cookedBehaviorPackage)
+{
+    const QString canonicalRoot = QFileInfo(root).canonicalFilePath();
+    const QString projectRoot = canonicalRoot.isEmpty() == true ? root : canonicalRoot;
+    QByteArray bytes;
+    WorldDocument world;
+    if (LoadProjectWorldSchema(projectRoot, world, outError) == false ||
+        ReadDraftWorldFile(draftPath, bytes, outError) == false || world.Load(bytes, outError) == false)
+    {
+        return false;
+    }
+    return PreparePlayableWorld(projectRoot,
                                 relativeWorld,
                                 world,
                                 renderer,

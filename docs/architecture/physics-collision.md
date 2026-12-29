@@ -654,8 +654,11 @@ normal is therefore turned into a patch:
    stored faces, so its face is recovered as the planar hull of the hull
    points on the support plane.
 2. If either feature is a face, the face that looks along the normal most
-   squarely is the *reference*; of two parallel faces, the larger. The other
-   feature is clipped against the reference face's side planes.
+   squarely is the *reference*. When alignment cosines tie within 1e-12, prefer
+   the larger face. If the areas differ by at most 1e-9 times the larger
+   area, keep the first face as the reference. This keeps rounding in the
+   transformed corners from reversing the clip order. Clip the other
+   feature against the reference face's side planes.
 3. Each clipped point is slid along the normal onto the reference plane. The
    distance it travels, less the margins, is its separation. Points further
    apart than the contact offset are dropped.

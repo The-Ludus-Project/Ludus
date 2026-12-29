@@ -549,6 +549,10 @@ void RenderPreview::SetSequencePreview(const SequencePreviewSample& sample)
     Q_EMIT SequencePreviewChanged();
 }
 
+bool RenderPreview::HasSequencePreview() const
+{
+    return mSequencePreview != SequencePreviewSample{};
+}
 bool RenderPreview::IsHiddenBySequence(const QString& id) const
 {
     return mSequencePreview.HiddenObjects.contains(id);
@@ -593,21 +597,39 @@ uint64 RenderPreview::GetSequencePreviewRevision() const noexcept
     return mSequencePreviewRevision;
 }
 
+void SequencePreviewSample::ApplyToScene(RenderScene& inoutScene) const
+{
+    if (Transforms.isEmpty() == false || HiddenObjects.isEmpty() == false)
+    {
+        for (PreviewObject& object : inoutScene.Objects)
+        {
+            object.Transform = Transforms.value(object.Id, object.Transform);
+            object.IsSequenceHidden = HiddenObjects.contains(object.Id);
+        }
+        for (PreviewFoliagePart& part : inoutScene.FoliageParts)
+        {
+            part.Draw.IsSequenceHidden = HiddenObjects.contains(part.Draw.Id);
+        }
+    }
+    if (HiddenLights.isEmpty() == false)
+    {
+        rr::LightSelection& lights = inoutScene.AuthoredLights;
+        uint32 count = 0;
+        for (uint32 i = 0; i < lights.Count; ++i)
+        {
+            if (HiddenLights.contains(lights.Lights[i].SourceId) == false)
+            {
+                lights.Lights[count++] = lights.Lights[i];
+            }
+        }
+        lights.Count = count;
+    }
+}
+
 RenderScene RenderPreview::MakeSequencePreviewScene() const
 {
     RenderScene scene = makeShownScene();
-    if (mSequencePreview.Transforms.isEmpty() == false || mSequencePreview.HiddenObjects.isEmpty() == false)
-    {
-        for (PreviewObject& object : scene.Objects)
-        {
-            object.Transform = GetObjectPreviewTransform(object);
-            object.IsSequenceHidden = IsHiddenBySequence(object.Id);
-        }
-        for (PreviewFoliagePart& part : scene.FoliageParts)
-        {
-            part.Draw.IsSequenceHidden = IsHiddenBySequence(part.Draw.Id);
-        }
-    }
+    mSequencePreview.ApplyToScene(scene);
     return scene;
 }
 
@@ -736,6 +758,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
         CameraId_.clear();
         mSelectedId.clear();
         Status_.clear();
+        Q_EMIT SourceWorldChanged();
         return true;
     }
     if (Scene_.Identity == scene.Identity)
@@ -751,6 +774,7 @@ bool RenderPreview::SetScene(const RenderScene& scene)
             followWorldCamera(previous);
         }
         SetProbeGrid(scene.ProbeGrid);
+        SetSourceWorld(scene.SourceWorld);
         return true;
     }
     // One vertex pass per published scene; per-frame conventional views and framing reuse it.
@@ -841,8 +865,14 @@ bool RenderPreview::SetScene(const RenderScene& scene)
             restartResources();
         }
     }
+    Q_EMIT SourceWorldChanged();
     Q_EMIT Changed();
     return true;
+}
+void RenderPreview::SetSourceWorld(const QSharedPointer<const WorldDocument>& world)
+{
+    Scene_.SourceWorld = world;
+    Q_EMIT SourceWorldChanged();
 }
 void RenderPreview::restartResources() noexcept
 {
@@ -1787,7 +1817,7 @@ bool RenderPreview::IsPausedForPlay() const noexcept
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->IsShadowFrameOpen == true);
+    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true);
 #else
     return false;
 #endif
@@ -2745,16 +2775,10 @@ void RenderPreview::Tick()
     {
         return;
     }
-    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true && mResources.Get() != nullptr &&
-        mResources->IsShadowFrameOpen == true)
+    if (ready == rhi::DeviceStatus::Ready && mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true)
     {
-        const rhi::RasterStatus ended = rhi::EndFrame(Device_, mResources->ShadowProducer);
-        if (ended == rhi::RasterStatus::Ready)
-        {
-            mResources->IsShadowFrameOpen = false;
-            mResources->LightingStage = PreviewLightingStage::Materials;
-        }
-        else if (ended != rhi::RasterStatus::Pending)
+        // The shadow producer owns the open frame: retry its close before any other device work.
+        if (mResources->RetryShadowFrame() == PreviewPreparationStatus::Failed)
         {
             fail(QStringLiteral("Shadow submission failed; previous frame retained."));
         }

@@ -14,6 +14,7 @@
 
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/projection.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 
@@ -149,10 +150,16 @@ bool CharacterScene::waitFor(RasterStatus status, std::string_view step, const P
 bool CharacterScene::TryInitialize(rhi::DeviceHandle device,
                                    const content::procedural::HumanRig& rig,
                                    uint32 width,
-                                   uint32 height) noexcept
+                                   uint32 height,
+                                   const CharacterMotion* frozenPoseOrNull) noexcept
 {
     mDevice = device;
-    if (createPrograms() == false || createMeshes(rig) == false || createFloorTexture() == false ||
+    if (frozenPoseOrNull != nullptr && (&frozenPoseOrNull->GetRig() != &rig || frozenPoseOrNull->GetReport().Tick == 0))
+    {
+        return false;
+    }
+    mFrozenTick = frozenPoseOrNull == nullptr ? 0 : frozenPoseOrNull->GetReport().Tick;
+    if (createPrograms() == false || createMeshes(rig, frozenPoseOrNull) == false || createFloorTexture() == false ||
         createMotionPipelines() == false || TryResize(width, height) == false)
     {
         return false;
@@ -215,7 +222,8 @@ bool CharacterScene::createPrograms() noexcept
                    [&] { return mRenderer.GetStatus(mSkinnedProgram); }) == true;
 }
 
-bool CharacterScene::createMeshes(const content::procedural::HumanRig& rig) noexcept
+bool CharacterScene::createMeshes(const content::procedural::HumanRig& rig,
+                                  const CharacterMotion* frozenPoseOrNull) noexcept
 {
     if (rig.Levels.GetSize() < LEVEL_COUNT)
     {
@@ -262,8 +270,49 @@ bool CharacterScene::createMeshes(const content::procedural::HumanRig& rig) noex
             .IndexCount = source.Indices.GetSize(),
             .Normals = normals.GetData(),
         };
-        description.SkinInfluences = {influences.GetData(), influences.GetSize()};
-        description.SkinPaletteSize = static_cast<uint32>(source.Binding.GetPaletteSize());
+        Array<math::Vector3> posedPositions;
+        if (frozenPoseOrNull == nullptr)
+        {
+            description.SkinInfluences = influences.AsView();
+            description.SkinPaletteSize = static_cast<uint32>(source.Binding.GetPaletteSize());
+        }
+        else
+        {
+            if (posedPositions.TryResize(description.VertexCount) == false ||
+                influences.GetSize() != description.VertexCount)
+            {
+                return false;
+            }
+            for (usize i = 0; i < description.VertexCount; ++i)
+            {
+                // Match the renderer upload normalization before invoking the raw-weight CPU oracle.
+                rr::SkinInfluence normalized = influences[i];
+                float32 sum = 0;
+                for (const float32 weight : normalized.Weights)
+                {
+                    sum += weight;
+                }
+                if (math::Abs(sum - 1) > rr::SKIN_WEIGHT_SUM_TOLERANCE)
+                {
+                    return false;
+                }
+                for (float32& weight : normalized.Weights)
+                {
+                    weight /= sum;
+                }
+                rr::SkinnedVertex posed;
+                if (rr::TrySkinVertex(normalized,
+                                      frozenPoseOrNull->GetPalette(level),
+                                      {source.Positions[i], normals[i]},
+                                      posed) == false)
+                {
+                    return false;
+                }
+                posedPositions[i] = posed.Position;
+                normals[i] = posed.Normal;
+            }
+            description.Positions = posedPositions.GetData();
+        }
         rr::Mesh& mesh = mLevels[level];
         if (waitFor(mRenderer.CreateMesh(description, mesh), "Character mesh", [&] {
                 return mRenderer.GetStatus(mesh);
@@ -383,7 +432,7 @@ RasterStatus CharacterScene::createMaterial(Item item, rr::ShadowAtlas atlas, rr
             break;
     }
     rr::LightSelection selection;
-    return mRenderer.CreateLitMaterial(item == Item::Character ? mSkinnedProgram : mRigidProgram,
+    return mRenderer.CreateLitMaterial(item == Item::Character && mFrozenTick == 0 ? mSkinnedProgram : mRigidProgram,
                                        description,
                                        outMaterial,
                                        selection);
@@ -573,7 +622,7 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
     next.Tick = motion.GetReport().Tick;
     next.MeshToWorld = motion.GetMeshToWorld();
     next.ToolToWorld = motion.GetToolToWorld();
-    if (describeCamera(camera, next.Camera) == false)
+    if ((mFrozenTick != 0 && next.Tick != mFrozenTick) || describeCamera(camera, next.Camera) == false)
     {
         return false;
     }
@@ -612,6 +661,10 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
         for (usize i = 0; i < palette.GetSize(); ++i)
         {
             copy[i] = palette[i];
+        }
+        if (mFrozenTick != 0)
+        {
+            continue;
         }
         const rr::SkinPoseDescription description
         {
@@ -682,8 +735,8 @@ bool CharacterScene::advance() noexcept
     if (mStage == Stage::Casters)
     {
         const rr::SceneItem& character = mCandidate.Drawn[static_cast<usize>(Item::Character)];
-        const RasterStatus full = mRenderer.GetStatus(character.Skin);
-        const RasterStatus distant = mRenderer.GetStatus(character.LodSkin);
+        const RasterStatus full = mFrozenTick == 0 ? mRenderer.GetStatus(character.Skin) : RasterStatus::Ready;
+        const RasterStatus distant = mFrozenTick == 0 ? mRenderer.GetStatus(character.LodSkin) : RasterStatus::Ready;
         if (HasFailed(full, "Skin pose") == true || HasFailed(distant, "Distant skin pose") == true)
         {
             return false;
@@ -759,6 +812,35 @@ bool CharacterScene::TryPrepare(const CharacterMotion& motion, const SceneCamera
         mStage = Stage::Idle;
     }
     return isPrepared;
+}
+
+bool CharacterScene::TryPrepareReplay(const CharacterMotion& motion, bool shouldDrawShadow) noexcept
+{
+    // Repeating a tick makes the candidate shadow and last published lit view use identical geometry.
+    const auto poll = [&] {
+        if (advance() == false)
+        {
+            return RasterStatus::Failed;
+        }
+        return mStage == Stage::View || mStage == Stage::Casters ? RasterStatus::Pending : RasterStatus::Ready;
+    };
+    if (waitFor(poll(), "Replay view", poll) == false || mStage != Stage::Idle)
+    {
+        return false;
+    }
+    if (mPresented.Tick != 0 &&
+        (mPresented.Tick != motion.GetReport().Tick || mPresented.Report.Visible != ITEM_COUNT ||
+         mPresented.Report.Draws != ITEM_COUNT || mPresented.Report.LodObjects != 0 || GetShadowFallbacks() != 0))
+    {
+        LUDUS_LOG_ERROR(SCENE_LOG, "Replay requires the full character, tool and floor. Use the neutral A5 fixture.");
+        return false;
+    }
+    if (shouldDrawShadow == false)
+    {
+        return mPresented.Tick != 0;
+    }
+    return beginCandidate(motion, {}) == true && waitFor(poll(), "Replay casters", poll) == true &&
+           mStage == Stage::Drawable;
 }
 
 bool CharacterScene::drawMotion(rhi::TextureHandle target, bool isDrawable) noexcept

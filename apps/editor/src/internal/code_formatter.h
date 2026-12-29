@@ -14,6 +14,13 @@
 
 namespace ludus::editor
 {
+#if !defined(Q_OS_WASM)
+/// Stop a native tool and the adapter's child process group, on the process owner's thread.
+void StopFormatterProcess(QProcess& inoutProcess);
+/// Drain both native channels without allowing either buffer to exceed its transport budget.
+[[nodiscard]] bool ReadFormatterOutput(QProcess& inoutProcess, QByteArray& inoutOutput, QByteArray& inoutErrors);
+#endif
+
 /// Default wall-clock deadline, in milliseconds, for one formatting request
 /// (version probe, formatting and replacement decoding together).
 inline constexpr foundation::int32 DEFAULT_FORMAT_TIMEOUT_MILLISECONDS = 10000;

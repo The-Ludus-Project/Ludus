@@ -456,9 +456,17 @@ now provides three pieces of that contract.
   token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
   uses it to publish an output only after a successful frame.
 
+The Editor preview's
+[standalone shadow frame](../../apps/editor/src/internal/preview_shadow_frame.h)
+owns a `FrameRecording`. A refused submission leaves its frame open, so the
+preview retries that close before any other device work and then prepares a new
+atlas. A
+[reference-backend test](../../apps/editor/tests/preview_shadow_frame_tests.cpp)
+runs it beside `RasterViewport` on one device. While the shadow frame is open,
+the viewport neither publishes, submits nor closes it.
+
 **Remaining work.** [Editor render preview](../../apps/editor/src/render_preview.cpp)
-still detects an open shadow frame and retries `EndFrame` directly. It also
-tracks when to re-enter `RasterViewport::Render` for a retained recording.
+still tracks when to re-enter `RasterViewport::Render` for a retained recording.
 [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) calls for
 adoption one producer at a time. Force close reservation to fail, then verify
 that only the owner retries, pending preparation preserves the last drawable
