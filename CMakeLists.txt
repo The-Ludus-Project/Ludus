@@ -635,6 +635,9 @@ add_subdirectory(modules/gameplay/wildlife)
 add_subdirectory(modules/content/procedural/ambience)
 # Shared socket assembly, wardrobe binding resolution and chassis validation (P3); Core and Math.
 add_subdirectory(modules/content/procedural/spatial)
+# Cooked regional plan contract and its planner-free runtime reader (P5); native and web.
+add_subdirectory(modules/content/plan_format)
+add_subdirectory(modules/content/region_tiles)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
 add_subdirectory(modules/content/procedural/architecture)
 # Stored-block PNG encoder shared by the human exporter and sequence capture.
@@ -701,6 +704,7 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-voxel-probe)
         add_subdirectory(tools/web-catch2)
         add_subdirectory(tools/web-render-variables-probe)
+        add_subdirectory(tools/web-region-probe)
         if(LUDUS_BUILD_WEB_EDGE_PARITY)
             add_subdirectory(tools/web-edge-parity-probe)
         endif()
@@ -894,7 +898,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent PlanFormat RegionTiles)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
