@@ -7,8 +7,8 @@
 /// Matches the joined surface layout produced by tools/terrain-import/region.py: the fine revision occupies the
 /// centred square, a four-sided triangle strip welds the untouched fine perimeter to the coarse ring
 /// [OuterFirst, OuterLast], and the coarse revision covers the exterior. Coarse triangles inside the ring are never
-/// queried. Queries are allocation-free and `noexcept`. See
-/// docs/modules/content/terrain.md#import-a-regional-elevation-survey.
+/// queried. Queries are allocation-free and `noexcept`. See "Import a regional elevation survey" in
+/// docs/modules/content/terrain.md.
 
 #include <ludus/foundation/base/core.h>
 
