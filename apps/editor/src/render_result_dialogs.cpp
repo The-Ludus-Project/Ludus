@@ -132,6 +132,12 @@ void MarkProblem(QLabel& inoutLabel, bool isProblem)
                                     : QString::number(value.toDouble(), 'g', digits);
 }
 
+/// A rejected comparison reads as "Not comparable", in the headline and in every value.
+[[nodiscard]] QString GetVerdictText(const QString& verdict)
+{
+    return verdict == QStringLiteral("Rejected") ? QStringLiteral("Not comparable") : verdict;
+}
+
 [[nodiscard]] bool HasOnlyNumbers(const QJsonValue& type)
 {
     if (type.isString() == true)
@@ -810,7 +816,7 @@ void RenderResultCompareDialog::showReport()
 {
     mCopy->setEnabled(true);
     const QString verdict = mReport.value(VERDICT).toString();
-    mVerdict->setText(verdict == QStringLiteral("Rejected") ? QStringLiteral("Not comparable") : verdict);
+    mVerdict->setText(GetVerdictText(verdict));
     QStringList lines;
     for (const QJsonValueConstRef value : mReport.value(QStringLiteral("problems")).toArray())
     {
@@ -831,7 +837,7 @@ void RenderResultCompareDialog::showReport()
         const QJsonArray components = field.value(QStringLiteral("components")).toArray();
         const bool isSingle = components.size() == 1;
         QTreeWidgetItem* parent = new QTreeWidgetItem(mValues, {title});
-        parent->setText(VerdictColumn, field.value(VERDICT).toString());
+        parent->setText(VerdictColumn, GetVerdictText(field.value(VERDICT).toString()));
         parent->setToolTip(VerdictColumn, field.value(MESSAGE).toString());
         if (field.value(MESSAGE).toString().isEmpty() == false && verdict != QStringLiteral("Rejected"))
         {
@@ -857,7 +863,7 @@ void RenderResultCompareDialog::showReport()
             item->setText(ReportAllowedColumn, FormatNumber(row.value(QStringLiteral("allowed")), DIFFERENCE_DIGITS));
             item->setText(ReportUncertaintyColumn,
                           FormatNumber(row.value(QStringLiteral("uncertainty")), DIFFERENCE_DIGITS));
-            item->setText(VerdictColumn, row.value(VERDICT).toString());
+            item->setText(VerdictColumn, GetVerdictText(row.value(VERDICT).toString()));
         }
         const int32 omitted = field.value(QStringLiteral("omitted")).toInt();
         if (omitted != 0)

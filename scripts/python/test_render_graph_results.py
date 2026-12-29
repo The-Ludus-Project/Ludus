@@ -109,6 +109,8 @@ class RenderResultTests(unittest.TestCase):
 
     def assert_rejected(self, report, code, text):
         self.assertEqual(report["verdict"], "Rejected", report)
+        for row in report["fields"]:
+            self.assertEqual({row["verdict"], *(item["verdict"] for item in row["components"])}, {"Rejected"}, row)
         problem = next((row for row in report["problems"] if row["code"] == code), None)
         self.assertIsNotNone(problem, report["problems"])
         self.assertIn(text, problem["message"])
@@ -180,7 +182,7 @@ class RenderResultTests(unittest.TestCase):
         problem = self.assert_rejected(report, "MethodChanged", "transport.slang")
         self.assertEqual(problem["action"], "AllowMethodChange")
         # The numbers stay visible, so the author knows what allowing it would decide.
-        self.assertEqual(report["fields"][0]["verdict"], "Passed")
+        self.assertEqual(float(report["fields"][0]["components"][0]["signed"]), 0)
         allowed = self.compare(path, allows_method_change=True)
         self.assertEqual((allowed["verdict"], allowed["problems"]), ("Passed", []))
         labels = {row["label"]: row for row in allowed["differences"]}

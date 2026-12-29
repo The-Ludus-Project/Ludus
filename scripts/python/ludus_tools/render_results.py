@@ -993,6 +993,12 @@ def compare(baseline, result, *, problems=(), allows_method_change=False, projec
         problems.append(_problem("MethodChanged", "method", f"The method changed: {names}.",
                                  "Allow the method change if both compute the same quantity, or restore the method.",
                                  "AllowMethodChange"))
+    if problems:
+        # The differences stay visible, but a rejected comparison judges none of them.
+        fields = [{**row, "verdict": "Rejected",
+                   **({} if row["verdict"] == "Rejected" else {"message": "", "repair": ""}),
+                   "components": [{**item, "verdict": "Rejected", "reason": ""} for item in row["components"]]}
+                  for row in fields]
     verdict = "Rejected" if problems else min((row["verdict"] for row in fields), key=ORDER.get)
     summary = {"Rejected": "The results cannot be compared as one measurement. " + (problems[0]["message"] if problems else ""),
                "Failed": "At least one value differs by more than its tolerance.",

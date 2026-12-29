@@ -207,6 +207,12 @@ TEST_CASE("A changed event needs the author's consent and a changed World is ref
                               CHECK_TIMEOUT_MILLISECONDS) == true);
         CHECK(GetVerdict(inoutDialog) == QStringLiteral("Not comparable"));
         CHECK(Find<QLabel>(inoutDialog, "renderBaselineMessage").text().isEmpty() == false);
+        // The numbers stay visible, but no value reads as passed.
+        const QTreeWidget& values = Find<QTreeWidget>(inoutDialog, "renderBaselineReport");
+        REQUIRE(values.topLevelItemCount() == 1);
+        const QTreeWidgetItem& value = *values.topLevelItem(0);
+        CHECK(value.text(1).isEmpty() == false);
+        CHECK(value.text(value.columnCount() - 1) == QStringLiteral("Not comparable"));
     });
 }
 
