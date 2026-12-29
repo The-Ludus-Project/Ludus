@@ -6169,7 +6169,9 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
+                connect(swatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
                 connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
+                connect(swatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6614,6 +6616,19 @@ void WorldWorkspace::markInspectorPending()
 void WorldWorkspace::markInspectorPendingWithoutPreview()
 {
     setInspectorPending(false);
+}
+
+void WorldWorkspace::revertPickedColour()
+{
+    if (mWasPendingBeforePick == true)
+    {
+        // Other unapplied fields remain; the viewport returns to them.
+        markInspectorPending();
+        return;
+    }
+    Pending_ = false;
+    DraftTimer_.start();
+    Changed(QStringLiteral("Colour unchanged."));
 }
 
 void WorldWorkspace::setInspectorPending(bool shouldPreview)

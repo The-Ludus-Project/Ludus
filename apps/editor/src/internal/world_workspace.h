@@ -760,6 +760,8 @@ private:
     void markInspectorPending();
     void markInspectorPendingWithoutPreview();
     void setInspectorPending(bool shouldPreview);
+    /// A colour picker closed without a change: preview the fields as they were, pending only if they were before.
+    void revertPickedColour();
     /// Offer Create Render Variable on a scalar field of the schema.
     void addRenderVariableMenu(QWidget& inoutField, const QString& component, const QString& property);
     void requestRenderVariable(const QString& component, const QString& property);
@@ -853,6 +855,8 @@ private:
     bool DraftPreview_ = false;
     /// Apply was clicked while the draft preview assembled; it runs when that preview finishes.
     bool mIsApplyQueued = false;
+    /// The inspector already had unapplied fields when a colour picker opened.
+    bool mWasPendingBeforePick = false;
     /// The Apply button: apply now, or once a running draft preview finishes.
     void requestApply();
     QPushButton* Import_ = nullptr;
