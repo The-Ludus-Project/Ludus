@@ -349,6 +349,11 @@ when its floor is removed, an edit into the player's feet is refused, and the pl
 climbs the step and is stopped by the wall. On the courtyards, 96 edits give the times
 in `results.json`. Use a new output folder for each run.
 
+![Voxel Courtyard in the packaged app after edits: a box on a new brick block, two boxes in a dug hole and one on the grass](../../assets/voxel/collide-edited.png)
+
+*The packaged macOS app after two edits. Boxes rest on the added bricks, in the dug hole
+and on the untouched ground.*
+
 ## Measure a voxel World
 
 Voxel Courtyard is the named voxel World: a 128 × 48 × 128 walled court with

@@ -284,7 +284,30 @@ Current limits:
 
 ### Edit budget
 
-@@BUDGET@@
+The budget, declared before the first measurement: in a Release package of Voxel
+Courtyard, the 95th percentile of the time from an edit to the new collision is at
+most 16.67 ms, one 60 Hz tick, for edits that touch up to eight chunks.
+
+**Per-chunk triangle colliders meet it, so there is no native voxel shape.**
+Measured on 2026-12-29 at `d7a528350` on an Apple M5 with macOS 26.6, in the packaged
+app, while other builds kept the machine busy. One run makes 96 edits: a corner of open
+air shared by eight chunks, the ground, a tree crown and a wall. The ranges cover six
+runs of the same app and plan.
+
+| 95th percentile, ms | Voxel Courtyard, 128 × 48 × 128 cells | Tiled 2 × 2, 256 × 48 × 256 cells |
+| --- | --- | --- |
+| Rebuild the chunk meshes and colliders | 6.8 to 7.2 | 12.4 to 16.1 |
+| Edit to collision | **8.1 to 8.3** | 13.7 to 18.0 |
+| Then gather the draw geometry | 5.4 to 7.1 | 29.6 to 42.2 |
+
+The larger grid has no declared budget, and two of its six runs exceed one tick. Its
+edits rebuild the same number of chunks, so the added time is the work on the whole
+grid: validating it, and gathering every chunk again for each edited draw mesh. That
+gathering makes an edit on the larger grid take longer than a frame. A game with
+frequent edits should keep each grid near the size of the courtyard until both follow
+the touched chunks only.
+[Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
+the measurement.
 
 ## Illumination
 
