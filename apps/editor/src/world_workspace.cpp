@@ -1432,6 +1432,16 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
     mRenameEntity->setShortcutContext(Qt::WidgetShortcut);
     mRenameEntity->setShortcutVisibleInContextMenu(true);
+    // The list handles the key itself, so this shortcut is only a label. A search or closed group limits both alike.
+    QAction* selectAll = mEntityMenu->addAction(QStringLiteral("Select All"));
+    selectAll->setObjectName(QStringLiteral("worldSelectAll"));
+    selectAll->setShortcut(QKeySequence(QKeySequence::SelectAll));
+    selectAll->setShortcutContext(Qt::WidgetShortcut);
+    selectAll->setShortcutVisibleInContextMenu(true);
+    connect(selectAll, &QAction::triggered, mEntities, &QTreeWidget::selectAll);
+    connect(mEntityMenu, &QMenu::aboutToShow, selectAll, [this, selectAll]() {
+        selectAll->setEnabled(mEntities->isEnabled() == true && mEntities->topLevelItemCount() > 0);
+    });
     mEntityMenu->addSeparator();
     mAddEntity = mEntityMenu->addAction(QStringLiteral("Add Entity"));
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));

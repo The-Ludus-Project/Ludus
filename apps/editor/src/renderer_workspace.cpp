@@ -6091,6 +6091,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         copy->setEnabled(mSelectedNodes.isEmpty() == false);
         connect(copy, &QAction::triggered, this, [this]() { static_cast<void>(CopySelectedNodes()); });
     }
+    QAction* selectAll = menu.addAction(QStringLiteral("Select All Nodes"));
+    selectAll->setObjectName(QStringLiteral("renderGraphSelectAllNodes"));
+    selectAll->setShortcut(QKeySequence(QKeySequence::SelectAll));
+    selectAll->setShortcutVisibleInContextMenu(true);
+    selectAll->setEnabled(mCanvas->GetAuthoredNodeBounds().isEmpty() == false);
+    connect(selectAll, &QAction::triggered, mCanvas, &RenderGraphCanvas::SelectAllNodes);
     QAction* comment = menu.addAction(QStringLiteral("Add Comment Frame…"));
     comment->setObjectName(QStringLiteral("renderGraphAddComment"));
     comment->setEnabled(CanCreateSubgraph());
