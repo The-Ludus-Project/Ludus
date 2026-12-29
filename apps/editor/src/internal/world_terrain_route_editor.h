@@ -23,6 +23,8 @@ class QPushButton;
 
 namespace ludus::editor
 {
+class WorldSettlementEditor;
+
 /// What the next click on the terrain places for the planned routes.
 enum class TerrainRouteTool : foundation::uint8
 {
@@ -67,6 +69,8 @@ public:
     void SetBuild(TerrainRouteBuild&& build);
     /// Say why the draft has no current solve. The lines of the last one stay until SetBuild replaces them.
     void SetPending(const QString& message);
+    /// Status of the selected district and parcel for the terrain viewport.
+    [[nodiscard]] QString DescribeSettlement() const;
     /// Lines of the last solve in terrain-local space, with the selected entry emphasised.
     [[nodiscard]] QList<QList<foundation::math::Vector3>> CollectLines() const;
 
@@ -147,6 +151,7 @@ private:
     QLabel* mReport;
     QPushButton* mRepair;
     QMenu* mRepairMenu;
+    WorldSettlementEditor* mSettlement;
     QCheckBox* mShowRules;
     QComboBox* mRulesClass;
     QComboBox* mCrossing;

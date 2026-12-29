@@ -15,6 +15,7 @@
 #include "terrain_probe_overlay.h"
 #include "viewport_analytic_surface.h"
 #include "viewport_object_overlay.h"
+#include "viewport_strip.h"
 #include "world_probe_volume.h"
 
 #include <QByteArray>
@@ -190,6 +191,8 @@ public:
     /// SetTerrainBrush; a change cancels the gesture.
     void SetTerrainPointDragging(bool isDraggingPoint);
     void SetTool(Tool tool);
+    void SetStrip(const QJsonObject& screen, const StripSelection& selection, const ScreenGuides& guides);
+    [[nodiscard]] bool NudgeStrip(foundation::int32 key);
     /// Project and pick eligible authored lights by stable identity while assigning a World rule.
     void SetLightPickTargets(const QHash<foundation::uint64, QString>& targets);
     [[nodiscard]] LUDUS_INLINE Tool GetTool() const noexcept
@@ -234,7 +237,7 @@ public:
     /// Whether a handle drag is in progress.
     [[nodiscard]] LUDUS_INLINE bool IsDragging() const noexcept
     {
-        return mDragTarget.IsValid() || mTerrainStroke.isEmpty() == false;
+        return mStrip.IsDragging() == true || mDragTarget.IsValid() == true || mTerrainStroke.isEmpty() == false;
     }
     /// The handle being dragged; its Index is negative when no drag is in progress.
     [[nodiscard]] LUDUS_INLINE HandleTarget GetDraggedHandle() const noexcept
@@ -308,6 +311,8 @@ Q_SIGNALS:
     void Changed();
     /// The selection outline the GPU should draw changed, possibly to none; read it with TryGetGpuOutlineRequest.
     void GpuOutlineChanged();
+    void StripCommitted(const QString& id, const QJsonObject& screen);
+    void BoundarySelected(const QString& key);
     void SelectionRequested(const QString& id);
     void FrameRequested(const QString& id);
     /// Original stable ID and absolute placement arrays (metres, Euler degrees, positive scale).
@@ -572,6 +577,8 @@ private:
     };
     GpuOutline mGpuOutline;
     GpuOutline mGpuOutlineReported;
+    friend class ViewportStrip;
+    ViewportStrip mStrip;
     Tool mTool = Tool::Move;
     HandleTarget mDragTarget;
     HandleTarget mHoverTarget;

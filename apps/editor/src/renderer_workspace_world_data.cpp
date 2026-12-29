@@ -18,6 +18,7 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/render_graph_preview.h"
 #    include "internal/render_preview.h"
+#    include "internal/render_scene.h"
 #endif
 
 // World Data on the graph canvas (WD6): the menus and node notes, the context that the World Data window reads, and
@@ -287,14 +288,46 @@ void RendererWorkspace::addWorldDataNotes(const QString& prefix, QMap<QString, R
     }
 }
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void RendererWorkspace::syncWorldDataPoses(const RenderScene& scene)
+{
+    if (mWorldDataHostOrNull == nullptr)
+    {
+        return;
+    }
+    WorldDataPoses poses;
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
+        {
+            // Pose columns expose the Transform. Only the covered-direction field applies a reflection.
+            math::Affine3 pose = surface.ShapeToWorld;
+            if (surface.IsCoveredSideFlipped == true)
+            {
+                pose.Columns[0] = pose.Columns[0] * -1.0F;
+            }
+            poses.insert(surface.Id, pose);
+        }
+    }
+    mWorldDataHostOrNull->SetPoses(poses);
+    // Join the edit and this sequence tick before the preview can offer the visibility scene.
+    mWorldDataLiveOrNull->Flush();
+}
+#endif
+
 void RendererWorkspace::publishWorldData()
 {
     refreshScriptNotes();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QVector<WorldDataRecordSet> records;
+    bool hasFailedReplacement = false;
     for (const WorldDataPublication& publication : mWorldDataLiveOrNull->GetPublications())
     {
         const WorldDataSnapshot& snapshot = publication.Preview->GetSnapshot();
+        if (snapshot.Problem.isEmpty() == false && snapshot.HasRecords == true)
+        {
+            hasFailedReplacement = true;
+        }
         if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr)
         {
             continue;
@@ -311,7 +344,7 @@ void RendererWorkspace::publishWorldData()
             .Records = snapshot.Bytes,
         });
     }
-    mPreviewOrNull->SetWorldData(records);
+    mPreviewOrNull->SetWorldData(records, hasFailedReplacement);
     if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasDevice() == true)
     {
         mPreviewPump.Start();

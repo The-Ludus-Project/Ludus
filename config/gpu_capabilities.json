@@ -109,7 +109,7 @@
       ]
     },
     {
-      "pattern": "^ludus_(sdk_)?world_data_publication_consumer$",
+      "pattern": "^ludus_((sdk_)?world_data_publication_consumer|sdk_ray_storage_external_inputs)$",
       "capabilities": [
         "compute-storage"
       ]

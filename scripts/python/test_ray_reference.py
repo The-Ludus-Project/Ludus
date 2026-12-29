@@ -166,7 +166,7 @@ class ReferenceFlagTests(unittest.TestCase):
     def test_unknown_bits_are_named(self):
         accepted = self.CPU | 256 | 32768 | capture_hdr.REFERENCE_FLAGS['conducting_edge']
         hdr.decode(self.make(accepted))
-        self.reject('Unknown capture flags 0x200000', accepted | max(capture_hdr.REFERENCE_FLAGS.values()) << 1)
+        self.reject('Unknown capture flags 0x400000', accepted | max(capture_hdr.REFERENCE_FLAGS.values()) << 1)
         self.reject('Unknown capture flags 0x80000000', self.CPU | 1 << 31)
 
     def test_malformed_length_and_counts_keep_their_cause(self):
@@ -327,6 +327,16 @@ class ReferenceExportTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 struct.pack_into('<I', data, 44, flags)
                 with self.assertRaises(ValueError): hdr.decode(data)
+
+    def test_visible_normal_proposal_flag_is_named(self):
+        for flags, proposal in ((96, 'disk_warp'), (2097152 | 96, 'spherical_cap'),
+                                (2097152 | 33, 'spherical_cap'), (2097152 | 1120, 'spherical_cap')):
+            with self.subTest(flags=flags):
+                data = self.capture()
+                struct.pack_into('<I', data, 44, flags)
+                metadata, pixels = hdr.decode(data)
+                self.assertEqual(metadata['visible_normal_proposal'], proposal)
+                self.assertEqual(pixels[0], (1, 2, 3, 4))
 
     def test_optical_capture_retains_its_declared_wavelength(self):
         data = self.capture()

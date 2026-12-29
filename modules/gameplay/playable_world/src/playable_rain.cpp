@@ -94,7 +94,14 @@ renderer::RainDescription MakePlayableRain(const PlayableRain& settings,
     const uint32 ticksPerSecond = simulation.GetClimate().GetHeader().TicksPerSecond;
     const uint32 ticksPerCycle = ticksPerSecond * static_cast<uint32>(renderer::RAIN_PERIOD_SECONDS);
     const math::Vector3d windWorld = weather::ConvertWindVelocity(sample.WindWorld);
-    rain.Intensity = math::Min(1.0F, static_cast<float32>(sample.OutdoorRate) / HEAVY_RAIN);
+    const uint32 total = sample.OutdoorRate + sample.OutdoorSnowRate;
+    rain.Intensity = math::Min(1.0F, static_cast<float32>(total) / HEAVY_RAIN);
+    rain.SnowFraction = total == 0 ? 0 : static_cast<float32>(sample.OutdoorSnowRate) / static_cast<float32>(total);
+    rain.SnowCover = static_cast<float32>(simulation.GetState().Snow) /
+                     static_cast<float32>(weather::GetSnowCapacity(ticksPerSecond));
+    const uint32 snowCycle = ticksPerSecond * static_cast<uint32>(renderer::SNOW_PERIOD_SECONDS);
+    rain.SnowPhaseSeconds =
+        static_cast<float32>(simulation.GetTick() % snowCycle) / static_cast<float32>(ticksPerSecond);
     rain.Wetness =
         static_cast<float32>(simulation.GetState().Wetness) / static_cast<float32>(weather::SATURATED_WETNESS);
     rain.Porosity = settings.Porosity;

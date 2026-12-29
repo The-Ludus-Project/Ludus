@@ -6,6 +6,7 @@
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/runtime/render_script_staging/world_record.hpp>
 #include <ludus/runtime/world_data/authored_world_source.hpp>
@@ -122,6 +123,42 @@ public:
         return outParent.Set({parent.constData(), static_cast<usize>(parent.size())}) == true
                    ? WorldDataStatus::Ready
                    : WorldDataStatus::Unresolved;
+    }
+
+    [[nodiscard]] WorldDataStatus ReadProperty(const world_data::WorldPropertyPath& path,
+                                               staging::HostType type,
+                                               BorrowedView<staging::HostValue> outLanes) noexcept override
+    {
+        if (path.Component != WORLD_DATA_ANALYTIC_COMPONENT || path.Property != WORLD_DATA_COVERED_DIRECTION)
+        {
+            return AuthoredWorldSource::ReadProperty(path, type, outLanes);
+        }
+        constexpr usize AXIS_LANES = 3;
+        math::Affine3 pose;
+        math::Vector3 axis;
+        if (type != staging::HostType::Float32 || outLanes.GetSize() != AXIS_LANES ||
+            ReadPose(path.Entity, pose) != WorldDataStatus::Ready ||
+            math::TryNormalize(pose.Columns[0], axis) != math::MathStatus::Success)
+        {
+            return WorldDataStatus::InvalidValue;
+        }
+        const QJsonObject surface = mEntities.value(ToText(path.Entity))
+                                        .value(QStringLiteral("components"))
+                                        .toObject()
+                                        .value(QLatin1StringView(WORLD_DATA_ANALYTIC_COMPONENT))
+                                        .toObject();
+        if (surface.value(QStringLiteral("shape")).toString() != QStringLiteral("halfPlane"))
+        {
+            return WorldDataStatus::Unresolved;
+        }
+        if (surface.value(QStringLiteral("flipCoveredSide")).toBool() == true)
+        {
+            axis = axis * -1.0F;
+        }
+        outLanes[0] = { .Type = type, .Number = static_cast<float64>(axis.X) };
+        outLanes[1] = { .Type = type, .Number = static_cast<float64>(axis.Y) };
+        outLanes[2] = { .Type = type, .Number = static_cast<float64>(axis.Z) };
+        return WorldDataStatus::Ready;
     }
 
     [[nodiscard]] WorldDataStatus ReadPose(std::string_view entity, math::Affine3& outEntityToWorld) noexcept override

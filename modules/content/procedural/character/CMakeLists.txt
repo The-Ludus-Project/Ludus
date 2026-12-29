@@ -1,4 +1,5 @@
 add_library(ludus_procedural_character STATIC
+    src/aquatic_family.cpp
     src/human_appearance.cpp
     src/human_appearance_model.cpp
     src/human_appearance_surface.cpp
@@ -27,6 +28,7 @@ add_library(Ludus::ProceduralCharacter ALIAS ludus_procedural_character)
 set_target_properties(ludus_procedural_character PROPERTIES EXPORT_NAME ProceduralCharacter)
 target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES
+        include/ludus/content/procedural/character/aquatic_family.h
         include/ludus/content/procedural/character/human_appearance.h
         include/ludus/content/procedural/character/human_body.h
         include/ludus/content/procedural/character/human_face.h
@@ -82,6 +84,7 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         LABELS "unit;content;procedural;generated-source" TIMEOUT 120)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_procedural_character_tests
+        tests/aquatic_family_tests.cpp
         tests/human_appearance_tests.cpp
         tests/human_body_tests.cpp
         tests/human_face_tests.cpp

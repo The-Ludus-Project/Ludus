@@ -1172,6 +1172,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_stroke.h
     src/internal/world_terrain_surface.h
     src/world_terrain_surface.cpp
+    src/internal/world_settlements.h
+    src/world_settlement_recipe.cpp
+    src/world_settlements.cpp
+    src/internal/world_settlement_editor.h
+    src/world_settlement_editor.cpp
     src/internal/world_terrain_route_editor.h
     src/world_terrain_route_editor.cpp
     src/internal/world_terrain_routes.h
@@ -1203,6 +1208,9 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_planar_mask.cpp
     src/internal/world_planar_screen.h
     src/world_planar_screen.cpp
+    src/internal/world_strip.h src/world_strip.cpp
+    src/internal/world_strip_panel.h src/world_strip_panel.cpp
+    src/internal/viewport_strip.h src/viewport_strip.cpp
     src/internal/world_virtual_detector.h
     src/world_virtual_detector.cpp
     src/internal/world_absorbing_medium.h
@@ -1383,6 +1391,7 @@ target_link_libraries(ludus_editor_application
         Ludus::ContentWeather
         Ludus::GameplayWeather
         Ludus::GameplayPlayableWorld
+        Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
@@ -2121,6 +2130,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_foliage_tests.cpp
         tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
+        tests/world_settlements_tests.cpp
         tests/world_terrain_routes_tests.cpp
         tests/world_terrain_waterways_tests.cpp
         tests/world_terrain_landforms_tests.cpp
@@ -2345,6 +2355,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/world_demo_support_listener.cpp
             tests/world_demo_sprite_tests.cpp
             tests/world_demo_workspace_tests.cpp
+            tests/world_assembly_panel_tests.cpp
             tests/world_scatter_panel_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE LUDUS_EDITOR_WORLD_DEMO=1
             LUDUS_WORLD_SPRITE_FIXTURES="${PROJECT_SOURCE_DIR}/apps/world_demo/tests/sprites")
@@ -2497,6 +2508,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs}/directions.lusl"
+            "${editor_external_inputs}/knife.lusl" "${editor_external_inputs}/knife_cell.luslh"
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
@@ -2860,7 +2872,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_world_grid_saves PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
         string(APPEND editor_shard_filter "~[voxel-edit]")
-        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]")
+        string(APPEND editor_shard_filter "~[reference-capture]~[reference-power]~[world-power]~[world-depth-separation]~[voxel-world]~[world-fog]")
         # Shard 3 still grew from 489.5 s to 596.0 s of its 600 s under Linux ASan (batch 50939666369 and run
         # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
         set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
@@ -2912,6 +2924,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        # The fog journey draws full-size viewport images. Its fifteen had not finished after 295 s on Linux ASan's
+        # software renderer when ludus_editor_world_graphs reached its 600 s (run 52431629007), so it draws six and
+        # has its own deadline.
+        add_test(NAME ludus_editor_world_fog COMMAND ludus_editor_tests "[world-fog]" --durations yes)
+        set_tests_properties(ludus_editor_world_fog PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
             "${editor_world_graph_filter}" --durations yes)
         set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"

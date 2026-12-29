@@ -12,6 +12,7 @@ apps/smoke/tests/lifecycle_tests.cpp
 modules/content/plan_format
 modules/content/region_tiles
 modules/content/procedural/architecture
+modules/content/procedural/spatial
 modules/content/procedural/character
 modules/content/procedural/core
 modules/content/procedural/environment

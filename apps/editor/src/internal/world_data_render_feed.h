@@ -31,6 +31,8 @@ public:
                                graphics::renderer::RenderGraphActivation& inoutActivation);
     /// Whether an upload is still being validated.
     [[nodiscard]] bool HasPendingWork() const noexcept;
+    /// False while an upload is pending or a replacement failed admission.
+    [[nodiscard]] bool CanUpdate() const noexcept;
     /// Note what an accepted Update of the drawing generation bound for a scene revision.
     void AcceptUpdate(const graphics::renderer::RenderGraph& graph, foundation::uint64 sceneRevision);
     /// Note that a frame of a scene revision is on screen.

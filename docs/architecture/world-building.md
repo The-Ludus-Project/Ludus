@@ -87,6 +87,10 @@ point before it has a single building.
    and style to each occupied lot. Hand building envelopes and interiors to
    [modular planning](https://github.com/The-Ludus-Project/Ludus/issues/1204).
    A parcel touching a street may still have an inaccessible doorway.
+   The Terrain panel can [lay out a settlement](../development/editor-workspace.md#lay-out-a-settlement)
+   at a route anchor. It reserves a straight street and two districts and
+   checks the walk from each front yard into a modular two-room house.
+   The proposal stops before grading and placement in the playable World.
 3. **Build the route** [WB05](https://github.com/The-Ludus-Project/Ludus/issues/3486). Use accepted edge and junction IDs to own
    reversible grading, bank and planting exclusions, surface layers and
    crossing placements. Preserve the riverbed under a span. The

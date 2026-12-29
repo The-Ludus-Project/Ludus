@@ -4,6 +4,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/geometry/status.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/planar_screen.hpp>
 
 #include <QJsonArray>
@@ -19,10 +20,8 @@ using namespace Qt::StringLiterals;
 using Operation = geometry::PlanarOperation;
 using Node = geometry::PlanarNode;
 using NodeIndices = QHash<int32, usize>;
-constexpr int32 SCREEN_VERSION = 1;
+namespace format = content::scene_format;
 constexpr qsizetype SCREEN_FIELDS = 4;
-// Bound work even when an expression simplifies to just one slit.
-constexpr usize SCREEN_INSTANCES = 4096;
 constexpr usize SCREEN_BYTES = usize{4} * 1024 * 1024;
 
 bool ReadNode(QJsonObject fields, const NodeIndices& indices, Node& outNode)
@@ -134,35 +133,75 @@ QString DescribeRejection(const geometry::GeometryDiagnostic& diagnostic)
         .arg(property, QString::fromLatin1(geometry::GetStatusName(diagnostic.Code)));
 }
 
-bool EvaluateScreen(const QJsonObject& screen, content::scene_format::PlanarMask& outMask, QString& outError)
+bool ReadConstruction(const QJsonObject& screen,
+                      Array<Node>& outNodes,
+                      geometry::PlanarConstruction& outConstruction,
+                      QString& outError)
 {
     const QJsonArray table = screen.value("nodes"_L1).toArray();
     const QJsonValue strict = screen.value("strictSlits"_L1);
-    if (screen.size() != SCREEN_FIELDS || screen.value("version"_L1).toInt() != SCREEN_VERSION ||
-        strict.isBool() == false || table.isEmpty() == true ||
+    const int32 version = screen.value("version"_L1).toInt();
+    const bool isArrayVersion = version == SCREEN_ARRAY_VERSION;
+    if (isArrayVersion == true)
+    {
+        const QJsonValue angle = screen.value("angleDegrees"_L1);
+        if (angle.isDouble() == false || math::IsFinite(static_cast<float32>(angle.toDouble())) == false)
+        {
+            outError = QStringLiteral("Set a finite common angleDegrees for the screen.");
+            return false;
+        }
+    }
+    if (screen.size() != SCREEN_FIELDS + (isArrayVersion == true ? 1 : 0) ||
+        (version != SCREEN_VERSION && isArrayVersion == false) || strict.isBool() == false || table.isEmpty() == true ||
         static_cast<usize>(table.size()) > geometry::MAX_PLANAR_NODES)
     {
-        outError = QStringLiteral("Use construction version 1 with root, boolean strictSlits and 1 to %1 nodes.")
+        outError = QStringLiteral("Use construction version 1 or 2 with root, boolean strictSlits and 1 to %1 nodes.")
                        .arg(geometry::MAX_PLANAR_NODES);
         return false;
     }
-    Array<Node> nodes;
-    if (nodes.TryResize(static_cast<usize>(table.size())) == false)
+    if (outNodes.TryResize(static_cast<usize>(table.size())) == false)
     {
         outError = QStringLiteral("Cannot allocate the screen table. Reduce the node count and retry.");
         return false;
     }
     NodeIndices indices;
-    for (usize index = 0; index < nodes.GetSize(); ++index)
+    for (usize index = 0; index < outNodes.GetSize(); ++index)
     {
-        if (ReadNode(table.at(static_cast<qsizetype>(index)).toObject(), indices, nodes[index]) == false)
+        const QJsonObject row = table.at(static_cast<qsizetype>(index)).toObject();
+        if (row.contains("rotation"_L1) == true || row.contains("angleDegrees"_L1) == true ||
+            row.contains("rotationRadians"_L1) == true)
+        {
+            outError =
+                QStringLiteral(
+                    "Screen node %1 is not parallel. Remove its rotation and set the common screen angle instead.")
+                    .arg(index + 1);
+            return false;
+        }
+        if (row.value("operation"_L1) == "strip"_L1 &&
+            (row.value("width"_L1).toDouble() <= 0 || math::IsFinite(row.value("width"_L1).toDouble()) == false))
+        {
+            outError = QStringLiteral(
+                           "Strip #%1 needs a finite positive width. Move the edges apart or enter a width above zero.")
+                           .arg(row.value("id"_L1).toInt());
+            return false;
+        }
+        if (isArrayVersion == true && row.value("operation"_L1) == "linearArray"_L1 &&
+            row.value("count"_L1).toDouble() > static_cast<float64>(SCREEN_INSTANCES))
+        {
+            outError = QStringLiteral("Array #%1 requests %2 copies. Reduce count below the %3-instance screen budget.")
+                           .arg(row.value("id"_L1).toInt())
+                           .arg(row.value("count"_L1).toDouble())
+                           .arg(SCREEN_INSTANCES);
+            return false;
+        }
+        if (ReadNode(row, indices, outNodes[index]) == false)
         {
             outError = QStringLiteral("Invalid screen node %1. Use a unique positive id, earlier operand IDs and "
                                       "only the fields of the chosen operation. Check width, count and pitch.")
                            .arg(index + 1);
             return false;
         }
-        indices.insert(static_cast<int32>(nodes[index].Id), index);
+        indices.insert(static_cast<int32>(outNodes[index].Id), index);
     }
     const int32 root = screen.value("root"_L1).toInt();
     if (indices.contains(root) == false)
@@ -170,45 +209,141 @@ bool EvaluateScreen(const QJsonObject& screen, content::scene_format::PlanarMask
         outError = QStringLiteral("Set the screen root to an existing node id.");
         return false;
     }
-    const geometry::PlanarConstruction construction =
+    const Node& result = outNodes[indices.value(root)];
+    // Bypassing the sole difference restores its plane, which has no strict slit events to check.
+    const bool isBypassed = isArrayVersion == true && result.Operation == Operation::Difference &&
+                            result.IsEnabled == false && outNodes[result.First].Operation == Operation::Plane;
+    outConstruction =
     {
-        .Nodes = {nodes.GetData(), nodes.GetSize()},
+        .Nodes = {outNodes.GetData(), outNodes.GetSize()},
         .Root = indices.value(root),
         .MaxInstances = SCREEN_INSTANCES,
         .MaxBytes = SCREEN_BYTES,
-        .IsStrictSlitScreen = strict.toBool(),
+        .IsStrictSlitScreen = strict.toBool() == true && isBypassed == false,
+        .ShouldCheckFloat32 = true,
     };
+    return true;
+}
+
+// A mask can represent one closed opaque interval, including either unbounded tail.
+// Split only after evaluation and binary32 order checks. No synthetic endpoints are introduced.
+bool PartitionScreen(const geometry::PlanarRegion& region, WorldScreenMasks& outMasks, QString& outError)
+{
+    if (region.Intervals.GetSize() > format::MAX_ANALYTIC_SURFACES)
+    {
+        outError = QStringLiteral("Screen needs %1 opaque intervals, limit %2. Reduce the copy count.")
+                       .arg(region.Intervals.GetSize())
+                       .arg(format::MAX_ANALYTIC_SURFACES);
+        return false;
+    }
+    for (const geometry::PlanarInterval& interval : region.Intervals)
+    {
+        format::PlanarMask mask;
+        if (interval.Lower.IsInfinite == false)
+        {
+            mask.Flags |= format::PLANAR_MASK_OPEN_BELOW;
+            mask.Openings[mask.OpeningCount++].EndLocal = static_cast<float32>(interval.Lower.U);
+        }
+        if (interval.Upper.IsInfinite == false)
+        {
+            mask.Flags |= format::PLANAR_MASK_OPEN_ABOVE;
+            mask.Openings[mask.OpeningCount++].BeginLocal = static_cast<float32>(interval.Upper.U);
+        }
+        if (format::FindPlanarMaskProblem(mask).Error != format::PlanarMaskError::None)
+        {
+            outError = QStringLiteral("Keep all screen ends within ±%1 m. Reduce centre spacing or count.")
+                           .arg(static_cast<float64>(format::MAX_PLANAR_MASK_COORDINATE));
+            return false;
+        }
+        outMasks.append(mask);
+    }
+    return true;
+}
+
+bool EvaluateScreen(const QJsonObject& screen, WorldScreenMasks& outMasks, QString& outError)
+{
+    Array<Node> nodes;
+    geometry::PlanarConstruction construction;
+    if (ReadConstruction(screen, nodes, construction, outError) == false)
+    {
+        return false;
+    }
     geometry::GeometryDiagnostic diagnostic;
-    if (graphics::renderer::TryBuildPlanarMask(construction, outMask, &diagnostic) != geometry::GeometryStatus::Success)
+    format::PlanarMask mask;
+    const geometry::GeometryStatus status = graphics::renderer::TryBuildPlanarMask(construction, mask, &diagnostic);
+    if (status == geometry::GeometryStatus::Success)
+    {
+        outMasks.append(mask);
+        return true;
+    }
+    if (screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
+        QLatin1StringView(diagnostic.Property) == "FullPlane"_L1)
+    {
+        return true;
+    }
+    if (status == geometry::GeometryStatus::CapacityExceeded &&
+        screen.value("version"_L1).toInt() == SCREEN_ARRAY_VERSION &&
+        QLatin1StringView(diagnostic.Property) == "Openings"_L1)
+    {
+        geometry::PlanarRegion region;
+        if (geometry::TryEvaluatePlanarRegion(construction, region, &diagnostic) == geometry::GeometryStatus::Success)
+        {
+            return PartitionScreen(region, outMasks, outError);
+        }
+    }
+    outError = DescribeRejection(diagnostic);
+    return false;
+}
+} // namespace
+
+math::Affine3 GetScreenToEntity(const QJsonObject& screen) noexcept
+{
+    const float32 angle = math::DegreesToRadians(static_cast<float32>(screen.value("angleDegrees"_L1).toDouble()));
+    const float32 cosine = math::Cos(angle);
+    const float32 sine = math::Sin(angle);
+    return {{{cosine, sine, 0}, {-sine, cosine, 0}, {0, 0, 1}}, {}};
+}
+
+bool InspectWorldPlanarScreen(const QJsonObject& screen, geometry::PlanarRegion& outRegion, QString& outError)
+{
+    Array<Node> nodes;
+    geometry::PlanarConstruction construction;
+    if (ReadConstruction(screen, nodes, construction, outError) == false)
+    {
+        return false;
+    }
+    geometry::GeometryDiagnostic diagnostic;
+    if (geometry::TryEvaluatePlanarRegion(construction, outRegion, &diagnostic) != geometry::GeometryStatus::Success)
     {
         outError = DescribeRejection(diagnostic);
         return false;
     }
     return true;
 }
-} // namespace
 
 bool ReadWorldPlanarScreen(const QJsonValue& value,
                            const WorldPlanarScreens& accepted,
-                           content::scene_format::PlanarMask& outMask,
+                           WorldScreenMasks& outMasks,
                            QString& outError,
                            WorldPlanarScreens* outCandidateOrNull)
 {
     const QJsonObject screen = value.toObject();
     const QByteArray key = QJsonDocument(screen).toJson(QJsonDocument::Compact);
     const WorldPlanarScreens::const_iterator found = accepted.constFind(key);
+    WorldScreenMasks masks;
     if (found != accepted.constEnd())
     {
-        outMask = found.value();
+        masks = found.value();
     }
-    else if (EvaluateScreen(screen, outMask, outError) == false)
+    else if (EvaluateScreen(screen, masks, outError) == false)
     {
         return false;
     }
     if (outCandidateOrNull != nullptr)
     {
-        outCandidateOrNull->insert(key, outMask);
+        outCandidateOrNull->insert(key, masks);
     }
+    outMasks = foundation::Move(masks);
     return true;
 }
 } // namespace ludus::editor

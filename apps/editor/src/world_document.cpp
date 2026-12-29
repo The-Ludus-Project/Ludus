@@ -1604,6 +1604,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
     const QString apertureComponent = GetApertureComponentId();
     const QString mediumComponent = GetAbsorbingMediumComponentId();
     QString mediumName;
+    foundation::usize analyticCount = 0;
     QString detectorName;
     bool hasAuthoredTerrainPayload = false;
     bool hasAuthoredNumberList = false;
@@ -1689,6 +1690,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                         QStringLiteral("%1: choose Planar Mask or remove its construction.")
                             .arg(e.value(QStringLiteral("name")).toString()));
         }
+        WorldScreenMasks masks;
         if (hasConstruction == true ||
             (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true &&
              IsWorldPlanarMask(analytic) == true))
@@ -1696,7 +1698,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
             graphics::renderer::PlanarMask unusedMask;
             const bool isValid = hasConstruction == true ? ReadWorldPlanarScreen(analytic.value(WORLD_PLANAR_SCREEN),
                                                                                  mPlanarScreens,
-                                                                                 unusedMask,
+                                                                                 masks,
                                                                                  error,
                                                                                  outScreensOrNull)
                                                          : ReadWorldPlanarMask(analytic, unusedMask, error);
@@ -1704,6 +1706,18 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
             {
                 error = QStringLiteral("%1: %2").arg(e.value(QStringLiteral("name")).toString(), error);
                 return false;
+            }
+        }
+        if (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true)
+        {
+            analyticCount += masks.isEmpty() == true ? 1 : static_cast<foundation::usize>(masks.size());
+            if (analyticCount > content::scene_format::MAX_ANALYTIC_SURFACES)
+            {
+                return Fail(error,
+                            QStringLiteral("World needs %1 analytic surfaces, limit %2. Reduce the screen count or "
+                                           "disable another surface.")
+                                .arg(analyticCount)
+                                .arg(content::scene_format::MAX_ANALYTIC_SURFACES));
             }
         }
         const QJsonObject detector = components.value(GetVirtualDetectorComponentId()).toObject();
@@ -1819,6 +1833,9 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                 {
                     // Older Worlds may omit fields added by the built-in schema extensions. A World
                     // saved before the aurora or cloud layers keeps those layers off by default.
+                    const bool isOptionalDetectorResponse = HasBuiltInSchema() == true &&
+                                                            c.key() == GetVirtualDetectorComponentId() &&
+                                                            property == QStringLiteral("response");
                     const bool isNewAtmosphereField =
                         HasBuiltInSchema() == true && c.key() == GetWorldAtmosphereComponentId() &&
                         (property == QStringLiteral("moon") || property == QStringLiteral("stars") ||
@@ -1853,8 +1870,8 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                         (isBuiltInLight == true && property == QStringLiteral("wavelength")) ||
                         (HasBuiltInSchema() == true && c.key() == GetAnalyticSurfaceComponentId() &&
                          property == QStringLiteral("flipCoveredSide"));
-                    if (isOptionalOptics == true || isOptionalCoverage == true || isNewAtmosphereField == true ||
-                        isNewTerrainField == true || isNewProbeVolumeField == true ||
+                    if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
+                        isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
                         isOptionalProceduralWater == true || isOptionalDoor == true || isNewPlanarMaskField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||

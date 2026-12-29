@@ -1538,6 +1538,101 @@ openings, facade slots and sills against the fixture's expected layout. It
 walks the loop, tries the closed gate with a held interaction, returns to the
 switch and presses again to reach the exit.
 
+### P3: character families, wardrobe and chassis assembly
+
+P3 adds three connected building blocks over the P1 executor and
+`Ludus::Animation`, without introducing a renderer, simulation or physics-engine
+dependency into generation:
+
+- **`Ludus::ProceduralSpatial`** (`modules/content/procedural/spatial`):
+  shared socket assembly validation (`socket_assembly.h`), staged wardrobe and
+  outfit binding resolution (`wardrobe_assembly.h`), and chassis physical
+  compatibility aggregation (`chassis_assembly.h`).
+- **`Ludus::ProceduralCharacter`** (`aquatic_family.h`): a parametric aquatic
+  character family sharing one `animation::Skeleton` compatibility identity,
+  stable bone and socket IDs, skin-weight checks, and a looping swim clip across
+  body depth and fin proportion variants.
+- **World demo & Editor trial** (`apps/world_demo/assembly/`,
+  `apps/world_demo/editor/assembly_preview.cpp`): open a World-demo room in the
+  Editor and select **Inspect character & assembly trial…** on the **Scatter**
+  tab to inspect wardrobe inheritance, break and repair bindings with undo/redo
+  and save/reopen, scrub the aquatic swim loop across variants, and check
+  chassis clearance and mass/inertia invariance under decorative edits.
+
+![Deep-Sea Guard wardrobe showing a broken material binding diagnostic, compatible repair offer and preserved accepted view.](../assets/editor/assembly-wardrobe-repair.png)
+
+![Deep Keel aquatic variant with shared landmarks, swim-loop frame readout and preserved accepted variant after rejecting an oversized body depth.](../assets/editor/assembly-aquatic-rig.png)
+
+![Top-down scout chassis sockets, steering sweep clearances and aggregated center of mass preserved after rejecting low ground clearance.](../assets/editor/assembly-chassis.png)
+
+#### Aquatic shape-parameter decision
+
+Two deliberately distinct variants (`reef-runner`, body depth 0.18 m, dorsal
+0.11 m, tail 0.24 m; `deep-keel`, body depth 0.36 m, dorsal 0.22 m, tail 0.40 m)
+cook against the identical 7-bone rest hierarchy (`100`–`106`) and 4 socket IDs
+(`200`–`203`) with one shared 1.0 s, 24 Hz swim loop clip. Both pass
+skin-weight normalization (tolerance `1e-5`), local twist continuity (limit
+`0.65 rad/sample`) and body-to-fin clearance (minimum `0.02 m`) while producing
+distinct tail and pectoral landmark trajectories at matched clip times. An
+out-of-range proportion (`BodyDepthMetres = 0.62 m`, above `0.42 m`) fails
+explicitly with the parameter name, measured value and limits while preserving
+the accepted variant.
+
+**Decision:** support bounded shape parameters (`BodyLengthMetres`,
+`BodyDepthMetres`, `BodyWidthMetres`, `DorsalFinHeightMetres`,
+`PectoralFinSpanMetres`, `TailFinHeightMetres`) directly in the aquatic
+character-family recipe, keyed against one shared animation rig and clip, and
+reject proportions outside the declared envelope rather than silently clamping
+or distorting the rig.
+
+Thanks to the authors of
+[*Procedural Fish Modeling*](https://graphics.csie.ntust.edu.tw/pub/ProceduralFish/index.html)
+and to Xiaoyuan Tu and Demetri Terzopoulos,
+[*Artificial Fishes: Physics, Locomotion, Perception, Behavior*](https://doi.org/10.1145/192161.192170)
+(SIGGRAPH 1994), for the lateral-reference parameterization and separation of
+body geometry from locomotion.
+
+#### Wardrobe reuse and cost accounting
+
+The P3 wardrobe fixture separates player-facing outfit choices from internal
+runtime slots (`Torso`, `Harness`, `Dorsal Crest`), reusing `harness-core`
+(`2001`) across both outfits with inherited shared (`slate-shared`) and
+override (`amber-override`, `kelp-override`) materials. The executor splits
+cooking into a geometry stage (`WDGE`) and a binding stage (`WDBD`), so:
+
+- reordering source parts yields identical resolved IDs and digests and hits
+  both cached stages;
+- recolouring or repairing a material binding reuses the cached geometry stage
+  without cooking a new mesh;
+- a broken binding names the affected slot, part and missing material, offers
+  compatible material IDs, and keeps the last accepted view until repaired;
+- a missing outfit choice resolves through an authored fallback when configured
+  or returns `WardrobeIssueKind::MissingChoice` when not.
+
+| Outfit choice | Slots | Unique meshes | Unique vertices | Unique geometry | Unique textures | Total unique |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `coastal-scout` (1) | 2 | 2 | 730 | 34.2 KiB | 64.0 KiB | 98.2 KiB |
+| `deep-sea-guard` (2, worst case) | 3 | 3 | 1510 | 70.8 KiB | 192.0 KiB | 262.8 KiB |
+
+Ordinary cooked parts are the baseline; no draw merging or atlas packing is
+introduced until measured state changes, residency or package size exceed a
+declared budget.
+
+Thanks to Natalya Tatarchuk and Hao Wang,
+[*Creating Content to Drive Destiny's Investment Game*](https://advances.realtimerendering.com/destiny/siggraph2014/bungie_gear_production_siggraph_2014_web_ready.pdf#page=61)
+(SIGGRAPH 2014 Advances in Real-Time Rendering, slides 61–62, 81–84, 98,
+114–115 and 144–147), for distinguishing player choices from runtime slots,
+part reuse, arrangement cost accounting and resolved dye inspection.
+
+#### Reproduce the checks
+
+Run `ludus_procedural_spatial_tests`, `ludus_procedural_character_tests` and
+`ludus_assembly_tests` for socket, wardrobe, aquatic swim and chassis physics
+checks, and `ludus_editor_tests` for the interactive preview dialog. The clean
+installed-SDK native consumer builds `ludus_assembly_replay` under
+`gameplay_agents`: run `ludus_assembly_replay cook <directory>` followed by
+`ludus_assembly_replay play <directory>` in a fresh process.
+
 ### P5: regional planning and streamed execution
 
 A region is a strip of up to four terrain tiles with one through road, one

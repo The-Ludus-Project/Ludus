@@ -19,6 +19,7 @@ PAGE_SIZE = 30  # PR descriptions can be large.
 MAX_PAGES = 10
 BUSY_RETRY_SECONDS = 30
 GATE_QUERY = "event=pull_request&head_sha={}&per_page=20"
+LEGACY_STEP = "Admit only proven fixes while the latest batch is red"
 
 
 @dataclass(frozen=True)
@@ -58,18 +59,28 @@ def inspect_gate(client, number: int, changed_at: datetime | None, *, should_wri
     if len(jobs) != 1 or jobs[0]["name"] != GATE_JOB or not isinstance(jobs[0].get("id"), int):
         return Result("unknown", f"Run {run['id']} does not contain a single {GATE_JOB} job.")
     gate = jobs[0]
+    if gate.get("run_attempt") != run.get("run_attempt"):
+        return Result("busy", f"Run {run['id']} has not published its latest gate attempt.")
     started = batch_ci.parse_time(gate.get("started_at"))
     finished = batch_ci.parse_time(gate.get("completed_at"))
     # Post-rollout gates separate metadata errors from deliberate rejections.
     # Older heads keep their original gate when GitHub re-runs the job.
-    decisions = [step for step in gate.get("steps", []) if step["name"] == "Read develop admission decision"]
-    has_read_error = any(step["conclusion"] != "success" for step in decisions)
-    if has_read_error and not should_write:
-        return Result("unknown", f"Job {gate['id']} could not read the admission decision.")
+    steps = {step["name"]: step["conclusion"] for step in gate.get("steps", [])}
+    is_fresh = changed_at and started and finished and changed_at < started <= finished
+    if LEGACY_STEP in steps:
+        has_decision = gate["conclusion"] == steps[LEGACY_STEP] == "success"
+        if is_fresh and not has_decision:
+            return Result("unknown", f"Check legacy job {gate['id']} manually for a denial or read error.")
+    else:
+        # A setup or cleanup failure is not a deliberate denial.
+        has_decision = (steps.get("Read develop admission decision") == "success"
+                        and (gate["conclusion"], steps.get("Enforce develop admission decision"))
+                        in {("success", "skipped"), ("failure", "failure")})
+    if not has_decision and not should_write:
+        return Result("unknown", f"Job {gate['id']} has no verified admission decision.")
     # Completion alone is insufficient: a check can read green before a failure
     # and finish after it. A manual refresh deliberately overrides coalescing.
-    if (not has_read_error and changed_at and started and finished and changed_at < started <= finished
-            and gate["conclusion"] in {"success", "failure"}):
+    if has_decision and is_fresh:
         created = batch_ci.parse_time(run.get("created_at"))
         if not created or created >= changed_at or run.get("run_attempt", 1) == 1:
             return Result("current", f"Job {gate['id']} ran after the change (no re-run sample).")

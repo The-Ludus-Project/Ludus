@@ -504,10 +504,11 @@ bool TryIntegrateWeather(const Climate& climate, WeatherSimulationState& inoutSt
         return false;
     }
     inoutState.CloudDisplacement = next;
-    inoutState.Wetness = AdvanceWetness(inoutState.Wetness,
-                                        static_cast<uint32>(sample.Channels.Get(WeatherChannel::Precipitation)),
-                                        climate.GetHeader().TicksPerSecond,
-                                        static_cast<uint64>(tickCount));
+    const PrecipitationRates rates = ResolvePrecipitation(sample.Channels);
+    const uint32 frequency = climate.GetHeader().TicksPerSecond;
+    const uint64 ticks = static_cast<uint64>(tickCount);
+    inoutState.Wetness = AdvanceWetness(inoutState.Wetness, rates.Rain, frequency, ticks);
+    inoutState.Snow = AdvanceSnow(inoutState.Snow, rates, { .TicksPerSecond = frequency, .TickCount = ticks }).Retained;
     return true;
 }
 

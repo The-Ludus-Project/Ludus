@@ -874,6 +874,12 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
 
         record = {
             'node': node_id,
+            # Preserve the selected DAG separately from the physical dispatch order. Accumulate and
+            # ToneMap own semantic versions even when the scene kernel executes them in one dispatch.
+            'dependencies': operation.get('dependencies', []),
+            **{key: operation[key] for key in ('attachments', 'visibility', 'visibility_depth', 'resource',
+                'version', 'accumulation', 'tone_mapping', 'storage_texture', 'storage_textures',
+                'sampled_textures', 'external_inputs', 'buffers', 'view', 'scene') if key in operation},
             'kind': kind,
             'technique': technique_id,
             'source': source,
@@ -1843,6 +1849,8 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 'settings_digest': analysis['settings_digest'],
                 'requirements': analysis['requirements'],
                 'passes': portable_passes,
+                'resources': plan['resources'],
+                'roots': plan['roots'],
                 'programs': portable_programs,
                 'schemas': value['schemas'],
                 'provenance': {path: build.digest(data) for path, data in sorted(snapshot.files.items())},

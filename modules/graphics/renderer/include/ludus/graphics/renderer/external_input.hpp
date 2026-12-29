@@ -110,6 +110,16 @@ public:
     void Reset() noexcept;
 
 private:
+    friend class WorldPreparation;
+    enum class DataSource : foundation::uint8
+    {
+        Host,
+        Gpu,
+        Placeholder,
+    };
+    [[nodiscard]] rhi::RasterStatus create(rhi::DeviceHandle device,
+                                           const RenderGraphExternalInputDescription& description,
+                                           DataSource source) noexcept;
     friend class RenderGraph;
     friend class RenderGraphActivation;
     foundation::SharedPtr<internal::ExternalInputPublication> mPublication;

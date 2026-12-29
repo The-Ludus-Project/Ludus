@@ -818,6 +818,7 @@ struct RenderGraphPreview::State final
     rhi::RasterShaderDescription CompositeFragment{};
     renderer::RenderGraphActivation Activation;
     WorldDataRenderFeed WorldData;
+    bool HasFailedWorldData = false;
     RenderTargetReader Reader;
     GraphDisplayFrames Display;
     bool ShouldPresentDirectly = false;
@@ -2065,9 +2066,10 @@ void RenderGraphPreview::SetCamera(const renderer::ViewDescription& view, uint64
     state.Extraction.View = view;
     state.Extraction.Revision = revision;
 }
-void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records)
+void RenderGraphPreview::SetWorldData(const QVector<WorldDataRecordSet>& records, bool hasFailedReplacement)
 {
     State& state = *mState;
+    state.HasFailedWorldData = hasFailedReplacement;
     state.WorldData.SetRecords(records);
     const renderer::RenderGraphActivationReport report = state.Activation.GetReport();
     if (report.Candidate == renderer::RenderGraphCandidateState::Failed &&
@@ -2404,7 +2406,8 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
            state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
             (state.HasPendingPreparation == true ||
-             (state.IsAttached == true && state.WorldData.HasPendingWork() == true) ||
+             (state.IsAttached == true && state.IsFrozen == false && state.HasFailedWorldData == false &&
+              state.WorldData.HasPendingWork() == true) ||
              candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
 }
@@ -3004,14 +3007,16 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         state.WorldData.AcceptUpdate(*activatedOrNull, state.UpdatedRevision);
     }
-    if (state.WorldData.Advance(state.Device, state.Activation) == true)
+    // Do not let edits rebind a held capture or pair the next scene with an older record array.
+    if (state.IsFrozen == false && state.HasFailedWorldData == false &&
+        state.WorldData.Advance(state.Device, state.Activation) == true)
     {
         Q_EMIT WorldDataReady();
     }
     const bool hasCandidateRefused = state.Extraction.Revision == state.UpdatedRevision &&
                                      state.RefusingCandidateSerial != 0 &&
                                      state.RefusingCandidateSerial == state.Candidate.Serial;
-    if (state.HasExtraction == true &&
+    if (state.HasExtraction == true && state.HasFailedWorldData == false && state.WorldData.CanUpdate() == true &&
         (state.Extraction.Revision != state.UpdatedRevision ||
          (report.Candidate == renderer::RenderGraphCandidateState::NeedsUpdate && hasCandidateRefused == false)))
     {

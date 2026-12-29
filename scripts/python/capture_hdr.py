@@ -21,7 +21,7 @@ REFERENCE_FLAGS = {
     'gpu_compute': 64, 'resampled_light': 128, 'optical': 256, 'medium': 512, 'multiple_scattering': 1024,
     'utd_connection': 2048, 'fraunhofer_connection': 4096, 'visible_spectrum': 8192, 'bidirectional': 16384,
     'utd_multiple_edge_connection': 32768, 'wave_light_sampling': 65536, 'polarimetric': 131072,
-    'light_subpaths': 262144, 'conducting_edge': 524288, 'thin_lens': 1048576,
+    'light_subpaths': 262144, 'conducting_edge': 524288, 'thin_lens': 1048576, 'spherical_cap_vndf': 2097152,
 }
 # Flag: (at least one of these is required, none of these is allowed). Each excluded pair is listed once.
 REFERENCE_FLAG_RULES = {
@@ -192,6 +192,7 @@ def decode(data, *, keep_pixels=True):
                     light_sampling={1: 'uniform_area', 2: 'resampled_projected_solid_angle',
                                     3: 'resampled_form_factor', 4: 'separate_directional'}[sampler],
                     material_profile='multiple_scattering_ggx' if 'multiple_scattering' in names else 'single_scattering',
+                    visible_normal_proposal='spherical_cap' if 'spherical_cap_vndf' in names else 'disk_warp',
                     thin_lens=dict(aperture_diameter_world=aperture, focus_distance_world=focus or None,
                                    blade_count=blades, blade_rotation_radians=rotation) if 'thin_lens' in names else None,
                     **{name: name in names for name in ('center_rays', 'orthographic', 'reverse_depth', 'infinite_far',

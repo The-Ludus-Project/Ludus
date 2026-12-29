@@ -84,6 +84,16 @@ class WindowsQualificationTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "inventory mismatch"):
                         qualification.run_editor_tests("preset", report)
                     self.assertEqual(len(commands), 1, "the tests must not run with an incomplete inventory")
+            # The sanitized lane runs every Editor shard but leaves the configuration suite to the other lanes.
+            sanitized = [test for test in listed if test["name"] != f"{configuration}_0"]
+            commands.clear()
+            with mock.patch.object(qualification, "run", lambda *command, **options:
+                                   run_ctest(sanitized, *command, **options)):
+                qualification.run_editor_tests(qualification.ASAN_PRESET, report)
+            selection = commands[1][commands[1].index("--tests-regex") + 1]
+            self.assertNotRegex(f"{configuration}_0", selection)
+            for test in sanitized:
+                self.assertRegex(test["name"], selection)
 
     def test_both_lanes_require_the_dxil_frame_and_shader_suites(self):
         self.assertIn("ludus_render_graph_dxil_tests", qualification.SHARDED_TARGET_TESTS)

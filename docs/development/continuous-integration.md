@@ -1245,7 +1245,7 @@ of 120 s for entries that declare none. The batch's full unit and Editor run pas
 
 CTest skips a listed name that no longer exists, so the step first runs
 `scripts/python/pull_request_tests.py` on the built tree. It fails for a name with
-no CTest entry, an entry without the `unit` or `editor` label, an entry labelled
+no CTest entry, an entry without the `unit`, `editor` or `build-contract` label, an entry labelled
 `gpu` or `generated-source`, one that uses CTest fixtures or a resource lock, or
 one that declares a `TIMEOUT` above 120 s. It also requires a sorted list of exact
 names, each defined on both Linux and macOS, so it can be run on a local build:
@@ -1255,10 +1255,12 @@ out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/ma
 ```
 
 Add a test to the list when it runs in about a second or less without a GPU, a
-display or fixtures. A `build-contract` check qualifies when it also has the `editor`
-or `unit` label: `ludus_editor_browser_dependencies` takes about a second, and in batch
-52199290698 it failed eight jobs after a change that no pull request check had
-tested. The long Editor test shards and the GPU suites stay in the batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
+display or fixtures. `build-contract` checks qualify too: `ludus_editor_browser_dependencies`
+takes about a second, and in batch 52199290698 it failed eight jobs after a change
+that no pull request check had tested. `ludus_compile_policy` is the one longer entry.
+It takes about 7 s and was the only failure of five jobs in batch 52253218714. It
+checks the Linux Editor build's targets, so a target that only macOS or Windows builds
+still reaches it in the batch. The long Editor test shards and the GPU suites stay in the batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
 tier, runs the list unchecked, or whose batch run does not exclude the list.
 
 Required checks use job conditions instead of workflow-level path filtering, so
@@ -1665,10 +1667,12 @@ both generators. The Development SDK also runs the project create, repair and
 launch journey. See the [D7 record](../architecture/windows-direct3d12.md#d7-qualify-the-windows-profiles)
 for physical and desktop acceptance. The required Editor and Editor ASan matrix
 entries each run the core and graph-authoring shards, the code, content, layout
-and geometry suites, and the native authoring, fractional-DPI and hosted Play tests.
+and geometry suites, and the native authoring, fractional-DPI and hosted Play tests,
+except that Editor ASan leaves the graph configuration shards to the Editor entry and
+to ASan on Linux and macOS.
 Editor ASan has a 120-minute job limit. Its eight core shards use Catch2's
 name-hash order with seed 3 to spread the slow window layout cases across shards.
-Its four graph configuration shards keep declaration order. Both suites allow
+The graph configuration shards keep declaration order. Both suites allow
 600 seconds per shard. The Windows qualification runner reads all shard indices
 from CTest and requires each suite's commands to match except for the index.
 A manual `editor_only` dispatch targets both entries during editor-port iteration.
