@@ -602,6 +602,7 @@ private:
     void updateInlayHintPresentation();
     [[nodiscard]] QRect getFoldPlaceholderRect(const QTextBlock& block) const;
     void paintDiagnosticCallout();
+    [[nodiscard]] QRect getDiagnosticCalloutRect(const DiagnosticCallout& callout) const;
     /// Measure the callout the caret's line shows, if any.
     [[nodiscard]] DiagnosticCallout getDiagnosticCallout() const;
     /// Keep the space reserved below the caret's line in step with its callout.

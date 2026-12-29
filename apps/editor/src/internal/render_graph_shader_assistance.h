@@ -53,6 +53,9 @@ public:
                 const QString& file,
                 const RenderGraphBuildSettings& settings);
 
+    /// Width needed to show the context label and a readable context selector.
+    [[nodiscard]] foundation::int32 GetContextControlsWidth() const;
+
     /// The one-line status of shader assistance. It is not part of this widget's own layout: the host places it
     /// (under the editor) so the controls above the code stay on one row.
     [[nodiscard]] QLabel* GetStatusLabel() noexcept
@@ -211,6 +214,7 @@ private:
     /// The target the last RequestTargetCode named.
     QString mRequestedTarget;
     QComboBox* mContexts;
+    QLabel* mContextLabelOrNull = nullptr;
     QPushButton* mRetry;
     QLabel* mStatus;
     QString mProject;

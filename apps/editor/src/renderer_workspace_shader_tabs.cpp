@@ -1,5 +1,6 @@
 #include "internal/renderer_workspace.h"
 
+#include "design_tokens.h"
 #include "internal/code_conflict_banner.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor_area.h"
@@ -11,12 +12,15 @@
 #include "internal/render_graph_preview_sources.h"
 #include "internal/render_graph_shader_assistance.h"
 #include "internal/render_graph_shader_language.h"
+#include "internal/render_graph_shader_navigation.h"
 #include "internal/render_graph_shader_usages.h"
 
 #include <QAction>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QEvent>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -71,6 +75,203 @@ public:
     RenderGraphJsonReferences Provider;
     CodeReferenceAssistance Assistance;
 };
+/// Moves shader actions into the existing tools menu when the tab is too narrow to show every label.
+class ShaderToolbarLayout final : public QObject
+{
+public:
+    ShaderToolbarLayout(QWidget& inoutControls,
+                        RenderGraphShaderAssistance& inoutAssistance,
+                        QToolButton& inoutTools,
+                        const QList<QPushButton*>& buttons,
+                        bool isRenderingWorkspace)
+        : QObject(&inoutControls), mControls(inoutControls), mAssistance(inoutAssistance), mTools(inoutTools),
+          mButtons(buttons), mIsRenderingWorkspace(isRenderingWorkspace)
+    {
+        mControls.installEventFilter(this);
+    }
+
+    void SetRenderingWorkspace(bool isRenderingWorkspace)
+    {
+        mIsRenderingWorkspace = isRenderingWorkspace;
+        Update();
+    }
+
+    void Update()
+    {
+        if (mIsUpdating == true)
+        {
+            return;
+        }
+        mIsUpdating = true;
+        const foundation::int32 gap = design::SPACING_EXTRA_SMALL;
+        const foundation::int32 base = mAssistance.GetContextControlsWidth();
+        const foundation::int32 available = mControls.contentsRect().width();
+        foundation::int32 full = base;
+        for (QPushButton* button : mButtons)
+        {
+            full += gap + button->sizeHint().width();
+        }
+        const bool shouldCollapse = mIsRenderingWorkspace == true || full > available;
+        foundation::int32 used = full;
+        if (shouldCollapse == true)
+        {
+            used += gap + mTools.sizeHint().width();
+        }
+        // Keep the earlier, more frequent actions in the row while they fit.
+        foundation::int32 visibleCount = static_cast<foundation::int32>(mButtons.size());
+        if (mIsRenderingWorkspace == true)
+        {
+            visibleCount = 0;
+        }
+        else if (shouldCollapse == true)
+        {
+            while (visibleCount > 0 && used > available)
+            {
+                --visibleCount;
+                used -= gap + mButtons.at(visibleCount)->sizeHint().width();
+            }
+        }
+        for (foundation::int32 index = 0; index < mButtons.size(); ++index)
+        {
+            mButtons.at(index)->setVisible(index < visibleCount);
+        }
+        mTools.setVisible(shouldCollapse);
+        mIsUpdating = false;
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == &mControls &&
+            (event->type() == QEvent::Resize || event->type() == QEvent::Show || event->type() == QEvent::FontChange ||
+             event->type() == QEvent::StyleChange || event->type() == QEvent::LayoutRequest))
+        {
+            Update();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QWidget& mControls;
+    RenderGraphShaderAssistance& mAssistance;
+    QToolButton& mTools;
+    QList<QPushButton*> mButtons;
+    bool mIsRenderingWorkspace = false;
+    bool mIsUpdating = false;
+};
+
+/// Combines location navigation and source selection while both fit without clipping.
+class CodeHeaderLayout final : public QObject
+{
+public:
+    CodeHeaderLayout(QWidget& inoutUpper,
+                     QBoxLayout& inoutLayout,
+                     RenderGraphShaderNavigationBar& inoutNavigation,
+                     QWidget& inoutSource,
+                     QComboBox& inoutFile)
+        : QObject(&inoutUpper), mUpper(inoutUpper), mLayout(inoutLayout), mNavigation(inoutNavigation),
+          mSource(inoutSource), mFile(inoutFile)
+    {
+        mUpper.installEventFilter(this);
+        connect(&mFile, &QComboBox::currentTextChanged, this, [this]() { Update(); });
+    }
+
+    void Update()
+    {
+        if (mIsUpdating == true)
+        {
+            return;
+        }
+        mIsUpdating = true;
+        QLabel* locationOrNull = mNavigation.findChild<QLabel*>(QStringLiteral("renderGraphShaderLocation"));
+        const QString location = mNavigation.GetLocationText();
+        const bool isDuplicate = location.isEmpty() == false && location == mFile.currentText();
+        const foundation::int32 gap = design::SPACING_SMALL;
+        const foundation::int32 character = mUpper.fontMetrics().averageCharWidth();
+        foundation::int32 required = gap;
+        bool hasExtraRows = false;
+        const QList<QWidget*> navigationChildren =
+            mNavigation.findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+        for (QWidget* child : navigationChildren)
+        {
+            if (child == locationOrNull)
+            {
+                if (isDuplicate == false)
+                {
+                    required +=
+                        qMin(child->fontMetrics().horizontalAdvance(location), character * READABLE_PATH_CHARACTERS) +
+                        gap;
+                }
+                continue;
+            }
+            if (child->isHidden() == true)
+            {
+                continue;
+            }
+            if (child->objectName() == QStringLiteral("renderGraphShaderBack") ||
+                child->objectName() == QStringLiteral("renderGraphShaderForward") ||
+                child->objectName() == QStringLiteral("renderGraphShaderPin"))
+            {
+                required += child->sizeHint().width() + gap;
+            }
+            else
+            {
+                hasExtraRows = true;
+            }
+        }
+        if (mSource.layout() != nullptr)
+        {
+            QLayout* sourceLayout = mSource.layout();
+            for (foundation::int32 index = 0; index < sourceLayout->count(); ++index)
+            {
+                QWidget* childOrNull = sourceLayout->itemAt(index)->widget();
+                if (childOrNull == nullptr || childOrNull->isHidden() == true)
+                {
+                    continue;
+                }
+                if (childOrNull == &mFile)
+                {
+                    required += qMax(mFile.minimumSizeHint().width(), character * READABLE_PATH_CHARACTERS);
+                }
+                else
+                {
+                    required += childOrNull->sizeHint().width();
+                }
+                required += mSource.layout()->spacing() >= 0 ? mSource.layout()->spacing() : gap;
+            }
+        }
+        const bool shouldCombine = hasExtraRows == false && required <= mUpper.width();
+        mLayout.setDirection(shouldCombine == true ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        mLayout.setStretch(1, shouldCombine == true ? 1 : 0);
+        if (locationOrNull != nullptr)
+        {
+            locationOrNull->setVisible((shouldCombine == true && isDuplicate == true) == false);
+        }
+        mIsUpdating = false;
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == &mUpper && (event->type() == QEvent::Resize || event->type() == QEvent::Show ||
+                                   event->type() == QEvent::LayoutRequest || event->type() == QEvent::FontChange ||
+                                   event->type() == QEvent::StyleChange))
+        {
+            Update();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    static constexpr foundation::int32 READABLE_PATH_CHARACTERS = 28;
+    QWidget& mUpper;
+    QBoxLayout& mLayout;
+    RenderGraphShaderNavigationBar& mNavigation;
+    QWidget& mSource;
+    QComboBox& mFile;
+    bool mIsUpdating = false;
+};
+
 } // namespace
 
 void RendererWorkspace::SetCodeEditorArea(CodeEditorArea& inoutArea)
@@ -83,13 +284,32 @@ void RendererWorkspace::SetCodeEditorArea(CodeEditorArea& inoutArea)
         mViews->setTabVisible(sourceView, false);
     }
 
+    QWidget* sourceHeader = mGraphSourceHeader;
     QWidget* header = new QWidget(&inoutArea);
+    header->setObjectName(QStringLiteral("renderGraphCodeHeader"));
     QVBoxLayout* headerLayout = new QVBoxLayout(header);
     headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(design::SPACING_EXTRA_SMALL);
     headerLayout->addWidget(mGraphSourceHeader);
     headerLayout->addWidget(mSourceStatus);
     mGraphSourceHeader = header;
     installShaderNavigation(*header);
+    if (mShaderNavigation.isNull() == false)
+    {
+        QWidget* upper = new QWidget(header);
+        upper->setObjectName(QStringLiteral("renderGraphCodeUpperHeader"));
+        QBoxLayout* upperLayout = new QBoxLayout(QBoxLayout::TopToBottom, upper);
+        upperLayout->setContentsMargins(0, 0, 0, 0);
+        upperLayout->setSpacing(design::SPACING_EXTRA_SMALL);
+        headerLayout->removeWidget(mShaderNavigation);
+        headerLayout->removeWidget(sourceHeader);
+        upperLayout->addWidget(mShaderNavigation);
+        upperLayout->addWidget(sourceHeader, 1);
+        headerLayout->insertWidget(0, upper);
+        CodeHeaderLayout* responsive =
+            new CodeHeaderLayout(*upper, *upperLayout, *mShaderNavigation, *sourceHeader, *mSourceFile);
+        responsive->Update();
+    }
     mSourceSplit = &inoutArea.InstallSessionWidgets(*header, *mSourceInterface->parentWidget());
     connect(mSourceSplit, &QSplitter::splitterMoved, this, &RendererWorkspace::rememberSourceSplitter);
     mReturnToGraph->show();
@@ -409,7 +629,9 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
         });
         QWidget* controls = new QWidget(&tab);
         QHBoxLayout* row = new QHBoxLayout(controls);
+        controls->setObjectName(QStringLiteral("renderGraphShaderTabControls"));
         row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(design::SPACING_EXTRA_SMALL);
         row->addWidget(assistance, 1);
         QPushButton* include = new QPushButton(QStringLiteral("Insert Shared Include…"), controls);
         include->setObjectName(QStringLiteral("renderGraphInsertSharedIncludeInTab"));
@@ -512,15 +734,14 @@ CodeDocumentTab* RendererWorkspace::openShaderCodeTab(const QString& file, bool 
             entry->setToolTip(button->toolTip());
             connect(menu, &QMenu::aboutToShow, button, [entry, button]() { entry->setEnabled(button->isEnabled()); });
         }
-        const auto setCompact = [tools, buttons](bool isCompact) {
-            tools->setVisible(isCompact);
-            for (QPushButton* button : buttons)
-            {
-                button->setVisible(isCompact == false);
-            }
-        };
-        connect(this, &RendererWorkspace::RenderingWorkspaceVisibilityChanged, controls, setCompact);
-        setCompact(mIsRenderingWorkspaceVisible);
+        menu->setToolTipsVisible(true);
+        ShaderToolbarLayout* responsive =
+            new ShaderToolbarLayout(*controls, *assistance, *tools, buttons, mIsRenderingWorkspaceVisible);
+        connect(this,
+                &RendererWorkspace::RenderingWorkspaceVisibilityChanged,
+                responsive,
+                [responsive](bool isRenderingWorkspace) { responsive->SetRenderingWorkspace(isRenderingWorkspace); });
+        responsive->Update();
         QLabel* status = assistance->GetStatusLabel();
         tab.AddSessionControls(*controls, *status);
         controls->setVisible(IsRenderGraphShaderSource(file));

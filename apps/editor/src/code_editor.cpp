@@ -5,6 +5,7 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 
 #include "design_tokens.h"
+#include "internal/code_diagnostic_callout.h"
 #include "internal/code_edit_scope.h"
 #include "internal/code_keymap.h"
 #include "internal/code_language_registry.h"
@@ -1039,6 +1040,7 @@ struct DiagnosticCallout final
     QTextBlock Block;
     QTextCursor Anchor;
     QString Text;
+    QString FullText;
     CodeDiagnosticSeverity Severity = CodeDiagnosticSeverity::Warning;
     int32 BoxWidth = 0;
     int32 BoxHeight = 0;
@@ -1078,13 +1080,22 @@ struct DiagnosticCallout final
         return callout;
     }
     callout.Block = block;
-    callout.Text = messages.join(QChar::LineFeed);
-    // Every wrapped line is shown: the reserved space below the line fits the whole message.
-    const QRect textRect = QFontMetrics(font()).boundingRect(QRect(0, 0, textWidthLimit, 0),
-                                                             Qt::TextWordWrap | Qt::AlignLeft,
-                                                             callout.Text);
-    callout.BoxWidth = textRect.width() + 2 * CALLOUT_PADDING;
-    callout.BoxHeight = textRect.height() + 2 * CALLOUT_PADDING;
+    int32 anchorColumn = 1;
+    const int32 anchorOffset = callout.Anchor.position() - block.position();
+    const QString blockText = block.text();
+    for (int32 index = 0; index < anchorOffset && index < blockText.size(); ++index)
+    {
+        if (blockText.at(index).isLowSurrogate() == false)
+        {
+            ++anchorColumn;
+        }
+    }
+    const CodeDiagnosticCalloutText display =
+        MakeCodeDiagnosticCalloutText(messages, block.blockNumber() + 1, anchorColumn, font(), textWidthLimit);
+    callout.Text = display.Text;
+    callout.FullText = messages.join(QChar::LineFeed);
+    callout.BoxWidth = display.Size.width() + 2 * CALLOUT_PADDING;
+    callout.BoxHeight = display.Size.height() + 2 * CALLOUT_PADDING;
     callout.IsVisible = true;
     return callout;
 }
@@ -1105,17 +1116,8 @@ void CodeEditor::updateDiagnosticCalloutSpace()
     }
 }
 
-/// The message of the diagnostics on the caret's line, under that line and pointing at the error.
-/// The layout reserves the callout's full height below that line, so the lines below move down
-/// and the callout never covers them; it goes away when the caret moves off the line or the line
-/// is edited.
-void CodeEditor::paintDiagnosticCallout()
+QRect CodeEditor::getDiagnosticCalloutRect(const DiagnosticCallout& callout) const
 {
-    const DiagnosticCallout callout = getDiagnosticCallout();
-    if (callout.IsVisible == false)
-    {
-        return;
-    }
     const int32 viewportWidth = viewport()->width();
     const QRectF blockRect = blockBoundingGeometry(callout.Block).translated(contentOffset());
     // The block's rectangle includes the reserved space; the text ends above it.
@@ -1128,7 +1130,22 @@ void CodeEditor::paintDiagnosticCallout()
                                  errorX - CALLOUT_PADDING,
                                  qMax(viewportWidth - callout.BoxWidth - CALLOUT_MARGIN, CALLOUT_MARGIN));
     const int32 boxTop = static_cast<int32>(blockRect.bottom() - reserved) + CALLOUT_ARROW_SIZE;
-    const QRect box(boxLeft, boxTop, callout.BoxWidth, callout.BoxHeight);
+    return QRect(boxLeft, boxTop, callout.BoxWidth, callout.BoxHeight);
+}
+
+/// The message of the diagnostics on the caret's line, under that line and pointing at the error.
+/// The layout reserves the callout's full height below that line, so the lines below move down
+/// and the callout never covers them; it goes away when the caret moves off the line or the line
+/// is edited.
+void CodeEditor::paintDiagnosticCallout()
+{
+    const DiagnosticCallout callout = getDiagnosticCallout();
+    if (callout.IsVisible == false)
+    {
+        return;
+    }
+    const QRect box = getDiagnosticCalloutRect(callout);
+    const int32 errorX = cursorRect(callout.Anchor).left();
     const QColor accent = getDiagnosticColor(callout.Severity);
     QColor fill = palette().color(QPalette::Base);
     fill = QColor::fromRgb(
@@ -1153,8 +1170,9 @@ void CodeEditor::paintDiagnosticCallout()
     arrow.closeSubpath();
     painter.drawPath(shape.united(arrow));
     painter.setPen(palette().color(QPalette::Text));
+    painter.setFont(font());
     painter.drawText(box.adjusted(CALLOUT_PADDING, CALLOUT_PADDING, -CALLOUT_PADDING, -CALLOUT_PADDING),
-                     Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop,
+                     Qt::AlignLeft | Qt::AlignTop,
                      callout.Text);
 }
 
@@ -2379,6 +2397,17 @@ bool CodeEditor::viewportEvent(QEvent* event)
     if (event->type() == QEvent::ToolTip)
     {
         const QHelpEvent* help = static_cast<QHelpEvent*>(event);
+        const DiagnosticCallout callout = getDiagnosticCallout();
+        if (callout.IsVisible == true)
+        {
+            const QRect box = getDiagnosticCalloutRect(callout);
+            if (box.contains(help->pos()) == true)
+            {
+                // The callout is bounded; hovering it shows the complete, original message.
+                QToolTip::showText(help->globalPos(), MakeToolTipHtml(callout.FullText), viewport(), box);
+                return true;
+            }
+        }
         const QTextCursor cursor = cursorForPosition(help->pos());
         if (mHoverText.isEmpty() == false)
         {

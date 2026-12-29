@@ -282,6 +282,8 @@ void RenderGraphShaderNavigationBar::SetTarget(const RenderGraphShaderTarget& ta
     elideLocation();
     mStages->SetStages(target.Node, stages);
     mStages->setVisible(stages.size() > 1);
+    // The Code header combines rows according to the location shown here.
+    updateGeometry();
 }
 
 bool RenderGraphShaderNavigationBar::eventFilter(QObject* watched, QEvent* event)

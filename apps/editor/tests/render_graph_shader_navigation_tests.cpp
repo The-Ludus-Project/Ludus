@@ -14,6 +14,9 @@
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_stage_bar.h"
 #include "internal/renderer_workspace.h"
+#include <QAbstractButton>
+#include <QPoint>
+#include <QRect>
 
 #include <ludus/foundation/base/types.h>
 
@@ -1002,4 +1005,107 @@ TEST_CASE("RW3 Details closes when an external change removes its node", "[edito
     REQUIRE(canvas.ActivateNode(pass) == true);
     CHECK(isClosed == true);
     CHECK(canvas.RequestShaderStage(pass, QStringLiteral("shader")) == false);
+}
+
+TEST_CASE("shader Code tab keeps its header controls readable at narrow widths", "[editor][render-graph][code-header]")
+{
+    Fixture fixture;
+    REQUIRE(fixture.Workspace.OpenGraphSource(GENERATE) == true);
+    CodeDocumentTab* tabOrNull = fixture.Code.GetActiveTabOrNull();
+    REQUIRE(tabOrNull != nullptr);
+    QWidget* controlsOrNull = tabOrNull->findChild<QWidget*>(QStringLiteral("renderGraphShaderTabControls"));
+    REQUIRE(controlsOrNull != nullptr);
+    QToolButton* toolsOrNull = tabOrNull->findChild<QToolButton*>(QStringLiteral("renderingWorkspaceShaderTools"));
+    REQUIRE(toolsOrNull != nullptr);
+    REQUIRE(toolsOrNull->menu() != nullptr);
+
+    constexpr int32 WIDTH_WIDE = 1600;
+    constexpr int32 WIDTH_REPORTED = 768;
+    constexpr int32 WIDTH_NARROW = 560;
+    constexpr int32 WIDTH_VERY_NARROW = 320;
+    constexpr int32 HEIGHT = 600;
+    fixture.Code.resize(WIDTH_WIDE, HEIGHT);
+    fixture.Code.show();
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    CHECK(toolsOrNull->isVisible() == false);
+    const QList<QAbstractButton*> buttons = controlsOrNull->findChildren<QAbstractButton*>();
+    for (QAbstractButton* button : buttons)
+    {
+        if (button != toolsOrNull && qobject_cast<QPushButton*>(button) != nullptr)
+        {
+            CHECK(button->isVisible() == true);
+        }
+    }
+
+    for (const int32 width : {WIDTH_REPORTED, WIDTH_NARROW, WIDTH_VERY_NARROW})
+    {
+        CAPTURE(width);
+        fixture.Code.resize(width, HEIGHT);
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        fixture.Code.grab();
+        CHECK(toolsOrNull->isVisible() == true);
+
+        QList<QRect> rectangles;
+        const QList<QWidget*> children = controlsOrNull->findChildren<QWidget*>();
+        for (QWidget* child : children)
+        {
+            const bool isControl = qobject_cast<QAbstractButton*>(child) != nullptr ||
+                                   qobject_cast<QComboBox*>(child) != nullptr ||
+                                   child->objectName() == QStringLiteral("shaderProgramContextLabel");
+            if (isControl == false || child->isVisible() == false)
+            {
+                continue;
+            }
+            INFO(child->objectName().toStdString());
+            const QRect rectangle(child->mapTo(controlsOrNull, QPoint(0, 0)), child->size());
+            CHECK(controlsOrNull->rect().contains(rectangle) == true);
+            if (qobject_cast<QComboBox*>(child) == nullptr)
+            {
+                CHECK(child->width() >= child->sizeHint().width());
+            }
+            for (const QRect& other : rectangles)
+            {
+                CHECK(rectangle.intersects(other) == false);
+            }
+            rectangles.append(rectangle);
+        }
+        // Every action remains available through the menu.
+        qsizetype actionCount = 0;
+        for (QAbstractButton* button : buttons)
+        {
+            QPushButton* pushOrNull = qobject_cast<QPushButton*>(button);
+            if (pushOrNull == nullptr)
+            {
+                continue;
+            }
+            for (QAction* action : toolsOrNull->menu()->actions())
+            {
+                if (action->text() == pushOrNull->text())
+                {
+                    ++actionCount;
+                    break;
+                }
+            }
+        }
+        constexpr qsizetype EXPECTED_ACTIONS = 6;
+        CHECK(actionCount == EXPECTED_ACTIONS);
+        // The editing area begins below every header control.
+        const QPoint controlsBottom = controlsOrNull->mapTo(tabOrNull, QPoint(0, controlsOrNull->height()));
+        const QPoint editorTop = tabOrNull->GetEditor().viewport()->mapTo(tabOrNull, QPoint(0, 0));
+        CHECK(editorTop.y() >= controlsBottom.y());
+    }
+
+    fixture.Code.resize(WIDTH_WIDE, HEIGHT);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    CHECK(toolsOrNull->isVisible() == false);
+    for (QAbstractButton* button : buttons)
+    {
+        if (qobject_cast<QPushButton*>(button) != nullptr)
+        {
+            CHECK(button->isVisible() == true);
+        }
+    }
 }

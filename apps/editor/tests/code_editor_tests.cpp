@@ -1,3 +1,4 @@
+#include "internal/code_diagnostic_callout.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_panel.h"
 #include "internal/code_syntax_highlighter.h"
@@ -679,6 +680,145 @@ TEST_CASE("the diagnostic callout reserves its full height below its line and le
     FinishHighlighting();
     const QRect plainLinesArea(0, nextLineTop(), editor.viewport()->width(), nextLinesHeight);
     CHECK(nextLinesWithCallout == editor.viewport()->grab(plainLinesArea).toImage());
+}
+
+TEST_CASE("the diagnostic callout bounds an aggregated report to the caret line", "[editor][text][diagnostics]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Slang);
+    QString source = QStringLiteral("float a;\nSampleLight(scene, ray);\n");
+    constexpr int32 FOLLOWING_LINES = 40;
+    for (int32 index = 0; index < FOLLOWING_LINES; ++index)
+    {
+        source += QStringLiteral("float next;\n");
+    }
+    editor.setPlainText(source);
+
+    QStringList report;
+    constexpr int32 REPORT_COUNT = 12;
+    for (int32 index = 0; index < REPORT_COUNT; ++index)
+    {
+        const int32 line = index < 2 ? 2 : index + 10;
+        report.append(QStringLiteral("main_shaders/slab.luslh:%1:%2: error: LUSL0562 problem %3")
+                          .arg(line)
+                          .arg(index + 2)
+                          .arg(index + 1));
+    }
+    const QString aggregate = QStringLiteral("main_shaders/trace.lusl: ") + report.join(QChar::LineFeed);
+
+    SECTION("wide")
+    {
+        editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    SECTION("narrow")
+    {
+        editor.resize(NARROW_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    editor.show();
+    FinishHighlighting();
+    editor.GoToLine(4, 1);
+    FinishHighlighting();
+    const auto nextLineTop = [&editor]() {
+        return editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(2))).top();
+    };
+    const int32 plainTop = nextLineTop();
+    editor.SetDiagnostics({{ .Line = 2, .Column = 2, .Length = 5, .Message = aggregate }}, true);
+    editor.GoToLine(2, 2);
+    FinishHighlighting();
+    const int32 reserved = nextLineTop() - plainTop;
+    constexpr int32 MAXIMUM_RESERVED_LINES = 8;
+    CHECK(reserved > 0);
+    CHECK(reserved <= editor.fontMetrics().lineSpacing() * MAXIMUM_RESERVED_LINES);
+    CHECK(editor.GetDiagnosticCount() == 1);
+    CHECK(editor.DescribeLineDiagnostics(1).contains(aggregate) == true);
+
+    // Hovering the callout returns the complete original report.
+    const QFontMetrics metrics(editor.font());
+    const QRect caret = editor.cursorRect(editor.textCursor());
+    bool hasFullTooltip = false;
+    for (int32 y = caret.bottom() + 1; y < nextLineTop(); ++y)
+    {
+        for (int32 x = 0; x < editor.viewport()->width(); x += qMax(1, metrics.averageCharWidth()))
+        {
+            const QPoint point(x, y);
+            QToolTip::hideText();
+            QHelpEvent help(QEvent::ToolTip, point, editor.viewport()->mapToGlobal(point));
+            QCoreApplication::sendEvent(editor.viewport(), &help);
+            if (QToolTip::text().contains(report.last().toHtmlEscaped()) == true)
+            {
+                hasFullTooltip = true;
+                break;
+            }
+        }
+        if (hasFullTooltip == true)
+        {
+            break;
+        }
+    }
+    CHECK(hasFullTooltip == true);
+    QToolTip::hideText();
+
+    // A single very long message is bounded too.
+    const QString longMessage = QStringLiteral("A long diagnostic explanation ").repeated(REPORT_COUNT * REPORT_COUNT);
+    editor.SetDiagnostics({{ .Line = 2, .Column = 2, .Length = 5, .Message = longMessage }}, true);
+    editor.GoToLine(2, 2);
+    FinishHighlighting();
+    CHECK(nextLineTop() - plainTop > 0);
+    CHECK(nextLineTop() - plainTop <= metrics.lineSpacing() * MAXIMUM_RESERVED_LINES);
+    CHECK(editor.DescribeLineDiagnostics(1).contains(longMessage.trimmed()) == true);
+
+    editor.GoToLine(3, 1);
+    editor.SetDiagnostics({}, true);
+    FinishHighlighting();
+}
+
+TEST_CASE("the diagnostic callout text keeps this line's messages and says how many are hidden",
+          "[editor][text][diagnostics][code-callout]")
+{
+    const QFont font;
+    constexpr int32 WIDTH = 1000;
+    constexpr int32 LINE = 106;
+    constexpr int32 OTHER_LINE = 118;
+    const QString aggregate =
+        QStringLiteral("main_shaders/trace.lusl: main_shaders/slab.luslh:106:22: error: LUSL0562 first problem\n"
+                       "main_shaders/slab.luslh:118:25: error: LUSL0562 second problem\n"
+                       "main_shaders/slab.luslh:106:29: error: LUSL0562 third problem\n"
+                       "main_shaders/slab.luslh:118:32: warning: LUSL0562 fourth problem");
+    const CodeDiagnosticCalloutText first = MakeCodeDiagnosticCalloutText({aggregate}, LINE, 1, font, WIDTH);
+    CHECK(first.Text.contains(QStringLiteral("error: LUSL0562 first problem")) == true);
+    CHECK(first.Text.contains(QStringLiteral("error: LUSL0562 third problem")) == true);
+    CHECK(first.Text.contains(QStringLiteral("second problem")) == false);
+    CHECK(first.Text.contains(QStringLiteral("slab.luslh")) == false);
+    CHECK(first.Text.endsWith(QStringLiteral("+2 more, see Error List")) == true);
+
+    const CodeDiagnosticCalloutText other = MakeCodeDiagnosticCalloutText({aggregate}, OTHER_LINE, 1, font, WIDTH);
+    CHECK(other.Text.contains(QStringLiteral("second problem")) == true);
+    CHECK(other.Text.contains(QStringLiteral("fourth problem")) == true);
+    CHECK(other.Text.contains(QStringLiteral("first problem")) == false);
+
+    const CodeDiagnosticCalloutText plain = MakeCodeDiagnosticCalloutText({QStringLiteral("expected"),
+                                                                           QStringLiteral("repair"),
+                                                                           QStringLiteral("third"),
+                                                                           QStringLiteral("fourth"),
+                                                                           QStringLiteral("fifth")},
+                                                                          LINE,
+                                                                          1,
+                                                                          font,
+                                                                          WIDTH);
+    CHECK(plain.Text.endsWith(QStringLiteral("+2 more, see Error List")) == true);
+
+    constexpr int32 NARROW_WIDTH = 240;
+    const QString longMessage = QStringLiteral("unbroken").repeated(WIDTH);
+    const CodeDiagnosticCalloutText shortened =
+        MakeCodeDiagnosticCalloutText({longMessage}, LINE, 1, font, NARROW_WIDTH);
+    CHECK(shortened.Text.contains(QStringLiteral("Message shortened, see Error List")) == true);
+    CHECK(shortened.Size.width() <= NARROW_WIDTH);
+    constexpr int32 MAXIMUM_LINES = 6;
+    CHECK(shortened.Text.split(QChar::LineFeed).size() <= MAXIMUM_LINES);
+
+    const CodeDiagnosticCalloutText shortMessage =
+        MakeCodeDiagnosticCalloutText({QStringLiteral("short message")}, LINE, 1, font, WIDTH);
+    CHECK(shortMessage.Text == QStringLiteral("short message"));
 }
 
 TEST_CASE("diagnostic hover shows escaped messages over text and gutter", "[editor][text][diagnostics]")
