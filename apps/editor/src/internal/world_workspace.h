@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world_strip.h"
 #include "world_switch_inspector.h"
 
 #include <ludus/foundation/base/core.h>
@@ -54,6 +55,7 @@ struct SceneMaterial;
 namespace ludus::editor
 {
 class WorldPropertyEditor;
+class WorldStripPanel;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -693,6 +695,12 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
+    void bindStripPanel(WorldStripPanel& inoutPanel);
+    void refreshStripGuides();
+    void commitStrip(const QString& id, const QJsonObject& screen, foundation::int32 selected);
+    QPointer<WorldStripPanel> mStripPanelOrNull;
+    StripSelection mStripSelection;
+    QString mStripEntity;
     void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshSequenceTimeline(bool canEdit);
     void exploreFirstPerson();

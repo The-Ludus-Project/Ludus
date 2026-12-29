@@ -1046,6 +1046,7 @@ bool ReadAnalyticSurface(const QJsonObject& values,
                          const QJsonValue& construction,
                          const WorldPlanarScreens& screens,
                          const math::TransformTRS& placement,
+                         WorldScreenMasks& outMasks,
                          PreviewAnalyticSurface& outSurface,
                          QString& outError)
 {
@@ -1068,7 +1069,11 @@ bool ReadAnalyticSurface(const QJsonObject& values,
         surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
         const bool isValid = construction.isUndefined() == true
                                  ? ReadWorldPlanarMask(values, surface.Mask, outError)
-                                 : ReadWorldPlanarScreen(construction, screens, surface.Mask, outError);
+                                 : ReadWorldPlanarScreen(construction, screens, outMasks, outError);
+        if (construction.isUndefined() == false && outMasks.isEmpty() == true)
+        {
+            surface.Kind = rr::AnalyticSurfaceKind::Plane;
+        }
         if (isValid == false)
         {
             return false;
@@ -1089,6 +1094,10 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, surface.ShapeToWorld) != math::MathStatus::Success)
     {
         return Fail(outError, QStringLiteral("invalid Analytic Surface Transform."));
+    }
+    if (construction.isObject() == true)
+    {
+        surface.ShapeToWorld = math::Compose(surface.ShapeToWorld, GetScreenToEntity(construction.toObject()));
     }
     outSurface = foundation::Move(surface);
     return true;
@@ -2198,16 +2207,22 @@ bool RenderScene::Load(const QString& root,
                                                     GetAnalyticSurfaceComponentId()
                         ? components.value(GetAnalyticSurfaceComponentId()).toObject().value(WORLD_PLANAR_SCREEN)
                         : QJsonValue(QJsonValue::Undefined);
+                WorldScreenMasks masks;
                 if (ReadAnalyticSurface(values,
                                         construction,
                                         world.GetPlanarScreens(),
                                         opticalPlacement,
+                                        masks,
                                         surface,
                                         outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
-                if (static_cast<usize>(candidate.AnalyticSurfaces.size()) >= rr::MAX_ANALYTIC_SURFACES)
+                if (masks.isEmpty() == true)
+                {
+                    masks.append(surface.Mask);
+                }
+                if (static_cast<usize>(candidate.AnalyticSurfaces.size() + masks.size()) > rr::MAX_ANALYTIC_SURFACES)
                 {
                     return Fail(outError,
                                 QStringLiteral("World exceeds the %1-surface limit for analytic surfaces; "
@@ -2227,7 +2242,20 @@ bool RenderScene::Load(const QString& root,
                     surface.ShapeToWorld.Columns[0] = surface.ShapeToWorld.Columns[0] * -1.0F;
                     assetsIdentity += QByteArrayLiteral("flipCoveredSide");
                 }
-                candidate.AnalyticSurfaces.append(surface);
+                for (qsizetype part = 0; part < masks.size(); ++part)
+                {
+                    // The viewport selects the one World entity. Cooked analytic records require unique source IDs.
+                    if (part != 0)
+                    {
+                        surface.SourceId = ComputeSourceId(id + QStringLiteral("/screen/%1").arg(part));
+                    }
+                    surface.Mask = masks.at(part);
+                    candidate.AnalyticSurfaces.append(surface);
+                }
+                if (construction.isObject() == true)
+                {
+                    assetsIdentity += QJsonDocument(construction.toObject()).toJson(QJsonDocument::Compact);
+                }
                 assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
                                                             {ANALYTIC_SURFACE, values},
                                                             {QStringLiteral("transform"), Values(entity, transform)}})

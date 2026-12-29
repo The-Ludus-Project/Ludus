@@ -7616,8 +7616,15 @@ one surface per screen with its entity identity and a new scene revision.
 Closest hit, direct visibility, both legs of an edge path and oriented edges
 then read the same evaluated openings. Cutters add no blockers.
 
-World composition cooks this evaluated surface into the existing LUSCN mask
-record. Installed hosts can consume that record or build the mask directly.
+World composition uses the existing LUSCN records. An uncut root uses
+an analytic plane. When a version 2 construction exceeds one mask, the
+Editor partitions the evaluated material into disjoint opaque intervals,
+one mask per interval. Each one is open outside its occupied interval.
+The whole list is published together. The first record keeps the entity
+identity. Further records use distinct IDs derived from the entity and
+interval ordinal. Use the construction paths for editing across topology
+changes. Installed hosts can consume all these records. The single-mask
+C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 

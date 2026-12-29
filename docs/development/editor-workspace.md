@@ -1422,17 +1422,77 @@ open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** star
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
 the mask fields of the default file; until then a World with a mask names that file.
 
+#### Edit strips in the viewport
+
+1. In a default World, add **Analytic Plane**. This preset starts as a
+   floor. Set Transform rotation X to 0°, apply it and look from the front
+   to work across X. In **Analytic Surface**, choose **Subtract infinite
+   strip** for a 50 mm opening or **Create opaque strip** for material
+   between the two edges. Both commands also work on **Analytic Planar
+   Mask**. Its direct interval fields stay in the file while the new
+   construction takes over.
+2. In **Edit operands**, drag the white diamond to move the centre.
+   The two amber squares control the first copy's edges. **Symmetric
+   width** holds the centre fixed. **Independent edges** holds the opposite
+   edge fixed. **Draw strip width** lets you drag between two points on
+   the plane to replace the width and centre together. Release to commit
+   once or press Escape to cancel. With the viewport focused, Left and
+   Right move the centre by 1 mm. Up and Down move the upper edge by 1 mm.
+3. Enter **40** in **Width (mm)** and press Enter or **Apply strip edit**.
+   Select the strip and choose **Linear array**. The two centred cuts have
+   **Spacing (mm)** 200 and a 160 mm opaque gap. Drag the accent square on
+   the last copy to change spacing. Set **Count** to 3 and apply for six
+   boundaries. Clear **Centred** to start at the original centre and step
+   toward +U. **Frame (°)** rotates all the strips together about local Z.
+   Choose **Root transform** to use the ordinary World gizmos.
+4. Choose **Inspect boundaries**. The arrows point into opaque material.
+   Pick a line to read its local coordinate, generating nodes, copy
+   (numbered from 1) and original edge. Click between the two sides of an
+   opaque strip to highlight both. Click repeatedly to cycle coincident
+   projections edge-on, or select a line in the boundary list. If the
+   topology changes, rebind an unresolved selection there. Guide ends are
+   drawing aids. Only the evaluated result participates in ray queries.
+   Raster views show the selection guides even when the graph omits
+   analytic surfaces.
+5. Select a node by its saved ID. **Disable** bypasses a modifier and
+   **Enable** restores it. Disabling the difference restores an opaque
+   plane. Disabling the surface removes the entire result from the scene.
+   **Duplicate** makes an independent strip or array and joins it by
+   union. **Move up** and **Move down** exchange strip inputs or adjacent
+   modifiers. **Remove…** shows a confirmation. Undo and redo apply to
+   each accepted edit. Save World and reopen it to keep editing.
+
+In this example, dragging the upper edge changed the symmetric width
+from 40 to 50 mm. Dragging the spacing handle reduced the centre spacing
+from 200 to 180 mm.
+
+![Two slits with the lower and upper width handles, centre and spacing handle labelled](../assets/editor/strip-handles.png)
+
+Undo both drags, then set a count of 3 and a spacing of 180 mm. Each
+40 mm opening now leaves a 140 mm opaque gap to its neighbour. The
+selected upper edge of copy 2 lies at +20 mm. Its arrow points right
+into the highlighted gap.
+
+![Six evaluated boundaries and arrows pointing into the opaque regions, with the source of the selected edge](../assets/editor/strip-boundaries.png)
+
+A rejected edit keeps the accepted revision. In **Strict slits**, increase
+spacing above width or reduce width below spacing and apply again. Clear
+**Strict slits** to merge touching cuts. A separate rotation would break
+parallelism. Confirm **Rotate all and apply** to commit the common angle
+and dimensions in one undoable edit, or cancel. Use finite values and
+reduce the array count when the message names an exceeded budget.
+
 #### Save a planar construction
 
-To keep the cuts editable, save a World with the **Analytic Planar Mask** preset.
-Close the World, add the following `construction` member to the entity's
-`components.analyticSurface` object and reopen the file. Keep `shape` set to
-`planarMask`. The example cuts the double slit in the table above.
+The [strip tools](#edit-strips-in-the-viewport) store a `construction`
+member in `components.analyticSurface`, with `shape` set to `planarMask`.
+This example cuts the double slit in the table above.
 
 ```json
 {
   "construction": {
-    "version": 1,
+    "version": 2,
+    "angleDegrees": 0,
     "strictSlits": true,
     "root": 40,
     "nodes": [
@@ -1446,13 +1506,15 @@ Close the World, add the following `construction` member to the entity's
 }
 ```
 
-Transform stores the common frame. The screen lies at local Z = 0, faces +Z
-and extends along Y. U measures metres along local X before scaling. Moving or
+The screen lies at local Z = 0 and faces +Z. Version 2 rotates U (local X)
+and the infinite edges (local Y) by `angleDegrees` before applying Transform.
+Dimensions are local metres before scaling. Moving or
 rotating the entity reuses the local mask. The inspector hides the preset's
 intervals while the construction supplies the shape. Remove `construction` to
 use those intervals again. Older Worlds need no changes.
 
-Version 1 preserves node order. Give each node a unique positive signed 32-bit
+Version 1 has no angle and keeps the single-mask limit. Editing the
+construction in Properties upgrades it to version 2. Both preserve node order. Give each node a unique positive signed 32-bit
 `id`. Set `root` to the result ID. Operands refer to earlier IDs, independent
 of their positions in the list. Each row requires exactly the fields below
 in addition to `id` and `operation`.
@@ -1472,8 +1534,12 @@ touching cuts to merge. For a [screen assembled from opaque pieces](../architect
 use false and join the pieces with `union`.
 
 The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
-for evaluation scratch and result arrays per construction. The result must
-fit the [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+for evaluation scratch and result arrays per construction. The [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+holds up to two openings in one record. Version 2 packs larger results as
+one record per disjoint opaque interval. Three separated cuts use four
+records. The World shares a budget of 256 analytic surfaces, so a screen
+on its own can have up to 255 separated slits. Graphs and measurements
+can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
