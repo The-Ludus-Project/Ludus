@@ -600,12 +600,8 @@ TEST_CASE("Screen packing rejects unrepresentable generations and retains the la
 
 TEST_CASE("A rectangular opening has finite opaque rims and no hidden operands", "[renderer][planar-mask][contour]")
 {
-    constexpr usize SURFACE_COUNT = 2;
-    StaticArray<renderer::AnalyticSurface, SURFACE_COUNT> surfaces{};
-    renderer::AnalyticSurface& screen = surfaces[0];
-    screen.Kind = AnalyticSurfaceKind::PlanarMask;
-    screen.SourceId = 1;
-    const BorrowedView<const renderer::AnalyticSurface> single{surfaces.GetData(), 1};
+    renderer::AnalyticSurface screen{ .SourceId = 1, .Kind = AnalyticSurfaceKind::PlanarMask };
+    const BorrowedView<const renderer::AnalyticSurface> single{&screen, 1};
     const auto probe = [&](float64 x, float64 y, bool isBlocked) {
         CAPTURE(x, y);
         const renderer::AnalyticScreenSegment ray =
@@ -654,7 +650,7 @@ TEST_CASE("A rectangular opening has finite opaque rims and no hidden operands",
     // A finite edge only owns its own span. An unrelated screen on the leg still blocks.
     REQUIRE(ludus::testing::screens::BuildRectangle(false, screen.Mask) == true);
     renderer::AnalyticEdge edge;
-    REQUIRE(renderer::TryGetContourEdge(single, 0, 0, edge) == true);
+    REQUIRE(renderer::TryGetContourEdge(single, { .SurfaceIndex = 0, .SegmentIndex = 0 }, edge) == true);
     REQUIRE(edge.LengthWorld > 0);
     renderer::AnalyticScreenSegment leg =
     {
@@ -664,10 +660,19 @@ TEST_CASE("A rectangular opening has finite opaque rims and no hidden operands",
     };
     CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg) == true);
     CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg, &edge) == false);
-    surfaces[1] = screen;
+    constexpr usize SURFACE_COUNT = 2;
+    StaticArray<renderer::AnalyticSurface, SURFACE_COUNT> surfaces{{screen, screen}};
     surfaces[1].SourceId = 2;
     surfaces[1].ShapeToWorld.Translation.Z = 0.5F;
-    CHECK(renderer::IsAnalyticScreenSegmentBlocked({surfaces.GetData(), SURFACE_COUNT}, leg, &edge) == true);
+    const BorrowedView<const renderer::AnalyticSurface> both{surfaces.GetData(), SURFACE_COUNT};
+    CHECK(renderer::IsAnalyticScreenSegmentBlocked(both, leg, &edge) == true);
+    renderer::AnalyticEdge other;
+    REQUIRE(renderer::TryGetContourEdge(both, { .SurfaceIndex = 1, .SegmentIndex = 2 }, other) == true);
+    CHECK(other.SourceId == surfaces[1].SourceId);
+    CHECK(other.Index == 1);
+    CHECK(other.BoundaryId == 2);
+    CHECK(renderer::TryGetContourEdge(both, { .SurfaceIndex = 2, .SegmentIndex = 1 }, other) == false);
+    CHECK(other.SourceId == surfaces[1].SourceId);
     leg.OriginWorld = edge.PointWorld - edge.TangentWorld * edge.LengthWorld;
     CHECK(renderer::IsAnalyticScreenSegmentBlocked(single, leg, &edge) == true);
 }

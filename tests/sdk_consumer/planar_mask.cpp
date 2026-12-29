@@ -293,7 +293,7 @@ bool CheckContourEdges(const StaticArray<EdgeRecord, EDGE_RECORD_COUNT>& edges,
             continue;
         }
         renderer::AnalyticEdge owner;
-        if (renderer::TryGetContourEdge(surfaces, 0, index, owner) == false)
+        if (renderer::TryGetContourEdge(surfaces, { .SurfaceIndex = 0, .SegmentIndex = index }, owner) == false)
         {
             return false;
         }
@@ -406,10 +406,12 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
         return false;
     }
     constexpr usize MAX_SURFACES = 2;
-    StaticArray<renderer::AnalyticSurface, MAX_SURFACES> surfaces{};
+    StaticArray<renderer::AnalyticSurface, MAX_SURFACES> surfaces{{
+        { .SourceId = MASK_SOURCE_ID, .Kind = renderer::AnalyticSurfaceKind::PlanarMask },
+        { .SourceId = MASK_SOURCE_ID + 1, .Kind = renderer::AnalyticSurfaceKind::HalfPlane },
+    }};
+    surfaces[1].ShapeToWorld.Translation.Z = -0.5F;
     renderer::AnalyticSurface& mask = surfaces[0];
-    mask.SourceId = MASK_SOURCE_ID;
-    mask.Kind = renderer::AnalyticSurfaceKind::PlanarMask;
     renderer::DirectLight light;
     light.SourceId = LIGHT_SOURCE_ID;
     light.Kind = renderer::LightKind::Point;
@@ -446,9 +448,6 @@ bool RunGraph(rhi::DeviceHandle device, rhi::SurfaceHandle surface, Package pack
         const bool isContour = fixture != Fixture::Strips && fixture != Fixture::Slits;
         const bool isPlate = fixture != Fixture::Plane;
         mask.ShapeToWorld.Columns[2].Z = fixture == Fixture::Reversed ? -1.0F : 1.0F;
-        surfaces[1].SourceId = MASK_SOURCE_ID + 1;
-        surfaces[1].Kind = renderer::AnalyticSurfaceKind::HalfPlane;
-        surfaces[1].ShapeToWorld.Translation.Z = -0.5F;
         scene.AnalyticSurfaces = {surfaces.GetData(), fixture == Fixture::Blocker ? 2U : 1U};
         const bool isBuilt = isContour == true
                                  ? ludus::testing::screens::BuildRectangle(isPlate, mask.Mask)

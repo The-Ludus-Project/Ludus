@@ -290,29 +290,28 @@ bool TryGetAnalyticEdge(BorrowedView<const AnalyticSurface> surfaces,
     return true;
 }
 bool TryGetContourEdge(BorrowedView<const AnalyticSurface> surfaces,
-                       uint32 surfaceIndex,
-                       uint32 segmentIndex,
+                       ContourEdgeIndex index,
                        AnalyticEdge& outEdge) noexcept
 {
-    if (surfaces.IsValid() == false || surfaceIndex >= surfaces.GetSize())
+    if (surfaces.IsValid() == false || index.SurfaceIndex >= surfaces.GetSize())
     {
         return false;
     }
-    const AnalyticSurface& surface = surfaces[surfaceIndex];
+    const AnalyticSurface& surface = surfaces[index.SurfaceIndex];
     if (surface.Kind != AnalyticSurfaceKind::PlanarMask || IsAnalyticSurfaceValid(surface) == false ||
-        segmentIndex >= surface.Mask.SegmentCount)
+        index.SegmentIndex >= surface.Mask.SegmentCount)
     {
         return false;
     }
-    const format::PlanarMaskSegment& side = surface.Mask.Segments[segmentIndex];
+    const format::PlanarMaskSegment& side = surface.Mask.Segments[index.SegmentIndex];
     const math::Vector3d u = ToDouble(surface.ShapeToWorld.Columns[0]);
     const math::Vector3d v = ToDouble(surface.ShapeToWorld.Columns[1]);
     const math::Vector3d spanWorld = u * (static_cast<float64>(side.EndU) - static_cast<float64>(side.BeginU)) +
                                      v * (static_cast<float64>(side.EndV) - static_cast<float64>(side.BeginV));
     AnalyticEdge edge;
-    edge.Index = surfaceIndex;
+    edge.Index = index.SurfaceIndex;
     edge.SourceId = surface.SourceId;
-    edge.BoundaryId = segmentIndex;
+    edge.BoundaryId = index.SegmentIndex;
     edge.PointWorld = ToDouble(surface.ShapeToWorld.Translation) + u * static_cast<float64>(side.BeginU) +
                       v * static_cast<float64>(side.BeginV);
     edge.LengthWorld = math::Length(spanWorld);

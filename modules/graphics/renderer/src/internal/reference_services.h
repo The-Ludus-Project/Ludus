@@ -82,7 +82,7 @@ constexpr uint32 FINGERPRINT_FINITE_PLATE = 3;
         if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
         {
             const PlanarMask& mask = analytic.Surface.Mask;
-            constexpr usize SEGMENT_BYTES = 2 * 2 * sizeof(float32);
+            constexpr usize SEGMENT_BYTES = sizeof(float32) * 2 * 2;
             bytes +=
                 2 * sizeof(uint32) +
                 (mask.SegmentCount != 0 ? mask.SegmentCount * SEGMENT_BYTES

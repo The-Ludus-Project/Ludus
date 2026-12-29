@@ -141,11 +141,16 @@ struct AnalyticScreenSegment final
                                       foundation::uint32 surfaceIndex,
                                       foundation::uint32 edgeIndex,
                                       AnalyticEdge& outEdge) noexcept;
+/// Location of a directed side in a borrowed analytic surface table.
+struct ContourEdgeIndex final
+{
+    foundation::uint32 SurfaceIndex = INVALID_ANALYTIC_SURFACE; ///< Row of the owning screen.
+    foundation::uint32 SegmentIndex = 0; ///< Zero-based side within that screen's evaluated mask.
+};
 /// Retrieve a directed side for endpoint ownership. PointWorld is the beginning and LengthWorld bounds the tangent.
 /// The surface table is borrowed for the call. Invalid indices, surfaces and unbounded edges leave outEdge unchanged.
 [[nodiscard]] bool TryGetContourEdge(foundation::BorrowedView<const AnalyticSurface> surfaces,
-                                     foundation::uint32 surfaceIndex,
-                                     foundation::uint32 segmentIndex,
+                                     ContourEdgeIndex index,
                                      AnalyticEdge& outEdge) noexcept;
 /// Whether an opaque part of a screen crosses a segment: the CPU mirror of IsSceneScreenSegmentBlocked
 /// (scene_analytic.slang). Spheres and planes are not screens and do not count.
