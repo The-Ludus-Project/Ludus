@@ -70,7 +70,13 @@ format::PlanarMaskBoundaries GetScreenBoundaries(const AnalyticSurface& surface)
 /// Distance in metres from a point to an edge's line.
 float64 MeasureEdgeDistance(const AnalyticEdge& edge, math::Vector3d positionWorld) noexcept
 {
-    const math::Vector3d offsetWorld = math::Cross(positionWorld - edge.PointWorld, edge.TangentWorld);
+    const math::Vector3d deltaWorld = positionWorld - edge.PointWorld;
+    if (edge.LengthWorld > 0)
+    {
+        const float64 along = math::Clamp(math::Dot(deltaWorld, edge.TangentWorld), 0.0, edge.LengthWorld);
+        return math::Length(deltaWorld - edge.TangentWorld * along);
+    }
+    const math::Vector3d offsetWorld = math::Cross(deltaWorld, edge.TangentWorld);
     return std::sqrt(math::Dot(offsetWorld, offsetWorld));
 }
 /// Whether an end of the segment lies on the edge's line. The segment's end is its interval's end plus the margin that
@@ -90,6 +96,34 @@ bool IsWithin(float64 distance, float64 minimum, float64 maximum) noexcept
 {
     return distance >= minimum && distance <= maximum;
 }
+// Use the same half-open crossing rule as FoundationGeometry on the published binary32 vertices.
+bool IsScreenOpen(const AnalyticSurface& surface, float64 u, float64 v) noexcept
+{
+    const PlanarMask& mask = surface.Mask;
+    if (surface.Kind != AnalyticSurfaceKind::PlanarMask || mask.SegmentCount == 0)
+    {
+        return format::IsPlanarMaskOpen(GetScreenBoundaries(surface), u);
+    }
+    bool isOccupied = mask.IsOccupiedAtInfinity;
+    for (uint32 index = 0; index < mask.SegmentCount; ++index)
+    {
+        const format::PlanarMaskSegment& edge = mask.Segments[index];
+        const float64 beginU = static_cast<float64>(edge.BeginU);
+        const float64 beginV = static_cast<float64>(edge.BeginV);
+        const float64 endU = static_cast<float64>(edge.EndU);
+        const float64 endV = static_cast<float64>(edge.EndV);
+        const float64 side = (endU - beginU) * (v - beginV) - (endV - beginV) * (u - beginU);
+        if (side == 0 && (u - beginU) * (u - endU) + (v - beginV) * (v - endV) <= 0)
+        {
+            return false;
+        }
+        if ((beginV > v) != (endV > v) && ((endV > beginV) == (side > 0)))
+        {
+            isOccupied = isOccupied == false;
+        }
+    }
+    return isOccupied == false;
+}
 /// The nearest root over the interval, in units of the world direction.
 bool TryIntersectShape(const AnalyticSurface& surface,
                        math::Vector3d originLocal,
@@ -106,9 +140,9 @@ bool TryIntersectShape(const AnalyticSurface& surface,
         }
         const float64 distance = -originLocal.Z / directionLocal.Z;
         if (IsWithin(distance, minimum, maximum) == false ||
-            (IsAnalyticScreen(surface) == true &&
-             format::IsPlanarMaskOpen(GetScreenBoundaries(surface), originLocal.X + directionLocal.X * distance) ==
-                 true))
+            (IsAnalyticScreen(surface) == true && IsScreenOpen(surface,
+                                                               originLocal.X + directionLocal.X * distance,
+                                                               originLocal.Y + directionLocal.Y * distance) == true))
         {
             return false;
         }
@@ -255,6 +289,38 @@ bool TryGetAnalyticEdge(BorrowedView<const AnalyticSurface> surfaces,
     outEdge = edge;
     return true;
 }
+bool TryGetContourEdge(BorrowedView<const AnalyticSurface> surfaces,
+                       ContourEdgeIndex index,
+                       AnalyticEdge& outEdge) noexcept
+{
+    if (surfaces.IsValid() == false || index.SurfaceIndex >= surfaces.GetSize())
+    {
+        return false;
+    }
+    const AnalyticSurface& surface = surfaces[index.SurfaceIndex];
+    if (surface.Kind != AnalyticSurfaceKind::PlanarMask || IsAnalyticSurfaceValid(surface) == false ||
+        index.SegmentIndex >= surface.Mask.SegmentCount)
+    {
+        return false;
+    }
+    const format::PlanarMaskSegment& side = surface.Mask.Segments[index.SegmentIndex];
+    const math::Vector3d u = ToDouble(surface.ShapeToWorld.Columns[0]);
+    const math::Vector3d v = ToDouble(surface.ShapeToWorld.Columns[1]);
+    const math::Vector3d spanWorld = u * (static_cast<float64>(side.EndU) - static_cast<float64>(side.BeginU)) +
+                                     v * (static_cast<float64>(side.EndV) - static_cast<float64>(side.BeginV));
+    AnalyticEdge edge;
+    edge.Index = index.SurfaceIndex;
+    edge.SourceId = surface.SourceId;
+    edge.BoundaryId = index.SegmentIndex;
+    edge.PointWorld = ToDouble(surface.ShapeToWorld.Translation) + u * static_cast<float64>(side.BeginU) +
+                      v * static_cast<float64>(side.BeginV);
+    edge.LengthWorld = math::Length(spanWorld);
+    edge.TangentWorld = Normalize(spanWorld);
+    edge.OpaqueSideWorld = Normalize(math::Cross(edge.TangentWorld, math::Cross(u, v)));
+    outEdge = edge;
+    return true;
+}
+
 bool IsAnalyticScreenSegmentBlocked(BorrowedView<const AnalyticSurface> surfaces,
                                     const AnalyticScreenSegment& segment,
                                     const AnalyticEdge* ownedOrNull) noexcept
@@ -263,7 +329,9 @@ bool IsAnalyticScreenSegmentBlocked(BorrowedView<const AnalyticSurface> surfaces
     for (usize index = 0; surfaces.IsValid() == true && index < surfaces.GetSize(); ++index)
     {
         AnalyticSurfaceHit unusedHit;
-        if (IsAnalyticScreen(surfaces[index]) == true && (isOwnerExcluded == false || ownedOrNull->Index != index) &&
+        if (IsAnalyticScreen(surfaces[index]) == true &&
+            (isOwnerExcluded == false || ownedOrNull->Index != index ||
+             ownedOrNull->SourceId != surfaces[index].SourceId) &&
             segment.MaxDistanceWorld >= segment.MinDistanceWorld &&
             TryTraceAnalyticSurfaces({&surfaces[index], 1},
                                      segment.OriginWorld,
@@ -283,6 +351,8 @@ const char* DescribePlanarMaskError(PlanarMaskError error) noexcept
     {
         case PlanarMaskError::None:
             return "The mask is valid.";
+        case PlanarMaskError::InvalidContour:
+            return "Provide closed loops of nonzero segments in order, without interval openings.";
         case PlanarMaskError::OpeningCount:
             return "A mask has one or two openings. Set the count to 1 or 2.";
         case PlanarMaskError::Coordinate:

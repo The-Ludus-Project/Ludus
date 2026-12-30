@@ -45,6 +45,26 @@ uint32 TestEdgeLegs(in SceneContext scene, in float32x3 lightWorld, in float32x3
     return bits;
 }
 
+// Cross the screen normally, including the exact stored binary32 rim, both signs and the outside of a plate.
+Ray MakeContourProbe(in uint32 index)
+{
+    const uint32 horizontalCount = 4;
+    const float32 halfWidth = 0.05;
+    const float32 halfHeight = 0.03;
+    const float32 step = 0.001;
+    const float32 outside = 0.11;
+    uint32 column = index % horizontalCount;
+    uint32 row = (index / horizontalCount) % horizontalCount;
+    float32 x = column == 0 ? 0.0 : (column == 1 ? halfWidth : (column == 2 ? halfWidth + step : outside));
+    float32 y = row == 0 ? 0.0 : (row == 1 ? halfHeight : (row == 2 ? halfHeight + step : halfHeight - step));
+    uint32 quadrant = index / (horizontalCount * horizontalCount);
+    Ray ray = 0;
+    ray.OriginWorld = float32x3((quadrant & 1) == 0 ? x : -x, quadrant < 2 ? y : -y, -1.0);
+    ray.DirectionWorld = float32x3(0, 0, 1);
+    ray.MaxDistanceWorld = 2;
+    return ray;
+}
+
 float32x3 QueryMaskCells(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                          in QueryMaskCellsResources resources)
 {
@@ -92,6 +112,11 @@ float32x3 QueryMaskCells(in SceneContext scene, in RayLaunch launch, inout RayQu
         record.Mapping.w = IsScenePlanarMaskOpen(mask, sweptLocal) == true ? 1 : 0;
 
         Ray segment = MakeSegment(footprint.CenterWorld, detector.LightWorld);
+        if (mask.SegmentCount > 0)
+        {
+            segment = MakeContourProbe(launch.WorkItemIndex);
+            record.Mapping.w = IsSceneScreenOpen(mask, segment.OriginWorld.xy) == true ? 1 : 0;
+        }
         record.OriginAndMinimumWorld = float32x4(segment.OriginWorld, segment.MinDistanceWorld);
         record.DirectionAndMaximumWorld = float32x4(segment.DirectionWorld, segment.MaxDistanceWorld);
         SceneScreenEdge none = 0;
@@ -136,12 +161,27 @@ float32x3 ListMaskEdges(in SceneContext scene, in RayLaunch launch, inout RayQue
 {
     uint32 surfaceIndex = launch.WorkItemIndex / EDGES_PER_SURFACE;
     SceneScreenEdge edge = GetSceneScreenEdge(scene, surfaceIndex, launch.WorkItemIndex % EDGES_PER_SURFACE);
+    ScenePlanarMask mask = GetAnalyticSurface(scene, 0).Mask;
+    if (mask.SegmentCount > 0)
+    {
+        edge = GetSceneContourEdge(scene, 0, launch.WorkItemIndex);
+    }
     PlanarMaskEdgeRecord record = 0;
     record.Identity = uint32x4(edge.SurfaceIndex, edge.BoundaryId, edge.SourceId.x, edge.IsValid == true ? 1 : 0);
     record.PointAndBoundaryLocal = float32x4(edge.PointWorld, edge.BoundaryLocal);
     record.TangentAndCountWorld =
         float32x4(edge.TangentWorld, float32(GetSceneScreenEdgeCount(scene, surfaceIndex)));
     record.OpaqueSideWorld = float32x4(edge.OpaqueSideWorld, 0.0);
+    if (mask.SegmentCount > 0 && edge.IsValid == true)
+    {
+        Ray leg = 0;
+        leg.OriginWorld = edge.PointWorld;
+        leg.DirectionWorld = float32x3(0, 0, 1);
+        leg.MaxDistanceWorld = 1;
+        record.PointAndBoundaryLocal.w = edge.LengthWorld;
+        record.TangentAndCountWorld.w = float32(mask.SegmentCount);
+        record.OpaqueSideWorld.w = IsSceneScreenSegmentBlocked(scene, leg, edge) == true ? 1.0 : 0.0;
+    }
     resources.Edges.Store(launch.WorkItemIndex, record);
     return float32x3(0.0);
 }

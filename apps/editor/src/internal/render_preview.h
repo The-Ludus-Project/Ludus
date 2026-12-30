@@ -364,6 +364,9 @@ public:
     /// GUI-thread time, which would stall the Play the author waits for and the replies the game waits for. The view
     /// prepares its current inputs once the game ends.
     [[nodiscard]] bool IsPausedForPlay() const noexcept;
+    /// Reserve the shared device only across ticks of an unfinished monitor submission.
+    /// The primary graph and other captures must yield until its owner finishes or detaches.
+    void SetMonitorSubmissionOpen(bool isOpen) noexcept;
     [[nodiscard]] bool HasOpenViewportSubmission() const noexcept;
     /// Lowest admitted mouse rotation multiplier, relative to the default angular speed.
     static constexpr foundation::float32 MINIMUM_LOOK_SENSITIVITY = 0.1F;
@@ -805,6 +808,7 @@ private:
     bool mHasFrame = false;
     bool mIsPresentationVisible = true;
     bool mIsValidationFrameNeeded = false;
+    bool mIsMonitorSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
     bool mIsHostingPlay = false;
     bool mIsPlayingElsewhere = false;

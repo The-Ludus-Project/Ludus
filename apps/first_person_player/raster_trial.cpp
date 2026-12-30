@@ -6,6 +6,8 @@
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/graphics/renderer/render_graph.hpp>
+#include <ludus/graphics/renderer/scene_shader.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
@@ -18,6 +20,7 @@ namespace
 {
 using namespace foundation;
 namespace rhi = graphics::rhi;
+namespace renderer = graphics::renderer;
 using Status = rhi::RasterStatus;
 constexpr usize WARMUP_FRAMES = 10;
 constexpr usize MEASURED_FRAMES = 100;
@@ -45,6 +48,8 @@ bool WriteSample(rhi::DeviceHandle device, parsing::JsonWriter& inoutWriter) noe
     }
     inoutWriter.Raw(R"({"frameNs":)");
     inoutWriter.Number(frame.DurationNanoseconds);
+    inoutWriter.Raw(R"(,"passCount":)");
+    inoutWriter.Integer(passes.Count);
     inoutWriter.Raw(R"(,"rasterNs":[)");
     bool hasRaster = false;
     for (usize i = 0; i < passes.Count; ++i)
@@ -74,7 +79,10 @@ bool WriteSample(rhi::DeviceHandle device, parsing::JsonWriter& inoutWriter) noe
 }
 } // namespace
 
-bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface, std::string_view directory) noexcept
+bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface,
+                                   std::string_view directory,
+                                   const PlayerScene& scene,
+                                   const renderer::ViewDescription& view) noexcept
 {
     filesystem::WriteDirectory destination;
     Array<uint8> bytes;
@@ -108,13 +116,77 @@ bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface, std::string_view 
             return false;
         }
     }
-    writer.Raw("]}");
+    Array<uint8> pixels;
+    if (readTrialFrame(pixels) == false)
+    {
+        return false;
+    }
+    // Exercise the same saved World, including paint across patch boundaries. Omit revision
+    // promises so the graph has to inspect the replacement even though geometry is unchanged.
+    bool hasCheckedReplacement = false;
+    for (usize index = 0; index < scene.Materials.GetSize(); ++index)
+    {
+        if (scene.Materials[index].TerrainControl.Bytes == nullptr)
+        {
+            continue;
+        }
+        Array<renderer::SceneShaderMaterial> materials;
+        if (materials.TryAddRange(scene.Materials.AsView()) == false)
+        {
+            return false;
+        }
+        materials[index].TerrainSurfaceAtlas = {};
+        renderer::SceneShaderInputs inputs = scene.Inputs;
+        inputs.Materials = materials.AsView();
+        renderer::RenderGraphReport candidate;
+        const uint64 revision = mGraph.GetDrawableSceneRevision();
+        Status status = mGraph.Update(scene.Meshes.AsView(),
+                                      scene.Items.AsView(),
+                                      {&view, 1},
+                                      revision + 1,
+                                      renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                      candidate,
+                                      &inputs);
+        const uint64 start = time::NowTicks();
+        while (status == Status::Pending && time::NowTicks() - start < TIMEOUT)
+        {
+            threading::YieldThread();
+            status = mGraph.Poll();
+        }
+        Array<uint8> retained;
+        if (status != Status::InvalidDescription || mGraph.GetDrawableSceneRevision() != revision ||
+            Present(surface) != Status::Ready || readTrialFrame(retained) == false || (retained == pixels) == false)
+        {
+            return false;
+        }
+        hasCheckedReplacement = true;
+        break;
+    }
+    writer.Raw(R"(],"checkedReplacement":)");
+    writer.Boolean(hasCheckedReplacement);
+    writer.Raw("}");
     std::span<const uint8> report;
+    if (writer.Finish(report) != parsing::ParseStatus::Ok)
+    {
+        return false;
+    }
+    const filesystem::WriteOptions options
+    {
+        .MaxBytes = pixels.GetSize() + report.size(),
+        .Sync = filesystem::SyncPolicy::PublishOnly,
+        .Condition = filesystem::WriteCondition::Missing,
+        .Expected = {},
+    };
+    return destination.Publish("frame.rgba", {pixels.GetData(), pixels.GetSize()}, options).Published == true &&
+           destination.Publish("timings.json", report, options).Published == true;
+}
+
+bool PlayerRenderer::readTrialFrame(Array<uint8>& outPixels) noexcept
+{
     rhi::TextureHandle output;
     rhi::TextureAspect aspect;
-    Array<uint8> pixels;
     const usize rowBytes = static_cast<usize>(mWidth) * content::scene_format::TEXEL_BYTES;
-    if (writer.Finish(report) != parsing::ParseStatus::Ok || pixels.TryResize(rowBytes * mHeight) == false ||
+    if (outPixels.TryResize(rowBytes * mHeight) == false ||
         mGraph.GetExport(mColorResource, output, aspect) != Status::Ready)
     {
         return false;
@@ -151,20 +223,12 @@ bool PlayerRenderer::MeasureRaster(rhi::SurfaceHandle surface, std::string_view 
         }
         const bool isRead =
             status == Status::Ready &&
-            rhi::CopyReadback(mDevice, ticket, pixels.GetData() + y * rowBytes, rows * rowBytes) == Status::Ready;
+            rhi::CopyReadback(mDevice, ticket, outPixels.GetData() + y * rowBytes, rows * rowBytes) == Status::Ready;
         if (rhi::Release(mDevice, ticket) != Status::Ready || isRead == false)
         {
             return false;
         }
     }
-    const filesystem::WriteOptions options
-    {
-        .MaxBytes = pixels.GetSize() + report.size(),
-        .Sync = filesystem::SyncPolicy::PublishOnly,
-        .Condition = filesystem::WriteCondition::Missing,
-        .Expected = {},
-    };
-    return destination.Publish("frame.rgba", {pixels.GetData(), pixels.GetSize()}, options).Published == true &&
-           destination.Publish("timings.json", report, options).Published == true;
+    return true;
 }
 } // namespace ludus::first_person

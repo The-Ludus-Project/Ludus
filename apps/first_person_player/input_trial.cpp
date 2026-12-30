@@ -1,4 +1,5 @@
 #include "input_trial.h"
+#include "player_scene.h"
 #include "player_world.h"
 
 #include <ludus/content/scene_format/playable_world.h>

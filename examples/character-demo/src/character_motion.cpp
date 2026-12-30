@@ -548,16 +548,42 @@ bool CharacterMotion::publish() noexcept
             report.AuthoredSlip = math::Length(math::Vector3{slip.X, 0, slip.Z});
         }
     }
+    beginPresentation();
+    return true;
+}
+
+animation::PoseTrace CharacterMotion::GetTrace() const noexcept
+{
+    return mPlan.GetTrace();
+}
+
+void CharacterMotion::beginPresentation() noexcept
+{
+    if (mHasPalette == false && mReport.Tick > 1)
+    {
+        mReport.LastSkippedTick = mReport.Tick - 1;
+    }
+    mHasPalette = false;
+}
+
+bool CharacterMotion::TryPresent() noexcept
+{
+    if (mReport.Tick == 0)
+    {
+        return false;
+    }
+    const animation::ComponentPose& pose = mIsEditing == true ? mSampler.GetPose() : mPosed;
     for (usize level = 0; level < mAssets.Rig.Levels.GetSize(); ++level)
     {
         if (IsSuccess(animation::TryComputeSkinningPalette(mAssets.Rig.Levels[level].Binding,
-                                                           mPosed,
+                                                           pose,
                                                            {mPalettes[level].GetData(), mPalettes[level].GetSize()}),
                       "Skinning palette") == false)
         {
             return false;
         }
     }
+    mHasPalette = true;
     return true;
 }
 
@@ -576,43 +602,43 @@ bool CharacterMotion::TryPlayEdit(const AnimationEdit& edit) noexcept
     mHasProp = edit.IsWalking == true && edit.CarryWeight > 0;
     mEditTick = 0;
     EditSample sample;
-    mIsEditing = TrySeekEdit(0, sample);
+    mIsEditing = true;
+    if (TrySeekEdit(0, sample) == false)
+    {
+        mIsEditing = false;
+    }
     return mIsEditing;
 }
 
-bool CharacterMotion::TrySeekEdit(float64 seconds, EditSample& outSample) noexcept
+bool CharacterMotion::TrySeekEdit(float64 seconds, EditSample& outSample, bool shouldPresent) noexcept
 {
     EditSample sample;
     if (mSampler.TrySample(mAssets, seconds, sample) == false)
     {
         return false;
     }
-    for (usize level = 0; level < mAssets.Rig.Levels.GetSize(); ++level)
+    ++mReport.Tick;
+    beginPresentation();
+    if (shouldPresent == true && TryPresent() == false)
     {
-        if (animation::TryComputeSkinningPalette(mAssets.Rig.Levels[level].Binding,
-                                                 mSampler.GetPose(),
-                                                 mPalettes[level]) != AnimationStatus::Success)
-        {
-            return false;
-        }
+        return false;
     }
     mMeshToWorld = sample.MeshToWorld;
     // The scene has a fixed draw list. Park the tool below the floor on takes without a prop.
     constexpr float32 BELOW_FLOOR = -2;
     mToolToWorld = mHasProp == true ? sample.ToolToWorld : math::Affine3{ .Translation = {0, BELOW_FLOOR, 0} };
-    ++mReport.Tick;
     outSample = sample;
     return true;
 }
 
-bool CharacterMotion::TryTick(const CharacterInput& input) noexcept
+bool CharacterMotion::TryTick(const CharacterInput& input, bool shouldPresent) noexcept
 {
     if (mIsEditing == true)
     {
         constexpr uint64 PERIOD = static_cast<uint64>(CLIP_SECONDS * TICK_RATE_HERTZ);
         mEditTick = (mEditTick + 1) % PERIOD;
         EditSample sample;
-        return TrySeekEdit(static_cast<float64>(mEditTick) * TICK_SECONDS, sample);
+        return TrySeekEdit(static_cast<float64>(mEditTick) * TICK_SECONDS, sample, shouldPresent);
     }
     StaticArray<bool, STATE_COUNT> requests{};
     CharacterState target = mReport.State;
@@ -633,7 +659,8 @@ bool CharacterMotion::TryTick(const CharacterInput& input) noexcept
     const bool isAimReady = STATES[ToIndex(mReport.State)].Hold == Motion::Aim && mReport.StateWeight >= 1;
     const bool shouldPulse = input.ShouldFire == true && isAimReady == true && mCooldownTicks == 0;
     mCooldownTicks = shouldPulse == true ? FIRE_COOLDOWN_TICKS : mCooldownTicks - (mCooldownTicks > 0 ? 1 : 0);
-    return solveBody(shouldPulse) == true && solveSupportHand() == true && publish() == true;
+    return solveBody(shouldPulse) == true && solveSupportHand() == true && publish() == true &&
+           (shouldPresent == false || TryPresent() == true);
 }
 
 const content::procedural::HumanRig& CharacterMotion::GetRig() const noexcept
@@ -642,6 +669,10 @@ const content::procedural::HumanRig& CharacterMotion::GetRig() const noexcept
 }
 BorrowedView<const math::Affine3> CharacterMotion::GetPalette(usize level) const noexcept
 {
+    if (mHasPalette == false)
+    {
+        return {nullptr, 0};
+    }
     return {mPalettes[level].GetData(), mPalettes[level].GetSize()};
 }
 BorrowedView<const math::Affine3> CharacterMotion::GetJoints() const noexcept
