@@ -320,4 +320,83 @@ QJsonObject MakeCameraReport(const ResolvedWorldCamera& camera, bool isLensAppli
         {QStringLiteral("resolved"), resolved},
     };
 }
+
+graphics::renderer::CameraApertureSettings MakeCameraApertureSettings(const ResolvedWorldCamera& camera,
+                                                                      graphics::renderer::CameraApertureMode mode,
+                                                                      float64 sensorWavelengthMetres,
+                                                                      float64 sceneComparisonWavelengthMetres,
+                                                                      float64 worldMetresPerUnit)
+{
+    const camera::CameraOptics& optics = camera.Resolution.Optics;
+    const float64 toMetres = graphics::renderer::CAMERA_MILLIMETRES_TO_METRES;
+    graphics::renderer::CameraApertureSettings settings;
+    settings.Mode = mode;
+    settings.ApertureDiameterMetres = static_cast<float64>(optics.ApertureDiameter) * worldMetresPerUnit;
+    settings.FocalLengthMetres = static_cast<float64>(optics.FocalLengthMillimetres) * toMetres;
+    settings.GateWidthMetres = static_cast<float64>(optics.GateWidthMillimetres) * toMetres;
+    settings.GateHeightMetres = static_cast<float64>(optics.GateHeightMillimetres) * toMetres;
+    settings.BladeCount = optics.ApertureBladeCount;
+    settings.BladeRotationRadians = static_cast<float64>(optics.ApertureBladeRotation);
+    settings.IsFocusedAtInfinity = optics.IsFocusedAtInfinity;
+    settings.FocusDistanceMetres = static_cast<float64>(optics.FocusDistance) * worldMetresPerUnit;
+    settings.SensorWavelengthMetres = sensorWavelengthMetres;
+    settings.SceneComparisonWavelengthMetres = sceneComparisonWavelengthMetres;
+    return settings;
+}
+
+QJsonObject MakeCameraApertureReport(const graphics::renderer::CameraApertureSettings& settings,
+                                     const graphics::renderer::CameraApertureGeometry& geometry,
+                                     const graphics::renderer::CameraApertureMetrics& metrics)
+{
+    QString modeName = QStringLiteral("bypass");
+    if (settings.Mode == graphics::renderer::CameraApertureMode::IntensityMean)
+    {
+        modeName = QStringLiteral("intensity_mean");
+    }
+    else if (settings.Mode == graphics::renderer::CameraApertureMode::RandomizedPhaseEnsemble)
+    {
+        modeName = QStringLiteral("randomized_phase_ensemble");
+    }
+    else if (settings.Mode == graphics::renderer::CameraApertureMode::EqualPhaseControl)
+    {
+        modeName = QStringLiteral("equal_phase_control");
+    }
+    constexpr foundation::int32 OUTPUT_IDENTITY_BASE = 16; // ludus-style: magic-number hex base
+    return {
+        {QStringLiteral("format"), QStringLiteral("ludus.camera_aperture_diffraction")},
+        {QStringLiteral("version"), static_cast<qint64>(graphics::renderer::CAMERA_APERTURE_PROFILE_VERSION)},
+        {QStringLiteral("mode"), modeName},
+        {QStringLiteral("aperture_diameter_m"), settings.ApertureDiameterMetres},
+        {QStringLiteral("focal_length_m"), settings.FocalLengthMetres},
+        {QStringLiteral("gate_m"), QJsonArray{settings.GateWidthMetres, settings.GateHeightMetres}},
+        {QStringLiteral("f_number"), geometry.FNumber},
+        {QStringLiteral("blade_count"), static_cast<qint64>(settings.BladeCount)},
+        {QStringLiteral("blade_rotation_radians"), settings.BladeRotationRadians},
+        {QStringLiteral("sensor_wavelength_m"), settings.SensorWavelengthMetres},
+        {QStringLiteral("scene_comparison_wavelength_m"), settings.SceneComparisonWavelengthMetres},
+        {QStringLiteral("extent"),
+         QJsonArray{static_cast<qint64>(geometry.Width), static_cast<qint64>(geometry.Height)}},
+        {QStringLiteral("pixel_pitch_m"), QJsonArray{geometry.PixelPitchXMetres, geometry.PixelPitchYMetres}},
+        {QStringLiteral("airy_first_minimum_m"), geometry.AiryFirstMinimumMetres},
+        {QStringLiteral("pupil_resolution"), static_cast<qint64>(settings.PupilResolution)},
+        {QStringLiteral("kernel_radius_pixels"), static_cast<qint64>(settings.KernelRadiusPixels)},
+        {QStringLiteral("pixel_subsamples"), static_cast<qint64>(settings.PixelSubsamples)},
+        {QStringLiteral("realization_count"), static_cast<qint64>(metrics.RealizationCount)},
+        {QStringLiteral("seed"), QString::number(static_cast<qulonglong>(metrics.Seed))},
+        {QStringLiteral("output_identity"),
+         QString::number(static_cast<qulonglong>(metrics.OutputIdentity), OUTPUT_IDENTITY_BASE)},
+        {QStringLiteral("input_energy"), metrics.InputEnergy},
+        {QStringLiteral("output_frame_energy"), metrics.OutputFrameEnergy},
+        {QStringLiteral("frame_edge_loss_energy"), metrics.FrameEdgeLossEnergy},
+        {QStringLiteral("frame_edge_loss_fraction"), metrics.FrameEdgeLossFraction},
+        {QStringLiteral("kernel_retained_energy"), metrics.KernelRetainedEnergy},
+        {QStringLiteral("kernel_truncated_energy"), metrics.KernelTruncatedEnergy},
+        {QStringLiteral("psf_build_ns"), static_cast<qint64>(metrics.PsfBuildNanoseconds)},
+        {QStringLiteral("execute_ns"), static_cast<qint64>(metrics.ExecuteNanoseconds)},
+        {QStringLiteral("readback_ns"), static_cast<qint64>(metrics.ReadbackNanoseconds)},
+        {QStringLiteral("peak_scratch_bytes"), static_cast<qint64>(metrics.PeakScratchBytes)},
+        {QStringLiteral("device_buffer_bytes"), static_cast<qint64>(metrics.DeviceBufferBytes)},
+        {QStringLiteral("host_output_bytes"), static_cast<qint64>(metrics.HostOutputBytes)},
+    };
+}
 } // namespace ludus::editor

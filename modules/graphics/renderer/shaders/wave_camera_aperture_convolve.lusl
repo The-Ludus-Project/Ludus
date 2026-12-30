@@ -1,0 +1,72 @@
+// Zero-padded linear 2D convolution of floating-point linear radiance with the normalized
+// camera aperture intensity PSF (design #3802, #3803). Never wraps around image boundaries;
+// records exact per-pixel energy that falls outside the [0, width) x [0, height) frame without atomics.
+//
+// parameters[0] = uint32x4(width, height, kernelRadius, kernelSide)
+// inputColors[y * width + x] = (r, g, b, _)   (pre-exposure, pre-ToneMap scene-linear RGB)
+// psf[ky * kernelSide + kx]  = (ampReal, ampImag, intensity, 0)
+// outputColors[y * width + x] = (r, g, b, float32(pixelIndex))
+// edgeLossOut[y * width + x]  = (lostR, lostG, lostB, outOfFrameWeight)
+#include "foundation_math.luslh"
+#include "wave_camera_aperture_layout.luslh"
+
+StructuredBuffer<uint32x4> parameters;
+StructuredBuffer<float32x4> inputColors;
+StructuredBuffer<float32x4> psf;
+RWStructuredBuffer<float32x4> outputColors;
+RWStructuredBuffer<float32x4> edgeLossOut;
+
+[stage(compute), threads(LUDUS_CAMERA_APERTURE_GROUP_SIZE, LUDUS_CAMERA_APERTURE_GROUP_SIZE, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32x4 info = parameters[0];
+    uint32 width = info.x;
+    uint32 height = info.y;
+    uint32 kernelRadius = info.z;
+    uint32 kernelSide = info.w;
+    uint32 outputX = dispatchThreadId.x;
+    uint32 outputY = dispatchThreadId.y;
+    if (outputX >= width || outputY >= height)
+    {
+        return;
+    }
+
+    int32 radius = int32(kernelRadius);
+    int32 widthSigned = int32(width);
+    int32 heightSigned = int32(height);
+    int32 outXSigned = int32(outputX);
+    int32 outYSigned = int32(outputY);
+
+    float32x3 sumColor = float32x3(0.0);
+    float32 outOfFrameWeight = 0.0;
+
+    for (uint32 ky = 0; ky < kernelSide; ++ky)
+    {
+        int32 dy = int32(ky) - radius;
+        int32 sourceY = outYSigned - dy;
+        int32 destY = outYSigned + dy;
+        bool isSourceYInside = sourceY >= 0 && sourceY < heightSigned;
+        bool isDestYOutside = destY < 0 || destY >= heightSigned;
+        for (uint32 kx = 0; kx < kernelSide; ++kx)
+        {
+            int32 dx = int32(kx) - radius;
+            float32 weight = psf[ky * kernelSide + kx].z;
+            int32 sourceX = outXSigned - dx;
+            if (isSourceYInside == true && sourceX >= 0 && sourceX < widthSigned)
+            {
+                float32x3 sourceRgb = inputColors[uint32(sourceY) * width + uint32(sourceX)].xyz;
+                sumColor += sourceRgb * weight;
+            }
+            int32 destX = outXSigned + dx;
+            if (isDestYOutside == true || destX < 0 || destX >= widthSigned)
+            {
+                outOfFrameWeight += weight;
+            }
+        }
+    }
+
+    uint32 pixelIndex = outputY * width + outputX;
+    float32x3 ownInputRgb = inputColors[pixelIndex].xyz;
+    outputColors[pixelIndex] = float32x4(sumColor, float32(pixelIndex));
+    edgeLossOut[pixelIndex] = float32x4(ownInputRgb * outOfFrameWeight, outOfFrameWeight);
+}

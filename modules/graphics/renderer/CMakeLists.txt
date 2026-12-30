@@ -75,7 +75,8 @@ target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terra
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
     renderer_composite renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
     renderer_point_neighbors renderer_light_transformer_encoder renderer_light_transformer_decoder
-    renderer_light_transformer_encoded_queries renderer_script_writes renderer_script_sum)
+    renderer_light_transformer_encoded_queries renderer_script_writes renderer_script_sum
+    wave_camera_aperture_psf wave_camera_aperture_convolve wave_camera_aperture_ensemble)
 # Minimal SDK builds can omit offline shader tools and reject explicit atmosphere requests.
 if(LUDUS_SLANG_COMPILER)
     # The deferred GI trial runs on Metal and Vulkan. The Windows shader path
@@ -103,7 +104,7 @@ else()
     ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
         renderer_skin_blur renderer_skin_composite renderer_atmosphere_display)
 endif()
-target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
+target_sources(ludus_graphics_renderer PRIVATE src/wave_tracing.cpp src/wave_camera_aperture.cpp src/wave_scene_queries.cpp src/wave_connection.cpp
     src/wave_edge_diffraction.cpp src/wave_sampling.cpp src/wave_polarization.cpp
     src/wave_fraunhofer_diffraction.cpp src/spectral_sensor.cpp src/scene_edge_hit.cpp
     src/scene_edge_visibility.cpp src/virtual_detector.cpp src/optical_slice.cpp)
@@ -155,6 +156,8 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/external_input.hpp
     include/ludus/graphics/renderer/scene_participation.hpp
     include/ludus/graphics/renderer/wave_tracing.hpp
+    include/ludus/graphics/renderer/wave_camera_aperture.hpp
+    include/ludus/graphics/renderer/wave_camera_aperture_layout.h
     include/ludus/graphics/renderer/render_graph.hpp
     include/ludus/graphics/renderer/render_graph_activation.hpp
     include/ludus/graphics/renderer/render_graph_capture.hpp
@@ -230,6 +233,10 @@ install(FILES
     include/ludus/graphics/renderer/scene_shader_layout.luslh
     include/ludus/graphics/renderer/virtual_detector_layout.luslh
     include/ludus/graphics/renderer/deferred_layout.luslh
+    include/ludus/graphics/renderer/wave_camera_aperture_layout.luslh
+    shaders/wave_camera_aperture_psf.lusl
+    shaders/wave_camera_aperture_convolve.lusl
+    shaders/wave_camera_aperture_ensemble.lusl
     include/ludus/graphics/renderer/detail/deferred_binding_slots.luslh
     shaders/renderer_deferred_fullscreen.luslh
     shaders/skin_diffusion_layout.luslh
@@ -556,6 +563,7 @@ if(LUDUS_BUILD_TESTS)
         tests/shadow_occlusion_oracle_tests.cpp
         tests/texture_mip_chain_tests.cpp
         tests/wave_tracing_tests.cpp
+        tests/wave_camera_aperture_tests.cpp
         tests/wave_scene_queries_tests.cpp
         tests/wave_fft_tests.cpp
         tests/wave_edge_diffraction_tests.cpp
@@ -2023,6 +2031,27 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         "    set_tests_properties(\${LUDUS_WAVE_GRAPH_CASES} PROPERTIES LABELS \"${renderer_reference_labels}\")\n"
         "endif()\n")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${wave_graph_labels_file}")
+    if(LUDUS_SLANG_COMPILER)
+        add_executable(ludus_wave_camera_aperture_gpu_tests tests/wave_camera_aperture_gpu_tests.cpp)
+        target_link_libraries(ludus_wave_camera_aperture_gpu_tests PRIVATE Ludus::FoundationThreading
+            Ludus::GraphicsRenderer Ludus::FoundationFilesystem Ludus::FoundationTime Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_wave_camera_aperture_gpu_tests)
+        ludus_enable_test_exceptions(ludus_wave_camera_aperture_gpu_tests)
+        ludus_add_software_vulkan_thread_stack(ludus_wave_camera_aperture_gpu_tests)
+        ludus_compile_renderer_shaders(TARGET ludus_wave_camera_aperture_gpu_tests SHADERS
+            renderer_composite wave_camera_aperture_psf wave_camera_aperture_convolve wave_camera_aperture_ensemble)
+        set(wave_camera_aperture_scene_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/wave_camera_aperture_scene")
+        ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/wave_tracing"
+            "${wave_camera_aperture_scene_staged}")
+        ludus_compile_render_graph(TARGET ludus_wave_camera_aperture_gpu_tests NAME wave_camera_aperture_scene
+            MANIFEST "${wave_camera_aperture_scene_staged}/main.lushader.json" RUNTIME_PACKAGE)
+        cmake_path(GET wave_camera_aperture_scene_RUNTIME_PACKAGE PARENT_PATH wave_camera_aperture_scene_directory)
+        target_compile_definitions(ludus_wave_camera_aperture_gpu_tests PRIVATE
+            LUDUS_WAVE_SCENE_TEMPLATE_DIRECTORY="${wave_camera_aperture_scene_directory}")
+        add_test(NAME ludus_wave_camera_aperture_gpu_tests COMMAND ludus_wave_camera_aperture_gpu_tests)
+        set_tests_properties(ludus_wave_camera_aperture_gpu_tests PROPERTIES
+            LABELS "${renderer_reference_labels}" TIMEOUT ${renderer_test_template_timeout_seconds} SKIP_RETURN_CODE 4)
+    endif()
     add_executable(ludus_metropolis_graph_tests tests/metropolis_graph_tests.cpp)
     target_link_libraries(ludus_metropolis_graph_tests PRIVATE Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Catch2::Catch2WithMain)

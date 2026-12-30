@@ -1,0 +1,113 @@
+// Seeded randomized-phase ensemble and equal-phase negative control on identical frozen linear
+// input and complex amplitude PSF (design #3802, #3803).
+// Reuses FoundationMath Philox4x32-10 (SampleRandomFloat01) so CPU and GPU draw identical phases.
+//
+// parameters[0] = uint32x4(width, height, kernelRadius, kernelSide)
+// parameters[1] = uint32x4(realizationCount, mode, randomKeyLow, randomKeyHigh)
+// inputColors[y * width + x] = (r, g, b, _)
+// psf[ky * kernelSide + kx]  = (ampReal, ampImag, intensity, 0)
+// meanOut[y * width + x]     = (meanR, meanG, meanB, float32(realizationCount))
+// varianceOut[y * width + x] = (varR, varG, varB, standardErrorMean)
+//
+// Thanks to Yuxiang Sun, Gladimir V. G. Baranoski, Frank Fan and Scott Steinfield,
+// "A Phasor-based Camera-Space Construction for Making Radiometric Accumulation Assumptions Explicit",
+// EGSR 2026, https://doi.org/10.2312/sr.20261012, section 4.3, Eqs. 8-9.
+#include "foundation_math.luslh"
+#include "wave_camera_aperture_layout.luslh"
+
+StructuredBuffer<uint32x4> parameters;
+StructuredBuffer<float32x4> inputColors;
+StructuredBuffer<float32x4> psf;
+RWStructuredBuffer<float32x4> meanOut;
+RWStructuredBuffer<float32x4> varianceOut;
+
+[stage(compute), threads(LUDUS_CAMERA_APERTURE_GROUP_SIZE, LUDUS_CAMERA_APERTURE_GROUP_SIZE, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32x4 info = parameters[0];
+    uint32x4 run = parameters[1];
+    uint32 width = info.x;
+    uint32 height = info.y;
+    uint32 kernelRadius = info.z;
+    uint32 kernelSide = info.w;
+    uint32 realizationCount = run.x;
+    uint32 mode = run.y;
+    uint32x2 randomKey = uint32x2(run.z, run.w);
+
+    uint32 outputX = dispatchThreadId.x;
+    uint32 outputY = dispatchThreadId.y;
+    if (outputX >= width || outputY >= height || realizationCount == 0)
+    {
+        return;
+    }
+
+    int32 radius = int32(kernelRadius);
+    int32 widthSigned = int32(width);
+    int32 heightSigned = int32(height);
+    int32 outXSigned = int32(outputX);
+    int32 outYSigned = int32(outputY);
+    bool isEqualPhase = mode == LUDUS_CAMERA_APERTURE_MODE_EQUAL_PHASE_CONTROL;
+    uint32 activeRealizations = isEqualPhase == true ? 1 : realizationCount;
+
+    float32x3 mean = float32x3(0.0);
+    float32x3 m2 = float32x3(0.0);
+
+    for (uint32 realization = 0; realization < activeRealizations; ++realization)
+    {
+        float32x2 fieldR = float32x2(0.0);
+        float32x2 fieldG = float32x2(0.0);
+        float32x2 fieldB = float32x2(0.0);
+
+        for (uint32 ky = 0; ky < kernelSide; ++ky)
+        {
+            int32 dy = int32(ky) - radius;
+            int32 sourceY = outYSigned - dy;
+            if (sourceY < 0 || sourceY >= heightSigned)
+            {
+                continue;
+            }
+            for (uint32 kx = 0; kx < kernelSide; ++kx)
+            {
+                int32 dx = int32(kx) - radius;
+                int32 sourceX = outXSigned - dx;
+                if (sourceX < 0 || sourceX >= widthSigned)
+                {
+                    continue;
+                }
+                uint32 sourceIndex = uint32(sourceY) * width + uint32(sourceX);
+                float32x3 energyRgb = max(inputColors[sourceIndex].xyz, float32x3(0.0));
+                if (energyRgb.x == 0.0 && energyRgb.y == 0.0 && energyRgb.z == 0.0)
+                {
+                    continue;
+                }
+                float32x2 phasor = float32x2(1.0, 0.0);
+                if (isEqualPhase == false)
+                {
+                    RandomAddress address = MakeRandomAddress(uint32x2(sourceIndex, 0), realization, 0);
+                    float32 phi = TAU * SampleRandomFloat01(randomKey, address);
+                    phasor = float32x2(cos(phi), sin(phi));
+                }
+                float32x2 kernelField = psf[ky * kernelSide + kx].xy;
+                float32x2 propagated = float32x2(phasor.x * kernelField.x - phasor.y * kernelField.y,
+                                                 phasor.x * kernelField.y + phasor.y * kernelField.x);
+                float32x3 ampRgb = sqrt(energyRgb);
+                fieldR += propagated * ampRgb.x;
+                fieldG += propagated * ampRgb.y;
+                fieldB += propagated * ampRgb.z;
+            }
+        }
+
+        float32x3 intensity = float32x3(dot(fieldR, fieldR), dot(fieldG, fieldG), dot(fieldB, fieldB));
+        float32x3 delta = intensity - mean;
+        mean += delta / float32(realization + 1);
+        float32x3 delta2 = intensity - mean;
+        m2 += delta * delta2;
+    }
+
+    float32x3 variance = activeRealizations > 1 ? m2 / float32(activeRealizations - 1) : float32x3(0.0);
+    float32 avgVariance = (variance.x + variance.y + variance.z) * (1.0 / 3.0);
+    float32 standardError = activeRealizations > 1 ? sqrt(avgVariance / float32(activeRealizations)) : 0.0;
+    uint32 pixelIndex = outputY * width + outputX;
+    meanOut[pixelIndex] = float32x4(mean, float32(activeRealizations));
+    varianceOut[pixelIndex] = float32x4(variance, standardError);
+}

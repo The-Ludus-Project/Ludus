@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/camera/physical_camera.hpp>
+#include <ludus/graphics/renderer/wave_camera_aperture.hpp>
 
 #include <QJsonObject>
 #include <QString>
@@ -88,4 +89,23 @@ FollowWorldCameraFov(const FittedStartView& previous, const FittedStartView& cur
 /// Capture metadata: the settings record with its world scale, the values resolved from it and the fitted aspect.
 /// @param isLensApplied Whether the capture traced its rays through the resolved aperture.
 [[nodiscard]] QJsonObject MakeCameraReport(const ResolvedWorldCamera& camera, bool isLensApplied);
+
+/// Build camera aperture diffraction inputs from a resolved World camera for a specific capture extent.
+/// Converts CameraOptics millimetres to metres without declaring separate lens fields.
+/// @param camera Resolved World camera supplying pupil diameter, blades, rotation, focal length and gate size.
+/// @param mode Requested sensor mode (Bypass preserves pinhole output).
+/// @param sensorWavelengthMetres Physical monochromatic sensor wavelength in metres.
+/// @param sceneComparisonWavelengthMetres Optional scaled scene comparison wavelength in metres (0 when unscaled).
+/// @param worldMetresPerUnit World-unit scale converting CameraOptics::ApertureDiameter to metres.
+[[nodiscard]] graphics::renderer::CameraApertureSettings
+MakeCameraApertureSettings(const ResolvedWorldCamera& camera,
+                           graphics::renderer::CameraApertureMode mode,
+                           foundation::float64 sensorWavelengthMetres,
+                           foundation::float64 sceneComparisonWavelengthMetres,
+                           foundation::float64 worldMetresPerUnit);
+
+/// Capture metadata for an in-focus camera aperture diffraction run beside its base camera report.
+[[nodiscard]] QJsonObject MakeCameraApertureReport(const graphics::renderer::CameraApertureSettings& settings,
+                                                   const graphics::renderer::CameraApertureGeometry& geometry,
+                                                   const graphics::renderer::CameraApertureMetrics& metrics);
 } // namespace ludus::editor

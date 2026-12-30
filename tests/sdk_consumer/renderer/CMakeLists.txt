@@ -588,6 +588,7 @@ if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../external_inputs external-inputs)
     # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
     add_subdirectory(../diffraction_worlds diffraction-worlds)
+    add_subdirectory(../wave_camera_aperture wave-camera-aperture)
     add_executable(ludus_sdk_ray_storage_consumer ../ray_storage.cpp)
     target_link_libraries(ludus_sdk_ray_storage_consumer PRIVATE Ludus::GraphicsRenderer Ludus::FoundationFilesystem
         Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)

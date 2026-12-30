@@ -17725,6 +17725,74 @@ replacement light source.
   one locally. Linear capture data retains that range; RGBA8 presentation clips
   values above one.
 
+### In-focus camera aperture diffraction
+
+The Wave Tracing graph keeps its default **Optical**, **Geometric** and
+**Transmission** outputs unchanged and adds an opt-in sensor stage
+(`CameraApertureGpuSession`, declared in
+`ludus/graphics/renderer/wave_camera_aperture.hpp`) for a single in-focus plane
+under monochromatic, spatially incoherent illumination (design
+[#3802](https://github.com/The-Ludus-Project/Ludus/issues/3802), implementation
+[#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)). Scene-side
+diffraction stays in the transport stage (`WT_OPTICAL_CONNECTION`).
+
+- **Physical camera inputs.** Populate `CameraApertureSettings` from
+  `CameraOptics` (via `MakeCameraApertureSettings` in the Editor), converting
+  millimetres to metres without declaring separate lens parameters.
+  `SensorWavelengthMetres` is always the physical sensor wavelength in metres
+  (100 nm–10 µm), recorded separately from any scaled
+  `SceneComparisonWavelengthMetres` used by scene edge diffraction.
+- **Admitted profile.** `CameraApertureMode::Bypass` (default, zero aperture
+  diameter) copies pre-exposure linear pixels through untouched. Active modes
+  admit circular (`BladeCount == 0`) and inscribed regular hexagonal
+  (`BladeCount == 6`, rotated by `BladeRotationRadians` from camera `+X` toward
+  `+Y`) pupils only. Unsupported blade counts, nonpositive focal length or gate
+  dimensions, out-of-range wavelengths, phase undersampling (pupil cell advance
+  exceeding π/2 at the kernel corner) and scratch-budget overruns return an
+  explicit `CameraApertureProblem` with a concrete repair message while
+  `CameraApertureGpuSession` retains its prior accepted output intact.
+- **Radiometric measure and normalization.** Input pixels are pre-exposure,
+  pre-`ToneMap` scene-linear RGB radiance (for example from
+  `RenderGraphCapture::GetPixels()`). The PSF shader
+  (`wave_camera_aperture_psf.lusl`) integrates complex pupil amplitudes by
+  midpoint quadrature, squares the magnitude and divides by Parseval's exact
+  uncropped energy `PupilArea * (wavelength * focalLength)^2` before cropping.
+  Multiplying by the physical pixel area `PixelPitchX * PixelPitchY`
+  (`GateWidth / Width` by `GateHeight / Height`) produces dimensionless kernel
+  tap weights. Resizing changes pixel pitch against a fixed optical pattern;
+  changing the f-number changes the pattern itself.
+- **Linear convolution and edge loss.** `wave_camera_aperture_convolve.lusl`
+  applies zero-padded linear 2D convolution into a separate output buffer
+  without circular wraparound and records per-pixel energy falling outside the
+  frame (`FrameEdgeLossEnergy`, `FrameEdgeLossFraction`) alongside kernel
+  truncation loss (`KernelTruncatedEnergy`). Apply linear exposure and
+  `ToneMap` exactly once afterwards.
+- **Ensemble and negative control.** `wave_camera_aperture_ensemble.lusl`
+  propagates the identical frozen linear input through the complex amplitude PSF
+  using Philox4x32-10 (`SampleRandomFloat01`, matching the CPU oracle in
+  `EvaluateCameraApertureEnsembleCpu`). `RandomizedPhaseEnsemble` averages
+  squared magnitudes across independent random phases; `EqualPhaseControl`
+  assigns zero phase to verify that coherent addition fails incoherent
+  additivity.
+- **History reset and caching.** `ShouldResetCameraApertureHistory` compares
+  `CameraApertureHistoryKey` (settings, width and height). Any pupil edit,
+  rotation, wavelength, sampling change or resize invalidates and rebuilds the
+  GPU PSF cache; repeated runs with unchanged parameters reuse it.
+- **Shader recipes and SDK.** Compile `wave_camera_aperture_psf`,
+  `wave_camera_aperture_convolve` and `wave_camera_aperture_ensemble` through
+  `ludus_compile_renderer_shaders`. No CPU fallback is ever selected on GPU
+  failure.
+
+![In-focus camera aperture diffraction on Apple M5 Metal](../assets/renderer/camera-aperture-diffraction.png)
+
+*Apple M5 Metal output (`64×64`, `f = 50 mm`, `120 µm` gate, `550 nm` sensor
+wavelength, `log10` stretch over 4 decades): circular Airy responses at `f/8`
+and `f/16`, regular hexagonal spikes at `0°` and rotated `30°`, two unequal
+point sources under incoherent intensity mean, equal-phase negative control
+showing interference fringes, 256-realization Philox4x32-10 randomized-phase
+ensemble (`seed = 3803`), and the square-root magnitude of
+`|equal phase − mean|` (`max 2.8041e-2` versus `8.1841e-4` for the ensemble).*
+
 `WT_PATH_VERTICES` defaults to three surface scattering vertices, with a maximum
 of eight. Every vertex uses the current material's scattering model, including
 normal maps, diffuse, rough conductor, coated diffuse and glass inputs. Finite point,

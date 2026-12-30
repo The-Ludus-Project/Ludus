@@ -336,8 +336,9 @@ The camera keeps all its paths and the experiment exports power separately.
 
 ### Camera aperture diffraction in Wave Tracing
 
-**Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
+**Implemented on Apple M5 Metal** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
 · [First implementation #3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)
+· [Vulkan, D3D12 and WebGPU follow-up #4699](https://github.com/The-Ludus-Project/Ludus/issues/4699)
 
 What changes when the camera pupil turns while the scene stays still?
 Keep diffraction by scene edges in Wave Tracing. Give the camera a separate,
