@@ -1063,6 +1063,16 @@ int main(int argc, char** argv)
                      "LUDUS_REFERENCE_BENCHMARK_OPTICAL_CONNECTION must be utd, fraunhofer or angular-spectrum\n");
         return 1;
     }
+    const char* vndfOrNull = std::getenv("LUDUS_REFERENCE_BENCHMARK_VNDF");
+    if (vndfOrNull != nullptr && std::strcmp(vndfOrNull, "spherical-cap") == 0)
+    {
+        description.VisibleNormalProposal = rr::ReferenceVisibleNormalProposal::SphericalCap;
+    }
+    else if (vndfOrNull != nullptr && std::strcmp(vndfOrNull, "disk-warp") != 0)
+    {
+        std::fprintf(stderr, "LUDUS_REFERENCE_BENCHMARK_VNDF must be disk-warp or spherical-cap\n");
+        return 1;
+    }
     resources::SceneDefinition scene;
     const std::string_view sceneName = argv[1];
     if (sceneName.starts_with(CORNELL_PREFIX) == true)

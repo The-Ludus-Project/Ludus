@@ -1,6 +1,7 @@
 // Hand-checked resolution, event and command rules of Ludus::GameplayWeather.
 #include <ludus/content/weather/climate_cook.h>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -50,7 +51,7 @@ struct ClimateBuilder
         Schedules.Add({ .Id = id, .Entries = {}, .LoopStartEntry = loopStart });
     }
 
-    Climate Build()
+    Climate Build(uint32 ticksPerSecond = TICKS_PER_SECOND)
     {
         for (usize i = 0; i < Schedules.GetSize(); ++i)
         {
@@ -60,7 +61,7 @@ struct ClimateBuilder
         {
             .Id = 1,
             .Revision = 1,
-            .TicksPerSecond = TICKS_PER_SECOND,
+            .TicksPerSecond = ticksPerSecond,
             .DomainWorld = { .MinimumX = -1000.0, .MinimumZ = -1000.0, .MaximumX = 1000.0, .MaximumZ = 1000.0 },
             .DefaultScheduleId = DefaultScheduleId,
             .Presets = {Presets.GetData(), Presets.GetSize()},
@@ -373,6 +374,55 @@ TEST_CASE("An interruption continues from the current weight and values at every
     CHECK(Temperature(simulation, 0.0, 0.0) == 15000);
     (void)Advance(simulation, 5);
     CHECK(Temperature(simulation, 0.0, 0.0) == 10000);
+}
+
+TEST_CASE("Snow saved at a faster clock is incompatible with a slower climate", "[weather][state][snow]")
+{
+    ClimateBuilder builder;
+    cook::WeatherPresetSource storm = MakeTemperaturePreset(1, -5);
+    storm.PrecipitationMillimetresPerHour = 500;
+    builder.Presets.Add(storm);
+    builder.AddSchedule(1, {{ .PresetId = 1, .HoldTicks = 100 }});
+    WeatherSimulation original = Mount(builder.Build());
+    (void)Advance(original, 72);
+    REQUIRE(original.GetState().Snow == GetSnowCapacity(TICKS_PER_SECOND));
+    Array<uint8> saved;
+    REQUIRE(original.TrySaveState(saved) == WeatherSimulationStatus::Success);
+
+    constexpr uint32 SLOW_RATE = format::MIN_TICKS_PER_SECOND;
+    WeatherSimulation slower;
+    REQUIRE(WeatherSimulation::TryMount(builder.Build(SLOW_RATE), SLOW_RATE, 0, slower) ==
+            WeatherSimulationStatus::Success);
+    CHECK(slower.TryLoadState(saved.AsView()) == WeatherSimulationStatus::IncompatibleClimate);
+    CHECK(slower.GetTick() == 0);
+    CHECK(slower.GetState().Snow == 0);
+}
+
+TEST_CASE("A temperature-only blend partitions the resolved rate before the next tick", "[weather][snow]")
+{
+    ClimateBuilder builder;
+    cook::WeatherPresetSource cold = MakeTemperaturePreset(1, -4);
+    cold.PrecipitationMillimetresPerHour = 8;
+    builder.Presets.Add(cold);
+    builder.Presets.Add(MakeTemperaturePreset(2, 2));
+    builder.AddSchedule(1, {{ .PresetId = 1, .HoldTicks = 100 }});
+    WeatherSimulation simulation = Mount(builder.Build());
+    WeatherOverrideCommand warm = Begin(1, 1, 2, 4, 0, 0);
+    warm.ChannelGroups = static_cast<uint32>(format::WeatherChannelGroup::Temperature);
+    REQUIRE(simulation.TrySubmit(warm) == WeatherSimulationStatus::Success);
+    (void)Advance(simulation, 4);
+    // At +0.5 °C a quarter freezes. Splitting the presets before blending gives a different result.
+    RainSample mixed;
+    REQUIRE(TrySampleRain(simulation, {}, {}, mixed) == WeatherSimulationStatus::Success);
+    CHECK(mixed.Exposed.Snow == 2000);
+    CHECK(mixed.ExposedRate == 6000);
+    CHECK(simulation.GetState().Snow == 32000);
+    CHECK(simulation.GetState().Wetness == 0);
+    (void)Advance(simulation, 1);
+    CHECK(simulation.GetState().Snow == 34000);
+    CHECK(simulation.GetState().Wetness == AdvanceWetness(0, 6000, TICKS_PER_SECOND));
+    (void)Advance(simulation, 1);
+    CHECK(simulation.GetState().Snow == 24000);
 }
 
 TEST_CASE("Channel groups restrict what an override replaces", "[weather]")

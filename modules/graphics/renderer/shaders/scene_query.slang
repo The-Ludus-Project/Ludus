@@ -476,7 +476,7 @@ PrimaryVisibilityRoute SelectPrimaryVisibilityRoute(PrimaryVisibilityRoute reque
 {
     return ((requested == PrimaryVisibilityRoute::Hybrid) && (CanUseVisibilityPrimary(contract) == true)) ? PrimaryVisibilityRoute::Hybrid : PrimaryVisibilityRoute::RayOnly;
 }
-#line 490 "scene_query.lusl"
+#line 493 "scene_query.lusl"
 struct SceneVoxelGrid
 {
     uint3 Size;
@@ -486,13 +486,13 @@ struct SceneVoxelGrid
     float3 OriginWorld;
     float3x3 WorldToCell;
 };
-#line 500 "scene_query.lusl"
+#line 503 "scene_query.lusl"
 uint GetVoxelDirectory(SceneContext scene)
 {
     uint4 header = LoadSceneAnalyticHeader(scene);
     return header.w + (header.z * 8u);
 }
-#line 506 "scene_query.lusl"
+#line 509 "scene_query.lusl"
 SceneVoxelGrid GetSceneVoxelGrid(uint directory, uint index)
 {
     uint base = (directory + 1u) + (index * 6u);
@@ -507,18 +507,18 @@ SceneVoxelGrid GetSceneVoxelGrid(uint directory, uint index)
     grid.WorldToCell = float3x3(SceneValue(base).xyz, SceneValue(base + 1u).xyz, SceneValue(base + 2u).xyz);
     return grid;
 }
-#line 521 "scene_query.lusl"
+#line 524 "scene_query.lusl"
 uint GetVoxelLinearIndex(uint3 cell, uint3 size)
 {
     return (((cell.z * size.y) + cell.y) * size.x) + cell.x;
 }
-#line 526 "scene_query.lusl"
+#line 529 "scene_query.lusl"
 uint GetVoxelNode(SceneVoxelGrid grid, uint index)
 {
     uint4 nodes = asuint(SceneValue(grid.Nodes + (index / 4u)));
     return nodes[index % 4u];
 }
-#line 532 "scene_query.lusl"
+#line 535 "scene_query.lusl"
 uint GetVoxelMaterial(SceneVoxelGrid grid, uint3 cell, out uint outEdge, out uint outBounds)
 {
     outEdge = 16u;
@@ -538,12 +538,12 @@ uint GetVoxelMaterial(SceneVoxelGrid grid, uint3 cell, out uint outEdge, out uin
     outBounds = node >> 2u;
     return 0u;
 }
-#line 552 "scene_query.lusl"
+#line 555 "scene_query.lusl"
 bool IsVoxelPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
     if (((primitive.Kind != ScenePrimitiveKind::Voxel) || ((scene.Representations & SCENE_REPRESENTATION_VOXEL) == 0u)) || (all(primitive.Generation == scene.Generation) == false))
     {
-#line 557 "scene_query.lusl"
+#line 560 "scene_query.lusl"
         return false;
     }
     uint directory = GetVoxelDirectory(scene);
@@ -556,12 +556,12 @@ bool IsVoxelPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
     SceneVoxelGrid grid = GetSceneVoxelGrid(directory, index);
     return primitive.PrimitiveIndex < ((grid.Size.x * grid.Size.y) * grid.Size.z);
 }
-#line 570 "scene_query.lusl"
+#line 573 "scene_query.lusl"
 bool IsVoxelHitValid(SceneContext scene, ScenePrimitive primitive, float distanceWorld, uint4 payload)
 {
     if ((((IsVoxelPrimitiveCurrent(scene, primitive) == false) || (IsFiniteBits(distanceWorld) == false)) || (distanceWorld < 0.0f)) || (payload.w > 6u))
     {
-#line 575 "scene_query.lusl"
+#line 578 "scene_query.lusl"
         return false;
     }
     uint directory = GetVoxelDirectory(scene);
@@ -574,10 +574,10 @@ bool IsVoxelHitValid(SceneContext scene, ScenePrimitive primitive, float distanc
     uint bounds;
     return GetVoxelMaterial(grid, payload.xyz, edge, bounds) != 0u;
 }
-#line 588 "scene_query.lusl"
+#line 591 "scene_query.lusl"
 SceneInteraction MakeVoxelInteraction(SceneContext scene, uint instance, uint4 payload, Ray ray, float distanceWorld, bool isFrontFace)
 {
-#line 591 "scene_query.lusl"
+#line 594 "scene_query.lusl"
     SceneInteraction result = LudusSceneQueryZero2();
     uint directory = GetVoxelDirectory(scene);
     SceneVoxelGrid grid = GetSceneVoxelGrid(directory, instance - asuint(SceneValue(directory).y));
@@ -596,7 +596,7 @@ SceneInteraction MakeVoxelInteraction(SceneContext scene, uint instance, uint4 p
     result.DistanceWorld = distanceWorld;
     result.PositionWorld = ray.OriginWorld + (ray.DirectionWorld * distanceWorld);
     result.PositionErrorWorld = max((abs(ray.OriginWorld) + abs(ray.DirectionWorld * distanceWorld)) * SCENE_ANALYTIC_POSITION_ROUNDING, float3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
-#line 610 "scene_query.lusl"
+#line 613 "scene_query.lusl"
     if (payload.w != 0u)
     {
         float3 normalWorld = NormalizeOrZero(grid.WorldToCell[(payload.w - 1u) / 2u]);
@@ -618,14 +618,14 @@ SceneInteraction MakeVoxelInteraction(SceneContext scene, uint instance, uint4 p
     result.IsValid = material != 0u;
     return result;
 }
-#line 633 "scene_query.lusl"
+#line 636 "scene_query.lusl"
 uint4 GetSceneTriangleTieKey(uint triangleIndex)
 {
     uint base = triangleIndex * 16u;
     uint2 sourceId = asuint(SceneValue(base + 7u).zw);
     return uint4(sourceId.y, sourceId.x, asuint(SceneValue(base + 3u).w), asuint(SceneValue(base + 2u).w));
 }
-#line 643 "scene_query.lusl"
+#line 646 "scene_query.lusl"
 struct SceneTriangleHit
 {
     uint Triangle;
@@ -633,7 +633,7 @@ struct SceneTriangleHit
     float2 Barycentric;
     bool HasExceededStack;
 };
-#line 651 "scene_query.lusl"
+#line 654 "scene_query.lusl"
 struct SceneProviderHit
 {
     ScenePrimitiveKind Kind;
@@ -646,7 +646,7 @@ struct SceneProviderHit
     bool IsFieldUndecided;
     float FieldUndecidedWorld;
 };
-#line 664 "scene_query.lusl"
+#line 667 "scene_query.lusl"
 struct SceneProviderExclusions
 {
     uint2 Triangles;
@@ -657,7 +657,7 @@ struct SceneProviderExclusions
 };
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
-#line 683 "scene_query.lusl"
+#line 686 "scene_query.lusl"
 BvhHit ScanSceneTriangles(BvhRay ray, bool isVisibility, uint2 excludedTriangles)
 {
     BvhHit result = LudusSceneQueryZero3();
@@ -677,7 +677,7 @@ BvhHit ScanSceneTriangles(BvhRay ray, bool isVisibility, uint2 excludedTriangles
         }
         if (((result.Triangle != 4294967295u) && (distanceWorld == closestWorld)) && (IsSceneTieKeyBefore(GetSceneTriangleTieKey(triangle), GetSceneTriangleTieKey(result.Triangle)) == false))
         {
-#line 703 "scene_query.lusl"
+#line 706 "scene_query.lusl"
             continue;
         }
         if (IsBvhCandidateAccepted(triangle, barycentric) == false)
@@ -696,42 +696,42 @@ BvhHit ScanSceneTriangles(BvhRay ray, bool isVisibility, uint2 excludedTriangles
     return result;
 }
 #endif
-#line 721 "scene_query.lusl"
+#line 724 "scene_query.lusl"
 #else
-#line 745 "scene_query.lusl"
+#line 748 "scene_query.lusl"
 #endif
 SceneTriangleHit TraceSceneTriangles(Ray ray, float maximumDistanceWorld, bool isVisibility, uint2 excludedTriangles)
 {
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
-#line 724 "scene_query.lusl"
+#line 727 "scene_query.lusl"
     BvhRay bvhRay;
     bvhRay.OriginWorld = ray.OriginWorld;
     bvhRay.DirectionWorld = ray.DirectionWorld;
     bvhRay.MinimumDistanceWorld = ray.MinDistanceWorld;
     bvhRay.MaximumDistanceWorld = maximumDistanceWorld;
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
-#line 730 "scene_query.lusl"
+#line 733 "scene_query.lusl"
     BvhHit traced = ScanSceneTriangles(bvhRay, isVisibility, excludedTriangles);
 #else
-#line 732 "scene_query.lusl"
+#line 735 "scene_query.lusl"
     SceneStableTieOrder order;
     BvhHit traced = TraceBvhInTieOrder(bvhRay, isVisibility, excludedTriangles, order);
 #endif
-#line 735 "scene_query.lusl"
+#line 738 "scene_query.lusl"
     SceneTriangleHit hit;
     hit.Triangle = traced.Triangle;
     hit.DistanceWorld = traced.DistanceWorld;
     hit.Barycentric = traced.Barycentric;
     hit.HasExceededStack = traced.HasExceededStack;
 #else
-#line 748 "scene_query.lusl"
+#line 751 "scene_query.lusl"
     SceneTriangleHit hit = LudusSceneQueryZero3();
     hit.Triangle = SCENE_INVALID_INDEX;
 #endif
     return hit;
 }
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
-#line 755 "scene_query.lusl"
+#line 758 "scene_query.lusl"
 uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
 {
     if (hit.Kind == ScenePrimitiveKind::Triangle)
@@ -748,7 +748,7 @@ uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
     }
     return GetSceneAnalyticTieKey(GetAnalyticSurface(scene, hit.Index));
 }
-#line 772 "scene_query.lusl"
+#line 775 "scene_query.lusl"
 bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProviderHit chosen)
 {
     if ((chosen.Kind == ScenePrimitiveKind::None) || (candidate.DistanceWorld < chosen.DistanceWorld))
@@ -757,12 +757,12 @@ bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProvi
     }
     return (candidate.DistanceWorld == chosen.DistanceWorld) && (IsSceneTieKeyBefore(GetSceneHitTieKey(scene, candidate), GetSceneHitTieKey(scene, chosen)) == true);
 }
-#line 782 "scene_query.lusl"
+#line 785 "scene_query.lusl"
 void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_ANALYTIC) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 787 "scene_query.lusl"
+#line 790 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -782,10 +782,10 @@ void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 
     }
 }
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
-#line 807 "scene_query.lusl"
+#line 810 "scene_query.lusl"
 void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray ray, SceneProviderExclusions excluded, inout SceneProviderHit inoutHit)
 {
-#line 810 "scene_query.lusl"
+#line 813 "scene_query.lusl"
     float3 originCell = mul(grid.WorldToCell, ray.OriginWorld - grid.OriginWorld);
     float3 directionCell = mul(grid.WorldToCell, ray.DirectionWorld);
     float distanceWorld = ray.MinDistanceWorld;
@@ -814,7 +814,7 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
             face = (axis * 2u) + ((direction > 0.0f) ? 1u : 2u);
         }
     }
-#line 840 "scene_query.lusl"
+#line 843 "scene_query.lusl"
     uint limit = (grid.Size.x + grid.Size.y) + grid.Size.z;
     for (uint stepIndex = 0u; stepIndex < limit; stepIndex++)
     {
@@ -853,7 +853,7 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
             uint4 key = uint4(grid.SourceId.yx, instance, feature);
             if (((inoutHit.Kind == ScenePrimitiveKind::None) || (distanceWorld < inoutHit.DistanceWorld)) || (IsSceneTieKeyBefore(key, GetSceneHitTieKey(scene, inoutHit)) == true))
             {
-#line 879 "scene_query.lusl"
+#line 882 "scene_query.lusl"
                 inoutHit.Kind = ScenePrimitiveKind::Voxel;
                 inoutHit.Index = instance;
                 inoutHit.DistanceWorld = distanceWorld;
@@ -901,12 +901,12 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
 }
 #endif
 #if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
-#line 927 "scene_query.lusl"
+#line 930 "scene_query.lusl"
 void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_FIELD) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 932 "scene_query.lusl"
+#line 935 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -930,7 +930,7 @@ void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 exc
 #endif
 #else
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
-#line 755 "scene_query.lusl"
+#line 758 "scene_query.lusl"
 uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
 {
     if (hit.Kind == ScenePrimitiveKind::Triangle)
@@ -947,7 +947,7 @@ uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
     }
     return GetSceneAnalyticTieKey(GetAnalyticSurface(scene, hit.Index));
 }
-#line 772 "scene_query.lusl"
+#line 775 "scene_query.lusl"
 bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProviderHit chosen)
 {
     if ((chosen.Kind == ScenePrimitiveKind::None) || (candidate.DistanceWorld < chosen.DistanceWorld))
@@ -956,12 +956,12 @@ bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProvi
     }
     return (candidate.DistanceWorld == chosen.DistanceWorld) && (IsSceneTieKeyBefore(GetSceneHitTieKey(scene, candidate), GetSceneHitTieKey(scene, chosen)) == true);
 }
-#line 782 "scene_query.lusl"
+#line 785 "scene_query.lusl"
 void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_ANALYTIC) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 787 "scene_query.lusl"
+#line 790 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -980,10 +980,10 @@ void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 
         inoutHit = candidate;
     }
 }
-#line 807 "scene_query.lusl"
+#line 810 "scene_query.lusl"
 void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray ray, SceneProviderExclusions excluded, inout SceneProviderHit inoutHit)
 {
-#line 810 "scene_query.lusl"
+#line 813 "scene_query.lusl"
     float3 originCell = mul(grid.WorldToCell, ray.OriginWorld - grid.OriginWorld);
     float3 directionCell = mul(grid.WorldToCell, ray.DirectionWorld);
     float distanceWorld = ray.MinDistanceWorld;
@@ -1012,7 +1012,7 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
             face = (axis * 2u) + ((direction > 0.0f) ? 1u : 2u);
         }
     }
-#line 840 "scene_query.lusl"
+#line 843 "scene_query.lusl"
     uint limit = (grid.Size.x + grid.Size.y) + grid.Size.z;
     for (uint stepIndex = 0u; stepIndex < limit; stepIndex++)
     {
@@ -1051,7 +1051,7 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
             uint4 key = uint4(grid.SourceId.yx, instance, feature);
             if (((inoutHit.Kind == ScenePrimitiveKind::None) || (distanceWorld < inoutHit.DistanceWorld)) || (IsSceneTieKeyBefore(key, GetSceneHitTieKey(scene, inoutHit)) == true))
             {
-#line 879 "scene_query.lusl"
+#line 882 "scene_query.lusl"
                 inoutHit.Kind = ScenePrimitiveKind::Voxel;
                 inoutHit.Index = instance;
                 inoutHit.DistanceWorld = distanceWorld;
@@ -1098,12 +1098,12 @@ void TraceVoxelGrid(SceneContext scene, SceneVoxelGrid grid, uint instance, Ray 
     }
 }
 #if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
-#line 927 "scene_query.lusl"
+#line 930 "scene_query.lusl"
 void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_FIELD) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 932 "scene_query.lusl"
+#line 935 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -1127,7 +1127,7 @@ void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 exc
 #endif
 #else
 #if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
-#line 755 "scene_query.lusl"
+#line 758 "scene_query.lusl"
 uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
 {
     if (hit.Kind == ScenePrimitiveKind::Triangle)
@@ -1144,7 +1144,7 @@ uint4 GetSceneHitTieKey(SceneContext scene, SceneProviderHit hit)
     }
     return GetSceneAnalyticTieKey(GetAnalyticSurface(scene, hit.Index));
 }
-#line 772 "scene_query.lusl"
+#line 775 "scene_query.lusl"
 bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProviderHit chosen)
 {
     if ((chosen.Kind == ScenePrimitiveKind::None) || (candidate.DistanceWorld < chosen.DistanceWorld))
@@ -1153,12 +1153,12 @@ bool IsSceneHitCloser(SceneContext scene, SceneProviderHit candidate, SceneProvi
     }
     return (candidate.DistanceWorld == chosen.DistanceWorld) && (IsSceneTieKeyBefore(GetSceneHitTieKey(scene, candidate), GetSceneHitTieKey(scene, chosen)) == true);
 }
-#line 782 "scene_query.lusl"
+#line 785 "scene_query.lusl"
 void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_ANALYTIC) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 787 "scene_query.lusl"
+#line 790 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -1177,12 +1177,12 @@ void ReduceSceneAnalytics(SceneContext scene, Ray ray, bool isVisibility, uint2 
         inoutHit = candidate;
     }
 }
-#line 927 "scene_query.lusl"
+#line 930 "scene_query.lusl"
 void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 excluded, inout SceneProviderHit inoutHit)
 {
     if (((scene.Representations & SCENE_REPRESENTATION_FIELD) == 0u) || ((isVisibility == true) && (inoutHit.Kind != ScenePrimitiveKind::None)))
     {
-#line 932 "scene_query.lusl"
+#line 935 "scene_query.lusl"
         return;
     }
     float maximumWorld = (inoutHit.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : inoutHit.DistanceWorld;
@@ -1206,25 +1206,25 @@ void ReduceSceneFields(SceneContext scene, Ray ray, bool isVisibility, uint2 exc
 #endif
 #endif
 #endif
-#line 955 "scene_query.lusl"
+#line 958 "scene_query.lusl"
 uint4 GetSceneInteractionTieKey(SceneInteraction interaction)
 {
     return uint4(interaction.SourceId.y, interaction.SourceId.x, interaction.Primitive.InstanceIndex, interaction.FeatureKey);
 }
-#line 964 "scene_query.lusl"
+#line 967 "scene_query.lusl"
 bool IsSceneInteractionCloser(SceneInteraction candidate, SceneInteraction chosen)
 {
     if (((chosen.IsValid == false) || (chosen.Primitive.Kind == ScenePrimitiveKind::None)) || (candidate.DistanceWorld < chosen.DistanceWorld))
     {
-#line 969 "scene_query.lusl"
+#line 972 "scene_query.lusl"
         return true;
     }
     return (candidate.DistanceWorld == chosen.DistanceWorld) && (IsSceneTieKeyBefore(GetSceneInteractionTieKey(candidate), GetSceneInteractionTieKey(chosen)) == true);
 }
-#line 976 "scene_query.lusl"
+#line 979 "scene_query.lusl"
 SceneProviderHit TraceSceneProceduralProviders(SceneContext scene, Ray ray, bool isVisibility, SceneProviderExclusions exclusions)
 {
-#line 979 "scene_query.lusl"
+#line 982 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     SceneProviderHit result = LudusSceneQueryZero4();
@@ -1235,11 +1235,11 @@ SceneProviderHit TraceSceneProceduralProviders(SceneContext scene, Ray ray, bool
     SceneProviderHit result = LudusSceneQueryZero4();
 #endif
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
-#line 981 "scene_query.lusl"
+#line 984 "scene_query.lusl"
     ReduceSceneAnalytics(scene, ray, isVisibility, exclusions.Analytics, result);
 #endif
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
-#line 984 "scene_query.lusl"
+#line 987 "scene_query.lusl"
     if ((scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0u)
     {
         uint directory = GetVoxelDirectory(scene);
@@ -1255,16 +1255,16 @@ SceneProviderHit TraceSceneProceduralProviders(SceneContext scene, Ray ray, bool
     }
 #endif
 #if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
-#line 1000 "scene_query.lusl"
+#line 1003 "scene_query.lusl"
     ReduceSceneFields(scene, ray, isVisibility, exclusions.Fields, result);
 #endif
-#line 1002 "scene_query.lusl"
+#line 1005 "scene_query.lusl"
     return result;
 }
-#line 1006 "scene_query.lusl"
+#line 1009 "scene_query.lusl"
 SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibility, SceneProviderExclusions exclusions)
 {
-#line 1009 "scene_query.lusl"
+#line 1012 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     SceneProviderHit result = LudusSceneQueryZero4();
@@ -1276,14 +1276,14 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
 #endif
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_FIRST)
-#line 1011 "scene_query.lusl"
+#line 1014 "scene_query.lusl"
     ReduceSceneAnalytics(scene, ray, isVisibility, exclusions.Analytics, result);
 #endif
 #endif
-#line 1013 "scene_query.lusl"
+#line 1016 "scene_query.lusl"
     if (((scene.Representations & SCENE_REPRESENTATION_TRIANGLES) != 0u) && ((isVisibility == false) || (result.Kind == ScenePrimitiveKind::None)))
     {
-#line 1016 "scene_query.lusl"
+#line 1019 "scene_query.lusl"
         float maximumWorld = (result.Kind == ScenePrimitiveKind::None) ? ray.MaxDistanceWorld : result.DistanceWorld;
         SceneTriangleHit traced = TraceSceneTriangles(ray, maximumWorld, isVisibility, exclusions.Triangles);
         result.HasExceededStack = traced.HasExceededStack;
@@ -1295,7 +1295,7 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
             candidate.DistanceWorld = traced.DistanceWorld;
             candidate.Parameters = float3(traced.Barycentric, 0.0f);
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
-#line 1027 "scene_query.lusl"
+#line 1030 "scene_query.lusl"
             if (IsSceneHitCloser(scene, candidate, result) == true)
             {
                 result = candidate;
@@ -1304,7 +1304,7 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
         }
     }
-#line 1042 "scene_query.lusl"
+#line 1045 "scene_query.lusl"
     if ((scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0u)
     {
         uint directory = GetVoxelDirectory(scene);
@@ -1319,12 +1319,12 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
 #endif
 #endif
 #else
-#line 1032 "scene_query.lusl"
+#line 1035 "scene_query.lusl"
             result = candidate;
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
         }
     }
-#line 1042 "scene_query.lusl"
+#line 1045 "scene_query.lusl"
     if ((scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0u)
     {
         uint directory = GetVoxelDirectory(scene);
@@ -1343,10 +1343,10 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_ANALYTIC_FIRST)
 #else
-#line 1038 "scene_query.lusl"
+#line 1041 "scene_query.lusl"
     ReduceSceneAnalytics(scene, ray, isVisibility, exclusions.Analytics, result);
 #if defined(LUDUS_SCENE_QUERY_VOXEL_PROVIDER)
-#line 1042 "scene_query.lusl"
+#line 1045 "scene_query.lusl"
     if ((scene.Representations & SCENE_REPRESENTATION_VOXEL) != 0u)
     {
         uint directory = GetVoxelDirectory(scene);
@@ -1364,28 +1364,28 @@ SceneProviderHit TraceSceneProviders(SceneContext scene, Ray ray, bool isVisibil
 #endif
 #endif
 #if defined(LUDUS_SCENE_QUERY_FIELD_PROVIDER)
-#line 1058 "scene_query.lusl"
+#line 1061 "scene_query.lusl"
     ReduceSceneFields(scene, ray, isVisibility, exclusions.Fields, result);
 #endif
-#line 1060 "scene_query.lusl"
+#line 1063 "scene_query.lusl"
     return result;
 }
-#line 1064 "scene_query.lusl"
+#line 1067 "scene_query.lusl"
 bool IsSceneClosestUndecided(SceneProviderHit hit)
 {
     return (hit.HasExceededStack == true) || ((hit.IsFieldUndecided == true) && ((hit.Kind == ScenePrimitiveKind::None) || (hit.FieldUndecidedWorld <= hit.DistanceWorld)));
 }
-#line 1071 "scene_query.lusl"
+#line 1074 "scene_query.lusl"
 bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext inoutQueries)
 {
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
-#line 1074 "scene_query.lusl"
+#line 1077 "scene_query.lusl"
     bool hasProvider = true;
 #else
-#line 1076 "scene_query.lusl"
+#line 1079 "scene_query.lusl"
     bool hasProvider = false;
 #endif
-#line 1078 "scene_query.lusl"
+#line 1081 "scene_query.lusl"
     if ((scene.Version != SCENE_INTERFACE_VERSION) || (hasProvider == false))
     {
         FailSceneQuery(inoutQueries, 2u);
@@ -1398,28 +1398,28 @@ bool IsSceneQueryViewServed(SceneContext scene, inout RayQueryContext inoutQueri
     }
     return true;
 }
-#line 1091 "scene_query.lusl"
+#line 1094 "scene_query.lusl"
 bool IsSceneTrianglePrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
     return (((primitive.Kind == ScenePrimitiveKind::Triangle) && (all(primitive.Generation == scene.Generation) == true)) && (primitive.PrimitiveIndex < Counts.x)) && (asuint(SceneValue((primitive.PrimitiveIndex * 16u) + 3u).w) == primitive.InstanceIndex);
 }
-#line 1099 "scene_query.lusl"
+#line 1102 "scene_query.lusl"
 bool IsSceneAnalyticKind(ScenePrimitiveKind kind)
 {
     return (((kind == ScenePrimitiveKind::Sphere) || (kind == ScenePrimitiveKind::Plane)) || (kind == ScenePrimitiveKind::HalfPlane)) || (kind == ScenePrimitiveKind::PlanarMask);
 }
-#line 1105 "scene_query.lusl"
+#line 1108 "scene_query.lusl"
 bool IsSceneAnalyticPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
     if ((IsSceneAnalyticKind(primitive.Kind) == false) || (all(primitive.Generation == scene.Generation) == false))
     {
-#line 1110 "scene_query.lusl"
+#line 1113 "scene_query.lusl"
         return false;
     }
     SceneAnalyticSurface surface = GetAnalyticSurface(scene, primitive.PrimitiveIndex);
     return ((surface.IsValid == true) && (uint(surface.Kind) == uint(primitive.Kind))) && (surface.InstanceIndex == primitive.InstanceIndex);
 }
-#line 1117 "scene_query.lusl"
+#line 1120 "scene_query.lusl"
 bool IsSceneFieldPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
 {
     if ((primitive.Kind != ScenePrimitiveKind::Field) || (all(primitive.Generation == scene.Generation) == false))
@@ -1429,10 +1429,10 @@ bool IsSceneFieldPrimitiveCurrent(SceneContext scene, ScenePrimitive primitive)
     SceneField field = GetSceneField(scene, primitive.PrimitiveIndex);
     return (field.IsValid == true) && (field.InstanceIndex == primitive.InstanceIndex);
 }
-#line 1127 "scene_query.lusl"
+#line 1130 "scene_query.lusl"
 bool TryResolveSceneExclusion(SceneContext scene, inout RayQueryContext inoutQueries, ScenePrimitive primitive, out uint outTriangle, out uint outAnalytic, out uint outField)
 {
-#line 1134 "scene_query.lusl"
+#line 1137 "scene_query.lusl"
     outTriangle = SCENE_INVALID_INDEX;
     outAnalytic = SCENE_INVALID_INDEX;
     outField = SCENE_INVALID_INDEX;
@@ -1464,7 +1464,7 @@ bool TryResolveSceneExclusion(SceneContext scene, inout RayQueryContext inoutQue
 }
 bool TryResolveSceneExclusions(SceneContext scene, inout RayQueryContext inoutQueries, ScenePrimitiveExclusions exclusions, out SceneProviderExclusions outResolved)
 {
-#line 1168 "scene_query.lusl"
+#line 1171 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     outResolved = LudusSceneQueryZero5();
@@ -1485,22 +1485,22 @@ bool TryResolveSceneExclusions(SceneContext scene, inout RayQueryContext inoutQu
     uint secondField;
     if ((TryResolveSceneExclusion(scene, inoutQueries, exclusions.First, firstTriangle, firstAnalytic, firstField) == false) || (TryResolveSceneExclusion(scene, inoutQueries, exclusions.Second, secondTriangle, secondAnalytic, secondField) == false))
     {
-#line 1181 "scene_query.lusl"
+#line 1184 "scene_query.lusl"
         return false;
     }
     outResolved.Triangles = uint2(firstTriangle, secondTriangle);
     outResolved.Analytics = uint2(firstAnalytic, secondAnalytic);
     outResolved.Fields = uint2(firstField, secondField);
     outResolved.FirstVoxel = (exclusions.First.Kind == ScenePrimitiveKind::Voxel) ? uint2(exclusions.First.InstanceIndex, exclusions.First.PrimitiveIndex) : uint2(SCENE_INVALID_INDEX);
-#line 1188 "scene_query.lusl"
+#line 1191 "scene_query.lusl"
     outResolved.SecondVoxel = (exclusions.Second.Kind == ScenePrimitiveKind::Voxel) ? uint2(exclusions.Second.InstanceIndex, exclusions.Second.PrimitiveIndex) : uint2(SCENE_INVALID_INDEX);
-#line 1190 "scene_query.lusl"
+#line 1193 "scene_query.lusl"
     return true;
 }
-#line 1193 "scene_query.lusl"
+#line 1196 "scene_query.lusl"
 SceneInteraction MakeSceneTriangleInteraction(SceneContext scene, uint triangleIndex, float2 barycentric, Ray incomingRay, float distanceWorld, bool isFrontFace)
 {
-#line 1200 "scene_query.lusl"
+#line 1203 "scene_query.lusl"
     SceneInteraction result = LudusSceneQueryZero2();
     SurfaceHit hit = GetSurfaceHit(scene, triangleIndex, barycentric);
     if (hit.IsValid == false)
@@ -1532,23 +1532,23 @@ SceneInteraction MakeSceneTriangleInteraction(SceneContext scene, uint triangleI
     result.IsValid = true;
     return result;
 }
-#line 1232 "scene_query.lusl"
+#line 1235 "scene_query.lusl"
 float3 GetSceneSphereTangentLocal(float3 positionLocal)
 {
     float3 tangentLocal = float3(-positionLocal.y, positionLocal.x, 0.0f);
     return (dot(tangentLocal, tangentLocal) > SCENE_ANALYTIC_UNIT_TOLERANCE) ? tangentLocal : float3(1.0f, 0.0f, 0.0f);
 }
-#line 1238 "scene_query.lusl"
+#line 1241 "scene_query.lusl"
 float2 GetSceneSphereTexcoordUv(float3 positionLocal)
 {
     bool isPole = dot(positionLocal.xy, positionLocal.xy) <= SCENE_ANALYTIC_UNIT_TOLERANCE;
     float longitude = (isPole == true) ? 0.0f : (atan2(positionLocal.y, positionLocal.x) / (2.0f * PI));
     return float2((longitude < 0.0f) ? (longitude + 1.0f) : longitude, acos(clamp(positionLocal.z, -1.0f, 1.0f)) / PI);
 }
-#line 1246 "scene_query.lusl"
+#line 1249 "scene_query.lusl"
 SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene, uint analyticIndex, float3 positionLocal, Ray incomingRay, float distanceWorld, bool isFrontFace)
 {
-#line 1253 "scene_query.lusl"
+#line 1256 "scene_query.lusl"
     SceneInteraction result = LudusSceneQueryZero2();
     SceneAnalyticSurface surface = GetAnalyticSurface(scene, analyticIndex);
     if (surface.IsValid == false)
@@ -1562,7 +1562,7 @@ SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene, uint analyticI
     float3 tangentWorld = mul(surface.LocalToWorld, tangentLocal);
     tangentWorld = NormalizeOrZero(tangentWorld - (normalWorld * dot(normalWorld, tangentWorld)));
     float3x3 magnitudeToWorld = float3x3(abs(surface.LocalToWorld[0u]), abs(surface.LocalToWorld[1u]), abs(surface.LocalToWorld[2u]));
-#line 1267 "scene_query.lusl"
+#line 1270 "scene_query.lusl"
     result.IncomingRay = incomingRay;
     result.Primitive.Kind = ScenePrimitiveKind(uint(surface.Kind));
     result.Primitive.InstanceIndex = surface.InstanceIndex;
@@ -1572,7 +1572,7 @@ SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene, uint analyticI
     result.DistanceWorld = distanceWorld;
     result.PositionWorld = surface.OriginWorld + mul(surface.LocalToWorld, positionLocal);
     result.PositionErrorWorld = max((mul(magnitudeToWorld, abs(positionLocal)) + abs(surface.OriginWorld)) * SCENE_ANALYTIC_POSITION_ROUNDING, float3(SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD));
-#line 1278 "scene_query.lusl"
+#line 1281 "scene_query.lusl"
     result.GeometricNormalWorld = normalWorld;
     result.ShadingNormalWorld = normalWorld;
     result.TangentWorld = float4(tangentWorld, 1.0f);
@@ -1581,18 +1581,18 @@ SceneInteraction MakeSceneAnalyticInteraction(SceneContext scene, uint analyticI
     result.SourceMaterialIndex = surface.SourceMaterialIndex;
     result.MaterialKind = surface.MaterialKind;
     result.EmitterIndex = SCENE_INVALID_INDEX;
-#line 1287 "scene_query.lusl"
+#line 1290 "scene_query.lusl"
     result.Codec = SceneHitCodec(uint(surface.Kind));
     result.Payload = (isSphere == true) ? uint4(asuint(positionLocal), 0u) : uint4(asuint(positionLocal.xy), 0u, 0u);
-#line 1290 "scene_query.lusl"
+#line 1293 "scene_query.lusl"
     result.IsFrontFace = isFrontFace;
     result.IsValid = true;
     return result;
 }
-#line 1297 "scene_query.lusl"
+#line 1300 "scene_query.lusl"
 SceneInteraction MakeSceneFieldInteraction(SceneContext scene, uint fieldIndex, float3 positionLocal, Ray incomingRay, float distanceWorld, bool isFrontFace)
 {
-#line 1304 "scene_query.lusl"
+#line 1307 "scene_query.lusl"
     SceneInteraction result = LudusSceneQueryZero2();
     SceneField field = GetSceneField(scene, fieldIndex);
     float3 normalLocal;
@@ -1603,10 +1603,10 @@ SceneInteraction MakeSceneFieldInteraction(SceneContext scene, uint fieldIndex, 
     float3 normalWorld = NormalizeOrZero(mul(transpose(field.WorldToLocal), normalLocal));
     float3 tangentAxis = (abs(normalWorld.x) < 0.5f) ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
     float3x3 magnitudeToWorld = float3x3(abs(field.LocalToWorld[0u]), abs(field.LocalToWorld[1u]), abs(field.LocalToWorld[2u]));
-#line 1316 "scene_query.lusl"
+#line 1319 "scene_query.lusl"
     float reach = (2.0f * length(positionLocal)) + length(field.HalfExtentLocal + float3(field.RadiusLocal));
     float toleranceWorld = max(field.ToleranceLocal, 0.000001f * reach) * field.UnitLengthWorld;
-#line 1319 "scene_query.lusl"
+#line 1322 "scene_query.lusl"
     result.IncomingRay = incomingRay;
     result.Primitive.Kind = ScenePrimitiveKind::Field;
     result.Primitive.InstanceIndex = field.InstanceIndex;
@@ -1616,7 +1616,7 @@ SceneInteraction MakeSceneFieldInteraction(SceneContext scene, uint fieldIndex, 
     result.DistanceWorld = distanceWorld;
     result.PositionWorld = field.OriginWorld + mul(field.LocalToWorld, positionLocal);
     result.PositionErrorWorld = ((mul(magnitudeToWorld, abs(positionLocal)) + abs(field.OriginWorld)) * SCENE_ANALYTIC_POSITION_ROUNDING) + float3(2.0f * toleranceWorld);
-#line 1330 "scene_query.lusl"
+#line 1333 "scene_query.lusl"
     result.GeometricNormalWorld = normalWorld;
     result.ShadingNormalWorld = normalWorld;
     result.TangentWorld = float4(NormalizeOrZero(cross(tangentAxis, normalWorld)), 1.0f);
@@ -1630,69 +1630,69 @@ SceneInteraction MakeSceneFieldInteraction(SceneContext scene, uint fieldIndex, 
     result.IsValid = true;
     return result;
 }
-#line 1344 "scene_query.lusl"
+#line 1347 "scene_query.lusl"
 bool IsSceneRepresentationAdmitted(SceneContext scene, uint representation)
 {
     return ((scene.Representations & (~SCENE_QUERY_KNOWN_REPRESENTATIONS)) == 0u) && ((scene.Representations & representation) != 0u);
 }
-#line 1350 "scene_query.lusl"
+#line 1353 "scene_query.lusl"
 bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float distanceWorld, uint4 payload)
 {
     if ((((IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_ANALYTIC) == false) || (IsFiniteBits(distanceWorld) == false)) || (distanceWorld < 0.0f)) || (IsSceneAnalyticPrimitiveCurrent(scene, primitive) == false))
     {
-#line 1356 "scene_query.lusl"
+#line 1359 "scene_query.lusl"
         return false;
     }
     float3 positionLocal = asfloat(payload.xyz);
     if (primitive.Kind != ScenePrimitiveKind::Sphere)
     {
-#line 1362 "scene_query.lusl"
+#line 1365 "scene_query.lusl"
         ScenePlanarMask mask = GetAnalyticSurface(scene, primitive.PrimitiveIndex).Mask;
-        return ((all(payload.zw == uint2(0u)) == true) && (IsFiniteBits(positionLocal.xy) == true)) && ((mask.BoundaryCount == 0u) || (IsScenePlanarMaskOpen(mask, positionLocal.x) == false));
+        return ((all(payload.zw == uint2(0u)) == true) && (IsFiniteBits(positionLocal.xy) == true)) && (IsSceneScreenOpen(mask, positionLocal.xy) == false);
     }
-#line 1366 "scene_query.lusl"
+#line 1369 "scene_query.lusl"
     return ((payload.w == 0u) && (IsFiniteBits(positionLocal) == true)) && (abs(dot(positionLocal, positionLocal) - 1.0f) <= SCENE_ANALYTIC_UNIT_TOLERANCE);
 }
-#line 1371 "scene_query.lusl"
+#line 1374 "scene_query.lusl"
 bool IsSceneFieldHitValid(SceneContext scene, ScenePrimitive primitive, float distanceWorld, uint4 payload)
 {
     float3 positionLocal = asfloat(payload.xyz);
     if ((((((IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_FIELD) == false) || (IsFiniteBits(distanceWorld) == false)) || (distanceWorld < 0.0f)) || (payload.w != 0u)) || (IsFiniteBits(positionLocal) == false)) || (IsSceneFieldPrimitiveCurrent(scene, primitive) == false))
     {
-#line 1378 "scene_query.lusl"
+#line 1381 "scene_query.lusl"
         return false;
     }
     SceneField field = GetSceneField(scene, primitive.PrimitiveIndex);
     float3 normalLocal;
     return (abs(EvaluateSceneField(field, positionLocal).DistanceLocal) <= field.ToleranceLocal) && (TryGetSceneFieldNormal(field, positionLocal, normalLocal) == true);
 }
-#line 1386 "scene_query.lusl"
+#line 1389 "scene_query.lusl"
 float3 GetSceneAnalyticPayloadPosition(ScenePrimitiveKind kind, uint4 payload)
 {
     return (kind == ScenePrimitiveKind::Sphere) ? asfloat(payload.xyz) : float3(asfloat(payload.xy), 0.0f);
 }
-#line 1391 "scene_query.lusl"
+#line 1394 "scene_query.lusl"
 bool IsSceneTriangleHitValid(SceneContext scene, ScenePrimitive primitive, float distanceWorld, uint4 payload)
 {
     float2 barycentric = asfloat(payload.xy);
     return (((((((IsSceneRepresentationAdmitted(scene, SCENE_REPRESENTATION_TRIANGLES) == true) && (IsFiniteBits(distanceWorld) == true)) && (distanceWorld >= 0.0f)) && (all(payload.zw == uint2(0u)) == true)) && (IsFiniteBits(barycentric) == true)) && (all(barycentric >= float2(0.0f)) == true)) && ((barycentric.x + barycentric.y) <= 1.0f)) && (IsSceneTrianglePrimitiveCurrent(scene, primitive) == true);
 }
-#line 1401 "scene_query.lusl"
+#line 1404 "scene_query.lusl"
 bool IsSceneTriangleInteractionCurrent(SceneContext scene, SceneInteraction interaction, out uint outTriangle, out float2 outBarycentric)
 {
-#line 1406 "scene_query.lusl"
+#line 1409 "scene_query.lusl"
     outTriangle = SCENE_INVALID_INDEX;
     outBarycentric = float2(0.0f);
     if (((interaction.IsValid == false) || (interaction.Codec != SceneHitCodec::Triangle)) || (IsSceneTriangleHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == false))
     {
-#line 1411 "scene_query.lusl"
+#line 1414 "scene_query.lusl"
         return false;
     }
     outTriangle = interaction.Primitive.PrimitiveIndex;
     outBarycentric = asfloat(interaction.Payload.xy);
     return true;
 }
-#line 1418 "scene_query.lusl"
+#line 1421 "scene_query.lusl"
 bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction interaction)
 {
     uint triangleIndex;
@@ -1710,10 +1710,10 @@ bool IsSceneInteractionCurrent(SceneContext scene, SceneInteraction interaction)
         return (interaction.IsValid == true) && (IsSceneFieldHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true);
     }
     bool hasAnalyticCodec = (IsSceneAnalyticKind(interaction.Primitive.Kind) == true) && (uint(interaction.Codec) == uint(interaction.Primitive.Kind));
-#line 1436 "scene_query.lusl"
+#line 1439 "scene_query.lusl"
     return ((interaction.IsValid == true) && (hasAnalyticCodec == true)) && (IsSceneAnalyticHitValid(scene, interaction.Primitive, interaction.DistanceWorld, interaction.Payload) == true);
 }
-#line 1441 "scene_query.lusl"
+#line 1444 "scene_query.lusl"
 bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction)
 {
     if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
@@ -1732,15 +1732,15 @@ bool RequireSceneInteraction(SceneContext scene, inout RayQueryContext inoutQuer
     }
     return true;
 }
-#line 1460 "scene_query.lusl"
+#line 1463 "scene_query.lusl"
 bool IsSceneProceduralInteraction(SceneInteraction interaction)
 {
     return (IsSceneAnalyticKind(interaction.Primitive.Kind) == true) || (interaction.Primitive.Kind == ScenePrimitiveKind::Field);
 }
-#line 1473 "scene_query.lusl"
+#line 1476 "scene_query.lusl"
 SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, ScenePrimitiveExclusions exclusions, out SceneInteraction outInteraction)
 {
-#line 1479 "scene_query.lusl"
+#line 1482 "scene_query.lusl"
     outInteraction = LudusSceneQueryZero2();
     if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
@@ -1778,14 +1778,14 @@ SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext ino
     }
     else
     {
-#line 1514 "scene_query.lusl"
+#line 1517 "scene_query.lusl"
         if (hit.Kind == ScenePrimitiveKind::Voxel)
         {
             outInteraction = MakeVoxelInteraction(scene, hit.Index, hit.VoxelPayload, ray, hit.DistanceWorld, false);
         }
         else
         {
-#line 1518 "scene_query.lusl"
+#line 1521 "scene_query.lusl"
             if (hit.Kind == ScenePrimitiveKind::Field)
             {
                 outInteraction = MakeSceneFieldInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
@@ -1796,7 +1796,7 @@ SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext ino
             }
         }
     }
-#line 1526 "scene_query.lusl"
+#line 1529 "scene_query.lusl"
     if (outInteraction.IsValid == false)
     {
         FailSceneQuery(inoutQueries, 13u);
@@ -1805,16 +1805,16 @@ SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext ino
     outInteraction.IsFrontFace = dot(outInteraction.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
     return SceneQuery::Surface;
 }
-#line 1535 "scene_query.lusl"
+#line 1538 "scene_query.lusl"
 SceneQuery TraceClosestInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, out SceneInteraction outInteraction)
 {
-#line 1538 "scene_query.lusl"
+#line 1541 "scene_query.lusl"
     return TraceClosestInteraction(scene, inoutQueries, ray, MakeScenePrimitiveExclusions(), outInteraction);
 }
-#line 1543 "scene_query.lusl"
+#line 1546 "scene_query.lusl"
 SceneQuery TraceClosestProceduralInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, ScenePrimitiveExclusions exclusions, out SceneInteraction outInteraction)
 {
-#line 1549 "scene_query.lusl"
+#line 1552 "scene_query.lusl"
     outInteraction = LudusSceneQueryZero2();
     if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
@@ -1856,7 +1856,7 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene, inout RayQueryC
     }
     else
     {
-#line 1588 "scene_query.lusl"
+#line 1591 "scene_query.lusl"
         if (hit.Kind == ScenePrimitiveKind::Field)
         {
             outInteraction = MakeSceneFieldInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
@@ -1866,7 +1866,7 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene, inout RayQueryC
             outInteraction = MakeSceneAnalyticInteraction(scene, hit.Index, hit.Parameters, ray, hit.DistanceWorld, false);
         }
     }
-#line 1596 "scene_query.lusl"
+#line 1599 "scene_query.lusl"
     if (outInteraction.IsValid == false)
     {
         FailSceneQuery(inoutQueries, 13u);
@@ -1875,16 +1875,16 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene, inout RayQueryC
     outInteraction.IsFrontFace = dot(outInteraction.GeometricNormalWorld, -ray.DirectionWorld) > 0.0f;
     return SceneQuery::Surface;
 }
-#line 1605 "scene_query.lusl"
+#line 1608 "scene_query.lusl"
 SceneQuery TraceClosestProceduralInteraction(SceneContext scene, inout RayQueryContext inoutQueries, Ray ray, out SceneInteraction outInteraction)
 {
-#line 1610 "scene_query.lusl"
+#line 1613 "scene_query.lusl"
     return TraceClosestProceduralInteraction(scene, inoutQueries, ray, MakeScenePrimitiveExclusions(), outInteraction);
 }
-#line 1619 "scene_query.lusl"
+#line 1622 "scene_query.lusl"
 SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext inoutQueries, Ray segment, ScenePrimitiveExclusions exclusions)
 {
-#line 1622 "scene_query.lusl"
+#line 1625 "scene_query.lusl"
     if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
         return SceneQuery::Failure;
@@ -1906,7 +1906,7 @@ SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext inoutQuer
     }
     inoutQueries.VisibilityQueries += 1u;
     SceneProviderHit hit = TraceSceneProviders(scene, segment, true, excluded);
-#line 1644 "scene_query.lusl"
+#line 1647 "scene_query.lusl"
     if (hit.Kind != ScenePrimitiveKind::None)
     {
         return SceneQuery::Surface;
@@ -1918,25 +1918,25 @@ SceneQuery TestRayVisibility(SceneContext scene, inout RayQueryContext inoutQuer
     }
     return SceneQuery::Miss;
 }
-#line 1658 "scene_query.lusl"
+#line 1661 "scene_query.lusl"
 Ray SpawnInteractionRay(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, float3 directionWorld, float maximumDistanceWorld)
 {
-#line 1664 "scene_query.lusl"
+#line 1667 "scene_query.lusl"
     Ray ray = LudusSceneQueryZero0();
     if (RequireSceneInteraction(scene, inoutQueries, interaction) == false)
     {
         return ray;
     }
     ray.OriginWorld = OffsetPositionByErrorWorld(interaction.PositionWorld, interaction.GeometricNormalWorld, interaction.PositionErrorWorld, directionWorld);
-#line 1673 "scene_query.lusl"
+#line 1676 "scene_query.lusl"
     ray.DirectionWorld = directionWorld;
     ray.MaxDistanceWorld = maximumDistanceWorld;
     return ray;
 }
-#line 1682 "scene_query.lusl"
+#line 1685 "scene_query.lusl"
 SceneQuery TestInteractionVisibility(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction receiver, IncidentLightSample light, ScenePrimitiveExclusions exclusions)
 {
-#line 1688 "scene_query.lusl"
+#line 1691 "scene_query.lusl"
     Ray leaving = SpawnInteractionRay(scene, inoutQueries, receiver, light.DirectionWorld, 0.0f);
     if (inoutQueries.HasFailed == true)
     {
@@ -1954,16 +1954,16 @@ SceneQuery TestInteractionVisibility(SceneContext scene, inout RayQueryContext i
     }
     return TestRayVisibility(scene, inoutQueries, shadow, exclusions);
 }
-#line 1707 "scene_query.lusl"
+#line 1710 "scene_query.lusl"
 bool TryGetInteractionTriangle(SceneContext scene, SceneInteraction interaction, out uint outTriangleIndex, out float2 outBarycentric)
 {
-#line 1712 "scene_query.lusl"
+#line 1715 "scene_query.lusl"
     return IsSceneTriangleInteractionCurrent(scene, interaction, outTriangleIndex, outBarycentric);
 }
-#line 1717 "scene_query.lusl"
+#line 1720 "scene_query.lusl"
 bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, out SurfaceHit outHit)
 {
-#line 1722 "scene_query.lusl"
+#line 1725 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     outHit = LudusSceneQueryZero6();
@@ -1979,7 +1979,7 @@ bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext inoutQueries, Sc
     }
     if (((interaction.IsValid == true) && (interaction.Primitive.Kind != ScenePrimitiveKind::None)) && (interaction.Primitive.Kind != ScenePrimitiveKind::Triangle))
     {
-#line 1730 "scene_query.lusl"
+#line 1733 "scene_query.lusl"
         FailSceneQuery(inoutQueries, 2u);
         return false;
     }
@@ -1987,7 +1987,7 @@ bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext inoutQueries, Sc
     float2 barycentric;
     if ((RequireSceneInteraction(scene, inoutQueries, interaction) == false) || (IsSceneTriangleInteractionCurrent(scene, interaction, triangleIndex, barycentric) == false))
     {
-#line 1738 "scene_query.lusl"
+#line 1741 "scene_query.lusl"
         return false;
     }
     outHit = GetSurfaceHit(scene, triangleIndex, barycentric);
@@ -1996,10 +1996,10 @@ bool TryGetSurfaceHit(SceneContext scene, inout RayQueryContext inoutQueries, Sc
     outHit.IsFrontFace = interaction.IsFrontFace;
     return outHit.IsValid;
 }
-#line 1750 "scene_query.lusl"
+#line 1753 "scene_query.lusl"
 MaterialSample EvaluateInteractionMaterial(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction)
 {
-#line 1753 "scene_query.lusl"
+#line 1756 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     MaterialSample material = LudusSceneQueryZero7();
@@ -2027,10 +2027,10 @@ MaterialSample EvaluateInteractionMaterial(SceneContext scene, inout RayQueryCon
     }
     return EvaluateMaterial(scene, hit);
 }
-#line 1775 "scene_query.lusl"
+#line 1778 "scene_query.lusl"
 float3 EvaluateInteractionEmission(SceneContext scene, inout RayQueryContext inoutQueries, SceneInteraction interaction, float3 directionAwayWorld)
 {
-#line 1780 "scene_query.lusl"
+#line 1783 "scene_query.lusl"
     if (interaction.Primitive.Kind == ScenePrimitiveKind::Voxel)
     {
         MaterialSample material = EvaluateInteractionMaterial(scene, inoutQueries, interaction);
@@ -2048,10 +2048,10 @@ float3 EvaluateInteractionEmission(SceneContext scene, inout RayQueryContext ino
     }
     return EvaluateEmission(scene, hit, directionAwayWorld);
 }
-#line 1800 "scene_query.lusl"
+#line 1803 "scene_query.lusl"
 RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene, inout RayQueryContext inoutQueries, float3 receiverPositionWorld, float3 directionWorld, SceneQuery status, SceneInteraction endpoint, LightSelectionPolicy policy)
 {
-#line 1808 "scene_query.lusl"
+#line 1811 "scene_query.lusl"
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 #if defined(LUDUS_SCENE_QUERY_TRIANGLE_SCAN)
     RayLightEvaluation none = LudusSceneQueryZero8();
@@ -2083,7 +2083,7 @@ RayLightEvaluation EvaluateInteractionLightAlongRay(SceneContext scene, inout Ra
     }
     return EvaluateLightAlongRay(scene, receiverPositionWorld, directionWorld, status, hit, policy);
 }
-#line 1830 "scene_query.lusl"
+#line 1833 "scene_query.lusl"
 ScenePrimitive GetSurfaceHitPrimitive(SceneContext scene, SurfaceHit hit)
 {
     if ((hit.IsValid == false) || (hit.TriangleIndex >= Counts.x))
@@ -2097,7 +2097,7 @@ ScenePrimitive GetSurfaceHitPrimitive(SceneContext scene, SurfaceHit hit)
     result.Generation = scene.Generation;
     return result;
 }
-#line 1845 "scene_query.lusl"
+#line 1848 "scene_query.lusl"
 uint GetSceneCodecPayloadWords(uint codec)
 {
     if (codec == 4u)
@@ -2114,12 +2114,12 @@ uint GetSceneCodecPayloadWords(uint codec)
     }
     if (((codec == 3u) || (codec == 5u)) || (codec == 7u))
     {
-#line 1862 "scene_query.lusl"
+#line 1865 "scene_query.lusl"
         return 2u;
     }
     return (codec == 1u) ? 2u : 0u;
 }
-#line 1867 "scene_query.lusl"
+#line 1870 "scene_query.lusl"
 ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint codec)
 {
     if (codec == 4u)
@@ -2148,35 +2148,35 @@ ScenePrimitiveKind GetSceneCodecPrimitiveKind(uint codec)
     }
     return (codec == 1u) ? ScenePrimitiveKind::Triangle : ScenePrimitiveKind::None;
 }
-#line 1899 "scene_query.lusl"
+#line 1902 "scene_query.lusl"
 SceneHitRecord EncodeSceneHitRecord(SceneContext scene, uint sampleIndex, uint slot, SceneQuery result, SceneInteraction interaction)
 {
-#line 1903 "scene_query.lusl"
+#line 1906 "scene_query.lusl"
     bool isSupportedView = (scene.Version == SCENE_INTERFACE_VERSION) && ((scene.Representations & (~SCENE_QUERY_KNOWN_REPRESENTATIONS)) == 0u);
-#line 1905 "scene_query.lusl"
+#line 1908 "scene_query.lusl"
     bool isSurface = ((isSupportedView == true) && (result == SceneQuery::Surface)) && (IsSceneInteractionCurrent(scene, interaction) == true);
-#line 1907 "scene_query.lusl"
-    SceneQuery stored = (isSurface == true) ? SceneQuery::Surface : (((isSupportedView == true) && (result == SceneQuery::Miss)) ? SceneQuery::Miss : SceneQuery::Failure);
 #line 1910 "scene_query.lusl"
+    SceneQuery stored = (isSurface == true) ? SceneQuery::Surface : (((isSupportedView == true) && (result == SceneQuery::Miss)) ? SceneQuery::Miss : SceneQuery::Failure);
+#line 1913 "scene_query.lusl"
     uint codec = (isSurface == true) ? uint(interaction.Codec) : 0u;
     uint payloadWords = GetSceneCodecPayloadWords(codec);
     SceneHitRecord record;
     record.Header = uint4(((((SCENE_HIT_RECORD_REVISION | (uint(stored) << 8u)) | (codec << 16u)) | (payloadWords << 24u)) | (((isSurface == true) && (interaction.IsFrontFace == true)) ? 134217728u : 0u)) | ((scene.Representations & 15u) << 28u), scene.Generation, sampleIndex);
-#line 1920 "scene_query.lusl"
+#line 1923 "scene_query.lusl"
     record.Identity = uint4(slot, SCENE_INVALID_INDEX, SCENE_INVALID_INDEX, 0u);
     record.Payload = uint4(0u);
     if (isSurface == true)
     {
         record.Identity.yzw = uint3(interaction.Primitive.InstanceIndex, interaction.Primitive.PrimitiveIndex, asuint(interaction.DistanceWorld));
-#line 1928 "scene_query.lusl"
+#line 1931 "scene_query.lusl"
         record.Payload = interaction.Payload;
     }
     return record;
 }
-#line 1938 "scene_query.lusl"
+#line 1941 "scene_query.lusl"
 SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQueries, SceneHitRecord record, uint sampleIndex, uint slot, Ray incomingRay, out SceneInteraction outInteraction)
 {
-#line 1946 "scene_query.lusl"
+#line 1949 "scene_query.lusl"
     outInteraction = LudusSceneQueryZero2();
     if ((inoutQueries.HasFailed == true) || (IsSceneQueryViewServed(scene, inoutQueries) == false))
     {
@@ -2192,7 +2192,7 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQ
     uint view = (header >> 28u) & 15u;
     if ((((revision != SCENE_HIT_RECORD_REVISION) || ((header & 64512u) != 0u)) || (any(record.Header.yz != scene.Generation) == true)) || (view != (scene.Representations & 15u)))
     {
-#line 1963 "scene_query.lusl"
+#line 1966 "scene_query.lusl"
         FailSceneQuery(inoutQueries, 31u);
         return SceneQuery::Failure;
     }
@@ -2209,7 +2209,7 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQ
     {
         if (((((codec != 0u) || (payloadWords != 0u)) || (isFrontFace == true)) || (any(record.Identity.yzw != uint3(SCENE_INVALID_INDEX, SCENE_INVALID_INDEX, 0u)) == true)) || (any(record.Payload != uint4(0u)) == true))
         {
-#line 1981 "scene_query.lusl"
+#line 1984 "scene_query.lusl"
             FailSceneQuery(inoutQueries, 31u);
             return SceneQuery::Failure;
         }
@@ -2223,10 +2223,10 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQ
     float distanceWorld = asfloat(record.Identity.w);
     bool isTriangle = primitive.Kind == ScenePrimitiveKind::Triangle;
     bool isHitValid = (isTriangle == true) ? IsSceneTriangleHitValid(scene, primitive, distanceWorld, record.Payload) : ((primitive.Kind == ScenePrimitiveKind::Voxel) ? IsVoxelHitValid(scene, primitive, distanceWorld, record.Payload) : ((primitive.Kind == ScenePrimitiveKind::Field) ? IsSceneFieldHitValid(scene, primitive, distanceWorld, record.Payload) : IsSceneAnalyticHitValid(scene, primitive, distanceWorld, record.Payload)));
-#line 1998 "scene_query.lusl"
+#line 2001 "scene_query.lusl"
     if ((((result != 1u) || (primitive.Kind == ScenePrimitiveKind::None)) || (payloadWords != GetSceneCodecPayloadWords(codec))) || (isHitValid == false))
     {
-#line 2001 "scene_query.lusl"
+#line 2004 "scene_query.lusl"
         FailSceneQuery(inoutQueries, 31u);
         return SceneQuery::Failure;
     }
@@ -2236,26 +2236,26 @@ SceneQuery DecodeSceneHitRecord(SceneContext scene, inout RayQueryContext inoutQ
     }
     else
     {
-#line 2013 "scene_query.lusl"
+#line 2016 "scene_query.lusl"
         if (primitive.Kind == ScenePrimitiveKind::Voxel)
         {
             outInteraction = MakeVoxelInteraction(scene, primitive.InstanceIndex, record.Payload, incomingRay, distanceWorld, isFrontFace);
         }
         else
         {
-#line 2017 "scene_query.lusl"
+#line 2020 "scene_query.lusl"
             if (primitive.Kind == ScenePrimitiveKind::Field)
             {
                 outInteraction = MakeSceneFieldInteraction(scene, primitive.PrimitiveIndex, GetSceneAnalyticPayloadPosition(primitive.Kind, record.Payload), incomingRay, distanceWorld, isFrontFace);
             }
             else
             {
-#line 2028 "scene_query.lusl"
+#line 2031 "scene_query.lusl"
                 outInteraction = MakeSceneAnalyticInteraction(scene, primitive.PrimitiveIndex, GetSceneAnalyticPayloadPosition(primitive.Kind, record.Payload), incomingRay, distanceWorld, isFrontFace);
             }
         }
     }
-#line 2035 "scene_query.lusl"
+#line 2038 "scene_query.lusl"
     if (outInteraction.IsValid == false)
     {
         FailSceneQuery(inoutQueries, 31u);

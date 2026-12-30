@@ -23,6 +23,7 @@ PACKAGES = (
     ('scene_query_loop', FIXTURES / 'scene_query_v2', 'Loop', 'TriangleLoop'),
     ('traversal_bvh', FIXTURES / 'traversal_parity', 'ComputeBvh', 'ComputeBvh'),
     ('traversal_loop', FIXTURES / 'traversal_parity', 'TriangleLoop', 'TriangleLoop'),
+    ('environment_sampling', FIXTURES / 'environment_sampling', 'Bvh', 'ComputeBvh'),
     ('compute_ray_tracing', TEMPLATES / 'compute_ray_tracing', 'ComputeBvh', 'ComputeBvh'),
 )
 PROFILES_TOKEN = re.compile(r'@[A-Z0-9_]*PROFILES@')

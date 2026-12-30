@@ -71,6 +71,61 @@ uint64 GetTotalIntensityChance(const LightFlicker& settings)
     return total;
 }
 
+// The size and luminance of the lit area on screen are unknown here, so the light's own brightness stands in for them.
+// More than three flashes in any second can trigger seizures. A flash is a pair of opposing changes of at least a tenth
+// of full luminance. Thanks to the W3C, "Web Content Accessibility Guidelines (WCAG) 2.2", success criterion 2.3.1:
+// https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold
+constexpr uint32 MAX_SAFE_FLASHES_PER_SECOND = 3;
+
+/// Most flashes in any one-second span of the pattern's first minute. Only random intensity can pass the safe rate: dip
+/// modes start at most one dip in each one-second window.
+uint32 CountMostFlashesPerSecond(const LightFlicker& settings, uint64 lightId)
+{
+    constexpr int32 FLASH_CHANGE_PERCENT = 10;
+    constexpr uint32 CHANGES_PER_FLASH = 2;
+    constexpr uint32 SAMPLE_RATE = LightFlicker::INTENSITY_SAMPLES_PER_SECOND;
+    constexpr uint32 SAMPLE_COUNT = SAMPLE_RATE * SECONDS_PER_MINUTE;
+    if (settings.HasIntensityDistribution == false)
+    {
+        return 0;
+    }
+    const auto sample = [&settings, lightId](uint32 index) {
+        const float32 intensity = gameplay::world::EvaluateLightFlicker(settings, lightId, (index + 0.5) / SAMPLE_RATE);
+        return static_cast<int32>(intensity * LightFlicker::MAX_PERCENT + 0.5F);
+    };
+    core::StaticArray<bool, SAMPLE_COUNT> isOpposingChange{};
+    int32 lowest = sample(0);
+    int32 highest = lowest;
+    bool canRise = true;
+    bool canFall = true;
+    uint32 changes = 0;
+    uint32 mostChanges = 0;
+    for (uint32 index = 1; index < SAMPLE_COUNT; ++index)
+    {
+        const int32 percent = sample(index);
+        lowest = math::Min(lowest, percent);
+        highest = math::Max(highest, percent);
+        const bool hasRisen = canRise == true && percent - lowest >= FLASH_CHANGE_PERCENT;
+        const bool hasFallen = canFall == true && highest - percent >= FLASH_CHANGE_PERCENT;
+        if (hasRisen == true || hasFallen == true)
+        {
+            // The next change counts only in the opposite direction, measured from this side's extreme.
+            canRise = hasFallen;
+            canFall = hasRisen;
+            lowest = percent;
+            highest = percent;
+            isOpposingChange[index] = true;
+            ++changes;
+        }
+        if (index >= SAMPLE_RATE && isOpposingChange[index - SAMPLE_RATE] == true)
+        {
+            --changes;
+        }
+        mostChanges = math::Max(mostChanges, changes);
+    }
+    return mostChanges / CHANGES_PER_FLASH;
+}
+
 QString GetFlickerError(const LightFlicker& settings)
 {
     if (gameplay::world::IsLightFlickerValid(settings) == true)
@@ -415,7 +470,7 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
                                                  uint64 lightId,
                                                  QCheckBox& inoutBake,
                                                  QWidget* parentOrNull)
-    : QGroupBox(QStringLiteral("Flicker"), parentOrNull), mHasOriginal(value.isUndefined() == false)
+    : QGroupBox(QStringLiteral("Flicker"), parentOrNull), mLightId(lightId), mHasOriginal(value.isUndefined() == false)
 {
     LightFlicker settings;
     QString error;
@@ -600,6 +655,10 @@ WorldLightFlickerEditor::WorldLightFlickerEditor(const QJsonValue& value,
                                         mIntensityControls);
     sampleInterval->setWordWrap(true);
     distribution->addWidget(sampleInterval, distribution->rowCount(), 0, 1, 2);
+    mFlashCaution = new QLabel(mIntensityControls);
+    mFlashCaution->setObjectName(QStringLiteral("worldLightFlicker/flashCaution"));
+    mFlashCaution->setWordWrap(true);
+    distribution->addWidget(mFlashCaution, distribution->rowCount(), 0, 1, 2);
     rows->addRow(mIntensityControls);
     mCurve = new LightFlickerCurve(lightId, mControls);
     rows->addRow(mCurve);
@@ -712,6 +771,13 @@ void WorldLightFlickerEditor::refreshControls()
         totalChance <= LightFlicker::MAX_PERCENT
             ? QStringLiteral("%1% remaining at full brightness").arg(LightFlicker::MAX_PERCENT - totalChance)
             : QString{});
+    const uint32 flashes = error.isEmpty() == true ? CountMostFlashesPerSecond(settings, mLightId) : 0;
+    mFlashCaution->setVisible(flashes > MAX_SAFE_FLASHES_PER_SECOND);
+    mFlashCaution->setText(QStringLiteral("This pattern flashes up to %1 times in a second. More than %2 can trigger "
+                                          "seizures in some players. Lower the chances or raise the lower brightness "
+                                          "levels.")
+                               .arg(flashes)
+                               .arg(MAX_SAFE_FLASHES_PER_SECOND));
     const uint64 totalWeight = GetTotalWeight(settings);
     for (usize index = 0; index < mVariants.GetSize(); ++index)
     {

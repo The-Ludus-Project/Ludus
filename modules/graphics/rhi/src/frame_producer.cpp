@@ -102,11 +102,15 @@ RasterStatus FrameProducer::PollProducers() const noexcept
     }
     return RasterStatus::Ready;
 }
-RasterStatus FrameProducer::BeginFrame(SurfaceHandle surface, uint32& outSlot) noexcept
+RasterStatus FrameProducer::SelectSlot(uint32& outSlot) const noexcept
 {
     if (mRecording.IsOpen() == true)
     {
         return RasterStatus::InvalidState;
+    }
+    if (mHasSubmission == true)
+    {
+        return RasterStatus::NotReady;
     }
     uint32 slot = 1 - mLatest;
     if (mIsLeased[slot] == true || mGenerations[slot] == LAST_GENERATION)
@@ -120,6 +124,67 @@ RasterStatus FrameProducer::BeginFrame(SurfaceHandle surface, uint32& outSlot) n
     if (mGenerations[slot] == LAST_GENERATION)
     {
         return RasterStatus::IdentityExhausted;
+    }
+    outSlot = slot;
+    return RasterStatus::Ready;
+}
+RasterStatus FrameProducer::RecordSubmission(uint32 slot, SubmissionToken producer) noexcept
+{
+    if (producer.IsNull() == true)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    uint32 selected = 0;
+    if (SelectSlot(selected) != RasterStatus::Ready || selected != slot)
+    {
+        return RasterStatus::InvalidState;
+    }
+    mIsPublished[slot] = false;
+    mProducers[slot] = producer;
+    mHasProducer[slot] = true;
+    mProducing = slot;
+    mHasSubmission = true;
+    return RasterStatus::Ready;
+}
+RasterStatus FrameProducer::PollSubmission() noexcept
+{
+    if (mHasSubmission == false)
+    {
+        return RasterStatus::Ready;
+    }
+    const RasterStatus completed = GetStatus(mDevice, mProducers[mProducing]);
+    if (completed == RasterStatus::Ready)
+    {
+        mHasSubmission = false;
+        mLatest = mProducing;
+        mIsPublished[mProducing] = true;
+    }
+    return completed;
+}
+void FrameProducer::WithdrawImages() noexcept
+{
+    LUDUS_ASSERT(mRecording.IsOpen() == false, "Close the producer's frame before withdrawing its images");
+    for (usize slot = 0; slot < SLOT_COUNT; ++slot)
+    {
+        // Acquire never leases the last generation, so a held lease can always be made stale.
+        if (mIsLeased[slot] == true)
+        {
+            mIsLeased[slot] = false;
+            ++mGenerations[slot];
+        }
+    }
+    mProducers = {};
+    mIsPublished = {};
+    mHasProducer = {};
+    mHasSubmission = false;
+}
+RasterStatus FrameProducer::BeginFrame(SurfaceHandle surface, uint32& outSlot) noexcept
+{
+    uint32 slot = 0;
+    const RasterStatus selected = SelectSlot(slot);
+    if (selected != RasterStatus::Ready)
+    {
+        return selected;
     }
     const RasterStatus started = mRecording.Begin(surface);
     if (started != RasterStatus::Ready)

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ludus · Scroll trials</title>
+<style>
+body { margin: 5vh auto; width: 480px; background: #101823; color: #e7edf4; font: 16px system-ui }
+h1 { font-size: 23px; margin: 0 0 20px }
+nav { display: flex; justify-content: space-between; gap: 8px }
+select, button { font: inherit; color: inherit; background: #253446; padding: 8px; border: 0; border-radius: 5px }
+button { background: #9ce0ce; color: #112923; font-weight: 600 }
+button:disabled { opacity: .45 }
+canvas { width: 480px; height: 360px; display: block; margin: 16px 0; outline: 1px solid #3e5469 }
+canvas:focus { outline-color: #9ce0ce }
+output { font: 14px monospace; align-self: center }
+</style>
+<h1>Ludus · Scroll trials</h1>
+<nav>
+<select id="device" aria-label="Device"><option>Wheel</option><option>Trackpad</option></select>
+<select id="condition" aria-label="Condition"><option>Trace</option><option>Baseline</option><option>Slowdown</option><option>Overview</option></select>
+<select id="task" aria-label="Direction and target"><option>↓ Graphics</option><option>↑ Graphics</option><option>↓ Privacy</option><option>↑ Controls</option></select>
+</nav>
+<p id="prompt">Loading the list…</p>
+<canvas id="canvas" tabindex="0"></canvas>
+<nav><button id="start" disabled>Start</button><output id="frame"></output><button id="finish" disabled>Finish &amp; save</button></nav>
+<script>
+const byId = id => document.getElementById(id);
+const [canvas, device, condition, task, start, finish, instruction, counter] =
+    ['canvas', 'device', 'condition', 'task', 'start', 'finish', 'prompt', 'frame'].map(byId);
+const context = canvas.getContext('2d');
+let samples, running = false, stopping = false, synthetic = false;
+function setRunning(active) {
+    running = active;
+    start.disabled = condition.disabled = task.disabled = device.disabled = active;
+    finish.disabled = !active;
+}
+function fail() {
+    setRunning(false);
+    instruction.textContent = 'Incomplete input or frame. Keep the canvas visible and restart.';
+}
+function draw() {
+    if (!running) return;
+    context.setTransform(canvas.width / canvas.clientWidth, 0, 0, canvas.height / canvas.clientHeight, 0, 0);
+    context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    if (!Module._DrawFrame()) return fail();
+    if (!stopping) return requestAnimationFrame(draw);
+    setRunning(false);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob(samples, {type: 'text/csv'}));
+    link.download = ['web', device.value, condition.value, task.selectedIndex,
+                     synthetic ? 'synthetic' : 'session', Date.now()].join('-') + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    instruction.textContent = 'Trial ended. Check your downloads for the CSV.';
+}
+var Module = {
+    record(fields) {
+        samples.push(fields.join(',') + '\n');
+        if (fields[0]) counter.value = 'Frame ' + fields[1];
+    },
+    drawRow(label, number, y, height, highlight) {
+        context.fillStyle = highlight ? '#9ce0ce' : '#253446';
+        context.fillRect(0, y, canvas.clientWidth, height);
+        context.fillStyle = highlight ? '#112923' : '#e7edf4';
+        context.font = '16px system-ui';
+        context.textBaseline = 'middle';
+        context.fillText(label + (number ? '   /   ' + number : ''), 18, y + height / 2);
+    },
+    enable(header) {
+        instruction.textContent = 'Choose a device and condition, then press Start.';
+        setRunning(false);
+        start.onclick = () => {
+            samples = [header];
+            stopping = synthetic = false;
+            canvas.focus();
+            if (!Module._StartTrial(condition.selectedIndex, task.selectedIndex)) return fail();
+            instruction.textContent = condition.selectedIndex === 0 ? 'Scroll quickly, pause, then reverse.'
+                : 'Align row 1 at the top   ' + task.value;
+            setRunning(true);
+            requestAnimationFrame(draw);
+        };
+        canvas.addEventListener('wheel', event => {
+            if (!running) return;
+            synthetic ||= !event.isTrusted;
+            const unit = event.deltaMode;
+            if (!Module._RecordWheel(event.timeStamp, event.deltaY, unit)) fail();
+        });
+        finish.onclick = () => { stopping = true; };
+        document.addEventListener('visibilitychange', () => { if (running && document.hidden) fail(); });
+    }
+};
+</script>
+<script src="trials.js"></script>
+</html>

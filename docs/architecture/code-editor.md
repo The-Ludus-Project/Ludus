@@ -74,7 +74,7 @@ Current implementation status through M9 (originally baselined against `develop`
 | Documents | `CodeDocumentHost` seam with UTF-8 edits, `CodeEditSet`, revisions and one owner history; file, script and render-graph package hosts; preview tabs and split groups; recovery journal and EditorConfig | — |
 | Syntax | Tree-sitter syntax service (8 languages) with async packed UTF-16 tokens, lexical fallback, folding, outline, breadcrumbs and sticky scroll | — |
 | Semantics | Generic `LanguageClient` LSP 3.17 client with `slangd`, `luslc lsp`, `luau-lsp` and `clangd` profiles: completion, resolve, snippets, signature help, hover, live analysis diagnostics, semantic tokens, inlay hints, rename, code actions, references | Luau asset/entity references ([#3013](https://github.com/The-Ludus-Project/Ludus/issues/3013)) |
-| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting; Format Selection or Statement for LUSL and Slang | Format on save; format selection for other languages |
+| Formatting | Format Document with pinned `clang-format` (Slang/C++), StyLua (Luau, via Myers line diff) and in-process LUSL formatting; Format Selection or Statement for LUSL and Slang, with [automatic shader formatting](../development/render-graph-authoring.md#automatic-shader-formatting) on desktop | Format on save and selection for other languages |
 | Diagnostics | Compiler/build markers anchored through edits, live analysis layer, distinct gutter/ruler shapes, accessible announcements, out-of-date marking, Error List navigation | — |
 | Debugging | Scripts work area for Luau over GameHost, Native Debugger for supervised GameHost with `lldb-dap`; see [Debugging Live Play](../development/code-editor.md#debugging-live-play) | — |
 | Change markers | Myers diff in `FoundationContainers` (`sequence_diff.hpp`), async `git show HEAD:<path>`, gutter/overview markers, keyboard-accessible peek and single-undo Revert Change | — |
@@ -463,6 +463,13 @@ slices above that. It covers plain text, case, whole word and regex
 shows the match count ("3 of 17") and marks matches in the overview ruler.
 Replace preserves case when asked. Replace All is one `EditSet`.
 
+The count, a replacement result or a pattern error has its own line at the
+bottom of the overlay, where it wraps rather than being cut off and moves none of
+the controls. The overlay follows its editor when a split or window changes size,
+so Next and Close stay within reach.
+
+![The Find overlay before and after: the option labels and the regular expression error are whole, and the overlay stays inside a narrowed editor](../assets/editor/find-result-line.png)
+
 **Find in Files** (Ctrl+Shift+F) runs on the search worker:
 
 - It enumerates the project's authored roots and skips build outputs (`out/`,
@@ -670,8 +677,13 @@ more than throughput.
 - **Folding**: collapsing and expanding ranges from syntax, region markers,
   servers or indentation. See [Folding](#folding).
 - **Font**: the system monospace by default (SF Mono or Menlo, Consolas,
-  DejaVu Sans Mono), with font, size, line height and optional ligatures
-  through `QFont::setFeature` (Qt 6.7 and later). No downloaded fonts.
+  DejaVu Sans Mono). The strip above the source chooses another installed
+  fixed-pitch family and the size. Proportional families are not offered: column
+  selection works on logical columns, and shader comments are often aligned by
+  column. Line height and optional ligatures through `QFont::setFeature` (Qt 6.7
+  and later) are planned. No downloaded or bundled fonts: coding fonts such as
+  Input are free to install for programming, but their license excludes bundling
+  with coding software.
 
 ### Folding
 
@@ -1021,6 +1033,9 @@ These sources inform the design; cite them again beside the code they shape.
 - LLVM project, *clangd* documentation and *lldb-dap* README.
   <https://clangd.llvm.org/>, <https://lldb.llvm.org/resources/lldbdap.html>
 - EditorConfig contributors, *EditorConfig* specification. <https://editorconfig.org/>
+- David Jonathan Ross, *Input: Fonts for Code*, Info and License pages: letting
+  programmers choose the face they read code in, and the terms for using it.
+  <https://input.djr.com/info/>, <https://input.djr.com/license/>
 - The Qt Company, *QPlainTextEdit*, *QSyntaxHighlighter* and *QFont::Tag*
   (Qt 6.7) documentation. <https://doc.qt.io/qt-6/qplaintextedit.html>,
   <https://doc.qt.io/qt-6/qsyntaxhighlighter.html>, <https://doc.qt.io/qt-6/qfont-tag.html>

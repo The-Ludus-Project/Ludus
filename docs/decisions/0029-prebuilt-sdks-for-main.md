@@ -35,6 +35,10 @@ any commit in `main`'s history. A commit outside that history is refused.
   These are the hosted platforms and flavors that generated CI and release
   workflows use. Debug SDKs are not published; projects that select a debug
   preset build the SDK from source.
+- **World player:** the macOS Release SDK includes the first-person player, so a
+  project can package a World with a downloaded SDK. This adds the shader worker
+  and its Slang libraries to that archive. The publisher rejects a macOS Release
+  SDK without the player.
 - **Release:** tag `sdk-<40-character commit>`, marked as a prerelease and
   never as the latest release.
 - **Assets:** `ludus-sdk-<platform>-<flavor>.tar.gz` for each variant, plus

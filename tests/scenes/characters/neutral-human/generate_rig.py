@@ -120,7 +120,17 @@ def to_quaternion(frame):
     x, y, z = frame
     trace = x[0] + y[1] + z[2]
     if trace <= 0:
-        raise ValueError("a rest-relative rotation turns past 120 degrees")
+        # For overhead reaches and half turns, recover the largest vector component
+        # first. The scalar component can vanish, so do not divide by it here.
+        i = max(range(3), key=lambda axis: frame[axis][axis])
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2 * math.sqrt(1 + frame[i][i] - frame[j][j] - frame[k][k])
+        xyz = [0.0, 0.0, 0.0]
+        xyz[i] = s / 4
+        xyz[j] = (frame[i][j] + frame[j][i]) / s
+        xyz[k] = (frame[i][k] + frame[k][i]) / s
+        w = (frame[j][k] - frame[k][j]) / s
+        return [round(v, 7) + 0.0 for v in (*xyz, w)]
     s = math.sqrt(trace + 1) * 2
     return [round(v, 7) + 0.0 for v in ((y[2] - z[1]) / s, (z[0] - x[2]) / s, (x[1] - y[0]) / s, s / 4)]
 

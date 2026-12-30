@@ -1,8 +1,9 @@
 // Two timed clean-project journeys of issue 3919 on a real device, without handwritten code: an exposure that follows a
 // World light, and the sum of a rendered sensor. Every step goes through the forms, menus and keys an author uses, with
 // Properties hidden in Rendering. The provider is the real Luau worker when LUDUS_RENDER_SCRIPT_WORKER names it.
-// LUDUS_SETUP_TEST_SDK=<prefix> creates the project against that installed SDK, whose shader helper then builds the
-// graph.
+// The sensor journey also saves the sum as a baseline and compares later renders with it (issue 3921).
+// LUDUS_RESULT_IMAGES=<folder> keeps pictures of those dialogs. LUDUS_SETUP_TEST_SDK=<prefix> creates the project
+// against that installed SDK, whose shader helper then builds the graph.
 #include "internal/code_editor.h"
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_canvas.h"
@@ -11,6 +12,7 @@
 #include "internal/render_logic_panel.h"
 #include "internal/render_logic_sources.h"
 #include "internal/render_preview.h"
+#include "internal/render_result_dialogs.h"
 #include "internal/render_script_panel.h"
 #include "internal/renderer_workspace.h"
 #include "internal/world_workspace.h"
@@ -18,6 +20,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -414,6 +417,79 @@ struct Journey final
         Find<QPushButton>(GetPanel(), "renderLogicNewEvent").click();
     }
 };
+
+/// Keep a picture of a dialog for a review when LUDUS_RESULT_IMAGES names a folder.
+void KeepImage(QWidget& inoutDialog, const QString& name)
+{
+    const QString folder = qEnvironmentVariable("LUDUS_RESULT_IMAGES");
+    if (folder.isEmpty() == false)
+    {
+        CHECK(inoutDialog.grab().save(QDir(folder).filePath(name + QStringLiteral(".png"))) == true);
+    }
+}
+
+/// Run act on the next dialog of a type once it is open.
+template <typename Dialog, typename Act>
+void ActOnNextDialog(QObject& inoutContext, Act act)
+{
+    QTimer* timer = new QTimer(&inoutContext);
+    QObject::connect(timer, &QTimer::timeout, &inoutContext, [timer, act]() {
+        Dialog* dialogOrNull = qobject_cast<Dialog*>(QApplication::activeModalWidget());
+        if (dialogOrNull != nullptr)
+        {
+            timer->stop();
+            timer->deleteLater();
+            act(*dialogOrNull);
+        }
+    });
+    timer->start(1);
+}
+
+/// Save the selected value, which this deterministic render computes without noise.
+void SaveBaseline(Journey& inoutJourney, const QString& name)
+{
+    ActOnNextDialog<RenderResultSaveDialog>(*inoutJourney.Renderer, [name](RenderResultSaveDialog& inoutDialog) {
+        QPushButton& accept = Find<QPushButton>(inoutDialog, "renderBaselineAccept");
+        CHECK(QTest::qWaitFor([&accept]() { return accept.isEnabled(); }, CHECK_TIMEOUT_MILLISECONDS) == true);
+        Find<QLineEdit>(inoutDialog, "renderBaselineName").setText(name);
+        KeepImage(inoutDialog, QStringLiteral("save-unknown"));
+        QComboBox& uncertainty = Find<QComboBox>(inoutDialog, "renderBaselineUncertainty");
+        uncertainty.setCurrentIndex(uncertainty.findData(QStringLiteral("Exact")));
+        Q_EMIT uncertainty.activated(uncertainty.currentIndex());
+        KeepImage(inoutDialog, QStringLiteral("save"));
+        accept.click();
+        CHECK(QTest::qWaitFor([&inoutDialog]() { return inoutDialog.isVisible() == false; },
+                              CHECK_TIMEOUT_MILLISECONDS) == true);
+        UNSCOPED_INFO(Find<QLabel>(inoutDialog, "renderBaselineError").text().toStdString());
+        inoutDialog.reject();
+    });
+    Find<QPushButton>(inoutJourney.GetPanel(), "renderLogicSave").click();
+    INFO(Find<QLabel>(inoutJourney.GetPanel(), "renderLogicStatus").text().toStdString());
+    REQUIRE(QDir(inoutJourney.Project.filePath(QStringLiteral("render-baselines"))).isEmpty() == false);
+}
+
+/// Compare the live value with the first baseline and return the verdict.
+[[nodiscard]] QString CompareBaseline(Journey& inoutJourney, const char* image, bool shouldAllowMethodChange)
+{
+    QString verdict;
+    ActOnNextDialog<RenderResultCompareDialog>(
+        *inoutJourney.Renderer,
+        [&verdict, image, shouldAllowMethodChange](RenderResultCompareDialog& inoutDialog) {
+            const auto hasReport = [&inoutDialog]() { return inoutDialog.GetReport().isEmpty() == false; };
+            CHECK(QTest::qWaitFor(hasReport, CHECK_TIMEOUT_MILLISECONDS) == true);
+            if (shouldAllowMethodChange == true)
+            {
+                Find<QCheckBox>(inoutDialog, "renderBaselineMethod").click();
+                CHECK(QTest::qWaitFor(hasReport, CHECK_TIMEOUT_MILLISECONDS) == true);
+            }
+            verdict = Find<QLabel>(inoutDialog, "renderBaselineVerdict").text();
+            UNSCOPED_INFO(Find<QLabel>(inoutDialog, "renderBaselineMessage").text().toStdString());
+            KeepImage(inoutDialog, QString::fromLatin1(image));
+            inoutDialog.reject();
+        });
+    Find<QPushButton>(inoutJourney.GetPanel(), "renderLogicCompare").click();
+    return verdict;
+}
 } // namespace
 
 TEST_CASE("Clean project: an exposure follows a World light without handwritten code", "[.render-logic-journey]")
@@ -737,6 +813,74 @@ TEST_CASE("Clean project: a rendered sensor is summed, logged and replayed witho
     idle.start();
     REQUIRE(journey.WaitFor([&idle]() { return idle.elapsed() >= 2 * QUIET_MILLISECONDS; }) == true);
     CHECK(logic.GetEvaluationCount() == evaluations);
+    journey.Mark("Idle view checked");
+
+    // 6. Keep the sum as a baseline, and compare the unchanged render with it. Neither draws.
+    renderer.ShowVariablesView(sensor, false);
+    const uint64 kept = journey.GetGraph().GetDisplayFrames().GetLatestSerial();
+    SaveBaseline(journey, QStringLiteral("Accepted sensor"));
+    journey.Mark("Baseline saved");
+    CHECK(CompareBaseline(journey, "matching", false) == QStringLiteral("Passed"));
+    CHECK(journey.GetGraph().GetDisplayFrames().GetLatestSerial() == kept);
+    journey.Mark("Matching render compared");
+
+    // 7. An event that adds five percent is another method, and its energy bias fails once the method is allowed.
+    const QString path = events.first().Attachment.Id == QStringLiteral("sum_sensor") ? events.first().Attachment.Source
+                                                                                      : events.last().Attachment.Source;
+    const float64 accepted = journey.GetNumber(sensor);
+    ScriptCodeDocument* codeOrNull = journey.GetScripts().GetSources().OpenOrNull(path, {}, error);
+    REQUIRE(codeOrNull != nullptr);
+    const QByteArray original = codeOrNull->GetDraft();
+    QByteArray biased = original;
+    biased.replace("api.WriteFloat32(1, ", "api.WriteFloat32(1, 1.05 * ");
+    REQUIRE(biased != original);
+    codeOrNull->SetDraft(biased);
+    journey.GetScripts().GetSources().NotifyEdited(path);
+    REQUIRE(journey.WaitFor([&journey, &sensor, accepted]() { return journey.GetNumber(sensor) > accepted * 1.04; }) ==
+            true);
+    REQUIRE(journey.Settle() == true);
+    CHECK(CompareBaseline(journey, "method", false) == QStringLiteral("Not comparable"));
+    CHECK(CompareBaseline(journey, "bias", true) == QStringLiteral("Failed"));
+    codeOrNull->SetDraft(original);
+    journey.GetScripts().GetSources().NotifyEdited(path);
+    REQUIRE(journey.WaitFor([&journey, &sensor, accepted]() {
+        return qAbs(journey.GetNumber(sensor) - accepted) < TOLERANCE;
+    }) == true);
+    REQUIRE(journey.Settle() == true);
+    journey.Mark("Energy bias rejected");
+
+    // 8. Another light is another problem, whatever the author allows.
+    SaveBaseline(journey, QStringLiteral("Second sensor"));
+    journey.SetIntensity(2);
+    REQUIRE(journey.WaitFor([&journey, &sensor, accepted]() { return journey.GetNumber(sensor) < accepted; }) == true);
+    REQUIRE(journey.Settle() == true);
+    CHECK(CompareBaseline(journey, "light", true) == QStringLiteral("Not comparable"));
+    journey.Mark("Changed light refused");
+
+    // 9. The records compare without the Editor after the project moved.
+    const QString moved = journey.Folder.filePath(QStringLiteral("Moved"));
+    REQUIRE(QDir().mkpath(moved) == true);
+    REQUIRE(QFile::rename(journey.Project.filePath(QStringLiteral("render-baselines")),
+                          QDir(moved).filePath(QStringLiteral("render-baselines"))) == true);
+    QProcess process;
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("PYTHONPATH"),
+                       QDir(GetRealTooling().ToolingRoot).filePath(QStringLiteral("scripts/python")));
+    process.setProcessEnvironment(environment);
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(GetRealTooling().PythonPath,
+                  {QStringLiteral("-m"),
+                   QStringLiteral("ludus_tools"),
+                   QStringLiteral("render-graph"),
+                   QStringLiteral("compare-results"),
+                   QDir(moved).filePath(QStringLiteral("render-baselines/accepted-sensor.json")),
+                   QDir(moved).filePath(QStringLiteral("render-baselines/second-sensor.json")),
+                   QStringLiteral("--check")});
+    REQUIRE(process.waitForFinished(static_cast<int>(JOURNEY_WAIT_MILLISECONDS)) == true);
+    const QByteArray report = process.readAll();
+    INFO(report.toStdString());
+    CHECK(process.exitCode() == 0);
+    CHECK(report.contains("Passed") == true);
     journey.Mark("Journey complete");
 }
 #endif

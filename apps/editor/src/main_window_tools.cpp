@@ -27,6 +27,8 @@
 #include "internal/script_workspace.h"
 #include "internal/startup_sound.h"
 #include "internal/state_view.h"
+#include "internal/theme_preferences.h"
+#include "internal/workspace_style.h"
 #include "internal/world_coverage.h"
 #include "internal/world_data_document.h"
 #include "internal/world_workspace.h"
@@ -512,9 +514,11 @@ void MainWindow::updateContextStrip()
                           mDocuments->GetSplitOrientation() == Qt::Horizontal;
     Renderer_->SetRenderingWorkspaceVisible(isRenderingWorkspaceVisible());
     World_->SetChromeVisible(mIsViewportFocused == false && isPaired == false);
-    // The render-graph group stays in place whichever document is active, so switching tabs never reflows the
-    // toolbar row; only Focus Viewport hides it, with every other toolbar.
-    const bool shouldShow = mIsViewportFocused == false;
+    // Keep cancellation reachable even after the author switches away from the graph.
+    const bool shouldShow =
+        mIsViewportFocused == false && (mPinGraphToolbarAction->isChecked() == true || isCodeCurrent == true ||
+                                        mDocuments->IsDocumentCurrent(Renderer_) == true ||
+                                        Renderer_->IsJobActive() == true || Renderer_->IsBuildPending() == true);
     if (mRenderGraphToolbar->isHidden() == shouldShow)
     {
         mRenderGraphToolbar->setVisible(shouldShow);
@@ -571,6 +575,8 @@ void MainWindow::showOptions()
 {
     OptionsDialog* dialog = new OptionsDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->SetAppearance(GetSavedThemePreferences());
+    dialog->SetKeymapProfile(mKeymap.GetActiveProfile());
     dialog->SetBuildSettings(Renderer_->GetBuildSettings());
     dialog->SetResolvedBuildTools(Renderer_->GetResolvedSdk(), Renderer_->GetResolvedBuildTools());
     dialog->SetPlaysStartupSound(ReadStartupSoundSetting(QSettings()));
@@ -578,6 +584,18 @@ void MainWindow::showOptions()
     // dialog is open discards them.
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
     connect(dialog, &QDialog::accepted, this, [this, dialog, epoch]() {
+        const ThemePreferences before = GetSavedThemePreferences();
+        const ThemePreferences after = dialog->GetAppearance();
+        if (after.IsHighContrast != before.IsHighContrast || after.IsReducedMotion != before.IsReducedMotion)
+        {
+            SaveThemePreferences(after);
+            UpdateWorkspaceStyle(this);
+        }
+        if (dialog->GetKeymapProfile() != mKeymap.GetActiveProfile())
+        {
+            mKeymap.SetActiveProfile(dialog->GetKeymapProfile());
+            applyKeymap();
+        }
 #if !defined(Q_OS_WASM)
         // The startup sound is an editor-wide preference, kept whatever project is open.
         QSettings settings;

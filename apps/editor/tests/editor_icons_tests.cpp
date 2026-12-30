@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QApplication>
+#include <QByteArray>
 #include <QColor>
 #include <QImage>
 #include <QPainterPath>
@@ -113,21 +114,22 @@ TEST_CASE("Editor icons draw in the palette and cache one pixmap per variant", "
     const QIcon icon = GetEditorIcon(EditorIcon::Save);
     REQUIRE(icon.isNull() == false);
     const QSize size(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
-    const QPixmap normal = icon.pixmap(size, QIcon::Normal);
+    // Request one device pixel per logical pixel even when the test runs on a scaled display.
+    const QPixmap normal = icon.pixmap(size, 1.0, QIcon::Normal);
     CHECK(normal.size() == size);
     const QImage normalImage = normal.toImage();
     CHECK(CountInkPixels(normalImage) > MINIMUM_VISIBLE_PIXELS);
     const QPalette palette = QApplication::palette();
     CHECK(FindOpaqueColour(normalImage) == palette.color(QPalette::Active, QPalette::ButtonText));
 
-    const QImage disabledImage = icon.pixmap(size, QIcon::Disabled).toImage();
+    const QImage disabledImage = icon.pixmap(size, 1.0, QIcon::Disabled).toImage();
     CHECK(FindOpaqueColour(disabledImage) == palette.color(QPalette::Disabled, QPalette::ButtonText));
 
     // Asking again reuses the cached pixmaps instead of drawing them again.
     const int cached = GetEditorIconCacheCount();
     CHECK(cached == 2);
-    static_cast<void>(icon.pixmap(size, QIcon::Normal));
-    static_cast<void>(icon.pixmap(size, QIcon::Disabled));
+    static_cast<void>(icon.pixmap(size, 1.0, QIcon::Normal));
+    static_cast<void>(icon.pixmap(size, 1.0, QIcon::Disabled));
     CHECK(GetEditorIconCacheCount() == cached);
 
     // A high-density pixmap has more device pixels for the same logical size.
@@ -166,4 +168,46 @@ TEST_CASE("Editor icon cache stays bounded", "[editor][icons]")
     }
     ClearEditorIconCache();
     CHECK(GetEditorIconCacheCount() == 0);
+}
+
+TEST_CASE("Icon SVG parser rejects styling the outline renderer would drop", "[editor][icons]")
+{
+    const auto parse = [](const QByteArray& rootStyle, const QByteArray& shapes) {
+        QPainterPath outline;
+        const bool isParsed = TryParseIconSvg("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" " +
+                                                  rootStyle + ">" + shapes + "</svg>",
+                                              outline);
+        CHECK(outline.isEmpty() == (isParsed == false));
+        return isParsed;
+    };
+    const QByteArray outlineStyle = "fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" "
+                                    "stroke-linecap=\"round\" stroke-linejoin=\"round\"";
+    const QByteArray line = "<path d=\"M4 12h16\"/>";
+    REQUIRE(parse(outlineStyle, line) == true);
+    // The stroke covers a dot this small, so its fill changes nothing (palette.svg).
+    CHECK(parse(outlineStyle, "<circle cx=\"12\" cy=\"12\" r=\".5\" fill=\"currentColor\"/>") == true);
+
+    for (const QByteArray& shape : {
+             QByteArray("<circle cx=\"12\" cy=\"12\" r=\"9\" stroke-dasharray=\"7\"/>"),
+             QByteArray("<path d=\"M12 12V3\" transform=\"rotate(60 12 12)\"/>"),
+             QByteArray("<path d=\"M8 9l4 4 4-4\" stroke-width=\"12\"/>"),
+             QByteArray("<path d=\"M4 12h16\" style=\"stroke-dasharray:7\"/>"),
+             QByteArray("<path d=\"M4 4h16v16H4z\" fill=\"currentColor\"/>"),
+             QByteArray("<circle cx=\"12\" cy=\"12\" r=\"5\" fill=\"currentColor\"/>"),
+         })
+    {
+        INFO(shape.toStdString());
+        CHECK(parse(outlineStyle, shape) == false);
+    }
+    // Outlining the strokes in a drawing tool exports filled shapes; stroking those again draws a double contour.
+    for (const QByteArray& rootStyle : {
+             QByteArray(),
+             QByteArray("fill=\"currentColor\""),
+             QByteArray("fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"butt\" stroke-linejoin=\"round\""),
+             outlineStyle + " transform=\"scale(2)\"",
+         })
+    {
+        INFO(rootStyle.toStdString());
+        CHECK(parse(rootStyle, line) == false);
+    }
 }

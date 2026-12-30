@@ -1,5 +1,7 @@
 #pragma once
 
+#include "internal/world_settlements.h"
+
 #include <ludus/content/terrain/terrain_routes.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -37,6 +39,8 @@ struct TerrainRoutePlace final
     content::terrain::TerrainRouteNode NodeMesh;
     /// Author's name; empty shows the kind and ID.
     QString Name;
+    /// Optional districts around this access anchor, independent of its position.
+    SettlementSettings Settlement;
 };
 
 /// A route between two places.
@@ -91,6 +95,7 @@ struct TerrainRouteReport final
     foundation::uint32 Id = content::terrain::TERRAIN_ROUTE_NONE;
     /// Short state for the list, for example "142 m" or "no route"; empty for places.
     QString State;
+    SettlementPlan Settlement;
     /// Measurements, crossings, broken rules and alternatives; empty for places.
     QString Text;
     /// Changes that would each admit the route.
@@ -122,6 +127,9 @@ void WriteTerrainRoutes(const TerrainRouteSettings& settings, QJsonObject& inout
 /// Remove places, routes and protected areas that a footprint smaller than previous leaves outside. A route goes with
 /// either of its places or with any of its waypoints. Returns the count for commit confirmation.
 [[nodiscard]] qsizetype RemoveClippedTerrainRoutes(const QJsonObject& previous, QJsonObject& inoutRecipe);
+
+/// Names and IDs of committed settlements that applying the candidate would remove, including by clipping.
+[[nodiscard]] QString DescribeRemovedSettlements(const QJsonObject& previous, const QJsonObject& candidate);
 
 /// Remove a place together with the routes that end there.
 void RemoveTerrainRoutePlace(foundation::uint32 id, TerrainRouteSettings& inoutSettings);

@@ -6,7 +6,108 @@
 #include <ludus/content/foliage_pages/foliage_page_publication.h>
 #include <ludus/content/foliage_pages/foliage_pages.h>
 #include <ludus/foundation/memory/shared_ptr.hpp>
+#include <ludus/gameplay/physics/interactive_tree.h>
+#include <ludus/gameplay/world/tick_driver.h>
 #include <ludus/graphics/renderer/foliage.hpp>
+
+namespace
+{
+using namespace ludus::foundation;
+using namespace ludus::gameplay::foliage;
+namespace world = ludus::gameplay::world;
+namespace collision = ludus::physics::collision;
+namespace renderer = ludus::graphics::renderer;
+namespace pages = ludus::content::foliage_pages;
+using Status = world::Status;
+
+struct Player final
+{
+    InteractiveTree& Tree;
+    TreeAction Action = TreeAction::UpdateDemand;
+
+    static Status Tick(void* contextOrNull, world::TickInput) noexcept
+    {
+        if (contextOrNull == nullptr)
+        {
+            return Status::InvalidConfiguration;
+        }
+        Player& player = *static_cast<Player*>(contextOrNull);
+        return player.Tree.TryCommit(player.Tree.GetFrame().Version, true, player.Action);
+    }
+};
+
+// Step through the same structural boundary after restoring into a fresh session. The caller's
+// displayed stand remains owned until its replacement is ready.
+bool PlayTree(const pages::FoliagePageSetView& view,
+              renderer::FoliageExtraction extraction,
+              SharedPtr<const renderer::FoliageStand>& inoutStand) noexcept
+{
+    world::EntityRegistry registry;
+    collision::GeometryStore geometry;
+    collision::CollisionWorld collisionWorld;
+    if (registry.TryInitialize(1) != Status::Success || geometry.TryInitialize({1}) != collision::Status::Success ||
+        collisionWorld.TryInitialize(geometry, {1}) != collision::Status::Success)
+    {
+        return false;
+    }
+    const TreeRecipe recipe
+    {
+        .Key = {view.GetHeader().DomainId, -1, 0, 1, 0},
+        .SpeciesKey = extraction.SpeciesKey,
+        .OriginWorld = extraction.OriginWorld,
+        .SampleMetres = extraction.SampleMetres,
+        .HeightMetres = 2,
+        .RadiusMetres = 0.25F,
+    };
+    world::TickDriver driver;
+    driver.SetMode(world::TickMode::Paused);
+    TreeSave save{};
+    TreeVersion displayed;
+    {
+        InteractiveTree tree(registry, geometry, collisionWorld);
+        Player player{tree};
+        if (tree.TryInstall(view, recipe) != Status::Success ||
+            driver.Step({Player::Tick, &player}) != Status::Success || collisionWorld.GetColliderCount() != 1)
+        {
+            return false;
+        }
+        displayed = tree.GetFrame().Version;
+        player.Action = TreeAction::Harvest;
+        if (driver.Step({Player::Tick, &player}) != Status::Success || collisionWorld.GetColliderCount() != 0 ||
+            registry.IsActive(tree.GetFrame().Harvest) == false || displayed == tree.GetFrame().Version ||
+            tree.TrySave(save) == false)
+        {
+            return false;
+        }
+    }
+    InteractiveTree restored(registry, geometry, collisionWorld);
+    Player player{restored};
+    if (restored.TryInstall(view, recipe, &save) != Status::Success ||
+        driver.Step({Player::Tick, &player}) != Status::Success || collisionWorld.GetColliderCount() != 0 ||
+        registry.IsActive(restored.GetFrame().Harvest) == false)
+    {
+        return false;
+    }
+    renderer::FoliageResidency residency;
+    extraction.SuppressedKey = restored.GetFrame().SuppressedKey;
+    if (renderer::ExtractFoliage(view, extraction, inoutStand, residency) !=
+            ludus::graphics::rhi::RasterStatus::Ready ||
+        residency.Placements != 0 || residency.Pages != 0)
+    {
+        return false;
+    }
+    player.Action = TreeAction::Reset;
+    if (driver.Step({Player::Tick, &player}) != Status::Success || collisionWorld.GetColliderCount() != 1 ||
+        registry.GetAvailable() != 1)
+    {
+        return false;
+    }
+    extraction.SuppressedKey = restored.GetFrame().SuppressedKey;
+    return renderer::ExtractFoliage(view, extraction, inoutStand, residency) ==
+               ludus::graphics::rhi::RasterStatus::Ready &&
+           residency.Placements == 1 && residency.Pages == 1;
+}
+} // namespace
 
 // Encode a one-page LUFOL page set with the installed encoder, then validate and
 // decode it with the installed reader against the same terrain binding. Publish
@@ -95,7 +196,8 @@ bool ExerciseInstalledFoliagePages() noexcept
     {
         return false;
     }
-    return publication.TryStage(corrupt, binding, candidate, diagnostic) == FoliagePageStatus::Malformed &&
+    return PlayTree(publication.GetAccepted(), extraction, stand) == true &&
+           publication.TryStage(corrupt, binding, candidate, diagnostic) == FoliagePageStatus::Malformed &&
            publication.TryPublish(candidate) == FoliagePublicationStatus::NotReady &&
            publication.GetAcceptedRevision() == 1 && publication.GetAcceptedBytes().GetSize() == written &&
            publication.GetAccepted().TryGetPlacement(0, decoded) == FoliagePageStatus::Ok && decoded == placements[0];

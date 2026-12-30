@@ -119,6 +119,8 @@ bool Valid(const ReferenceBsdf& b) noexcept
             (b.ProgramOrNull != nullptr && format::IsMaterialProgramValid(*b.ProgramOrNull) == true)) &&
            (b.Profile == ReferenceMaterialProfile::SingleScattering ||
             b.Profile == ReferenceMaterialProfile::MultipleScatteringGgx) &&
+           (b.VisibleNormalProposal == ReferenceVisibleNormalProposal::DiskWarp ||
+            b.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap) &&
            math::IsFinite(b.TangentWorld) && math::IsFinite(b.BaseColor) && b.BaseColor.X >= 0 && b.BaseColor.X <= 1 &&
            b.BaseColor.Y >= 0 && b.BaseColor.Y <= 1 && b.BaseColor.Z >= 0 && b.BaseColor.Z <= 1 &&
            math::IsFinite(b.Metallic) && b.Metallic >= 0 && b.Metallic <= 1 && math::IsFinite(b.Roughness) &&
@@ -323,6 +325,26 @@ SampleGgxReflection(const Basis& frame, math::Vector3 view, math::Vector2 widths
     const float32 warpedY = (1 - blend) * math::Sqrt(math::Max(0.0F, 1 - diskX * diskX)) + blend * diskY;
     const math::Vector3 hemisphere = tangent * diskX + bitangent * warpedY +
                                      stretched * math::Sqrt(math::Max(0.0F, 1 - diskX * diskX - warpedY * warpedY));
+    const math::Vector3 half =
+        frame.World(Normalized({widths.X * hemisphere.X, widths.Y * hemisphere.Y, math::Max(0.0F, hemisphere.Z)}));
+    return half * (2 * math::Dot(view, half)) - view;
+}
+// Thanks to Jonathan Dupuy and Anis Benyoub, "Sampling Visible GGX Normals with Spherical Caps",
+// High-Performance Graphics 2023, https://arxiv.org/abs/2306.05044 (Listing 1): sample the same
+// anisotropic visible-normal density without constructing a tangent basis around the stretched view.
+/// Reflect the view about a visible GGX normal sampled from a spherical cap; unnormalized.
+/// `samples.X` is the cap height uniform and `samples.Y` is the azimuth turn.
+[[nodiscard]] math::Vector3 SampleGgxSphericalCapReflection(const Basis& frame,
+                                                            math::Vector3 view,
+                                                            math::Vector2 widths,
+                                                            math::Vector2 samples) noexcept
+{
+    const math::Vector3 localView = frame.Local(view);
+    const math::Vector3 stretched = Normalized({widths.X * localView.X, widths.Y * localView.Y, localView.Z});
+    const float32 angle = math::kTauF * samples.Y;
+    const float32 capZ = (1 - samples.X) * (1 + stretched.Z) - stretched.Z;
+    const float32 sine = math::Sqrt(math::Max(0.0F, 1 - capZ * capZ));
+    const math::Vector3 hemisphere = math::Vector3{sine * math::Cos(angle), sine * math::Sin(angle), capZ} + stretched;
     const math::Vector3 half =
         frame.World(Normalized({widths.X * hemisphere.X, widths.Y * hemisphere.Y, math::Max(0.0F, hemisphere.Z)}));
     return half * (2 * math::Dot(view, half)) - view;
@@ -834,7 +856,14 @@ rhi::RasterStatus SampleReferenceBsdf(const ReferenceBsdf& b,
     {
         const float32 alpha = GetMicrofacetAlpha(b);
         const float32 alphaV = hasDirectionalGgx == true ? b.Scattering.AlphaV : alpha;
-        direction = SampleGgxReflection(frame, view, {alpha, alphaV}, diskX, diskY);
+        if (hasDirectionalGgx == true && b.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap)
+        {
+            direction = SampleGgxSphericalCapReflection(frame, view, {alpha, alphaV}, {sample.Y, sample.Z});
+        }
+        else
+        {
+            direction = SampleGgxReflection(frame, view, {alpha, alphaV}, diskX, diskY);
+        }
     }
     direction = Normalized(direction);
     if (math::Dot(normal, direction) > 0)

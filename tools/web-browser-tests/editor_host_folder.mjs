@@ -88,10 +88,6 @@ try {
   });
   await page.goto(base + '/', {waitUntil: 'domcontentloaded'});
   await page.waitForFunction(() => document.body.dataset.editorState === 'ready', null, {timeout: 60000});
-  const keymapChooser = page.getByText('Choose a keymap', {exact: true});
-  await keymapChooser.waitFor({timeout: 30000});
-  await page.keyboard.press('Enter', {delay: 50});
-  await keymapChooser.waitFor({state: 'hidden', timeout: 10000});
 
   // Populate the origin-private folder.
   const folderName = projectFolder ? projectFolder.split(sep).at(-1) : 'Folder Fixture';

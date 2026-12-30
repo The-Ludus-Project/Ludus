@@ -87,6 +87,10 @@ point before it has a single building.
    and style to each occupied lot. Hand building envelopes and interiors to
    [modular planning](https://github.com/The-Ludus-Project/Ludus/issues/1204).
    A parcel touching a street may still have an inaccessible doorway.
+   The Terrain panel can [lay out a settlement](../development/editor-workspace.md#lay-out-a-settlement)
+   at a route anchor. It reserves a straight street and two districts and
+   checks the walk from each front yard into a modular two-room house.
+   The proposal stops before grading and placement in the playable World.
 3. **Build the route** [WB05](https://github.com/The-Ludus-Project/Ludus/issues/3486). Use accepted edge and junction IDs to own
    reversible grading, bank and planting exclusions, surface layers and
    crossing placements. Preserve the riverbed under a span. The
@@ -344,11 +348,12 @@ confirmation with **Cancel** as default for any loss of authored detail.
 
 ### The inhabited valley trial
 
-A portable kit [WB14](https://github.com/The-Ludus-Project/Ludus/issues/3495) supplies compatible streets, crossings, building
+The portable [village kit](../development/village-construction-kit.md)
+([WB14, implemented](open-world.md#construction-kits-wb14-implemented)) supplies compatible streets, crossings, building
 modules, farm elements, landmarks, worn variants and credits alongside
 the [natural packs](open-world.md#portable-packs-and-presets). Keep style
-and place names in project data. Validate connector dimensions, grade,
-collision and redistribution on a clean installation.
+and place names in project data. Connector dimensions, grade, collision and
+redistribution are validated on a clean installation.
 
 For the end-to-end trial [WB15](https://github.com/The-Ludus-Project/Ludus/issues/3496), give a creator the valley brief above
 and installed content. Observe where they need coaching or external tools.

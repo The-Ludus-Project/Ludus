@@ -1,6 +1,7 @@
 #include <ludus/content/environment_pack/environment_install.h>
 
 #include "internal/environment_plan.h"
+#include "internal/kit_merge.h"
 #include "internal/pack_audio.h"
 
 #include <ludus/content/procedural/biome/biome_source.h>
@@ -36,7 +37,8 @@ public:
             return false;
         }
         // Each step reports every finding of its own; later steps need the earlier ones to be sound.
-        if (mergeDefinitions() == false || mergePalettes() == false || bindClimates() == false || bindAudio() == false)
+        if (mergeDefinitions() == false || mergePalettes() == false || bindClimates() == false ||
+            bindAudio() == false || bindKits() == false)
         {
             return false;
         }
@@ -103,7 +105,9 @@ private:
         {
             return false;
         }
-        if (mOverrides.Bindings.IsEmpty() == false || mProject.Materials.IsEmpty() == false)
+        isOk = ReadProjectKits(mProjectRoot, mProject, mProjectKits, mFindings) == true && isOk == true;
+        if (mOverrides.Bindings.IsEmpty() == false || mProject.Materials.IsEmpty() == false ||
+            mProjectKits.Kits.IsEmpty() == false)
         {
             isOk = ReadInventory(mProjectRoot, bytes, mProjectInventory, mFindings) == true && isOk == true;
         }
@@ -568,6 +572,78 @@ private:
         return isOk == true && mFindings.IsOk() == true;
     }
 
+    /// The store that supplies an asset of the project's kit. A selected pack comes before the project, whose catalog
+    /// also holds what an earlier installation copied, so installing twice resolves the same way.
+    [[nodiscard]] usize findKitOwner(std::string_view id) const noexcept
+    {
+        for (usize pack = 0; pack < mPlan.Packs.GetSize(); ++pack)
+        {
+            if (FindInventoryRecord(mPlan.Packs[pack].Inventory, id) != nullptr)
+            {
+                return pack;
+            }
+        }
+        return PROJECT_OWNER;
+    }
+
+    /// Add one asset of a kit surface or piece to its binding.
+    [[nodiscard]] bool
+    addKitAsset(const content::ResourceId& id, std::string_view kind, EnvironmentBinding& inoutBinding) noexcept
+    {
+        const bool isProject = inoutBinding.Provider == PROJECT_OWNER;
+        const usize owner = isProject == true ? findKitOwner(id.View()) : findOwner(inoutBinding.Provider, id.View());
+        const foundation::Array<procedural::BiomeAssetRecord>& inventory =
+            owner == PROJECT_OWNER ? mProjectInventory : mPlan.Packs[owner].Inventory;
+        if (owner == PROJECT_OWNER && (isProject == false || FindInventoryRecord(inventory, id.View()) == nullptr))
+        {
+            rejectMissingAsset(inoutBinding.Name, id.View(), isProject);
+            return true;
+        }
+        return checkKind(inventory, inoutBinding.Name, id.View(), kind) == false ||
+               check(inoutBinding.Assets.TryAdd({ .Resource = id, .Owner = owner })) == true;
+    }
+
+    /// Merge the kits and bind the meshes of every piece and the material of every surface, so their LOD chains,
+    /// closure, credits and restrictions follow the rules of every other binding.
+    [[nodiscard]] bool bindKits() noexcept
+    {
+        if (MergeKits(mPlan.Packs, std::move(mProjectKits), mKit, mFindings) == false)
+        {
+            return false;
+        }
+        for (usize i = 0; i < mKit.Kit.Surfaces.GetSize(); ++i)
+        {
+            EnvironmentBinding binding{};
+            AssignParts(binding.Name, {"surfaces[", mKit.Kit.Surfaces[i].Id, "]"});
+            binding.Provider = mKit.SurfaceProviders[i];
+            setPack(binding.Provider);
+            if (addKitAsset(mKit.Kit.Surfaces[i].Material, MATERIAL_KIND, binding) == false ||
+                check(mPlan.Bindings.TryAdd(std::move(binding))) == false)
+            {
+                return false;
+            }
+        }
+        for (usize i = 0; i < mKit.Kit.Pieces.GetSize(); ++i)
+        {
+            EnvironmentBinding binding{};
+            AssignParts(binding.Name, {"pieces[", mKit.Kit.Pieces[i].Id, "]"});
+            binding.Provider = mKit.PieceProviders[i];
+            setPack(binding.Provider);
+            for (const KitPart& part : mKit.Kit.Pieces[i].Parts)
+            {
+                if (addKitAsset(part.Mesh, MESH_KIND, binding) == false)
+                {
+                    return false;
+                }
+            }
+            if (check(mPlan.Bindings.TryAdd(std::move(binding))) == false)
+            {
+                return false;
+            }
+        }
+        return mFindings.IsOk();
+    }
+
     /// Whether a binding uses a resource. One ID names the same content in every store, so the project may bind a mesh
     /// that a pack installed and keep the pack's levels and material.
     [[nodiscard]] bool isBound(std::string_view resource) const noexcept
@@ -665,7 +741,7 @@ private:
             {
                 mFindings.Reject(PackFindingCode::MissingReference,
                                  {binding.Name},
-                                 {"No palette binding or LOD chain uses ", entry.Mesh, "."},
+                                 {"No palette binding, kit or LOD chain uses ", entry.Mesh, "."},
                                  {"Name a bound mesh, or remove the entry."});
                 continue;
             }
@@ -1005,6 +1081,42 @@ private:
                addFile({ENVIRONMENT_PALETTE_FILE}, bytes) == true;
     }
 
+    /// Write the merged kit and its assemblies. A selection without a kit generates no kit file.
+    [[nodiscard]] bool writeKitFiles() noexcept
+    {
+        if (mKit.Kit.Pieces.IsEmpty() == true)
+        {
+            return true;
+        }
+        foundation::Array<uint8> bytes;
+        if (check(TryWriteConstructionKit(mKit.Kit, bytes) == PackStatus::Success) == false)
+        {
+            return false;
+        }
+        if (bytes.GetSize() > MAX_ENVIRONMENT_SOURCE_BYTES)
+        {
+            mFindings.SetPack({});
+            mFindings.Reject(PackFindingCode::InvalidValue,
+                             {"kits"},
+                             {"The merged kit is larger than ", MAX_ENVIRONMENT_SOURCE_BYTES, " bytes."},
+                             {"Select fewer kit packs."});
+            return false;
+        }
+        if (addFile({ENVIRONMENT_KIT_FILE}, bytes) == false)
+        {
+            return false;
+        }
+        for (const KitAssembly& assembly : mKit.Assemblies)
+        {
+            if (check(TryWriteKitAssembly(assembly, bytes) == PackStatus::Success) == false ||
+                addFile({ENVIRONMENT_ASSEMBLY_PREFIX, assembly.Id, KIT_ASSEMBLY_SUFFIX}, bytes) == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] bool writeOutput(EnvironmentResolution& outResolution) noexcept
     {
         foundation::Sort(mPlan.Bindings.GetData(),
@@ -1015,7 +1127,7 @@ private:
         const auto isFileBefore = [](const EnvironmentOutputFile& left, const EnvironmentOutputFile& right) noexcept {
             return left.Path.View() < right.Path.View();
         };
-        if (writeBiomeFiles() == false || check(AddCreditFiles(mPlan, mFiles)) == false)
+        if (writeBiomeFiles() == false || writeKitFiles() == false || check(AddCreditFiles(mPlan, mFiles)) == false)
         {
             return false;
         }
@@ -1061,6 +1173,8 @@ private:
     procedural::BiomePalette mOverrides{};
     foundation::Array<procedural::BiomeAssetRecord> mProjectInventory;
     content::Catalog mProjectAudio;
+    KitSources mProjectKits{};
+    MergedKit mKit{};
     /// Effective palette and the catalog records of its assets.
     procedural::BiomePalette mPalette{};
     foundation::Array<procedural::BiomeAssetRecord> mBoundInventory;

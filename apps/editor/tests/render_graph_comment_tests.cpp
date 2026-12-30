@@ -8,11 +8,15 @@
 #include "mouse_fixture.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <QAction>
 #include <QApplication>
+#include <QBrush>
+#include <QColor>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
@@ -21,13 +25,16 @@
 #include <QDir>
 #include <QFile>
 #include <QGraphicsEllipseItem>
+#include <QGraphicsItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
+#include <QImage>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -572,6 +579,64 @@ QGraphicsItem* FindCardOrNull(const RenderGraphCanvas& canvas, const QString& id
     }
     return nullptr;
 }
+/// WCAG 2.2 success criterion 1.4.3 minimum for text of this size.
+constexpr float32 MINIMUM_TEXT_CONTRAST = 4.5F;
+/// Title, node count, plan summary and the two boundary port names of the collapsed fixture stage.
+constexpr qsizetype STAGE_LABEL_COUNT = 5;
+
+/// Titles and stage rows of a frame, in creation order.
+QVector<QGraphicsSimpleTextItem*> GetFrameLabels(const QGraphicsItem& frame)
+{
+    QVector<QGraphicsSimpleTextItem*> labels;
+    for (QGraphicsItem* child : frame.childItems())
+    {
+        QGraphicsSimpleTextItem* labelOrNull = qgraphicsitem_cast<QGraphicsSimpleTextItem*>(child);
+        if (labelOrNull != nullptr)
+        {
+            labels.append(labelOrNull);
+        }
+        labels.append(GetFrameLabels(*child));
+    }
+    return labels;
+}
+
+float32 ComputeRelativeLuminance(const QColor& colour)
+{
+    constexpr math::Vector3 LUMINANCE_WEIGHTS{0.2126F, 0.7152F, 0.0722F};
+    return LUMINANCE_WEIGHTS.X * math::DecodeSrgb(colour.redF()) +
+           LUMINANCE_WEIGHTS.Y * math::DecodeSrgb(colour.greenF()) +
+           LUMINANCE_WEIGHTS.Z * math::DecodeSrgb(colour.blueF());
+}
+
+/// WCAG contrast of a label with the surface painted behind it: the scene is drawn with the label hidden, and the
+/// pixel at the label's centre is read back.
+float32 ComputeLabelContrast(const RenderGraphCanvas& canvas, const QGraphicsSimpleTextItem& label)
+{
+    constexpr float32 CONTRAST_FLARE = 0.05F;
+    const QPointF centre = label.mapToScene(label.boundingRect().center());
+    QImage image(1, 1, QImage::Format_RGB32);
+    image.fill(canvas.backgroundBrush().color());
+    QVector<QGraphicsSimpleTextItem*> hidden;
+    for (QGraphicsItem* item : canvas.scene()->items())
+    {
+        QGraphicsSimpleTextItem* textOrNull = qgraphicsitem_cast<QGraphicsSimpleTextItem*>(item);
+        if (textOrNull != nullptr && textOrNull->isVisible() == true)
+        {
+            textOrNull->setVisible(false);
+            hidden.append(textOrNull);
+        }
+    }
+    QPainter painter(&image);
+    canvas.scene()->render(&painter, QRectF(0, 0, 1, 1), QRectF(centre, QSizeF(1, 1)));
+    painter.end();
+    for (QGraphicsSimpleTextItem* text : hidden)
+    {
+        text->setVisible(true);
+    }
+    const float32 text = ComputeRelativeLuminance(label.brush().color());
+    const float32 surface = ComputeRelativeLuminance(image.pixelColor(0, 0));
+    return (qMax(text, surface) + CONTRAST_FLARE) / (qMin(text, surface) + CONTRAST_FLARE);
+}
 QJsonObject MakeStageLocation(const QString& node)
 {
     return {{QStringLiteral("source"), GetRoot()},
@@ -648,6 +713,72 @@ TEST_CASE("stage collapse schema is optional boolean and remains layout-only thr
     RenderGraphCanvas other(reopened);
     other.ShowConfiguration(GetRoot(), GetDefault());
     CHECK(other.GetComments().GetCollapsedFrame(QStringLiteral("second")) == QStringLiteral("stage"));
+}
+
+TEST_CASE("comment frame text stays readable on every authored colour", "[editor][render-graph][comments][stages]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenWorkspace(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    const QString identity = QStringLiteral("#comment:stage");
+    for (const char* name :
+         {"#547FA3", "#A36F54", "#E5645C", "#40C9BC", "#808080", "#FFD25A", "#FFFF00", "#FFFFFF", "#000000"})
+    {
+        for (const bool isCollapsed : {false, true})
+        {
+            CAPTURE(name, isCollapsed);
+            QJsonObject frame = MakeFrame();
+            frame.insert(QStringLiteral("colour"), QString::fromLatin1(name));
+            frame.insert(QStringLiteral("collapsed"), isCollapsed);
+            REQUIRE(workspace.GetDocument().ReplaceCommentFrames(GetRoot(), GetDefault(), {frame}) ==
+                    RenderGraphDocumentStatus::Ok);
+            canvas.Rebuild();
+            QGraphicsItem* itemOrNull = FindCardOrNull(canvas, identity);
+            REQUIRE(itemOrNull != nullptr);
+            const QVector<QGraphicsSimpleTextItem*> labels = GetFrameLabels(*itemOrNull);
+            REQUIRE(labels.size() == (isCollapsed == true ? STAGE_LABEL_COUNT : 1));
+            for (const QGraphicsSimpleTextItem* label : labels)
+            {
+                CAPTURE(label->text().toStdString());
+                CHECK(ComputeLabelContrast(canvas, *label) >= MINIMUM_TEXT_CONTRAST);
+            }
+        }
+    }
+}
+
+TEST_CASE("a frame dimmed by a dependency trace returns to its readable text colour",
+          "[editor][render-graph][comments][stages]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenWorkspace(workspace, project);
+    QJsonObject frame = MakeFrame();
+    frame.insert(QStringLiteral("colour"), QStringLiteral("#FFFF00"));
+    frame.insert(QStringLiteral("collapsed"), true);
+    REQUIRE(workspace.GetDocument().ReplaceCommentFrames(GetRoot(), GetDefault(), {frame}) ==
+            RenderGraphDocumentStatus::Ok);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    canvas.Rebuild();
+    const RenderGraphViewState before = canvas.CaptureViewState();
+    REQUIRE(canvas.RestoreViewState(
+                {{QStringLiteral("third")}, QPointF(400, 200), 0.8, RenderGraphTraceDirection::Downstream, {}}) ==
+            true);
+    QGraphicsItem* itemOrNull = FindCardOrNull(canvas, QStringLiteral("#comment:stage"));
+    REQUIRE(itemOrNull != nullptr);
+    REQUIRE(itemOrNull->opacity() < 1);
+    for (const QGraphicsSimpleTextItem* label : GetFrameLabels(*itemOrNull))
+    {
+        CHECK(label->brush().color() == QColor(Qt::white));
+    }
+    REQUIRE(canvas.RestoreViewState(before) == true);
+    itemOrNull = FindCardOrNull(canvas, QStringLiteral("#comment:stage"));
+    REQUIRE(itemOrNull != nullptr);
+    REQUIRE(itemOrNull->opacity() == 1);
+    for (const QGraphicsSimpleTextItem* label : GetFrameLabels(*itemOrNull))
+    {
+        CHECK(label->brush().color() == QColor(Qt::black));
+    }
 }
 
 TEST_CASE("collapsed stage wires expose original crossing endpoints and preserve saved reroutes and trace",

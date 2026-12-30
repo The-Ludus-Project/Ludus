@@ -2131,11 +2131,19 @@ TEST_CASE("L5 clustered lighting matches full-list pixels with many objects and 
         std::printf("L5BACKEND,%u\n", static_cast<uint32>(info.Startup.SelectedBackend));
     }
     const auto ns = [](timing::Timestamp start) { return timing::Now().Nanoseconds - start.Nanoseconds; };
-    for (uint32 scenario = 0; scenario < 3; ++scenario)
+    // scripts/benchmark-renderer reads the first three scenarios and variants. The correctness run adds the mixed
+    // overflow scene and the Slang original, which reads only the overflow tag and evaluates the full list.
+    constexpr uint32 BENCHMARK_SCENARIOS = 3;
+    constexpr usize BENCHMARK_VARIANTS = 3;
+    constexpr usize LEGACY_SHADER_VARIANT = 3;
+    const uint32 scenarios = benchmark == true ? BENCHMARK_SCENARIOS : ludus::qa::L5Scene::MIXED_OVERFLOW_SCENARIO + 1;
+    const usize variants = benchmark == true ? BENCHMARK_VARIANTS : LEGACY_SHADER_VARIANT + 1;
+    for (uint32 scenario = 0; scenario < scenarios; ++scenario)
     {
-        Array<uint8> images[3];
-        for (usize reference = 0; reference < 3; ++reference)
+        Array<uint8> images[LEGACY_SHADER_VARIANT + 1];
+        for (usize reference = 0; reference < variants; ++reference)
         {
+            CAPTURE(scenario, reference);
             rr::Renderer renderer;
             REQUIRE(renderer.Initialize(device,
                                         ludus::shaders::renderer_flat::Vertex(),
@@ -2152,10 +2160,16 @@ TEST_CASE("L5 clustered lighting matches full-list pixels with many objects and 
             scene.Scenario = scenario;
             scene.Width = width;
             scene.Height = height;
-            auto warming = renderer.PrewarmLitProgram(ludus::shaders::renderer_clustered::Vertex(),
-                                                      ludus::shaders::renderer_clustered::Fragment(),
-                                                      ludus::shaders::renderer_clustered_shadow::Fragment(),
-                                                      scene.Program);
+            rhi::RasterStatus warming =
+                reference == LEGACY_SHADER_VARIANT
+                    ? renderer.PrewarmLitProgram(ludus::shaders::baseline_renderer_clustered::Vertex(),
+                                                 ludus::shaders::baseline_renderer_clustered::Fragment(),
+                                                 ludus::shaders::baseline_renderer_clustered_shadow::Fragment(),
+                                                 scene.Program)
+                    : renderer.PrewarmLitProgram(ludus::shaders::renderer_clustered::Vertex(),
+                                                 ludus::shaders::renderer_clustered::Fragment(),
+                                                 ludus::shaders::renderer_clustered_shadow::Fragment(),
+                                                 scene.Program);
             REQUIRE(ludus::qa::L5Scene::Accepted(warming));
             for (usize i = 0; i < 1000000 && warming == rhi::RasterStatus::Pending; ++i)
             {
@@ -2231,6 +2245,13 @@ TEST_CASE("L5 clustered lighting matches full-list pixels with many objects and 
             REQUIRE(clusteredDifference <= 1);
             REQUIRE(difference >= -1);
             REQUIRE(difference <= 1);
+            if (variants > LEGACY_SHADER_VARIANT)
+            {
+                const int32 legacyDifference =
+                    static_cast<int32>(images[0][i]) - static_cast<int32>(images[LEGACY_SHADER_VARIANT][i]);
+                REQUIRE(legacyDifference >= -1);
+                REQUIRE(legacyDifference <= 1);
+            }
             if (i % 4 == 0 && images[0][i] > 20)
             {
                 ++colored;
@@ -2246,6 +2267,92 @@ TEST_CASE("L5 clustered lighting matches full-list pixels with many objects and 
             }
             CHECK(maximum > 130); // 128 directional lights; an accidental eight-light loop is much darker.
             CHECK(maximum < 170);
+        }
+    }
+}
+
+TEST_CASE("Clustered light masks time against the full-list shader", "[.l5-gpu-timing]")
+{
+    // Opt-in: one RECIPEAB row per scenario and pair, on a device that reports GPU timestamps. "slang" is the shader
+    // that evaluates the full list for every overflow cell, "lusl" the one that reads the mask.
+    using namespace ludus::graphics::renderer::testing;
+    namespace shaders = ludus::shaders;
+    constexpr uint32 TIMING_WIDTH = 1920;
+    constexpr uint32 TIMING_HEIGHT = 1080;
+    constexpr usize POLL_LIMIT = 1000000;
+    constexpr usize BYTES_PER_PIXEL = 4;
+    rhi::Shutdown();
+    struct Guard
+    {
+        ~Guard()
+        {
+            rhi::Shutdown();
+        }
+    } guard;
+    rhi::DeviceHandle device;
+    rhi::SurfaceHandle surface;
+    rhi::DeviceDescription description;
+    description.Required.PortableRaster = true;
+    description.EnableGpuTiming = true;
+    if (rhi::CreateDevice({}, { .Width = TIMING_WIDTH, .Height = TIMING_HEIGHT }, description, device, surface) !=
+        rhi::DeviceStatus::Ready)
+    {
+        SKIP("[capability-unavailable:timestamp-queries] No device with GPU timing on this host");
+    }
+    constexpr usize IMAGE_BYTES = usize{TIMING_WIDTH} * TIMING_HEIGHT * BYTES_PER_PIXEL;
+    Array<uint8> image(IMAGE_BYTES);
+    REQUIRE(image.GetSize() == IMAGE_BYTES);
+    constexpr const char* SCENARIO_NAMES[]{"localized", "all-directional", "outside-grid", "mixed-overflow"};
+    static_assert(sizeof(SCENARIO_NAMES) / sizeof(SCENARIO_NAMES[0]) ==
+                  ludus::qa::L5Scene::MIXED_OVERFLOW_SCENARIO + 1);
+    for (uint32 scenario = 0; scenario <= ludus::qa::L5Scene::MIXED_OVERFLOW_SCENARIO; ++scenario)
+    {
+        CAPTURE(scenario);
+        rr::Renderer renderers[RECIPE_AB_VARIANTS];
+        ludus::qa::L5Scene scenes[RECIPE_AB_VARIANTS];
+        for (usize variant = 0; variant < RECIPE_AB_VARIANTS; ++variant)
+        {
+            rr::Renderer& renderer = renderers[variant];
+            ludus::qa::L5Scene& scene = scenes[variant];
+            REQUIRE(renderer.Initialize(device, shaders::renderer_flat::Vertex(), shaders::renderer_flat::Fragment()) ==
+                    rhi::RasterStatus::Ready);
+            REQUIRE(renderer.InitializeViews(shaders::renderer_composite::Vertex(),
+                                             shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+            REQUIRE(renderer.InitializeLighting(shaders::renderer_output::Vertex(),
+                                                shaders::renderer_output::Fragment(),
+                                                shaders::renderer_shadow::Fragment()) == rhi::RasterStatus::Ready);
+            scene.Scenario = scenario;
+            scene.Width = TIMING_WIDTH;
+            scene.Height = TIMING_HEIGHT;
+            const bool hasMasks = variant == RECIPE_AB_LUSL && std::getenv("LUDUS_L5_TIMING_CONTROL") == nullptr;
+            rhi::RasterStatus status =
+                hasMasks == true ? renderer.PrewarmLitProgram(shaders::renderer_clustered::Vertex(),
+                                                              shaders::renderer_clustered::Fragment(),
+                                                              shaders::renderer_clustered_shadow::Fragment(),
+                                                              scene.Program)
+                                 : renderer.PrewarmLitProgram(shaders::baseline_renderer_clustered::Vertex(),
+                                                              shaders::baseline_renderer_clustered::Fragment(),
+                                                              shaders::baseline_renderer_clustered_shadow::Fragment(),
+                                                              scene.Program);
+            REQUIRE(ludus::qa::L5Scene::Accepted(status) == true);
+            status = rhi::RasterStatus::Pending;
+            for (usize poll = 0; poll < POLL_LIMIT && status == rhi::RasterStatus::Pending; ++poll)
+            {
+                status = scene.Advance(renderer, device, surface);
+            }
+            REQUIRE(status == rhi::RasterStatus::Ready);
+        }
+        RunRecipeAbTiming(device, SCENARIO_NAMES[scenario], TIMING_WIDTH, TIMING_HEIGHT, [&](usize variant) {
+            REQUIRE(rhi::BeginFrame(device, surface) == rhi::DeviceStatus::Ready);
+            REQUIRE(scenes[variant].Draw(renderers[variant]) == rhi::RasterStatus::Ready);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(device, completion) == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::backend::ReadHeadlessPixels({image.GetData(), image.GetSize()}) == true);
+        });
+        for (usize variant = 0; variant < RECIPE_AB_VARIANTS; ++variant)
+        {
+            renderers[variant].Reset();
+            REQUIRE(rhi::Destroy(device, scenes[variant].Target) == rhi::RasterStatus::Ready);
         }
     }
 }

@@ -98,8 +98,8 @@ public:
     Build(const TerrainBuild& terrain, const WorldFoliageSettings& settings, float32 uniformScale, QString& outError)
     {
         State = QSharedPointer<WorldFoliageCookState>::create();
-        buildFields(terrain, settings, uniformScale);
-        if (buildTiles(terrain.Grid, uniformScale, outError) == false ||
+        if (buildFields(terrain, settings, uniformScale, outError) == false ||
+            buildTiles(terrain.Grid, uniformScale, outError) == false ||
             buildLayers(settings, uniformScale, outError) == false)
         {
             return false;
@@ -146,7 +146,10 @@ private:
         return static_cast<uint16>(layerId + GROUND_MASK_ID);
     }
 
-    void buildFields(const TerrainBuild& terrain, const WorldFoliageSettings& settings, float32 uniformScale)
+    [[nodiscard]] bool buildFields(const TerrainBuild& terrain,
+                                   const WorldFoliageSettings& settings,
+                                   float32 uniformScale,
+                                   QString& outError)
     {
         const qsizetype sampleCount = terrain.Mesh.Positions.size();
         State->HeightsWorld.reserve(sampleCount);
@@ -162,15 +165,45 @@ private:
         State->Masks.append(Move(ground));
         for (const WorldFoliageLayer& layer : settings.Layers)
         {
+            const TerrainMaterialLayers& materials = terrain.Materials;
+            const bool isHighland = materials.Source.HasHighland;
+            const QList<uint16>& biome = layer.SpeciesKey == foliage_species::ROCK    ? materials.RockMask
+                                         : layer.SpeciesKey == foliage_species::SCREE ? materials.ScreeMask
+                                                                                      : materials.WoodlandMask;
+            if (FindWorldFoliageSpeciesOrNull(layer.SpeciesKey) == nullptr)
+            {
+                outError = QStringLiteral("Foliage layer %1 has an incompatible variant %2 on every patch. "
+                                          "Choose a built-in species in Paint Foliage.")
+                               .arg(layer.Id)
+                               .arg(layer.SpeciesKey);
+                return false;
+            }
+            if (isHighland == true && biome.size() != sampleCount)
+            {
+                const qsizetype first = biome.size() < sampleCount ? biome.size() : 0;
+                const uint32 cells = materials.Layout.CellsPerPatch;
+                const uint32 column = static_cast<uint32>(first % terrain.Grid.Columns);
+                const uint32 row = static_cast<uint32>(first / terrain.Grid.Columns);
+                outError = QStringLiteral("Highland mask for %1 is incomplete at patch (%2, %3). "
+                                          "Rebuild the ground from the material rules before placing foliage.")
+                               .arg(GetWorldFoliageLayerName(layer))
+                               .arg(math::Min(column, terrain.Grid.Columns - 2) / cells)
+                               .arg(math::Min(row, terrain.Grid.Rows - 2) / cells);
+                return false;
+            }
             QList<uint16> values;
             values.reserve(sampleCount);
             for (const math::Vector3& positionMesh : terrain.Mesh.Positions)
             {
                 const WorldFoliageMask mask = ComputeWorldFoliageMask(layer, {positionMesh.X, positionMesh.Z});
-                values.append(QuantizeMask(mask.Coverage * (1 - mask.Clearing)));
+                const float32 factor = isHighland == true ? static_cast<float32>(biome[values.size()]) /
+                                                                foliage_cook::FOLIAGE_FIELD_UNITS_ONE
+                                                          : 1.0F;
+                values.append(QuantizeMask(mask.Coverage * (1 - mask.Clearing) * factor));
             }
             State->Masks.append(Move(values));
         }
+        return true;
     }
 
     [[nodiscard]] bool

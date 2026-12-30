@@ -687,6 +687,7 @@ Status FreezeMaterialGraphRayScene(const RenderGraphSceneDescription& source,
         TryAddSceneAllocation(input.Inputs.EnvironmentPixels.GetSize(),
                               sizeof(math::Vector4) + sizeof(float64),
                               peak) == false ||
+        TryAddSceneAllocation(input.Inputs.EnvironmentHeight, sizeof(EnvironmentSamplingRow), peak) == false ||
         TryAddSceneAllocation(input.AtmosphereSkyTable.GetSize() + input.AerialPerspectiveTable.GetSize(),
                               sizeof(math::Vector4),
                               peak) == false ||
@@ -1144,7 +1145,11 @@ Status FinishMaterialGraphRayScene(ReferenceJob& inoutJob, const ReferenceBuildS
 {
     if (inoutJob.EnvironmentOrNull != nullptr)
     {
-        const Status status = BuildEnvironmentDistribution(*inoutJob.EnvironmentOrNull);
+        Status status = BuildEnvironmentDistribution(*inoutJob.EnvironmentOrNull);
+        if (status == Status::Ready)
+        {
+            status = BuildEnvironmentSamplingTable(*inoutJob.EnvironmentOrNull);
+        }
         if (status != Status::Ready)
         {
             return status;

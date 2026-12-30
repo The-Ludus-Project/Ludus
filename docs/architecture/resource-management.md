@@ -961,6 +961,60 @@ remote caches, and databases remain separate scaling work. Cache hits validate t
 expected artifact metadata/digest before use. Debug metadata retains source file,
 property, importer, and settings provenance without bloating the hot registry.
 
+### Local scene-import derived-data cache (implemented)
+
+Scene imports reuse cooked outputs from an ignored local derived-data cache at
+`<project>/.cache/scene-imports/` by default (ignored by `.gitignore`). Callers
+may override the directory with `AssetOptions::DerivedDataCacheDirectory`,
+override the byte cap with `AssetOptions::DerivedDataCacheMaxBytes`, or disable
+caching with `AssetOptions::ShouldUseDerivedDataCache = false`.
+
+- **Layout:** A two-level store holds origin indexes under `origins/<origin_key>.json`
+  and content-addressed cooked entries under `entries/<cache_key>/`
+  (`bundle.bin`, `manifest.json`, `license.bin`, `report.json`, `objects.json`,
+  and `meta.json`), coordinated by `.cache.lock` and a monotonic `lru_clock.json`
+  counter. No timestamps enter the cache key.
+- **Key and validation:** The cache key digests canonical source-input SHA-256
+  entries, `absent_optional_inputs` (`LICENSE.txt`, `LICENSE.md`), canonical
+  options (including sorted `separate_node_keys`), CMake-generated SHA-256
+  digests of the importer and publisher source files (`scene_import_digests.h`,
+  keeping the frozen Phase 0 golden strings unchanged), the output schema
+  version, and the target profile. Hits succeed only after verifying metadata
+  consistency, recomputing the entry key, verifying every payload SHA-256 and
+  size, and confirming every recorded source input is unchanged (and every
+  recorded absent optional input is still absent).
+- **Fallback and independence:** Any miss, corrupt entry, digest mismatch,
+  unwritable cache directory, or entry larger than the budget falls back to a
+  normal cook without failing the import; corrupt entries and stale origin
+  indexes are removed and replaced. A custom `AssetOptions::CookOrNull` disables
+  caching unless `AssetOptions::ImporterCodeDigestOverride` is also supplied.
+  Runtime loading, project reopening, and `scene publish` never read or create
+  `.cache/scene-imports/`, and published releases never include it.
+- **Budget and eviction:** Defaults are `2 GiB` (`DEFAULT_IMPORT_CACHE_MAX_BYTES`),
+  `256` entries (`DEFAULT_IMPORT_CACHE_MAX_ENTRIES`), and `512` origin indexes
+  (`DEFAULT_IMPORT_CACHE_MAX_ORIGINS`). Writes evict least-recently-used entries
+  until the stored byte and entry counts fit within the budget (preserving the
+  entry just written) and prune excess origin indexes.
+- **Reporting:** `SceneImportCacheReport` (via `AssetOptions::CacheReportOrNull`)
+  records `outcome`, `hits`, `misses`, `corrupt_entries`, `evicted_entries`,
+  `stored_bytes`, and `budget_bytes`. `ludus-cook scene import` prints one
+  `import cache:` summary line to `stderr` while leaving `stdout` unchanged.
+  `OperateEditorScene(Import)` includes `"import_cache"` in its JSON response
+  for non-frozen profiles (leaving the frozen Phase 0 golden response unchanged).
+- **Measurement:** On a 4-vCPU Linux VM (`linux-clang-development`, Intel Sponza
+  absent), interleaved A/B reimports of a synthetic 16-material × 1024×1024 PNG
+  glTF 2.0 scene (`14.21 MiB` source, `67.46 MB` uncompressed payload) measured:
+  serial (`--workers 0`) **4.758 s wall / 4.586 s CPU** cold vs. **3.845 s wall /
+  3.761 s CPU** warm hit (**1.24× wall / 1.22× CPU**); 4 workers **4.643 s wall /
+  4.688 s CPU** cold vs. **3.839 s wall / 3.888 s CPU** warm hit (**1.21× wall /
+  1.21× CPU**). Standalone `ludus-cook import` took 0.619 s wall / 0.574 s CPU
+  serial (0.472 s / 0.593 s with 4 workers); remaining hit time is payload/source
+  verification and catalog/level publication. First-time glTF imports transition
+  from empty `separate_node_keys` on run 1 to level-derived keys on run 2, so
+  run 2 misses once and run 3+ hits. The 2026-11-09 Intel Sponza baseline
+  (23 s serial / ~6 s with 8 workers / ~4 GB peak) still needs an interleaved A/B
+  measurement on a machine holding Sponza.
+
 Packed payloads use versioned field encodings and checked offset/length ranges
 into an owned immutable block. Validate alignment and integer conversions before
 forming a view; copying/decoding scalar fields avoids assuming a C++ object's

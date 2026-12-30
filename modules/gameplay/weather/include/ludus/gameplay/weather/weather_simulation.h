@@ -315,6 +315,8 @@ struct WeatherSimulationState final
     CloudDisplacementState CloudDisplacement{};
     /// Exposed surface film at the cloud deck sample position, in billionths. Static sheltered ground stays dry.
     uint32 Wetness = 0;
+    /// Exposed snow water equivalent in micrometre/hour × ticks. Divide by GetSnowCapacity for coverage.
+    uint32 Snow = 0;
     /// Active overrides in ascending override ID order.
     foundation::FixedArray<WeatherOverrideState, MAX_ACTIVE_WEATHER_OVERRIDES> ActiveOverrides;
     /// Accepted commands in ascending (ApplyTick, OverrideId, Action) order.
@@ -491,6 +493,7 @@ public:
 
     /// Restore state written by TrySaveState for the same climate blob. A version 1 state, written before the cloud
     /// displacement was saved, restores with a zero displacement. Versions 1 and 2 start with dry surfaces.
+    /// Versions before 4 start without snow.
     /// @param bytes Exact saved state, borrowed for the call only.
     /// @return IncompatibleClimate when the save names another climate, climate revision or preset
     ///         revision; the state is unchanged and ResetToAuthoredBaseline is the repair.

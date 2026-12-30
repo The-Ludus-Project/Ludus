@@ -122,6 +122,24 @@ TEST_CASE("Rejected collision and spawn inputs preserve the accepted walk", "[fi
     CHECK(walk.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false).X > acceptedEyeWorld.X);
 }
 
+TEST_CASE("Static collision changes only when the accepted replacement is published", "[first-person][voxel]")
+{
+    using StartStatus = WalkingController::StartStatus;
+    const StaticColliderInstance floor[]{MakeFloor()};
+    WalkingController walk;
+    REQUIRE(walk.Start(floor, SPAWN_EYE_WORLD) == StartStatus::Ready);
+    constexpr Vector3d BELOW_FLOOR{0, -1, 0};
+    REQUIRE(walk.StageStaticGeometry({}) == StartStatus::Ready);
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == false);
+    StaticColliderInstance occupied = MakeWall();
+    occupied.MeshToWorld.Translation = {};
+    REQUIRE(walk.StageStaticGeometry({&occupied, 1}) == StartStatus::SpawnObstructed);
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == false);
+    walk.PublishStaticGeometry();
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == true);
+    CHECK(walk.Advance({}, FRAME_SECONDS, false).Y < EYE_HEIGHT_METRES);
+}
+
 TEST_CASE("One cook tests several spawns and finds the floor each one lands on", "[first-person]")
 {
     constexpr float64 RAISED_METRES = 3;
@@ -649,4 +667,91 @@ TEST_CASE("A tilted collider group reclassifies walkable surfaces from world nor
     REQUIRE(controller.FindFloorBelow(dropMetres) == true);
     CHECK(dropMetres ==
           Catch::Approx(-3.5 - WalkingDimensions{}.Standing.EyeHeightMetres + 6.0).margin(CONTACT_MARGIN_METRES));
+}
+
+TEST_CASE("Replacing several collider groups keeps the walk, never covers the player and lets it fall",
+          "[first-person]")
+{
+    using StartStatus = WalkingController::StartStatus;
+    constexpr uint32 FLOOR_GROUP = 1;
+    constexpr uint32 WALL_GROUP = 2;
+    constexpr uint32 NEW_GROUP = 3;
+    constexpr uint32 DEPTH_GROUP = 4;
+    StaticColliderInstance floor = MakeFloor();
+    floor.Group = FLOOR_GROUP;
+    StaticColliderInstance wall = MakeWall();
+    wall.Group = WALL_GROUP;
+    // A deep floor keeps the fall limit far below, as the bottom of a grid does.
+    StaticColliderInstance depth = MakeFloor();
+    depth.Group = DEPTH_GROUP;
+    constexpr float32 DEPTH_METRES = -20;
+    depth.MeshToWorld.Translation = {0, DEPTH_METRES, 0};
+    const StaticColliderInstance room[]{floor, wall, depth};
+    WalkingController walk;
+    Vector3d center{1, 2, 3};
+    Vector3d halfExtents{4, 5, 6};
+    CHECK(walk.GetBodyBox(center, halfExtents) == false);
+    CHECK(center == Vector3d{1, 2, 3});
+    CHECK(walk.ReplaceGroups({}, {}) == StartStatus::NoGeometry);
+    REQUIRE(walk.Start(room, SPAWN_EYE_WORLD) == StartStatus::Ready);
+    REQUIRE(walk.GetBodyBox(center, halfExtents) == true);
+    CHECK(halfExtents.X == Catch::Approx(BODY_RADIUS_METRES));
+    CHECK(center.Y - halfExtents.Y == Catch::Approx(0).margin(CONTACT_MARGIN_METRES));
+
+    // A wall through the body is refused together with everything else in the call.
+    StaticColliderInstance through = wall;
+    through.MeshToWorld.Translation = {};
+    const uint32 both[]{FLOOR_GROUP, WALL_GROUP};
+    const StaticColliderInstance blocking[]{through};
+    CHECK(walk.ReplaceGroups(both, blocking) == StartStatus::BodyObstructed);
+    const StaticColliderInstance unlisted[]{wall};
+    const uint32 floorOnly[]{FLOOR_GROUP};
+    CHECK(walk.ReplaceGroups(floorOnly, unlisted) == StartStatus::GeometryUnavailable);
+    const uint32 zero[]{0};
+    CHECK(walk.ReplaceGroups(zero, {}) == StartStatus::GeometryUnavailable);
+    Vector3d eyeWorld;
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X == Catch::Approx(WALL_DISTANCE_METRES - BODY_RADIUS_METRES).margin(CONTACT_MARGIN_METRES));
+    CHECK(eyeWorld.Y == Catch::Approx(EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
+
+    // Move the wall to a group the cook did not know; the walk continues to the new wall.
+    constexpr float64 NEW_WALL_METRES = 4;
+    StaticColliderInstance moved = wall;
+    moved.Group = NEW_GROUP;
+    moved.MeshToWorld.Translation = {static_cast<float32>(NEW_WALL_METRES), 0, 0};
+    const uint32 walls[]{WALL_GROUP, NEW_GROUP};
+    const StaticColliderInstance movedWall[]{moved};
+    REQUIRE(walk.ReplaceGroups(walls, movedWall) == StartStatus::Ready);
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.X == Catch::Approx(NEW_WALL_METRES - BODY_RADIUS_METRES).margin(CONTACT_MARGIN_METRES));
+
+    // Without the floor the player falls from where it stands instead of returning to the spawn.
+    REQUIRE(walk.ReplaceGroups(floorOnly, {}) == StartStatus::Ready);
+    constexpr usize FALL_FRAME_COUNT = 30;
+    for (usize frame = 0; frame < FALL_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance({}, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.Y < 1);
+    CHECK(eyeWorld.X == Catch::Approx(NEW_WALL_METRES - BODY_RADIUS_METRES).margin(CONTACT_MARGIN_METRES));
+
+    // A World that lost its last surface can be rebuilt, and the player lands on the new floor.
+    const uint32 every[]{FLOOR_GROUP, WALL_GROUP, NEW_GROUP, DEPTH_GROUP};
+    REQUIRE(walk.ReplaceGroups(every, {}) == StartStatus::Ready);
+    StaticColliderInstance lower = floor;
+    constexpr float64 LOWER_METRES = -10;
+    lower.MeshToWorld.Translation = {0, static_cast<float32>(LOWER_METRES), 0};
+    const StaticColliderInstance rebuilt[]{lower};
+    REQUIRE(walk.ReplaceGroups(floorOnly, rebuilt) == StartStatus::Ready);
+    for (usize frame = 0; frame < WALK_FRAME_COUNT; ++frame)
+    {
+        eyeWorld = walk.Advance({}, FRAME_SECONDS, false);
+    }
+    CHECK(eyeWorld.Y == Catch::Approx(LOWER_METRES + EYE_HEIGHT_METRES).margin(CONTACT_MARGIN_METRES));
 }

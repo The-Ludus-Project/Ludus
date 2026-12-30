@@ -1,7 +1,7 @@
 #include "internal/rt1_ray_path_overlay.h"
+#include "internal/view_unprojection.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
-#include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
 namespace ludus::editor
@@ -84,10 +84,10 @@ bool ContainsIndex(BorrowedView<const usize> indices, usize value) noexcept
     return false;
 }
 
-void AppendFrozenFrustum(RayPathOverlay& inoutOverlay, const math::Matrix4& worldToClip)
+void AppendFrozenFrustum(RayPathOverlay& inoutOverlay, const renderer::ReferencePathTraceResult& result)
 {
-    math::Matrix4 clipToWorld;
-    if (math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success)
+    ViewUnprojection unprojection;
+    if (TryMakeViewUnprojection(result.WorldToClip, result.CameraPositionWorld, unprojection) == false)
     {
         return;
     }
@@ -96,20 +96,11 @@ void AppendFrozenFrustum(RayPathOverlay& inoutOverlay, const math::Matrix4& worl
     StaticArray<math::Vector3, FRUSTUM_CORNER_COUNT> midPoints{};
     for (usize i = 0; i < FRUSTUM_CORNER_COUNT; ++i)
     {
-        const math::Vector4 nearClip{clipCorners[i].X, clipCorners[i].Y, 0.0F, 1.0F};
-        const math::Vector4 farClip{clipCorners[i].X, clipCorners[i].Y, 0.5F, 1.0F};
-        const math::Vector4 nearHomogeneous = clipToWorld * nearClip;
-        const math::Vector4 farHomogeneous = clipToWorld * farClip;
-        if (nearHomogeneous.W == 0 || farHomogeneous.W == 0)
+        if (TryUnproject(unprojection, {clipCorners[i].X, clipCorners[i].Y, 0}, nearPoints[i]) == false ||
+            TryUnproject(unprojection, {clipCorners[i].X, clipCorners[i].Y, 0.5F}, midPoints[i]) == false)
         {
             return;
         }
-        nearPoints[i] = {nearHomogeneous.X / nearHomogeneous.W,
-                         nearHomogeneous.Y / nearHomogeneous.W,
-                         nearHomogeneous.Z / nearHomogeneous.W};
-        midPoints[i] = {farHomogeneous.X / farHomogeneous.W,
-                        farHomogeneous.Y / farHomogeneous.W,
-                        farHomogeneous.Z / farHomogeneous.W};
     }
     for (usize i = 0; i < FRUSTUM_CORNER_COUNT; ++i)
     {
@@ -176,7 +167,7 @@ Rt1RayPathOverlayResult BuildRt1RayPathOverlay(const renderer::ReferencePathTrac
     }
     output.Overlay.IsXRay = options.IsXRay;
     output.Overlay.ShouldPrefilterStrokes = options.ShouldPrefilterStrokes;
-    AppendFrozenFrustum(output.Overlay, result.WorldToClip);
+    AppendFrozenFrustum(output.Overlay, result);
 
     const bool hasSelection =
         options.SelectedSegment >= 0 && static_cast<usize>(options.SelectedSegment) < segments.GetSize();

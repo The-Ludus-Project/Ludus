@@ -35,6 +35,8 @@ enum class RenderLogicState : foundation::uint8
     Blocked,  ///< An input is unavailable. Repair its producer.
 };
 [[nodiscard]] QString DescribeRenderLogicState(RenderLogicState state);
+/// The enumerator's name, as the project tools spell it.
+[[nodiscard]] QString GetRenderLogicStateName(RenderLogicState state);
 
 /// One project value in the live preview.
 struct RenderLogicValue final
@@ -189,6 +191,8 @@ public:
     /// Watched source keys of the live and the pending plan, without variables.
     [[nodiscard]] QStringList GetWatchedChannels() const;
     /// Whether a live plan exists.
+    /// Copy of a value's packed little-endian bytes; empty before a value exists.
+    [[nodiscard]] QByteArray GetPackedValue(const QString& id) const;
     [[nodiscard]] bool HasPlan() const noexcept
     {
         return mLive.Get() != nullptr;

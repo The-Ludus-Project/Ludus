@@ -274,6 +274,8 @@ public:
     void SelectNode(const QString& node);
     /// Select authored nodes without emitting a user-selection event; unknown IDs are ignored.
     void SelectNodes(const QStringList& nodes);
+    /// Select every authored node of the displayed configuration and notify selection listeners. Never edits the draft.
+    void SelectAllNodes();
     /// Scroll the node into view without changing the current zoom or selection.
     void RevealNode(const QString& node);
     [[nodiscard]] QStringList GetSelectedNodes() const;

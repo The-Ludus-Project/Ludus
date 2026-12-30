@@ -280,8 +280,11 @@ bool TryCheckFace(const FaceModel& model,
                   FaceOpening lids,
                   FaceOpening lips,
                   HumanFaceQuality& outQuality,
-                  FaceFailure& outFailure) noexcept
+                  FaceFailure& outFailure,
+                  const foundation::Array<Vector3d>* turnedPointsOrNull) noexcept
 {
+    // Anchors and their attachment offsets are head-local. Test topology on the final skin.
+    const Array<Vector3d>& points = turnedPointsOrNull == nullptr ? surface.Points : *turnedPointsOrNull;
     const FaceTolerances& tolerances = model.Tolerances;
     const Array<Vector3d>& features = surface.Features;
     HumanFaceQuality quality;
@@ -295,7 +298,7 @@ bool TryCheckFace(const FaceModel& model,
     for (usize f = 0; f < model.Faces.GetSize(); ++f)
     {
         const Vector3d neutral = ComputeNormal(model.Points, model.Faces[f]);
-        const Vector3d shaped = ComputeNormal(surface.Points, model.Faces[f]);
+        const Vector3d shaped = ComputeNormal(points, model.Faces[f]);
         const float64 neutralArea = Length(neutral);
         const float64 shapedArea = Length(shaped);
         const float64 ratio = shapedArea / neutralArea;
@@ -328,7 +331,7 @@ bool TryCheckFace(const FaceModel& model,
                 continue;
             }
             const float64 stretch =
-                Abs((Distance(surface.Points[a], surface.Points[b]) / Distance(model.Points[a], model.Points[b])) - 1);
+                Abs((Distance(points[a], points[b]) / Distance(model.Points[a], model.Points[b])) - 1);
             quality.MaximumTransitionStretch = Max(quality.MaximumTransitionStretch, stretch);
             if (stretch > tolerances.MaximumTransitionStretch)
             {
@@ -339,7 +342,7 @@ bool TryCheckFace(const FaceModel& model,
     for (uint32 vertex : model.Neck)
     {
         quality.MaximumSeamDisplacement =
-            Max(quality.MaximumSeamDisplacement, Distance(surface.Points[vertex], model.Points[vertex]));
+            Max(quality.MaximumSeamDisplacement, Distance(points[vertex], model.Points[vertex]));
     }
     for (const EyeFeatures& eye : EYES)
     {
@@ -424,7 +427,7 @@ bool TryCheckFace(const FaceModel& model,
         }
     }
     Array<uint64> shapedPairs;
-    if (TryFindIntersections(surface.Points, model.Faces, shapedPairs) == false)
+    if (TryFindIntersections(points, model.Faces, shapedPairs) == false)
     {
         return false;
     }

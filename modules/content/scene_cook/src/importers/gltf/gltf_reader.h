@@ -37,6 +37,9 @@ inline constexpr usize MAX_EMBEDDED_IMAGE_BYTES = MAX_SOURCE_IMAGE_BYTES;
 /// Most entries in each glTF array (nodes, meshes, accessors, ...): the JSON facade's
 /// default array element budget.
 inline constexpr usize MAX_ARRAY_ENTRIES = foundation::parsing::JsonLimits{}.MaxArrayElements;
+/// Longest `asset.copyright` kept, in UTF-8 bytes. A credit is a line or two, and the bound keeps the licence record
+/// and scene manifest that repeat it far below MAX_METADATA_BYTES.
+inline constexpr usize MAX_CREDIT_BYTES = usize{16} * 1024;
 /// Deepest admitted node hierarchy.
 inline constexpr uint32 MAX_NODE_DEPTH = 256;
 /// Most mesh placements (node x primitive pairs) kept in the IR.

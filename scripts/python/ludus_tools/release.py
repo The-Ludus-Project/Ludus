@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from . import __version__, descriptor, operations, world_release
 from .buildlock import BuildTreeLock
 from .environment_credits import stage_environment_credits
+from .errors import UNRESOLVED_LOCK, ToolingError
+from .terrain_credits import stage_terrain_credits
 from .package_native import POLICY, executable_identity, validate_native
 from .package_verify import MAX_MANIFEST, file_digest, inventory, verify_package
 from .release_model import canonical, fail, load_release, sha256, string
@@ -128,9 +130,31 @@ def _install_cmake_project(resolved, selected, payload: Path, runner, env) -> Pa
     return artifact
 
 
+def _resolve_release_project(project: Path, *, preset: str, store: SdkStore, sdk: Path | None, enforce_host_toolchain: bool):
+    """Resolve the project's Release SDK, or say how to get one when nothing selects it."""
+    try:
+        return operations.resolve_project(project, store=store, cli_sdk_prefix=sdk, profile=preset,
+                                          enforce_host_toolchain=enforce_host_toolchain)
+    except ToolingError as error:
+        if error.code != UNRESOLVED_LOCK:
+            raise
+        # Project creation selects a Development SDK only, so a new project's first package always arrives here.
+        raise ToolingError(
+            error.code,
+            "Packaging needs a Release SDK, and this project has none selected. New projects start with a "
+            f"Development SDK only. Run 'ludus project repair <project> --tools <Ludus checkout> --profile {preset}' "
+            "to prepare and select one, then package again. The first run builds the engine. To use a Release SDK "
+            "you already have, enter its folder as SDK in Package Release or pass --sdk.",
+        ) from error
+
+
 def package_project(project: Path, *, profile: str, version: str, store: SdkStore, sdk: Path | None = None,
-                    editor: Path | None = None, run_command=None, cancel_check=None) -> Path:
-    """Prepare, validate and atomically publish an exact Release package."""
+                    editor: Path | None = None, select_engine=None, run_command=None, cancel_check=None) -> Path:
+    """Prepare, validate and atomically publish an exact Release package.
+
+    Without ``sdk``, ``select_engine(preset, needs_world_player)`` runs before the project's Release SDK is
+    resolved, so the Editor can select one for a project that has none.
+    """
     version = _version(version)
     paths = operations.locate_project(project)
     root = paths.project_dir.resolve()
@@ -153,8 +177,10 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
         validator = lambda root, entry: validate_macos(root, entry, selected.target_platform, runner=runner, env=env, cancel_check=cancel_check)
     else:
         policy, identity, validator = POLICY, executable_identity, validate_native
-    resolved = operations.resolve_project(project, store=store, cli_sdk_prefix=sdk,
-                                          profile=selected.configure_preset, enforce_host_toolchain=not is_world)
+    if sdk is None and select_engine is not None:
+        select_engine(selected.configure_preset, is_world)
+    resolved = _resolve_release_project(project, preset=selected.configure_preset, store=store, sdk=sdk,
+                                        enforce_host_toolchain=not is_world)
     triples = {"linux-x64": "x86_64-linux-gnu", "macos-arm64": "arm64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}
     if resolved.resolution.identity.target_triple != triples[selected.target_platform]:
         fail("SDK target does not match release profile", "SdkIncompatible")
@@ -184,6 +210,7 @@ def package_project(project: Path, *, profile: str, version: str, store: SdkStor
         else:
             artifact = _install_cmake_project(resolved, selected, payload, runner, env)
         stage_environment_credits(root, payload)
+        stage_terrain_credits(root, payload)
         records = inventory(payload)
         if macos:
             sign_payload(payload, selected.entry_point, runner, env, cancel_check)

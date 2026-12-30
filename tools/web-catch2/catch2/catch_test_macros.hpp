@@ -6,7 +6,7 @@
 //
 // Differences from Catch2: a failed REQUIRE or a FAIL ends the process with a failure status instead of unwinding to
 // the next test case; SKIP returns from the enclosing function, so it may not be expected to unwind from a helper;
-// CAPTURE evaluates its operands and prints nothing; and test case tags are ignored.
+// CAPTURE evaluates its operands and prints nothing; SECTIONs may not nest; and test case tags are ignored.
 
 #include <ludus/foundation/base/core.h>
 
@@ -42,6 +42,9 @@ void IgnoreCaptures(const Values&...) noexcept
 
 /// Reports that the current test case does not apply to this platform.
 void ReportSkip(const char* reason) noexcept;
+
+/// Whether this run of the test case executes the section. The case runs once for each of its sections.
+[[nodiscard]] bool EnterSection(const char* name) noexcept;
 
 /// Prints one WARN message, ending the line when the full expression ends.
 class Message
@@ -94,6 +97,8 @@ private:
     } while (false)
 
 #define FAIL(reason) ludus::web_test::ReportFatalFailure(__FILE__, __LINE__, reason)
+
+#define SECTION(name) if (ludus::web_test::EnterSection(name) == true)
 
 #define CAPTURE(...) ludus::web_test::IgnoreCaptures(__VA_ARGS__)
 

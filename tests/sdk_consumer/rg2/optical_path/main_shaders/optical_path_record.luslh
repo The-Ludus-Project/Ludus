@@ -1,0 +1,12 @@
+#pragma once
+// Raw results of two coherent optical paths, as render_graph_cpu_float64_parity_tests.cpp decodes them.
+
+/// One receiver. A binary64 value is its low and high word.
+struct OpticalPathRecord
+{
+    uint32x4 PathsWorld; ///< Lengths of the two paths, in metres.
+    uint32x4 Field; ///< Real and imaginary part of the mean of the two unit phasors.
+    uint32x2 Power; ///< Relative power, the squared magnitude of the field.
+    float32 Binary32Power; ///< The same power with binary32 paths.
+    uint32 IsWritten; ///< 1 for a measured receiver.
+};

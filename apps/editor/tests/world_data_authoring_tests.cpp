@@ -14,6 +14,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#if defined(Q_OS_WIN)
+#    include <ludus/foundation/filesystem/filesystem.hpp>
+#endif
+
 // World Data declarations, their project file, field mapping and packed preview (issue 4207), without widgets.
 
 namespace
@@ -143,7 +147,9 @@ TEST_CASE("The World Data document undoes, saves, reopens and survives a failed 
     CHECK((document.GetDraft() == project) == true);
     CHECK(document.Save() == false);
     CHECK(ReadFile(path) == QByteArray("{ not JSON"));
-    REQUIRE(document.Save(true) == true);
+    const bool isReplaced = document.Save(true);
+    INFO(document.GetMessage().toStdString());
+    REQUIRE(isReplaced == true);
     CHECK(ReadFile(path) == saved);
 
     // Another program's edit replaces a clean draft, but never a dirty one.
@@ -164,6 +170,38 @@ TEST_CASE("The World Data document undoes, saves, reopens and survives a failed 
     REQUIRE(document.Save(true) == true);
     CHECK(document.HasExternalChange() == false);
 }
+
+#if defined(Q_OS_WIN)
+TEST_CASE("World Data saves while another Windows program reads the file", "[editor][world-data][windows]")
+{
+    using ludus::foundation::usize;
+    namespace filesystem = ludus::foundation::filesystem;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    WorldDataDocument document;
+    document.SetProject(QDir(directory.path()).canonicalPath());
+    WorldDataProject project;
+    project.Entries = {MakeSurfaceEntry()};
+    QString error;
+    REQUIRE(document.Edit(project, "Add World Data", error) == true);
+    REQUIRE(document.Save() == true);
+
+    // A virus scanner opens a file that was just written, and shares deletion as this reader does.
+    const QByteArray root = document.GetProjectRoot().toUtf8();
+    const QByteArray name = GetWorldDataFileName().toUtf8();
+    filesystem::Directory reader;
+    REQUIRE(reader.Open({root.constData(), static_cast<usize>(root.size())}).Succeeded() == true);
+    filesystem::File previous;
+    REQUIRE(reader.OpenRead({name.constData(), static_cast<usize>(name.size())}, previous).Succeeded() == true);
+
+    project.Entries[0].Name = QStringLiteral("Renamed");
+    REQUIRE(document.Edit(project, "Rename World Data", error) == true);
+    const bool isSaved = document.Save();
+    INFO(document.GetMessage().toStdString());
+    REQUIRE(isSaved == true);
+    CHECK(document.IsDirty() == false);
+}
+#endif
 
 TEST_CASE("World Data mapping reports a broken field with a local repair", "[editor][world-data]")
 {
@@ -314,6 +352,34 @@ TEST_CASE("An optical object follows its hinge", "[editor][world-data]")
         fixture.Preview.GetRow(0).Values.first().remove(QLatin1Char(' ')).split(QLatin1Char(','));
     REQUIRE(origin.size() == 3);
     CHECK(qAbs(origin[1].toDouble() - 1) < 1e-6);
+}
+
+TEST_CASE("A flipped knife keeps its transform axes and follows the presented pose",
+          "[editor][world-data][moving-knife]")
+{
+    PreviewFixture fixture;
+    fixture.Entry.Selection.Kind = QStringLiteral("halfPlane");
+    fixture.Entry.Mappings[1].Source = QStringLiteral("analyticSurface.coveredDirectionWorld");
+    REQUIRE(fixture.Refresh() == true);
+    REQUIRE(fixture.Preview.GetSnapshot().ActiveCount == 2);
+    const auto getDirection = [&]() { return fixture.Preview.GetRow(0).Values[1]; };
+    CHECK(getDirection().startsWith(QStringLiteral("(1,")) == true);
+
+    fixture.World.SetProperty(fixture.World.Left,
+                              fixture.Entry.Selection.Component,
+                              QStringLiteral("flipCoveredSide"),
+                              true);
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().startsWith(QStringLiteral("(-1,")) == true);
+    ludus::foundation::math::Affine3 presented;
+    presented.Columns[0] = {0, 1, 0};
+    presented.Columns[1] = {-1, 0, 0};
+    fixture.Poses.insert(fixture.World.Left, presented);
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().split(QLatin1Char(',')).at(1).toDouble() == -1);
+    fixture.Entry.Mappings[1].Source = QStringLiteral("pose.axis-x");
+    REQUIRE(fixture.Refresh() == true);
+    CHECK(getDirection().split(QLatin1Char(',')).at(1).toDouble() == 1);
 }
 
 TEST_CASE("Entities without a mesh give their authored pose", "[editor][world-data]")

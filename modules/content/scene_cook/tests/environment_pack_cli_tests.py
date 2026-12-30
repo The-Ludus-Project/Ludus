@@ -69,6 +69,7 @@ class EnvironmentPackCliTests(unittest.TestCase):
         result = self.run_pack("check", library=self.packs)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ludus.meadow 1.0.0 native-desktop-1080p60: ok", result.stdout)
+        self.assertIn("ludus.village 1.0.0 native-desktop-1080p60: ok", result.stdout)
         self.assertNotIn("failed", result.stdout)
 
     def test_install_is_deterministic_and_resolve_writes_nothing(self):
@@ -152,6 +153,76 @@ class EnvironmentPackCliTests(unittest.TestCase):
         result = self.run_pack("install", project)
         self.assertEqual(result.returncode, 1)
         self.assertIn("pins[ludus.ground]", result.stderr)
+        self.assertEqual(hash_tree(project), before)
+
+    def run_kit(self, *arguments):
+        return subprocess.run(
+            [self.cook, "kit", "world", *map(str, arguments)], capture_output=True, text=True, timeout=60)
+
+    def make_village(self, name, **members):
+        selection = dict(SELECTION, packs=[{"id": "ludus.village", "version": "1.0.0"}], **members)
+        return self.make_project(name, selection)
+
+    def test_kit_assembly_becomes_a_world_and_a_walk_plan(self):
+        project = self.make_village("village")
+        installed = self.run_pack("install", project)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        # The library is not needed after the installation.
+        shutil.rmtree(self.library)
+        result = self.run_kit(project, "valley", "worlds/valley.world.json", "--sun", "--player",
+                              "--walk", "worlds/valley.walk.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        world_path = project / "worlds/valley.world.json"
+        entities = json.loads(world_path.read_bytes())["entities"]
+        kit = json.loads((project / "environment-packs/environment.kit.json").read_bytes())
+        assembly = json.loads((project / "environment-packs/assemblies/valley.kitassembly.json").read_bytes())
+        pieces = {piece["id"]: piece for piece in kit["pieces"]}
+        parts = [part for placement in assembly["placements"] for part in pieces[placement["piece"]]["parts"]]
+        self.assertEqual(sum("renderable" in entity["components"] for entity in entities), len(parts))
+        self.assertEqual(sum("staticCollider" in entity["components"] for entity in entities),
+                         sum(part["collision"] == "solid" for part in parts))
+        self.assertEqual(sum("firstPersonPlayer" in entity["components"] for entity in entities), 1)
+        self.assertEqual(len({entity["id"] for entity in entities}), len(entities))
+        # Every referenced asset is in the project.
+        resources = json.loads((project / "assets/catalog.json").read_bytes())["resources"]
+        for entity in entities:
+            renderable = entity["components"].get("renderable", {})
+            for member in ("mesh", "material"):
+                if member in renderable:
+                    self.assertTrue((project / resources[renderable[member]]["path"]).is_file())
+        steps = json.loads((project / "worlds/valley.walk.json").read_bytes())["steps"]
+        self.assertGreater(len(steps), len(assembly["route"]))
+
+        # An edited World is never replaced.
+        world_path.write_text("{}", encoding="utf-8")
+        kept = self.run_kit(project, "valley", "worlds/valley.world.json")
+        self.assertEqual(kept.returncode, 1)
+        self.assertIn("already exists", kept.stderr)
+        self.assertEqual(world_path.read_text(encoding="utf-8"), "{}")
+
+    def test_kit_command_names_the_installed_assemblies(self):
+        project = self.make_village("names")
+        missing = self.run_kit(project, "valley", "valley.world.json")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("ludus.village", missing.stderr)
+        self.assertEqual(self.run_pack("install", project).returncode, 0)
+        unknown = self.run_kit(project, "hamlet", "hamlet.world.json")
+        self.assertEqual(unknown.returncode, 1)
+        self.assertIn("use one of valley valley.abandoned", unknown.stderr)
+        self.assertEqual(self.run_kit(project).returncode, 2)
+
+    def test_an_incompatible_connector_blocks_the_installation(self):
+        project = self.make_village("street", kits=["own.kit.json"])
+        (project / "own.kit.json").write_text(json.dumps({
+            "schema": 1, "id": "own",
+            "connectors": [{"id": "street", "width_metres": 5, "clear_height_metres": 4.5}],
+        }), encoding="utf-8")
+        before = hash_tree(project)
+        result = self.run_pack("install", project)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("connectors[street]", result.stderr)
+        self.assertIn("5 x 4.5 m", result.stderr)
+        self.assertIn("repair: ", result.stderr)
         self.assertEqual(hash_tree(project), before)
 
     def test_findings_name_the_binding_and_a_repair(self):

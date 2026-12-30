@@ -22,6 +22,45 @@ bool IsRainSheltered(const RainShelter& shelter, foundation::math::Vector3d posi
            positionWorld.Z >= shelter.MinimumZWorld && positionWorld.Z < shelter.MaximumZWorld;
 }
 
+PrecipitationRates ResolvePrecipitation(const weather_format::WeatherChannelCodes& channels) noexcept
+{
+    using namespace weather_format;
+    constexpr int32 RAIN_THRESHOLD = TEMPERATURE_CODES_PER_DEGREE;
+    constexpr int32 SNOW_THRESHOLD = -TEMPERATURE_CODES_PER_DEGREE;
+    constexpr uint32 TRANSITION_WIDTH = RAIN_THRESHOLD - SNOW_THRESHOLD;
+    constexpr uint32 MELT_PER_DEGREE = 10 * PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
+    const int32 temperature = channels.Get(WeatherChannel::Temperature);
+    const uint32 total = static_cast<uint32>(channels.Get(WeatherChannel::Precipitation));
+    const uint32 frozen =
+        static_cast<uint32>(RAIN_THRESHOLD - foundation::math::Clamp(temperature, SNOW_THRESHOLD, RAIN_THRESHOLD));
+    const uint32 snow = static_cast<uint32>((uint64{total} * frozen + TRANSITION_WIDTH / 2) / TRANSITION_WIDTH);
+    const uint32 warmth = static_cast<uint32>(foundation::math::Max(0, temperature - RAIN_THRESHOLD));
+    return { .Rain = total - snow, .Snow = snow, .Melt = warmth * MELT_PER_DEGREE / TEMPERATURE_CODES_PER_DEGREE };
+}
+
+uint32 GetSnowCapacity(uint32 ticksPerSecond) noexcept
+{
+    constexpr uint32 SECONDS_PER_HOUR = 3600;
+    constexpr uint32 CAPACITY_PER_HERTZ =
+        SECONDS_PER_HOUR * weather_format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
+    static_assert(uint64{CAPACITY_PER_HERTZ} * weather_format::MAX_TICKS_PER_SECOND <= UINT32_MAX);
+    LUDUS_ASSERT(ticksPerSecond >= weather_format::MIN_TICKS_PER_SECOND &&
+                 ticksPerSecond <= weather_format::MAX_TICKS_PER_SECOND);
+    return ticksPerSecond * CAPACITY_PER_HERTZ;
+}
+
+SnowBalance AdvanceSnow(uint32 snow, PrecipitationRates rates, WeatherTickInterval interval) noexcept
+{
+    const uint32 capacity = GetSnowCapacity(interval.TicksPerSecond);
+    const uint64 tickCount = interval.TickCount;
+    LUDUS_ASSERT(snow <= capacity && tickCount <= MAX_WEATHER_START_TICK && (rates.Snow == 0 || rates.Melt == 0));
+    // Sum rate codes directly. Even a single micrometre/hour survives a high-frequency tick.
+    const uint32 melted = static_cast<uint32>(foundation::math::Min(uint64{snow}, tickCount * rates.Melt));
+    const uint64 available = snow - melted + tickCount * rates.Snow;
+    const uint32 retained = static_cast<uint32>(foundation::math::Min(available, uint64{capacity}));
+    return { .Retained = retained, .Melted = melted, .Overflow = available - retained };
+}
+
 WeatherSimulationStatus TrySampleRain(const WeatherSimulation& simulation,
                                       const RainShelter& shelter,
                                       foundation::math::Vector3d positionWorld,
@@ -40,12 +79,16 @@ WeatherSimulationStatus TrySampleRain(const WeatherSimulation& simulation,
     }
     if (status == WeatherSimulationStatus::Success)
     {
-        const uint32 rate = static_cast<uint32>(weather.Channels.Get(weather_format::WeatherChannel::Precipitation));
+        const PrecipitationRates rates = ResolvePrecipitation(weather.Channels);
+        const bool isSheltered = IsRainSheltered(shelter, positionWorld);
+        const PrecipitationRates exposed = isSheltered == true ? PrecipitationRates{ .Melt = rates.Melt } : rates;
         outSample =
         {
-            .OutdoorRate = rate,
-            .ExposedRate = IsRainSheltered(shelter, positionWorld) == true ? 0U : rate,
+            .OutdoorRate = rates.Rain,
+            .ExposedRate = exposed.Rain,
             .WindWorld = wind.Velocity,
+            .OutdoorSnowRate = rates.Snow,
+            .Exposed = exposed,
         };
     }
     return status;

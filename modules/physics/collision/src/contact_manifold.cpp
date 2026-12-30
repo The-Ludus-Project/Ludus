@@ -35,6 +35,8 @@ using foundation::StaticArray;
 constexpr uint32 NO_REFERENCE_EDGE = 0xFFFFFFFFU;
 /// A reference face whose normal is this close to perpendicular to the contact normal cannot be projected onto.
 constexpr float64 MIN_REFERENCE_ALIGNMENT = 0.1;
+/// A cosine gap of this size near parallel is about 1.4 microradians. A wider tie hides small tilts in a stack.
+constexpr float64 REFERENCE_ALIGNMENT_TOLERANCE = 1.0e-12;
 /// Two edges whose directions differ by less than this sine share a two-point contact instead of one point.
 constexpr float64 PARALLEL_FEATURE_SINE = 1.0e-3;
 /// Points closer together than this fraction of the pair scale are one contact point.
@@ -438,12 +440,15 @@ void BuildManifold(const ContactShape& first,
                                         : 0.0;
     if (math::Max(firstAlignment, secondAlignment) >= MIN_REFERENCE_ALIGNMENT)
     {
-        // The face that faces the contact normal most squarely is the reference. Two parallel faces tie: the
-        // larger one is then the reference whichever shape comes first, and the first shape wins equal areas.
+        // Prefer the better aligned face, then the larger face. World-space area can round differently for
+        // equal faces. Keep the first reference on a tie so rounding cannot reverse the clip and solve order.
         bool isFirstReference = firstAlignment >= secondAlignment;
-        if (math::Abs(firstAlignment - secondAlignment) <= CONTACT_RELATIVE_TOLERANCE)
+        if (math::Abs(firstAlignment - secondAlignment) <= REFERENCE_ALIGNMENT_TOLERANCE)
         {
-            isFirstReference = GetFeatureArea(firstFeature) >= GetFeatureArea(secondFeature);
+            const float64 firstArea = GetFeatureArea(firstFeature);
+            const float64 secondArea = GetFeatureArea(secondFeature);
+            const float64 areaTie = math::Max(firstArea, secondArea) * CONTACT_RELATIVE_TOLERANCE;
+            isFirstReference = secondArea - firstArea <= areaTie;
         }
         const FeaturePolygon& reference = isFirstReference == true ? firstFeature : secondFeature;
         const FeaturePolygon& incident = isFirstReference == true ? secondFeature : firstFeature;

@@ -95,7 +95,8 @@ public:
     }
     /// Add a biome finding below a binding prefix such as "definitions[meadow]".
     void RejectBiome(std::string_view prefix, const procedural::BiomeDiagnostic& diagnostic) noexcept;
-    /// Add another operation's findings. A finding without a pack is prefixed with the source it came from.
+    /// Add another operation's findings. A finding without a pack belongs to the current one and is
+    /// prefixed with the source it came from.
     void Append(const PackFindings& findings, std::string_view source) noexcept;
     /// Record an allocation failure; it supersedes the findings.
     void FailAllocation() noexcept

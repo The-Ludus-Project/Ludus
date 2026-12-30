@@ -1,15 +1,14 @@
 # Module startup and shutdown architecture
 
-Status: First implementation in the smoke application, revised after the
-[reference review](module-lifecycle-reference-review.md). Reviewed on 2026-10-04.
-The private [runner](../../apps/smoke/internal/lifecycle.h) and
-[composition root](../../apps/smoke/application.cpp) implement the authored plan,
-linear validation, begin/poll contracts, reverse attempted-start journal,
-cancellation, bounded records, and cleanup quarantine described below.
-The remainder is a production architecture and migration plan, not a claim that
-all engine services have already adopted these contracts.
+Only smoke used the runner when the [engine loop assessment](engine-loop.md#9-the-lifecycle-runner-has-one-consumer)
+was written. With World rendering in GameHost, the [smoke application](../../apps/smoke/application.cpp)
+and [GameHost presenter](../../modules/runtime/game_host/src/presenter_lifecycle.cpp)
+now use the [same runner](../../modules/runtime/lifecycle/src/ludus/runtime/lifecycle/runner.h).
+The [adoption comparison](#implementation-boundary-and-migration) describes their
+different responsibilities. Other services and nested scopes remain design
+guidance. See the original [reference review](module-lifecycle-reference-review.md).
 
-The first implementation uses caller-owned spans and dense IDs. All four callback
+The runner uses caller-owned views and dense IDs. All four callback
 slots are required; synchronous adapters return Ready or Stopped immediately.
 Validation checks capacity, names, IDs, hooks, and provider order before calling
 any hook. It names self, repeated, misordered and cyclic provider edges
@@ -387,7 +386,7 @@ failures without introducing a Base-to-Logging dependency.
 
 ## Gameplay replacement and runtime recovery
 
-The lifecycle runner owns the outer GameHost/session lifetime. Gameplay reload
+GameHost uses the runner for the outer presentation lifetime. Gameplay reload
 retains [ADR 0012](../decisions/0012-game-host-and-live-reload.md)'s separate
 quiesce, checkpoint, candidate staging, commit, and old-generation retirement
 transaction. A rejected candidate leaves the active instance running. Do not run
@@ -478,21 +477,72 @@ pool, coroutine framework, or lock-free scheduler is part of the baseline.
 
 ## Implementation boundary and migration
 
-Start with private runtime/application code shared by the smoke and world-demo
-hosts when their actual adapter requirements agree. Keep application-specific
-composition and module adapters at the application layer. A future reusable
-`modules/runtime/lifecycle/` target can contain only the runner/value vocabulary,
-depend on FoundationBase, and accept an optional event sink. Lower modules must
-not depend on it; installed public headers expose no private or heavy headers.
-Extraction into the SDK requires a real external consumer and the normal SDK
-include/build-budget gates.
+### Shared runner and host plans
+
+For [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791),
+the second caller was the World renderer added to GameHost by
+[#1785](https://github.com/The-Ludus-Project/Ludus/issues/1785). Both hosts
+need validation before any acquisition, an entry **before** each attempted
+start, one reverse walk for rollback and normal shutdown, and separate records
+for the first failure and cleanup. The host chooses its profile, owns the plan,
+storage and callbacks, translates module diagnostics and decides when to poll.
+
+| Profile | Providers and readiness |
+| --- | --- |
+| Smoke | Window or canvas → global RHI session → renderer. The native loop or browser callback polls pending starts and stops. |
+| Windowed GameHost | Window with keyboard sink → explicit device and primary surface → renderer. Clear-only needs no World state. World tracking starts once the device is ready. The first World submission starts Raster preparation and later submissions poll it. Resize after readiness stays with the renderer. |
+| Headless GameHost | Input and optional prepared content only. No presenter plan begins. The session can admit and discard snapshots without acquiring a window, device or renderer. |
+
+### Ownership at the three exit points
+
+| Event | Owner and retirement point | What stays live |
+| --- | --- | --- |
+| Stop Play or process shutdown | GameHost closes World admission and drains submitted frames under the existing [shutdown policy](engine-loop.md#startup-and-shutdown-around-the-loop). The presenter detaches input and stops each attempted node once, renderer → device (including primary surface) → window. | Renderer providers remain available until renderer stop. A failed frame drain retains the session's leased storage under the existing policy. |
+| Presenter startup rollback | The presenter maps the first error to a host result. The runner unwinds the attempted prefix, including the failed node. Each adapter releases only what it acquired. | A failed device attempt has no published handles. A failed renderer attempt still has its device and window during cleanup. |
+| Gameplay checkpoint rejection | The [reload transaction](../../modules/runtime/game_host/src/reload_transaction.cpp) discards the staged candidate before releasing its module and resumes the quiesced instance. | The old generation and its services, the window, device, surface and renderer survive. No presenter journal entry is popped or restarted. |
+
+### Adoption checks
+
+The [presenter tests](../../modules/runtime/game_host/tests/frame_presenter_tests.cpp)
+supply a window backed by a headless frame target. This exercises the graphical
+plan even on a machine without a desktop window. The separate headless control
+never supplies that target.
+
+1. With the original hand-written order, a channel refusing World frame tracking
+   after device creation returned `RenderingUnavailable`. The shared Stop path
+   reset renderer and tracker state, destroyed the device and released the
+   window. A second Stop repeated the resets but released no handles.
+2. With the shared plan the same refusal is the renderer's `BeginStart` failure.
+   The journal contains window, device and renderer. The renderer stop resets
+   partial state, device stop invalidates the handle before the window destructor
+   runs, and window stop releases it once. The report retains the error and
+   three stopped attempts across repeated Stop. Headless starts zero nodes.
+3. Reject B after A draws. Check A resumes with its allocation count unchanged,
+   then draws on the same surface and device in the same presenter generation.
+   Stop twice and check the single reverse retirement. The
+   [supervised World trace](../../modules/runtime/game_host/tests/world_trace_tests.mm)
+   additionally requires an A image extracted **after** the rejection reply on
+   the same hosted image generation. This excludes a queued pre-reload frame.
+
+### Dependency boundary
+
+`Ludus::RuntimeLifecycle` owns the runner and value types. Its only engine
+dependency is FoundationBase so an independent consumer needs no application,
+window or graphics headers. The [configured target check](../../modules/runtime/lifecycle/CheckDependencies.cmake)
+inspects direct and interface links after target configuration, allowing only
+FoundationBase and the project's compiler options and warnings.
+`ludus_lifecycle_forbidden_dependency` injects a test-only `Ludus::GraphicsRhi`
+edge and requires a diagnostic naming both targets.
+`ludus_lifecycle_consumer` compiles the supported header and runs an empty plan
+using only the runner target. The object code is embedded in the hosts. No
+exception or installed SDK surface is needed. World Demo retains its own order.
 
 | Step | Deliverable and acceptance |
 | --- | --- |
 | 1 | Private synchronous runner, authored plan validator, attempted journal, structured primary/cleanup results. Fake modules prove failed-attempt cleanup and exact provider availability. Implemented in the smoke runner; cross-scope (Ready ancestor) providers and their scope checks arrive with nested scopes. |
 | 2 | Pending start/stop, stop latch, generation-aware durable completion, explicit progress pump. Deterministic delayed-completion tests prove cancellation and lifetime retention. |
 | 3 | Smoke owns window, RHI, and renderer through the runner. Native and browser qualification check readiness, retained diagnostics, and retirement order at the adapter boundaries. |
-| 4 | Apply to a second actual host/session and native audio when useful. Retain GameHost's existing reload transaction and cleanup-unknown behavior. |
+| 4 | GameHost presentation shares the runner. Evaluate native audio separately. Retain GameHost's existing reload transaction and cleanup-unknown behavior. |
 | 5 | Publish a narrow reusable SDK API only if consumers need it; benchmark baseline overhead and user-visible lifecycle timing. |
 
 Do not refactor all engine services at once or add an empty lifecycle method to

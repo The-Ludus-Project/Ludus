@@ -444,7 +444,7 @@ TEST_CASE("In-process graph resources declare words, textures and records",
           "struct TraceResources { GraphReadOnlyTextureView Albedo; GraphWritableItemView Items; };\n};\n");
     CHECK(CheckInProcess(context, temporary.filePath(QStringLiteral("records")), SOURCE).isEmpty() == true);
 
-    // A host-published record has the active count and no store.
+    // A host-published record has the active count, the provider state and no store.
     QJsonObject external = record;
     external.insert(QStringLiteral("world_data"), true);
     external.insert(QStringLiteral("external_input"), QJsonObject{{QStringLiteral("version"), 1}});
@@ -453,7 +453,7 @@ TEST_CASE("In-process graph resources declare words, textures and records",
     const QString resources = QString::fromUtf8(context.Files.value(RESOURCES_FILE));
     CHECK(resources.contains(QStringLiteral(
               "struct GraphExternalItemView { uint32 GetCount(); Item Load(in uint32 index); uint32 GetActiveCount(); "
-              "uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);")) == true);
+              "bool HasProvider(); uint32 GetByteSize(); uint32 LoadWord(in uint32 byteOffset);")) == true);
     CHECK(resources.contains(QStringLiteral("GraphExternalItemView Items;")) == true);
     CHECK(resources.contains(QStringLiteral("Store")) == false);
     CHECK(CheckInProcess(context, temporary.filePath(QStringLiteral("external")), SOURCE).isEmpty() == true);

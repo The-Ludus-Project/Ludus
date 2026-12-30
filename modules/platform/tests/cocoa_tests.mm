@@ -361,6 +361,17 @@ TEST_CASE("Cocoa application quit closes windows while leaving teardown to the e
     }
 }
 
+TEST_CASE("Cocoa names the running application in its Quit command", "[cocoa][lifecycle]")
+{
+    RequireLiveCocoa();
+    auto window = MakeWindow();
+    NSMenu* applicationMenu = [NSApp.mainMenu itemAtIndex:0].submenu;
+    REQUIRE(applicationMenu.numberOfItems == 1);
+    // The test executable has no bundle, so its process name is the name macOS shows.
+    NSString* expected = [@"Quit " stringByAppendingString:NSProcessInfo.processInfo.processName];
+    CHECK([[applicationMenu itemAtIndex:0].title isEqualToString:expected]);
+}
+
 TEST_CASE("Cocoa application deactivation cancels held input without release edges", "[cocoa][input]")
 {
     RequireLiveCocoa();

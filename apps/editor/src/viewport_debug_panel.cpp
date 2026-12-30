@@ -1,7 +1,9 @@
 #include "internal/viewport_debug_panel.h"
 
+#include "internal/cpu_graph_run.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_graph_result_reader.h"
+#include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 
 #include <QAction>
@@ -34,6 +36,9 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
     };
     mPause = addCommand(QStringLiteral("Pause"), QStringLiteral("viewportPauseGraph"));
     mStep = addCommand(QStringLiteral("Step"), QStringLiteral("viewportStepGraph"));
+    mCpuStep = addCommand(QStringLiteral("Step on CPU…"), QStringLiteral("viewportStepCpu"));
+    mCancel = addCommand(QStringLiteral("Cancel CPU step"), QStringLiteral("viewportCancelCpu"));
+    mCpu = new CpuGraphRun(this);
     mResume = addCommand(QStringLiteral("Resume"), QStringLiteral("viewportResumeGraph"));
     mInspect = new QAction(QStringLiteral("Inspect Pixel…"), this);
     mInspect->setObjectName(QStringLiteral("viewportInspectPixel"));
@@ -57,14 +62,47 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
         {
             mProblem = QStringLiteral("Building the selected configuration. Step again when the build finishes.");
         }
-        else if (mWorkspace.GetRenderProblem().isEmpty() == true)
+        else if (mWorkspace.GetRenderProblem().isEmpty() == false)
         {
+            mProblem = mWorkspace.GetRenderProblem();
+        }
+        else
+        {
+            mCpu->Reset();
             static_cast<void>(mPreview.Step());
         }
         reveal();
     });
+    connect(mCpuStep, &QAction::triggered, this, [this]() {
+        RenderPreview* sourceOrNull = mWorkspace.GetPreviewSourceOrNull();
+        mProblem.clear();
+        if (sourceOrNull == nullptr)
+        {
+            mProblem = QStringLiteral("Open a drawable World before stepping on CPU.");
+        }
+        else
+        {
+            static_cast<void>(
+                mCpu->Start(*this, mWorkspace, *sourceOrNull, sourceOrNull->GetDrawableSize(), true, mProblem));
+        }
+        reveal();
+    });
+    connect(mCancel, &QAction::triggered, mCpu, &CpuGraphRun::Cancel);
+    connect(mCpu, &CpuGraphRun::Progress, this, [this](const QString& text) {
+        mProblem = text;
+        refresh();
+    });
+    connect(mCpu, &CpuGraphRun::Finished, this, [this](const CpuGraphImage& image, const QString& error) {
+        mProblem = error;
+        if (error.isEmpty() == true)
+        {
+            mPreview.PresentCpuStep(image, mCpu->GetOrigin(), mCpu->GetView());
+        }
+        refresh();
+    });
     connect(mResume, &QAction::triggered, this, [this]() {
         mProblem.clear();
+        mCpu->Reset();
         mPreview.SetPaused(false);
         hide();
     });
@@ -82,7 +120,7 @@ void ViewportDebugPanel::AddActions(QMenu& inoutMenu)
     QMenu* debug = inoutMenu.addMenu(QStringLiteral("World Graph"));
     debug->setObjectName(QStringLiteral("viewportDebugMenu"));
     debug->menuAction()->setToolTip(QStringLiteral("Pause the World graph, step one frame or read raw pixels."));
-    debug->addActions({mPause, mStep, mResume, mInspect});
+    debug->addActions({mPause, mStep, mCpuStep, mCancel, mResume, mInspect});
 }
 void ViewportDebugPanel::InspectPixel(QPointF position)
 {
@@ -100,7 +138,10 @@ void ViewportDebugPanel::refresh()
 {
     const bool isPaused = mPreview.IsPaused();
     mPause->setEnabled(isPaused == false);
-    mStep->setEnabled(isPaused == true && mPreview.IsStepping() == false);
+    const bool canStep = isPaused == true && mPreview.IsStepping() == false && mCpu->IsBusy() == false;
+    mStep->setEnabled(canStep);
+    mCpuStep->setEnabled(canStep);
+    mCancel->setVisible(mCpu->IsBusy());
     mResume->setEnabled(isPaused);
     if (isPaused == false)
     {
@@ -121,8 +162,9 @@ void ViewportDebugPanel::refresh()
         }
         text += QStringLiteral("\n%1 %2 · %3").arg(origin.Graph, origin.Configuration, origin.Output);
     }
-    const QString problem = mWorkspace.GetRenderProblem();
-    const QString status = mPreview.GetDisplayStatus();
+    const QString problem =
+        mPreview.HasCpuStep() == true || mCpu->IsBusy() == true ? QString{} : mWorkspace.GetRenderProblem();
+    const QString status = mCpu->IsBusy() == true ? QString{} : mPreview.GetDisplayStatus();
     if (problem.isEmpty() == false)
     {
         text += QLatin1Char('\n') + problem;
@@ -131,7 +173,7 @@ void ViewportDebugPanel::refresh()
     {
         text += QLatin1Char('\n') + status;
     }
-    if (mProblem.isEmpty() == false)
+    if (mProblem.isEmpty() == false && mProblem != problem)
     {
         text += QLatin1Char('\n') + mProblem;
     }

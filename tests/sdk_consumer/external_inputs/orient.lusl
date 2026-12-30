@@ -1,0 +1,34 @@
+// Each array starts with an active count, capacity and version in one uint4.
+// Mesh rows hold origin, tangent and covered direction. Rigid poses hold the
+// three columns of the rotation and a translation. Preserve the output header.
+StructuredBuffer<uint32x4> geometry;
+StructuredBuffer<uint32x4> poses;
+RWStructuredBuffer<uint32x4> oriented;
+
+static const uint32 EDGE_ROWS = 3;
+static const uint32 POSE_ROWS = 4;
+
+[stage(compute), threads(64, 1, 1)]
+void OrientEdges(in uint32x3 invocation : DispatchThreadId)
+{
+    const uint32 index = invocation.x;
+    if (index < geometry[0].x && index < poses[0].x)
+    {
+        const uint32 pose = 1 + index * POSE_ROWS;
+        const float32x3 xWorld = asfloat(poses[pose].xyz);
+        const float32x3 yWorld = asfloat(poses[pose + 1].xyz);
+        const float32x3 zWorld = asfloat(poses[pose + 2].xyz);
+        const float32x3 translationWorld = asfloat(poses[pose + 3].xyz);
+        for (uint32 field = 0; field < EDGE_ROWS; ++field)
+        {
+            const uint32 row = 1 + index * EDGE_ROWS + field;
+            const float32x3 valueMesh = asfloat(geometry[row].xyz);
+            float32x3 valueWorld = xWorld * valueMesh.x + yWorld * valueMesh.y + zWorld * valueMesh.z;
+            if (field == 0)
+            {
+                valueWorld += translationWorld;
+            }
+            oriented[row] = uint32x4(asuint(valueWorld), 0);
+        }
+    }
+}

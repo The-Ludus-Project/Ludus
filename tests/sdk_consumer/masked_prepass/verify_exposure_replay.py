@@ -1,4 +1,4 @@
-"""Replay detached SDK exposure, texture, material and shader trials under qrenderdoc --python."""
+"""Replay detached Editor and SDK exposure, texture, material and shader trials under qrenderdoc --python."""
 
 import os
 from pathlib import Path
@@ -54,10 +54,11 @@ def read_resolve_parameters(output, controller, state):
     require(offset + 4 <= bound.byteSize, 'The bound view buffer does not contain the exposure.')
     value, = struct.unpack('<f', controller.GetBufferData(bound.resource, bound.byteOffset + offset, 4))
     require(value == output.metadata['exposure'], 'The bound resolve exposure differs from the recorded graph.')
-    return dict(exposure=value, buffer=str(bound.resource), shaderSha256=stage['artifactSha256'])
+    return dict(exposure=value, buffer=str(bound.resource), shaderSha256=stage['artifactSha256'],
+                sourceFiles=len(reflection.debugInfo.files))
 
 
-def replay(output, *, inspect_resolve=False):
+def replay(output, *, inspect_resolve=False, point=None):
     artifact = output.bundle / output.capture['viewerArtifact']
     require(artifact.suffix == '.rdc', 'This replay check requires a Vulkan RenderDoc artifact.')
     native = rd.OpenCaptureFile()
@@ -86,7 +87,8 @@ def replay(output, *, inspect_resolve=False):
         depth = state.GetDepthTarget().resource
         require(emission in textures and depth in textures and textures[depth].format.Name() == 'D32',
                 'Missing material colour or D32 depth attachment')
-        points = (CAMERAS[output.metadata['camera']][1], (0, 0))
+        point = point or CAMERAS[output.metadata['camera']][1]
+        points = (point, (0, 0))
 
         def samples(resource, channels):
             return [list(controller.PickPixel(resource, x, y, rd.Subresource(), rd.CompType.Float).floatValue[:channels])
@@ -108,11 +110,15 @@ def replay(output, *, inspect_resolve=False):
         require(display in textures and names.get(display, '').startswith('RenderGraph/Resource/'),
                 'Missing named display export')
         require(textures[display].format.Name() == 'R8G8B8A8_UNORM', 'Unexpected display export format')
+        require(all((textures[resource].width, textures[resource].height) == (output.width, output.height)
+                    for resource in (emission, depth, depth_export, display)), 'Replay attachment extent differs')
         rgba = bytes(controller.GetTextureData(display, rd.Subresource()))
         rgb = bytes(channel for position in range(0, len(rgba), 4) for channel in rgba[position:position + 3])
         require(rgb == output.display, 'Replay display differs from the producer frame')
         parameters = read_resolve_parameters(output, controller, state) if inspect_resolve else None
-        return dict(captureId=output.capture['id'], resolveParameters=parameters, materialEvent=material[-1], resolveEvent=resolve[0],
+        offset = (point[1] * output.width + point[0]) * 3
+        return dict(displaySample=list(rgb[offset:offset + 3]), backgroundSample=list(rgb[:3]),
+                    captureId=output.capture['id'], resolveParameters=parameters, materialEvent=material[-1], resolveEvent=resolve[0],
                     emissionResource=str(emission), emissionName=names.get(emission), materialSamples=material_values,
                     depthResource=str(depth), depthName=names.get(depth), depthSamples=depth_values,
                     depthExport=str(depth_export), depthExportName=names.get(depth_export),
@@ -173,7 +179,17 @@ def replay_exposure(directory):
 def main():
     directory = Path(os.environ['LUDUS_RENDERDOC_CAPTURE_DIRECTORY']).resolve()
     trial = os.environ.get('LUDUS_RENDERDOC_CAPTURE_TRIAL', 'exposure')
-    if trial == 'exposure':
+    if trial.startswith('editor-'):
+        from verify_editor_viewport import EditorOutput, TRIALS, check_trial
+        trial = trial[len('editor-'):]
+        results = {}
+        for name in TRIALS[trial]:
+            output = EditorOutput(evidence.view_path(directory, f'{name}/bundle'))
+            result = replay(output, inspect_resolve=True, point=output.point)
+            output.check_replay(result)
+            results[name] = result
+        check_trial(trial, results)
+    elif trial == 'exposure':
         results = replay_exposure(directory)
     elif trial in ('material', 'revisions'):
         results = replay_edits(directory, trial)

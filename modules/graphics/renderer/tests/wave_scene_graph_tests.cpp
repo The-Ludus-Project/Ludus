@@ -1,8 +1,10 @@
+#include "../src/internal/render_graph_ray_scene.h"
 #include "../src/internal/scene_material_validation.h"
 #include "../src/internal/spectral_sensor.h"
 #include "dispersive_prism_fixture.h"
 #include "fresnel_reference.h"
 #include "material_program_fixtures.h"
+#include "reference_path_replay.h"
 #include "renderer_composite.h"
 #include "wave_fresnel_reference.h"
 #include <cstdio>
@@ -14,6 +16,7 @@
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/config.h>
+#include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -1624,112 +1627,146 @@ enum class CornerLight : uint8
     Directional,
     /// A constant environment; the lamp is dark.
     Environment,
+    /// An environment map with one bright texel, which SampleLight importance-samples; the lamp is dark.
+    EnvironmentMap,
     /// The lamp under a smooth copper ceiling, which relays it to the floor and the wall as a mirror.
     MirroredLamp,
 };
-/// Capture the optical export of a white wall lit by `light` directly and through a white floor.
+/// A white wall lit by one light directly and through a white floor. Its descriptions borrow this object's arrays, so
+/// it is neither copied nor moved.
+struct LitCorner final
+{
+    // The camera looks down from its near plane at z = 1.5 onto the wall at z = 1.1, before its far plane at z = 1.
+    // The floor at y = -0.3 rises from the wall to z = 2.1, and the small two-sided lamp hangs above it at y = 0.3,
+    // outside the camera's view, so the wall receives the lamp directly and through the floor. The lamp is black, and
+    // nothing else scatters. CornerLight::MirroredLamp adds a smooth copper ceiling at y = 0.6 above the lamp.
+    static constexpr usize TABLE_COUNT = 4;
+    static constexpr uint32 ENVIRONMENT_WIDTH = 16;
+    static constexpr uint32 ENVIRONMENT_HEIGHT = 8;
+    static constexpr float32 CEILING_HEIGHT_WORLD = 0.6F;
+    static constexpr float32 WALL_DEPTH_WORLD = 1.1F;
+    static constexpr float32 FLOOR_HEIGHT_WORLD = -0.3F;
+    static constexpr float32 FLOOR_DEPTH_WORLD = 2.1F;
+    static constexpr float32 LAMP_HEIGHT_WORLD = 0.3F;
+    static constexpr float32 LAMP_DEPTH_WORLD = 1.6F;
+    static constexpr float32 LAMP_HALF_EXTENT_WORLD = 0.05F;
+    StaticArray<math::Vector3, QUAD_VERTICES> WallWorld{
+        {{-1, -1, WALL_DEPTH_WORLD}, {1, -1, WALL_DEPTH_WORLD}, {-1, 1, WALL_DEPTH_WORLD}, {1, 1, WALL_DEPTH_WORLD}}};
+    StaticArray<math::Vector3, QUAD_VERTICES> FloorWorld{{{-1, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                          {1, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                          {-1, FLOOR_HEIGHT_WORLD, FLOOR_DEPTH_WORLD},
+                                                          {1, FLOOR_HEIGHT_WORLD, FLOOR_DEPTH_WORLD}}};
+    StaticArray<math::Vector3, QUAD_VERTICES> LampWorld{
+        {{-LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD - LAMP_HALF_EXTENT_WORLD},
+         {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD - LAMP_HALF_EXTENT_WORLD},
+         {-LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD},
+         {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD}}};
+    StaticArray<math::Vector3, QUAD_VERTICES> CeilingWorld{{{-1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                            {-1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD},
+                                                            {1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
+                                                            {1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD}}};
+    StaticArray<uint32, QUAD_INDICES> Indices{{0, 1, 2, 1, 3, 2}};
+    StaticArray<uint32, TABLE_COUNT> MaterialIndices{{0, 1, 2, 3}};
+    StaticArray<math::Vector3, usize{ENVIRONMENT_WIDTH} * ENVIRONMENT_HEIGHT> EnvironmentPixels{};
+    StaticArray<renderer::RenderGraphMesh, TABLE_COUNT> Meshes;
+    StaticArray<renderer::SceneShaderMaterial, TABLE_COUNT> Materials;
+    StaticArray<renderer::RenderGraphItem, TABLE_COUNT> Items;
+    StaticArray<renderer::ViewDescription, CAMERA_COUNT> Cameras;
+    renderer::DirectLight Sun;
+    renderer::SceneShaderInputs Inputs;
+    usize ItemCount = 0; ///< Meshes, materials and items in use.
+
+    explicit LitCorner(CornerLight light);
+    LitCorner(const LitCorner&) = delete;
+    LitCorner& operator=(const LitCorner&) = delete;
+};
+LitCorner::LitCorner(CornerLight light) : ItemCount(light == CornerLight::MirroredLamp ? TABLE_COUNT : TABLE_COUNT - 1)
+{
+    constexpr float32 LAMP_RADIANCE = 100;
+    constexpr float32 WHITE_ALBEDO = 0.8F;
+    const StaticArray<const StaticArray<math::Vector3, QUAD_VERTICES>*, TABLE_COUNT> positionsWorld{
+        {&WallWorld, &FloorWorld, &LampWorld, &CeilingWorld}};
+    for (usize item = 0; item < TABLE_COUNT; ++item)
+    {
+        Meshes[item].Geometry = {positionsWorld[item]->GetData(), QUAD_VERTICES, Indices.GetData(), Indices.GetSize()};
+        Items[item].SourceId = static_cast<uint32>(item + 1);
+        Items[item].MeshIndex = static_cast<uint32>(item);
+        Items[item].Material.Color = {1, 1, 1, 1};
+        Items[item].MaterialOverrides = {&MaterialIndices[item], 1};
+    }
+    for (usize index = 0; index < 2; ++index)
+    {
+        Materials[index].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
+        Materials[index].Scattering.Model = MaterialModel::Diffuse;
+    }
+    Materials[2].BaseColor = {0, 0, 0};
+    Materials[2].Scattering.Model = MaterialModel::Diffuse;
+    const float32 lampRadiance = light == CornerLight::Lamp || light == CornerLight::MirroredLamp ? LAMP_RADIANCE : 0;
+    Materials[2].Emission = {lampRadiance, lampRadiance, lampRadiance};
+    Materials[2].IsEmissionTwoSided = true;
+    // Below LUDUS_SMOOTH_INTERFACE_ALPHA, so the wave graph reflects the ceiling as a mirror.
+    Materials[3].Scattering.Model = MaterialModel::Conductor;
+    Materials[3].Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL,
+                                    ludus::renderer_tests::COPPER_INDEX_REAL}};
+    Materials[3].Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
+                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY}};
+    Materials[3].Scattering.AlphaU = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    Materials[3].Scattering.AlphaV = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
+    Cameras[0].OrthographicCamera = true;
+    Cameras[0].WorldToClip.Columns[0].X = 10000;
+    Cameras[0].WorldToClip.Columns[1].Y = 10000;
+    Cameras[0].WorldToClip.Columns[2].Z = -2;
+    Cameras[0].WorldToClip.Columns[3].Z = 3;
+    Inputs.Materials = {Materials.GetData(), ItemCount};
+    // Down and towards the wall, so the light reaches the floor and the wall's lit face.
+    Sun.SourceId = uint64{TABLE_COUNT} + 1;
+    Sun.Kind = renderer::LightKind::Directional;
+    Sun.Direction = {0, -0.6F, -0.8F};
+    Sun.Intensity = 1;
+    if (light == CornerLight::Directional)
+    {
+        Inputs.Lights = {&Sun, 1};
+    }
+    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
+    if (light == CornerLight::Environment)
+    {
+        Inputs.Environment = {ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE};
+    }
+    if (light == CornerLight::EnvironmentMap)
+    {
+        // The bright texel spans longitudes from 90 to 112.5 degrees and polar angles from 45 to 67.5 degrees: above
+        // the floor and in front of the wall, which it lights directly.
+        constexpr usize SUN_TEXEL = usize{2} * ENVIRONMENT_WIDTH + 4;
+        constexpr float32 SUN_RADIANCE = 20;
+        for (usize texel = 0; texel < EnvironmentPixels.GetSize(); ++texel)
+        {
+            const float32 radiance =
+                texel == SUN_TEXEL ? SUN_RADIANCE : ENVIRONMENT_RADIANCE * (texel % 2 == 0 ? 1.F : 0.F);
+            EnvironmentPixels[texel] = {radiance, radiance, radiance};
+        }
+        Inputs.Environment = {1, 1, 1};
+        Inputs.EnvironmentWidth = ENVIRONMENT_WIDTH;
+        Inputs.EnvironmentHeight = ENVIRONMENT_HEIGHT;
+        Inputs.EnvironmentPixels = {EnvironmentPixels.GetData(), EnvironmentPixels.GetSize()};
+    }
+}
+/// Capture one export of LitCorner: the optical one by default.
 void CaptureLitCorner(WaveConnection connection,
                       uint32 extent,
                       uint32 samples,
                       Array<math::Vector3>& outPixels,
                       CornerLight light = CornerLight::Lamp)
 {
-    // The camera looks down from its near plane at z = 1.5 onto the wall at z = 1.1, before its far plane at z = 1.
-    // The floor at y = -0.3 rises from the wall to z = 2.1, and the small two-sided lamp hangs above it at y = 0.3,
-    // outside the camera's view, so the wall receives the lamp directly and through the floor. The lamp is black, and
-    // nothing else scatters. CornerLight::MirroredLamp adds a smooth copper ceiling at y = 0.6 above the lamp.
-    constexpr usize CORNER_TABLE_COUNT = 4;
-    const usize tableCount = light == CornerLight::MirroredLamp ? CORNER_TABLE_COUNT : CORNER_TABLE_COUNT - 1;
-    constexpr float32 CEILING_HEIGHT_WORLD = 0.6F;
-    constexpr float32 WALL_DEPTH_WORLD = 1.1F;
-    constexpr float32 FLOOR_HEIGHT_WORLD = -0.3F;
-    constexpr float32 FLOOR_DEPTH_WORLD = 2.1F;
-    constexpr float32 LAMP_HEIGHT_WORLD = 0.3F;
-    constexpr float32 LAMP_DEPTH_WORLD = 1.6F;
-    constexpr float32 LAMP_HALF_EXTENT_WORLD = 0.05F;
-    constexpr float32 LAMP_RADIANCE = 100;
-    constexpr float32 WHITE_ALBEDO = 0.8F;
-    const StaticArray<math::Vector3, QUAD_VERTICES> wallWorld{
-        {{-1, -1, WALL_DEPTH_WORLD}, {1, -1, WALL_DEPTH_WORLD}, {-1, 1, WALL_DEPTH_WORLD}, {1, 1, WALL_DEPTH_WORLD}}};
-    const StaticArray<math::Vector3, QUAD_VERTICES> floorWorld{{{-1, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
-                                                                {1, FLOOR_HEIGHT_WORLD, WALL_DEPTH_WORLD},
-                                                                {-1, FLOOR_HEIGHT_WORLD, FLOOR_DEPTH_WORLD},
-                                                                {1, FLOOR_HEIGHT_WORLD, FLOOR_DEPTH_WORLD}}};
-    const StaticArray<math::Vector3, QUAD_VERTICES> lampWorld{
-        {{-LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD - LAMP_HALF_EXTENT_WORLD},
-         {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD - LAMP_HALF_EXTENT_WORLD},
-         {-LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD},
-         {LAMP_HALF_EXTENT_WORLD, LAMP_HEIGHT_WORLD, LAMP_DEPTH_WORLD + LAMP_HALF_EXTENT_WORLD}}};
-    const StaticArray<math::Vector3, QUAD_VERTICES> ceilingWorld{{{-1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
-                                                                  {-1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD},
-                                                                  {1, CEILING_HEIGHT_WORLD, WALL_DEPTH_WORLD},
-                                                                  {1, CEILING_HEIGHT_WORLD, FLOOR_DEPTH_WORLD}}};
-    const StaticArray<uint32, QUAD_INDICES> indices{{0, 1, 2, 1, 3, 2}};
-    StaticArray<renderer::RenderGraphMesh, CORNER_TABLE_COUNT> meshes;
-    meshes[0].Geometry = {wallWorld.GetData(), wallWorld.GetSize(), indices.GetData(), indices.GetSize()};
-    meshes[1].Geometry = {floorWorld.GetData(), floorWorld.GetSize(), indices.GetData(), indices.GetSize()};
-    meshes[2].Geometry = {lampWorld.GetData(), lampWorld.GetSize(), indices.GetData(), indices.GetSize()};
-    meshes[3].Geometry = {ceilingWorld.GetData(), ceilingWorld.GetSize(), indices.GetData(), indices.GetSize()};
-    StaticArray<renderer::SceneShaderMaterial, CORNER_TABLE_COUNT> materials;
-    for (usize index = 0; index < 2; ++index)
-    {
-        materials[index].BaseColor = {WHITE_ALBEDO, WHITE_ALBEDO, WHITE_ALBEDO};
-        materials[index].Scattering.Model = MaterialModel::Diffuse;
-    }
-    materials[2].BaseColor = {0, 0, 0};
-    materials[2].Scattering.Model = MaterialModel::Diffuse;
-    const float32 lampRadiance = light == CornerLight::Lamp || light == CornerLight::MirroredLamp ? LAMP_RADIANCE : 0;
-    materials[2].Emission = {lampRadiance, lampRadiance, lampRadiance};
-    materials[2].IsEmissionTwoSided = true;
-    // Below LUDUS_SMOOTH_INTERFACE_ALPHA, so the wave graph reflects the ceiling as a mirror.
-    materials[3].Scattering.Model = MaterialModel::Conductor;
-    materials[3].Scattering.Eta = {{ludus::renderer_tests::COPPER_INDEX_REAL,
-                                    ludus::renderer_tests::COPPER_INDEX_REAL,
-                                    ludus::renderer_tests::COPPER_INDEX_REAL}};
-    materials[3].Scattering.K = {{ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
-                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY,
-                                  ludus::renderer_tests::COPPER_INDEX_IMAGINARY}};
-    materials[3].Scattering.AlphaU = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
-    materials[3].Scattering.AlphaV = ludus::content::scene_format::MIN_MATERIAL_ALPHA;
-    const StaticArray<uint32, CORNER_TABLE_COUNT> materialIndices{{0, 1, 2, 3}};
-    StaticArray<renderer::RenderGraphItem, CORNER_TABLE_COUNT> items;
-    for (usize item = 0; item < CORNER_TABLE_COUNT; ++item)
-    {
-        items[item].SourceId = static_cast<uint32>(item + 1);
-        items[item].MeshIndex = static_cast<uint32>(item);
-        items[item].Material.Color = {1, 1, 1, 1};
-        items[item].MaterialOverrides = {&materialIndices[item], 1};
-    }
-    StaticArray<renderer::ViewDescription, CAMERA_COUNT> cameras;
-    cameras[0].OrthographicCamera = true;
-    cameras[0].WorldToClip.Columns[0].X = 10000;
-    cameras[0].WorldToClip.Columns[1].Y = 10000;
-    cameras[0].WorldToClip.Columns[2].Z = -2;
-    cameras[0].WorldToClip.Columns[3].Z = 3;
-    renderer::SceneShaderInputs inputs;
-    inputs.Materials = {materials.GetData(), tableCount};
-    // Down and towards the wall, so the light reaches the floor and the wall's lit face.
-    renderer::DirectLight sun;
-    sun.SourceId = uint64{CORNER_TABLE_COUNT} + 1;
-    sun.Kind = renderer::LightKind::Directional;
-    sun.Direction = {0, -0.6F, -0.8F};
-    sun.Intensity = 1;
-    if (light == CornerLight::Directional)
-    {
-        inputs.Lights = {&sun, 1};
-    }
-    constexpr float32 ENVIRONMENT_RADIANCE = 0.5F;
-    if (light == CornerLight::Environment)
-    {
-        inputs.Environment = {ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE, ENVIRONMENT_RADIANCE};
-    }
+    const LitCorner corner(light);
     WaveDevice device;
     CreateWaveDevice(device, connection);
     RunSceneWaveCapture(device,
-                        {meshes.GetData(), tableCount},
-                        {items.GetData(), tableCount},
-                        {cameras.GetData(), CAMERA_COUNT},
-                        inputs,
+                        {corner.Meshes.GetData(), corner.ItemCount},
+                        {corner.Items.GetData(), corner.ItemCount},
+                        {corner.Cameras.GetData(), CAMERA_COUNT},
+                        corner.Inputs,
                         WAVE_PASS,
                         samples,
                         outPixels,
@@ -1823,13 +1860,21 @@ TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integra
     CheckLightSubpathAgreement(CornerLight::MirroredLamp);
 }
 
-TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
+// The chained operator's light segments under both strategies. Each light is its own process: the Metal compiler
+// service failed all four attempts at the second light's pipelines, in two processes (batch 52673266554).
+TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral: a lamp",
           "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
 {
-    // The chained operator's light segments under both strategies, with the lamp and with a directional light.
-    const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional);
-    CAPTURE(static_cast<uint32>(light));
-    CheckCornerAgreement(light,
+    CheckCornerAgreement(CornerLight::Lamp,
+                         WaveConnection::UtdMultipleEdgeDiffraction,
+                         WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
+}
+
+TEST_CASE(
+    "Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral: a directional light",
+    "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
+{
+    CheckCornerAgreement(CornerLight::Directional,
                          WaveConnection::UtdMultipleEdgeDiffraction,
                          WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
 }
@@ -1839,9 +1884,95 @@ TEST_CASE("Scene wave graph's distant light subpaths estimate the camera-subpath
 {
     // Light subpaths of a directional light and of the environment start on the light disk across their sampled
     // direction (render-graph-authoring.md, "Distant and environment emission").
-    const CornerLight light = GENERATE(CornerLight::Directional, CornerLight::Environment);
+    const CornerLight light = GENERATE(CornerLight::Directional, CornerLight::Environment, CornerLight::EnvironmentMap);
     CAPTURE(static_cast<uint32>(light));
     CheckCornerAgreement(light);
+}
+
+namespace
+{
+/// Mean over independent pixels, and its standard error.
+struct PixelStatistics final
+{
+    float64 Mean = 0;
+    float64 StandardError = 0;
+};
+PixelStatistics ComputePixelStatistics(const Array<math::Vector3>& pixels)
+{
+    float64 sum = 0;
+    float64 squares = 0;
+    for (const math::Vector3& pixel : pixels)
+    {
+        const float64 value = static_cast<float64>(SumChannels(pixel)) / 3;
+        REQUIRE(math::IsFinite(value) == true);
+        sum += value;
+        squares += value * value;
+    }
+    const float64 count = static_cast<float64>(pixels.GetSize());
+    const float64 mean = sum / count;
+    return
+    {
+        .Mean = mean,
+        .StandardError = math::Sqrt(math::Max(squares / count - mean * mean, 0.0) / (count - 1)),
+    };
+}
+} // namespace
+
+TEST_CASE("Scene wave graph matches the CPU oracle's raw radiance under an environment map",
+          "[renderer][gpu][wave-tracing][environment-sampling][graph][reference-compute]")
+{
+    // The template's RGB transport against RT1 on the CPU, from one frozen scene. Both importance-sample the map for
+    // next-event estimation at every rough vertex; RT1 also weights continuations that reach it. Every pixel sees one
+    // wall point, so each image holds independent samples of one integral.
+    namespace internal = renderer::internal;
+    constexpr uint32 CORNER_EXTENT = 16;
+    constexpr uint32 CORNER_SAMPLES = 64;
+    constexpr uint32 PATH_VERTICES = 3; // The template's WT_PATH_VERTICES.
+    constexpr float64 STANDARD_ERRORS = 4;
+    constexpr float64 MAXIMUM_RELATIVE_ERROR = 0.02;
+    constexpr usize SCENE_BYTES = usize{8} * 1024 * 1024;
+    const LitCorner corner(CornerLight::EnvironmentMap);
+    renderer::RenderGraphSceneDescription scene;
+    scene.Meshes = {corner.Meshes.GetData(), corner.ItemCount};
+    scene.Items = {corner.Items.GetData(), corner.ItemCount};
+    scene.Inputs = corner.Inputs;
+    scene.HasMaterialInterface = true;
+    renderer::ReferenceCaptureDescription camera;
+    camera.WorldToClip = corner.Cameras[0].WorldToClip;
+    camera.OrthographicCamera = true;
+    camera.Width = CORNER_EXTENT;
+    camera.Height = CORNER_EXTENT;
+    camera.TargetSamples = CORNER_SAMPLES;
+    camera.MaxDepth = PATH_VERTICES;
+    camera.RouletteDepth = PATH_VERTICES + 1;
+    core::UniquePtr<internal::ReferenceJob> oracle;
+    REQUIRE(internal::BuildMaterialGraphRayScene(scene, camera, SCENE_BYTES, oracle) == RasterStatus::Ready);
+    Array<math::Vector3> reference;
+    REQUIRE(reference.TryResize(usize{CORNER_EXTENT} * CORNER_EXTENT) == true);
+    for (uint32 pixel = 0; pixel < reference.GetSize(); ++pixel)
+    {
+        math::Vector3 sum{};
+        for (uint32 sample = 0; sample < CORNER_SAMPLES; ++sample)
+        {
+            sum = sum + renderer::testing::TraceReferenceRadiance(*oracle, pixel, sample);
+        }
+        reference[pixel] = sum / static_cast<float32>(CORNER_SAMPLES);
+    }
+    Array<math::Vector3> pixels;
+    CaptureLitCorner(WaveConnection::GeometricRgbComparison,
+                     CORNER_EXTENT,
+                     CORNER_SAMPLES,
+                     pixels,
+                     CornerLight::EnvironmentMap);
+    const PixelStatistics expected = ComputePixelStatistics(reference);
+    const PixelStatistics actual = ComputePixelStatistics(pixels);
+    const float64 standardError =
+        math::Sqrt(expected.StandardError * expected.StandardError + actual.StandardError * actual.StandardError);
+    CAPTURE(expected.Mean, expected.StandardError, actual.Mean, actual.StandardError);
+    CHECK(expected.Mean > 0);
+    // The comparison resolves two percent; the uniform proposal's noise did not.
+    CHECK(standardError <= MAXIMUM_RELATIVE_ERROR * expected.Mean);
+    CHECK(math::Abs(actual.Mean - expected.Mean) <= STANDARD_ERRORS * standardError);
 }
 
 namespace

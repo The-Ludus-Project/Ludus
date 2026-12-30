@@ -14,6 +14,7 @@
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -41,12 +42,14 @@ inline constexpr foundation::uint32 RECORD_RUN_POLL_MILLISECONDS = 1;
 /// A record pass that the plan lacks.
 inline constexpr foundation::uint32 RECORD_RUN_NO_RESOURCE = ~foundation::uint32{0};
 
-/// One cooked runtime package on disk, and whether its configuration needs inline ray queries.
+/// One cooked runtime package on disk, and the optional device features that its configuration needs.
 struct RecordPackage final
 {
     std::string_view Directory;
     std::string_view File;
-    bool IsNative = false;
+    bool IsNative = false;         ///< Needs inline ray queries.
+    bool ShouldUseFloat64 = false; ///< Needs native binary64 shaders.
+    bool HasGpuTiming = false;     ///< Request pass timestamps, which a device may not have.
 };
 
 /// One scene to draw; every view is borrowed until the run finishes drawing it.
@@ -138,17 +141,23 @@ public:
     RecordRun(const RecordRun&) = delete;
     RecordRun& operator=(const RecordRun&) = delete;
 
-    /// Create the device and prepare the package's graph. Skips the test when a native configuration's adapter has
-    /// no inline ray queries, and fails it when there is no adapter.
+    /// Create the device and prepare the package's graph. Skips the test when the adapter lacks a feature that the
+    /// configuration needs, and fails it when there is no adapter.
     void Open(const RecordPackage& location)
     {
-        openDevice(location.IsNative);
+        openDevice(location);
         rhi::RayCapabilities capabilities;
         if (location.IsNative == true &&
             rhi::GetRayCapabilities(mDevice, capabilities) == rhi::RasterStatus::Unsupported)
         {
             SKIP("[capability-unavailable:inline-ray-queries] Hardware raytracing is unavailable; the NativeQuery "
                  "configuration cannot run");
+        }
+        rhi::DeviceInfo information;
+        REQUIRE(rhi::GetDeviceInfo(mDevice, information) == rhi::DeviceStatus::Ready);
+        if (location.ShouldUseFloat64 == true && information.Enabled.HasShaderFloat64 == false)
+        {
+            SKIP("[capability-unavailable:shader-float64] This device runs no native binary64 shaders");
         }
         mPackage = LoadRecordPackage(location);
         // RenderGraphPrograms is tens of KiB, so it stays off a browser's small stack.
@@ -205,6 +214,12 @@ public:
                                   RenderGraphCoveragePolicy::RejectIncomplete,
                                   report,
                                   scene.Inputs));
+        Render();
+    }
+
+    /// Render the published scene once more and wait for the GPU to finish the frame.
+    void Render()
+    {
         rhi::SubmissionToken completion;
         REQUIRE(renderFrame(completion) == rhi::RasterStatus::Ready);
         const rhi::RasterStatus status = AwaitRecordStatus(rhi::GetStatus(mDevice, completion), [this, &completion] {
@@ -224,22 +239,83 @@ public:
         REQUIRE(mGraph.GetPersistentBuffer(resource, buffer, bufferBytes) == rhi::RasterStatus::Ready);
         const foundation::usize readBytes = sizeof(Record) * outRecords.GetSize();
         REQUIRE(bufferBytes >= readBytes);
+        readBuffer(buffer, {reinterpret_cast<foundation::uint8*>(outRecords.GetDataOrNull()), readBytes});
+    }
+
+    /// Copy the raw accumulation words of an image dispatch, by plan pass index.
+    [[nodiscard]] foundation::Array<foundation::math::Vector4> ReadAccumulation(foundation::uint32 pass)
+    {
+        rhi::BufferHandle buffer;
+        REQUIRE(mGraph.GetAccumulation(pass, buffer) == rhi::RasterStatus::Ready);
+        foundation::Array<foundation::math::Vector4> words;
+        REQUIRE(words.TryResize(foundation::usize{RECORD_RUN_WIDTH} * RECORD_RUN_HEIGHT *
+                                RENDER_GRAPH_ACCUMULATION_WORDS) == true);
+        readBuffer(buffer,
+                   {reinterpret_cast<foundation::uint8*>(words.GetData()),
+                    words.GetSize() * sizeof(foundation::math::Vector4)});
+        return words;
+    }
+
+    /// Copy the RGBA8 color export that the graph's last pass wrote, in rows from the top.
+    [[nodiscard]] foundation::Array<foundation::uint8> ReadColor()
+    {
+        constexpr foundation::usize TEXEL_BYTES = 4;
+        const RenderGraphPlan plan = mPackage->GetPlan();
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect = rhi::TextureAspect::Color;
+        REQUIRE(mGraph.GetExport(plan.Passes[plan.Passes.GetSize() - 1].Color, texture, aspect) ==
+                rhi::RasterStatus::Ready);
+        foundation::Array<foundation::uint8> pixels;
+        REQUIRE(pixels.TryResize(foundation::usize{RECORD_RUN_WIDTH} * RECORD_RUN_HEIGHT * TEXEL_BYTES) == true);
         rhi::ReadbackTicket ticket;
         const rhi::RasterStatus status =
-            AwaitRecordStatus(rhi::RequestBufferReadback(mDevice, buffer, 0, readBytes, ticket), [this, &ticket] {
-                static_cast<void>(rhi::PollLifetime(mDevice));
-                return rhi::GetStatus(mDevice, ticket);
-            });
+            AwaitRecordStatus(rhi::RequestTextureReadback(mDevice,
+                                                          texture,
+                                                          {0, 0, 0, RECORD_RUN_WIDTH, RECORD_RUN_HEIGHT},
+                                                          RECORD_RUN_WIDTH * TEXEL_BYTES,
+                                                          ticket),
+                              [this, &ticket] {
+                                  static_cast<void>(rhi::PollLifetime(mDevice));
+                                  return rhi::GetStatus(mDevice, ticket);
+                              });
         REQUIRE(status == rhi::RasterStatus::Ready);
-        REQUIRE(rhi::CopyReadback(mDevice,
-                                  ticket,
-                                  reinterpret_cast<foundation::uint8*>(outRecords.GetDataOrNull()),
-                                  readBytes) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::CopyReadback(mDevice, ticket, pixels.GetData(), pixels.GetSize()) == rhi::RasterStatus::Ready);
         REQUIRE(rhi::Release(mDevice, ticket) == rhi::RasterStatus::Ready);
+        return pixels;
+    }
+
+    /// The run's device, for its adapter name and pass timings.
+    [[nodiscard]] LUDUS_INLINE rhi::DeviceHandle GetDevice() const
+    {
+        return mDevice;
     }
 
 private:
-    void openDevice(bool isNative)
+    /// Copy the start of a buffer in pieces that fit one transfer.
+    void readBuffer(rhi::BufferHandle buffer, foundation::BorrowedView<foundation::uint8> outBytes)
+    {
+        rhi::LifetimeCapabilities capabilities;
+        REQUIRE(rhi::GetLifetimeCapabilities(mDevice, capabilities) == rhi::RasterStatus::Ready);
+        REQUIRE(capabilities.TransferBytes != 0);
+        for (foundation::usize offset = 0; offset < outBytes.GetSize(); offset += capabilities.TransferBytes)
+        {
+            const foundation::usize remaining = outBytes.GetSize() - offset;
+            const foundation::usize bytes =
+                remaining < capabilities.TransferBytes ? remaining : capabilities.TransferBytes;
+            rhi::ReadbackTicket ticket;
+            const rhi::RasterStatus status =
+                AwaitRecordStatus(rhi::RequestBufferReadback(mDevice, buffer, offset, bytes, ticket), [this, &ticket] {
+                    static_cast<void>(rhi::PollLifetime(mDevice));
+                    return rhi::GetStatus(mDevice, ticket);
+                });
+            REQUIRE(status == rhi::RasterStatus::Ready);
+            REQUIRE(rhi::CopyReadback(mDevice, ticket, outBytes.GetDataOrNull() + offset, bytes) ==
+                    rhi::RasterStatus::Ready);
+            REQUIRE(rhi::Release(mDevice, ticket) == rhi::RasterStatus::Ready);
+        }
+    }
+
+    void openDevice(const RecordPackage& location)
     {
         rhi::WindowInfo window;
         window.Width = RECORD_RUN_WIDTH;
@@ -257,7 +333,9 @@ private:
         rhi::DeviceDescription description;
         description.Required.PortableRaster = true;
         description.Storage.ResourcesPerGraph = VISIBILITY_GRAPH_RESOURCE_CAPACITY;
-        description.Preferred.RayQueries = isNative;
+        description.Preferred.RayQueries = location.IsNative;
+        description.Preferred.HasShaderFloat64 = location.ShouldUseFloat64;
+        description.EnableGpuTiming = location.HasGpuTiming;
 #if defined(LUDUS_PLATFORM_WEB)
         description.Selection = rhi::BackendSelection::WebGPU;
 #endif

@@ -37,10 +37,9 @@ extern slang
 // bounds: it stays outside the triangle BVH and the finite scene bounds.
 //
 // Conventions. A sphere is the unit sphere |p| = 1, a plane is z = 0 and a half-plane is z = 0 with x >= 0 of the
-// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends. A planar mask is z = 0
-// outside one or two openings, open intervals of local x, so its edges are the finite ends of the openings, lines along
-// local Y without ends. A half-plane or a mask is a screen: one ordered list of boundaries decides both where it is
-// opaque and where it diffracts. The transform may scale unevenly or mirror. The outward side of a sphere and the local
+// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends. A planar mask at
+// z = 0 uses either one or two open intervals along local X, or closed contours in local XY. Only unbounded edges
+// along local Y are available to the built-in diffraction model. The transform may scale unevenly or mirror. The outward side of a sphere and the local
 // +Z side of a plane are the front, also under a mirroring transform. A ray parallel to a plane misses it, including a
 // ray inside the plane. A ray through an edge hits the screen. A ray may hit a sphere from inside, at its far side.
 // Distances are along the unit world direction.
@@ -77,6 +76,9 @@ struct ScenePlanarMask
 {
     float32x4 BoundariesLocal; ///< Strictly ascending in the first BoundaryCount components; the others are zero.
     uint32 BoundaryCount; ///< One for a half-plane, one to four for a planar mask, zero for a surface that is no screen.
+    uint32 FirstSegmentWord;
+    uint32 SegmentCount;
+    bool IsOccupiedAtInfinity;
     bool IsOpenBelow; ///< The screen is open below its first boundary.
 };
 /// One analytic surface (graphics::renderer::AnalyticSurface). The rows map a world offset from OriginWorld to local
@@ -108,6 +110,7 @@ struct SceneScreenEdge
     uint32 SurfaceIndex; ///< GetAnalyticSurface index of the screen.
     uint32 BoundaryId; ///< Identity within the screen: 2 * opening + end, with end 0 the opening's lower and 1 its upper.
     uint32x2 SourceId; ///< Identity of the screen, low then high.
+    float32 LengthWorld;
     float32 BoundaryLocal; ///< Local x of the edge.
     float32x3 PointWorld; ///< The edge at local y = 0, in metres.
     float32x3 TangentWorld; ///< Unit direction of the edge, along local +Y.
@@ -165,6 +168,13 @@ SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index)
         result.Mask.BoundariesLocal = float32x4(inverseX.w, inverseY.w, inverseZ.w, asfloat(material.w));
         result.Mask.BoundaryCount =
             (identity.x >> LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT) & LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_MASK;
+        if (result.Mask.BoundaryCount == 0)
+        {
+            result.Mask.FirstSegmentWord = asuint(inverseX.w);
+            result.Mask.SegmentCount = asuint(inverseY.w);
+            result.Mask.IsOccupiedAtInfinity = inverseZ.w != 0;
+            result.Mask.BoundariesLocal = float32x4(0);
+        }
         result.Mask.IsOpenBelow = (identity.x & LUDUS_GPU_PREVIEW_ANALYTIC_OPEN_BELOW) != 0;
     }
     result.IsValid = true;
@@ -187,6 +197,31 @@ bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float32 x)
         }
     }
     return isOpen;
+}
+/// Direct visibility in the evaluated screen. Test closed rims before half-open crossings.
+bool IsSceneScreenOpen(ScenePlanarMask mask, float32x2 pointLocal)
+{
+    if (mask.SegmentCount == 0)
+    {
+        return IsScenePlanarMaskOpen(mask, pointLocal.x);
+    }
+    bool isOccupied = mask.IsOccupiedAtInfinity;
+    for (uint32 index = 0; index < mask.SegmentCount; ++index)
+    {
+        float32x4 edge = SceneValue(mask.FirstSegmentWord + index);
+        float32x2 delta = edge.zw - edge.xy;
+        float32x2 offset = pointLocal - edge.xy;
+        float32 side = delta.x * offset.y - delta.y * offset.x;
+        if (side == 0 && dot(offset, pointLocal - edge.zw) <= 0)
+        {
+            return false;
+        }
+        if ((edge.y > pointLocal.y) != (edge.w > pointLocal.y) && ((edge.w > edge.y) == (side > 0)))
+        {
+            isOccupied = isOccupied == false;
+        }
+    }
+    return isOccupied == false;
 }
 /// The nearest intersection of a ray with one analytic surface over the closed interval [ray.MinDistanceWorld,
 /// maximumDistanceWorld]. Returns false, leaving both outputs zero, when the interval holds none.
@@ -212,7 +247,7 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface,
             return false;
         }
         float32x3 planeLocal = float32x3(originLocal.xy + directionLocal.xy * planeWorld, 0);
-        if (surface.Mask.BoundaryCount > 0 && IsScenePlanarMaskOpen(surface.Mask, planeLocal.x) == true)
+        if (IsSceneScreenOpen(surface.Mask, planeLocal.xy) == true)
         {
             return false;
         }
@@ -349,21 +384,54 @@ SceneScreenEdge GetSceneScreenEdge(SceneContext scene, uint32 surfaceIndex, uint
 {
     return MakeSceneScreenEdge(GetAnalyticSurface(scene, surfaceIndex), surfaceIndex, edgeIndex);
 }
-/// Whether an end of a segment lies on an edge's line, within the margin that the segment leaves out at both ends.
+/// Finite contour sides own only endpoints between their vertices. They never enter the infinite-line list.
+SceneScreenEdge GetSceneContourEdge(SceneContext scene, uint32 surfaceIndex, uint32 segmentIndex)
+{
+    SceneScreenEdge edge = 0;
+    SceneAnalyticSurface surface = GetAnalyticSurface(scene, surfaceIndex);
+    if (segmentIndex >= surface.Mask.SegmentCount)
+    {
+        return edge;
+    }
+    float32x4 side = SceneValue(surface.Mask.FirstSegmentWord + segmentIndex);
+    float32x3 spanWorld = surface.LocalToWorld * float32x3(side.zw - side.xy, 0);
+    float32x3 uWorld = surface.LocalToWorld * float32x3(1, 0, 0);
+    float32x3 vWorld = surface.LocalToWorld * float32x3(0, 1, 0);
+    edge.SurfaceIndex = surfaceIndex;
+    edge.BoundaryId = segmentIndex;
+    edge.SourceId = surface.SourceId;
+    edge.PointWorld = surface.OriginWorld + surface.LocalToWorld * float32x3(side.xy, 0);
+    edge.LengthWorld = length(spanWorld);
+    edge.TangentWorld = normalize(spanWorld);
+    edge.OpaqueSideWorld = normalize(cross(edge.TangentWorld, cross(uWorld, vWorld)));
+    edge.IsValid = edge.LengthWorld > 0;
+    return edge;
+}
+float32 GetSceneEdgeDistance(SceneScreenEdge edge, float32x3 positionWorld)
+{
+    float32x3 deltaWorld = positionWorld - edge.PointWorld;
+    if (edge.LengthWorld > 0)
+    {
+        float32 along = clamp(dot(deltaWorld, edge.TangentWorld), 0.0, edge.LengthWorld);
+        return length(deltaWorld - along * edge.TangentWorld);
+    }
+    return length(cross(deltaWorld, edge.TangentWorld));
+}
+/// Whether an end of a segment lies on an edge, within the margin that the segment leaves out at both ends.
 bool IsSceneSegmentEndOnEdge(Ray segment, SceneScreenEdge edge)
 {
     float32 marginWorld = segment.MinDistanceWorld;
     float32x3 endWorld = segment.OriginWorld + segment.DirectionWorld * (segment.MaxDistanceWorld + marginWorld);
     return edge.IsValid == true &&
-        (length(cross(segment.OriginWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld ||
-         length(cross(endWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld);
+        (GetSceneEdgeDistance(edge, segment.OriginWorld) <= marginWorld ||
+         GetSceneEdgeDistance(edge, endWorld) <= marginWorld);
 }
 /// Whether an opaque part of a screen crosses a segment over [segment.MinDistanceWorld, segment.MaxDistanceWorld], where
 /// the caller has left the margin MinDistanceWorld out at both ends. Spheres, planes and meshes do not count; test them
 /// with TestRayVisibility. Charges no query.
 ///
 /// A leg to a diffraction edge starts or ends on the screen that owns the edge. Pass that edge as owned: its screen is
-/// ignored, but only when an end of the segment lies on the edge's line, because a line through a point of a plane meets
+/// ignored, but only when an end of the segment lies on the finite side or unbounded line, because a line through a point of a plane meets
 /// the plane nowhere else. Any other segment is tested against the whole screen. A zero edge owns no endpoint.
 bool IsSceneScreenSegmentBlocked(SceneContext scene, Ray segment, SceneScreenEdge owned)
 {
@@ -371,14 +439,14 @@ bool IsSceneScreenSegmentBlocked(SceneContext scene, Ray segment, SceneScreenEdg
     uint32 count = GetAnalyticSurfaceCount(scene);
     for (uint32 index = 0; index < count; ++index)
     {
-        if (isOwnerExcluded == true && index == owned.SurfaceIndex)
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        if (isOwnerExcluded == true && index == owned.SurfaceIndex && all(owned.SourceId == surface.SourceId) == true)
         {
             continue;
         }
-        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
         float32 distanceWorld;
         float32x3 positionLocal;
-        if (surface.Mask.BoundaryCount > 0 &&
+        if ((surface.Mask.BoundaryCount > 0 || surface.Mask.SegmentCount > 0) &&
             IntersectAnalyticSurface(surface = surface, ray = segment, maximumDistanceWorld = segment.MaxDistanceWorld, distanceWorld => distanceWorld, positionLocal => positionLocal) == true)
         {
             return true;

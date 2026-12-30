@@ -235,6 +235,11 @@ public:
     [[nodiscard]] foundation::BorrowedView<const SemanticNode> GetSemanticNodes() const noexcept;
     /// Stable ID of the focused control, or zero, sampled independently of the semantic tree.
     [[nodiscard]] WidgetId GetFocused() const noexcept;
+    /// Stable ID of the control a pointer is holding, or zero. Draw it differently so a press is visible before its
+    /// release activates it. The hold ends on release, PointerCancel, FocusLost, CancelInput, a change of modal, or
+    /// when the control is removed or disabled. Pointer movement is not tracked, so a pointer dragged off the control
+    /// still holds it until release. Keyboard and controller activation is immediate and never holds a control.
+    [[nodiscard]] WidgetId GetHeld() const noexcept;
     /// Monotonic document revision, starting at zero and incrementing on every successful TrySetDocument.
     [[nodiscard]] uint64 GetRevision() const noexcept;
     /// Largest combined byte count of semantic name and value per element, excluding terminators.

@@ -38,6 +38,7 @@ class ScriptLanguageService;
 class CodeDocumentController;
 class PlayCapturePanel;
 class StateView;
+class InspectorSection;
 // Project-owned source/sequence drafts. Process and play ownership stay in the
 // controller. Loading only reads bounded files; cooking/activation are explicit.
 class ScriptWorkspace final : public QWidget
@@ -168,6 +169,11 @@ private:
     QList<QJsonObject> CookDiagnostics_;
     QList<QByteArray> Undo_;
     QList<QByteArray> Redo_;
+    InspectorSection* mDebugger;
+    /// Replay and capture controls, in their own collapsible group below the debugger.
+    InspectorSection* mReplay;
+    bool mWasPlaying = false;
+    bool mWasScriptPaused = false;
     QList<QPushButton*> DebugControls_;
     /// The action row buttons that need a script: Save, Reload, Undo, Redo, Cook, Build / Reload, Binding example.
     QList<QPushButton*> mScriptControls;

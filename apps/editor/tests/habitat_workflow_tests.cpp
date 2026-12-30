@@ -308,6 +308,36 @@ TEST_CASE("Wildlife Habitat explains two contrasting species on one terrain", "[
     CHECK(good.rgb() != bad.rgb());
 }
 
+TEST_CASE("A rejected site names the authored limits that rejected it", "[editor][habitat]")
+{
+    // The hand-placed shelter stands on ground too steep for grazers, so every candidate it rejects scores higher.
+    const Fixture fixture;
+    QString text = fixture.Workflow->GetSourceText();
+    fixture.Workflow->ReplaceSourceText(
+        text.replace(u"\"position_metres\": [-150, 0]"_s, u"\"position_metres\": [40, 0]"_s));
+    fixture.RequirePlan();
+    const procedural::HabitatPlan& plan = fixture.GetPlan();
+    bool hasUnsuitableShelter = false;
+    for (const procedural::HabitatSite& site : plan.GetSites())
+    {
+        hasUnsuitableShelter = hasUnsuitableShelter == true || (site.IsAuthored == true && site.IsSuitable == false);
+    }
+    REQUIRE(hasUnsuitableShelter == true);
+    const procedural::HabitatRuleSummary& shelter = plan.GetRules()[plan.GetRules().GetSize() - 1];
+    REQUIRE(shelter.Id.GetView() == "shelter");
+    REQUIRE(shelter.TooCloseCandidates > 0);
+    REQUIRE(shelter.OverLimitCandidates > 0);
+
+    fixture.ChooseSpecies(u"grazer"_s);
+    const QString report = fixture.GetReport();
+    INFO(report.toStdString());
+    CHECK(report.contains(u"%1 closer than spacing_metres (80 m) to a site already placed, %2 over maximum_sites (1)."_s
+                              .arg(shelter.TooCloseCandidates)
+                              .arg(shelter.OverLimitCandidates)) == true);
+    // Each rule quotes its own limits.
+    CHECK(report.contains(u"over maximum_sites (2)."_s) == true);
+}
+
 TEST_CASE("Kept, removed and forbidden ground survives a repaint of the terrain", "[editor][habitat]")
 {
     Fixture fixture;

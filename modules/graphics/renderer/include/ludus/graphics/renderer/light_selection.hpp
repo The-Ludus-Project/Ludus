@@ -103,7 +103,7 @@ struct LightSelection final
     ludus::foundation::uint32 Count = 0;
     /// Submitted count minus Count; positive means a declared quality reduction.
     ludus::foundation::uint32 Dropped = 0;
-    /// L5 cells using full-list fallback; zero for L4 selection.
+    /// L5 cells exceeding the compact index-list capacity; zero for L4 selection.
     ludus::foundation::uint32 OverflowCells = 0;
     /// L5 written cell/light entries; zero for L4 selection.
     ludus::foundation::uint32 Assignments = 0;

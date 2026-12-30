@@ -1,0 +1,11 @@
+static const uint32 BACK_DEPTH = 5;
+
+// A depth test against a sloped foreground plane. Keep the exact identity of the visible surface.
+RWStructuredBuffer<uint32> visibility;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 threadId : DispatchThreadId)
+{
+    uint32 frontDepth = threadId.x + 1;
+    visibility[threadId.x] = frontDepth < BACK_DEPTH ? 1 : 2;
+}

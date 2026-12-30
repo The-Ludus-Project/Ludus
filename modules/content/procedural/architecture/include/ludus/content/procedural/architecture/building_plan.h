@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/content/plan_format/plan_cell.h>
 #include <ludus/content/procedural/architecture/modular_assembly.h>
 #include <ludus/content/terrain/terrain_tile.h>
 #include <ludus/foundation/base/borrowed_view.hpp>
@@ -9,22 +10,14 @@
 namespace ludus::content::procedural
 {
 /// Maximum horizontal extent per axis of one bounded solve, in terrain cells.
-inline constexpr uint16 MAX_BUILDING_AXIS = 32;
+inline constexpr uint16 MAX_BUILDING_AXIS = plan_format::MAX_PLAN_AXIS;
 /// Most cells or route samples in a building.
-inline constexpr usize MAX_BUILDING_CELLS = static_cast<usize>(MAX_BUILDING_AXIS) * MAX_BUILDING_AXIS;
+inline constexpr usize MAX_BUILDING_CELLS = plan_format::MAX_PLAN_CELLS;
 /// Maximum authored rectangles, openings or room relations per list.
 inline constexpr usize MAX_BUILDING_RULES = 64;
 
 /// Local terrain cell relative to the building origin.
-struct PlanPoint final
-{
-    /// Column from the west.
-    uint16 X = 0;
-    /// Row from the north.
-    uint16 Z = 0;
-    /// Compare both coordinates.
-    [[nodiscard]] bool operator==(const PlanPoint&) const noexcept = default;
-};
+using plan_format::PlanPoint;
 
 /// Half-open local rectangle in cells.
 struct PlanArea final

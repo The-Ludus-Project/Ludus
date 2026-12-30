@@ -5,6 +5,7 @@
 #include "internal/render_logic_actions.h"
 #include "internal/render_logic_panel.h"
 #include "internal/renderer_workspace.h"
+#include "render_dialog_fixture.h"
 #include "render_script_fixture.h"
 
 #include <QAction>
@@ -39,32 +40,6 @@ const QString SUN = QStringLiteral("sun");
 constexpr int32 NARROW_WIDTH = 420;
 constexpr int32 WIDE_WIDTH = 1200;
 constexpr int32 HEIGHT = 700;
-
-template <typename Widget>
-Widget& Find(QWidget& inoutParent, const char* name)
-{
-    Widget* foundOrNull = inoutParent.findChild<Widget*>(QString::fromLatin1(name));
-    INFO(name);
-    REQUIRE(foundOrNull != nullptr);
-    return *foundOrNull;
-}
-
-/// Run act on the next modal of a type once it is open.
-template <typename Dialog, typename Act>
-void OnNextModal(QObject& inoutContext, Act act)
-{
-    QTimer* timer = new QTimer(&inoutContext);
-    QObject::connect(timer, &QTimer::timeout, &inoutContext, [timer, act]() {
-        Dialog* dialogOrNull = qobject_cast<Dialog*>(QApplication::activeModalWidget());
-        if (dialogOrNull != nullptr)
-        {
-            timer->stop();
-            timer->deleteLater();
-            act(*dialogOrNull);
-        }
-    });
-    timer->start(1);
-}
 
 void Accept(QDialog& inoutDialog, const char* error)
 {

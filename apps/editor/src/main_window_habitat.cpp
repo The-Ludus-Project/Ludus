@@ -22,7 +22,7 @@ void MainWindow::openWildlifeHabitat()
         {
             for (const WorldClimateTerrain& terrain : ListClimateTerrains(World_->Document()))
             {
-                choices.append({ .Key = terrain.Key, .Name = terrain.Name });
+                choices.append({ .Key = terrain.Key, .Name = terrain.ChoiceName });
             }
         }
         return choices;

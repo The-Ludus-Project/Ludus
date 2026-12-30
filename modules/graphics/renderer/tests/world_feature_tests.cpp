@@ -7,9 +7,11 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/rain.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
@@ -554,4 +556,60 @@ TEST_CASE("Measure top-down rain interception against the authored eave", "[.rai
             CHECK(leaked + lost + wrongSplashes > 0);
         }
     }
+}
+
+TEST_CASE("Mixed precipitation shares one budget and flakes drift without splashes under the eave",
+          "[renderer][rain][snow]")
+{
+    constexpr usize CAPACITY = renderer::MAX_RAIN_PARTICLES;
+    StaticArray<renderer::WorldGridLine, CAPACITY> lines{};
+    renderer::RainDescription rain;
+    rain.Intensity = 1;
+    rain.SnowFraction = 1;
+    rain.SnowCover = 1;
+    rain.RoofBoundsWorld = {-5, -3, 0, 4};
+    rain.RoofYWorld = 3;
+    const auto build = [&]() { return renderer::BuildRainRibbons(rain, {0, 1, 1}, {lines.GetData(), CAPACITY}); };
+    for (const float32 drift : {0.0F, -4.0F, 4.0F})
+    {
+        rain.WindWorld = {drift, 0};
+        for (uint32 tick = 0; tick < 480; tick += 11)
+        {
+            rain.SnowPhaseSeconds = static_cast<float32>(tick) / 60;
+            const usize count = build();
+            REQUIRE(count > 0);
+            for (usize i = 0; i < count; ++i)
+            {
+                const math::Vector3 head = lines[i].EndWorld;
+                const math::Vector3 motion = head - lines[i].StartWorld;
+                REQUIRE(motion.Y < 0);
+                REQUIRE(math::Abs(motion.X - drift * 0.012F) < 0.00001F);
+                REQUIRE(head.Y >= 0);
+                const bool isCovered = head.X >= -5 && head.X < 0 && head.Z >= -3 && head.Z < 4;
+                REQUIRE((head.Y >= 3 || isCovered == false));
+            }
+        }
+    }
+    rain.SnowFraction = 0.5F;
+    rain.ParticleBudget = 64;
+    const usize count = build();
+    REQUIRE(count <= rain.ParticleBudget);
+    usize flakes = 0;
+    for (usize i = 0; i < count; ++i)
+    {
+        const float32 fall = lines[i].StartWorld.Y - lines[i].EndWorld.Y;
+        if (fall > 0 && fall < 0.05F)
+        {
+            ++flakes;
+        }
+    }
+    CHECK(flakes > 0);
+    CHECK(flakes < count);
+    rain.ParticleBudget = 0;
+    CHECK(build() == 0);
+    rain.SnowFraction = -1;
+    CHECK(renderer::IsValidRain(rain) == false);
+    rain.SnowFraction = 1;
+    rain.SnowCover = 2;
+    CHECK(renderer::IsValidRain(rain) == false);
 }

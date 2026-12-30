@@ -9,11 +9,86 @@ It depends on Foundation modules and `Ludus::RenderGraphFormat`, never on
 
 The module executes kernels that the
 [CPU builder](../../architecture/render-graph-authoring.md#admission-and-native-boundary)
-compiled from the same shader sources as the GPU packages. It is a component for
-hosts, not a device choice: nothing in the player, CLI or Editor calls it yet.
-[CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) adds that consumer.
-Scene compute passes also need the frozen World, which `Ludus::GraphicsRenderer` binds for
-them. See [Run scene compute passes](#run-scene-compute-passes).
+compiled from the same shader sources as the GPU packages. The CLI and installed SDK use
+`Ludus::GraphicsRenderer` to bind a frozen World and camera for a whole configuration
+([#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)).
+The native Editor uses the same executor for [one capture](../../development/editor-workspace.md#capture-the-render-graph)
+and [paused steps with raw pixel inspection](../../development/editor-workspace.md#pause-the-world-graph-and-inspect-a-pixel).
+See [Run scene compute passes](#run-scene-compute-passes) for the lower-level scene API.
+
+## Capture a configuration on the CPU
+
+Install the native SDK, the matching `ludus-tools` package, CMake 3.29 or newer, Ninja,
+a compatible C++23 toolchain and the [pinned Slang compiler](../../development/render-graph-authoring.md).
+Set `SDK` to the install prefix and `SLANGC` to the compiler executable. The SDK provides
+`luslc`, shader helpers and a small C++ consumer under `lib/cmake/Ludus/render_graph/cpu_host`.
+No graphics adapter, display server or Editor is required.
+
+| Host | C++ compiler that builds the CPU programs |
+| --- | --- |
+| macOS | Clang from Xcode or its command-line tools |
+| Linux | Clang or GCC on `PATH`, with C++20 coroutines |
+| Windows | MSVC for x64. Run from a Visual Studio developer shell. |
+
+Slang chooses the compiler and the builder records its family and version in the package. Automated
+tests build and run the CPU programs of these graphs on all three hosts. The Windows SDK job also runs
+the installed CLI capture below from a relocated SDK. On Windows that command always builds its capture
+program with `cl.exe`, because the SDK's libraries need MSVC.
+
+```bash
+ludus render-graph new starter --template secondary-ray-starter \
+  --output offscreen --renderer-static --profiles spirv
+ludus render-graph run starter/main.lushader.json capture \
+  --executor cpu --sdk "$SDK" --compiler "$SLANGC" --trust-source \
+  --configuration Default --width 32 --height 24 --frames 3 --reset-at 3
+```
+
+Only pass `--trust-source` for inputs you have reviewed. Native code runs with your
+account's permissions. The CLI builds fresh host kernels in a private directory,
+verifies and authenticates those artifacts for this run and loads them in the child
+consumer process. The process provides no sandbox. The manifest keeps its ordinary
+shader profiles. The executor selects CPU compilation once, without probing adapters.
+
+The CLI uses a reproducible test World with one white triangle in the XY plane,
+viewed orthographically down −Z. Read `capture/capture.json` for the selected order,
+dependencies, traversals, export IDs, filenames, formats and sizes. Directories
+`1`, `2` and `3` contain tightly packed rows, starting at the top left, without file
+headers. In this example the center pixel of `Main/visibilityOutput` has RGBA bytes
+`0 0 0 1`, `Main/depthOutput` holds float32 depth 0.5 and `Main/output` shows the
+encoded normal `128 128 255 255`. Frame 3 starts a new history. The output directory
+must be new. The CLI publishes it only after all frames and byte counts succeed.
+It accepts up to 4096 frames and 4 GiB of exports. Allow space for temporary copies.
+
+### Use the SDK with your own World
+
+Link `Ludus::GraphicsRenderer` and include `<ludus/graphics/renderer/cpu_graph.hpp>`.
+Select `ludus::graphics::renderer::CpuRenderGraph` in the host. The graph asset
+contains no executor setting.
+
+1. Admit and prepare kernels as in [Run a plan](#run-a-plan). Keep kernels, their
+   libraries and parameter names alive. Bind `CpuGraphResource` entries and ordered
+   `CpuGraphOperation` records to the selected configuration, as the CLI does in
+   `ludus_tools.render_graph_cpu_run`. Supply exact initial bytes for imported images.
+   Copy each dispatch's `scene_data` mask to `SceneData`. Passes share packed scene
+   records only when they request the same groups. Geometry is mandatory.
+2. Call `Prepare` with a frozen scene, camera, resources, operations and store limits.
+   Preparation validates the full plan without invoking shaders. Repeat for a new
+   extent or scene. A rejected replacement preserves the prior graph.
+3. Call `Execute` once per frame. `CpuGraphFrame` accepts optional workers, progress
+   after joined physical passes, cancellation and `ShouldReset`. The scene kernel
+   computes the selected sample mean and Reinhard or PBR Neutral display curve.
+   A resolve converts its float RGB to opaque RGBA8Unorm, RGBA16Float or RGBA32Float.
+   Accumulate and ToneMap retain their own dependencies in the package plan.
+4. After success, use `ReadOutput` with an exact byte count for exports or persistent
+   Buffers. Use `ReadAccumulation` for the raw sum and compensation words, and
+   `ReadFailures` for shader-reported pixel failures. The CLI rejects failed pixels.
+   Cancellation or executor failure leaves the prior exports, history and frame
+   count intact, even when cancellation occurs at the final progress callback.
+   `GetStorage` reports store use and reuse, excluding scene preparation and compiler memory.
+
+Run `python scripts/python/test_render_graph_cpu_run.py` with `LUDUS_CPU_SDK` set
+to the relocated SDK prefix, the installed `ludus` on `PATH` and `LUDUS_SLANG_COMPILER`
+set to the compiler path to repeat the clean consumer check.
 
 ## Run a plan
 
@@ -170,33 +245,145 @@ Vertex chunks run in any order. Each 64 × 64 pixel tile then has one worker, wh
 its triangles in draw order. The stored bytes are therefore equal for every worker count.
 `MaxPrimitivesPerPass` bounds one pass, and cancellation is polled between chunks and tiles.
 
-### Compare with a GPU
+## Compare with a GPU
 
-`ludus_render_graph_cpu_raster_parity_tests` renders one scene with the unchanged
-[`visibility_buffer`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/visibility_buffer)
-template twice: through the renderer on the selected device, and through this module. It compares
-raw RGBA8 identities and binary32 depth at 96 × 64 pixels. The scene has shared edges on a grid
-and on spheres, a ground plane that the far plane cuts, a rectangle that the near plane
-cuts in view, and coincident triangles inside one draw and between two draws.
+`ludus_render_graph_cpu_parity_tests` runs unchanged render graphs twice from one set of
+shader sources: through the renderer on the selected device, and through this module. The
+CPU programs come from the package builder that the CLI uses, and their passes from the
+CLI's planner. Every graph draws 96 × 64 pixels. Windows compares with Direct3D 12, Linux
+with Vulkan and macOS with Metal.
 
-| Pixel | Bound |
+| CTest name | Unchanged graph | Compared raw data |
+| --- | --- | --- |
+| `ludus_render_graph_cpu_parity_raster` | [`visibility_buffer`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/visibility_buffer) | RGBA8 identities and binary32 depth |
+| `ludus_render_graph_cpu_parity_starter` | `secondary-ray-starter`, from the same directory | Identities, depth and final color |
+| `ludus_render_graph_cpu_parity_virtual-detector` | [`virtual_detector`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/virtual_detector), float32 UTD, in the 12 benches of its GPU test | Samples, cells, final color |
+| `ludus_render_graph_cpu_parity_history` | [`compute_ray_tracing`](https://github.com/The-Ludus-Project/Ludus/tree/develop/modules/graphics/renderer/render_graphs/compute_ray_tracing), ComputeBvh | Primary hit records and the accumulation after 4 frames |
+| `ludus_render_graph_cpu_parity_float64` | [`optical_path`](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/rg2/optical_path), binary64 | Path lengths, field and power |
+
+`ludus_render_graph_cpu_parity_host` needs no device. It runs the last four graphs on the CPU
+and checks them without another execution of the same shader: the starter against normals
+computed from the triangles, UTD against its binary64 reference, the history by its sample
+counts, and binary64 against closed forms.
+
+Direct3D 12 scene compute needs an
+[ordered structured record](../../development/render-graph-authoring.md) and reads no visibility
+buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Windows runs
+their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
+The bounds below were chosen from the arithmetic before the comparison.
+
+On Linux, CTest runs the binary64 comparison with `LP_NATIVE_VECTOR_WIDTH=128`. Without it,
+Mesa 25.2.8's software driver (llvmpipe) returns 0 for `x - float64(int32(x))` with this
+graph's 116 million wavelengths on a processor without AVX-512. Set the variable when you run
+your own binary64 graph on that driver. Hardware drivers ignore it.
+
+### Bounds and edge rules
+
+The raster scene has shared edges on a grid and on spheres, a ground plane that the far
+plane cuts, a rectangle that the near plane cuts in view, and coincident triangles inside
+one draw and between two draws.
+
+| Data | Bound |
 | --- | --- |
-| Farther than 1/16 pixel from every projected triangle edge | Identities are equal |
-| Within 1/16 pixel of an edge (at most 15% of the image) | A different GPU identity names a triangle that reaches the pixel within that distance, or a neighboring background |
-| Every pixel with equal identities | Depth differs by at most the triangle's screen gradient × 1/16 pixel + 2⁻²¹ |
+| Identity farther than 1/16 pixel from every projected triangle edge | Equal |
+| Identity within 1/16 pixel of an edge (at most 15% of the image) | A different GPU identity names a triangle that reaches the pixel within that distance, or a neighboring background |
+| Depth where identities are equal | The triangle's screen gradient × 1/16 pixel + 2⁻²¹ |
+| Starter color where identities are equal | 1/255 per channel. The CPU color is also within 1/255 of the triangle's normal, computed without the shader. |
+| UTD sample status | Equal, except for a sample at the binary32 phase bound |
+| UTD total field of one sample | 1.5 × 10⁻³ of the unobstructed amplitude |
+| UTD diffracted field of one sample | 1.5 × 10⁻³ where both executions agree on the visibility of the direct path. At a shadow boundary the direct and diffracted fields exchange the same share, so only the total is compared. |
+| UTD cells of either execution against the binary64 reference | Field 1.5 × 10⁻³, power 4 × 10⁻³ |
+| Hit records | Equal jitter bits, sample index and flags. The triangle may differ in 0.5% of the pixels, at edges. Distance and barycentrics differ by at most 10⁻⁵ elsewhere. |
+| Accumulation | Equal sample count, and a mean within 10⁻⁵ of the brightest pixel where the triangles are equal |
 
-The distance follows from Vulkan's minimum of four subpixel bits. A device may move a vertex by
-1/32 pixel per axis and the CPU by 1/512, which is less than 0.047 pixels together. The test
-projects the edges separately, in binary64. It also requires a mismatch when the CPU uses
-`LessEqual` instead of `Less`, or shifts the image by a quarter pixel.
+The raster distance follows from Vulkan's minimum of four subpixel bits. A device may move a
+vertex by 1/32 pixel per axis and the CPU by 1/512, which is less than 0.047 pixels together.
+The test projects the edges separately, in binary64. It also requires a mismatch when the CPU
+uses `LessEqual` instead of `Less`, or shifts the image by a quarter pixel.
 
-On Mesa's software Vulkan device (llvmpipe, Mesa 25.2.8), 325 of 6144 pixels are masked. No
-identity differs outside the mask and one differs inside it. The largest depth difference is
-2.7 × 10⁻⁴, on the steep near-plane rectangle. No depth difference exceeds a surface
-displacement of 0.005 pixels. The [GPU coverage ledger](../../development/gpu-coverage-ledger.md#ledger) lists the
-devices that have not run this comparison. The test measures no time. The
-software viewport performance study ([#1406](https://github.com/The-Ludus-Project/Ludus/issues/1406)) and the project-owned tiled depth
-experiment ([#1864](https://github.com/The-Ludus-Project/Ludus/issues/1864)) are separate work.
+### Binary64
+
+The `optical_path` graph adds two coherent paths of 64 m at a wavelength of 550 nm. One
+binary32 step at 64 m is 14 wavelengths, so a conversion to binary32 anywhere destroys the
+result. The expected values come from closed forms that never subtract nearly equal lengths.
+Paths may differ by 10⁻¹⁵ of their length and fields by 10⁻⁵. The graph also computes its
+power in binary32, and the test requires that value to be wrong by more than 0.5.
+
+The CPU runs binary64 on every supported host. A device needs `HasShaderFloat64`: Vulkan
+`shaderFloat64`, or Direct3D 12 shader model 6.0 with `DoublePrecisionFloatShaderOps`. Metal and
+WebGPU have no binary64 shaders. There, cooking a graph with `float64` fails and names the
+line, and a device that must have the feature is not created. A CPU host profile without
+binary64 rejects the graph before anything compiles, with the node, the source line and a
+repair. No case converts the graph to binary32.
+
+### Results
+
+| Comparison | Apple M5, Metal, macOS 26.6 | llvmpipe, Vulkan, Ubuntu 24.04 | WARP, Direct3D 12, Windows Server 2022 |
+| --- | --- | --- | --- |
+| Pixels in the edge mask, of 6144 | 325 | 325 | 325 |
+| Different identities outside / inside the mask | 0 / 0 | 0 / 1 | 0 / 0 |
+| Largest depth difference | 4.0 × 10⁻⁴ | 2.7 × 10⁻⁴ | 8.2 × 10⁻⁵ |
+| Largest surface displacement, pixels | 0.0015 | 0.0049 | 0.0031 |
+| Starter color difference | 0 | 0 | Not cooked |
+| UTD samples compared / different statuses | 5294 / 0 | 5294 / 0 | Not cooked |
+| Largest UTD field difference | 1.29 × 10⁻⁴ | 1.29 × 10⁻⁴ | Not cooked |
+| Hit records compared / different | 4608 / 0 | 4608 / 0 | Not cooked |
+| Largest accumulated mean difference | 6.0 × 10⁻⁸ | 6.0 × 10⁻⁸ | Not cooked |
+| Binary64 path error, CPU and device | 2.2 × 10⁻¹⁶, CPU only | 2.2 × 10⁻¹⁶ | 2.2 × 10⁻¹⁶ |
+| Binary64 field difference, CPU and device | No binary64 | 8.2 × 10⁻⁸ | 8.2 × 10⁻⁸ |
+
+llvmpipe and WARP are software adapters. They test the comparison and the shader translation, not
+a GPU. The [coverage ledger](../../development/gpu-coverage-ledger.md) lists the physical adapters
+that remain ([#4519](https://github.com/The-Ludus-Project/Ludus/issues/4519)).
+
+These comparisons run one shader on two executors, so an error in the shader appears in both. They
+do not replace the binary64 UTD reference or the
+[CPU reference path tracer](../../architecture/renderer-systems.md#cpu-and-gpu-reference-implementation-requirement),
+which share no code with the shaders.
+
+### Reproducibility
+
+One host and compiler reproduce every byte for any number of workers and in every frame. The
+tests require this for raw buffers, history and pictures.
+
+Different hosts agree within the bounds above, not in every byte. The host test prints a digest
+of each raw output as `cpu_digest <name>=<16 hexadecimal digits>`. Three hosts gave:
+
+| Raw CPU output | macOS arm64, Clang | Linux x64, Clang | Windows x64, MSVC |
+| --- | --- | --- | --- |
+| Starter identities and picture, UTD picture | Same bytes | Same bytes | Same bytes |
+| Starter depth, hit records, binary64 records | Differ from x64 | Same bytes | Same bytes |
+| UTD samples and cells, accumulation | Differ | Differ | Differ |
+
+The builder disables fast math. The remaining differences are in low-order bits and probably come from
+fused multiply-add on arm64 and from each platform's `sin`, `cos` and similar functions.
+Compare stored captures from another host with tolerances.
+
+### Timings
+
+Both executors ran the same scene, view, settings and sample count on one Apple M5 (macOS 26.6,
+4 performance and 6 efficiency cores) from the `macos-clang-development` preset. The CPU programs
+are compiled with `-O2`. GPU times are timestamps of the whole frame. CPU times cover
+`CpuRenderGraph::Execute`. Both exclude scene preparation and compilation.
+
+| Workload | GPU, typical / fastest | CPU, 1 thread | CPU, 4 threads | CPU, 8 threads |
+| --- | --- | --- | --- | --- |
+| Starter, 960 × 640 | 1.48 / 0.54 ms | 50.9 ms | 17.2 ms | 18.2 ms |
+| UTD detector, 48 × 6 cells, 3 × 3 samples | 0.41 / 0.12 ms | 6.0 ms | 1.7 ms | 1.6 ms |
+
+CPU columns show the fastest of 1215 frames (81 runs of 15), because other programs were running on
+the machine and slowed most frames. The typical GPU time is the median of the run medians. It
+is about three times the fastest because the GPU probably lowers its clock between short, isolated frames.
+Do not read these numbers as a general CPU to GPU ratio. They describe two small workloads on one chip.
+
+Repeat the measurement from an optimized build on an idle machine:
+
+```bash
+LUDUS_CPU_KERNEL_DIRECTORY="$PWD/<build>/modules/graphics/renderer/cpu-parity/captures" \
+  <build>/modules/graphics/renderer/ludus_render_graph_cpu_parity_tests "[cpu-timing]"
+```
+
+Run the `ludus_render_graph_cpu_parity_captures` test first. It builds the CPU programs.
 
 ## Execution guarantees
 
@@ -272,13 +459,13 @@ diagnostic names the node, the program, the required feature and a repair.
 | Storage writes from a vertex or fragment stage | Build rejects the program |
 | Multisampling, several color attachments, stencil, depth bias, authored `SV_Depth`, primitives other than triangles | Not available |
 | NativeQuery traversal and hardware ray pipelines | The builder rejects the configuration. Select ComputeBvh or TriangleLoop. |
-| Accumulate, ToneMap and Export nodes, history across a whole configuration | [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175) |
+| Headless CLI inputs beyond opaque RendererStatic draws, scene kernels, graph Buffers and visibility textures | Use offscreen exports. The CLI rejects imports, presentation and other binding profiles. Supply custom scenes and initial data through the SDK. |
 
 No gap falls back to another device or a second shader.
 
 ## Checked kernels
 
-The builder force-includes `cpu_kernel_prelude.h` before Slang's generated C++. The
+The builder includes `cpu_kernel_prelude.h` before Slang's generated C++. The
 prelude defines Slang's bound-check macros, implements the atomics and exports the failure
 counter. A failed check reads or writes element zero and records the failure on the
 calling thread; 256 guard bytes after each allocation keep that access inside the storage.

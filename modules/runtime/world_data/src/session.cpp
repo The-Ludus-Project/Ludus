@@ -734,6 +734,19 @@ WorldDataRecords WorldDataSession::GetRecords(usize declaration) const noexcept
     return records;
 }
 
+bool WorldDataSession::TryGetElementPose(usize declaration,
+                                         const WorldElementSourceVersion& source,
+                                         foundation::math::Affine3& outEntityToWorld) const noexcept
+{
+    if (mState.Get() == nullptr || declaration >= mState->Declarations.GetSize())
+    {
+        return false;
+    }
+    const Declaration& current = mState->Declarations[declaration];
+    return current.Represents(mState->Revision, mState->Revision) == true &&
+           current.TryGetElementPose(source, outEntityToWorld) == true;
+}
+
 WorldDataError WorldDataSession::GetError(usize declaration) const noexcept
 {
     return mState.Get() == nullptr || declaration >= mState->Declarations.GetSize()

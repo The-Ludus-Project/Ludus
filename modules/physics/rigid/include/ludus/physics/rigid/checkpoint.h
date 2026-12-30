@@ -23,7 +23,8 @@ namespace ludus::physics::rigid
 /// Advanced whenever a change can alter a tick's result for the same inputs. Revision 1 was the P2.3 Soft Step
 /// solver; revision 2 iterates restitution (P2.5). Same-build replay compares results only at equal revisions.
 /// Revision 4 includes joint collision policy in replay state and filters connected pairs before solving.
-inline constexpr uint32 RIGID_SOLVER_REVISION = 4;
+/// Revision 5 stabilizes the clipping reference and contact solve order for faces tied in alignment and area.
+inline constexpr uint32 RIGID_SOLVER_REVISION = 5;
 
 /// @brief A captured RigidWorld state, restorable into the same world for exact same-build continuation.
 ///

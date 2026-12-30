@@ -880,6 +880,10 @@ struct RasterDraw final
                                         const BufferDescription&,
                                         ludus::foundation::BorrowedView<const ludus::foundation::uint8>,
                                         BufferHandle&) noexcept;
+/// Copy a ready buffer's immutable role and allocation size on its owner thread.
+/// Foreign, stale and unready buffers leave outDescription unchanged.
+[[nodiscard]] RasterStatus
+GetBufferDescription(DeviceHandle device, BufferHandle handle, BufferDescription& outDescription) noexcept;
 /// Create a sampled allocation from a complete original-format mip/slice chain, including enabled HDR/BC.
 /// The borrowed blob must not exceed RasterCapabilities::MaxBufferSize; all logical backing consumes
 /// StorageLimits::ResourceBytes. Empty upload/zero pitch selects an attachment or deferred RGBA8 D2

@@ -551,7 +551,8 @@ bool RenderPanel::Refresh(bool launch)
                              launch,
                              this,
                              Preview_.Scene().TerrainMaterials,
-                             Preview_.Scene().Foliage);
+                             Preview_.Scene().Foliage,
+                             Preview_.Scene().Humans);
     UpdateTintAction();
     Stop_->setEnabled(true);
     connect(Job_, &RenderLoadJob::Finished, this, [this]() {
@@ -717,6 +718,7 @@ void RenderPanel::PreviewDraft(const WorldDocument& draft, bool shouldStart)
     {
         PreviewWorld_ = draft;
         Preview_.SetProbeGrid(grid);
+        Preview_.SetSourceWorld(QSharedPointer<const WorldDocument>::create(draft));
         mPresentedWorldDraft = draft.Draft();
         return;
     }

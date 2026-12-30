@@ -24,7 +24,8 @@ public:
                   bool launch,
                   QObject* parent,
                   const TerrainMaterialCache& previousMaterials,
-                  const WorldFoliageCache& previousFoliage);
+                  const WorldFoliageCache& previousFoliage,
+                  const WorldHumanCache& previousHumans);
     ~RenderLoadJob() override;
     [[nodiscard]] foundation::uint64 Generation() const noexcept
     {

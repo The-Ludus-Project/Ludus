@@ -32,6 +32,26 @@ QString GetVirtualDetectorComponentId()
     return QStringLiteral("virtualDetector");
 }
 
+QString GetDetectorResponseName(renderer::VirtualDetectorResponse response)
+{
+    return response == renderer::VirtualDetectorResponse::LinearXV1 ? QStringLiteral("linearXV1")
+                                                                    : QStringLiteral("uniformV1");
+}
+
+bool ReadDetectorResponse(const QString& name, renderer::VirtualDetectorResponse& outResponse)
+{
+    for (const renderer::VirtualDetectorResponse response :
+         {renderer::VirtualDetectorResponse::UniformV1, renderer::VirtualDetectorResponse::LinearXV1})
+    {
+        if (name == GetDetectorResponseName(response))
+        {
+            outResponse = response;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ReadWorldVirtualDetector(const QJsonObject& values,
                               const math::TransformTRS& placement,
                               uint64 sourceId,
@@ -54,6 +74,12 @@ bool ReadWorldVirtualDetector(const QJsonObject& values,
     detector.Columns = ReadCount(values, QStringLiteral("columns"));
     detector.Rows = ReadCount(values, QStringLiteral("rows"));
     detector.FootprintSamples = ReadCount(values, QStringLiteral("footprint"));
+    if (values.contains(QStringLiteral("response")) == true &&
+        ReadDetectorResponse(values.value(QStringLiteral("response")).toString(), detector.Response) == false)
+    {
+        outError = QString::fromUtf8(renderer::DescribeVirtualDetectorError(renderer::VirtualDetectorError::Response));
+        return false;
+    }
     detector.WavelengthWorld = ReadLength(values, QStringLiteral("wavelength"));
     detector.Geometry = values.value(QStringLiteral("geometry")).toString() == QStringLiteral("blockOnly")
                             ? renderer::VirtualDetectorGeometry::BlockOnly

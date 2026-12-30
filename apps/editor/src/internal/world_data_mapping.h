@@ -19,6 +19,10 @@
 
 namespace ludus::editor
 {
+/// A derived direction on an analytic half-plane, independent of the authored Transform X axis.
+inline constexpr char WORLD_DATA_COVERED_DIRECTION[] = "coveredDirectionWorld";
+inline constexpr char WORLD_DATA_ANALYTIC_COMPONENT[] = "analyticSurface";
+
 /// One reflected member of the shader record.
 struct WorldDataField final
 {

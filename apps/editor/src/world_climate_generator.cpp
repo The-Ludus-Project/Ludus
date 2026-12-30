@@ -246,7 +246,7 @@ void WorldClimateGenerator::rebuildTerrains()
     mTerrains->addItem(QStringLiteral("No terrain"), QString{});
     for (const WorldClimateTerrain& terrain : mTerrainChoices)
     {
-        mTerrains->addItem(terrain.Name, terrain.Key);
+        mTerrains->addItem(terrain.ChoiceName, terrain.Key);
     }
     if (mTerrains->findData(mChosenTerrain.Key) < 0)
     {

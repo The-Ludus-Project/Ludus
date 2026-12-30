@@ -34,6 +34,25 @@ static const LightingLayoutValue FORWARD_SHADOW_OFFSET =
 static const LightingLayoutValue FORWARD_SURFACE_OFFSET = FORWARD_SHADOW_OFFSET + SHADOW_DATA_WORDS * 16;
 /// Maximum direct lights retained by the clustered material ABI.
 static const LightingLayoutValue CLUSTERED_LIGHT_COUNT = 128;
+/// Cells along each axis of the clustered light grid.
+static const LightingLayoutValue CLUSTER_GRID_EXTENT = 8;
+/// Width and height of the nearest-sampled RGBA8 cluster lookup texture in texels.
+static const LightingLayoutValue CLUSTER_TEXTURE_EXTENT = 64;
+/// Bytes per RGBA8 texel in the cluster lookup texture.
+static const LightingLayoutValue CLUSTER_TEXEL_BYTES = 4;
+/// Bytes per cluster cell. A plain cell can store one light index per byte.
+static const LightingLayoutValue CLUSTER_CELL_BYTES = 32;
+/// First-byte sentinel for a cell with more than CLUSTER_CELL_BYTES candidates.
+static const LightingLayoutValue CLUSTER_OVERFLOW_TAG = 255;
+/// Second byte of an overflow cell when the next texel starts a packed light mask.
+/// Legacy cells store an index in this byte, at most CLUSTERED_LIGHT_COUNT.
+static const LightingLayoutValue CLUSTER_OVERFLOW_MASK_TAG = 255;
+/// Bits per byte in the packed mask, one per light in ascending SourceId order.
+static const LightingLayoutValue CLUSTER_MASK_BYTE_BITS = 8;
+/// Bits per little-endian mask word stored in one RGBA8 texel.
+static const LightingLayoutValue CLUSTER_MASK_WORD_BITS = CLUSTER_TEXEL_BYTES * CLUSTER_MASK_BYTE_BITS;
+/// Number of mask words covering every admissible clustered light index.
+static const LightingLayoutValue CLUSTER_MASK_WORDS = CLUSTERED_LIGHT_COUNT / CLUSTER_MASK_WORD_BITS;
 /// Float4 rows of the rigid world-to-grid transform.
 static const LightingLayoutValue CLUSTERED_GRID_ROWS = 3;
 /// Grid transform rows, minimum and reciprocal cell extents.
