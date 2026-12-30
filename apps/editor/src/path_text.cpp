@@ -15,6 +15,7 @@
 #include <QTreeView>
 
 #include <algorithm>
+#include <utility>
 
 namespace ludus::editor
 {
@@ -371,7 +372,7 @@ void PathLabel::paintEvent(QPaintEvent*)
                     }
                 }
             }
-            shown = candidate;
+            shown = std::move(candidate);
         }
     }
     DrawPathText(painter, contentsRect(), shown, nameColour, GetFolderColour(nameColour));
