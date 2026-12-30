@@ -1,5 +1,6 @@
 #include "character_runs.h"
 #include "character_script.h"
+#include "skinning_profile.h"
 
 #include <ludus/foundation/filesystem/persistence.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
@@ -78,7 +79,9 @@ public:
     CaptureSession& operator=(const CaptureSession&) = delete;
 
     /// @return Zero, or the process exit code of the failure.
-    [[nodiscard]] int Open(const content::procedural::HumanRig& rig) noexcept;
+    [[nodiscard]] int Open(const content::procedural::HumanRig& rig, bool shouldProfile) noexcept;
+    [[nodiscard]] int Profile(const foundation::filesystem::WriteDirectory& directory,
+                              const CharacterMotion& motion) noexcept;
     /// Submit frames until the scene presents the motion's current tick.
     [[nodiscard]] bool TryPresent(const CharacterMotion& motion, const SceneCamera& camera) noexcept;
     /// Draw the presented view again and publish it as an image.
@@ -93,7 +96,12 @@ public:
 private:
     template <typename Poll>
     [[nodiscard]] bool waitFor(RasterStatus status, const Poll& poll) noexcept;
-    [[nodiscard]] bool submit(SceneOutput output) noexcept;
+    [[nodiscard]] bool submit(CharacterScene& inoutScene, SceneOutput output, bool shouldMeasure = false) noexcept;
+    [[nodiscard]] bool measure(CharacterScene& inoutScene,
+                               const CharacterMotion& motion,
+                               bool hasShadow,
+                               SkinningSample& outSample) noexcept;
+    [[nodiscard]] bool checkControl(CharacterScene& inoutControl, const CharacterMotion& motion) noexcept;
     [[nodiscard]] bool readTarget(Array<uint8>& outPixels) noexcept;
 
     rhi::DeviceHandle mDevice;
@@ -119,10 +127,11 @@ bool CaptureSession::waitFor(RasterStatus status, const Poll& poll) noexcept
     return status == RasterStatus::Ready;
 }
 
-int CaptureSession::Open(const content::procedural::HumanRig& rig) noexcept
+int CaptureSession::Open(const content::procedural::HumanRig& rig, bool shouldProfile) noexcept
 {
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+    description.EnableGpuTiming = shouldProfile;
     const rhi::DeviceStatus started = rhi::CreateDevice({ .Name = "Character capture", .Version = 1 },
                                                         { .Width = CAPTURE_WIDTH, .Height = CAPTURE_HEIGHT },
                                                         description,
@@ -143,6 +152,22 @@ int CaptureSession::Open(const content::procedural::HumanRig& rig) noexcept
                        adapter.SoftwareKnown == true && adapter.Software == true ? "software" : "native",
                        adapter.Name);
     }
+    if (shouldProfile == true)
+    {
+        const RasterStatus frame = rhi::ArmGpuTiming(mDevice);
+        const RasterStatus passes = rhi::ArmGpuPassTimings(mDevice, true);
+        if (frame == RasterStatus::Unsupported || passes == RasterStatus::Unsupported)
+        {
+            LUDUS_LOG_ERROR(
+                CAPTURE_LOG,
+                "[capability-unavailable:timestamp-queries] Use an adapter with frame and pass timestamps.");
+            return UNAVAILABLE_EXIT_CODE;
+        }
+        if (frame != RasterStatus::Ready || passes != RasterStatus::Ready)
+        {
+            return 1;
+        }
+    }
     const rhi::TextureDescription target
     {
         .Width = CAPTURE_WIDTH,
@@ -154,18 +179,32 @@ int CaptureSession::Open(const content::procedural::HumanRig& rig) noexcept
     return isReady == true && mScene.TryInitialize(mDevice, rig, CAPTURE_WIDTH, CAPTURE_HEIGHT) == true ? 0 : 1;
 }
 
-bool CaptureSession::submit(SceneOutput output) noexcept
+bool CaptureSession::submit(CharacterScene& inoutScene, SceneOutput output, bool shouldMeasure) noexcept
 {
     if (rhi::BeginFrame(mDevice, mSurface) != rhi::DeviceStatus::Ready)
     {
         return false;
     }
-    const bool isDrawn = mScene.TryDraw(mTarget, output);
+    bool isDrawn = false;
+    if (shouldMeasure == true)
+    {
+        constexpr std::string_view NAME = "A5 skinning";
+        rhi::GpuScopeDescription description;
+        if (rhi::MakeGpuScope(PROFILE_SCOPE, {NAME.data(), NAME.size()}, description) == true)
+        {
+            const rhi::GpuScope scope(mDevice, description);
+            isDrawn = inoutScene.TryDraw(mTarget, output);
+        }
+    }
+    else
+    {
+        isDrawn = inoutScene.TryDraw(mTarget, output);
+    }
     rhi::SubmissionToken token;
     const RasterStatus ended = rhi::EndFrame(mDevice, token);
     return isDrawn == true && waitFor(ended, [&] { return rhi::GetStatus(mDevice, token); }) == true &&
            waitFor(rhi::GetStatus(mDevice, token), [&] { return rhi::GetStatus(mDevice, token); }) == true &&
-           mScene.TryFinishFrame() == true;
+           inoutScene.TryFinishFrame() == true;
 }
 
 bool CaptureSession::TryPresent(const CharacterMotion& motion, const SceneCamera& camera) noexcept
@@ -178,7 +217,7 @@ bool CaptureSession::TryPresent(const CharacterMotion& motion, const SceneCamera
         {
             return false;
         }
-        if (mScene.GetPresentedTick() != motion.GetReport().Tick && submit(SceneOutput::Lit) == false)
+        if (mScene.GetPresentedTick() != motion.GetReport().Tick && submit(mScene, SceneOutput::Lit) == false)
         {
             return false;
         }
@@ -207,6 +246,132 @@ bool CaptureSession::readTarget(Array<uint8>& outPixels) noexcept
     return true;
 }
 
+bool CaptureSession::measure(CharacterScene& inoutScene,
+                             const CharacterMotion& motion,
+                             bool hasShadow,
+                             SkinningSample& outSample) noexcept
+{
+    if (inoutScene.TryPrepareReplay(motion, hasShadow) == false || rhi::ArmGpuTiming(mDevice) != RasterStatus::Ready ||
+        rhi::ArmGpuPassTimings(mDevice, true) != RasterStatus::Ready ||
+        submit(inoutScene, SceneOutput::Lit, true) == false)
+    {
+        return false;
+    }
+    rhi::GpuTiming frame;
+    rhi::GpuPassTimings passes;
+    const auto poll = [&] {
+        if (rhi::GetGpuTiming(mDevice, frame) != RasterStatus::Ready ||
+            rhi::GetGpuPassTimings(mDevice, passes) != RasterStatus::Ready)
+        {
+            return RasterStatus::Failed;
+        }
+        return frame.State == rhi::GpuTimingState::Pending || passes.State == rhi::GpuTimingState::Pending
+                   ? RasterStatus::Pending
+                   : RasterStatus::Ready;
+    };
+    return waitFor(poll(), poll) == true && TryReadSample(frame, passes, hasShadow, outSample) == true;
+}
+
+bool CaptureSession::checkControl(CharacterScene& inoutControl, const CharacterMotion& motion) noexcept
+{
+    constexpr usize PIXELS = usize{CAPTURE_WIDTH} * CAPTURE_HEIGHT;
+    Array<uint8> raster;
+    Array<uint8> baked;
+    const auto capture = [&](CharacterScene& inoutScene, Array<uint8>& outImage) {
+        // First publish the shadowed pose. Read the subsequent lit presentation outside the timed interval.
+        return outImage.TryResize(PIXELS * RGBA_CHANNELS) == true &&
+               inoutScene.TryPrepareReplay(motion, true) == true && submit(inoutScene, SceneOutput::Lit) == true &&
+               inoutScene.TryPrepareReplay(motion, false) == true && submit(inoutScene, SceneOutput::Lit) == true &&
+               readTarget(outImage) == true;
+    };
+    if (capture(mScene, raster) == false || capture(inoutControl, baked) == false)
+    {
+        return false;
+    }
+    // Allow isolated rasterization differences at triangle edges and shadow boundaries.
+    constexpr int CHANNEL_TOLERANCE = 2;
+    constexpr usize MAX_DIFFERING_PIXELS = PIXELS / 1000;
+    usize differing = 0;
+    for (usize pixel = 0; pixel < PIXELS; ++pixel)
+    {
+        for (usize channel = 0; channel < RGB_CHANNELS; ++channel)
+        {
+            const usize offset = pixel * RGBA_CHANNELS + channel;
+            const int difference = raster[offset] - baked[offset];
+            if (difference > CHANNEL_TOLERANCE || difference < -CHANNEL_TOLERANCE)
+            {
+                ++differing;
+                break;
+            }
+        }
+    }
+    if (differing > MAX_DIFFERING_PIXELS)
+    {
+        LUDUS_LOG_ERROR(CAPTURE_LOG,
+                        "A5 control differs at {} pixels (limit {}). Check the neutral rig and shaders.",
+                        differing,
+                        MAX_DIFFERING_PIXELS);
+        return false;
+    }
+    return true;
+}
+
+int CaptureSession::Profile(const foundation::filesystem::WriteDirectory& directory,
+                            const CharacterMotion& motion) noexcept
+{
+    rhi::MeasurementAdapter adapter;
+    if (rhi::GetMeasurementAdapter(mDevice, adapter) != RasterStatus::Ready)
+    {
+        return 1;
+    }
+    CharacterScene control;
+    const bool isReady =
+        control.TryInitialize(mDevice, motion.GetRig(), CAPTURE_WIDTH, CAPTURE_HEIGHT, &motion) == true &&
+        checkControl(control, motion) == true;
+    if (isReady == false)
+    {
+        control.Reset();
+        return 1;
+    }
+    SkinningProfile profile;
+    for (usize i = 0; i < PROFILE_WARMUP_PAIRS + PROFILE_PAIRS; ++i)
+    {
+        for (usize turn = 0; turn < 2; ++turn)
+        {
+            // Reverse both orders to avoid consistently giving one path a cold cache or hotter device.
+            const bool hasShadow = (i + turn) % 2 != 0;
+            const bool isRasterFirst = (i / 2 + turn) % 2 == 0;
+            SkinningPair pair;
+            if (measure(isRasterFirst == true ? mScene : control,
+                        motion,
+                        hasShadow,
+                        isRasterFirst == true ? pair.Raster : pair.Baked) == false ||
+                measure(isRasterFirst == true ? control : mScene,
+                        motion,
+                        hasShadow,
+                        isRasterFirst == true ? pair.Baked : pair.Raster) == false)
+            {
+                control.Reset();
+                LUDUS_LOG_ERROR(CAPTURE_LOG,
+                                "Incomplete GPU timing at pair {}. Check frame and pass timestamp support.",
+                                i);
+                return 1;
+            }
+            if (i >= PROFILE_WARMUP_PAIRS)
+            {
+                (hasShadow == true ? profile.Multiple : profile.Single)[i - PROFILE_WARMUP_PAIRS] = pair;
+            }
+        }
+    }
+    control.Reset();
+    if (TryPublishProfile(directory, adapter, motion.GetRig().Levels[0].Positions.GetSize(), profile) == false)
+    {
+        LUDUS_LOG_ERROR(CAPTURE_LOG, "Cannot write skinning.json. Pass an existing writable directory.");
+        return 1;
+    }
+    return 0;
+}
+
 bool CaptureSession::TryWrite(const foundation::filesystem::WriteDirectory& directory,
                               std::string_view name,
                               SceneOutput output) noexcept
@@ -215,7 +380,7 @@ bool CaptureSession::TryWrite(const foundation::filesystem::WriteDirectory& dire
     Array<uint8> pixels;
     Array<uint8> image;
     if (pixels.TryResize(PIXELS * RGBA_CHANNELS) == false ||
-        image.TryResize(IMAGE_HEADER.size() + PIXELS * RGB_CHANNELS) == false || submit(output) == false)
+        image.TryResize(IMAGE_HEADER.size() + PIXELS * RGB_CHANNELS) == false || submit(mScene, output) == false)
     {
         return false;
     }
@@ -234,7 +399,7 @@ bool CaptureSession::TryWrite(const foundation::filesystem::WriteDirectory& dire
         directory.Publish(name, {image.GetData(), image.GetSize()});
     if (published.Published == false)
     {
-        LUDUS_LOG_ERROR(CAPTURE_LOG, "Cannot write {}. Pass --capture an existing writable directory.", name);
+        LUDUS_LOG_ERROR(CAPTURE_LOG, "Cannot write {}. Pass an existing writable output directory.", name);
     }
     return published.Published;
 }
@@ -246,27 +411,37 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
     if (directory.Open(options.CaptureDirectory).Succeeded() == false)
     {
         LUDUS_LOG_ERROR(CAPTURE_LOG,
-                        "Cannot open {}. Pass --capture an existing writable directory.",
+                        "Cannot open {}. Pass an existing writable output directory.",
                         options.CaptureDirectory);
         return 1;
     }
     CaptureSession session;
-    const int opened = session.Open(inoutMotion.GetRig());
+    const int opened = session.Open(inoutMotion.GetRig(), options.ShouldProfileSkinning);
     if (opened != 0)
     {
         return opened;
     }
-    for (const CaptureMoment& moment : MOMENTS)
+    if (options.ShouldProfileSkinning == true)
     {
-        while (inoutMotion.GetReport().Tick < moment.Tick)
+        while (inoutMotion.GetReport().Tick < PROFILE_TICK)
         {
             if (inoutMotion.TryTick(GetScriptedInput(inoutMotion.GetReport().Tick)) == false)
             {
                 return 1;
             }
-            // Present the last ticks so the captured view has the motion history a player would see.
-            if (inoutMotion.GetReport().Tick + 2 > moment.Tick &&
-                session.TryPresent(inoutMotion, moment.Camera) == false)
+        }
+        return session.Profile(directory, inoutMotion);
+    }
+    for (const CaptureMoment& moment : MOMENTS)
+    {
+        while (inoutMotion.GetReport().Tick < moment.Tick)
+        {
+            // Only the final pair is presented. The first rebuilds motion history after a gap.
+            // An adjacent capture keeps the preceding frame, even across a mesh level switch.
+            const uint64 tick = inoutMotion.GetReport().Tick;
+            const bool shouldPresent = moment.Tick - tick <= 2;
+            if (inoutMotion.TryTick(GetScriptedInput(tick), shouldPresent) == false ||
+                (shouldPresent == true && session.TryPresent(inoutMotion, moment.Camera) == false))
             {
                 return 1;
             }
@@ -280,7 +455,8 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
         [[maybe_unused]] const CharacterReport& report = inoutMotion.GetReport();
         const bool isShadowed = session.GetScene().GetShadowFallbacks() == 0;
         LUDUS_LOG_INFO(CAPTURE_LOG,
-                       "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}.",
+                       "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}, "
+                       "paired capture, last skipped tick {}.",
                        moment.LitName,
                        report.Tick,
                        static_cast<uint32>(report.State),
@@ -289,7 +465,8 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
                        report.Recoil,
                        report.SupportHandError,
                        session.GetScene().GetPresentedLevel(),
-                       isShadowed == true ? "applied" : "missing");
+                       isShadowed == true ? "applied" : "missing",
+                       report.LastSkippedTick);
         if (isShadowed == false)
         {
             return 1;

@@ -127,14 +127,19 @@ void CheckGolden(const std::map<std::string, GoldenRecord>& goldens, const std::
 }
 
 /// Every regular file below root, as capture.py's tree() listed them.
-std::map<std::string, std::string> ReadTree(const std::filesystem::path& root)
+std::map<std::string, std::string> ReadTree(const std::filesystem::path& root, bool shouldIgnoreCache = false)
 {
     std::map<std::string, std::string> files;
     for (const std::filesystem::directory_entry& entry : std::filesystem::recursive_directory_iterator(root))
     {
         if (entry.is_regular_file())
         {
-            files.emplace(entry.path().lexically_relative(root).generic_string(), ReadWhole(entry.path()));
+            const std::string relative = entry.path().lexically_relative(root).generic_string();
+            if (shouldIgnoreCache == true && (relative == ".cache" || relative.starts_with(".cache/")))
+            {
+                continue;
+            }
+            files.emplace(relative, ReadWhole(entry.path()));
         }
     }
     return files;
@@ -451,7 +456,7 @@ TEST_CASE("Scene asset pipeline is byte-identical to the Python goldens", "[scen
         expectedProject += name.starts_with("project/") ? 1 : 0;
         expectedRelease += name.starts_with("release/") ? 1 : 0;
     }
-    const std::map<std::string, std::string> project = ReadTree(golden.Project);
+    const std::map<std::string, std::string> project = ReadTree(golden.Project, true);
     const std::map<std::string, std::string> releaseFiles = ReadTree(release);
     CHECK(project.size() == expectedProject);
     CHECK(releaseFiles.size() == expectedRelease);
@@ -1562,6 +1567,92 @@ TEST_CASE("Editor import routes glTF, GLB and OBJ entries to their best-effort p
         CHECK(hasSharedVertices == true);
         const std::string reports = GetResponseMember(assembled.Response, "import_reports");
         CHECK(reports.find("\"importer\":\"" + std::string(fixture.Profile) + "\"") != std::string::npos);
+
+        std::error_code ignored;
+        std::filesystem::remove_all(work, ignored);
+    }
+}
+
+TEST_CASE("Editor import keeps the creator credit a glTF embeds", "[scene_assets]")
+{
+    constexpr std::string_view VERSION_MEMBER = "\"version\"";
+    constexpr std::string_view CREDIT = "2026 Ada Example, CC BY 4.0";
+    constexpr std::string_view LICENSE_TEXT = "Fixture licence\n";
+    const std::string missing = "No LICENSE.txt or LICENSE.md was found beside the imported scene.\n";
+    const std::string embedded = "Credit embedded in the imported scene: " + std::string(CREDIT) + "\n" + missing;
+    struct Source
+    {
+        /// JSON value of `asset.copyright`; empty omits the member.
+        std::string Copyright;
+        std::string_view License;
+        std::string_view Author;
+        std::string Record;
+    };
+    const Source sources[] = {
+        {"", "", "See retained LICENSE.txt", missing},
+        {"\"" + std::string(CREDIT) + "\"", "", CREDIT, embedded},
+        // The author's own licence file stays verbatim.
+        {"\"" + std::string(CREDIT) + "\"", LICENSE_TEXT, CREDIT, std::string(LICENSE_TEXT)},
+        // The specification asks for a string. Any other value is ignored rather than rejecting the model.
+        {"2026", "", "See retained LICENSE.txt", missing},
+    };
+    for (const Source& expected : sources)
+    {
+        CAPTURE(expected.Copyright, expected.License);
+        const std::filesystem::path work = MakeWorkDirectory();
+        const std::filesystem::path project = work / "project";
+        const std::filesystem::path source = work / "source";
+        std::filesystem::create_directories(project);
+        std::filesystem::copy(std::filesystem::path(LUDUS_SCENE_IMPORT_FIXTURES_DIR) / "gltf/instanced",
+                              source,
+                              std::filesystem::copy_options::recursive);
+        std::string text = ReadWhole(source / "scene.gltf");
+        const usize version = text.find(VERSION_MEMBER);
+        REQUIRE(version != std::string::npos);
+        if (expected.Copyright.empty() == false)
+        {
+            text.insert(version, "\"copyright\": " + expected.Copyright + ", ");
+        }
+        std::ofstream(source / "scene.gltf", std::ios::binary) << text;
+        std::filesystem::remove(source / "LICENSE.txt");
+        if (expected.License.empty() == false)
+        {
+            std::ofstream(source / "LICENSE.txt", std::ios::binary) << expected.License;
+        }
+        const std::string root = project.string();
+        const std::string sourceText = source.string();
+        SequentialUuids counter;
+        UuidSource uuids{&SequentialUuids::Generate, &counter};
+        AssetOptions options;
+        options.UuidsOrNull = &uuids;
+        options.SourceOrigin = VIRTUAL_ORIGIN;
+        options.SourceEntry = "scene.gltf";
+        AssetError error;
+        Array<uint8> level;
+        REQUIRE(CreateLevel("Imported", options, level, error) == true);
+        EditorSceneRequest request;
+        request.Root = root;
+        request.Source = sourceText;
+        request.Level = ToSpan(level);
+        request.Operation = EditorSceneOperation::Import;
+        EditorSceneResult imported;
+        const bool isImported = OperateEditorScene(request, options, imported, error);
+        INFO(Describe(error));
+        REQUIRE(isImported == true);
+
+        // Read what a packaged World's asset closure would carry: the licence record and the scene manifest.
+        const std::string author = "\"author\":\"" + std::string(expected.Author) + "\"";
+        usize recordCount = 0;
+        usize manifestCount = 0;
+        // The import cache keeps its own copy of both; it is never packaged.
+        const std::map<std::string, std::string> files = ReadTree(project, true);
+        for (const std::pair<const std::string, std::string>& file : files)
+        {
+            recordCount += file.second == expected.Record ? 1 : 0;
+            manifestCount += file.second.find(author) != std::string::npos ? 1 : 0;
+        }
+        CHECK(recordCount == 1);
+        CHECK(manifestCount == 1);
 
         std::error_code ignored;
         std::filesystem::remove_all(work, ignored);

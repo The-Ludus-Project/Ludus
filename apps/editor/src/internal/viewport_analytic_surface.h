@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mesh_silhouette.h"
+#include "view_unprojection.h"
 
 #include <ludus/content/voxel/voxel_raycast.h>
 #include <ludus/foundation/base/types.h>
@@ -18,6 +19,8 @@
 namespace ludus::editor
 {
 struct RenderScene;
+/// Drawn half-length of an infinite screen guide in local units.
+inline constexpr foundation::float32 SCREEN_EDGE_LOCAL = 3;
 
 /// The non-mesh surface selected in a ray graph.
 struct AnalyticSurfacePick final
@@ -38,12 +41,12 @@ struct AnalyticSurfacePick final
 /// @param rayWorld Ray from the near plane; its direction need not be a unit vector.
 /// @param maximumParameter Ray parameter, in lengths of rayWorld.Direction, a hit must not exceed; may be infinite. A
 /// surface exactly as far as a mesh there wins, because both are drawn at that depth and the mesh has other pixels.
-/// @param clipToWorld Inverse of the view's projection, which locates its camera for DistanceWorld.
+/// @param unprojection Unprojection of the view, which locates its camera for DistanceWorld.
 /// @return False without a hit; outPick is then unchanged.
 [[nodiscard]] bool TryPickAnalyticSurface(const RenderScene& scene,
                                           const foundation::math::Ray3& rayWorld,
                                           foundation::float64 maximumParameter,
-                                          const foundation::math::Matrix4& clipToWorld,
+                                          const ViewUnprojection& unprojection,
                                           AnalyticSurfacePick& outPick,
                                           bool areAnalyticsShown = true,
                                           bool areVoxelsShown = false,

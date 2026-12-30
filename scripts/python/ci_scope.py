@@ -33,7 +33,7 @@ DOCUMENTATION_FILES = frozenset({
 })
 NATIVE_JOBS = (
     "macos-compile", "macos-reference", "macos-sanitizers", "macos-analysis", "formatting", "debug-runtime", "development",
-    "vulkan-pixels",
+    "vulkan-pixels", "vulkan-renderer",
     "sanitizers", "filesystem-fuzz", "threading-races", "analysis", "editor",
     "assertion-policy", "pch", "build-budget", "scripting-qualification", "nightly-sanitizers",
 )
@@ -49,7 +49,7 @@ ADVISORY_JOBS = (*NIGHTLY_JOBS, "analysis")
 # presence is still checked as usual. Remove an entry once main's ci.yml defines the job
 # (test_ci_scope.PendingPromotionJobTests warns about entries main already has; they are
 # harmless, and failing would reject the first batch after every promotion).
-PENDING_PROMOTION_JOBS: tuple[str, ...] = ("nightly-sanitizers",)
+PENDING_PROMOTION_JOBS: tuple[str, ...] = ("nightly-sanitizers", "vulkan-renderer")
 TIERS = frozenset({FULL_TIER, INTEGRATION_TIER, NIGHTLY_TIER})
 # Integration PRs check sources, compile the Editor configuration and run static
 # analysis, so a build or analysis break cannot reach develop and fail every

@@ -1,5 +1,6 @@
 #include "internal/world_terrain_landforms.h"
 
+#include "internal/terrain_surface_sampler.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/foundation/base/core.h>
@@ -400,91 +401,8 @@ constexpr KindName KIND_NAMES[] = {
     return true;
 }
 
-/// Columns of a row-major mesh whose rows share one Z.
-[[nodiscard]] qsizetype CountColumns(const QList<math::Vector3>& positionsMesh)
-{
-    qsizetype columns = 0;
-    while (columns < positionsMesh.size() && positionsMesh[columns].Z == positionsMesh.first().Z)
-    {
-        ++columns;
-    }
-    return columns;
-}
-
-/// Row-major heights with the ground positions they belong to.
-class HeightSampler final
-{
-public:
-    explicit HeightSampler(const QList<math::Vector3>& positionsMesh)
-        : mPositions(positionsMesh), mColumns(CountColumns(positionsMesh)),
-          mRows(mColumns == 0 ? 0 : positionsMesh.size() / mColumns)
-    {
-    }
-
-    [[nodiscard]] bool IsValid() const
-    {
-        return mColumns >= 2 && mRows >= 2 && mPositions.size() == mColumns * mRows;
-    }
-
-    [[nodiscard]] math::Vector2 GetMinimum() const
-    {
-        return {mPositions.first().X, mPositions.first().Z};
-    }
-
-    [[nodiscard]] math::Vector2 GetMaximum() const
-    {
-        return {mPositions.last().X, mPositions.last().Z};
-    }
-
-    [[nodiscard]] float32 GetSpacing() const
-    {
-        return math::Max(mPositions[1].X - mPositions.first().X, mPositions[mColumns].Z - mPositions.first().Z);
-    }
-
-    /// Height on the drawn triangles, whose diagonals join a cell's (0,0) to its (1,1) sample; clamped to the border.
-    /// @param getHeight Height of a sample index.
-    template <typename HeightFunction>
-    [[nodiscard]] float32 Sample(math::Vector2 positionMesh, const HeightFunction& getHeight) const
-    {
-        const math::Vector2 minimumMesh = GetMinimum();
-        const math::Vector2 maximumMesh = GetMaximum();
-        const float32 column =
-            math::Clamp((positionMesh.X - minimumMesh.X) / (maximumMesh.X - minimumMesh.X), 0.0F, 1.0F) *
-            static_cast<float32>(mColumns - 1);
-        const float32 row =
-            math::Clamp((positionMesh.Y - minimumMesh.Y) / (maximumMesh.Y - minimumMesh.Y), 0.0F, 1.0F) *
-            static_cast<float32>(mRows - 1);
-        const qsizetype cellColumn = math::Min(static_cast<qsizetype>(column), mColumns - 2);
-        const qsizetype cellRow = math::Min(static_cast<qsizetype>(row), mRows - 2);
-        const float32 u = column - static_cast<float32>(cellColumn);
-        const float32 v = row - static_cast<float32>(cellRow);
-        const qsizetype corner = (cellRow * mColumns) + cellColumn;
-        const float32 origin = getHeight(corner);
-        const float32 far = getHeight(corner + mColumns + 1);
-        if (u >= v)
-        {
-            const float32 right = getHeight(corner + 1);
-            return origin + (u * (right - origin)) + (v * (far - right));
-        }
-        const float32 below = getHeight(corner + mColumns);
-        return origin + (u * (far - below)) + (v * (below - origin));
-    }
-
-    [[nodiscard]] math::Vector3 Drape(math::Vector2 positionMesh) const
-    {
-        const float32 height =
-            Sample(positionMesh, [this](qsizetype sample) -> float32 { return mPositions[sample].Y; });
-        return {positionMesh.X, height, positionMesh.Y};
-    }
-
-private:
-    const QList<math::Vector3>& mPositions;
-    qsizetype mColumns;
-    qsizetype mRows;
-};
-
 /// Append a segment draped at the terrain's own resolution, without its first point.
-void AppendDrapedSegment(const HeightSampler& sampler,
+void AppendDrapedSegment(const TerrainSurfaceSampler& sampler,
                          math::Vector2 startMesh,
                          math::Vector2 endMesh,
                          QList<math::Vector3>& outLineMesh)
@@ -853,7 +771,7 @@ QList<QList<math::Vector3>> BuildTerrainLandformLines(const QList<math::Vector3>
                                                       float32 controlRadiusMetres)
 {
     QList<QList<math::Vector3>> linesMesh;
-    const HeightSampler sampler(positionsMesh);
+    const TerrainSurfaceSampler sampler({positionsMesh.constData(), static_cast<usize>(positionsMesh.size())});
     if (sampler.IsValid() == false)
     {
         return linesMesh;
@@ -912,7 +830,8 @@ bool InspectTerrainLandforms(const QJsonObject& recipe,
     {
         return false;
     }
-    const HeightSampler sampler(stages.PositionsMesh);
+    const TerrainSurfaceSampler sampler(
+        {stages.PositionsMesh.constData(), static_cast<usize>(stages.PositionsMesh.size())});
     if (sampler.IsValid() == false)
     {
         outError = QStringLiteral("This terrain has no surface to inspect. Refresh the draft and try again.");

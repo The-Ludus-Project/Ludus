@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 PRESET = "windows-msvc-runtime"
+ASAN_PRESET = "windows-msvc-asan"
 COMMAND_TIMEOUT_SECONDS = 45 * 60
 # Passing MSVC ASan builds took almost 44 minutes in batches 47931290929 and 47969453767.
 MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
@@ -54,12 +55,26 @@ OTHER_TARGETS = (
 OTHER_TESTS = (
     "ludus_world_packed_room_d3d12", "ludus_world_frame_renderer_pixels", "ludus_shader_worker_protocol",
     "ludus_shader_reload_gpu", "ludus_native_float64", "ludus_render_graph_dxil_skin_parity",
-    "ludus_render_graph_dxil_deferred_shadow_parity", "ludus_shader_target_dxil",
+    "ludus_render_graph_dxil_deferred_shadow_parity", "ludus_renderer_terrain_layer_pixels", "ludus_shader_target_dxil",
     "ludus_game_host_windows_symbols", "ludus_game_host_windows_supervisor", "ludus_behavior_cook",
     "ludus_behavior_profiles", "ludus_behavior_evidence", "ludus_localization_cooker",
     "ludus_localization_release", "ludus_rhi_windows_profile_smoke",
 )
+# Unchanged render graphs on the CPU executor and on Direct3D 12. The sanitized lane leaves them out: the CPU builder's
+# stage libraries carry no instrumentation, and Linux and macOS cover the executor under ASan.
+CPU_GRAPH_TARGETS = ("ludus_render_graph_cpu_tests", "ludus_render_graph_cpu_compiled_tests",
+                     "ludus_renderer_cpu_ray_tests", "ludus_render_graph_cpu_parity_tests")
+CPU_GRAPH_TESTS = (
+    "ludus_render_graph_cpu_tests",
+    "ludus_render_graph_cpu_kernels", "ludus_render_graph_cpu_compiled_tests",
+    "ludus_renderer_cpu_ray_kernels", "ludus_renderer_cpu_ray_tests",
+    "ludus_render_graph_cpu_parity_captures", "ludus_render_graph_cpu_parity_host",
+    "ludus_render_graph_cpu_parity_raster", "ludus_render_graph_cpu_parity_float64",
+)
 ALLOCATION_TARGET_TESTS = ("ludus_text_alloc_tests", "ludus_audio_alloc_tests")
+# Suites the sanitized runtime lane leaves out. The allocation tests replace operator new, which sanitizers provide
+# themselves. The terrain GPU suite runs under ASan on Linux, and the MSVC ASan lane has little time left.
+UNSANITIZED_TARGET_TESTS = ALLOCATION_TARGET_TESTS + ("ludus_graphics_terrain_gpu_tests",)
 SANITIZER_TARGET_TESTS = (
     "ludus_foundation_base_tests", "ludus_foundation_memory_tests",
     "ludus_foundation_containers_tests", "ludus_foundation_time_tests",
@@ -70,6 +85,10 @@ SANITIZER_TARGET_TESTS = (
 )
 # The Editor lanes' CTest inventory. Shard counts come from CTest, so they can change without a workflow edit.
 EDITOR_SHARDED_TARGET_TESTS = ("ludus_editor_tests", "ludus_render_graph_configuration_tests")
+# The sanitized Editor lane leaves the render-graph configuration suite to the uninstrumented Editor lane and to ASan on
+# Linux and macOS. Its four shards took 15 min on a slow hosted runner, where the lane then reached its 75 min limit
+# with three tests left (batch 52436951882).
+ASAN_SKIPPED_EDITOR_SHARDED_TESTS = ("ludus_render_graph_configuration_tests",)
 EDITOR_TESTS = (
     "ludus_editor_d3d12_viewport", "ludus_editor_d3d12_high_dpi", "ludus_editor_hosted_play",
     "ludus_editor_startup_sound", "ludus_document_well_tests", "ludus_code_editor_tests",
@@ -144,11 +163,18 @@ def find_shards(target, tests):
 def select_tests(is_sanitized):
     """Return the CTest names the lane requires besides the SHARDED_TARGET_TESTS shards."""
     sanitizer_tests = SANITIZER_TARGET_TESTS if is_sanitized else ()
-    allocation_tests = () if is_sanitized else ALLOCATION_TARGET_TESTS
-    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + allocation_tests))
+    unsanitized_tests = () if is_sanitized else UNSANITIZED_TARGET_TESTS + CPU_GRAPH_TESTS
+    expected = tuple(dict.fromkeys(TARGET_TESTS + OTHER_TESTS + sanitizer_tests + unsanitized_tests))
     if is_sanitized:
         expected += ("ludus_asan_control",)
     return expected
+
+
+def runtime_targets(is_sanitized):
+    """Return the CMake targets the lane builds."""
+    lane_targets = (SANITIZER_TARGET_TESTS if is_sanitized else UNSANITIZED_TARGET_TESTS + CPU_GRAPH_TARGETS)
+    targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + lane_targets))
+    return targets + ("ludus_asan_control_child",) if is_sanitized else targets
 
 
 def require_inventory(expected, actual):
@@ -170,10 +196,12 @@ def check_results(path, expected):
 
 def run_editor_tests(preset, report):
     """Run the Editor lane's CTest tests, including every registered shard, and require each to pass."""
+    skipped = ASAN_SKIPPED_EDITOR_SHARDED_TESTS if preset == ASAN_PRESET else ()
+    sharded = tuple(target for target in EDITOR_SHARDED_TARGET_TESTS if target not in skipped)
     ctest = ("ctest", "--preset", preset, "--tests-regex",
-             test_inventory(EDITOR_TESTS, shard_inventory(EDITOR_SHARDED_TARGET_TESTS)))
+             test_inventory(EDITOR_TESTS, shard_inventory(sharded)))
     tests = json.loads(run(*ctest, "--show-only=json-v1", capture=True))["tests"]
-    expected = EDITOR_TESTS + tuple(name for target in EDITOR_SHARDED_TARGET_TESTS
+    expected = EDITOR_TESTS + tuple(name for target in sharded
                                     for name in find_shards(target, tests))
     require_inventory(expected, [test["name"] for test in tests])
     run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(Path(report).resolve()),
@@ -288,16 +316,12 @@ def qualify(args):
     environment["LUDUS_DIAGNOSTIC_INTERACTIVE"] = "0"
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
-    sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == "windows-msvc-asan" else ()
-    allocation_tests = () if sanitizer_tests else ALLOCATION_TARGET_TESTS
-    targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
-                                  + allocation_tests))
-    if sanitizer_tests:
-        targets += ("ludus_asan_control_child",)
-    build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    is_sanitized = args.preset == ASAN_PRESET
+    targets = runtime_targets(is_sanitized)
+    build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if is_sanitized else COMMAND_TIMEOUT_SECONDS
     run("cmake", "--build", "--preset", args.preset, "--target", *targets,
         "--", "-k", "0", environment=environment, timeout=build_timeout)
-    expected = select_tests(len(sanitizer_tests) != 0)
+    expected = select_tests(is_sanitized)
     ctest = ("ctest", "--preset", args.preset, "--tests-regex",
              test_inventory(expected, shard_inventory(SHARDED_TARGET_TESTS)))
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
@@ -306,7 +330,7 @@ def qualify(args):
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])
     report = args.output / "ctest.xml"
-    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if is_sanitized else COMMAND_TIMEOUT_SECONDS
     run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment,
         timeout=test_timeout)
     results = check_results(report, expected)
@@ -325,7 +349,7 @@ def qualify(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True)
-    parser.add_argument("--preset", choices=(PRESET, "windows-msvc-asan"), default=PRESET)
+    parser.add_argument("--preset", choices=(PRESET, ASAN_PRESET), default=PRESET)
     parser.add_argument("--adapter", choices=("warp", "hardware"), required=True)
     parser.add_argument("--adapter-name")
     parser.add_argument("--driver")

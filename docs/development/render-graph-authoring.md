@@ -1168,6 +1168,80 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Bind a direction proposal
+
+A scene compute program can select a project sampler and its probability
+density together. Use shader manifest version 2 for this feature. Existing
+version 1 manifests, traversal slots, graph files and runtime package formats
+keep their meaning. Selection happens during the offline build.
+
+The example in `tests/sdk_consumer/rg2/direction_proposals` integrates
+$\cos(\theta)/\pi$ over the upper hemisphere. Its `Uniform` and `Cosine`
+graph configurations assign different compute program IDs to the same node.
+Both program declarations name `main_shaders/estimate.luslh` and the function
+`Estimate`. The following fragment shows the second program's complete choice.
+
+```json
+"operation": {"id": "Bounce", "version": 1, "provider": "Cosine"}
+```
+
+In the manifest's `operations` array declare the allowed providers. For
+example, a Metal build of this graph uses the following record.
+
+```json
+{
+  "id": "Bounce", "interface": "BounceProposal", "version": 1,
+  "role": "DirectionProposal", "cardinality": "Exclusive", "stage": "compute",
+  "space": "Tangent", "measure": "SolidAngle", "units": "InverseSteradian",
+  "resources": [], "effects": [], "capabilities": ["compute-storage"],
+  "profiles": ["metal"],
+  "providers": [
+    {"id": "Uniform", "type": "UniformHemisphere", "source": "main_shaders/uniform.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]},
+    {"id": "Cosine", "type": "CosineHemisphere", "source": "main_shaders/cosine.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]}
+  ]
+}
+```
+
+The project owns the local operation ID, interface name, provider types and
+headers. The SDK's `render_graph_operations.py` owns the v1 signature. It
+generates the named LUSL interface and checks the selected struct against it.
+Implement both methods in one self-contained header, for example
+`struct CosineHemisphere : BounceProposal`.
+
+| Method | Contract |
+| --- | --- |
+| `DirectionSample Sample(in float32x2 unitSample)` | Map two uniform coordinates in [0, 1) to a unit `DirectionTangent` above the positive tangent Z hemisphere and a positive `Density` per steradian. A null draw returns the zero record and contributes zero without resampling. |
+| `float32 EvaluateDensity(in float32x3 directionTangent)` | Replay the unconditional density at any unit direction, including the probability of selecting this event. Return zero outside support. |
+
+Call `SampleDirection(unitSample)` and `EvaluateDirectionDensity(directionTangent)`
+in the estimator. It owns the random dimensions, weighting, null handling and
+any scene access. Only continuous proposals are supported. Keep material
+values and runtime settings out of the binding. A provider uses arithmetic
+and the supplied FoundationMath imports. Move extra includes, resource access
+and observable effects to the caller. The compiler checks signatures and
+declarations. Test normalization and replay numerically for each new provider.
+
+The operation admits Metal and Vulkan (`spirv`) scene compute with
+`compute-storage`. Each chosen provider must cover every package profile.
+Use an explicit tuple for each program. There is no discovery order or
+implicit default. A missing method, resource binding or incompatible declaration
+rejects the build before it changes `current.json`. Correct the named provider
+or select a compatible one. Look in `build-report.json` under
+`operation_bindings` for the package-qualified implementation, source revision,
+estimator, program, generated entry and profiles. Each entry becomes an ordinary
+compute kernel through the existing graph linker.
+
+The `ludus_sdk_ray_storage_direction_proposals` test runs both configurations
+from source or the installed SDK. It checks one sample per pixel at 16 stratum
+centers. Raw accumulation holds half the importance weight, sampled density
+and replayed density. For horizontal coordinate $u$, uniform sampling gives
+$1-u$ and $1/(2\pi)$, while cosine sampling gives $1/2$ and
+$\sqrt{1-u}/\pi$. Each channel must agree with the CPU formula within
+$2\times10^{-6}$ absolute error. This checks a graph extension and leaves
+the reference path tracers unchanged.
+
 ### Bind triangle query providers
 
 A **query slot** names a typed LUSL interface in the build manifest. A
@@ -1318,7 +1392,7 @@ the open package and the selected SDK. Open it in one of these ways:
   **Choose Query Provider...**. Properties can stay hidden.
 - In Properties or modal Details, press **Choose from Library…** in the
   Invocation part.
-- Choose **View → Algorithm Library** for a tool window that stays open, or run
+- Choose **View → Shader Tools → Algorithm Library** for a tool window that stays open, or run
   **Show in Algorithm Library** in the Code tab of a provider source.
 
 Bind a provider from a clean project:
@@ -2392,10 +2466,9 @@ Use a [producer collection](#compute-world-data-in-project-c) instead when
 project C++ computes the rows. One declaration uses either an element plan or
 a producer, not both. `Replace` can switch between them.
 
-The engine does not include a provider yet. The adapter for evaluated CSG
-screens is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
-A host can implement `WorldElementProvider` from
-`<ludus/runtime/world_data/elements.hpp>` today.
+The engine includes a provider for the [boundaries of evaluated screens](#enumerate-the-boundaries-of-a-screen).
+A host can add its own by implementing `WorldElementProvider` from
+`<ludus/runtime/world_data/elements.hpp>`.
 
 ```cpp
 using namespace ludus::runtime::world_data;
@@ -2478,8 +2551,185 @@ These cases are not supported:
   in one declaration. Activation rejects it.
 
 The tests in `modules/runtime/world_data/tests` use a synthetic fence provider.
+A provider that finds several generating parts at one place calls
+`WorldElementWriter::TryAddMerged` for each part's own key. A saved selection of
+such a key then asks for a rebind that names the merge.
+
+### Enumerate the boundaries of a screen
+
+For [finite contours](#publish-finite-segments-and-corners), choose **Planar Contours**.
+The default **Enumerate Boundaries** operation lists the infinite lines that remain after a planar
+screen is evaluated, one element per edge. Use it to give a diffraction graph
+its edges without placing or tagging each one. The visibility of the scene comes
+from the same evaluation, so both describe the same openings.
+
+| Analytic Surface | Edges |
+| --- | --- |
+| Half Plane | 1 |
+| Planar Mask with authored openings | 1 or 2 per opening |
+| Planar Mask with a [saved construction](editor-workspace.md#save-a-planar-construction) | Every edge between an opaque and an open part. Covered seams are absent |
+| Plane, or any surface with **Enabled** off | 0 |
+| Sphere, mesh, finite or curved shape | Refused with the entity's name |
+
+Each element has these fields. Origins and directions are in the requested space.
+
+| Field | Lanes | Meaning |
+| --- | --- | --- |
+| `Origin` | 3 `Float32`, metres | Point of the edge at local y = 0 |
+| `Direction` | 3 `Float32` | Unit vector along the edge, local +Y |
+| `CoveredDirection` | 3 `Float32` | Unit vector in the screen, from the edge into its opaque side |
+| `Domain` | 1 `UInt32` | 1 for an infinite line. The separate finite provider returns 2 |
+| `Surface` | 2 `UInt32` | Source ID of the scene's surface, low word first |
+| `BoundaryId` | 1 `UInt32` | Edge of that surface for `GetSceneScreenEdge`. Do not save it |
+
+**In the Editor.** Follow [Map World fields in the Editor](#map-world-fields-in-the-editor)
+with these choices:
+
+1. In **Selection**, choose **Analytic Surface** and, for a World that also has
+   spheres, a **Kind or shape** or a **Required tag**.
+2. In **Extraction**, choose **Evaluated Geometry → Enumerate Boundaries**. Keep
+   **World** as the target space. Add the condition `Domain` = 1 if the shader
+   handles only infinite lines.
+3. In **Mapping**, map `Origin`, `Direction` and `CoveredDirection` to the three
+   vectors of the shader struct. The Transform of the screen has one position
+   and cannot stand in for several edges.
+
+**In a host.** Link `Ludus::WorldBoundaries` and implement `WorldScreenSource`
+from `<ludus/graphics/renderer/world_boundaries.hpp>`. `ReadScreen` returns the
+authored shape of one entity. Set `ScreenToEntity` for a common angle of its lines. Then select the operation:
+
+```cpp
+namespace renderer = ludus::graphics::renderer;
+
+// Component IDs whose edits can change a screen. The provider borrows both arguments.
+static constexpr std::string_view SCREEN_COMPONENT = "screen";
+renderer::WorldBoundaryProvider boundaries(screens, {&SCREEN_COMPONENT, 1});
+
+declaration.Elements.ProviderOrNull = &boundaries;
+declaration.Elements.Operation = renderer::ENUMERATE_BOUNDARIES_OPERATION;
+declaration.Elements.InputDomain = renderer::EVALUATED_GEOMETRY_DOMAIN;
+declaration.Elements.ElementType = renderer::BOUNDARY_ELEMENT;
+declaration.Elements.MaxElements = MAX_BOUNDARIES;
+```
+
+Build the visibility of the same World state from the provider's evaluations:
+
+1. After `WorldDataSession::Present`, call `GetEvaluationOrNull` for each screen.
+2. Call `TryMakeWorldScreenSurface` with the presented pose for every index below
+   `GetSurfaceCount`. The count is zero for a screen without opaque parts.
+3. When the records are uploaded, call `SetExternalInput` and then
+   `RenderGraphActivation::Update` with the new `SceneShaderInputs::AnalyticSurfaces`.
+   One update binds both. Until then keep drawing the previous pair. A capture
+   keeps its own copy of both.
+
+Motion places the stored edges again without another evaluation. An edit of the
+shape evaluates only that screen. A filter or subset changes the records, never
+what blocks light.
+
+**Follow one edge.** Save the entity and element key of a row, not its index.
+
+| Call | Result |
+| --- | --- |
+| `ResolveRows` | One owner per packed row, with its key, surface and boundary index |
+| `FindBoundary` | **Found**, **Lost** when the edge no longer exists, or **Ambiguous** when it merged with another edge |
+| `CheckOwner` | **Stale** after the screen was evaluated again. Look the edge up by its key |
+
+A width, spacing or pose edit keeps the keys. Turning copies off removes their
+edges, and turning them on again restores the same keys. After **Lost** or
+**Ambiguous**, let the user pick another edge.
+
+Limits:
+
+- The default provider accepts infinite lines on parallel strips. For rectangles,
+  use the [finite provider](#publish-finite-segments-and-corners).
+- A scene surface holds two openings. The Editor gives every opaque interval of a
+  larger version 2 construction its own surface, and `Surface` names the one that
+  has the edge. A host does the same by filling `WorldScreen::IntervalSourceIds`.
+  Without those IDs the construction is refused.
+- Directions need a pose without shear or uneven scale. A mirrored pose is
+  refused. Turn the entity instead.
+- The Editor uses authored poses. A playing Sequence does not move analytic
+  surfaces in the viewport, and World Data does not move their edges either.
+
+`tests/sdk_consumer/world_boundaries` is a complete installed host. It compares
+the shader's loads with the packed bytes and traces both sides of every edge.
 They compare edits, motion, failures and repairs with a full extraction.
 The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
+
+### Publish finite segments and corners
+
+A host can expose a plane with a rectangular hole or a plate with clipped
+cuts through two graph inputs. Link `Ludus::WorldBoundaries` and
+`Ludus::WorldDataPublication`. Return `WorldScreenKind::Contours` from
+`ReadScreen` and supply the node table, root, stable surface ID and byte
+budget. The provider evaluates the local construction once per shape
+revision and packs the visibility mask from the same directed segments.
+An empty region contributes no surface. A full plane blocks rays even
+though both arrays have zero rows.
+
+```cpp
+renderer::WorldBoundaryProvider provider(screens, components,
+                                         renderer::WorldBoundaryDomain::FiniteSegment);
+renderer::WorldContourDeclarations pair = provider.MakeContourDeclarations();
+pair[0].Query = selection;
+pair[1].Query = selection;
+pair[0].Layout = edgeLayout;
+pair[1].Layout = cornerLayout;
+pair[0].Elements.MaxElements = maxSegments;
+pair[1].Elements.MaxElements = maxCorners;
+```
+
+Use the [two shader structs](../architecture/rendering-workflows.md#map-two-arrays-on-the-canvas)
+and their reflected layouts for the active target. Keep the provider alive
+through session use. The bounds above apply before filtering. Each layout
+has its own row capacity and active count.
+
+| Operation | What it returns |
+| --- | --- |
+| Enumerate Boundaries, Finite Segment | Ordered endpoints in metres and the direction into the occupied side |
+| Enumerate Corners | Turning vertices, outgoing and reverse-incoming directions and supporting normal |
+| Enumerate Vertices | Every vertex including straight subdivisions, with incident segment and loop indices |
+| Enumerate Boundary Loops | First segment, segment and corner counts, and opening flag |
+
+The last two operations index the original local topology. To follow a
+filtered row use its entity and construction key. Never use a row number
+as an incidence index. Rebind a missing selection after a split or removal.
+Ambiguous repeated provenance fails evaluation. A rigid pose change keeps
+the topology and transforms both projections.
+
+1. Activate the pair in one session. After a ready `Present`, call
+   `provider.PrepareContours(session, consumer, coverage, scene)`. Declare
+   finite sides and corner terms explicitly. An infinite-line consumer is
+   unsupported. Complete coverage rejects filtered rows. Use partial coverage
+   for intentional subsets. Filtering one array preserves the other and
+   the entire visibility mask.
+2. Submit both records and a required `WorldSceneInput::Visibility` at
+   `scene.Revision` to a single publisher. Keep the scene and row owners in
+   the visibility resource. Preparation checks the provider revision and
+   recovers each member's extracted pose with `TryGetElementPose`.
+3. Import both streams from the same ready snapshot. Bind its surfaces and
+   both inputs in one graph update. Keep the previous snapshot during a
+   pending or failed replacement. A frozen view holds its own snapshot.
+
+The [canvas example](../architecture/rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+uses the same layouts as the installed `world_boundaries` consumer. The
+Editor registers one `planarContours` provider for the two nodes. Select
+**Partial** explicitly for filters that leave out features. This changes
+only the selected records. A line projection still refuses a version 3
+rectangle construction.
+
+After [installing the SDK](project-sdk-workflow.md#install-an-sdk), configure
+`tests/sdk_consumer/world_boundaries` as a separate CMake project with
+`CMAKE_PREFIX_PATH` set to the installed prefix and the native SDK compiler
+settings. Build it and run `ctest --test-dir <consumer-build> -V -R ludus_sdk_ray_storage_world_boundaries`.
+The consumer compares every active GPU word bit for bit with the packed
+host value. It also checks signed positions against independent rectangle
+coordinates within 2 × 10⁻⁶ m per component, and directions within
+2 × 10⁻⁶. Counts, spare zeros and visibility results must agree exactly.
+The two views exercise a detector move, frozen replay, a transformed
+opening, the finite plate and independent filters. This checks geometry
+and visibility. It supplies no finite diffraction estimator. See [paired publication](../architecture/render-graph-authoring.md#publish-related-projections-together)
+for the revision rules.
 
 ### Publish World Data across frames in flight
 
@@ -2636,7 +2886,10 @@ for (uint32 index = 0; index < resources.Edges.GetActiveCount(); ++index)
 }
 ```
 
-`GetActiveCount()` is the number of published records. `GetCount()` is the
+`HasProvider()` is false for a placeholder supplied by `UseEmpty` and true for a
+publication, including one with zero matches. A placeholder reserves revision
+zero in the GPU header. Rebuild the graph and update the runtime together
+before using this distinction. `GetActiveCount()` is the number of published records. `GetCount()` is the
 declared capacity, 16 here, and never a loop bound over the records. `Load`,
 `LoadWord` and the element accessors return zero at or beyond the active count,
 so unused records stay unreachable. **Shader API** and completion after
@@ -2761,6 +3014,123 @@ and both read one publication with 0, 2 and 4 of 4 records active. The sample
 moves one edge while holding a capture, compares the raw GPU results with the
 extracted records and reports the bytes uploaded with patches and full uploads.
 
+### Prepare World collections on the GPU
+
+Use the optional `Ludus::WorldPreparation` SDK target when several graphs
+need the same derived records. The native example in
+`tests/sdk_consumer/external_inputs` transforms local knife edges into
+`KnifeEdgeData` once. The Directions and Probe graphs keep their existing
+read-only ports. The Editor's World Data mapping continues to pack on the CPU.
+
+1. Declare two streams in one [World Data publisher](#publish-world-data-across-frames-in-flight).
+   Use identical capacity, activation and ordered entity keys. If both expand
+   entities, match the element keys and owners too. For a rigid knife, stream
+   zero holds the local origin, tangent and covered direction. Stream one holds
+   the three rotation columns and translation. Keep their versions independent
+   so moving a knife only stages the changed poses.
+2. Compile a one-dimensional compute shader with `ludus_compile_shader`.
+   In `orient.lusl` every field occupies one padded `uint32x4`. Element zero of
+   each buffer holds the four header words. Guard the final group by the active
+   count. Transform the origin as a point and the two directions as vectors.
+   Write all active rows and padding. Leave the output header intact. The
+   scheduler validates the slots and access modes. The kernel owns indexing,
+   complete writes and the interpretation of the packed lanes.
+3. Include `<ludus/graphics/renderer/world_preparation.hpp>`. Initialize once
+   per World activation, device and shader. Select the two input keys from the
+   source declarations and `layout` from the consuming graph's `WORLD_RECORDS`.
+   Use the slots generated with the shader.
+
+```cpp
+using namespace ludus::graphics;
+namespace slots = ludus::shaders::orient_edges::slots;
+renderer::WorldPreparation producer;
+renderer::WorldPreparationDescription plan;
+plan.Reads[0] = {0, slots::GEOMETRY, local.Key, local.Stride};
+plan.Reads[1] = {1, slots::POSES, poses.Key, poses.Stride};
+plan.Output = {2, slots::ORIENTED, layout.Key, layout.Stride};
+plan.Capacity = layout.Capacity;
+plan.IsPersistent = true;
+plan.Shader = ludus::shaders::orient_edges::Compute();
+const rhi::RasterStatus setup = producer.Initialize(device, plan);
+```
+
+After setup returns `Ready`, call `Prepare(surface, snapshot)` on the device
+thread during presentation, between frames, after the publisher has a
+coherent snapshot. Use an offscreen surface. The producer submits its own
+ordered graph. On `Pending` or `NotReady`, keep the previous view and poll
+again next presentation. A zero-sized target skips submission and preserves
+the graph for retry. An empty collection publishes a zero count without a
+dispatch. A failed replacement leaves the last publication intact.
+
+On `Ready`, get `producer.GetPublication()` and pass the same owner and its
+`GetRevision()` to each activation's `SetExternalInput` before `Update`.
+Check both binding results. Keep the snapshot with the publication for a
+frozen capture. Replay the saved pair directly. Feeding an older snapshot
+back into the live producer is rejected. `GetWorldRevision()` identifies
+the last admitted snapshot. When the publisher itself reuses that snapshot,
+`GetRepresentedRevision()` on the publisher tells how far it remains current.
+
+**Limits and recovery**
+
+- The admitted schedule is `Target` and `InputsChanged`. Use one persistent
+  output with an index outside the snapshot table. A read of that index,
+  another writable slot, an input with different owners or a transient
+  output fails admission. Correct the declaration or selection and retry.
+  Recreate the producer after re-entering a World or changing a shader.
+- Each array must fit both the graph's 256 MiB buffer limit and the device
+  storage range. The dispatch must fit the device's X group limit. At most
+  three output versions can have live owners, including the candidate.
+  Release unused captures or reduce capacity on `CapacityExceeded`. The RHI
+  retains submitted uses through completion.
+- A shader load requests no host copy. For diagnostics set `HasReadback`
+  before initialization. Call `RequestReadback` on a nonempty publication,
+  poll the returned ticket, copy the active rows and release the ticket.
+  The copy must fit the device's transfer ring. This path excludes the header.
+- The native sample builds SPIR-V on Linux and Metal on macOS. The producer
+  needs compute storage and a matching cooked target. WebGL2 and CPU graph
+  execution cannot run it. The browser would need event-loop polling and a
+  single external input per consuming pass. See the
+  [GPU coverage ledger](gpu-coverage-ledger.md) for physical device evidence.
+
+**Compare the paths**
+
+Run `ctest -R ludus_sdk_ray_storage_external_inputs -V` in the configured
+consumer build. Each run starts with a full collection, then moves and turns
+one more knife per presentation. The two CPU paths transform and pack either
+all rows or just the changed row with `WorldRecordPlan`. Both publish through
+the same staging service as the GPU inputs. The GPU recomputes every active
+row when a pose changes. The test compares the raw GPU result with both CPU
+results on every frame, including padding. Integer-valued positions and
+quarter turns make this comparison exact.
+
+On an Intel UHD Graphics 620 (WHL GT2) running Vulkan with Mesa 26.2.4,
+the [installed SDK run](https://github.com/The-Ludus-Project/Ludus/issues/4211#issuecomment-8166966630)
+gave these median totals over three runs of 32 presentations each, with
+validation off. Wall time includes packing or staging, submission and
+waiting for publication. Device time covers the preparation submissions
+when timestamps are available. Both exclude the separate verification
+readbacks of 49,152 and 6,291,456 bytes respectively.
+
+| Rows | Path | Wall ms | Device ms | Groups | Resident input bytes | Output bytes per version | Staged bytes | Output initialization bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | Full CPU | 18.72 | — | 0 | 3,104 | 0 | 49,664 | 0 |
+| 32 | Incremental CPU | 40.74 | — | 0 | 3,104 | 0 | 6,464 | 0 |
+| 32 | GPU | 69.15 | 1.26 | 32 | 5,680 | 1,552 | 10,000 | 49,664 |
+| 4,096 | Full CPU | 152.23 | — | 0 | 393,248 | 0 | 6,291,968 | 0 |
+| 4,096 | Incremental CPU | 93.16 | — | 0 | 393,248 | 0 | 396,608 | 0 |
+| 4,096 | GPU | 133.33 | 4.79 | 2,048 | 720,944 | 196,624 | 725,264 | 6,291,968 |
+
+Resident bytes count publication buffers including headers. The CPU
+publishes the packed input directly. GPU replacement holds the previous
+output and a candidate, plus any retained capture within the version limit.
+These figures exclude host scratch and driver allocations. Each dispatch
+uses 64 lanes per group and initializes a full output buffer on the host.
+That initialization cost remains even when staging a single changed pose.
+
+For this sparse animation, full CPU packing won at 32 rows and incremental
+packing won at 4,096. Keep CPU packing as the default. Measure with the
+intended device, kernel and edit density before opting into GPU preparation.
+
 ### Map World fields in the Editor
 
 The **World Data** window fills a named graph input from entities of the open
@@ -2812,7 +3182,12 @@ Three lines above the records tell the states apart:
 
 The counts read **Matched sources → Extracted elements → Active records →
 Capacity**. Too many records are an error, never a truncated array. After a
-failure the window and the drawn graph keep the last valid version.
+failed mapping edit the window and the drawn graph keep the last valid version.
+
+The viewport draws a World and its records together. After a World edit it keeps
+the previous image until the new scene and its records are both ready. If the
+mapping fails for the edited World, or the graph must be built again to read its
+records, the viewport keeps the last complete image until you repair that.
 
 ![The Extraction tab with a test provider's operation, target space, coverage and one element condition, which keeps three of the six elements from two sources](images/world-data-extraction.png)
 
@@ -2842,13 +3217,15 @@ renamed field. The confirmation lists what changes and
   sources on a second entity need [host packing](#pack-world-data-from-typed-host-values).
 - A vector field needs a vector source. The window does not combine three number
   properties into one vector.
-- The World axes are those of the Transform. A half-plane with **Flip Covered
-  Side** covers the opposite of its **World X axis**, so map `flipCoveredSide`
-  as well and negate the axis in the shader.
-- No production provider ships yet, so projects see only **Read Component**. The
-  first provider is [#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
-- An installed player does not read `ludus.world-data.json`. The host publishes
-  its own records until [#4209](https://github.com/The-Ludus-Project/Ludus/issues/4209).
+- The World axes follow the Transform. Select **Analytic Surface** with
+  **Kind or shape → halfPlane** to map **World covered direction**. This
+  unit vector follows visibility through **Flip Covered Side**. Keep **World
+  X axis** for the unflipped axis. **World Y axis** gives the tangent.
+- **Evaluated Geometry** is the only provider. It lists the
+  [boundaries of planar screens](#enumerate-the-boundaries-of-a-screen).
+- The [moving knife host](../architecture/rendering-workflows.md#reproduce-the-knife-in-an-installed-project)
+  declares the same mapping in C++. Loading the Editor's `ludus.world-data.json`
+  automatically in a player remains outside this workflow.
 - The browser Editor cannot reflect a struct, so it neither packs nor draws
   records.
 
@@ -6930,7 +7307,7 @@ wrappers include it automatically. Authors do not read private packed buffers.
 | SampleIncidentLight(scene, lightIndex, receiver, launch, firstDimension, queries) | Addressed conditional proposal for one source. Returns an IncidentLightSample with its probability and measure. |
 | SampleIncidentLight(scene, lightIndex, receiver, seed, firstAddress, queries) | The same conditional proposal with an explicit Philox key and address. Preserves scope and event while advancing dimensions within the incident reservation. |
 | GetSurfaceLightIndex / GetEnvironmentLightIndex | Resolve the catalog index of an emissive hit or the environment. Return SCENE_INVALID_INDEX when absent. |
-| EvaluateIncidentLightPdfSolidAngle / EvaluateIncidentEnvironmentPdfSolidAngle | Conditional solid-angle densities for a mesh endpoint or an environment direction, excluding source selection. |
+| EvaluateIncidentLightPdfSolidAngle / EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld) | Conditional solid-angle densities for a mesh endpoint or an environment direction, excluding source selection. An HDR environment's density is proportional to texel luminance; see [Sample the environment](#sample-the-environment). |
 | SampleIncidentLight(scene, selected, receiver, shapeSample) | Explicit-coordinate compatibility overload returning a LightSample with the uniform source PMF. |
 | EvaluateLightPdfSolidAngle / EvaluateEnvironmentPdfSolidAngle | Compatibility helpers returning joint solid-angle densities under uniform source selection. |
 | SelectEmissiveTriangle / EvaluateEmissiveTriangleSelectionPmf | [Power-weighted emissive triangle](#select-emissive-triangles-by-power) at an explicit dimension / that selection's probability for a triangle |
@@ -7577,7 +7954,7 @@ and every path vertex, and compares raw linear radiance.
 
 ### Read a planar mask in a graph
 
-A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+A **planar mask** is a thin opaque screen. For parallel strips, one ordered list
 of openings decides which points are opaque and where light diffracts, so a graph's
 visibility and its edges cannot disagree
 ([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
@@ -7608,7 +7985,7 @@ Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
 The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
 IDs to those indices. Supply placement on the analytic surface.
 
-Only the root produces a mask. It must leave opaque material and one or two
+Only the root produces a mask. For strips it must leave opaque material and one or two
 openings, including any unbounded ends. Finite boundaries must stay within
 ±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
 unsupported or collapsed results leave the destination unchanged. Publish
@@ -7616,19 +7993,36 @@ one surface per screen with its entity identity and a new scene revision.
 Closest hit, direct visibility, both legs of an edge path and oriented edges
 then read the same evaluated openings. Cutters add no blockers.
 
-World composition cooks this evaluated surface into the existing LUSCN mask
-record. Installed hosts can consume that record or build the mask directly.
+World composition uses the existing LUSCN records. An uncut root uses
+an analytic plane. When a version 2 construction exceeds one mask, the
+Editor partitions the evaluated material into disjoint opaque intervals,
+one mask per interval. Each one is open outside its occupied interval.
+The whole list is published together. The first record keeps the entity
+identity. Further records use distinct IDs derived from the entity and
+interval ordinal. Use the construction paths for editing across topology
+changes. Installed hosts can consume all these records. The single-mask
+C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 
+**Rectangular cuts.** Pass the construction to `TryBuildContourMask` and put the
+result on one analytic surface. Apply its frame once with `ShapeToWorld`.
+`Mask.SegmentCount` counts directed sides. Use `TryGetContourEdge` with a
+zero-based segment index. Its first endpoint is `PointWorld` and its second
+is `PointWorld + TangentWorld * LengthWorld`. `OpaqueSideWorld` points into
+the material even under mirroring. A finite side owns only its span.
+Rebuild older analytic graphs to enable contour queries.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
-now 1. A half-plane answers them as a mask with one boundary.
+now 2. A half-plane answers them as a mask with one boundary.
 
 | Function | Purpose |
 | --- | --- |
 | `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
-| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `IsSceneScreenOpen(mask, positionLocal.xy)` | Membership for both strips and contours. Exact rims are opaque |
+| `GetSceneContourEdge(scene, surfaceIndex, segmentIndex)` | Finite side in World space, indexed up to `Mask.SegmentCount` exclusive |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of unbounded diffraction edges, zero for contours, spheres and planes |
 | `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
 | `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
 | `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
@@ -7654,7 +8048,7 @@ bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true 
 
 Leave the same margin out at both ends of a segment and store it in
 `MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
-the edge's line within that margin. Every other screen is tested, and naming an edge
+the finite span or unbounded line within that margin. Every other screen is tested, and naming an edge
 never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
 count here. Test them with `TestRayVisibility`.
 
@@ -7662,15 +8056,15 @@ count here. Test them with `TestRayVisibility`.
 
 | Consumer | Support |
 | --- | --- |
-| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
-| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Saved Worlds and their cells | Yes. Analytic screens stay loaded in every cell |
+| Cooked scenes | Intervals from v25 and contours from [LUSCN v26](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
-| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Virtual detector, CPU and GPU | Up to four unbounded edges. Finite contours report unmodelled geometry. The detector itself exists only in the Editor and is not cooked |
 | Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
 
 Limits:
 
-- A mask has at most two openings, and its boundaries are parallel.
+- An interval mask has at most two openings. A contour mask has at most 32 directed sides.
 - The screen has no thickness, and the detector treats it as absorbing.
 - Boundary coordinates are at most 10<sup>6</sup> local units.
 
@@ -7684,6 +8078,28 @@ and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. Th
 [shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
 compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+For a detached Linux or macOS test, copy `planar_mask/`, `planar_mask.cpp`,
+`planar_screen_fixture.h` and `rg2/planar_mask/` from `tests/sdk_consumer`,
+preserving their relative paths. From the copy, configure against the
+installed SDK with the matching toolchain and pinned shader tools.
+
+```sh
+cmake -S planar_mask -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_PREFIX" \
+  -DLUDUS_SLANG_COMPILER="$LUDUS_SLANG_COMPILER" \
+  -DLUDUS_SPIRV_VALIDATOR="$LUDUS_SPIRV_VALIDATOR"
+cmake --build build
+ctest --test-dir build -V -R '^ludus_sdk_planar_mask$'
+```
+
+After the two slit controls, four sets of 64 rays check the plane, plate,
+reversed plate and plate with a nearer half-plane. The host and shader
+classify the same signed grid, including exact binary32 rims. Compare
+membership, nearest identity, hit distance, facing, decoded hit, visibility
+and endpoint ownership exactly. The fixture compares positions and lengths
+within 2 µm and unit vector components within 0.000002. A capability skip
+leaves the backend unverified.
 
 ### Measure a field on a virtual detector
 
@@ -7720,6 +8136,10 @@ whose providers include `Analytic`:
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
+| `TrySelectDetectorKnife` | Match one three-vector record to a unique unbounded edge of a half-plane or planar mask. Start with a zero mask for each scene. An absent, ambiguous or repeated edge fails. See the [mapped slit example](../architecture/rendering-workflows.md#send-the-double-slit-from-csg-to-lusl). |
+| `MeasureSelectedDetectorPoint` | As `MeasureSceneDetectorPoint`, with a final `edgeMask` argument. Bits count boundaries in surface order then local boundary order. All screens still block. |
+| `ApplySceneDetectorResponse` | After a custom point estimate, pass the detector, cell index, sample index within the cell and the sample by `inout` before accumulating. This preserves the calibrated response, including for unresolved cells. |
+| `HasOmittedDetectorEdges(header)` | Whether a measured result left out diffraction terms. The CPU cell and decoded GPU record expose `HasOmittedEdges`. |
 | `TryIntersectSceneDetector(detector, ray, out distanceWorld, out cellIndex)` | Find the cell under an inspection ray, for display |
 
 #### What a cell holds
@@ -8559,11 +8979,20 @@ Replace each call by its argument list.
 | `SampleSceneRandom(queries)` | `SampleUniformFloat01(queries)` |
 | `SampleSceneRandom(queries, minimumInclusive, maximumExclusive)` | `SampleUniformUInt(queries, minimumInclusive, maximumExclusive)` |
 
-Keep the arguments and their evaluation order. In LUSL, keep the explicit
-`inout` on the stream argument. The replacements preserve the draws, dimension
+For these renames, keep the arguments and their evaluation order. In LUSL, keep
+the explicit `inout` on the stream argument. The replacements preserve the draws, dimension
 consumption, and failure behavior. The SDK exports the current names, so the
 source rename is required when recompiling older graph projects. Existing built
 packages need no format migration.
+
+`EvaluateIncidentEnvironmentPdfSolidAngle(scene)` now needs the direction it
+evaluates: `EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld)`. Pass
+the unit world direction of the ray that reached the environment. HDR environments
+no longer have one density for every direction, so a copied shader that keeps the
+old call fails to compile instead of weighting its samples wrongly. Shaders that
+use `SampleLight`, `EvaluateLightAlongRay` or `EvaluateEnvironmentPdfSolidAngle`
+need no change. Rebuild a graph to give it the new proposal; an existing built
+package keeps the uniform one, and both estimate the same image.
 
 #### Name sampling APIs and proposal hooks
 
@@ -8589,7 +9018,7 @@ groups and the optional environment. Mesh triangles are selected by world area,
 then sampled uniformly on the triangle. Splitting a triangle does not multiply
 its source selection probability. Emission maps are sampled at the actual UV;
 black texels and back-side one-sided samples remain zero-contribution events.
-The initial environment proposal is uniform sphere, including HDR maps.
+The environment has its own proposal, described [below](#sample-the-environment).
 
 `SampleLight(scene, pointWorld, policy, queries)` draws from the same invocation
 stream as the uniform and weighted draws. Pass a position in world metres, such as a point
@@ -8634,6 +9063,82 @@ BSDF sample, pass the trace result, original receiver position and same
 selection policy to `EvaluateLightAlongRay`. Multiply its source PMF by its
 conditional solid-angle density.
 See the [light sampling architecture](../architecture/renderer-systems.md#unified-light-discovery-and-incident-sampling).
+
+#### Sample the environment
+
+`SampleLight` and `SampleIncidentLight` propose directions from an HDR environment
+map in proportion to each texel's luminance times its solid angle, as RT1 does. A
+small sun in a map then receives most of the environment's samples. The proposal
+picks a row of the map, then a texel in that row, then a direction uniform in solid
+angle inside the texel. The sample carries that texel's radiance and density, and
+`EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld)` returns the same
+density for a direction that another strategy sampled.
+
+| Environment | Conditional density per steradian |
+| --- | --- |
+| HDR map with radiance | `P(row) * P(texel given row) / texel solid angle`; zero in a black texel |
+| Constant colour, or a map without radiance | `1 / (4 * pi)` |
+| Atmosphere sky that lights the scene | `1 / (4 * pi)` |
+| None | `0`, with no light sample |
+
+Source selection is separate and unchanged: `LightSelectionPolicy` still gives the
+environment one share of the lights, however bright it is.
+
+The renderer stores each probability as a whole number of `2^-24` steps, the grid of
+`SampleUniformFloat01`, and rounds each row's and each texel's cumulative
+probability to a step. A row or texel with radiance always keeps at least one step,
+so a dim sky beside a sun stays reachable and the estimator stays unbiased. Each of
+`P(row)` and `P(texel given row)` therefore differs from the exact luminance
+proportion by at most one step where every lit entry is worth more than a step, plus
+binary32 rounding of their quotient (relative `2e-6` in the tests). Where a map's
+contrast leaves entries below one step, those entries are drawn more often than
+their share, and the density says so exactly.
+
+The proposal follows Matt Pharr, Wenzel Jakob and Greg Humphreys,
+[*Physically Based Rendering*, 4th edition](https://pbr-book.org/4ed/Light_Sources/Infinite_Area_Lights),
+section 12.5.2 ("Image Infinite Lights"). Thank you to the authors. The integer
+steps are a departure from the book's floating-point tables. MIS compensation, from
+the same section, is not applied.
+
+Code: `BuildEnvironmentSamplingTable` (`environment.cpp`) builds the table,
+`renderer_gpu_preview_layout.h` declares its layout, and `SampleEnvironmentMap` and
+`EvaluateEnvironmentMapPdf` (`scene_shader.lusl`) read it.
+
+Measured with the **Compute ray tracing** starter's `ComputeBvh` configuration, which
+estimates direct light with one `SampleLight` proposal per sample. The scene is a room
+open to a 256x128 map, 384x256 pixels. "Before" is the same template built from the
+SDK's previous shaders, with a uniform direction for every environment.
+
+| Map | Before, 64 samples | After, 64 samples | After, equal time |
+| --- | --- | --- | --- |
+| Sky with a 0.0017 sr sun | 2.241 | 0.0493 | 0.0495 (51 to 72 samples) |
+| The same sky without a sun | 0.0436 | 0.0329 | 0.0352 (48 to 59 samples) |
+
+The numbers are linear RGB root-mean-square errors against 4,096 samples with an
+independent seed, averaged over four seeds. They come from lavapipe (llvmpipe, LLVM
+20.1.2, Mesa 25.2.8, Ubuntu 24.04.5), where the shaders run on the CPU and time is
+whole-frame time: lavapipe's pass timestamps leave out compute work. Physical GPU
+runs are tracked in the [coverage ledger](gpu-coverage-ledger.md). A constant environment gives bit-identical accumulated radiance before
+and after.
+
+![Six renders of a room under a sun-and-sky map, top, and the sky alone, bottom. Left, uniform directions: scattered bright pixels and no sun shadow. Middle, importance sampling: a clear sun shadow with fine noise. Right, the 4,096-sample reference.](../assets/renderer/environment-importance-sampling.png)
+
+*Before at 64 samples, after at 64 samples, and the reference at 4,096 samples. In the
+top row look for the sun's shadow on the left wall and floor; in the bottom row compare
+the noise on the back wall.*
+
+To repeat it, build that template's package from the earlier revision and run the
+opt-in case with its directory:
+
+```bash
+LUDUS_ENVIRONMENT_SAMPLING_BASELINE=<directory> ludus_render_graph_ray_tests "[.environment-sampling-benchmark]"
+```
+
+Tests: `[environment-sampling]` draws 4,096 directions through `SampleLight` on the GPU
+and compares every density and the direction histogram with the CPU distribution,
+including the poles, the longitude seam and a black row. The CPU build of the same
+kernel runs in `ludus_renderer_cpu_ray_tests`. The Wave tracing template's mean radiance
+under an environment map agrees with the RT1 CPU reference within four standard errors.
 
 #### Trace rough reflections
 
@@ -10449,9 +10954,9 @@ values. Vectors, records and arrays belong to
 **View > Logic** edits and runs. A World field variable follows the World that
 the viewport draws, including Inspector edits that you have not applied yet. [A built game](#run-render-scripts-in-a-player) keeps the value the World
 was saved with. A value that the next render reads causes one more render, never
-a loop. Saving named baselines is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor
-edits variables but cannot run events.
+a loop. [Save a value as a baseline](#save-and-compare-a-baseline) to check a
+later implementation against it. The browser Editor edits variables but cannot
+run events.
 
 **Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
 clean project. A test drives the forms, menus and keys above with Properties
@@ -10487,6 +10992,116 @@ author returned to the Editor. Nobody has typed with a live input method. The
 journeys need a display session: run them with `QT_QPA_PLATFORM=cocoa` and
 `LUDUS_RENDER_SCRIPT_WORKER`. Set `LUDUS_SETUP_TEST_SDK` to an installed SDK prefix
 to use it; without it they take the shader helper from the build tree.
+
+
+### Save and compare a baseline
+
+A **baseline** keeps an accepted value in the project with its unit, scene,
+view, inputs, method, sample evidence and tolerance. Later you compare the live
+value, or another saved one, with it. Saving is always your action: no render,
+replay or comparison writes a baseline.
+
+**Save one**
+
+1. Draw the graph in the viewport and wait until the value is **Current**.
+2. In **Rendering → Variables**, select the variable and choose **Save as
+   Baseline…**. The row's menu key and the canvas menu **Variables** offer the
+   same command. The values freeze when the form opens.
+3. Name it and tick the values to keep. Set their uncertainty and the allowed
+   difference, in the value's unit, as a percentage, or both. The larger limit
+   applies.
+4. Under **Must stay the same**, tick the Graph settings and input variables
+   that define the problem, such as a wavelength or a receiver width. Leave
+   sampling choices clear. Clear **Depends on the camera and viewport size** when
+   no saved value uses the view.
+5. Choose **Save**. The file is `render-baselines/<name>.json`. Commit it with
+   the project.
+
+A name that exists asks before it is replaced and names what would be lost;
+Cancel is the default. If the file cannot be written, the form stays open with
+the reason and the earlier file is unchanged.
+
+**Choose the uncertainty**
+
+| Choice | Use it for |
+| --- | --- |
+| None | A value without noise, such as a setting or a deterministic render |
+| Unknown | A sampled value whose noise you have not measured. Its difference is shown, but it never passes |
+| Enter a standard deviation | A noise level you measured |
+| Standard deviation in … | Another variable with the same unit that estimates the noise |
+
+A value that a completed render produces starts as **Unknown**, because the
+Editor cannot tell whether that render is deterministic.
+
+**Compare with it.** Choose **Compare with Baseline…** in the same places. The
+window lists the value, its signed and absolute difference, the limit, the
+uncertainty and every changed input. **Copy Report** copies it as text.
+
+| Verdict | Meaning |
+| --- | --- |
+| Passed | The difference and its uncertainty are within the limit |
+| Failed | The difference exceeds the limit by more than its uncertainty |
+| Unresolved | The uncertainty is unknown or too large to decide, or a percentage has no meaning because the baseline is zero or lost in its noise |
+| Not comparable | An input that defines the problem changed, or a value is missing, stale, not finite or in another unit. The message names the repair |
+
+The uncertainty of a difference is twice the root of the summed squares of both
+standard deviations. Set an absolute limit for a baseline near zero.
+
+**Compare another method.** A changed graph, shader, event, or an input you left
+clear stops the comparison until you tick **Allow a method change**. Use it to
+check a sampled estimate against an exhaustive one. The World, its asset files,
+the fixed view, fixed inputs and units must still match. Samples, the device and
+tool versions are listed and never stop a comparison. A seed is an ordinary Graph
+setting or variable, so it is listed under its own name. A changed quadrature
+convention is a changed event or shader: check that it still estimates the same
+quantity before you allow it.
+
+**Without the Editor.** The command reads the same files with the same
+comparator, and needs no GPU. `--check` exits with an error unless the verdict is
+Passed. Paths inside a record are relative, so a moved or cloned project works.
+
+```bash
+ludus render-graph list-results --project .
+ludus render-graph compare-results render-baselines/exhaustive.json render-baselines/slice.json --allow-method-change --check
+```
+
+To check a new implementation, save its value under a second name and compare the
+two records. `save-result` and `compare-result` read a frozen capture from
+standard input; the Editor uses them.
+
+**Link the picture.** **Capture record** accepts the `comparison.json` of a
+[render capture](editor-workspace.md#capture-the-render-graph) inside the
+project. The baseline stores its path and digest, and comparing reports a missing
+or changed capture. The baseline itself holds no image.
+
+**Limits.** Each value is compared on its own, up to the declared
+[variable limits](#declare-project-render-variables). A record holds typed values
+and descriptions, never a script, a live context or a device handle. Its digest
+detects an edited or damaged file; it is not a signature. Save again instead of
+editing it. The browser Editor has no live graph, so it cannot save one.
+
+**Evidence.** At commit `db5f6dfb7` (2026-12-29) the sensor journey of
+[Author variables and events](#author-variables-and-events) also saved its sum
+and compared it, on the same Apple M5 host with Metal. The project was created
+against an installed SDK, and the Luau provider came from the source build.
+
+![Save form with one sensor sum, no uncertainty and an allowed difference of 1 percent](../assets/editor/render-baseline-save.png)
+
+- An unchanged render passed, and comparing it presented no new frame.
+- An event that multiplies the sum by 1.05 was not comparable until the test
+  allowed the method change. Then it failed: +5 % against a 1 % limit.
+- A changed light was refused, although the value itself had moved by only 0.11 %.
+- With the records moved to another folder, `compare-results --check` passed.
+
+![Failed comparison: signed difference 5 percent, allowed 0.01061](../assets/editor/render-baseline-bias.png)
+
+![Not comparable: the light component and the scene assets changed](../assets/editor/render-baseline-light.png)
+
+The times are not comparable with the table above, because the host was busy. Set
+`LUDUS_RESULT_IMAGES=<folder>` to save the pictures of a run. A damaged file, a
+failed write and nonfinite values are covered without a device by
+`scripts/python/test_render_graph_results.py` and
+`ludus_render_graph_configuration_tests "[render-logic]"`.
 
 ### Run a scalar callback in a source build
 
@@ -11548,7 +12163,8 @@ clustered lighting resolve. Its three single-sample RGBA16F targets store world
 normal/roughness, linear base color/metallic, and emission/coverage. The resolve
 reconstructs world position from sampled depth and the inverse camera transform,
 then shares the forward renderer's GGX and environment evaluation. The host inverts
-the camera transform about the camera position rather than the world origin: with a
+the camera transform about the camera position rather than the world origin
+(FoundationMath's `TryInverseAboutPoint`, which editor picking also uses): with a
 1 cm near plane, a camera about 100 m or more from the origin makes the world-to-clip
 matrix itself too ill-conditioned for the checked inverse, which used to reject
 preparation (the Sample project's Bistro camera), while the camera-relative matrix
@@ -12726,6 +13342,19 @@ submitted triangles per frame; a single larger face is drawn alone. Undrawn face
 as unoccluded, and `RenderGraphReport::PendingMeshLightShadowFaces` counts the faces
 still to draw. A face draws every triangle of each mesh its frustum and its caster's
 range reach, so a scene of large meshes completes its faces over many frames.
+
+A host that shows or captures a still scene must keep calling `Render` while
+`RenderGraph::HasPendingShadowMaps()` is true. Otherwise some lights stay unshadowed.
+The query covers the directional and sky visibility maps as well as the cube faces. It
+turns false when every map is drawn, and also after a frame that draws no missing map:
+a map with more draws than one frame allows never fits, so more frames would not help.
+`PendingMeshLightShadowFaces` then stays above zero. The World viewport, its raster
+captures and the browser viewport follow this rule and stop drawing afterwards, so a
+still viewport can show shadows filling in over its first frames. A graph paused for
+debugging draws one frame per step. The player renders continuously and needs no check.
+
+![A cube under 48 lights in a still viewport and a one-frame capture. Without the rule both miss part of the shadow; with it both show the same complete shadow.](../assets/renderer/shadow-completion.png)
+
 Camera-only updates reuse the atlas, and masked materials cast through their
 alpha-tested shadow pipeline. The atlas takes the resolve's material base-colour
 slot, which the resolve never samples; the caster table follows the culling grid,
@@ -14287,9 +14916,9 @@ package lies outside the project.
 
 **Tools → Options... → Render Graph** holds the render-graph build settings and
 shows the paths the last automatic build resolved. Its **Override detected shader
-tools (advanced)** checkbox explicitly enables manual paths for an exceptional tool
-setup; an override needs at least the SDK shader helper and the Slang compiler, and
-the dialog refuses OK until both are set. Turning the override off keeps the paths
+tools (advanced)** checkbox reveals manual path fields. Supply both the SDK
+shader helper and Slang compiler. If either is missing, **OK** returns to
+this page and focuses the missing field. Turning the override off keeps the paths
 for later but builds detect tools again. Old editor-wide path preferences do not
 override project detection, and switching projects clears these overrides.
 Each automatic build resolves selection again, so SDK switches and repairs take
@@ -14726,10 +15355,15 @@ when a definition opens generated source. It remembers its visibility and split
 width across focus and source changes.
 External editor and reload actions are grouped under the **Source** menu.
 
-The compact editor strip exposes **Edit**, text size in points, **Wrap** and
-indentation **Guides**, plus the caret's line/Unicode-scalar column and a
-clickable diagnostic count. Text defaults to 13 points; size (8–32 points),
-wrapping and guides persist for subsequently opened editor views. These are
+The compact editor strip exposes **Edit**, **Font**, text size in points, **Wrap**
+and indentation **Guides**, plus the caret's line/Unicode-scalar column and a
+clickable diagnostic count. Text defaults to the system monospace font at 13
+points; font, size (8–32 points), wrapping and guides persist for subsequently
+opened editor views. **Font** lists the fixed-width fonts installed on the
+computer; proportional fonts are left out because column selection and aligned
+comments need equal character widths. If a chosen font is later uninstalled, the
+Editor uses the system font until it returns. Ludus ships no code font, so
+install one under its own license. These are
 presentation preferences: they never alter source bytes or undo history.
 Wrapping is visual; it does not insert newlines. The Edit menu lists commands
 with their shortcuts, and the context menu offers the same editing commands.
@@ -15010,7 +15644,7 @@ opened from the Project Explorer.
 
 Only the space between tokens changes. Each cursor and selection stays with its
 code, folds and scroll position are kept, and one Undo restores the previous
-layout. Formatting never saves a file or runs on Save.
+layout. The two commands leave the file on disk unchanged.
 
 When a selection starts or ends inside a statement, nothing changes and a menu
 opens at the selection. **Expand to Statement** and **Select Enclosing
@@ -15045,6 +15679,35 @@ debounced. Source editing itself requires no compiler or language server.
 Extreme single-line files remain a known Qt layout performance limit; the
 ordinary-line and plain-Qt comparison probes are opt-in `[.benchmark]` tests in
 `ludus_code_editor_tests`.
+
+##### Automatic shader formatting
+
+In the desktop editor, right-click a shader and open **Automatic formatting
+(LUSL)** or **Automatic formatting (Slang)**. These preferences are personal
+and independent for each language. Start with **Modified functions** if you
+want to keep reviews focused on the code you changed.
+
+| Format on Save | What changes |
+| --- | --- |
+| Off (default) | Save your text as written. |
+| Modified regions | Format edited statements and adjacent assignment rows in the same alignment group. |
+| Modified functions | Format changed functions, structures and global declarations, including their attributes and leading documentation. |
+| Entire document | Format the whole edited source. |
+
+Save compares the draft with the last successful save or accepted load. Undoing
+all edits or deleting a whole function leaves the surviving functions alone in
+the two modified scopes. A graph save covers dirty shader files even after you
+close their tabs. If a style error, incomplete statement or timeout prevents
+formatting, **Saved without formatting** means the editor wrote your original
+draft. Fix the reported problem and run **Format Document** to retry. A disk
+conflict still requires resolution before the editor can write.
+
+Enter continues a documentation prefix or indents a hanging call locally.
+Enable **Format statement on ;** or **Format block on }** to request a
+background edit after a short typing pause. These switches start off. The
+editor ignores loop separators, comments, strings, initializer braces and
+pasted punctuation. Keep typing to supersede a pending edit. Undo reverses
+a finished background edit separately from the keystroke.
 
 ### Create a shared shader file
 
@@ -15442,6 +16105,11 @@ With no selected nodes, it starts at the context-menu position. Set a title,
 plain-text notes and a colour using **Choose Colour…** or an RGB `#RRGGBB` value.
 Cancel leaves the draft and undo history unchanged. These controls work in Focus
 Viewport mode with Properties hidden.
+
+The title, and the rows of a collapsed stage, turn black on a light frame colour
+and white on a dark one, so any colour keeps them readable.
+
+![One comment frame in blue, yellow and teal, open above and collapsed below. The text is white on blue and black on yellow and teal.](../assets/editor/comment-frame-colours.png)
 
 Double-click the frame header, or right-click its header and choose **Edit Comment
 Frame…**, to edit its title, notes and colour. Notes appear as a compact plain-text
@@ -15959,8 +16627,9 @@ is not mapped, and a duplicated graph keeps the declaration for its copied
 configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
-Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
-select or clear the group. Pan with middle-drag, hold Space while left-dragging,
+Shift-click adds a node and Ctrl-click toggles one. **Select All Nodes** in the
+right-click menu, or its key (Command+A on macOS, Ctrl+A elsewhere), selects every
+node, and **Escape** clears the group. Pan with middle-drag, hold Space while left-dragging,
 or scroll with two fingers on a touchpad; pinch, the mouse wheel and
 Ctrl/Command+scroll zoom. Dragging a selected node moves
 the whole group in one undo step.
@@ -19997,8 +20666,9 @@ also source [light vertices](#bidirectional-optical-connections):
   includes the directional lights. The subpath then draws the direction `t` towards the
   light from next-event estimation's distribution: a point of a sun's disk, the delta
   direction of a directional light without a disk, or the environment's direction.
-  Reference captures importance-sample an environment map and sample a constant
-  environment uniformly; the template's scene interface samples the sphere uniformly.
+  Reference captures and the template both importance-sample an environment map
+  ([Sample the environment](#sample-the-environment)) and sample a constant
+  environment uniformly.
   These directions do not depend on the receiver, so next-event estimation at the light
   vertex `y_1` proposes the same `t` with the same density.
 - **Light disk.** Let `C` and `R` be the centre and radius of the sphere bounding the

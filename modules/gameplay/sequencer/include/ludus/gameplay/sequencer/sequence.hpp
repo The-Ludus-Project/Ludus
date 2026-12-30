@@ -223,6 +223,16 @@ TryPrepareSequence(const SequenceSource& source, const SequenceLimits& limits, P
                                                        SequenceTime time,
                                                        SequenceObjectSample& outSample) noexcept;
 
+/// Interpolate two rotation keys as a Linear span does: shortest arc, with the declared half-turn tie. Tools that
+/// insert keys inside a span use it to stay on the arc that playback follows.
+/// @param left Unit key at the start of the span.
+/// @param right Unit key at the end of the span.
+/// @param alpha Fraction of the span in [0, 1].
+/// @return Unit rotation. Pure and allocation-free.
+[[nodiscard]] foundation::math::Quaternion InterpolateSequenceRotation(foundation::math::Quaternion left,
+                                                                       foundation::math::Quaternion right,
+                                                                       foundation::float64 alpha) noexcept;
+
 /// Sample one rigid camera's pose/lens at an absolute time; retain BaseSample's metadata.
 /// Uses the same boundary/ownership rules as TryEvaluateSequenceObject. Position remains float64.
 /// A camera with physical settings resolves its lens and optics for the view from the sampled settings.

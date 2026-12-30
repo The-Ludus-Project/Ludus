@@ -1,8 +1,11 @@
 #include "internal/document_well.h"
 #include "internal/main_window.h"
+#include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/world_data_document.h"
+#include "internal/world_data_graph_host.h"
 #include "internal/world_document_data.h"
+#include "internal/world_document_screens.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/core.h>
@@ -23,13 +26,29 @@ void MainWindow::setupWorldData()
     connect(mWorldDataOrNull, &WorldDataDocument::Changed, this, &MainWindow::renderDocumentTitles);
     connect(mWorldDataOrNull, &WorldDataDocument::Changed, this, &MainWindow::RenderCapabilities);
     mWorldDocumentData.Reset(new WorldDocumentData(World_->Document(), World_));
+    mWorldScreens.Reset(new WorldDocumentScreens(*mWorldDocumentData));
+    mWorldScreens->RegisterProviders(*Renderer_->GetWorldDataHostOrNull());
     const auto followWorld = [this]() {
+        if (mWorldDataPath != World_->Path())
+        {
+            mWorldDataPath = World_->Path();
+            mWorldScreens->Reset();
+        }
         Renderer_->SetWorldDataWorld(World_->Document().Loaded() == true ? mWorldDocumentData.Get() : nullptr,
                                      World_->Path(),
-                                     World_->GetSelectedEntities());
+                                     World_->GetSelectedEntities(),
+                                     mWorldDocumentData->IsShownBy(World_->GetRenderPreview().Scene().SourceWorld));
     };
     // DocumentChanged also follows a selection change.
-    connect(World_, &WorldWorkspace::DocumentChanged, this, followWorld);
+    connect(World_, &WorldWorkspace::DocumentChanged, this, [this, followWorld]() {
+        mWorldDocumentData->FollowDocument();
+        followWorld();
+    });
+    // A scene can show an uncommitted draft, so the records follow the World state that the viewport draws.
+    connect(Renderer_, &RendererWorkspace::PreviewWorldChanged, this, [this, followWorld]() {
+        mWorldDocumentData->FollowScene(World_->GetRenderPreview().Scene().SourceWorld);
+        followWorld();
+    });
     connect(Renderer_, &RendererWorkspace::WorldEntitiesRequested, this, [this](const QStringList& entities) {
         static_cast<void>(mDocuments->OpenDocument(World_));
         static_cast<void>(World_->SelectEntities(entities));

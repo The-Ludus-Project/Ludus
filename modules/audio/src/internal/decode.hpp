@@ -2,7 +2,7 @@
 
 // Resident clip decode seam, per .kiro/specs/audio/design.md sections 2 and 9.
 // A1 declares the contract and provides a WAV/synthetic path sufficient for the
-// offline gym and tests; A2 wires the pinned private miniaudio 0.11.23 WAV/FLAC
+// offline gym and tests; A2 wires the pinned private miniaudio 0.11.26 WAV/FLAC
 // decoder behind the same signature. Decoding is a cold operation off rendering;
 // it owns the produced finite float32 PCM at the session rate and reports
 // failure explicitly (never throws). Decoded bytes are counted against the

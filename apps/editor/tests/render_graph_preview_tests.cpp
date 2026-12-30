@@ -58,6 +58,8 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_graph_binding.h"
 #include "internal/viewport_graph_capture.h"
+#include "internal/viewport_object_interaction.h"
+#include "internal/viewport_object_overlay.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
@@ -82,6 +84,7 @@
 #endif
 
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
@@ -141,6 +144,7 @@
 #include <QDateTimeEdit>
 #include <QDialog>
 #include <QDir>
+#include <QDirIterator>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -1880,7 +1884,11 @@ TEST_CASE("World viewport and Renderer canvas share graph controls with Properti
     REQUIRE(stepOrNull != nullptr);
     REQUIRE(resumeOrNull != nullptr);
     REQUIRE(inspectOrNull != nullptr);
-    const QList<QAction*> actions{pauseOrNull, stepOrNull, resumeOrNull, inspectOrNull};
+    QAction* cpuOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportStepCpu"));
+    QAction* cancelOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportCancelCpu"));
+    REQUIRE(cpuOrNull != nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    const QList<QAction*> actions{pauseOrNull, stepOrNull, cpuOrNull, cancelOrNull, resumeOrNull, inspectOrNull};
     REQUIRE(debugOrNull->actions() == actions);
     RenderGraphCanvas& canvas = workspace.GetCanvas();
     bool hasSameActions = false;
@@ -1907,6 +1915,221 @@ TEST_CASE("World viewport and Renderer canvas share graph controls with Properti
     resumeOrNull->trigger();
     CHECK(workspace.GetPreviewOrNull()->IsPaused() == false);
     CHECK(stepOrNull->isEnabled() == false);
+}
+
+namespace
+{
+void ConfirmCpuSource(QWidget& inoutOwner, bool shouldRun)
+{
+    QTimer::singleShot(0, &inoutOwner, [shouldRun]() {
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (boxOrNull != nullptr)
+        {
+            CHECK(boxOrNull->defaultButton() == boxOrNull->button(QMessageBox::Cancel));
+            for (QAbstractButton* button : boxOrNull->buttons())
+            {
+                if ((boxOrNull->buttonRole(button) == QMessageBox::AcceptRole) == shouldRun)
+                {
+                    button->click();
+                    return;
+                }
+            }
+            boxOrNull->reject();
+        }
+    });
+}
+
+void WriteCpuEvidence(QWidget& inoutWidget, const QString& name)
+{
+    const QString path = qEnvironmentVariable("LUDUS_CPU_EDITOR_EVIDENCE");
+    if (path.isEmpty() == false)
+    {
+        QCoreApplication::processEvents();
+        REQUIRE(inoutWidget.grab().save(QDir(path).filePath(name)) == true);
+    }
+}
+} // namespace
+
+TEST_CASE("CPU graph capture and stepping share the World without a GPU generation", "[editor][cpu-graph-editor]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 180000;
+    constexpr int32 VIEW_WIDTH = 192;
+    constexpr int32 VIEW_HEIGHT = 128;
+    const QString python = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    const QString tools = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    const QString sdk = qEnvironmentVariable("LUDUS_CPU_SDK");
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QString project = temporary.filePath(QStringLiteral("portable"));
+    const auto invoke = [&](const QStringList& arguments) {
+        QProcess process;
+        process.setWorkingDirectory(QDir(tools).filePath(QStringLiteral("scripts/python")));
+        process.start(python, QStringList{QStringLiteral("-m"), QStringLiteral("ludus_tools")} + arguments);
+        REQUIRE(process.waitForFinished(TIMEOUT_MILLISECONDS) == true);
+        INFO(process.readAllStandardError().toStdString());
+        REQUIRE(process.exitCode() == 0);
+    };
+    if (sdk.isEmpty() == false)
+    {
+        invoke({QStringLiteral("project"),
+                QStringLiteral("create"),
+                project,
+                QStringLiteral("--name"),
+                QStringLiteral("CpuEditor"),
+                QStringLiteral("--sdk"),
+                sdk});
+    }
+    const QString folder = QDir(project).filePath(QStringLiteral("graphs"));
+    REQUIRE(QDir().mkpath(folder) == true);
+    const auto makeGraph = [&](const QString& name) {
+        const QString package = QDir(folder).filePath(name);
+        invoke({QStringLiteral("render-graph"),
+                QStringLiteral("new"),
+                package,
+                QStringLiteral("--template"),
+                name,
+                QStringLiteral("--renderer-static"),
+                QStringLiteral("--output"),
+                QStringLiteral("offscreen"),
+                QStringLiteral("--profiles"),
+                QStringLiteral("spirv")});
+        return QDir(package).filePath(QStringLiteral("main.lurender.json"));
+    };
+    const QString starter = makeGraph(QStringLiteral("secondary-ray-starter"));
+    const QString hardware = makeGraph(QStringLiteral("visibility-secondary-rays"));
+    const auto readSources = [&]() {
+        QMap<QString, QByteArray> sources;
+        QDirIterator files(folder, QDir::Files, QDirIterator::Subdirectories);
+        while (files.hasNext() == true)
+        {
+            QFile file(files.next());
+            REQUIRE(file.open(QIODevice::ReadOnly) == true);
+            sources.insert(file.fileName(), file.readAll());
+        }
+        return sources;
+    };
+    const QMap<QString, QByteArray> original = readSources();
+    RenderPreview source;
+    source.Resize(VIEW_WIDTH, VIEW_HEIGHT);
+    REQUIRE(source.SetScene(MakeScene({1, 1, 1, 1})) == true);
+    source.Orbit(30, 0);
+    renderer::ViewDescription chosen;
+    QString error;
+    REQUIRE(source.DescribeConventionalView(VIEW_WIDTH, VIEW_HEIGHT, chosen, error) == true);
+    const uint64 camera = source.GetCameraRevision();
+    RendererWorkspace workspace({python, {}, tools});
+    workspace.SetProject(project, 1);
+    workspace.SetLivePreview(false);
+    if (sdk.isEmpty() == true)
+    {
+        RenderGraphBuildSettings settings;
+        settings.ShouldOverrideTools = true;
+        settings.Tools.Helper = QStringLiteral(LUDUS_EDITOR_TEST_RENDER_GRAPH_HELPER);
+        settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+        workspace.SetBuildSettings(settings);
+    }
+    workspace.SetPreviewSource(&source);
+    REQUIRE(workspace.OpenGraph(starter) == true);
+    RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    REQUIRE(preview.IsAttached() == false);
+    QAction* stepOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportStepCpu"));
+    QAction* cancelOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportCancelCpu"));
+    QPlainTextEdit* valuesOrNull = workspace.findChild<QPlainTextEdit*>(QStringLiteral("viewportPixelValues"));
+    REQUIRE(stepOrNull != nullptr);
+    REQUIRE(cancelOrNull != nullptr);
+    REQUIRE(valuesOrNull != nullptr);
+    preview.SetPaused(true);
+    const auto waitForStep = [&]() {
+        REQUIRE(QTest::qWaitFor([&]() { return stepOrNull->isEnabled(); }, TIMEOUT_MILLISECONDS) == true);
+    };
+    ConfirmCpuSource(workspace, false);
+    stepOrNull->trigger();
+    CHECK(preview.GetImage().isNull() == true);
+    CHECK(cancelOrNull->isVisible() == false);
+    ConfirmCpuSource(workspace, true);
+    stepOrNull->trigger();
+    INFO(valuesOrNull->toPlainText().toStdString());
+    REQUIRE(cancelOrNull->isVisible() == true);
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("Compiling")) == true);
+    waitForStep();
+    INFO(valuesOrNull->toPlainText().toStdString());
+    REQUIRE(preview.HasCpuStep() == true);
+    REQUIRE(preview.GetImage().size() == QSize(VIEW_WIDTH, VIEW_HEIGHT));
+    renderer::ViewDescription presented;
+    REQUIRE(preview.TryGetPresentedView(presented) == true);
+    CHECK(presented.WorldToClip == chosen.WorldToClip);
+    CHECK(preview.GetImage().pixelColor(0, 0) != preview.GetImage().pixelColor(VIEW_WIDTH / 2, VIEW_HEIGHT / 2));
+    CHECK(preview.GetPresentedRender().Serial == 1);
+    CHECK(preview.GetPresentedRender().Revision == source.GetWorldRevision());
+    preview.InspectPixel({0.5, 0.5});
+    const QString report = preview.GetPixelReport();
+    INFO(report.toStdString());
+    CHECK(report.contains(QStringLiteral("Main/color")) == true);
+    CHECK(report.contains(QStringLiteral("RGBA8Unorm")) == true);
+    CHECK(report.contains(QStringLiteral("Depth32Float")) == true);
+    CHECK(report.contains(QStringLiteral("Main/transport/visibility")) == true);
+    CHECK(report.contains(QStringLiteral("B 255")) == true);
+    valuesOrNull->window()->resize(780, 340);
+    WriteCpuEvidence(*valuesOrNull->window(), QStringLiteral("step.png"));
+    stepOrNull->trigger();
+    waitForStep();
+    REQUIRE(preview.GetPresentedRender().Serial == 2);
+    const QImage previous = preview.GetImage();
+    ReferenceCaptureWindow capture(&source);
+    capture.SetProjectGraph(&workspace);
+    QComboBox* choiceOrNull = capture.findChild<QComboBox*>(QStringLiteral("referenceSource"));
+    QSpinBox* sizeOrNull = capture.findChild<QSpinBox*>(QStringLiteral("referenceLongSide"));
+    REQUIRE(choiceOrNull != nullptr);
+    REQUIRE(sizeOrNull != nullptr);
+    choiceOrNull->setCurrentIndex(CAPTURE_SOURCE_CPU_INDEX);
+    sizeOrNull->setValue(VIEW_WIDTH);
+    capture.show();
+    QSignalSpy completed(&capture, &ReferenceCaptureWindow::CaptureFinished);
+    ConfirmCpuSource(capture, true);
+    REQUIRE(capture.StartCapture() == true);
+    REQUIRE(completed.wait(TIMEOUT_MILLISECONDS) == true);
+    INFO(capture.GetStatusText().toStdString());
+    REQUIRE(capture.GetImage() == previous);
+    const QString file = temporary.filePath(QStringLiteral("frame.png"));
+    REQUIRE(capture.SaveCapture(file, error) == true);
+    CHECK(QImage(file).convertToFormat(previous.format()) == previous);
+    WriteCpuEvidence(capture, QStringLiteral("capture.png"));
+    ConfirmCpuSource(capture, true);
+    REQUIRE(capture.StartCapture() == true);
+    capture.StopCapture();
+    REQUIRE(completed.wait(TIMEOUT_MILLISECONDS) == true);
+    CHECK(capture.GetStatusText().contains(QStringLiteral("cancelled")) == true);
+    CHECK(capture.GetImage() == previous);
+    CHECK(source.GetCameraRevision() == camera);
+
+    // A camera edit invalidates the history. Cancelling this new build keeps the displayed camera and texels.
+    source.Orbit(30, 0);
+    REQUIRE(source.GetCameraRevision() != camera);
+    ConfirmCpuSource(workspace, true);
+    stepOrNull->trigger();
+    REQUIRE(cancelOrNull->isVisible() == true);
+    cancelOrNull->trigger();
+    waitForStep();
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("cancelled")) == true);
+    REQUIRE(preview.TryGetPresentedView(presented) == true);
+    CHECK(presented.WorldToClip == chosen.WorldToClip);
+    CHECK(preview.GetImage() == previous);
+
+    REQUIRE(workspace.OpenGraph(hardware) == true);
+    ConfirmCpuSource(workspace, true);
+    stepOrNull->trigger();
+    CHECK(preview.GetImage() == previous);
+    waitForStep();
+    INFO(valuesOrNull->toPlainText().toStdString());
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("hardware_ray_queries")) == true);
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("ComputeBvh")) == true);
+    CHECK(preview.GetImage() == previous);
+    WriteCpuEvidence(*valuesOrNull->window(), QStringLiteral("rejection.png"));
+    preview.InspectPixel({0.5, 0.5});
+    CHECK(preview.GetPixelReport() == report);
+    CHECK(readSources() == original);
+    CHECK(preview.IsAttached() == false);
+    workspace.SetPreviewSource(nullptr);
 }
 
 TEST_CASE("Paused World graph steps exactly once and probes the published attachments",
@@ -6211,6 +6434,19 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
     {
         REQUIRE(world.grab().save(capture) == true);
     }
+    // While a monitor frame is open, the primary graph and other captures must both yield.
+    const uint64 revisionBeforeMonitor = preview->GetPresentedRevision();
+    submitted.clear();
+    source.SetMonitorSubmissionOpen(true);
+    CHECK(source.HasOpenViewportSubmission() == true);
+    source.Orbit(1, 0);
+    workspace.ServicePreview();
+    QTest::qWait(PAUSE_OBSERVATION_MILLISECONDS);
+    CHECK(submitted.count() == 0);
+    source.SetMonitorSubmissionOpen(false);
+    CHECK(source.HasActiveGpuCapture() == false);
+    REQUIRE(waitFor([&]() { return preview->GetPresentedRevision() > revisionBeforeMonitor; }) == true);
+
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
@@ -7721,7 +7957,9 @@ TEST_CASE("Undoing deletion of the last imported entity restores its viewport fr
     QTimer::singleShot(0, []() {
         QMessageBox* confirmationOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(confirmationOrNull != nullptr);
-        confirmationOrNull->button(QMessageBox::Yes)->click();
+        QPushButton* removeOrNull = confirmationOrNull->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+        REQUIRE(removeOrNull != nullptr);
+        removeOrNull->click();
     });
     deleteOrNull->trigger();
     REQUIRE(QTest::qWaitFor([&world]() { return world.CanUndo() == true; }, TIMEOUT_MILLISECONDS) == true);
@@ -8147,6 +8385,209 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
 }
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
+TEST_CASE("Virtual Camera replays the open World without changing its primary viewport",
+          "[editor][render-graph][world-graph][virtual-camera][gpu]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const std::string_view level = ludus::world_demo::ExampleLevel();
+    const QString path = QFileInfo(WriteBytes(project,
+                                              QStringLiteral("room.world.json"),
+                                              QByteArray(level.data(), static_cast<qsizetype>(level.size()))))
+                             .canonicalFilePath();
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    world.SetProject(project.path(), 1);
+    world.resize(1440, 760);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    world.ResumePreview();
+    PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    // Shared-device viewports present textures directly and never populate WorldGraphView's CPU image.
+    const auto waitForFrame = [&](uint64 afterRevision) {
+        return QTest::qWaitFor(
+            [&]() {
+                workspace.ServicePreview();
+                if (graphOrNull->GetPresentedRevision() <= afterRevision)
+                {
+                    return false;
+                }
+                if (graphOrNull->HasGpuFrame() == true)
+                {
+                    // A covered window may not get a display tick until the test requests a draw.
+                    QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+                    if (windowOrNull != nullptr)
+                    {
+                        static_cast<void>(windowOrNull->grabWindow());
+                    }
+                    const uint64 serial = graphOrNull->GetDisplayFrames().GetLatestSerial();
+                    return serial != 0 && viewportOrNull->GetPresentedGraphFrameSerial() == serial;
+                }
+                return viewportOrNull->HasRetainedGraphFrame();
+            },
+            TIMEOUT_MILLISECONDS);
+    };
+    REQUIRE(waitForFrame(0) == true);
+    const uint64 beforePerspective = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().SetOrthographic(false);
+    world.GetRenderPreview().Zoom(-5);
+    REQUIRE(waitForFrame(beforePerspective) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    const bool shouldTrack = qEnvironmentVariableIsSet("LUDUS_EDITOR_TRACKER_LOOPBACK");
+    if (shouldTrack == true)
+    {
+        const QByteArray identity = world.GetRenderPreview().Scene().Identity;
+        QTreeWidget* entitiesOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+        REQUIRE(entitiesOrNull != nullptr);
+        const QString player = world.Document().FindEntityKey(QStringLiteral("player-start"));
+        for (int32 row = 0; row < entitiesOrNull->topLevelItemCount(); ++row)
+        {
+            if (entitiesOrNull->topLevelItem(row)->data(0, Qt::UserRole).toString() == player)
+            {
+                entitiesOrNull->setCurrentItem(entitiesOrNull->topLevelItem(row));
+            }
+        }
+        QLineEdit* positionOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+        REQUIRE(positionOrNull != nullptr);
+        positionOrNull->setFocus();
+        positionOrNull->selectAll();
+        QTest::keyClicks(positionOrNull, QStringLiteral("-3"));
+        REQUIRE(world.Apply() == true);
+        REQUIRE(QTest::qWaitFor([&]() { return world.GetRenderPreview().Scene().Identity != identity; },
+                                TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(world.CanUndo() == true);
+        REQUIRE(world.Dirty() == true);
+        entitiesOrNull->clearSelection();
+        entitiesOrNull->setCurrentItem(nullptr);
+    }
+#    endif
+    const QJsonObject navigation = world.GetRenderPreview().Navigation();
+    const bool isInitiallyDirty = world.Dirty();
+    const uint64 revision = world.GetRenderPreview().GetWorldRevision();
+    QAction* replayOrNull = viewportOrNull->findChild<QAction*>(QStringLiteral("viewportVirtualCamera"));
+    REQUIRE(replayOrNull != nullptr);
+    replayOrNull->trigger();
+    QDialog* monitorOrNull = viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay"));
+    REQUIRE(monitorOrNull != nullptr);
+    QLabel* imageOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("virtualCameraImage"));
+    REQUIRE(imageOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->pixmap().isNull() == false; },
+                            TIMEOUT_MILLISECONDS) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    QProcess tracker;
+    if (shouldTrack == true)
+    {
+        QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
+        QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
+        QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
+        REQUIRE(pairOrNull != nullptr);
+        REQUIRE(informationOrNull != nullptr);
+        REQUIRE(approveOrNull != nullptr);
+        REQUIRE(calibrateOrNull != nullptr);
+        pairOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("One-use key")); },
+                                TIMEOUT_MILLISECONDS) == true);
+        const QString offer = informationOrNull->text();
+        const QByteArray port = offer.section(QStringLiteral("Port "), 1).section(QLatin1Char(' '), 0, 0).toUtf8();
+        const QByteArray key = offer.section(QLatin1Char(' '), -1).toUtf8();
+        tracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
+                      {QStringLiteral("--simulate-tracker")});
+        REQUIRE(tracker.waitForStarted() == true);
+        tracker.write(port + '\n' + key + '\n');
+        tracker.closeWriteChannel();
+        REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        approveOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        calibrateOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("age p50/p95")); },
+                                TIMEOUT_MILLISECONDS) == true);
+    }
+#    endif
+    const QImage first = imageOrNull->pixmap().toImage();
+    const bool hasMoved = QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
+                                          TIMEOUT_MILLISECONDS);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == true && hasMoved == false)
+    {
+        QLabel* statusOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        REQUIRE(statusOrNull != nullptr);
+        FAIL_CHECK(statusOrNull->text().toUtf8().constData());
+    }
+#    endif
+    REQUIRE(hasMoved == true);
+    CHECK(world.GetRenderPreview().Navigation() == navigation);
+    CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
+    CHECK(world.Dirty() == isInitiallyDirty);
+    // Move only the observer back and to one side so the monitor's frustum fits in the World view.
+    const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().Orbit(215, 95);
+    world.GetRenderPreview().Zoom(-7);
+    world.GetRenderPreview().Pan(-100, -25);
+    REQUIRE(waitForFrame(beforeOrbit) == true);
+    // This World has no selection, so the camera is the only source of outline segments.
+    const auto countOutlineLines = [&]() {
+        ViewportObjectOverlay overlay;
+        viewportOrNull->GetObjectInteraction().BuildOverlay(viewportOrNull->GetInteractionFrame(), overlay);
+        return overlay.OutlineLinesPixel.GetSize();
+    };
+    if (PreviewViewport::CanPresent() == true)
+    {
+        constexpr usize FRUSTUM_EDGES = 12;
+        REQUIRE(countOutlineLines() == FRUSTUM_EDGES);
+    }
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+    if (captureDirectory.isEmpty() == false)
+    {
+        INFO("Use a native display for the World overlay. Qt's offscreen platform disables interaction.");
+        REQUIRE(PreviewViewport::CanPresent() == true);
+        QImage overview;
+        if (graphOrNull->HasGpuFrame() == true)
+        {
+            QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+            REQUIRE(windowOrNull != nullptr);
+            overview = windowOrNull->grabWindow();
+        }
+        else
+        {
+            overview = viewportOrNull->grab().toImage();
+        }
+        REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
+        REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+    }
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == true)
+    {
+        REQUIRE(world.CanUndo() == true);
+        REQUIRE(world.Dirty() == true);
+        world.Undo();
+        REQUIRE(world.CanUndo() == false);
+        world.SetProject(project.path(), 2);
+        REQUIRE(QTest::qWaitFor([&]() { return tracker.state() == QProcess::NotRunning; }, TIMEOUT_MILLISECONDS) ==
+                true);
+        CHECK(tracker.exitCode() == 0);
+        CHECK(world.findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
+        return;
+    }
+#    endif
+    monitorOrNull->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(countOutlineLines() == 0);
+    CHECK(viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
+}
+
 TEST_CASE("Reference capture window offers the render graph source once the viewport requests its graph",
           "[editor][render-graph][world-graph][reference-capture]")
 {
@@ -11178,7 +11619,7 @@ TEST_CASE("A viewport graph capture decodes its generation's capture profile in 
 }
 
 TEST_CASE("The viewport names the check that turned graph pixels magenta",
-          "[editor][render-graph][render-graph-failures]")
+          "[editor][render-graph][render-graph-failures][graph-failure-text]")
 {
     DeviceFixture device;
     if (device.IsAvailable == false)
@@ -11224,16 +11665,26 @@ TEST_CASE("The viewport names the check that turned graph pixels magenta",
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     preview.SetExtraction(extraction);
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_POLYGONAL_LIGHT_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const auto tickUntil = [&](const auto& isReady, int64 timeout) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < timeout)
+        {
+            preview.Tick();
+            QApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return timer.elapsed();
+    };
+    // A software adapter first compiles the package's ray kernels, for a time that varies several-fold between runs.
+    constexpr int64 FIRST_FRAME_TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+    const int64 firstFrameMilliseconds =
+        tickUntil([&]() { return preview.GetPresentedGeneration() != 0; }, FIRST_FRAME_TIMEOUT_MILLISECONDS);
     // The preview reads the failure summaries about twice a second, one ray pass at a time.
     constexpr int64 FAILURE_TIMEOUT_MILLISECONDS = 150000;
-    QElapsedTimer timer;
-    timer.start();
-    while (preview.GetFailureText().isEmpty() == true && timer.elapsed() < FAILURE_TIMEOUT_MILLISECONDS)
-    {
-        preview.Tick();
-        QApplication::processEvents();
-        QThread::msleep(1);
-    }
+    const int64 failureMilliseconds =
+        tickUntil([&]() { return preview.GetFailureText().isEmpty() == false; }, FAILURE_TIMEOUT_MILLISECONDS);
+    CAPTURE(firstFrameMilliseconds, failureMilliseconds);
     INFO(preview.GetStatus().toStdString());
     REQUIRE(preview.GetFailureText().isEmpty() == false);
     CHECK(preview.GetFailureText().contains(QStringLiteral("visibility_queries")) == true);
@@ -11558,7 +12009,9 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
     QTimer::singleShot(0, &world, []() {
         QMessageBox* confirmationOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(confirmationOrNull != nullptr);
-        confirmationOrNull->button(QMessageBox::Yes)->click();
+        QPushButton* removeOrNull = confirmationOrNull->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+        REQUIRE(removeOrNull != nullptr);
+        removeOrNull->click();
     });
     deleteOrNull->trigger();
     REQUIRE(waitFor([&]() {
@@ -11657,7 +12110,7 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
 }
 
 TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport resize",
-          "[editor][render-graph][world-graph][atmosphere][fog]")
+          "[editor][render-graph][world-graph][world-fog][atmosphere][fog]")
 {
     rhi::Shutdown();
     QTemporaryDir project;
@@ -11724,10 +12177,20 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
     REQUIRE(waitForFrame([&]() { return source.HasDevice() == true && source.Scene().Identity.isEmpty() == false; }) ==
             true);
     source.SetExposureMode(ViewportExposureMode::Graph);
+    const bool isEvidence = qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE");
+    // Linux CI draws on a software Vulkan device. A 1080p fog frame there outlasted the preview's 10 s producer
+    // deadline on every retry (batch 52436951882), so the journey draws at the viewport's own size and resizes by
+    // aspect ratio.
+#if defined(Q_OS_LINUX)
+    const bool shouldUseFixedSizes = isEvidence;
+#else
+    constexpr bool shouldUseFixedSizes = true;
+#endif
+    const QString windowSize = shouldUseFixedSizes == true ? QStringLiteral("720p") : QStringLiteral("16:9");
+    const QString exteriorSize = shouldUseFixedSizes == true ? QStringLiteral("1080p") : QStringLiteral("21:9");
     const auto capture = [&](const QString& name,
                              int32 eyeZ,
                              const QString& size,
-                             int32 height,
                              float32 extinction = 0,
                              float32 stride = 0,
                              const ludus::testing::FogProbe* probeOrNull = nullptr) {
@@ -11750,6 +12213,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             REQUIRE(source.SetScene(control) == true);
         }
         sizeOrNull->setCurrentIndex(index);
+        const QSize drawable = source.GetDrawableSize();
         QJsonObject navigation = source.Navigation();
         navigation.insert(QStringLiteral("camera"), QString{});
         const float32 x = probeOrNull == nullptr ? 0 : probeOrNull->EyeX;
@@ -11771,7 +12235,7 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
                                                          : view.Atmosphere.Fog.LocalExtinctionPerMetre > 0) &&
                    (graphOrNull->HasGpuFrame() == true ? viewportOrNull->GetPresentedGraphFrameSerial() ==
                                                              graphOrNull->GetDisplayFrames().GetLatestSerial()
-                                                       : graphOrNull->GetImage().height() == height);
+                                                       : graphOrNull->GetImage().size() == drawable);
         };
         const bool isPresented = waitForFrame(hasPresented);
         CAPTURE(revision,
@@ -11794,23 +12258,36 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
         REQUIRE(viewportOrNull->GetScreenshotError().isEmpty() == true);
         REQUIRE(viewportOrNull->GetScreenshotPath() == path);
         const QImage image(path);
-        REQUIRE(image.height() == height);
+        REQUIRE(image.size() == drawable);
         return image;
     };
-    const QImage window = capture(QStringLiteral("window.png"), 0, QStringLiteral("720p"), 720);
-    const QImage exterior = capture(QStringLiteral("exterior.png"), -5, QStringLiteral("1080p"), 1080);
+    const QImage window = capture(QStringLiteral("window.png"), 0, windowSize);
+    const QImage exterior = capture(QStringLiteral("exterior.png"), -5, exteriorSize);
+    CHECK(exterior.height() != window.height());
+    if (shouldUseFixedSizes == true)
+    {
+        CHECK(window.size() == QSize(1280, 720));
+        CHECK(exterior.size() == QSize(1920, 1080));
+    }
     CHECK(exterior.pixelColor(exterior.width() / 2, exterior.height() / 2) !=
           window.pixelColor(window.width() / 2, window.height() / 2));
-    CHECK(capture(QStringLiteral("returned.png"), 0, QStringLiteral("720p"), 720) == window);
-    for (const float32 extinction : {0.0F, 0.00001F, 0.15F, 2.0F})
+    CHECK(capture(QStringLiteral("returned.png"), 0, windowSize) == window);
+    // The renderer's repartitioning case checks every extinction against its analytic value. One of them shows here
+    // that the viewport presents the same result; the evidence capture still draws them all.
+    constexpr float32 PRESENTED_EXTINCTION = 0.15F;
+    for (const float32 extinction : {0.0F, 0.00001F, PRESENTED_EXTINCTION, 2.0F})
     {
+        if (isEvidence == false && extinction != PRESENTED_EXTINCTION)
+        {
+            continue;
+        }
         int32 first = 0;
         for (const float32 stride : {7.0F, 1.0F, 2.0F})
         {
             const QString path = QStringLiteral("partition-%1-%2.png")
                                      .arg(static_cast<float64>(extinction))
                                      .arg(static_cast<float64>(stride));
-            const QImage image = capture(path, 0, QStringLiteral("720p"), 720, extinction, stride);
+            const QImage image = capture(path, 0, windowSize, extinction, stride);
             const int32 green = image.pixelColor(image.width() / 2, image.height() / 2).green();
             if (stride == 7)
             {
@@ -11820,12 +12297,12 @@ TEST_CASE("Saved World fog survives a window crossing, camera cut and viewport r
             CHECK(std::abs(first - green) <= 1);
         }
     }
-    if (qEnvironmentVariableIsSet("LUDUS_EDITOR_FOG_CAPTURE") == true)
+    if (isEvidence == true)
     {
         int32 index = 0;
         const auto captureProbe = [&](const ludus::testing::FogProbe& probe) {
             const QString path = QStringLiteral("probe-%1.png").arg(++index);
-            const QImage image = capture(path, probe.EyeZ, QStringLiteral("720p"), 720, probe.Extinction, 0, &probe);
+            const QImage image = capture(path, probe.EyeZ, windowSize, probe.Extinction, 0, &probe);
             return image.isNull() == false;
         };
         REQUIRE(ludus::testing::CheckFogProbes(captureProbe) == true);

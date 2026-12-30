@@ -12,6 +12,10 @@ on:
         description: Stable main commit captured with this candidate.
         required: true
         type: string
+      compile_only:
+        description: Compile the runtime and Editor with MSVC and run nothing.
+        type: boolean
+        default: false
   # Integration PRs keep the inexpensive admission checks only; every batch
   # runs this lane before promotion. Dispatch it on a task branch when a
   # Windows change needs evidence before it reaches develop.
@@ -19,6 +23,10 @@ on:
     inputs:
       editor_only:
         description: Run the Windows editor and hosted Play acceptance lanes only.
+        type: boolean
+        default: false
+      compile_only:
+        description: Compile the runtime and Editor with MSVC and run nothing.
         type: boolean
         default: false
       ninja_only:
@@ -36,7 +44,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.ninja_only && '-ninja' || inputs.runtime_asan_only && '-runtime-asan' || inputs.runtime_sdk_development_only && '-runtime-sdk-development' || inputs.editor_only && '-editor' || '' }}
+  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.compile_only && '-compile' || inputs.ninja_only && '-ninja' || inputs.runtime_asan_only && '-runtime-asan' || inputs.runtime_sdk_development_only && '-runtime-sdk-development' || inputs.editor_only && '-editor' || '' }}
   cancel-in-progress: false
 env:
   CI: "true"
@@ -61,7 +69,8 @@ jobs:
       matrix:
         # The full batch includes both editor modes and every installed runtime flavor.
         include: >-
-          ${{ fromJSON(inputs.ninja_only && '[{"generator":"Ninja"}]' ||
+          ${{ fromJSON(inputs.compile_only && '[{"generator":"Compile"}]' ||
+          inputs.ninja_only && '[{"generator":"Ninja"}]' ||
           inputs.runtime_asan_only && '[{"generator":"MSVC ASan"}]' ||
           inputs.runtime_sdk_development_only &&
           '[{"generator":"Runtime SDK","flavor":"Development","configuration":"RelWithDebInfo","preset":"windows-msvc-runtime-sdk"}]' ||
@@ -131,7 +140,7 @@ jobs:
         run: python scripts/shader-probe bootstrap
       - name: Prepare the Windows runtime dependencies
         id: windows-runtime-dependencies
-        if: matrix.generator == 'Ninja' || (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan') || matrix.generator == 'MSVC ASan'
+        if: matrix.generator == 'Compile' || matrix.generator == 'Ninja' || (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan') || matrix.generator == 'MSVC ASan'
         run: |
           $env:PATH = "$PWD/out/host-tools/venv/Scripts;$env:PATH"
           $env:LUDUS_WINDOWS_DEPENDENCIES = "$PWD/out/windows-msvc-probe/runtime-dependencies"
@@ -139,6 +148,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'HarfBuzz recipe export failed' }
           conan install --requires=harfbuzz/14.5.1 --requires=catch2/3.4.0 --lockfile conan.lock --lockfile-partial --profile:host config/conan/profiles/windows-msvc-probe-x86_64 --profile:build config/conan/profiles/windows-msvc-probe-x86_64 --settings:host build_type=RelWithDebInfo --settings:build build_type=Release --build=missing -o 'freetype/*:shared=False' -o 'freetype/*:with_png=False' -o 'freetype/*:with_zlib=False' -o 'freetype/*:with_brotli=False' -o 'freetype/*:with_bzip2=False' -g CMakeDeps --output-folder $env:LUDUS_WINDOWS_DEPENDENCIES
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime dependencies failed to install' }
+      # One tree holds what the Ninja and Editor lanes build separately, so a merge's MSVC errors
+      # appear together (docs/development/continuous-integration.md#checks-after-a-merge).
+      - name: Compile the Windows runtime, Editor and their tests
+        if: matrix.generator == 'Compile'
+        run: |
+          $env:PATH = "$PWD/out/host-tools/venv/Scripts;$env:PATH"
+          python scripts/script-provider bootstrap
+          if ($LASTEXITCODE -ne 0) { throw 'Luau host tool bootstrap failed' }
+          # Configuring the Behavior targets reads the cooked fixtures.
+          python scripts/script-provider cook
+          if ($LASTEXITCODE -ne 0) { throw 'Behavior fixture cook failed' }
+          python -m pip install --disable-pip-version-check aqtinstall==3.3.0
+          if ($LASTEXITCODE -ne 0) { throw 'Qt installer setup failed' }
+          python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --outputdir "$PWD/out/qt" --archives qtbase qtdeclarative
+          if ($LASTEXITCODE -ne 0) { throw 'Qt setup failed' }
+          $qt = "$PWD/out/qt/6.8.3/msvc2022_64"
+          $env:PATH = "$qt/bin;$env:PATH"
+          $env:LUDUS_WINDOWS_DEPENDENCIES = "$PWD/out/windows-msvc-probe/runtime-dependencies;$qt"
+          python tests/build_contract/windows_compile.py
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows compile failed' }
       - name: Build and exercise the Windows source runtime on WARP
         if: matrix.generator == 'Ninja' || matrix.generator == 'MSVC ASan'
         run: |
@@ -443,7 +472,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   windows:
-    if: ${{ !inputs.ninja_only && !inputs.runtime_asan_only && !inputs.runtime_sdk_development_only && !inputs.editor_only }}
+    if: ${{ !inputs.compile_only && !inputs.ninja_only && !inputs.runtime_asan_only && !inputs.runtime_sdk_development_only && !inputs.editor_only }}
     name: Windows Direct3D 12 bring-up
     runs-on: windows-2022
     timeout-minutes: 60

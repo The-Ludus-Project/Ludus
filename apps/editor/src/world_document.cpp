@@ -43,6 +43,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
+#include <QHash>
 #include <QJsonDocument>
 #include <QSet>
 #include <QUuid>
@@ -869,6 +870,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(voxelComponent);
+            QByteArray humanBytes;
+            QJsonObject humanComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("generated_human.component.json"), humanBytes, error) == false ||
+                Decode(humanBytes, MAX_SCHEMA_BYTES, humanComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(humanComponent);
             QByteArray fieldBytes;
             QJsonObject fieldComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("distance_field.component.json"), fieldBytes, error) == false ||
@@ -1256,6 +1265,35 @@ QString WorldDocument::GetEntityLabel(const QJsonObject& entity) const
 {
     return entity.value(GetLabelMember(HasUuidRecords())).toString();
 }
+QStringList WorldDocument::GetEntityChoiceNames(const QList<QJsonObject>& entities) const
+{
+    QStringList names;
+    QStringList labels;
+    for (const QJsonObject& entity : entities)
+    {
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        const QString label = GetEntityLabel(entity);
+        names.append(name.isEmpty() == true ? label : name);
+        labels.append(label);
+    }
+    return MakeChoiceNames(names, labels);
+}
+QStringList MakeChoiceNames(const QStringList& names, const QStringList& labels)
+{
+    LUDUS_ASSERT(names.size() == labels.size());
+    QHash<QString, foundation::int32> nameCounts;
+    for (const QString& name : names)
+    {
+        ++nameCounts[name];
+    }
+    QStringList choices;
+    choices.reserve(names.size());
+    for (qsizetype i = 0; i < names.size(); ++i)
+    {
+        choices.append(nameCounts.value(names[i]) > 1 ? QStringLiteral("%1 (%2)").arg(names[i], labels[i]) : names[i]);
+    }
+    return choices;
+}
 QString WorldDocument::FindEntityKey(const QString& label) const
 {
     for (const QJsonValue value : Draft_.value(QStringLiteral("entities")).toArray())
@@ -1604,6 +1642,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
     const QString apertureComponent = GetApertureComponentId();
     const QString mediumComponent = GetAbsorbingMediumComponentId();
     QString mediumName;
+    foundation::usize analyticCount = 0;
     QString detectorName;
     bool hasAuthoredTerrainPayload = false;
     bool hasAuthoredNumberList = false;
@@ -1689,6 +1728,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                         QStringLiteral("%1: choose Planar Mask or remove its construction.")
                             .arg(e.value(QStringLiteral("name")).toString()));
         }
+        WorldScreenMasks masks;
         if (hasConstruction == true ||
             (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true &&
              IsWorldPlanarMask(analytic) == true))
@@ -1696,7 +1736,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
             graphics::renderer::PlanarMask unusedMask;
             const bool isValid = hasConstruction == true ? ReadWorldPlanarScreen(analytic.value(WORLD_PLANAR_SCREEN),
                                                                                  mPlanarScreens,
-                                                                                 unusedMask,
+                                                                                 masks,
                                                                                  error,
                                                                                  outScreensOrNull)
                                                          : ReadWorldPlanarMask(analytic, unusedMask, error);
@@ -1704,6 +1744,18 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
             {
                 error = QStringLiteral("%1: %2").arg(e.value(QStringLiteral("name")).toString(), error);
                 return false;
+            }
+        }
+        if (HasBuiltInSchema() == true && analytic.value(QStringLiteral("enabled")).toBool() == true)
+        {
+            analyticCount += masks.isEmpty() == true ? 1 : static_cast<foundation::usize>(masks.size());
+            if (analyticCount > content::scene_format::MAX_ANALYTIC_SURFACES)
+            {
+                return Fail(error,
+                            QStringLiteral("World needs %1 analytic surfaces, limit %2. Reduce the screen count or "
+                                           "disable another surface.")
+                                .arg(analyticCount)
+                                .arg(content::scene_format::MAX_ANALYTIC_SURFACES));
             }
         }
         const QJsonObject detector = components.value(GetVirtualDetectorComponentId()).toObject();

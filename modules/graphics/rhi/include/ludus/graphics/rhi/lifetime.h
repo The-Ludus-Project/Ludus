@@ -128,6 +128,8 @@ private:
     /// Grants private registry access to this request incarnation.
     friend struct internal::LifetimeAccess;
 };
+/// Native staging row alignment for portable RGBA8 updates and readbacks.
+inline constexpr foundation::usize STAGING_ROW_ALIGNMENT_BYTES = 256;
 /// Top-left texel rectangle in one allocated 2D mip; all dimensions are in pixels.
 struct TextureRegion final
 {

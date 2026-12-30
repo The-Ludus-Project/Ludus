@@ -565,6 +565,7 @@ SCENE_RESOURCE_HALF_PLANE_QUERIES = 128
 SCENE_RESOURCE_FIELD_QUERIES = 256
 # The linked "Analytic" provider intersects planar masks.
 SCENE_RESOURCE_PLANAR_MASK_QUERIES = 512
+SCENE_RESOURCE_CONTOUR_QUERIES = 1024
 RESOURCE_FIELD_COUNT = 9
 RESOURCE_RECORD_BYTES = RESOURCE_FIELD_COUNT * 4
 PASS_RECORD_BYTES = 26 * 4
@@ -730,7 +731,7 @@ def validate_forward_passes(passes, is_clustered, configuration):
                   'Capability', configuration, 'forward-lit requires opaque color passes with the complete Scene bundle')
 
 
-def _runtime_contents(path, configuration, dropped_exports=()):
+def _runtime_contents(path, configuration, dropped_exports=(), *, runtime_profile=None):
     """Lower one verified static generation into numeric plan records and stage artifacts.
 
     Shared by the compiled-header and runtime-package emitters, so both carry the
@@ -740,6 +741,16 @@ def _runtime_contents(path, configuration, dropped_exports=()):
     package = build.verify_package(path)
     build.require(package['id'] == 'RendererStaticBuild', 'Configuration', package['id'],
                   'use an explicitly authored --renderer-static build manifest')
+    # Thanks to Christophe Riccio, “Stripping scriptable shader variants” (Unity, “Shader build pipeline”),
+    # https://unity.com/blog/engine-platform/stripping-scriptable-shader-variants
+    # Select the player's API after full build verification, before deriving layouts and recipe keys.
+    # A graph's current view cannot tell us which features the player will need.
+    if runtime_profile is not None:
+        build.require(runtime_profile in package['profiles'], 'Configuration', runtime_profile,
+                      f'Add "{runtime_profile}" to the graph profiles and rebuild before packaging.')
+        package = {**package, 'profiles': [runtime_profile],
+                   'programs': [program for program in package['programs'] if program['profile'] == runtime_profile],
+                   'recipes': [recipe for recipe in package['recipes'] if recipe['profile'] == runtime_profile]}
     if dropped_exports:
         package = {**package, 'plans': [strip_exports(plan, dropped_exports) if plan['configuration'] == configuration
                                         else plan for plan in package['plans']]}
@@ -1308,6 +1319,7 @@ def _emit_runtime(path, destination, *, configuration='Default', name='DefaultGr
         lines.append('    result.HasAnalyticQueries = true;')
         lines.append('    result.HasHalfPlaneQueries = true;')
         lines.append('    result.HasPlanarMaskQueries = true;')
+        lines.append('    result.HasContourQueries = true;')
     # Generated headers always link the current ray kernel, which dispatches the uniform's tile region.
     if any(operation['kind'] == 'RayTracing' for operation in contents['plan']['passes']):
         lines.append('    result.HasRayTiles = true;')
@@ -1540,6 +1552,7 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                 (SCENE_RESOURCE_VOXEL_QUERIES if contents.get('voxel_queries', False) else 0) |
                 (SCENE_RESOURCE_FIELD_QUERIES if contents.get('field_queries', False) else 0) |
                 (SCENE_RESOURCE_ANALYTIC_QUERIES | SCENE_RESOURCE_HALF_PLANE_QUERIES | SCENE_RESOURCE_PLANAR_MASK_QUERIES
+                 | SCENE_RESOURCE_CONTOUR_QUERIES
                  if contents.get('analytic_queries', False) else 0))
     data += u32(*contents.get('capture_warmup_samples', [0] * ray.MAX_RAY_PROGRAMS))
     keys = sorted(contents.get('recipe_keys', []),
@@ -1676,8 +1689,9 @@ def encode_resource_names(contents, *, runtime_identity=""):
     return (json.dumps(document, indent=2, sort_keys=True) + '\n').encode()
 
 
-def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=()):
-    contents = _runtime_contents(path, configuration, dropped_exports)
+def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
+                  runtime_profile=None):
+    contents = _runtime_contents(path, configuration, dropped_exports, runtime_profile=runtime_profile)
     build.require(not contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'diagnostic ray path capture builds are never cooked into runtime packages')
     build.require(not contents['capture_profile'], 'Capability', 'capture profile',
@@ -1700,18 +1714,20 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
             'script_interface': script_interface(contents['plan'])}
 
 
-def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=()):
+def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
+                 runtime_profile=None):
     """Write a runtime-loadable generation for atomic activation (RG3).
 
-    Contains the same plan records, uniform tables, stage artifacts and interface
-    identity as emit_runtime's header, without a source parser or shader compiler
-    at runtime. The destination is replaced atomically only after full package
+    By default, contains the same plan records, uniform tables, stage artifacts and
+    interface identity as emit_runtime's header. runtime_profile selects one player
+    target before deriving its uniform tables and interface identity.
+    The destination is replaced atomically only after full package
     verification. dropped_exports names diagnostic exports a shipping cook removes with
     every pass that only they need (render_graph_strip).
     """
     try:
         return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback,
-                             dropped_exports=dropped_exports)
+                             dropped_exports=dropped_exports, runtime_profile=runtime_profile)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

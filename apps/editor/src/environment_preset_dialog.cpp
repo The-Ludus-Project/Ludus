@@ -406,6 +406,10 @@ bool EnvironmentPresetDialog::ImportPreset(const QString& path)
     }
     const Project& local = mSource.Project;
     const auto hasSameId = [](const auto& left, const auto& right) { return left.Id.GetView() == right.Id.GetView(); };
+    const auto hasSamePath = // ludus-style: inferred-type: closure
+        [](const content::ResourcePath& left, const content::ResourcePath& right) {
+            return left.View() == right.View();
+        };
     imported.Palette = local.Palette;
     if (MergePalette(local.PaletteSource.GetView(), imported.PaletteSource) == false ||
         MergeLocalOverrides(local.Materials,
@@ -414,7 +418,9 @@ bool EnvironmentPresetDialog::ImportPreset(const QString& path)
                                 return left.Mesh.View() == right.Mesh.View();
                             }) == false ||
         MergeLocalOverrides(local.Audio, imported.Audio, hasSameId) == false ||
-        MergeLocalOverrides(local.Climates, imported.Climates, hasSameId) == false)
+        MergeLocalOverrides(local.Climates, imported.Climates, hasSameId) == false ||
+        MergeLocalOverrides(local.Kits, imported.Kits, hasSamePath) == false ||
+        MergeLocalOverrides(local.Assemblies, imported.Assemblies, hasSamePath) == false)
     {
         return showFailure(QStringLiteral("Cannot merge overrides. Check both palettes and available memory."));
     }
@@ -590,9 +596,10 @@ bool EnvironmentPresetDialog::SavePreset(const QString& path)
         return showFailure(
             QStringLiteral("Choose a writable *.environmentpreset.json file and check the preset size."));
     }
-    mReport->setPlainText(QStringLiteral("Saved %1. Share its libraries and any project-only assets with it.\n")
-                              .arg(QFileInfo(path).fileName()) +
-                          mReport->toPlainText());
+    mReport->setPlainText(
+        QStringLiteral("Saved %1. Share its libraries and any project-only assets and kit files with it.\n")
+            .arg(QFileInfo(path).fileName()) +
+        mReport->toPlainText());
     return true;
 }
 

@@ -505,6 +505,7 @@ bool LevelWorkspace::Start(const QString& operation, const QString& path, const 
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
     mPreviousFoliage = mPresentedScene.Foliage;
+    mPreviousHumans = mPresentedScene.Humans;
     Success_ = false;
     Cancelling_ = false;
     Source_ = source;
@@ -960,7 +961,8 @@ void LevelWorkspace::decodeCandidate()
                                   Error_,
                                   false,
                                   mPreviousMaterials,
-                                  mPreviousFoliage) &&
+                                  mPreviousFoliage,
+                                  mPreviousHumans) &&
                 RenderScene::MergeLoaded(authored, bytes, Candidate_, Scene_, Scene_, Error_, CandidateRevisions_);
         }
         // The World's switched-off lights; missing sources are listed by the World's light panel.
@@ -980,6 +982,9 @@ void LevelWorkspace::decodeCandidate()
                                                                QJsonDocument(Candidate_).toJson(QJsonDocument::Compact),
                                                            QCryptographicHash::Sha256);
             }
+            Scene_.SourceWorld = authoredWorld.Loaded() == true
+                                     ? QSharedPointer<const WorldDocument>::create(authoredWorld)
+                                     : QSharedPointer<const WorldDocument>{};
             Scene_.HasStartView =
                 TryParseStartView(Candidate_.value(QStringLiteral("camera")).toObject(), Scene_.StartView);
         }
@@ -1374,6 +1379,7 @@ PlacementPublication LevelWorkspace::PublishPlacement(const QJsonObject& level, 
     }
     if (level == mPresentedLevel)
     {
+        followSourceWorld(world);
         return PlacementPublication::Unchanged;
     }
     if (mPresentedScene.Definition == nullptr)
@@ -1399,8 +1405,10 @@ PlacementPublication LevelWorkspace::PublishPlacement(const QJsonObject& level, 
     const PlacedSceneStatus status = DerivePlacedScene(mPresentedScene, mPresentedLevel, level, placed, error);
     if (status == PlacedSceneStatus::Unchanged)
     {
+        followSourceWorld(world);
         return PlacementPublication::Unchanged;
     }
+    placed.SourceWorld = QSharedPointer<const WorldDocument>::create(world);
     // A failed derivation (for example a placement outside float32 range) is reported by the full assembly.
     if (status == PlacedSceneStatus::RequiresAssembly || presentScene(placed) == false)
     {
@@ -1432,9 +1440,11 @@ PlacementPublication LevelWorkspace::PublishLightSwitches(const QJsonObject& lev
     }
     if (unplacedWorld == mPresentedWorld)
     {
+        followSourceWorld(world);
         return PlacementPublication::Unchanged;
     }
     RenderScene switched = mPresentedScene;
+    switched.SourceWorld = QSharedPointer<const WorldDocument>::create(world);
     LightSwitchReport report;
     if (ApplyLightSwitches(world.GetLightSwitches(), switched, report) == false || presentScene(switched) == false)
     {
@@ -1446,6 +1456,14 @@ PlacementPublication LevelWorkspace::PublishLightSwitches(const QJsonObject& lev
     mValidatedWorld = mPresentedWorld;
     mStatus->setText(QStringLiteral("Light switches applied."));
     return PlacementPublication::Published;
+}
+void LevelWorkspace::followSourceWorld(const WorldDocument& world)
+{
+    if (mPresentedScene.Definition != nullptr && Busy_ == false)
+    {
+        mPresentedScene.SourceWorld = QSharedPointer<const WorldDocument>::create(world);
+        Preview_.SetSourceWorld(mPresentedScene.SourceWorld);
+    }
 }
 bool LevelWorkspace::PublishProbeVolume(const QJsonObject& level, const WorldDocument& world)
 {
@@ -1466,6 +1484,8 @@ bool LevelWorkspace::PublishProbeVolume(const QJsonObject& level, const WorldDoc
     mPresentedScene.ProbeGrid = grid;
     mValidatedScene.ProbeGrid = grid;
     Preview_.SetProbeGrid(grid);
+    followSourceWorld(world);
+    mValidatedScene.SourceWorld = mPresentedScene.SourceWorld;
     return true;
 }
 bool LevelWorkspace::IsPresentingWorld(const WorldDocument& world) const
@@ -1531,6 +1551,7 @@ void LevelWorkspace::startPlacementValidation()
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
     mPreviousFoliage = mPresentedScene.Foliage;
+    mPreviousHumans = mPresentedScene.Humans;
     Success_ = false;
     Cancelling_ = false;
     Source_.clear();
@@ -1560,6 +1581,7 @@ void LevelWorkspace::finishPlacementValidation()
         bool isAccepted = Success_ == true;
         // A probe edit can arrive while this worker validates mesh placements from an older World snapshot.
         cooked.ProbeGrid = mPresentedScene.ProbeGrid;
+        cooked.SourceWorld = mPresentedScene.SourceWorld;
         if (isAccepted == true && IsSamePlacedScene(mPresentedScene, cooked) == false)
         {
             // The cook is authoritative: present its scene when it differs from the derived one.

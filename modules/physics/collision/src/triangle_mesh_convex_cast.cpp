@@ -6,6 +6,10 @@
 #include "internal/mesh_arithmetic.h"
 #include "internal/shape_validation.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/workload.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -467,7 +471,17 @@ TriangleMeshConvexCaster::Visit TriangleMeshConvexCaster::testTriangle(const Con
         .SecondMesh = triangle.SecondMesh,
         .ThirdMesh = triangle.ThirdMesh,
     };
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    ++benchmark::Visits.Triangles;
+    const uint64 start = benchmark::Visits.ShouldTimeTriangles == true ? benchmark::NowTicks() : 0;
+#endif
     const TriangleOutcome outcome = CastTriangle(cast, corners, candidate);
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    if (benchmark::Visits.ShouldTimeTriangles == true)
+    {
+        benchmark::Visits.Narrow += benchmark::NowTicks() - start;
+    }
+#endif
     if (outcome == TriangleOutcome::NotConverged)
     {
         return Visit::NotConverged;
@@ -507,6 +521,25 @@ TriangleMeshConvexCaster::Visit TriangleMeshConvexCaster::traverse(const Triangl
         const uint32 nodeIndex = pending[--pendingCount];
         const TriangleMesh::Node& node = mesh.mNodes[nodeIndex];
         const float64 fraction = inoutBest.HasHit == true ? inoutBest.Fraction : 1.0;
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+        ++benchmark::Visits.Nodes;
+        // Thanks to Gottschalk, Lin and Manocha, OBBTree, SIGGRAPH '96, pp. 171–180,
+        // https://doi.org/10.1145/237170.237244. Test one additional oriented slab (Y-X) for the
+        // experiment's spheres, using the widened radius projected onto this unnormalized axis.
+        if (benchmark::Trial.Slabs.GetSize() != 0 && cast.Shape.Kind == ConvexShapeKind::Sphere)
+        {
+            const benchmark::Slab slab = benchmark::Trial.Slabs[nodeIndex];
+            const float64 start = cast.PositionMesh.Y - cast.PositionMesh.X;
+            const float64 end = start + fraction * (cast.TranslationMesh.Y - cast.TranslationMesh.X);
+            const float64 reach = math::Sqrt(2.0) * cast.ReachMesh.X;
+            ++benchmark::Visits.Bounds;
+            if (math::Max(start, end) + reach < slab.Minimum || math::Min(start, end) - reach > slab.Maximum)
+            {
+                continue;
+            }
+        }
+        ++benchmark::Visits.Bounds;
+#endif
         if (OverlapsSweep(cast, node.BoundsMesh, fraction) == false)
         {
             continue;

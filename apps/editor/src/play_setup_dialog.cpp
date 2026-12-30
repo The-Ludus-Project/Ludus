@@ -12,7 +12,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QSet>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -32,30 +31,12 @@ QString GetWorldName(const QString& relativeWorld)
     name.chop(QStringLiteral(".world.json").size());
     return name.isEmpty() == true ? relativeWorld : name;
 }
-QString GetPlaySpawnChoiceName(const PlaySpawn& spawn)
-{
-    return spawn.Name.isEmpty() == true ? QStringLiteral("First Person Player") : spawn.Name;
-}
-
 void PopulatePlaySpawnChoices(QComboBox& inoutChoices, const QList<PlaySpawn>& spawns)
 {
     inoutChoices.clear();
-    QSet<QString> names;
-    QSet<QString> repeated;
     for (const PlaySpawn& spawn : spawns)
     {
-        const QString name = GetPlaySpawnChoiceName(spawn);
-        if (names.contains(name) == true)
-        {
-            repeated.insert(name);
-        }
-        names.insert(name);
-    }
-    for (const PlaySpawn& spawn : spawns)
-    {
-        const QString name = GetPlaySpawnChoiceName(spawn);
-        inoutChoices.addItem(repeated.contains(name) == true ? QStringLiteral("%1 (%2)").arg(name, spawn.Key) : name,
-                             spawn.Key);
+        inoutChoices.addItem(spawn.Name, spawn.Key);
         inoutChoices.setItemData(inoutChoices.count() - 1, spawn.Key, Qt::ToolTipRole);
     }
 }

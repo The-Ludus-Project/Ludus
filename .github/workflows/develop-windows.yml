@@ -1,0 +1,28 @@
+name: Develop Windows compile
+
+# Pull requests compile on Linux only, so an MSVC error used to appear first in a batch, which it
+# failed: five of the eight batches with real failures from 2026-12-27 to 2026-12-30 had one. This
+# compiles each develop commit with MSVC and runs nothing. It reports no required check
+# (docs/development/continuous-integration.md#checks-after-a-merge).
+on:
+  push:
+    branches: [develop]
+    paths-ignore:
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+# At most one Windows runner. A newer push replaces a pending run, never the running one.
+concurrency:
+  group: develop-windows-compile
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows-direct3d12.yml
+    with:
+      batch_sha: ${{ github.sha }}
+      # Only batches compare with a base; this lane reads neither.
+      batch_base_sha: ${{ github.sha }}
+      compile_only: true

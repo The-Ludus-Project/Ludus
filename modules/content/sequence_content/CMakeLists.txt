@@ -4,7 +4,7 @@
 # ContentIdentity, whose version-1 entity-key rule it reuses; not installed
 # until an SDK consumer needs it.
 add_library(ludus_sequence_content STATIC src/sequence_document.cpp src/sequence_source.cpp src/sequence_cook.cpp
-    src/physical_camera_record.cpp src/sequence_edit.cpp)
+    src/physical_camera_record.cpp src/sequence_ease.cpp src/sequence_edit.cpp src/sequence_travel.cpp)
 add_library(Ludus::SequenceContent ALIAS ludus_sequence_content)
 target_sources(ludus_sequence_content PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
     FILES include/ludus/content/sequence_content/sequence_content.h
@@ -12,7 +12,7 @@ target_sources(ludus_sequence_content PUBLIC FILE_SET public_headers TYPE HEADER
 target_link_libraries(ludus_sequence_content
     PUBLIC Ludus::Content Ludus::ContentIdentity Ludus::FoundationContainers Ludus::FoundationIdentity
         Ludus::FoundationParsing Ludus::GameplaySequencer
-    PRIVATE Ludus::FoundationParsingJson Ludus::PhysicalCameraSource Ludus::SequenceFormat)
+    PRIVATE Ludus::FoundationGeometry Ludus::FoundationParsingJson Ludus::PhysicalCameraSource Ludus::SequenceFormat)
 ludus_apply_project_defaults(ludus_sequence_content)
 
 if(LUDUS_BUILD_TESTS)

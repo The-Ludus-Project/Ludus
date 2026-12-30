@@ -198,9 +198,8 @@ RenderGraphDocumentStatus CollectShaderReferences(const RenderGraphSnapshot& sna
         }
         const QJsonDocument document = QJsonDocument::fromJson(file.value());
         const QJsonObject object = document.object();
-        bool hasCompleteReferences =
-            document.isObject() == true && (object.value(QStringLiteral("version")).toInt() == 1 ||
-                                            (isGraph == true && object.value(QStringLiteral("version")).toInt() == 2));
+        const int version = object.value(QStringLiteral("version")).toInt();
+        bool hasCompleteReferences = document.isObject() == true && (version == 1 || version == 2);
         if (isGraph == true)
         {
             hasCompleteReferences = hasCompleteReferences == true &&
@@ -210,6 +209,7 @@ RenderGraphDocumentStatus CollectShaderReferences(const RenderGraphSnapshot& sna
         else
         {
             hasCompleteReferences = hasCompleteReferences == true &&
+                                    (version == 1 || object.value(QStringLiteral("operations")).isArray() == true) &&
                                     object.value(QStringLiteral("programs")).isArray() == true &&
                                     object.value(QStringLiteral("techniques")).isArray() == true;
             for (const QJsonValueConstRef technique : object.value(QStringLiteral("techniques")).toArray())

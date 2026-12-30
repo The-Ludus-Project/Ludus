@@ -1,0 +1,209 @@
+{
+  "configurations": [
+    {
+      "id": "Default",
+      "inputs": [],
+      "outputs": [],
+      "nodes": [
+        {
+          "id": "scene",
+          "kind": "Scene"
+        },
+        {
+          "active": true,
+          "id": "camera",
+          "kind": "Camera",
+          "role": "Offscreen",
+          "target_type": "ColorTexture"
+        },
+        {
+          "extent": [
+            8,
+            8
+          ],
+          "format": "RGBA8Unorm",
+          "id": "color",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "ColorTexture"
+        },
+        {
+          "id": "output",
+          "kind": "Export",
+          "type": "ColorTexture"
+        },
+        {
+          "id": "edges",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/records.luslh",
+            "type": "KnifeEdgeData",
+            "count": 8,
+            "world_data": true,
+            "external_input": {
+              "version": 1
+            }
+          }
+        },
+        {
+          "id": "probe",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/boundary_probe.luslh",
+            "type": "BoundaryProbeRecord",
+            "count": 64
+          }
+        },
+        {
+          "id": "compare",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "edges",
+              "type": "Buffer",
+              "required": true
+            },
+            {
+              "id": "probe",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "probe",
+              "target": "probe",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "CompareBoundaries"
+            }
+          ],
+          "state": {
+            "group_size": [
+              8,
+              8,
+              1
+            ]
+          },
+          "invocation": {
+            "work_items": 64,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "draw",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            },
+            {
+              "id": "probe",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            },
+            {
+              "id": "probe",
+              "target": "probe",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "DrawBoundaries"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "dimensions": "ColorTarget",
+            "traversal": "ComputeBvh"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "color.texture",
+          "to": "camera.target"
+        },
+        {
+          "from": "scene.scene",
+          "to": "compare.scene"
+        },
+        {
+          "from": "edges.buffer",
+          "to": "compare.edges"
+        },
+        {
+          "from": "probe.buffer",
+          "to": "compare.probe"
+        },
+        {
+          "from": "scene.scene",
+          "to": "draw.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "draw.view"
+        },
+        {
+          "from": "color.texture",
+          "to": "draw.color"
+        },
+        {
+          "from": "compare.probe",
+          "to": "draw.probe"
+        },
+        {
+          "from": "draw.color",
+          "to": "output.texture"
+        }
+      ]
+    }
+  ],
+  "default": "Default",
+  "id": "Main",
+  "version": 2
+}

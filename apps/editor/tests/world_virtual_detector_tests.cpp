@@ -481,7 +481,7 @@ TEST_CASE("An edge-on knife and detector remain selectable by their outlines", "
     worldToClip.Columns[2].Z = 0.125F;
     worldToClip.Columns[3].Z = 0.5F;
     worldToClip.Columns[3].W = 1;
-    interaction.SetPresentedView(worldToClip);
+    interaction.SetPresentedView(worldToClip, {});
     for (const QString& id : {bench.EdgeId, bench.DetectorId})
     {
         interaction.SetWorld(bench.World, id, true);
@@ -572,6 +572,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
         .PositionWorld = measurement.Cells[1].PositionWorld,
         .HasBlockedPath = true,
     };
+    measurement.Cells[0].HasOmittedEdges = true;
     const QByteArray bytes = EncodeDetectorMeasurement(measurement);
     DetectorMeasurement reopened;
     REQUIRE(DecodeDetectorMeasurement(bytes, reopened) == QString());
@@ -581,6 +582,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
     CHECK(reopened.SourceName == QStringLiteral("Point Light"));
     CHECK(reopened.Name == QStringLiteral("Virtual Detector"));
     RequireEqualCells(measurement, reopened);
+    CHECK(reopened.Cells[0].HasOmittedEdges == true);
     CHECK(EncodeDetectorMeasurement(reopened) == bytes);
     const DetectorDifference difference = CompareDetectors(measurement, reopened);
     CHECK(difference.Compared == measurement.Cells.size() - 1);

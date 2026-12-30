@@ -329,6 +329,38 @@ TEST_CASE("Source tree group right click preserves selection and copies the comp
     CHECK(workspace.GetCanvas().GetConfiguration() == DEFAULT);
 }
 
+TEST_CASE("The canvas menu selects every node like the Select All key", "[editor][render-graph][selection]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    OpenSelectionPackage(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    QTest::keySequence(&canvas, QKeySequence(QKeySequence::SelectAll));
+    const QStringList expected = canvas.GetSelectedNodes();
+    REQUIRE(expected.size() == 3);
+    canvas.SelectNode(QString());
+    REQUIRE(canvas.GetSelectedNodes().isEmpty() == true);
+    bool hasTriggered = false;
+    QTimer::singleShot(0, &workspace, [&workspace, &hasTriggered]() {
+        QMenu* menuOrNull = workspace.findChild<QMenu*>(QStringLiteral("renderGraphBackgroundMenu"));
+        REQUIRE(menuOrNull != nullptr);
+        QAction* selectAllOrNull = menuOrNull->findChild<QAction*>(QStringLiteral("renderGraphSelectAllNodes"));
+        REQUIRE(selectAllOrNull != nullptr);
+        CHECK(selectAllOrNull->isEnabled() == true);
+        CHECK(selectAllOrNull->shortcut() == QKeySequence(QKeySequence::SelectAll));
+        selectAllOrNull->trigger();
+        hasTriggered = true;
+        menuOrNull->close();
+    });
+    Q_EMIT canvas.ContextMenuRequested(QString(), canvas.viewport()->mapToGlobal(QPoint(1, 1)));
+    REQUIRE(hasTriggered == true);
+    CHECK(canvas.GetSelectedNodes() == expected);
+    const QTreeWidget* treeOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("renderGraphTree"));
+    REQUIRE(treeOrNull != nullptr);
+    CHECK(treeOrNull->selectedItems().size() == expected.size());
+    CHECK(workspace.GetDocument().GetRevision() == 0);
+}
+
 TEST_CASE("Canvas keyboard copy paste and group deletion share document history",
           "[editor][render-graph][clipboard][selection]")
 {

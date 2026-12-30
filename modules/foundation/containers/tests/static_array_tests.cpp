@@ -8,8 +8,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <concepts>
 #include <numeric>
 #include <type_traits>
+#include <utility>
 
 using ludus::foundation::BorrowedView;
 using ludus::foundation::StaticArray;
@@ -119,6 +121,48 @@ TEST_CASE("StaticArray comparison operators", "[static_array]")
     REQUIRE(a == b);
     REQUIRE(a != c);
     REQUIRE(a < c);
+}
+
+TEST_CASE("StaticArray equality compares every element of a large array", "[static_array]")
+{
+    // The size of the 96 x 64 RGBA frames the renderer tests compare. MSVC took 28 minutes to compile this comparison
+    // while it was defaulted, so this case also keeps that cost visible.
+    constexpr usize LARGE_COUNT = 24'576;
+    static StaticArray<ludus::foundation::uint8, LARGE_COUNT> left{};
+    static StaticArray<ludus::foundation::uint8, LARGE_COUNT> right{};
+    CHECK((left == right) == true);
+    for (const usize index : {usize{0}, LARGE_COUNT / 2, LARGE_COUNT - 1})
+    {
+        right[index] = 1;
+        CHECK((left == right) == false);
+        CHECK((left != right) == true);
+        right[index] = 0;
+    }
+    CHECK((left == right) == true);
+}
+
+TEST_CASE("StaticArray equality follows its element type", "[static_array]")
+{
+    struct Incomparable
+    {
+        int Value;
+    };
+    struct Throwing
+    {
+        int Value;
+        bool operator==(const Throwing& other) const noexcept(false)
+        {
+            return Value == other.Value;
+        }
+    };
+    using Nested = StaticArray<StaticArray<int, 2>, 2>;
+    STATIC_REQUIRE(std::equality_comparable<StaticArray<int, 3>>);
+    STATIC_REQUIRE(std::equality_comparable<StaticArray<Incomparable, 3>> == false);
+    STATIC_REQUIRE(noexcept(std::declval<const StaticArray<int, 3>&>() == std::declval<const StaticArray<int, 3>&>()));
+    STATIC_REQUIRE(noexcept(std::declval<const StaticArray<Throwing, 3>&>() ==
+                            std::declval<const StaticArray<Throwing, 3>&>()) == false);
+    STATIC_REQUIRE(Nested{{{1, 2}, {3, 4}}} == Nested{{{1, 2}, {3, 4}}});
+    STATIC_REQUIRE(Nested{{{1, 2}, {3, 4}}} != Nested{{{1, 2}, {3, 5}}});
 }
 
 TEST_CASE("StaticArray over-aligned element", "[static_array][alignment]")

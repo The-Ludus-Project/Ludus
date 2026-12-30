@@ -14,6 +14,8 @@
 #include "internal/world_foliage.h"
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_scene.h"
+#include "internal/world_human.h"
+#include "internal/world_human_cook.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
@@ -249,7 +251,7 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
     }
     for (PreviewObject& object : inoutScene.Objects)
     {
-        if (object.IsVoxelChunkMesh == true && object.Surface >= 0 && retainedIndices[object.Surface] < 0)
+        if (object.HasGeneratedSurface() == true && object.Surface >= 0 && retainedIndices[object.Surface] < 0)
         {
             object.Tint = inoutScene.Surfaces[object.Surface].Tint;
         }
@@ -300,6 +302,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.TerrainMaterials = authored.TerrainMaterials;
     inoutScene.TerrainWaterLines = authored.TerrainWaterLines;
     inoutScene.Foliage = authored.Foliage;
+    inoutScene.Humans = authored.Humans;
     // A composed packet names its parts by index; the snapshot still has their terrain and species.
     if (inoutScene.FoliageParts.size() == authored.FoliageParts.size())
     {
@@ -361,6 +364,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
             {
                 object.Coverage = source.Coverage;
                 object.IsVoxelChunkMesh = source.IsVoxelChunkMesh;
+                object.IsHumanPart = source.IsHumanPart;
                 break;
             }
         }
@@ -578,6 +582,19 @@ bool Read(const QString& root,
            Fail(outError, QStringLiteral("Preview file changed or could not be read: %1").arg(relative));
 }
 
+} // namespace
+
+bool ReadProjectAsset(const QString& projectRoot,
+                      const QString& relative,
+                      QByteArray& outBytes,
+                      QString& outError,
+                      int64 maximumBytes)
+{
+    return Read(QFileInfo(projectRoot).canonicalFilePath(), relative, outBytes, outError, maximumBytes);
+}
+
+namespace
+{
 /// Decode a bounded PNG as RGBA8.
 /// @param outImage Written only on success.
 bool DecodePng(QByteArray& inoutBytes, const QString& id, QImage& outImage, QString& outError)
@@ -954,6 +971,7 @@ bool LoadVoxel(const QString& root,
     PreviewVoxel voxel;
     voxel.Id = id;
     voxel.Asset = asset;
+    voxel.AssetSha256 = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     voxel.Instance.SourceId = ComputeRenderSceneSourceId(id);
     voxel.Instance.AssetOrNull = asset.Get();
     math::Matrix3 normal;
@@ -975,7 +993,7 @@ bool LoadVoxel(const QString& root,
         return false;
     }
     inoutScene.Voxels.append(voxel);
-    inoutAssetsIdentity += QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    inoutAssetsIdentity += voxel.AssetSha256;
     return true;
 }
 
@@ -1046,6 +1064,7 @@ bool ReadAnalyticSurface(const QJsonObject& values,
                          const QJsonValue& construction,
                          const WorldPlanarScreens& screens,
                          const math::TransformTRS& placement,
+                         WorldScreenMasks& outMasks,
                          PreviewAnalyticSurface& outSurface,
                          QString& outError)
 {
@@ -1068,7 +1087,11 @@ bool ReadAnalyticSurface(const QJsonObject& values,
         surface.Kind = rr::AnalyticSurfaceKind::PlanarMask;
         const bool isValid = construction.isUndefined() == true
                                  ? ReadWorldPlanarMask(values, surface.Mask, outError)
-                                 : ReadWorldPlanarScreen(construction, screens, surface.Mask, outError);
+                                 : ReadWorldPlanarScreen(construction, screens, outMasks, outError);
+        if (construction.isUndefined() == false && outMasks.isEmpty() == true)
+        {
+            surface.Kind = rr::AnalyticSurfaceKind::Plane;
+        }
         if (isValid == false)
         {
             return false;
@@ -1089,6 +1112,10 @@ bool ReadAnalyticSurface(const QJsonObject& values,
     if (math::TryToAffine3(placement, WORLD_TRANSFORM_TOLERANCE, surface.ShapeToWorld) != math::MathStatus::Success)
     {
         return Fail(outError, QStringLiteral("invalid Analytic Surface Transform."));
+    }
+    if (construction.isObject() == true)
+    {
+        surface.ShapeToWorld = math::Compose(surface.ShapeToWorld, GetScreenToEntity(construction.toObject()));
     }
     outSurface = foundation::Move(surface);
     return true;
@@ -1546,7 +1573,8 @@ bool RenderScene::Load(const QString& root,
                        QString& outError,
                        bool shouldComposeLighting,
                        const TerrainMaterialCache& previousMaterials,
-                       const WorldFoliageCache& previousFoliage)
+                       const WorldFoliageCache& previousFoliage,
+                       const WorldHumanCache& previousHumans)
 {
     outError.clear();
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
@@ -1840,6 +1868,7 @@ bool RenderScene::Load(const QString& root,
     const QString fluidComponent = QString::fromLatin1(format::PLAYABLE_FLUID_SURFACE.data());
     const QString proceduralWater = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
     math::Vector3 low{}, high{};
+    QList<HumanPlacement> humans;
     for (const auto value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
@@ -1882,6 +1911,11 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVoxelComponentId()).toObject() : QJsonObject{};
         const QString voxelPath = voxel.value(QStringLiteral("asset")).toString();
         const bool hasVoxel = voxel.value(QStringLiteral("enabled")).toBool() == true && voxelPath.isEmpty() == false;
+        const QJsonObject human =
+            hasBuiltInSchema == true ? components.value(GetGeneratedHumanComponentId()).toObject() : QJsonObject{};
+        const HumanRecipe humanRecipe = ReadHumanRecipe(human);
+        // A human draws nothing until its folder is chosen in Properties.
+        const bool hasHuman = humanRecipe.Folder.isEmpty() == false;
         const QJsonObject fieldValues =
             hasBuiltInSchema == true ? components.value(GetDistanceFieldComponentId()).toObject() : QJsonObject{};
         const bool hasField = fieldValues.value(QStringLiteral("enabled")).toBool() == true;
@@ -1889,8 +1923,8 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVirtualDetectorComponentId()).toObject() : QJsonObject{};
         const bool hasDetector = detector.value(QStringLiteral("enabled")).toBool() == true;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
-        if (hasField == false && hasDetector == false && hasVoxel == false && hasTerrain == false &&
-            hasAperture == false && hasMedium == false && hasRenderable == false &&
+        if (hasField == false && hasDetector == false && hasVoxel == false && hasHuman == false &&
+            hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
             Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
             Attached(entity, luminaireBinding) == false && Attached(entity, analyticBinding) == false)
         {
@@ -2095,6 +2129,22 @@ bool RenderScene::Load(const QString& root,
                                       .toJson(QJsonDocument::Compact);
             }
         }
+        if (hasHuman == true)
+        {
+            HumanPlacement placement{ .Id = id, .Name = name, .Recipe = humanRecipe, .HumanToWorld = {} };
+            if (math::TryToAffine3(trs, WORLD_TRANSFORM_TOLERANCE, placement.HumanToWorld) != math::MathStatus::Success)
+            {
+                return Fail(outError, name + QStringLiteral(": use finite, nonzero scales for the human's transform."));
+            }
+            const QString parent = world.GetHierarchyParent(entity);
+            if (parent.isEmpty() == false)
+            {
+                placement.HumanToWorld =
+                    math::Compose(math::ToAffine3(world.GetHingeToWorld(parent)), placement.HumanToWorld);
+            }
+            assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
+            humans.append(placement);
+        }
         if (hasVoxel == true)
         {
             if (LoadVoxel(canonical,
@@ -2198,16 +2248,22 @@ bool RenderScene::Load(const QString& root,
                                                     GetAnalyticSurfaceComponentId()
                         ? components.value(GetAnalyticSurfaceComponentId()).toObject().value(WORLD_PLANAR_SCREEN)
                         : QJsonValue(QJsonValue::Undefined);
+                WorldScreenMasks masks;
                 if (ReadAnalyticSurface(values,
                                         construction,
                                         world.GetPlanarScreens(),
                                         opticalPlacement,
+                                        masks,
                                         surface,
                                         outError) == false)
                 {
                     return Fail(outError, name + QStringLiteral(": ") + outError);
                 }
-                if (static_cast<usize>(candidate.AnalyticSurfaces.size()) >= rr::MAX_ANALYTIC_SURFACES)
+                if (masks.isEmpty() == true)
+                {
+                    masks.append(surface.Mask);
+                }
+                if (static_cast<usize>(candidate.AnalyticSurfaces.size() + masks.size()) > rr::MAX_ANALYTIC_SURFACES)
                 {
                     return Fail(outError,
                                 QStringLiteral("World exceeds the %1-surface limit for analytic surfaces; "
@@ -2227,7 +2283,17 @@ bool RenderScene::Load(const QString& root,
                     surface.ShapeToWorld.Columns[0] = surface.ShapeToWorld.Columns[0] * -1.0F;
                     assetsIdentity += QByteArrayLiteral("flipCoveredSide");
                 }
-                candidate.AnalyticSurfaces.append(surface);
+                for (qsizetype part = 0; part < masks.size(); ++part)
+                {
+                    // The viewport selects the one World entity. Cooked analytic records require unique source IDs.
+                    surface.SourceId = ComputeScreenIntervalSourceId(id, part);
+                    surface.Mask = masks.at(part);
+                    candidate.AnalyticSurfaces.append(surface);
+                }
+                if (construction.isObject() == true)
+                {
+                    assetsIdentity += QJsonDocument(construction.toObject()).toJson(QJsonDocument::Compact);
+                }
                 assetsIdentity += QJsonDocument(QJsonObject{{QStringLiteral("id"), id},
                                                             {ANALYTIC_SURFACE, values},
                                                             {QStringLiteral("transform"), Values(entity, transform)}})
@@ -2556,6 +2622,23 @@ bool RenderScene::Load(const QString& root,
             candidate.Cameras.append(rig);
         }
     }
+    // Humans come last: their materials do not count toward the limit of authored surfaces.
+    for (const HumanPlacement& placement : humans)
+    {
+        if (AppendHumanToScene(canonical, placement, previousHumans, candidate, assetsIdentity, outError) == false)
+        {
+            return Fail(outError, placement.Name + QStringLiteral(": ") + outError);
+        }
+        math::Aabb3 humanBounds;
+        if (candidate.TryGetBounds(placement.Id, humanBounds) == false)
+        {
+            return Fail(outError, placement.Name + QStringLiteral(": move the human closer to the World origin."));
+        }
+        const math::Aabb3 combined = bounds == true ? math::Merge({low, high}, humanBounds) : humanBounds;
+        low = combined.Min;
+        high = combined.Max;
+        bounds = true;
+    }
     rr::LightSelection normalized;
     if (rr::NormalizeDirectLights(candidate.AuthoredLights.Lights, candidate.AuthoredLights.Count, normalized) !=
         graphics::rhi::RasterStatus::Ready)
@@ -2675,6 +2758,203 @@ BorrowedView<const uint32> GetRenderSceneMeshIndices(const RenderScene& scene, i
     const PreviewMesh& mesh = scene.Meshes[meshIndex];
     return {mesh.Indices.constData(), static_cast<usize>(mesh.Indices.size())};
 }
+BorrowedView<const math::Vector2> GetRenderSceneMeshUvs(const RenderScene& scene, int32 meshIndex) noexcept
+{
+    if (scene.Definition != nullptr)
+    {
+        const resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(meshIndex)];
+        return {mesh.Texcoords.GetData(), mesh.Texcoords.GetSize()};
+    }
+    const PreviewMesh& mesh = scene.Meshes[meshIndex];
+    return {mesh.Uvs.constData(), static_cast<usize>(mesh.Uvs.size())};
+}
+namespace
+{
+/// Emission-map lookups for one object, shared by its triangles. Each triangle keeps at least one.
+constexpr usize EMISSION_MEAN_SAMPLE_BUDGET = usize{8} * 1024;
+// Thanks to Martin Roberts, "The Unreasonable Effectiveness of Quasirandom Sequences" (2018,
+// https://extremelearning.com.au/unreasonable-effectiveness-of-quasirandom-sequences/), for the two-dimensional R2
+// sequence: steps of 1/g and 1/g^2, where g is the real root of g^3 = g + 1. ComputeEmissionMapMean offsets each
+// undersampled patch with it.
+constexpr float64 SEQUENCE_STEP_AB = 0.7548776662466927;
+constexpr float64 SEQUENCE_STEP_AC = 0.5698402909980532;
+
+/// One image axis: its texel count and how the renderer's sampler addresses it.
+struct TexelAxis final
+{
+    int32 Extent = 0;
+    bool ShouldRepeat = false;
+};
+
+/// The two texels that linear filtering blends along one image axis.
+struct TexelSpan final
+{
+    int32 First = 0;
+    int32 Second = 0;
+    float64 SecondWeight = 0;
+};
+
+[[nodiscard]] float64 ComputeFraction(float64 value) noexcept
+{
+    return value - math::Floor(value);
+}
+
+/// Texels around a finite texture coordinate, repeated or clamped at the borders like the renderer's linear sampler.
+[[nodiscard]] TexelSpan GetTexelSpan(float64 coordinate, const TexelAxis& axis) noexcept
+{
+    const float64 wrapped = axis.ShouldRepeat == true ? ComputeFraction(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
+    const float64 position = wrapped * static_cast<float64>(axis.Extent) - 0.5; // Texel centres are whole numbers.
+    const int32 first = static_cast<int32>(math::Floor(position));
+    const int32 last = axis.Extent - 1;
+    TexelSpan span;
+    span.SecondWeight = position - static_cast<float64>(first);
+    span.First = first;
+    span.Second = first + 1;
+    if (first < 0)
+    {
+        span.First = axis.ShouldRepeat == true ? last : 0;
+    }
+    if (first >= last)
+    {
+        span.Second = axis.ShouldRepeat == true ? 0 : last;
+    }
+    return span;
+}
+} // namespace
+math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObject& object) noexcept
+{
+    constexpr math::Vector3 UNSCALED{1, 1, 1};
+    if (object.Surface < 0 || object.Surface >= scene.Surfaces.size() || object.Mesh < 0 ||
+        object.Mesh >= scene.Meshes.size())
+    {
+        return UNSCALED;
+    }
+    const PreviewSurface& surface = scene.Surfaces[object.Surface];
+    if (surface.EmissionTexture < 0 || surface.EmissionTexture >= scene.Textures.size())
+    {
+        return UNSCALED;
+    }
+    const PreviewTexture& texture = scene.Textures[surface.EmissionTexture];
+    const BorrowedView<const math::Vector3> positions = GetRenderSceneMeshPositions(scene, object.Mesh);
+    const BorrowedView<const uint32> indices = GetRenderSceneMeshIndices(scene, object.Mesh);
+    const BorrowedView<const math::Vector2> uvs = GetRenderSceneMeshUvs(scene, object.Mesh);
+    const usize triangleCount = indices.GetSize() / TRIANGLE_INDEX_COUNT;
+    if (texture.Pixels.isNull() == true || texture.Pixels.format() != QImage::Format_RGBA8888 || triangleCount == 0 ||
+        uvs.GetSize() != positions.GetSize())
+    {
+        return UNSCALED;
+    }
+    StaticArray<float64, CHANNEL_CODES> decoded{};
+    for (usize code = 0; code < CHANNEL_CODES; ++code)
+    {
+        const float32 value = static_cast<float32>(code) / MAX_CHANNEL_CODE;
+        decoded[code] = static_cast<float64>(texture.IsLinear == true ? value : math::DecodeSrgb(value));
+    }
+    const TexelAxis widthAxis{ .Extent = texture.Pixels.width(), .ShouldRepeat = surface.Repeat };
+    const TexelAxis heightAxis{ .Extent = texture.Pixels.height(), .ShouldRepeat = surface.Repeat };
+    const float64 samplesPerTriangle =
+        static_cast<float64>(EMISSION_MEAN_SAMPLE_BUDGET) / static_cast<float64>(triangleCount);
+    const float64 divisionLimit = math::Max(1.0, math::Floor(math::Sqrt(samplesPerTriangle)));
+    math::Vector3d weighted{};
+    float64 totalAreaWorld = 0;
+    usize sequenceIndex = 0;
+    for (usize triangle = 0; triangle < triangleCount; ++triangle)
+    {
+        const uint32 a = indices[triangle * TRIANGLE_INDEX_COUNT];
+        const uint32 b = indices[triangle * TRIANGLE_INDEX_COUNT + 1];
+        const uint32 c = indices[triangle * TRIANGLE_INDEX_COUNT + 2];
+        if (a >= positions.GetSize() || b >= positions.GetSize() || c >= positions.GetSize())
+        {
+            continue; // Mesh consumers reject this mesh; never read outside its vertices here.
+        }
+        const math::Vector3 originWorld = math::TransformPoint(object.Transform, positions[a]);
+        const float64 areaWorld =
+            0.5 * static_cast<float64>(
+                      math::Length(math::Cross(math::TransformPoint(object.Transform, positions[b]) - originWorld,
+                                               math::TransformPoint(object.Transform, positions[c]) - originWorld)));
+        if (areaWorld <= 0 || math::IsFinite(areaWorld) == false)
+        {
+            continue;
+        }
+        const math::Vector2 uvA = uvs[a];
+        const math::Vector2 uvAb = uvs[b] - uvA;
+        const math::Vector2 uvAc = uvs[c] - uvA;
+        const float64 extentTexels =
+            math::Max(math::Max(math::Abs(static_cast<float64>(uvAb.X)), math::Abs(static_cast<float64>(uvAc.X))) *
+                          static_cast<float64>(widthAxis.Extent),
+                      math::Max(math::Abs(static_cast<float64>(uvAb.Y)), math::Abs(static_cast<float64>(uvAc.Y))) *
+                          static_cast<float64>(heightAxis.Extent));
+        if (math::IsFinite(uvA) == false || math::IsFinite(uvAb) == false || math::IsFinite(uvAc) == false)
+        {
+            continue; // A non-finite coordinate names no texel.
+        }
+        const usize divisions = static_cast<usize>(math::Clamp(math::Ceil(extentTexels), 1.0, divisionLimit));
+        const float64 step = 1.0 / static_cast<float64>(divisions);
+        math::Vector3d sum{};
+        const auto addSample = [&](float64 alongAb, float64 alongAc) {
+            const TexelSpan x = GetTexelSpan(static_cast<float64>(uvA.X) + static_cast<float64>(uvAb.X) * alongAb +
+                                                 static_cast<float64>(uvAc.X) * alongAc,
+                                             widthAxis);
+            const TexelSpan y = GetTexelSpan(static_cast<float64>(uvA.Y) + static_cast<float64>(uvAb.Y) * alongAb +
+                                                 static_cast<float64>(uvAc.Y) * alongAc,
+                                             heightAxis);
+            const auto blendRow = [&](int32 row) -> math::Vector3d {
+                const uint8* line = texture.Pixels.constScanLine(row);
+                const uint8* first = line + static_cast<usize>(x.First) * format::TEXEL_BYTES;
+                const uint8* second = line + static_cast<usize>(x.Second) * format::TEXEL_BYTES;
+                return math::Vector3d{decoded[first[0]], decoded[first[1]], decoded[first[2]]} * (1 - x.SecondWeight) +
+                       math::Vector3d{decoded[second[0]], decoded[second[1]], decoded[second[2]]} * x.SecondWeight;
+            };
+            sum = sum + blendRow(y.First) * (1 - y.SecondWeight) + blendRow(y.Second) * y.SecondWeight;
+        };
+        // Split each edge into divisions equal parts, which makes divisions squared congruent patches: one points up in
+        // every row and column, and one fills the gap beside it. A patch within one texel is sampled at its centroid.
+        // A larger patch skips texels, and equal steps could then miss every lit stripe of a regular pattern, so its
+        // position follows a sequence that no pattern repeats with.
+        const bool isResolved = extentTexels <= static_cast<float64>(divisions);
+        const auto addPatch = [&](usize column, usize row, bool isInverted) {
+            constexpr float64 CENTROID = 1.0 / 3.0;
+            float64 alongAb = CENTROID;
+            float64 alongAc = CENTROID;
+            if (isResolved == false)
+            {
+                ++sequenceIndex;
+                alongAb = ComputeFraction(static_cast<float64>(sequenceIndex) * SEQUENCE_STEP_AB);
+                alongAc = ComputeFraction(static_cast<float64>(sequenceIndex) * SEQUENCE_STEP_AC);
+                if (alongAb + alongAc > 1) // Fold the unit square onto the patch.
+                {
+                    alongAb = 1 - alongAb;
+                    alongAc = 1 - alongAc;
+                }
+            }
+            if (isInverted == true)
+            {
+                alongAb = 1 - alongAb;
+                alongAc = 1 - alongAc;
+            }
+            addSample((static_cast<float64>(column) + alongAb) * step, (static_cast<float64>(row) + alongAc) * step);
+        };
+        for (usize row = 0; row < divisions; ++row)
+        {
+            for (usize column = 0; row + column < divisions; ++column)
+            {
+                addPatch(column, row, false);
+                if (row + column + 1 < divisions)
+                {
+                    addPatch(column, row, true);
+                }
+            }
+        }
+        weighted = weighted + sum * (areaWorld * step * step);
+        totalAreaWorld += areaWorld;
+    }
+    if (totalAreaWorld <= 0)
+    {
+        return UNSCALED;
+    }
+    const math::Vector3d mean = weighted * (1 / totalAreaWorld);
+    return {static_cast<float32>(mean.X), static_cast<float32>(mean.Y), static_cast<float32>(mean.Z)};
+}
 bool IntersectRenderSceneTriangle(const math::Ray3& rayMesh,
                                   math::Vector3 positionMeshA,
                                   math::Vector3 positionMeshB,
@@ -2709,6 +2989,10 @@ bool IntersectRenderSceneTriangle(const math::Ray3& rayMesh,
 uint64 ComputeRenderSceneSourceId(const QString& entityKey)
 {
     return ComputeSourceId(entityKey);
+}
+uint64 ComputeScreenIntervalSourceId(const QString& entityKey, qsizetype interval)
+{
+    return ComputeSourceId(interval == 0 ? entityKey : entityKey + QStringLiteral("/screen/%1").arg(interval));
 }
 bool TryTraceRenderSceneRay(const RenderScene& scene,
                             const math::Ray3& rayWorld,
@@ -3480,7 +3764,8 @@ bool ComposeWorldScene(const RenderScene& authored,
     const usize foliageMaterialBase = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
                                       static_cast<usize>(authored.AnalyticSurfaces.size());
     const usize materialCount = foliageMaterialBase + static_cast<usize>(foliageSurfaces.size());
-    // Layered terrain images follow the objects' base textures, three per layered object, then the plant textures.
+    // Layered terrain images, three per layered object, and human surface maps follow the objects' base textures in
+    // object order, then the plant textures.
     QList<int32> sharedTextures;
     for (const PreviewObject& object : authored.Objects)
     {
@@ -3489,6 +3774,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             const PreviewSurface& surface = authored.Surfaces[object.Surface];
             sharedTextures.append({surface.TerrainColorAtlas, surface.TerrainSurfaceAtlas, surface.TerrainControl});
+        }
+        if (object.IsHumanPart == true && authored.Surfaces[object.Surface].SurfaceTexture >= 0)
+        {
+            sharedTextures.append(authored.Surfaces[object.Surface].SurfaceTexture);
         }
     }
     const usize foliageTextureBase = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size()) +
@@ -3540,6 +3829,15 @@ bool ComposeWorldScene(const RenderScene& authored,
     {
         version = math::Max(version, format::VERSION_22);
     }
+    for (const PreviewObject& object : authored.Objects)
+    {
+        if (object.IsHumanPart == true)
+        {
+            version =
+                math::Max(version,
+                          format::GetMaterialScatteringBundleVersion(authored.Surfaces[object.Surface].Scattering));
+        }
+    }
     if (authored.FoliageParts.isEmpty() == false)
     {
         version = math::Max(version, format::VERSION_24);
@@ -3552,7 +3850,7 @@ bool ComposeWorldScene(const RenderScene& authored,
         }
         if (surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
         {
-            version = math::Max(version, format::VERSION_25);
+            version = math::Max(version, surface.Mask.SegmentCount != 0 ? format::VERSION_26 : format::VERSION_25);
         }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
@@ -3591,10 +3889,10 @@ bool ComposeWorldScene(const RenderScene& authored,
             auto* pixels = image.scanLine(y);
             for (int32 x = 0; x < image.width(); ++x)
             {
-                const math::Vector4 resolvedTint =
-                    object.IsVoxelChunkMesh == true && object.Surface >= 0 && object.Surface < authored.Surfaces.size()
-                        ? authored.Surfaces[object.Surface].Tint
-                        : object.Tint;
+                const math::Vector4 resolvedTint = object.HasGeneratedSurface() == true && object.Surface >= 0 &&
+                                                           object.Surface < authored.Surfaces.size()
+                                                       ? authored.Surfaces[object.Surface].Tint
+                                                       : object.Tint;
                 const float32 tint[COLOR_CHANNELS]{resolvedTint.X, resolvedTint.Y, resolvedTint.Z};
                 for (int32 channel = 0; channel < 3; ++channel)
                 {
@@ -3645,20 +3943,23 @@ bool ComposeWorldScene(const RenderScene& authored,
         const PreviewObject& object = authored.Objects[i];
         const bool hasSurface = object.Surface >= 0 && object.Surface < authored.Surfaces.size();
         const float32 roughness = hasSurface == true ? authored.Surfaces[object.Surface].Roughness : float32{.5F};
-        const float32 metallic = hasSurface == true && object.IsVoxelChunkMesh == true
+        const float32 metallic = hasSurface == true && object.HasGeneratedSurface() == true
                                      ? authored.Surfaces[object.Surface].Metallic
                                      : float32{0};
-        const math::Vector3 emission = hasSurface == true && object.IsVoxelChunkMesh == true
+        const math::Vector3 emission = hasSurface == true && object.HasGeneratedSurface() == true
                                            ? authored.Surfaces[object.Surface].Emission
                                            : math::Vector3{};
         stream << static_cast<uint32>(imported.Textures.GetSize() + static_cast<usize>(i)) << uint32{0} << metallic
                << roughness << emission.X << emission.Y << emission.Z << uint32{0};
         WriteLittleEndianUint64(stream, 0);
-        stream << float32{0} << format::ALPHA_OPAQUE << float32{0} << format::NO_TEXTURE << format::NO_TEXTURE
-               << float32{0};
+        const PreviewSurface human = object.IsHumanPart == true ? authored.Surfaces[object.Surface] : PreviewSurface{};
+        const uint32 surfaceMap = human.SurfaceTexture >= 0 ? nextLayerTexture++ : format::NO_TEXTURE;
+        stream << float32{0} << (human.IsAlphaMasked == true ? format::ALPHA_MASKED : format::ALPHA_OPAQUE)
+               << human.AlphaCutoff << surfaceMap << format::NO_TEXTURE << human.NormalScale;
         resources::SceneMaterial material;
         material.HasSourceMaterial = true;
         material.Reflectance = {1, 1, 1};
+        material.Scattering = human.Scattering;
         if (object.IsGeneratedAperture == true)
         {
             material.Scattering.Model = format::MaterialModel::Diffuse;
@@ -3768,7 +4069,7 @@ bool ComposeWorldScene(const RenderScene& authored,
             stream << column.X << column.Y << column.Z;
         }
         stream << object.Transform.Translation.X << object.Transform.Translation.Y << object.Transform.Translation.Z;
-        const QString sourceKey = object.IsVoxelChunkMesh == true ? authored.Meshes[object.Mesh].Id : object.Id;
+        const QString sourceKey = object.HasGeneratedSurface() == true ? authored.Meshes[object.Mesh].Id : object.Id;
         WriteLittleEndianUint64(stream, ComputeSourceId(sourceKey));
         objects.append(
             QJsonObject{{QStringLiteral("id"), object.Id},
@@ -3844,6 +4145,16 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             if (surface.Kind != rr::AnalyticSurfaceKind::PlanarMask)
             {
+                continue;
+            }
+            if (surface.Mask.SegmentCount != 0)
+            {
+                stream << uint32{0} << uint32{surface.Mask.IsOccupiedAtInfinity} << surface.Mask.SegmentCount;
+                for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+                {
+                    const format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                    stream << edge.BeginU << edge.BeginV << edge.EndU << edge.EndV;
+                }
                 continue;
             }
             // format::PlanarMaskRecord; an end that the mask does not have is zero.
@@ -4068,10 +4379,6 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
             surface.TerrainColorAtlas = static_cast<int32>(source.TerrainColorAtlas);
             surface.TerrainSurfaceAtlas = static_cast<int32>(source.TerrainSurfaceAtlas);
             surface.TerrainControl = static_cast<int32>(source.TerrainControl);
-        }
-        if (surface.EmissionTexture >= 0)
-        {
-            surface.EmissionMapMean = textureMeans[surface.EmissionTexture];
         }
         if (source.Scattering.Model == format::MaterialModel::Unresolved)
         {

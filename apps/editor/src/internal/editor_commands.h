@@ -201,6 +201,7 @@ inline constexpr const char* TAB_MOVES_FOCUS_SHORTCUT = "Ctrl+M";
 #endif
 /// Code editor formatting commands; the keymap owns their shortcuts in both profiles.
 inline constexpr const char* FORMAT_DOCUMENT_COMMAND_ID = "codeEditorFormat";
+inline constexpr const char* SHADER_STYLE_COMMAND_ID = "codeEditorShaderStyle";
 inline constexpr const char* FORMAT_SELECTION_COMMAND_ID = "codeEditorFormatSelection";
 
 inline constexpr EditorCommand EDITOR_TAB_MOVES_FOCUS_COMMAND
@@ -560,7 +561,7 @@ inline constexpr EditorCommand TOOLS_COMMAND_PALETTE_COMMAND
 {
     .Id = "tools.commandPalette",
     .Text = "&Command Palette...",
-    .ToolbarText = "",
+    .ToolbarText = "Find Command",
     .Shortcut = "Ctrl+K",
     .Help = "Search every command by name and run it.",
     .IsCheckable = false,

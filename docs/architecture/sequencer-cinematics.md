@@ -8,8 +8,9 @@ The capture runner, its raster producer and the `ludus-sequence-capture`
 command are implemented for camera and object tracks (SQ1 and SQ2); see
 [run a sequence capture](#run-a-sequence-capture). The native editor
 [authors a sequence](#author-a-sequence-in-the-world-viewport) of object and
-camera tracks. Generated traversals, converged graph capture and the editor's
-**Render image sequence** job remain SQ3.
+camera tracks. SQ3 adds [editable generators](#generate-editable-tracks) and a native
+[graph proof and export](#render-a-project-graph) workflow. See the qualification
+limits below before using a graph for comparisons.
 Existing camera, geometry and capture facilities are identified under
 [integration](#integration-and-ownership).
 [World Demo playback](#world-demo-playback) samples camera and object tracks
@@ -29,6 +30,9 @@ multi-frame capture. [Camera systems](camera-systems.md#rail-cameras-and-cinemat
 owns camera evaluation; [geometry](curves-surfaces.md) owns prepared curves and
 distance maps; [frame capture](render-graph-frame-capture.md) owns converging and
 reading one frozen render-graph image. Keep those contracts in their owners.
+
+The proposed [Virtual Camera recorder](virtual-camera.md#record-a-take)
+turns tracked performances into editable camera and physical lens tracks.
 
 ## Runtime sampling
 
@@ -339,8 +343,12 @@ its output extent; pass a `PhysicalCameraView` to `TryEvaluateSequenceCamera` or
 `TryEvaluateSequenceRailCamera` for a viewport. Without physical settings the
 field of view stays authored and the block is not allowed to disagree with it.
 
-The writer uses version 2 only for a document with physical cameras, so other
-sequences keep their bytes. Version 1 rejects the block and the five channels.
+Version 1 rejects the block and the five channels. Physical cameras require at
+least version 2. Generated tracks use source version 3, which adds an optional
+`generation` string to each track (at most `content::MAX_MESSAGE_BYTES` UTF-8
+bytes). It records the last recipe, source digest and settings. Subsequent key
+edits keep that historical note. Evaluation and cooking consume the keys alone.
+Without generation notes the writer still chooses version 1 or 2 as before.
 
 ### Reading and writing
 
@@ -665,32 +673,89 @@ Reject conflicts with both track names; row ordering never changes the answer.
 
 ## Generate editable tracks
 
-Generators prepare a preview candidate, not a hidden procedural evaluator.
-Applying a result is one undoable sequence edit. The UI displays which tracks
-are added or replaced, their key counts, time range and generated interpolation.
-Manual edits survive until the author explicitly replaces them on regeneration.
+In **Preview**, select an enabled transform row or one of its keys. Choose
+**Edit → Generate editable keys**. Put one time and value on each line, for
+example `0.5 s: 1, 3, 0`. A bare integer is a tick. Times must increase and
+land on whole ticks. Rotation values use the same degrees as the key editor.
 
-| Generator | Inputs and result |
+| Generator | Editable output |
 | --- | --- |
-| Between poses | Two or more ordered camera/object poses with explicit times; produces ordinary transform keys |
-| Travel along path | Existing path identity/revision or authored points, start time, duration or speed, timing mode and orientation policy |
-| Transform sweep | Start/end translation, rotation or positive scale and duration; produces a deterministic object track |
+| Between poses | Keep every timed pose, including intermediate poses at uneven intervals. |
+| Transform sweep | Keep only the first and last pose and interpolate between them. |
+| Travel along path | Bake local translation or camera position from the timed controls and a positive duration. |
+| Ease between poses | Start and stop gently at every listed pose, on the same line or arc. Works on position, rotation and scale tracks. |
+| Anticipation | Select an interior translation key. Insert the sampled start of the lead and a pose opposing the next displacement, then return to the selected key at its original time. |
+| Camera relative to selected World object | Select a moving object and a camera position track. Each control time samples the bound object's world transform. The local offset and rotation replace both camera channels. Use a rigid subject with unit scale. |
 
-Travel timing chooses **authored time** or **constant distance speed** explicitly.
-The latter uses the existing prepared distance map and its residual/error
-contract; uniform spline parameters are not constant speed. Duration derives
-from path length and positive speed, or speed derives from a positive duration.
-Stationary paths become an explicit hold; undefined tangent orientation requires
-authored orientation or a repair, not zero-vector normalization.
+Choose **Preview** to see the affected row, key counts, range and interpolation.
+**Compare original** switches between the last valid candidate and the accepted
+motion at the current playhead and view. Look through the sequence camera to
+inspect a camera move. An invalid update disables replacement and leaves the
+last valid comparison available. **Cancel** restores the accepted sample.
+**Replace keys** is one undoable edit, including both channels of a relative
+camera. Save the sequence to persist the keys. Relative motion is sampled only
+at the listed times. Add times around a tight turn, and explicitly regenerate
+after moving the subject.
 
-Store generator type/version, source revision, parameters and any named random
-seed as provenance. A generated path track may retain a prepared path reference
-and time-to-distance channel instead of baking thousands of keys; export pins
-both. **Bake to keys** is a separate bounded approximation with position/angular
-error tolerances and a reported maximum error. Constant-speed claims apply to
-the prepared path result within its error contract, not automatically to a bake.
-Seeded variation, orbit and multi-object patterns can extend this interface after
-the baseline; they must reuse addressed randomness and stable object identities.
+![Between poses with three timed positions and the last valid candidate displayed at revision 8](../assets/editor/sequence-generator.png)
+
+*The candidate replaces two keys with three. At zero seconds, choose
+**Compare original** to see the previous starting position without applying
+the edit. The revision line identifies the image already on screen.*
+
+### Ease a move
+
+Two keys joined by a **Linear** blend start and stop at full speed. To make a
+door, prop or camera ease in and out:
+
+1. Select its position, rotation or scale track and choose
+   **Edit → Generate editable keys**.
+2. Choose **Ease between poses**. Each listed pose is a place where the motion
+   comes to rest, so remove any line it should pass through at speed.
+3. Choose **Preview**, scrub or compare, then **Replace keys**.
+
+Ease inserts linear keys that follow `u²(3 − 2u)` between each pair of poses.
+The motion never passes a pose or leaves the line or arc between them. **Bake
+error** bounds how far playback may differ from that curve: metres for position,
+degrees for rotation and a factor for scale. The key times and values you
+entered stay unchanged. Repeated poses remain holds, and a pose with a **Step**
+blend still jumps to the next one.
+
+To retune the move, open the generator again and choose **Ease between poses**.
+It offers the original poses instead of the inserted keys, including a pose whose
+value you changed on the timeline. If you moved, added or removed a key, or edited
+an inserted one, it lists every key so that no edit is lost. It also does this for
+a track with too many poses to record. Delete the inserted lines first. To ease a
+camera's position and rotation, ease both tracks from the same key times.
+
+### Bake a timed path
+
+Travel converts distinct waypoints to a centripetal Catmull–Rom curve. Repeated
+adjacent positions pin holds. **Authored time** scales each waypoint time to the
+requested duration and interpolates arc distance between waypoints. **Constant
+speed** distributes distance uniformly between holds. A stationary path stays
+still. Changing only duration keeps the path revision. The report shows the
+prepared length, revision and a conservative position error in track units.
+Rotation stays on the authored channel. **Retime camera rotation with position**
+maps its keys to the same fractions of the new duration, preserving orientation
+without resampling. All rotation keys must lie in the input span and map to
+whole ticks. Clear the option to keep their original times. Object rotation
+always keeps its original times.
+
+The bake bisects on whole ticks. For a segment of length `L` and chord `c`,
+a point at distance fraction `t` is within `tL` and `(1-t)L` of the endpoints.
+Weighting the squared distances by `1-t` and `t` bounds squared deviation from
+the chord by `t(1-t)(L²-c²)`. The implementation includes allowances for
+distance inversion and precision. Linear playback approximates the prepared
+motion within the reported bound. It need not have exactly constant speed.
+Increase the key budget, duration or tolerance when subdivision reaches a limit.
+
+For a box crossing, enter the obstacle's start X, end X and minimum permitted
+track Y. Include the object's lower extent and the desired clearance in that
+height. The check clips each baked segment to the closed X interval and tests
+both clipped heights, including between frames. Use the reported tick interval
+and waypoint to repair the crossing. This check assumes a fixed lower extent
+and uses the track's coordinates throughout.
 
 ## Preview and editor interaction
 
@@ -855,8 +920,8 @@ Edits, menus, keyboard commands and context menus share document operations, and
 one drag is one transaction. A rejected edit keeps the accepted draft, the typed
 input and the last drawable image. Deleting tracks and rebinding keep one undo
 step. Auto-key is off: a viewport manipulation previews a candidate and **Set Key**
-commits it. The editor's **Render image sequence** job belongs to SQ3; until then use
-[the capture command](#run-a-sequence-capture).
+commits it. The native editor can [render a graph](#render-a-project-graph).
+The [capture command](#run-a-sequence-capture) renders the corridor fixture.
 
 Interactive playback may skip presentations to follow its preview clock; export
 never skips requested frames. Each preview sample still uses absolute time.
@@ -866,6 +931,61 @@ Edits prepare a new base/sequence pair; callbacks carry document, sequence,
 World and generation identity so stale work cannot publish.
 
 ## Capture execution
+
+### Render a project graph
+
+1. Save the World and sequence. Build and show the selected accumulating graph
+   output in the World viewport. Resolve any missing bindings and enter Preview.
+   For a direct light already present in the World, **Visibility: Hide** removes
+   its contribution to the project graph until a **Show** key. Built-in views
+   do not preview changes to lights.
+2. Choose **Edit → Render image sequence**. Set the extent, whole frames per
+   second, positive seed and two sample targets. Proof quality must be lower
+   than full quality. A graph without an admitted accumulation output cannot
+   render this profile. If its capture package is preparing, wait for the
+   build to finish and reopen the dialog.
+3. Choose **Render proof** and a writable parent directory. Inspect the first,
+   middle and last frames plus up to two on each side of the first camera cut.
+   The list identifies the absolute ordinal, exact tick fraction and camera
+   binding. To inspect a bound mesh, select it in the World before opening the
+   dialog and enable the framing check. The proof shows projected World bounds
+   as fractions of the image, the change in viewing angle in radians and the
+   horizontal direction of the projected center within each shot. A displacement
+   of at most 0.001 frame widths reads as still. These measurements describe the
+   bounding box, independent of occlusion. Only the author changes the cut.
+4. Choose **Render all** in the same dialog to keep the same frozen inputs.
+   Each run creates a fresh directory. Close the dialog to change the settings
+   or edit the sequence and make another proof.
+
+The native adapter freezes the sequence bytes, World extraction and selected
+graph package. It rebuilds a private graph from that package for each sampled
+pose and waits for the capture to complete. The runtime runner accepts sparse
+absolute ordinals in `SequenceCaptureRunDescription::Proof`. It maps seed plus
+ordinal into the nonzero revision space, with wrap from the largest revision
+to one. Neither delays nor skipped proof ordinals affect this mapping.
+`run.json` records the proof list, sample target and seed under `renderer`.
+Each graph record includes the sampling revision, invocation count including
+declared warm-up, linear filename and SHA-256. The runner validates the capture
+header, extent, revision, completion flags, finite values and every pixel count
+before publication. Only a manifest entry commits a PNG and its linear file.
+These files do not archive all external dependencies for later replay.
+
+The [installed SDK lighting fixture](../../tests/sdk_consumer/sequence_capture/CMakeLists.txt)
+uses the ComputeBvh configuration and a diffuse receiver. Configure that
+directory against an installed SDK, build and install into an empty prefix.
+Run `python3 tests/sdk_consumer/sequence_capture/verify.py <prefix> <new-directory>`
+to compare isolated, unlit, full, delayed and failed runs. The control keeps the light
+off at the cut. The other runs compare the center pixel of the first lit frame
+within 0.00001 linear RGB distance or inject a preparation failure before
+submission. This checks a direct light and independent images. It does not
+qualify asynchronous indirect lighting, browser export or other adapters.
+
+On software Vulkan (llvmpipe, Debian 13) at `e14a6c1b7`, each center channel
+measured 0.15915494 in the isolated, full and delayed post-cut frames, matching
+the diffuse response of 0.5 divided by π. The unlit control measured zero.
+The injected preparation failure left only the pre-cut frame in the manifest.
+The run started with an empty shader cache and used `GALLIVM_PERF=nopt` to
+reduce llvmpipe compilation time.
 
 ### Freeze and preflight
 
@@ -972,7 +1092,7 @@ out/captures/entrance/run-0001/
     run.json
     frame-000000.png
     frame-000001.png
-    frame-000000.lurgcap   # proposed: accumulating graph profile only
+    frame-000000.lurgcap   # accumulating graph profile only
 ```
 
 PNG is the required viewable output. For accumulating graph comparisons, also
@@ -1059,7 +1179,7 @@ Mesa lavapipe is enough. The installed SDK puts the command in `bin/`.
 | --- | --- |
 | `--sequence FILE` | `.luseq.json` source. It must name the corridor World and its digest (`acceptance.py --world-digest` prints it). |
 | `--output DIRECTORY` | Existing directory without `run.json`. Create it first; a run never overwrites earlier images. |
-| `--world corridor` | The only World this command renders. Project Worlds need the SQ3 job. |
+| `--world corridor` | The only World this command renders. For project Worlds, use the native editor graph job. |
 | `--width`, `--height` | Image extent, default 320 by 180. The encoded image must fit 32 MiB. |
 | `--rate N[/D]` | Output rate, default 24; `N` means `N/1`. Both parts must be positive. |
 | `--first`, `--count` | Absolute ordinal range; a zero or missing count runs to the playback end. |
@@ -1147,12 +1267,41 @@ World**. Each case checks that the World document and file stay unchanged.
 The `[sequence-viewport]` case renders on the device: it checks that tracked poses
 reach the pixels, that a hidden object disappears and that the last image survives
 a failed edit. It needs `portable-raster`; the evidence so far is lavapipe.
+[#4503](https://github.com/The-Ludus-Project/Ludus/issues/4503) tracks the
+physical Vulkan, Metal, D3D12 and WebGPU object-track gaps.
+
+In batch [52477526652](https://github.com/The-Ludus-Project/Ludus/actions/runs/52477526652)
+(`e4ea8521f`, containing PR #4364 merge `6edffaa76`), the Linux Editor job
+passed `ludus_gameplay_sequencer_tests`, `ludus_sequence_format_tests`,
+`ludus_sequence_content_tests`, `ludus_runtime_sequence_capture_tests`,
+`ludus_player_sequence_tests`, `ludus_editor_world_sequence_rebind` and
+`ludus_editor_world_sequence_timeline`, and the Development and SDK job passed
+the installed-SDK consumer (`ExerciseInstalledSequencer()`, including
+`ExerciseInstalledSceneExtraction()`). All four Linux ASan/UBSan shards,
+formatting, static analysis, browser software GPU tests, Windows MSVC/D3D12
+jobs and the macOS native/oracle jobs also passed; `native / macOS ASan and
+UBSan` was cancelled, so promotion to `main` remains pending.
+
+The generator tests reopen saved clips and compare nine quarter-second
+samples from the capture plan with the World preview. They cover a manually
+edited intermediate pose, anticipation, a held arc with clearance, camera
+retiming and a camera relative to a turning object. The two endpoint samples
+of the turn agree with the local offset. Halfway through the turn, the straight
+chord misses the four-metre radius by about 1.172 m. Add intermediate times
+for a closer fit. The Vulkan viewport test switches back to the original
+before a candidate is presented, compares both images again after an invalid
+edit and checks the restored image on cancellation.
+
+The anticipation trial still needs an author to compare editing time and
+corrections with manual keying, locate the first change and judge whether the
+comparison helps. Automated pose checks cannot answer those questions.
 
 These author trials from the SQ2 plan need people and have not been run: spatial
 motion traces and trajectory scrubbing, spatial markers, low-resolution scrubbing,
 performed motion, adjustable drag precision, coupled dolly and zoom, paint-style
-muting, and density or overview strips. Add one only after authors report the
-problem it addresses.
+muting, and density or overview strips. They are tracked in
+[#4504](https://github.com/The-Ludus-Project/Ludus/issues/4504); add one only
+after authors report the problem it addresses.
 
 ## Integration and ownership
 
@@ -1165,7 +1314,7 @@ problem it addresses.
 | `GameplaySequencer` (SQ0) | Typed immutable plan, binding resolution against an adapter catalog, binding/channel conflict checks and allocation-free absolute-time evaluation; depends on Foundation and GameplayCamera, not Qt, Platform, RHI or World component layouts |
 | Scene adapter (SQ2) | `scene_extraction.hpp` samples portable override packets. The editor's `sequence_scene_adapter` builds the catalog from a World and applies packets to the preview extraction; the capture command does so for the corridor. World access stays outside GameplaySequencer |
 | GraphicsRenderer | Existing `CameraSample` adapter, scene submission, GPU ownership and `RenderGraphCapture`; add the missing portable raster single-frame capture boundary |
-| `RuntimeSequenceCapture` (SQ1, SQ2) | Preflight, the one-frame-in-flight runner, its committed-frame manifest and the `RasterViewport` producer with object overrides; no editor or Qt dependency. Project World freezing and graph capture remain SQ3 |
+| `RuntimeSequenceCapture` (SQ1, SQ2) | Preflight, the one-frame-in-flight runner, its committed-frame manifest and the `RasterViewport` producer with object overrides; no editor or Qt dependency. The runner validates graph output and the native editor owns World freezing and graph submission |
 | Editor / CLI | Document commands, sequence editing, job controls and filesystem/export adapters; both call the same runtime runner |
 
 SequenceFormat's wire records store identity bytes; typed UUID conversion belongs
@@ -1192,6 +1341,12 @@ sequence/preset for a supported native runner. Do not advertise native filesyste
 or GPU behavior as browser support.
 
 ## Delivery and acceptance
+
+The separate [phone performance capture plan](phone-performance-capture.md#delivery-plan)
+proposes character and dialogue bindings for a playable shot. Its
+[timing contract](phone-performance-capture.md#share-a-clock-with-sequencer)
+covers voice scheduling, cuts, seeks and handoff to gameplay. SQ0–SQ4 retain
+their camera, object and image capture scope.
 
 | Phase | Deliverable | Required evidence |
 | --- | --- | --- |

@@ -130,6 +130,11 @@ struct FrameLease final
 /// slot's image stays published. A leased slot is never written until its lease is released.
 ///
 /// The frame calls follow FrameRecording, including the retry of a frame that EndFrame left open.
+///
+/// An entry point whose frame another call opens and closes, such as ExecuteOrderedGraph, uses
+/// SelectSlot, RecordSubmission and PollSubmission instead of BeginFrame, Record and EndFrame. Its
+/// image is published when the submission completes, so the earlier image can be leased until then.
+///
 /// Ownership, lifetime and thread affinity are as for FrameRecording: the device is borrowed, no
 /// GPU resources are owned, no RHI call is made on construction, copy or destruction, and all calls
 /// run on the RHI owner thread.
@@ -155,7 +160,8 @@ public:
     /// @param surface Borrowed surface of the bound device whose frame target is already set.
     /// @param outSlot Receives the slot to write, only on Ready.
     /// @return Ready once the frame is open; the slot's earlier image is withdrawn. NotReady when
-    /// both slots are leased, which applies consumer backpressure. IdentityExhausted when an
+    /// both slots are leased, which applies consumer backpressure, or while a recorded submission has
+    /// not been published. IdentityExhausted when an
     /// unleased slot's generation cannot advance. InvalidState while a frame is already open.
     /// Otherwise FrameRecording::Begin's refusal. Every refusal preserves both slots and outSlot.
     [[nodiscard]] RasterStatus BeginFrame(SurfaceHandle surface, foundation::uint32& outSlot) noexcept;
@@ -175,6 +181,33 @@ public:
     /// @return FrameRecording::End's status. While IsFrameOpen() stays true, retry before any other
     /// frame, setup or reset call on the device.
     [[nodiscard]] RasterStatus EndFrame(SubmissionToken& outCompletion) noexcept;
+    /// Choose the slot that the next externally submitted frame may write, as BeginFrame does, without
+    /// opening a frame or withdrawing an image.
+    /// @param outSlot Receives the slot to write, only on Ready.
+    /// @return Ready with a slot. NotReady when both slots are leased or a recorded submission has not
+    /// been published. IdentityExhausted when an unleased slot's generation cannot advance.
+    /// InvalidState while a frame is open. Every refusal preserves outSlot.
+    [[nodiscard]] RasterStatus SelectSlot(foundation::uint32& outSlot) const noexcept;
+    /// Make an accepted submission the producer of the slot it wrote, and withdraw that slot's earlier
+    /// image. The other slot's image stays published. PollSubmission publishes the new one.
+    /// @param slot Slot from the latest SelectSlot.
+    /// @param producer Accepted submission of the bound device.
+    /// @return Ready once recorded. InvalidDescription for a null producer, and InvalidState when
+    /// SelectSlot would not return this slot; both change nothing.
+    [[nodiscard]] RasterStatus RecordSubmission(foundation::uint32 slot, SubmissionToken producer) noexcept;
+    /// Publish the recorded submission's slot as the latest image once it completes, without waiting.
+    /// @return Ready once published, or when no submission is outstanding. Otherwise the submission's
+    /// rhi::GetStatus result, such as Pending; a failed submission is never published.
+    [[nodiscard]] RasterStatus PollSubmission() noexcept;
+    /// Forget every image, producer and lease so that the entry point can replace or destroy its
+    /// outputs. Slot generations continue, so an earlier lease, held or released, stays stale.
+    /// @pre IsFrameOpen() is false.
+    void WithdrawImages() noexcept;
+    /// Whether a consumer holds either slot.
+    [[nodiscard]] LUDUS_INLINE bool HasLease() const noexcept
+    {
+        return mIsLeased[0] == true || mIsLeased[1] == true;
+    }
     /// Whether a frame opened by BeginFrame is still open, including after an EndFrame that could
     /// not reserve its submission.
     [[nodiscard]] LUDUS_INLINE bool IsFrameOpen() const noexcept
@@ -208,5 +241,7 @@ private:
     foundation::StaticArray<bool, SLOT_COUNT> mHasProducer{};
     foundation::uint32 mLatest = 0;
     foundation::uint32 mProducing = 0;
+    /// Whether mProducing was written by a recorded submission that PollSubmission has not published.
+    bool mHasSubmission = false;
 };
 } // namespace ludus::graphics::rhi

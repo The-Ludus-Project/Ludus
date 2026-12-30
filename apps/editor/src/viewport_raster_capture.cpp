@@ -170,6 +170,30 @@ bool ViewportRasterCapture::Begin(const RenderScene& scene, const renderer::View
     return true;
 }
 
+void ViewportRasterCapture::EnableContinuousPresentation() noexcept
+{
+    mIsContinuous = true;
+}
+
+bool ViewportRasterCapture::AdvanceCamera(const renderer::ViewDescription& view) noexcept
+{
+    if (mIsContinuous == false || mPhase != ViewportRasterPhase::Complete || mGraph.Get() == nullptr)
+    {
+        return false;
+    }
+    renderer::ViewDescription camera = view;
+    camera.ShouldSkipAntialiasing = mShouldKeepAntialiasing == false;
+    mGraph->SetCamera(camera, ++mRevision);
+    mFrameCount = 0;
+    mPhase = ViewportRasterPhase::Rendering;
+    return true;
+}
+
+bool ViewportRasterCapture::HasOpenSubmission() const noexcept
+{
+    return mGraph.Get() != nullptr && mGraph->HasOpenSubmission() == true;
+}
+
 ViewportRasterPhase ViewportRasterCapture::Service() noexcept
 {
     if (mPhase != ViewportRasterPhase::Rendering || mGraph.Get() == nullptr)
@@ -184,12 +208,14 @@ ViewportRasterPhase ViewportRasterCapture::Service() noexcept
                  .arg(graph.GetDisplayStatus()));
         return mPhase;
     }
-    if (graph.GetPresentedRevision() != mRevision || graph.GetOutputTexture().IsValid() == false)
+    if (graph.HasOpenSubmission() == true || graph.GetPresentedRevision() != mRevision ||
+        graph.GetOutputTexture().IsValid() == false)
     {
         return mPhase;
     }
     const bool isIdle = graph.HasPendingWork() == false;
-    if (isIdle == true || mFrameCount >= RASTER_CAPTURE_MAXIMUM_FRAMES)
+    // Every further frame draws at least one missing shadow map, so waiting for those is bounded without the limit.
+    if (isIdle == true || (mFrameCount >= RASTER_CAPTURE_MAXIMUM_FRAMES && graph.HasPendingShadowMaps() == false))
     {
         if (graph.GetOutputTexture().Encoding == TexelEncoding::Depth32Float)
         {
@@ -201,14 +227,18 @@ ViewportRasterPhase ViewportRasterCapture::Service() noexcept
         mRenderedPackagePath = graph.GetActivePackagePath();
         mTexture = graph.GetOutputTexture();
         mPhase = ViewportRasterPhase::Complete;
-        graph.Detach();
-        mGraph.Reset();
+        if (mIsContinuous == false)
+        {
+            graph.Detach();
+            mGraph.Reset();
+        }
     }
     return mPhase;
 }
 
 void ViewportRasterCapture::Release() noexcept
 {
+    mIsContinuous = false;
     if (mGraph.Get() != nullptr)
     {
         mGraph->Detach();

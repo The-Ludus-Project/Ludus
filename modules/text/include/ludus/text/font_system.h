@@ -189,11 +189,36 @@ struct FontSystemConfig final
 [[nodiscard]] Status DestroyFontSystem(FontSystem* system) noexcept;
 
 // --- Fonts -----------------------------------------------------------------
-/// @brief Copies bounded bytes and builds a sized-capable outline face plus referenced HarfBuzz font. faceIndex
-/// selects a face within a collection.
+/// Bit position of the named-instance number in a LoadFont face index.
+inline constexpr uint32 NAMED_INSTANCE_SHIFT = 16;
+/// Largest face index LoadFont accepts; the top bit is reserved.
+inline constexpr uint32 MAX_FACE_INDEX = 0x7FFFFFFFU;
+
+/// @brief Builds the LoadFont face index of one named instance, such as Regular or Bold, of a variable font.
+///
+/// Thanks to the FreeType contributors, FreeType API Reference, "FT_FaceRec", `face_index`:
+/// https://freetype.org/freetype2/docs/reference/ft2-face_creation.html#ft_facerec . Ludus uses the same packing.
+/// @param face Face within a collection; 0 for a single-face file.
+/// @param namedInstance One-based position in the font's own instance list. 0 selects the font's default, which is not
+/// always Regular: NotoSansHebrew's variable file defaults to Thin.
+/// @return An index for LoadFont. A namedInstance above 32767 yields an index that LoadFont rejects.
+[[nodiscard]] constexpr uint32 MakeNamedInstanceIndex(uint16 face, uint16 namedInstance) noexcept
+{
+    return (static_cast<uint32>(namedInstance) << NAMED_INSTANCE_SHIFT) | face;
+}
+
+/// @brief Copies bounded bytes and builds a sized-capable outline face plus referenced HarfBuzz font.
 ///
 /// On failure the output ID is invalid. OutOfMemory (owned byte copy) leaves the system, its counters and every
 /// loaded font unchanged.
+/// @param system Live font system, used on its owning thread.
+/// @param bytes Complete TTF, OTF or collection file; copied, so each loaded instance owns its own copy.
+/// @param faceIndex Face within a collection, or a MakeNamedInstanceIndex value to choose a variable font's instance.
+/// @param outFont Receives the font on Ok.
+/// @return Ok; InvalidArgument for a null argument, empty bytes or a faceIndex above MAX_FACE_INDEX; ResourceLimit for
+/// a configured limit; OutOfMemory; or UnsupportedFont for unreadable or bitmap-only data, or a face or named instance
+/// the file does not have.
+/// @note Arbitrary axis values are not supported. Shaping and coverage both use the selected instance.
 [[nodiscard]] Status LoadFont(FontSystem* system,
                               std::span<const ludus::foundation::uint8> bytes,
                               uint32 faceIndex,

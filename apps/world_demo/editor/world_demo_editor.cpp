@@ -1,7 +1,9 @@
 #include "internal/world_demo_editor.h"
 
+#include "internal/assembly_preview.h"
 #include "internal/building_preview.h"
 #include "internal/level.h"
+#include "internal/region_preview.h"
 #include "internal/world_demo_adapter.h"
 #include "internal/world_demo_support.h"
 #include "internal/world_document.h"
@@ -35,6 +37,20 @@ public:
         layout->addWidget(trial);
         connect(trial, &QPushButton::clicked, this, [this] {
             QDialog* preview = CreateBuildingPreview(*this);
+            preview->setAttribute(Qt::WA_DeleteOnClose);
+            preview->open();
+        });
+        QPushButton* assemblyTrial = new QPushButton(QStringLiteral("Inspect character && assembly trial…"), this);
+        layout->addWidget(assemblyTrial);
+        connect(assemblyTrial, &QPushButton::clicked, this, [this] {
+            QDialog* preview = CreateAssemblyPreview(*this);
+            preview->setAttribute(Qt::WA_DeleteOnClose);
+            preview->open();
+        });
+        QPushButton* region = new QPushButton(QStringLiteral("Inspect regional crossing trial…"), this);
+        layout->addWidget(region);
+        connect(region, &QPushButton::clicked, this, [this] {
+            QDialog* preview = CreateRegionPreview(*this);
             preview->setAttribute(Qt::WA_DeleteOnClose);
             preview->open();
         });

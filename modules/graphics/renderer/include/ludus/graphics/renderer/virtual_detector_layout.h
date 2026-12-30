@@ -86,6 +86,8 @@
 #define LUDUS_DETECTOR_HEADER_DIRECT 0x10000U
 #define LUDUS_DETECTOR_HEADER_BLOCKED 0x20000U
 #define LUDUS_DETECTOR_HEADER_LINEAR_X_V1 0x40000U
+// Bit 19 marks omitted diffraction terms. All screens still block rays.
+#define LUDUS_DETECTOR_HEADER_OMITTED 0x80000U
 // One sample, two uint4 words: field.xy and diffracted field.xy as float bits, then header, linear sensitivity
 // as float bits (unused for uniform response) and two zeros.
 #define LUDUS_DETECTOR_SAMPLE_BYTES 32U

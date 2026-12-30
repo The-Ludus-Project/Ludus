@@ -51,7 +51,8 @@ constexpr qsizetype CELL_DIFFRACTED_IMAGINARY = 5;
 constexpr qsizetype CELL_POWER = 6;
 constexpr uint32 FLAG_DIRECT = 1;
 constexpr uint32 FLAG_BLOCKED = 2;
-constexpr uint32 FLAG_MASK = FLAG_DIRECT | FLAG_BLOCKED;
+constexpr uint32 FLAG_OMITTED = 4;
+constexpr uint32 FLAG_MASK = FLAG_DIRECT | FLAG_BLOCKED | FLAG_OMITTED;
 constexpr qsizetype VECTOR_COMPONENTS = 3;
 constexpr qsizetype VECTOR_Z = 2;
 constexpr int32 READOUT_DIGITS = 5;
@@ -397,8 +398,9 @@ QByteArray EncodeDetectorMeasurement(const DetectorMeasurement& measurement)
     QJsonArray cells;
     for (const VirtualDetectorCell& cell : measurement.Cells)
     {
-        const uint32 flags =
-            (cell.IsDirectVisible == true ? FLAG_DIRECT : 0) | (cell.HasBlockedPath == true ? FLAG_BLOCKED : 0);
+        const uint32 flags = (cell.IsDirectVisible == true ? FLAG_DIRECT : 0) |
+                             (cell.HasBlockedPath == true ? FLAG_BLOCKED : 0) |
+                             (cell.HasOmittedEdges == true ? FLAG_OMITTED : 0);
         cells.append(QJsonArray{static_cast<int32>(cell.Status),
                                 static_cast<int32>(flags),
                                 cell.Field.Real,
@@ -576,6 +578,7 @@ QString DecodeDetectorMeasurement(const QByteArray& bytes, DetectorMeasurement& 
         cell.Status = static_cast<VirtualDetectorStatus>(status);
         cell.IsDirectVisible = (static_cast<uint32>(flags) & FLAG_DIRECT) != 0;
         cell.HasBlockedPath = (static_cast<uint32>(flags) & FLAG_BLOCKED) != 0;
+        cell.HasOmittedEdges = (static_cast<uint32>(flags) & FLAG_OMITTED) != 0;
         cell.Field = {values[CELL_FIELD_REAL].toDouble(), values[CELL_FIELD_IMAGINARY].toDouble()};
         cell.DiffractedField = {values[CELL_DIFFRACTED_REAL].toDouble(), values[CELL_DIFFRACTED_IMAGINARY].toDouble()};
         cell.RelativePower = values[CELL_POWER].toDouble();
@@ -634,6 +637,7 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
                              "exp(-i k r); half-planes and masks absorb.\n");
     qsizetype measured = 0;
     qsizetype blocked = 0;
+    qsizetype partial = 0;
     float64 lowest = 0;
     float64 highest = 0;
     QSet<uint32> reasons;
@@ -646,6 +650,7 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
         }
         lowest = measured == 0 ? cell.RelativePower : math::Min(lowest, cell.RelativePower);
         highest = measured == 0 ? cell.RelativePower : math::Max(highest, cell.RelativePower);
+        partial += cell.HasOmittedEdges == true ? 1 : 0;
         blocked += cell.HasBlockedPath == true ? 1 : 0;
         ++measured;
     }
@@ -667,6 +672,12 @@ QString DescribeDetectorMeasurement(const DetectorMeasurement& measurement)
                      FormatValue(power.IntegratedRelativePower));
     }
     report += QLatin1Char('\n');
+    if (partial > 0)
+    {
+        report += QStringLiteral("%1 cells omit diffraction terms. All screens still block rays. "
+                                 "Select all edges in World Data for the full field.\n")
+                      .arg(partial);
+    }
     if (blocked > 0)
     {
         report +=
