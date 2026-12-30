@@ -1138,8 +1138,8 @@ directional, point and spot lights in descending `SourceId` order, overflows som
 cells with part of the list and leaves half the image outside the grid. Native and browser pixels
 compare clustered/optimized against full-list/direct images, with a nonblank
 check and a brightness check requiring all 128 directional lights. Pixel-aligned
-geometry avoids treating backend edge ownership differences as lighting error. Browser checks exercise WebGPU, WebGL 2, Auto and fallback, LDR/HDR and
-120 frames. Unit tests check conservative boundary assignment, malformed input,
+geometry avoids treating backend edge ownership differences as lighting error. Browser checks exercise WebGPU, WebGL 2, Auto and fallback, and LDR/HDR.
+WebGPU and WebGL 2 draw 120 frames; Auto and fallback stop once their selected backend and image are checked. Unit tests check conservative boundary assignment, malformed input,
 output preservation, grouped rejection and retained LOD selection.
 
 Run physical-adapter measurements separately:

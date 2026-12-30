@@ -560,7 +560,8 @@ jobs:
     if: ${{ !inputs.compile_and_package_only }}
     needs: compile-and-package
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Software rendering takes about twice as long on the slowest hosted processors.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
