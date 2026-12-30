@@ -399,6 +399,10 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
     DocumentWell& well = Well(window);
     QWidget* welcome = Document(window, QStringLiteral("projectWelcome"));
     CHECK(well.GetActiveDocumentOrNull() == welcome);
+    QLabel* guideOrNull = welcome->findChild<QLabel*>(QStringLiteral("welcomeFirstProjectGuide"));
+    REQUIRE(guideOrNull != nullptr);
+    CHECK(guideOrNull->isVisible() == true);
+    CHECK(guideOrNull->isEnabled() == true);
     QPushButton* samples = window.findChild<QPushButton*>(QStringLiteral("welcomeOpenSample"));
     REQUIRE(samples != nullptr);
     CHECK(samples->isVisible() == true);

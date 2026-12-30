@@ -21,6 +21,13 @@ macOS bundles include the derived ICNS resource for Finder and Dock. The shared
 PNG sources live in `docs/wiki/assets/` and also supply the wiki and browser
 editor package; launching the native editor does not need those files on disk.
 
+Choose **Help → Ludus Guides** or search for **Ludus Guides** in the command
+palette to open the [wiki home](../wiki/index.md). On Welcome, **Create your
+first project** opens the [first-project walkthrough](../wiki/getting-started/first-project.md).
+Both links work before you open a project. The editor asks your browser to
+open a guide only when you choose it. If the browser cannot open, choose
+**Copy Address** in the message and paste the address into a browser.
+
 macOS builds also bundle an external crash handler. **Help > Crash Reporting**
 controls consent and shows local report status; see
 [crash reporting setup and symbols](diagnostics.md#macos-editor-crash-reporting)

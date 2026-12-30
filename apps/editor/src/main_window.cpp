@@ -18,6 +18,7 @@
 #include "internal/edit_history.h"
 #include "internal/editor_commands.h"
 #include "internal/editor_files.h"
+#include "internal/editor_guides.h"
 #include "internal/editor_icons.h"
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
@@ -1175,6 +1176,8 @@ void MainWindow::BuildMenus()
     buildWindowMenu(windowMenu);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    AddGuidesAction(*helpMenu, *this);
+    helpMenu->addSeparator();
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
     QAction* reportProblem = helpMenu->addAction(QStringLiteral("Report a &Problem..."));
     reportProblem->setObjectName(QStringLiteral("help.reportProblem"));

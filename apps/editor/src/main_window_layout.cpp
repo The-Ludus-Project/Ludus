@@ -13,6 +13,7 @@
 #include "internal/document_well.h"
 #include "internal/edit_history.h"
 #include "internal/editor_commands.h"
+#include "internal/editor_guides.h"
 #include "internal/editor_icons.h"
 #include "internal/editor_style.h"
 #include "internal/engine_pin.h"
@@ -1088,6 +1089,7 @@ void MainWindow::BuildUi()
     welcomeActions->addWidget(mSampleButtonOrNull);
     welcomeActions->addStretch();
     recentLayout->addLayout(welcomeActions);
+    recentLayout->addWidget(CreateFirstProjectLink(recentPanel), 0, Qt::AlignLeft);
     mWelcomeNewReasonOrNull = new QLabel(recentPanel);
     mWelcomeNewReasonOrNull->setObjectName(QStringLiteral("welcomeNewProjectReason"));
     mWelcomeNewReasonOrNull->setWordWrap(true);
