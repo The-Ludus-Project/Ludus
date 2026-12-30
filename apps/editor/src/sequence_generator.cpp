@@ -16,6 +16,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -134,6 +135,28 @@ bool ReadControls(const QString& text,
     }
     return true;
 }
+
+/// A dialog that grows to fit its wrapped report, which a fixed height would clip.
+class GeneratorDialog final : public QDialog
+{
+public:
+    using QDialog::QDialog;
+
+protected:
+    bool event(QEvent* event) override
+    {
+        const bool isHandled = QDialog::event(event);
+        if (event->type() == QEvent::LayoutRequest && layout() != nullptr)
+        {
+            const int32 needed = layout()->totalHeightForWidth(width());
+            if (needed > height())
+            {
+                resize(width(), needed);
+            }
+        }
+        return isHandled;
+    }
+};
 
 /// Digest of every key whose tick is not listed, so any edit to an inserted key is recognised.
 QString DigestInsertedKeys(const sequence::SequenceDocument& document, usize trackIndex, const QStringList& rests)
@@ -359,7 +382,7 @@ void WorldSequenceTimeline::generateKeys()
     const QByteArray world = mCapturedScene;
     const uint32 rate = document.TicksPerSecond;
     const uint64 tick = mPlayheadTick;
-    QDialog dialog(this);
+    GeneratorDialog dialog(this);
     dialog.setWindowTitle(tr("Generate editable keys · %1").arg(getTrackName(track.TrackId)));
     dialog.setMinimumWidth(DIALOG_WIDTH);
     QFormLayout layout(&dialog);

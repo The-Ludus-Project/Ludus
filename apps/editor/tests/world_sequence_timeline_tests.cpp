@@ -489,7 +489,11 @@ EaseOutcome EaseTrack(TimelineFixture& inoutFixture, const QString& row, const Q
             controls.setPlainText(poses);
         }
         inoutFixture.Find<QPushButton>("sequenceGeneratePreview").click();
-        outcome.Report = inoutFixture.Find<QLabel>("sequenceGeneratorReport").text();
+        const QLabel& report = inoutFixture.Find<QLabel>("sequenceGeneratorReport");
+        outcome.Report = report.text();
+        // The dialog grows with its report instead of clipping it.
+        QCoreApplication::sendPostedEvents(dialogOrNull, QEvent::LayoutRequest);
+        CHECK(report.height() >= report.heightForWidth(report.width()));
         QPushButton& apply = inoutFixture.Find<QPushButton>("sequenceGenerateApply");
         isApplied = apply.isEnabled();
         if (isApplied == true)
@@ -714,10 +718,8 @@ TEST_CASE("Easing keeps a Step jump and never drops a pose edited on the timelin
     fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {5, 0, 0});
     fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("position"), {8, 0, 0});
     const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
-    const auto select = [&](uint64 tick) {
-        fixture.View().SetSelection({ .Kind = SequenceItemKind::Key, .Id = track, .Tick = tick });
-    };
-    select(SECOND / 2);
+    // Selecting the row, as a click does, also enables the key fields.
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("0.5 s"));
     QComboBox& blend = fixture.Find<QComboBox>("worldSequenceKeyBlend");
     blend.setCurrentIndex(blend.findText(QStringLiteral("Step")));
     Q_EMIT blend.activated(blend.currentIndex());
@@ -735,7 +737,7 @@ TEST_CASE("Easing keeps a Step jump and never drops a pose edited on the timelin
     CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(5 + 3 * 5.0 / 32).margin(0.011));
 
     // A pose whose value changed on the timeline is still one of the offered poses.
-    select(2 * SECOND);
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("2 s"));
     QLineEdit& value = fixture.Find<QLineEdit>("worldSequenceKeyValue");
     value.setText(QStringLiteral("9, 0, 0"));
     QTest::keyClick(&value, Qt::Key_Return);
@@ -746,7 +748,7 @@ TEST_CASE("Easing keeps a Step jump and never drops a pose edited on the timelin
     CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(5 + 4 * 5.0 / 32).margin(0.011));
 
     // Moving a pose leaves its recorded time stale. Offering only the others would delete the moved pose.
-    select(SECOND / 2);
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("0.5 s"));
     QLineEdit& time = fixture.Find<QLineEdit>("worldSequenceKeyTime");
     time.setText(QStringLiteral("0.6 s"));
     QTest::keyClick(&time, Qt::Key_Return);
