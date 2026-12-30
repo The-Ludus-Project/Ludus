@@ -73,6 +73,7 @@
 #include "internal/world_weather_start.h"
 #include "internal/world_workspace.h"
 #include "orbital_atmosphere_probes.hpp"
+#include "render_graph_proposal_fixture.h"
 #include "renderer_composite.h"
 #include "scene_fixture.h"
 #include "viewport_fixture.h"
@@ -5308,6 +5309,163 @@ TEST_CASE("ReSTIR DI reports a rejected provider at the project binding and keep
     CHECK(workspace.GetLastResult().Diagnostics.isEmpty() == true);
     CHECK(workspace.GetLastResult().GetDiagnostic(0).isEmpty() == true);
     CHECK(TickUntil(*previewOrNull, [&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+}
+
+TEST_CASE("The interactive World keeps drawing during a rejected sampling edit and switches after repair",
+          "[editor][render-graph][world-graph][operation-library-preview]")
+{
+    {
+        DeviceFixture probe({}, true);
+        rhi::RayCapabilities capabilities;
+        if (probe.IsAvailable == false ||
+            rhi::GetRayCapabilities(probe.Device, capabilities) == rhi::RasterStatus::Unsupported)
+        {
+            SKIP("[capability-unavailable:compute-storage] Scene compute needs a storage-capable adapter.");
+        }
+    }
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString package = ludus::editor::testing::MakeProposalProject(project);
+    QWidget evidence;
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    RenderPreview source;
+    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    viewport.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&source);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.IsBuiltIn() == false);
+    REQUIRE(QFileInfo(workspace.GetDocument().GetPackageRoot()).canonicalFilePath() ==
+            QFileInfo(package).canonicalFilePath());
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = CopyShaderHelperFixture(project);
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    workspace.SetBuildSettings(settings);
+    workspace.EnableWorldRendering();
+    workspace.SetLivePreview(false);
+    RenderGraphProviderLibraryWindow library;
+    workspace.SetProviderLibraryWindow(&library);
+    QHBoxLayout layout(&evidence);
+    layout.addWidget(&viewport, 1);
+    layout.addWidget(&library, 1);
+    evidence.resize(1500, 820);
+    evidence.show();
+    RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    WorldGraphView* viewOrNull = viewport.findChild<WorldGraphView*>();
+    REQUIRE(viewOrNull != nullptr);
+    const auto waitFor = [&](const auto& isReady) {
+        constexpr int32 TIMEOUT_MILLISECONDS = 120000;
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < TIMEOUT_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            workspace.ServicePreview();
+        }
+        if (isReady() == false)
+        {
+            WARN(workspace.GetStatusText().toStdString()
+                 << " / " << previewOrNull->GetStatus().toStdString() << " / " << library.GetStatus().toStdString());
+        }
+        return isReady();
+    };
+    const auto capture = [&](const QString& name) {
+        const QString directory = qEnvironmentVariable("LUDUS_OPERATION_EVIDENCE");
+        if (directory.isEmpty() == false)
+        {
+            REQUIRE(QDir().mkpath(directory) == true);
+            QCoreApplication::processEvents();
+            REQUIRE(evidence.grab().save(QDir(directory).filePath(name)) == true);
+        }
+    };
+    const auto build = [&]() {
+        REQUIRE(waitFor([&]() { return workspace.IsJobActive() == false; }) == true);
+        REQUIRE(workspace.BuildAndPreview() == true);
+        REQUIRE(waitFor([&]() { return workspace.IsJobActive() == false; }) == true);
+    };
+    REQUIRE(source.SetScene(MakeScene({0, 1, 1, 1})) == true);
+    REQUIRE(source.Start() == true);
+    build();
+    INFO(workspace.GetLastResult().Message.toStdString());
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    REQUIRE(waitFor([&]() {
+                return previewOrNull->GetPresentedGeneration() != 0 && viewOrNull->GetImage().isNull() == false &&
+                       workspace.IsUsingDefaultRenderer() == false;
+            }) == true);
+    const uint64 generation = previewOrNull->GetPresentedGeneration();
+    const uint64 revision = previewOrNull->GetPresentedRevision();
+    const QImage first = viewOrNull->GetImage();
+    RenderScene changed = MakeScene({1, .5F, 0, 1});
+    changed.Identity = QByteArrayLiteral("proposal-edited-world");
+    REQUIRE(source.SetScene(changed) == true);
+    REQUIRE(waitFor([&]() {
+                return previewOrNull->GetPresentedRevision() > revision && viewOrNull->GetImage() != first;
+            }) == true);
+    const QString program = QStringLiteral("EstimateUniform / Bounce / receiver / Opaque");
+    const RenderGraphNodeSelection caller{QStringLiteral("transport.lurender.json"),
+                                          QStringLiteral("Uniform"),
+                                          QStringLiteral("trace")};
+    library.SetCaller(caller);
+    library.Refresh();
+    REQUIRE(waitFor([&]() { return library.IsCurrent(); }) == true);
+    REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Uniform"), program) == true);
+    capture(QStringLiteral("uniform.png"));
+
+    RenderGraphDocument& document = workspace.GetDocument();
+    const QString file = QStringLiteral("main.lushader.json");
+    QJsonObject manifest = QJsonDocument::fromJson(document.GetDraft(file)).object();
+    QJsonArray programs = manifest.value(QStringLiteral("programs")).toArray();
+    QJsonObject root = programs.at(0).toObject();
+    QJsonObject operation = root.value(QStringLiteral("operation")).toObject();
+    const QJsonObject missing{{QStringLiteral("id"), QStringLiteral("Bounce")},
+                              {QStringLiteral("class"), QStringLiteral("Opaque")},
+                              {QStringLiteral("provider"), QStringLiteral("Gone")}};
+    operation.insert(QStringLiteral("selections"), QJsonArray{missing});
+    root.insert(QStringLiteral("operation"), operation);
+    programs.replace(0, root);
+    manifest.insert(QStringLiteral("programs"), programs);
+    REQUIRE(document.SetText(file, QJsonDocument(manifest).toJson()) == RenderGraphDocumentStatus::Ok);
+    build();
+    CHECK(workspace.GetLastResult().IsSuccessful == false);
+    REQUIRE(workspace.GetLastResult().Message.contains(QStringLiteral("Gone")) == true);
+    const uint64 beforeNavigation = previewOrNull->GetPresentedRevision();
+    source.Orbit(10, 5);
+    REQUIRE(waitFor([&]() { return previewOrNull->GetPresentedRevision() > beforeNavigation; }) == true);
+    CHECK(previewOrNull->GetPresentedGeneration() == generation);
+    CHECK(viewOrNull->GetImage().isNull() == false);
+    library.Refresh();
+    REQUIRE(waitFor([&]() { return library.IsCurrent(); }) == true);
+    REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Cosine"), program) == true);
+    library.RefreshPreviewState();
+    capture(QStringLiteral("repair.png"));
+    QTimer::singleShot(0, &library, []() {
+        QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        REQUIRE(boxOrNull != nullptr);
+        QPushButton* applyOrNull =
+            boxOrNull->findChild<QPushButton*>(QStringLiteral("renderGraphProviderBindConfirmationApply"));
+        REQUIRE(applyOrNull != nullptr);
+        applyOrNull->click();
+    });
+    REQUIRE(library.BindCurrent() == true);
+    REQUIRE(workspace.Save() == true);
+    build();
+    REQUIRE(workspace.GetLastResult().IsSuccessful == true);
+    REQUIRE(waitFor([&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+    library.Refresh();
+    REQUIRE(waitFor([&]() { return library.IsCurrent(); }) == true);
+    REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Cosine"), program) == true);
+    CHECK(workspace.GetRenderProblem().isEmpty() == true);
+    capture(QStringLiteral("cosine.png"));
+    workspace.SetProviderLibraryWindow(nullptr);
+    source.Stop();
 }
 
 TEST_CASE("A provider that fails to build keeps the drawing generation and reports its candidate apart",
