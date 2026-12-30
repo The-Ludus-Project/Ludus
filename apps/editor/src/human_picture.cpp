@@ -7,10 +7,6 @@
 
 #include <ludus/content/procedural/character/human_appearance.h>
 
-#include <QColorSpace>
-#include <QColorTransform>
-#include <QRgbaFloat>
-
 #include <climits>
 #include <string_view>
 
@@ -34,6 +30,7 @@ constexpr float32 CAMERA_DISTANCE = 1;
 constexpr float32 NEAR_DISTANCE = 0.1F;
 constexpr int32 MAXIMUM_CODE = 255;
 constexpr int32 CODE_COUNT = 256;
+constexpr usize RGBA_CHANNELS = 4;
 /// Skylight on surfaces that face up and down, and the key light, all relative to white.
 constexpr float32 SKY_LIGHT = 0.55F;
 constexpr float32 GROUND_LIGHT = 0.22F;
@@ -60,12 +57,9 @@ struct LinearTable final
 {
     LinearTable()
     {
-        const QColorTransform decode =
-            QColorSpace(QColorSpace::SRgb).transformationToColorSpace(QColorSpace(QColorSpace::SRgbLinear));
         for (int32 code = 0; code < CODE_COUNT; ++code)
         {
-            const float32 value = static_cast<float32>(code) / MAXIMUM_CODE;
-            Values[static_cast<usize>(code)] = decode.map(QRgbaFloat32{value, value, value, 1}).red();
+            Values[static_cast<usize>(code)] = math::DecodeSrgb(static_cast<float32>(code) / MAXIMUM_CODE);
         }
     }
     StaticArray<float32, CODE_COUNT> Values{};
@@ -237,14 +231,19 @@ void DrawTriangle(const StaticArray<ScreenVertex, CORNERS>& corners,
     }
 }
 
+/// The nearest 8-bit code of a value from zero to one.
+uint8 ToCode(float32 value)
+{
+    return static_cast<uint8>((math::Clamp(value, 0.0F, 1.0F) * MAXIMUM_CODE) + 0.5F);
+}
+
 /// Average the samples of each pixel in linear light.
 QImage Resolve(const Canvas& canvas, int32 side)
 {
-    QImage image(side, side, QImage::Format_RGBA32FPx4);
-    image.setColorSpace(QColorSpace(QColorSpace::SRgbLinear));
+    QImage image(side, side, QImage::Format_RGBA8888);
     for (int32 y = 0; y < image.height(); ++y)
     {
-        QRgbaFloat32* texels = reinterpret_cast<QRgbaFloat32*>(image.scanLine(y));
+        uint8* texel = image.scanLine(y);
         for (int32 x = 0; x < side; ++x)
         {
             math::Vector3 light;
@@ -262,14 +261,17 @@ QImage Resolve(const Canvas& canvas, int32 side)
             }
             // Colour is the mean of the covered samples, and their share is the alpha.
             const float32 share = covered == 0 ? 0 : 1 / static_cast<float32>(covered);
-            texels[x] = {math::Clamp(light.X * share, 0.0F, 1.0F),
-                         math::Clamp(light.Y * share, 0.0F, 1.0F),
-                         math::Clamp(light.Z * share, 0.0F, 1.0F),
-                         static_cast<float32>(covered) / (SAMPLES * SAMPLES)};
+            const StaticArray<float32, RGBA_CHANNELS> color{math::EncodeSrgb(math::Clamp(light.X * share, 0.0F, 1.0F)),
+                                                            math::EncodeSrgb(math::Clamp(light.Y * share, 0.0F, 1.0F)),
+                                                            math::EncodeSrgb(math::Clamp(light.Z * share, 0.0F, 1.0F)),
+                                                            static_cast<float32>(covered) / (SAMPLES * SAMPLES)};
+            for (const float32 channel : color)
+            {
+                *texel++ = ToCode(channel);
+            }
         }
     }
-    image.convertToColorSpace(QColorSpace(QColorSpace::SRgb));
-    return image.convertToFormat(QImage::Format_RGBA8888);
+    return image;
 }
 } // namespace
 
