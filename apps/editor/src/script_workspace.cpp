@@ -3,6 +3,7 @@
 #include "internal/code_editor.h"
 #include "internal/code_reference_assistance.h"
 #include "internal/editor_file_write.h"
+#include "internal/flow_layout.h"
 #include "internal/item_selection.h"
 #include "internal/luau_script_references.h"
 #include "internal/play_capture_panel.h"
@@ -27,6 +28,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -35,8 +38,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QTableWidget>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -57,6 +62,14 @@ constexpr qsizetype MAX_SCRIPT_NAME_CHARACTERS = 64;
 constexpr char16_t FIRST_NON_ASCII_CODE_POINT = 128;
 /// Members of a `ludus.scripts.json` sidecar: version, name, contract and package.
 constexpr qsizetype SCRIPT_SIDECAR_FIELD_COUNT = 4;
+/// Rows of header height the editor pane keeps, so the script text never collapses to a line or two.
+constexpr foundation::int32 EDITOR_PANE_MINIMUM_ROWS = 4;
+/// Rows of row height the call stack and variables keep, so their headers never collapse to a sliver.
+constexpr foundation::int32 DEBUG_INSPECTION_MINIMUM_ROWS = 5;
+/// Control rows the debugger and replay pane keeps before it scrolls.
+constexpr foundation::int32 TOOLS_PANE_MINIMUM_ROWS = 3;
+/// Share of spare splitter height the editor pane takes, against 1 for the panels below it.
+constexpr foundation::int32 EDITOR_PANE_STRETCH = 3;
 /// What a disabled control says while no script is chosen.
 const QString NO_SCRIPT_TOOLTIP = QStringLiteral("Choose a script first. This needs a script to act on.");
 QByteArray Read(const QString& path)
@@ -89,11 +102,17 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     : QWidget(parent), Controller_(controller)
 {
     setObjectName(QStringLiteral("scriptWorkspace"));
-    auto* layout = new QVBoxLayout(this);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setSpacing(design::SPACING_SMALL);
     Assets_ = new QComboBox(this);
     Assets_->setObjectName(QStringLiteral("scriptAssets"));
     layout->addWidget(Assets_);
-    auto* actions = new QHBoxLayout;
+    // The asset actions wrap onto another row in a narrow window instead of clipping their labels.
+    mAssetActions = new QWidget(this);
+    mAssetActions->setObjectName(QStringLiteral("scriptAssetActions"));
+    FlowLayout* actions = new FlowLayout(mAssetActions, design::SPACING_SMALL);
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->SetKeepsNaturalWidths(true);
     auto button = [this, actions](const QString& text, auto callback) {
         auto* value = new QPushButton(text, this);
         actions->addWidget(value);
@@ -124,15 +143,27 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
             }
         }
     });
-    layout->addLayout(actions);
-    Text_ = new CodeEditor(this);
+    layout->addWidget(mAssetActions);
+    // The editor sits above the debugger and replay panels in a splitter, so it keeps most of the height and the
+    // panels below can be dragged taller or scrolled instead of being crushed to slivers.
+    mSplitter = new QSplitter(Qt::Vertical, this);
+    mSplitter->setObjectName(QStringLiteral("scriptSplitter"));
+    mSplitter->setChildrenCollapsible(false);
+    layout->addWidget(mSplitter, 1);
+    QWidget* editorPane = new QWidget(mSplitter);
+    editorPane->setObjectName(QStringLiteral("scriptEditorPane"));
+    QVBoxLayout* editorLayout = new QVBoxLayout(editorPane);
+    editorLayout->setContentsMargins(0, 0, 0, 0);
+    editorLayout->setSpacing(design::SPACING_SMALL);
+    mSplitter->addWidget(editorPane);
+    Text_ = new CodeEditor(editorPane);
     Text_->setObjectName(QStringLiteral("scriptText"));
     Text_->SetLanguage(CodeLanguage::Luau);
     SourceController_ = new CodeDocumentController(*Text_, this);
-    layout->addWidget(Text_);
+    editorLayout->addWidget(Text_, 1);
     // With no script chosen the code editor would be a blank page with a lone line number, so a state view
     // takes its place and says what to do (the same pattern as the Project Explorer with no project).
-    mEmptyPage = new QWidget(this);
+    mEmptyPage = new QWidget(editorPane);
     mEmptyPage->setObjectName(QStringLiteral("scriptEmptyPage"));
     QVBoxLayout* emptyPageLayout = new QVBoxLayout(mEmptyPage);
     emptyPageLayout->setContentsMargins(design::SPACING_SMALL,
@@ -148,7 +179,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     emptyStateRow->addStretch();
     emptyPageLayout->addLayout(emptyStateRow);
     emptyPageLayout->addStretch();
-    layout->addWidget(mEmptyPage, 1);
+    editorLayout->addWidget(mEmptyPage, 1);
     Assistance_ = new ScriptLanguageService(*Text_,
                                             *SourceController_,
                                             {
@@ -176,16 +207,16 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
             Status_->setText(message);
         }
     });
-    QLabel* languageStatus = new QLabel(this);
+    QLabel* languageStatus = new QLabel(editorPane);
     languageStatus->setObjectName(QStringLiteral("scriptLanguageStatus"));
     languageStatus->setWordWrap(true);
-    layout->addWidget(languageStatus);
+    editorLayout->addWidget(languageStatus);
     connect(Text_, &CodeEditor::LanguageServerStatusChanged, this, [this, languageStatus]() {
         languageStatus->setText(Text_->GetLanguageServerStatus());
         languageStatus->setVisible(languageStatus->text().isEmpty() == false);
     });
     languageStatus->hide();
-    Nodes_ = new QTableWidget(this);
+    Nodes_ = new QTableWidget(editorPane);
     ConfigureItemSelection(*Nodes_);
     Nodes_->setObjectName(QStringLiteral("scriptNodes"));
     Nodes_->setColumnCount(4);
@@ -195,13 +226,37 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
                                        QStringLiteral("Ordered children")});
     Nodes_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     Nodes_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
-    layout->addWidget(Nodes_);
-    mShowGeneratedSource = new QPushButton(QStringLiteral("Show Generated Luau"), this);
-    layout->addWidget(mShowGeneratedSource, 0, Qt::AlignLeft);
+    editorLayout->addWidget(Nodes_, 1);
+    mShowGeneratedSource = new QPushButton(QStringLiteral("Show Generated Luau"), editorPane);
+    editorLayout->addWidget(mShowGeneratedSource, 0, Qt::AlignLeft);
+    editorPane->setMinimumHeight(design::SIZE_HEADER * EDITOR_PANE_MINIMUM_ROWS);
+
+    // Lower pane: the debugger and the replay controls, grouped under headings, scrolling when the pane is short.
+    QScrollArea* toolsScroll = new QScrollArea(mSplitter);
+    toolsScroll->setObjectName(QStringLiteral("scriptToolsScroll"));
+    toolsScroll->setWidgetResizable(true);
+    toolsScroll->setFrameShape(QFrame::NoFrame);
+    toolsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    mToolsPane = toolsScroll;
+    mSplitter->addWidget(toolsScroll);
+    QWidget* tools = new QWidget(toolsScroll);
+    tools->setObjectName(QStringLiteral("scriptTools"));
+    QVBoxLayout* toolsLayout = new QVBoxLayout(tools);
+    toolsLayout->setContentsMargins(0, 0, 0, 0);
+    toolsLayout->setSpacing(design::SPACING_SMALL);
+    toolsScroll->setWidget(tools);
+    QLabel* debuggerHeading = new QLabel(QStringLiteral("Debugger"), tools);
+    debuggerHeading->setObjectName(QStringLiteral("scriptDebuggerHeading"));
+    toolsLayout->addWidget(debuggerHeading);
+    QFont headingFont = debuggerHeading->font();
+    headingFont.setWeight(QFont::DemiBold);
+    debuggerHeading->setFont(headingFont);
     connect(mShowGeneratedSource, &QPushButton::clicked, this, &ScriptWorkspace::showGeneratedSource);
-    auto* debugActions = new QHBoxLayout;
-    layout->addLayout(debugActions);
-    auto control = [this](QHBoxLayout* row, const std::pair<QString, QString>& spec) {
+    FlowLayout* debugActions = new FlowLayout(nullptr, design::SPACING_SMALL);
+    debugActions->setContentsMargins(0, 0, 0, 0);
+    debugActions->SetKeepsNaturalWidths(true);
+    toolsLayout->addLayout(debugActions);
+    auto control = [this](FlowLayout* row, const std::pair<QString, QString>& spec) {
         const auto& [name, action] = spec;
         auto* value = new QPushButton(name, this);
         row->addWidget(value);
@@ -221,8 +276,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     ClearBreak_ = new QPushButton(QStringLiteral("Clear breakpoint"), this);
     debugActions->addWidget(ClearBreak_);
     connect(ClearBreak_, &QPushButton::clicked, this, [this]() { Breakpoint(false); });
-    auto* steps = new QHBoxLayout;
-    layout->addLayout(steps);
+    FlowLayout* steps = new FlowLayout(nullptr, design::SPACING_SMALL);
+    steps->setContentsMargins(0, 0, 0, 0);
+    steps->SetKeepsNaturalWidths(true);
+    toolsLayout->addLayout(steps);
     for (const auto& pair : {std::pair{QStringLiteral("Continue"), QStringLiteral("continue")},
                              std::pair{QStringLiteral("Into"), QStringLiteral("into")},
                              std::pair{QStringLiteral("Over"), QStringLiteral("over")},
@@ -243,7 +300,11 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
     mPlayCapture = new PlayCapturePanel(*Controller_, this);
     mPlayCapture->setObjectName(QStringLiteral("playCapture"));
-    layout->addWidget(mPlayCapture);
+    QLabel* replayHeading = new QLabel(QStringLiteral("Replay and capture"), tools);
+    replayHeading->setObjectName(QStringLiteral("scriptReplayHeading"));
+    toolsLayout->addWidget(replayHeading);
+    replayHeading->setFont(headingFont);
+    toolsLayout->addWidget(mPlayCapture);
     mDebugInspection = new DebugInspection(this);
     mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
     mDebugInspection->BindStackShortcut(*Text_);
@@ -267,10 +328,17 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         toggleSourceBreakpoint(Text_->textCursor().blockNumber() + 1);
     });
     connect(Text_, &CodeEditor::BreakpointLineRequested, this, &ScriptWorkspace::toggleSourceBreakpoint);
-    layout->addWidget(mDebugInspection);
-    Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), this);
+    // The call stack and variables belong to the debugger, so they sit above the replay group.
+    toolsLayout->insertWidget(toolsLayout->indexOf(replayHeading), mDebugInspection, 1);
+    mDebugInspection->setMinimumHeight(design::SIZE_ROW * DEBUG_INSPECTION_MINIMUM_ROWS);
+    toolsLayout->addStretch();
+    Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), tools);
+    Status_->setObjectName(QStringLiteral("scriptStatus"));
     Status_->setWordWrap(true);
-    layout->addWidget(Status_);
+    toolsLayout->addWidget(Status_);
+    toolsScroll->setMinimumHeight(design::SIZE_CONTROL * TOOLS_PANE_MINIMUM_ROWS);
+    mSplitter->setStretchFactor(0, EDITOR_PANE_STRETCH);
+    mSplitter->setStretchFactor(1, 1);
     connect(Assets_, &QComboBox::currentIndexChanged, this, [this]() {
         if (Rendering_ == false)
         {
@@ -773,6 +841,10 @@ void ScriptWorkspace::renderEmptyState()
 {
     const bool hasScript = Path_.isEmpty() == false;
     mEmptyPage->setVisible(hasScript == false);
+    // With no script chosen, the asset, debugger and replay controls have nothing to act on, so the empty state
+    // stands alone instead of sitting above a wall of disabled buttons and a stale-source-map warning.
+    mAssetActions->setVisible(hasScript == true);
+    mToolsPane->setVisible(hasScript == true);
     // A dropdown with nothing in it has nothing to choose, so it says why instead of staying blank.
     Assets_->setEnabled(Assets_->count() > 0);
     Assets_->setPlaceholderText(Assets_->count() > 0 ? QString{} : QStringLiteral("No scripts in this project"));

@@ -25,6 +25,7 @@ class QToolButton;
 class QLabel;
 class QPushButton;
 class QSpinBox;
+class QSplitter;
 class QTableWidget;
 QT_END_NAMESPACE
 namespace ludus::editor
@@ -178,6 +179,12 @@ private:
     CodeEditor* Text_;
     QWidget* mEmptyPage;
     StateView* mEmptyState;
+    /// The asset action row, hidden while no script is chosen.
+    QWidget* mAssetActions;
+    /// Editor above, debugger and replay panels below.
+    QSplitter* mSplitter;
+    /// Scroll area holding the debugger and replay panels, hidden while no script is chosen.
+    QWidget* mToolsPane;
     CodeDocumentController* SourceController_;
     ScriptLanguageService* Assistance_;
     LuauReferenceHost* mReferenceHostOrNull = nullptr;

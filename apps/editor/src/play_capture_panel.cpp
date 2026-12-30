@@ -1,13 +1,19 @@
 #include "internal/play_capture_panel.h"
 
+#include "internal/flow_layout.h"
+
+#include "design_tokens.h"
+
+#include <ludus/foundation/base/types.h>
+
 #include "internal/controller.h"
 #include "internal/luau_debug_adapter.h"
 
-#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -46,6 +52,13 @@ QSpinBox* MakeExpectation(QWidget* parent, const QString& name, int maximum)
     value->setRange(UNSTATED, maximum);
     value->setValue(UNSTATED);
     value->setSpecialValueText(QStringLiteral("Not stated"));
+    // The size hint fits the largest number, not the longer special text, so "Not stated" lost its first letter.
+    // Keep room for the special text, the frame and the step buttons.
+    const foundation::int32 textWidth =
+        static_cast<foundation::int32>(value->fontMetrics().horizontalAdvance(QStringLiteral("Not stated")));
+    const foundation::int32 stepButtons = value->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, value);
+    const foundation::int32 frame = value->style()->pixelMetric(QStyle::PM_SpinBoxFrameWidth, nullptr, value);
+    value->setMinimumWidth(textWidth + stepButtons + (frame * 2) + (design::SPACING_SMALL * 2));
     return value;
 }
 } // namespace
@@ -55,7 +68,10 @@ PlayCapturePanel::PlayCapturePanel(EditorController& inoutController, QWidget* p
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    QHBoxLayout* row = new QHBoxLayout;
+    // The expectations and capture buttons wrap in a narrow window instead of squeezing the spin boxes.
+    FlowLayout* row = new FlowLayout(nullptr, design::SPACING_SMALL);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->SetKeepsNaturalWidths(true);
     layout->addLayout(row);
     row->addWidget(new QLabel(QStringLiteral("Expected commands"), this));
     mCommands = MakeExpectation(this, QStringLiteral("playCaptureCommands"), MAX_EXPECTED_COMMANDS);
@@ -75,7 +91,6 @@ PlayCapturePanel::PlayCapturePanel(EditorController& inoutController, QWidget* p
     mSummarize->setToolTip(QStringLiteral("Count this execution's fresh inputs, door rule evaluations and admitted "
                                           "door commands. Reading the trace does not change the game."));
     row->addWidget(mSummarize);
-    row->addStretch();
     mStatus = new QLabel(this);
     mStatus->setObjectName(QStringLiteral("playCaptureStatus"));
     mStatus->setWordWrap(true);

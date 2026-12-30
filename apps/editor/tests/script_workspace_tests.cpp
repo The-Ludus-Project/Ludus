@@ -1529,3 +1529,102 @@ TEST_CASE("Step and Resume explain why a suspended script holds them", "[editor]
     CHECK(runtime->text().contains(QStringLiteral("Paused inside a script")) == false);
     StopPlay(controller);
 }
+
+TEST_CASE("scripts tab with no script shows only its empty state", "[editor][scripts]")
+{
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.resize(1000, 640);
+    workspace.show();
+    QApplication::processEvents();
+
+    QWidget* emptyPage = workspace.findChild<QWidget*>(QStringLiteral("scriptEmptyPage"));
+    StateView* emptyState = workspace.findChild<StateView*>(QStringLiteral("scriptEmptyState"));
+    REQUIRE(emptyPage != nullptr);
+    REQUIRE(emptyState != nullptr);
+    CHECK(emptyPage->isVisibleTo(&workspace) == true);
+    // The empty state has the room for its icon, its sentence and its explanation.
+    CHECK(emptyPage->height() >= emptyState->sizeHint().height());
+    CHECK(emptyState->height() >= emptyState->sizeHint().height());
+    // The disabled asset, debugger and replay controls, and the stale-source-map warning, stay out of the way.
+    QWidget* assetActions = workspace.findChild<QWidget*>(QStringLiteral("scriptAssetActions"));
+    QWidget* toolsPane = workspace.findChild<QWidget*>(QStringLiteral("scriptToolsScroll"));
+    REQUIRE(assetActions != nullptr);
+    REQUIRE(toolsPane != nullptr);
+    CHECK(assetActions->isVisibleTo(&workspace) == false);
+    CHECK(toolsPane->isVisibleTo(&workspace) == false);
+    QLabel* status = workspace.findChild<QLabel*>(QStringLiteral("scriptStatus"));
+    REQUIRE(status != nullptr);
+    CHECK(status->isVisibleTo(&workspace) == false);
+}
+
+TEST_CASE("scripts tab gives an open script most of the height and keeps its panels usable", "[editor][scripts]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid());
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("behaviors")));
+    const QDir sample(
+        QDir(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)).filePath(QStringLiteral("examples/scripted-game")));
+    for (const auto& name : {QStringLiteral("ludus.scripts.json"),
+                             QStringLiteral("behaviors/package.json"),
+                             QStringLiteral("behaviors/contract.json"),
+                             QStringLiteral("behaviors/encounter.json"),
+                             QStringLiteral("behaviors/encounter.luau"),
+                             QStringLiteral("behaviors/finish.luau")})
+    {
+        REQUIRE(QFile::copy(sample.filePath(name), project.filePath(name)));
+    }
+    EditorController controller({});
+    ScriptWorkspace workspace(&controller);
+    workspace.resize(1000, 640);
+    workspace.show();
+    workspace.SetProject(project.path(), project.path(), QStringLiteral("linux-clang-development"));
+    QApplication::processEvents();
+    REQUIRE(workspace.GetPath().isEmpty() == false);
+
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptAssetActions"))->isVisibleTo(&workspace) == true);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptToolsScroll"))->isVisibleTo(&workspace) == true);
+    // Every control is still there once a script is open.
+    for (const QString& caption : GetScriptControlCaptions())
+    {
+        INFO(caption.toStdString());
+        CHECK(Button(workspace, caption) != nullptr);
+    }
+    for (const QString& caption : {QStringLiteral("Run to Cursor"),
+                                   QStringLiteral("Capture Play"),
+                                   QStringLiteral("Replay to Bookmark"),
+                                   QStringLiteral("Summarize Rule Activity")})
+    {
+        INFO(caption.toStdString());
+        CHECK(Button(workspace, caption) != nullptr);
+    }
+
+    QWidget* editorPane = workspace.findChild<QWidget*>(QStringLiteral("scriptEditorPane"));
+    QWidget* toolsPane = workspace.findChild<QWidget*>(QStringLiteral("scriptToolsScroll"));
+    QWidget* inspection = workspace.findChild<QWidget*>(QStringLiteral("scriptDebug"));
+    REQUIRE(editorPane != nullptr);
+    REQUIRE(toolsPane != nullptr);
+    REQUIRE(inspection != nullptr);
+    CHECK(editorPane->height() > toolsPane->height());
+    CHECK(editorPane->height() >= editorPane->minimumHeight());
+    CHECK(toolsPane->height() >= toolsPane->minimumHeight());
+    CHECK(inspection->minimumHeight() > 0);
+
+    // A short tab keeps the minimum heights; the lower pane scrolls instead of crushing its panels.
+    workspace.resize(700, 320);
+    QApplication::processEvents();
+    CHECK(editorPane->height() >= editorPane->minimumHeight());
+    CHECK(toolsPane->height() >= toolsPane->minimumHeight());
+    CHECK(inspection->height() >= inspection->minimumHeight());
+
+    // The expectation spin boxes show "Not stated" in full.
+    for (const QString& name : {QStringLiteral("playCaptureCommands"), QStringLiteral("playCaptureTick")})
+    {
+        QSpinBox* spin = workspace.findChild<QSpinBox*>(name);
+        INFO(name.toStdString());
+        REQUIRE(spin != nullptr);
+        QLineEdit* edit = spin->findChild<QLineEdit*>();
+        REQUIRE(edit != nullptr);
+        CHECK(edit->width() >= spin->fontMetrics().horizontalAdvance(QStringLiteral("Not stated")));
+    }
+}
