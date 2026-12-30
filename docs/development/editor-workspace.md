@@ -940,6 +940,8 @@ strength in the inner half of the radius and fades to zero at the edge. The
 ring around the cursor lies on the ground at that edge, so on a slope it marks
 the same ground that a stroke reaches.
 
+![Terrain brush ring before and after on a slope: the ring now follows the ground around the orange area that a stroke reaches](../assets/editor/terrain-brush-ring.png)
+
 - **Flatten** moves the surface toward an absolute local height. Enter the
   height or use **Pick from surface** to sample it.
 - **Raise / Lower** adds a signed local height change. A positive value raises
