@@ -61,6 +61,12 @@ public:
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker = new TrackerControls(*this, inoutPreview, static_cast<uint64>(qHash(mPath)) | 1U);
         layout->addWidget(mTracker);
+        connect(mTracker, &TrackerControls::PoseReady, this, [this]() {
+            if (mTimer.isActive() == true && mTracker->IsTracking() == true)
+            {
+                service(true);
+            }
+        });
         QPushButton* restart = new QPushButton(QStringLiteral("Switch to replay from current view"), this);
 #else
         QPushButton* restart = new QPushButton(QStringLiteral("Restart from current view"), this);
@@ -68,7 +74,7 @@ public:
         layout->addWidget(restart, 0, Qt::AlignLeft);
         resize(MONITOR_WIDTH, MONITOR_HEIGHT + restart->sizeHint().height() + layout->spacing() * 2);
         connect(restart, &QPushButton::clicked, this, &VirtualCameraWindow::start);
-        connect(&mTimer, &QTimer::timeout, this, &VirtualCameraWindow::service);
+        connect(&mTimer, &QTimer::timeout, this, [this]() { service(false); });
         connect(this, &QDialog::finished, this, [this]() { stop(); });
         connect(&inoutPreview, &RenderPreview::DeviceStopping, this, [this]() {
             stop();
@@ -157,7 +163,7 @@ private:
         mStatus->setText(QStringLiteral("Preparing the camera view…"));
         mClock.invalidate();
         mTimer.start(SERVICE_INTERVAL_MS);
-        service();
+        service(false);
     }
 
     bool prepareView(graphics::renderer::ViewDescription& outView, QString& outError)
@@ -186,7 +192,51 @@ private:
                                hasBounds == true ? &boundsWorld : nullptr);
     }
 
-    void service()
+    void advanceCapture(bool hasOpenFrame)
+    {
+        const ViewportRasterPhase phase = mCapture.Service();
+        const bool isOpen = mCapture.HasOpenSubmission();
+        if (hasOpenFrame != isOpen)
+        {
+            mPreview->SetMonitorSubmissionOpen(isOpen);
+        }
+        if (phase == ViewportRasterPhase::Failed)
+        {
+            fail(mCapture.GetError());
+        }
+        else if (phase == ViewportRasterPhase::Complete)
+        {
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+            // Retire a pending readback after loss, revocation or a rebase.
+            if (mPendingEpoch != mTracker->GetEpoch())
+            {
+                return;
+            }
+#endif
+            if (mCapture.GetImage().isNull() == true)
+            {
+                fail(QStringLiteral("The camera graph returned no colour image."));
+                return;
+            }
+            if (mClock.isValid() == false)
+            {
+                mClock.start();
+            }
+            mPresented = QPixmap::fromImage(mCapture.GetImage());
+            fitImage();
+            mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView));
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+            if (mTracker->IsSelected() == true)
+            {
+                mTracker->Published(mPendingShot);
+                return;
+            }
+#endif
+            mStatus->setText(QStringLiteral("Synthetic replay · Orbit the World view to see the camera frustum."));
+        }
+    }
+
+    void service(bool isPoseReady)
     {
         if (mWorld.isNull() == true || mPreview.isNull() == true || mGraph.isNull() == true ||
             mOverlay.isNull() == true || mWorld->Path() != mPath || &mWorld->GetRenderPreview() != mPreview.data() ||
@@ -222,48 +272,19 @@ private:
         }
         if (mCapture.GetPhase() == ViewportRasterPhase::Rendering)
         {
-            const ViewportRasterPhase phase = mCapture.Service();
-            const bool isOpen = mCapture.HasOpenSubmission();
-            if (hasOpenFrame != isOpen)
-            {
-                mPreview->SetMonitorSubmissionOpen(isOpen);
-            }
-            if (phase == ViewportRasterPhase::Failed)
-            {
-                fail(mCapture.GetError());
-            }
-            else if (phase == ViewportRasterPhase::Complete)
-            {
-#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
-                // Retire a pending readback after loss, revocation or a rebase.
-                if (mPendingEpoch != mTracker->GetEpoch())
-                {
-                    return;
-                }
-#endif
-                if (mCapture.GetImage().isNull() == true)
-                {
-                    fail(QStringLiteral("The camera graph returned no colour image."));
-                    return;
-                }
-                if (mClock.isValid() == false)
-                {
-                    mClock.start();
-                }
-                mPresented = QPixmap::fromImage(mCapture.GetImage());
-                fitImage();
-                mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView));
-#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
-                if (mTracker->IsSelected() == true)
-                {
-                    mTracker->Published(mPendingShot);
-                    return;
-                }
-#endif
-                mStatus->setText(QStringLiteral("Synthetic replay · Orbit the World view to see the camera frustum."));
-            }
+            advanceCapture(hasOpenFrame);
             return;
         }
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+        // During live tracking the next accepted pose triggers extraction.
+        // The timer still services in-flight GPU work and detects loss.
+        if (isPoseReady == false && mTracker->IsTracking() == true && mHasExtraction == true)
+        {
+            return;
+        }
+#else
+        static_cast<void>(isPoseReady);
+#endif
         QString error;
         if (mHasExtraction == false)
         {
@@ -313,6 +334,9 @@ private:
         mPendingEpoch = mTracker->GetEpoch();
 #endif
         mPendingView = view;
+        // Submit now while the camera is fresh. Further ticks still respect
+        // the shared surface's exclusive producer until the frame completes.
+        advanceCapture(hasOpenFrame);
     }
 
     QPointer<RenderPreview> mPreview;

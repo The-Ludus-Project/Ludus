@@ -226,14 +226,22 @@ or pasting transfers the name and key together. The offer expires after two
 minutes and the listener closes after authentication.
 Protocol v1 fixes the pose-only role and camera.
 Each length-prefixed JSON record is limited to 768 bytes. The Mac requests
-one pose at a time and waits at least 16 ms between replies and new requests.
-The iPad samples its latest AR frame only when asked. Silence expires the
-active link after three seconds on the host. No old link or pose queue
-survives Stop.
+one pose at a time. When both peers support it, the iPad answers on the
+next ARKit update. A 25 ms timer lets the sender report its latest state
+if the camera stalls. The Mac spaces request starts at least 8 ms apart.
+With older peers it waits 16 ms after each reply. Silence expires the
+active link after three seconds on the host. Stop retires the outstanding
+request, including any pending frame callback.
 
-The Mac maps the iPad send time to the midpoint of its request and reply,
-then subtracts the device’s frame age. Half the round trip bounds the clock
-error. Tracking holds above 25 ms uncertainty or 100 ms worst-case age.
+The Mac checks the full exchange against the 50 ms round-trip limit and
+the 100 ms worst-case age limit. The iPad reports how long it waited for
+a frame. The Mac rejects a wait longer than the exchange or 25 ms. It
+maps the iPad send time to the midpoint between request time plus that
+wait and receipt, then subtracts the device’s frame age. Half the remaining
+interval bounds the clock error. A fresh pose wakes the monitor to start
+rendering immediately if the shared surface is available. While the UI
+is busy, newer poses replace the pending sample. The monitor timer still
+services unfinished GPU work and checks for stale input.
 The monitor reports the distance and angle from the last calibration and
 the median and 95th percentile age at the last 300 tracked view extractions.
 A rebase starts a new measurement window.
@@ -243,10 +251,17 @@ A rebase starts a new measurement window.
 Run the [replay capture](#check-the-live-replay) with
 `LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
 sender over TLS. The sender reads the QR image from the panel. The test
-applies an unsaved edit, checks the moving view
-and frustum, undoes the edit and replaces the World. Run
+applies an unsaved edit, checks the moving view and frustum, undoes the
+edit and replaces the World. Run
 `out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
 for admission, refusal, expiry, malformed input, revoke and Stop cases.
+
+For a repeatable timing check, also set `LUDUS_EDITOR_TRACKER_TIMING=1`
+and keep the capture directory set. The sender simulates a 60 Hz sensor
+with 30 ms between capture and callback. The monitor writes its first
+complete 300-extraction window to `timing.txt`. A hold during the window
+fails the run. Compare runs on the same hardware and network. This test
+does not measure physical iPad accuracy or motion-to-display latency.
 
 These views show the TLS loopback test on an Apple M5 running Metal.
 The test opens `room.world.json` directly, moves the player start to

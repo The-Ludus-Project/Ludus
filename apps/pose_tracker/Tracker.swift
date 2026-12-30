@@ -8,7 +8,7 @@ import VisionKit
 // Keep ARKit's right-handed, gravity-aligned physical camera basis. Screen
 // rotation must never rotate the virtual lens. No image or map leaves ARKit.
 final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
-    private let sender = PoseSender()
+    private let sender = PoseSender(frameDriven: true)
     private var session: ARSession?
     private var origin: UInt64 = 0
     private var latest: PoseMeasurement?
@@ -89,6 +89,7 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         guard session === self.session, phase == .sharing else { return }
+        defer { sender.frameReady() }
         guard case .normal = frame.camera.trackingState else {
             if latest != nil {
                 origin += 1

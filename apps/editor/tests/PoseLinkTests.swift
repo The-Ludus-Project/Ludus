@@ -49,22 +49,82 @@ struct PoseTests {
     static func simulateTracker() {
         guard let encoded = readLine(), let data = Data(base64Encoded: encoded),
               let offer = decode(data) else { exit(1) }
-        let sender = PoseSender()
-        let start = PosePolicy.now()
-        sender.sample = {
-            let now = PosePolicy.now()
-            let seconds = Double(now - start) / Double(PosePolicy.microseconds)
-            let x = Float(sin(seconds * .pi / 2))
-            return PoseMeasurement(origin: 1, captureUs: now, position: [x, 0, 0], rotation: [0, 0, 0, 1])
-        }
+        let sender = PoseSender(frameDriven: true)
+        var latest: PoseMeasurement?
+        sender.sample = { latest }
         sender.pair(offer)
         wait("Editor approval") { sender.phase == .approved }
         // Let the Editor assert the wait-for-local-Start step before granting.
         guard readLine() == "start" else { exit(1) }
         sender.start(hasPermission: true)
+        // Model a 60 Hz sensor with 30 ms of fixed capture-to-callback
+        // latency. Keep capture timestamps independent of host requests.
+        let start = PosePolicy.now()
+        var next: UInt64 = 0
         while sender.phase == .sharing {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            let now = PosePolicy.now()
+            let frame = (now - start) * 60 / PosePolicy.microseconds
+            if frame >= next {
+                let seconds = Double(frame) / 60
+                let x = Float(sin(seconds * .pi / 2))
+                let capture = start + frame * PosePolicy.microseconds / 60 - 30_000
+                latest = PoseMeasurement(origin: 1, captureUs: capture, position: [x, 0, 0], rotation: [0, 0, 0, 1])
+                sender.frameReady()
+                next = frame + 1
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
         }
+    }
+
+    static func checkFrameTiming() {
+        let request = PoseRequest(generation: 1, sequence: 1, sentUs: 200_000, waitForFrame: true)
+        let sample = PoseMeasurement(origin: 1, captureUs: 70_000, position: .zero, rotation: [0, 0, 0, 1])
+        func accept(_ waited: UInt64?, roundTrip: UInt64 = 18_000) -> PoseAdmission.Result {
+            var gate = PoseAdmission()
+            let reply = PoseReply(request: request, deviceUs: 100_000, measurement: sample, waitedUs: waited)
+            return gate.admit(reply, for: request, now: request.sentUs + roundTrip, maxAge: 100_000)
+        }
+        guard case .accepted(let pose) = accept(16_000), pose.captureUs == 187_000,
+              pose.uncertaintyUs == 1_000 else { fatalError("frame wait included as network time") }
+        for invalid: UInt64? in [nil, 18_001, UInt64.max] {
+            guard case .rejected = accept(invalid) else { fatalError("invalid frame wait") }
+        }
+        guard case .rejected = accept(25_001, roundTrip: 26_000) else { fatalError("excess frame wait") }
+        guard case .lost = accept(20_000, roundTrip: 51_000) else { fatalError("full exchange too long") }
+    }
+
+    static func checkFrameStop() {
+        let sender = PoseSender(frameDriven: true)
+        var reads = 0
+        var wakes = 0
+        sender.sample = {
+            reads += 1
+            return PoseMeasurement(origin: 1, captureUs: PosePolicy.now(), position: .zero, rotation: [0, 0, 0, 1])
+        }
+        let host = PoseHost(maximumAge: 100_000)
+        wait("frame listener") { host.port != nil }
+        sender.pair(address: "127.0.0.1:\(host.port!)", key: host.key)
+        wait("frame approval") { host.phase == .approval }
+        host.approve()
+        wait("frame grant") { sender.phase == .approved }
+        host.wakeConsumer = { wakes += 1 }
+        sender.start(hasPermission: true)
+        wait("pending frame") { sender.isAwaitingFrame }
+        let before = reads
+        sender.frameReady()
+        sender.frameReady()
+        precondition(reads == before + 1)
+        wait("consumer notified") { wakes == 1 }
+        let first = host.pose?.sequence
+        wait("timeout without camera") { host.pose?.sequence != first }
+        precondition(wakes == 1)
+        wait("Stop before callback") { sender.isAwaitingFrame }
+        sender.stop()
+        let stopped = reads
+        sender.frameReady()
+        wait("frame connection closed") { host.phase == .ended }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        precondition(reads == stopped && !sender.isAwaitingFrame && host.pose == nil)
     }
 
     static func checkGuide() {
@@ -140,6 +200,8 @@ struct PoseTests {
         }
         checkOffers()
         checkGuide()
+        checkFrameTiming()
+        checkFrameStop()
         let age: UInt64 = 100_000
         var gate = PoseAdmission()
         let sample = PoseMeasurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])

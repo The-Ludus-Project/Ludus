@@ -2,12 +2,24 @@ import Foundation
 
 // Timestamp replies away from the Qt/Metal presentation loop. Only bounded
 // state changes and snapshots run on this queue. No synchronous socket I/O
-// or callbacks to the GUI. A revoked host cannot publish another snapshot.
+// or widget access. A revoked host cannot publish another snapshot.
 private let hostQueue = DispatchQueue(label: "org.ludus.pose-host", qos: .userInitiated)
 @_cdecl("LudusOpenPoseHost")
 func openPoseHost(_ maxAge: UInt64) -> UnsafeMutableRawPointer {
     hostQueue.sync {
         Unmanaged.passRetained(PoseHost(maximumAge: maxAge, queue: hostQueue)).toOpaque()
+    }
+}
+
+typealias PoseWake = @convention(c) (UnsafeMutableRawPointer) -> Void
+
+// The callback only posts a Qt event. Synchronous close on the same serial
+// queue retires it before the receiving widget can be destroyed.
+@_cdecl("LudusArmPoseHost")
+func armPoseHost(_ handle: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer, _ wake: @escaping PoseWake) {
+    hostQueue.sync {
+        let host = Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue()
+        if host.phase == .sharing { host.wakeConsumer = { wake(context) } }
     }
 }
 

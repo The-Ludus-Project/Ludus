@@ -116,6 +116,7 @@ void ReadOffer(void* context, const char* text, const void* bytesOrNull, int32 s
 
 extern "C" void LudusMakePoseOffer(const char* payload, void* context, decltype(&ReadOffer) receive);
 extern "C" void* LudusOpenPoseHost(uint64 maximumAgeUs);
+extern "C" void LudusArmPoseHost(void* handle, void* context, void (*wake)(void*));
 extern "C" void LudusClosePoseHost(void* handle);
 extern "C" void LudusApprovePoseHost(void* handle);
 extern "C" void LudusMarkPoseHost(void* handle);
@@ -228,6 +229,7 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
         }
     });
     connect(mDetails, &QPushButton::clicked, this, [this]() { Refresh(); });
+    connect(this, &TrackerControls::PoseReady, this, &TrackerControls::armNotification);
     connect(mPair, &QPushButton::clicked, this, &TrackerControls::pair);
     connect(mApprove, &QPushButton::clicked, this, [this]() {
         if (mHostOrNull != nullptr)
@@ -245,6 +247,21 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
 TrackerControls::~TrackerControls()
 {
     revoke();
+}
+
+void TrackerControls::armNotification()
+{
+    if (mHostOrNull != nullptr && mCamera.IsTracking() == true)
+    {
+        // Never touch the widget on the network queue. Qt discards queued
+        // calls on destruction. revoke() synchronously retires the callback.
+        LudusArmPoseHost(mHostOrNull, this, [](void* context) {
+            LUDUS_ASSERT(context != nullptr);
+            QMetaObject::invokeMethod(static_cast<TrackerControls*>(context),
+                                      &TrackerControls::PoseReady,
+                                      Qt::QueuedConnection);
+        });
+    }
 }
 
 void TrackerControls::hold()
@@ -357,6 +374,7 @@ void TrackerControls::calibrate(bool shouldResume)
     }
     mCalibrationFailure.clear();
     LudusMarkPoseHost(mHostOrNull);
+    armNotification();
     ++mEpoch;
     Refresh();
 }

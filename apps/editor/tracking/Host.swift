@@ -9,8 +9,8 @@ struct TimedPose {
     let uncertaintyUs: UInt64
 }
 
-// A reply timestamps the device at send. That instant lies between the two
-// host timestamps. Map to the midpoint, carrying half the interval as error.
+// Device send falls between request + time deliberately spent waiting for
+// a frame and receipt. Keep the full round trip for the hard admission limits.
 struct PoseAdmission {
     enum Result {
         case accepted(TimedPose), repeated, lost, rejected
@@ -28,17 +28,21 @@ struct PoseAdmission {
         guard sample.isValid, sample.origin >= origin, sample.captureUs <= reply.deviceUs,
               sample.captureUs >= captureUs else { return .rejected }
         let roundTrip = now - request.sentUs
+        let waited = reply.waitedUs ?? 0
+        guard (request.waitForFrame == true) == (reply.waitedUs != nil),
+              waited <= PosePolicy.frameWaitUs, waited <= roundTrip, waited <= reply.deviceUs else { return .rejected }
         let localAge = reply.deviceUs - sample.captureUs
         guard roundTrip <= 2 * PosePolicy.maximumUncertaintyUs, roundTrip <= maxAge,
               localAge <= maxAge - roundTrip, localAge <= request.sentUs else { return .lost }
         if sample.captureUs == captureUs { return .repeated }
-        let time = request.sentUs + roundTrip / 2 - localAge
+        let transit = roundTrip - waited
+        let time = request.sentUs + waited + transit / 2 - localAge
         guard time > mappedUs else { return .rejected }
         origin = sample.origin
         captureUs = sample.captureUs
         mappedUs = time
         return .accepted(TimedPose(measurement: sample, sequence: sequence,
-                                   captureUs: time, uncertaintyUs: (roundTrip + 1) / 2))
+                                   captureUs: time, uncertaintyUs: (transit + 1) / 2))
     }
 }
 
@@ -54,6 +58,9 @@ final class PoseHost {
         }
         return status
     }
+    // A single notification credit. The consumer re-arms it on the UI
+    // thread. While busy, newer poses replace the snapshot without a queue.
+    var wakeConsumer: (() -> Void)?
     private(set) var pose: TimedPose?
     private(set) var holds: UInt64 = 0
     private(set) var discarded: UInt64 = 0
@@ -112,6 +119,7 @@ final class PoseHost {
     private var link: PoseLink?
     private var deadline: ContinuousClock.Instant
     private var sequence: UInt64 = 0
+    private var isFrameDriven = false
     var secondsRemaining: UInt64 {
         let remaining = ContinuousClock.now.duration(to: deadline).components
         return UInt64(max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0)))
@@ -189,16 +197,18 @@ final class PoseHost {
 
     private func poll() {
         guard let link, checkDeadline() else { return }
-        let request = PoseRequest(generation: generation, sequence: sequence, sentUs: PosePolicy.now())
+        let request = PoseRequest(generation: generation, sequence: sequence, sentUs: PosePolicy.now(),
+                                  waitForFrame: isFrameDriven ? true : nil)
         link.send(request)
         link.receive(PoseReply.self) { [weak self] reply in
             guard let self, self.checkDeadline() else { return }
             let now = PosePolicy.now()
             if self.phase == .waiting {
-                guard reply.request == request, reply.measurement == nil else {
+                guard reply.request == request, reply.measurement == nil, (reply.waitedUs ?? 0) == 0 else {
                     self.end("Invalid start acknowledgement.")
                     return
                 }
+                self.isFrameDriven = reply.waitedUs != nil
                 self.phase = .sharing
                 self.status = "Sharing · \(self.offer.recipient)"
             } else {
@@ -208,6 +218,9 @@ final class PoseHost {
                     if let old = self.pose, old.measurement.origin != value.measurement.origin { self.hold() }
                     self.guide.observe(value.measurement)
                     self.pose = value
+                    let wake = self.wakeConsumer
+                    self.wakeConsumer = nil
+                    wake?()
                 case .lost:
                     self.hold()
                     self.discarded += 1
@@ -217,7 +230,13 @@ final class PoseHost {
             }
             self.deadline = .now + .seconds(PosePolicy.idleSeconds)
             self.sequence += 1
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(PosePolicy.pollMilliseconds)) { [weak self] in
+            // Arm the next request before the next sensor update, bounding
+            // request frequency even if the sender replies immediately.
+            let elapsed = now - request.sentUs
+            let delay: DispatchTimeInterval = self.isFrameDriven
+                ? .microseconds(Int(PosePolicy.minimumRequestUs - min(elapsed, PosePolicy.minimumRequestUs)))
+                : .milliseconds(PosePolicy.pollMilliseconds)
+            self.queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.poll()
             }
         }
@@ -236,6 +255,7 @@ final class PoseHost {
     func end(_ reason: String) {
         guard phase != .ended else { return }
         phase = .ended
+        wakeConsumer = nil
         listener?.cancel()
         listener = nil
         link?.close()

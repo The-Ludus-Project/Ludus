@@ -20,6 +20,12 @@ final class PoseSender {
     private var link: PoseLink?
     private var grant: PoseRequest?
     private var lastPoll: UInt64 = 0
+    private let frameDriven: Bool
+    private(set) var isAwaitingFrame = false
+
+    init(frameDriven: Bool = false) {
+        self.frameDriven = frameDriven
+    }
 
     func pair(_ offer: PairingOffer) {
         connect(to: offer.endpoint, key: offer.key, recipient: offer.recipient)
@@ -86,7 +92,7 @@ final class PoseSender {
         message = "Sharing pose"
         changed()
         lastPoll = PosePolicy.now()
-        link.send(PoseReply(request: grant, deviceUs: lastPoll))
+        link.send(PoseReply(request: grant, deviceUs: lastPoll, waitedUs: frameDriven ? 0 : nil))
         receive()
         checkHeartbeat()
     }
@@ -95,6 +101,7 @@ final class PoseSender {
         let previous = link
         link = nil
         grant = nil
+        isAwaitingFrame = false
         hasConnected = false
         phase = .stopped
         recipient = ""
@@ -114,6 +121,18 @@ final class PoseSender {
         }
     }
 
+    // One request can wait for one camera callback. No ARFrame, measurement
+    // or queued send survives cancellation. A stalled camera still reports loss.
+    func frameReady() {
+        guard isAwaitingFrame, phase == .sharing, let grant, let link else { return }
+        isAwaitingFrame = false
+        let measurement = sample()
+        let now = PosePolicy.now()
+        let waited = min(now - lastPoll, PosePolicy.frameWaitUs)
+        link.send(PoseReply(request: grant, deviceUs: now, measurement: measurement, waitedUs: waited))
+        receive()
+    }
+
     private func receive() {
         link?.receive(PoseRequest.self) { [weak self, weak link] request in
             guard let self, let link, self.link === link else { return }
@@ -130,10 +149,19 @@ final class PoseSender {
                   request.generation == previous.generation, request.sequence > previous.sequence
             else { link.close(); return }
             self.grant = request
-            let measurement = self.sample()
             self.lastPoll = PosePolicy.now()
-            link.send(PoseReply(request: request, deviceUs: self.lastPoll, measurement: measurement))
-            self.receive()
+            if self.frameDriven && request.waitForFrame == true {
+                self.isAwaitingFrame = true
+                let deadline = DispatchTime.now() + .microseconds(Int(PosePolicy.frameWaitUs))
+                DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self, weak link] in
+                    guard let self, let link, self.link === link, self.grant == request else { return }
+                    self.frameReady()
+                }
+            } else {
+                let measurement = self.sample()
+                link.send(PoseReply(request: request, deviceUs: PosePolicy.now(), measurement: measurement))
+                self.receive()
+            }
         }
     }
 }

@@ -14,6 +14,8 @@ enum PosePolicy {
     static let idleSeconds: UInt64 = 3
     static let maximumUncertaintyUs: UInt64 = 25_000
     static let pollMilliseconds = 16
+    static let frameWaitUs: UInt64 = 25_000
+    static let minimumRequestUs: UInt64 = 8_000
     static let microseconds: UInt64 = 1_000_000
 
     static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
@@ -80,6 +82,8 @@ struct PoseRequest: Codable, Equatable {
     var generation: UInt64
     var sequence: UInt64
     var sentUs: UInt64
+    // Only present after both peers have opted in to frame-paced replies.
+    var waitForFrame: Bool?
 }
 
 struct PoseMeasurement: Codable {
@@ -100,6 +104,9 @@ struct PoseReply: Codable {
     var deviceUs: UInt64
     // Absence reports loss or limited tracking, never a synthetic identity pose.
     var measurement: PoseMeasurement?
+    // Zero on the local Start acknowledgement advertises frame pacing.
+    // Legacy peers omit this field and continue polling at the old cadence.
+    var waitedUs: UInt64?
 }
 
 final class PoseLink {

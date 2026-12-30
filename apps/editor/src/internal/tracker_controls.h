@@ -18,10 +18,15 @@ class RenderPreview;
 /// A new epoch invalidates a raster result still in flight at a control transition.
 class TrackerControls final : public QWidget
 {
+    Q_OBJECT
 public:
     TrackerControls(QWidget& inoutParent, RenderPreview& inoutPreview, foundation::uint64 worldId);
     ~TrackerControls() override;
     void Stop();
+    [[nodiscard]] LUDUS_INLINE bool IsTracking() const noexcept
+    {
+        return mCamera.IsTracking();
+    }
     void Refresh(bool isExtraction = false);
     [[nodiscard]] gameplay::camera::CameraSample Sample();
     void Published(const gameplay::camera::CameraSample& shot);
@@ -38,7 +43,11 @@ public:
         return mEpoch;
     }
 
+Q_SIGNALS:
+    void PoseReady();
+
 private:
+    void armNotification();
     void pair();
     void revoke();
     void clearOffer();

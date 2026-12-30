@@ -149,6 +149,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -8488,6 +8489,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
                             TIMEOUT_MILLISECONDS) == true);
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     QProcess tracker;
+    QPixmap guideImage;
     if (shouldTrack == true)
     {
         QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
@@ -8539,10 +8541,42 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(informationOrNull->isVisible() == false);
         REQUIRE(calibrateOrNull->isVisible() == false);
         REQUIRE(movementOrNull->isVisible() == true);
-        movementOrNull->click();
-        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Slide")) == true);
         QPushButton* resumeOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerResume"));
         REQUIRE(resumeOrNull != nullptr);
+        const QString guideCapture = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+        if (qEnvironmentVariableIsSet("LUDUS_EDITOR_TRACKER_TIMING") == true)
+        {
+            REQUIRE(guideCapture.isEmpty() == false);
+            // Read the actual monitor's first complete window, preserving
+            // failures rather than auto-resuming into a different window.
+            constexpr int32 TIMING_TIMEOUT_MS = 60000;
+            // qWaitFor sleeps up to 10 ms between event passes. Leave the
+            // GUI dispatching pose notifications normally during measurement.
+            constexpr int32 OBSERVATION_INTERVAL_MS = 2;
+            QEventLoop events;
+            QTimer observer;
+            QObject::connect(&observer, &QTimer::timeout, &events, [&]() {
+                if (informationOrNull->text().contains(QStringLiteral("ms (300)")) == true ||
+                    resumeOrNull->isVisible() == true || tracker.state() == QProcess::NotRunning)
+                {
+                    events.quit();
+                }
+            });
+            QTimer::singleShot(TIMING_TIMEOUT_MS, &events, &QEventLoop::quit);
+            observer.start(OBSERVATION_INTERVAL_MS);
+            events.exec();
+            observer.stop();
+            INFO(informationOrNull->text().toStdString());
+            REQUIRE(tracker.state() == QProcess::Running);
+            REQUIRE(resumeOrNull->isVisible() == false);
+            REQUIRE(informationOrNull->text().contains(QStringLiteral("ms (300)")) == true);
+            QFile timing(QDir(guideCapture).filePath(QStringLiteral("timing.txt")));
+            REQUIRE(timing.open(QIODevice::WriteOnly) == true);
+            const QByteArray report = informationOrNull->text().section(QStringLiteral(" · "), 2).toUtf8();
+            REQUIRE(timing.write(report) == report.size());
+        }
+        movementOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Slide")) == true);
         // A busy test host can exceed the freshness budget. Exercise the
         // operator's recovery path without changing the camera time limits.
         const bool hasAdvanced = QTest::qWaitFor(
@@ -8561,13 +8595,13 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         travelOrNull->click();
         REQUIRE(instructionOrNull->text().contains(QStringLiteral("50 cm")) == true);
         REQUIRE(markOrNull->isVisible() == true);
-        const QString guideCapture = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
         if (guideCapture.isEmpty() == false)
         {
             QCoreApplication::processEvents();
-            REQUIRE(monitorOrNull->grab().save(QDir(guideCapture).filePath(QStringLiteral("guide.png"))) == true);
+            guideImage = monitorOrNull->grab();
         }
         markOrNull->click();
+        INFO(instructionOrNull->text().toStdString());
         REQUIRE(markOrNull->isVisible() == false);
         REQUIRE(instructionOrNull->text().contains(QStringLiteral("Trip 1")) == true);
         endOrNull->click();
@@ -8628,6 +8662,12 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         }
         REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
         REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+        if (shouldTrack == true)
+        {
+            REQUIRE(guideImage.save(QDir(captureDirectory).filePath(QStringLiteral("guide.png"))) == true);
+        }
+#    endif
     }
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     if (shouldTrack == true)
