@@ -308,7 +308,7 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
     variablesEmpty->setWordWrap(true);
     variablesEmpty->setText(QStringLiteral("No variables yet. A variable keeps a value that events share, "
                                            "such as an exposure or the power a sensor measured."));
-    variables->addWidget(variablesEmpty, 1, Qt::AlignCenter);
+    variables->addWidget(variablesEmpty, 1);
     variables->addWidget(mVariableTree, 1);
     QVBoxLayout* events = new QVBoxLayout(mEventPage);
     events->setSpacing(design::SPACING_SMALL);
@@ -321,7 +321,7 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
     eventsEmpty->setWordWrap(true);
     eventsEmpty->setText(QStringLiteral("No events yet. An event computes a variable, supplies a graph input, "
                                         "or compares and logs results."));
-    events->addWidget(eventsEmpty, 1, Qt::AlignCenter);
+    events->addWidget(eventsEmpty, 1);
     events->addWidget(mEventTree, 1);
     QFont bold = mTitle->font();
     bold.setBold(true);

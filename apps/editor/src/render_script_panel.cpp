@@ -273,7 +273,7 @@ RenderScriptPanel::RenderScriptPanel(RenderScriptActions& inoutActions, QWidget*
     emptyState->setWordWrap(true);
     emptyState->setText(QStringLiteral("No scripts in this graph. Add a render script to set a value "
                                        "before a render or read a result after it."));
-    scriptsLayout->addWidget(emptyState, 1, Qt::AlignCenter);
+    scriptsLayout->addWidget(emptyState, 1);
     scriptsLayout->addWidget(mList, 1);
     scriptsLayout->addWidget(mCard);
     mList->setMinimumHeight(LIST_HEIGHT / 2);

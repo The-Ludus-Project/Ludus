@@ -1902,6 +1902,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(&mCanvas->GetHistory(), &RenderGraphHistory::Changed, this, &RendererWorkspace::refreshScriptNotes);
     renderStatus();
     renderPreview();
+    // The source status and shader assistance lines belong to the Source view. Until the first view change ran
+    // updateChromeVisibility they stayed visible, so the Canvas view opened with a taller status row and the
+    // outline and canvas ended higher than in the other views.
+    updateChromeVisibility();
 }
 
 void RendererWorkspace::SetChromeVisible(bool isVisible)
