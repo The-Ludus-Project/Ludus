@@ -1244,6 +1244,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_layers.h
     src/world_terrain_layers.cpp
     src/internal/world_terrain_repair.h
+    src/internal/terrain_surface_sampler.h
     src/internal/world_terrain_landforms.h
     src/world_terrain_landforms.cpp
     src/internal/world_terrain_landform_editor.h
