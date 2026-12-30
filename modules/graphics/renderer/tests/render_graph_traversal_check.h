@@ -65,10 +65,8 @@ struct TraversalScene final
 /// then the visibility of a fixed direction.
 [[nodiscard]] inline math::Vector3 ComputeTraversalColor(const internal::ReferenceSceneData& scene, uint32 pixel)
 {
-    constexpr uint32 WIDTH = rooms::ROOM_WIDTH;
-    constexpr uint32 HEIGHT = rooms::ROOM_HEIGHT;
-    const uint32 x = pixel % WIDTH;
-    const uint32 y = pixel / WIDTH;
+    const uint32 x = pixel % rooms::ROOM_WIDTH;
+    const uint32 y = pixel / rooms::ROOM_WIDTH;
     constexpr float64 FOCAL_LENGTH = 2.2;
     constexpr float64 SUBPIXEL_X = 0.3125;
     constexpr float64 SUBPIXEL_Y = 0.5625;
@@ -85,9 +83,9 @@ struct TraversalScene final
                    ? 0.0F
                    : static_cast<float32>((triangle + 1) & IDENTITY_MASK) / CHANNEL_MAXIMUM;
     };
-    const float64 aspect = static_cast<float64>(WIDTH) / HEIGHT;
-    const float64 clipX = (x + SUBPIXEL_X) / WIDTH * 2 - 1;
-    const float64 clipY = 1 - (y + SUBPIXEL_Y) / HEIGHT * 2;
+    const float64 aspect = static_cast<float64>(rooms::ROOM_WIDTH) / rooms::ROOM_HEIGHT;
+    const float64 clipX = (x + SUBPIXEL_X) / rooms::ROOM_WIDTH * 2 - 1;
+    const float64 clipY = 1 - (y + SUBPIXEL_Y) / rooms::ROOM_HEIGHT * 2;
     const math::Vector3d towardPixel{clipX * aspect / FOCAL_LENGTH, clipY / FOCAL_LENGTH, -1};
     const math::Vector3d direction = towardPixel * (1 / math::Length(towardPixel));
     const math::Vector3d eye{0, 0, static_cast<float64>(rooms::CORNELL_EYE_Z_WORLD)};
@@ -116,8 +114,6 @@ struct TraversalScene final
             encode(secondary.Triangle),
             blocker.Triangle == SCENE_QUERY_ORACLE_NO_TRIANGLE ? 1.0F : OCCLUDED_VALUE};
 }
-/// Allow one pixel per thousand for grazing edges and exact-distance ties across intersection algorithms.
-constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
 
 /// Number of RGBA8 pixels showing the renderer's magenta shader-failure color.
 template <typename Image>
@@ -198,6 +194,8 @@ void CheckTraversalPixels(const TraversalScene& source,
     INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", visible=" << visible
                          << ", occluded=" << occluded << ", different pixels=" << differences);
     const usize pixelCount = pixels.GetSize() / 4;
+    // Allow one pixel per thousand for grazing edges and exact-distance ties across intersection algorithms.
+    constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
     const usize maximumDifferences = itemCount == 0 ? 0 : pixelCount / DIFFERING_PIXEL_DIVISOR;
     CHECK(oracleDifferences <= maximumDifferences);
     CHECK(baselineOracleDifferences <= maximumDifferences);

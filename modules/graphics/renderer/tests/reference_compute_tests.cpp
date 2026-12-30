@@ -10803,6 +10803,8 @@ float64 SumEnclosureOrders(float64 reflectance, uint32 depth)
     return sum;
 }
 
+using RadianceChannel = decltype(&math::Vector3::X);
+
 struct EnclosureEstimate final
 {
     float64 Mean;
@@ -10814,7 +10816,7 @@ struct EnclosureEstimate final
 // Algorithms", SIGGRAPH '94, pp. 75-84, https://doi.org/10.1145/192161.192179, for comparing distinct errors
 // to a theoretical solution.
 EnclosureEstimate
-MeasureEnclosureChannel(const SeedRadiances& values, const SeedRadiances& baseline, float32 math::Vector3::* channel)
+MeasureEnclosureChannel(const SeedRadiances& values, const SeedRadiances& baseline, RadianceChannel channel)
 {
     const float64 emission = Widen(ENCLOSURE_EMISSION.*channel);
     StaticArray<float64, REFERENCE_SEED_COUNT> observations{};
@@ -10837,7 +10839,7 @@ void CheckEnclosureEstimate(const SeedRadiances& values,
                             const char* quantity,
                             float64 expectedInEmissionUnits)
 {
-    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    for (RadianceChannel channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
     {
         const EnclosureEstimate estimate = MeasureEnclosureChannel(values, baseline, channel);
         // Even the smallest fourth-order term is 0.5^4. Cap the tolerance to resolve a missing order.
@@ -11449,7 +11451,7 @@ void CaptureSkinSeeds(MediumDevice& inoutDevice,
     CHECK(MeasureSeparation(cpuMeans.Radiance, gpuMeans.Radiance) <= RESAMPLED_STANDARD_ERRORS);
 }
 constexpr usize SLAB_CHANNEL_COUNT = 3;
-constexpr StaticArray<float32 math::Vector3::*, SLAB_CHANNEL_COUNT> SLAB_CHANNELS{
+constexpr StaticArray<RadianceChannel, SLAB_CHANNEL_COUNT> SLAB_CHANNELS{
     {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z}};
 using SlabChannels = StaticArray<SlabRadiance, SLAB_CHANNEL_COUNT>;
 
@@ -11804,7 +11806,7 @@ EnclosureEstimate MeasureSkinSpotEnergy(const SkinSpotSeedEnergies& energies)
 
 void CheckSkinSpotEnergyPair(uint32 firstColumn,
                              uint32 lastColumn,
-                             float32 math::Vector3::* channel,
+                             RadianceChannel channel,
                              const SkinSpotSeedEnergies& cpu,
                              const SkinSpotSeedEnergies& gpu)
 {
@@ -11831,7 +11833,7 @@ void CheckSkinSpotEnergy(const SkinSeedImages& cpu,
 {
     const float64 incidentPower = GetSkinSpotIncidentPower();
     const float64 exitancePerRadiance = GetSkinSpotExitancePerNormalRadiance();
-    for (float32 math::Vector3::* channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
+    for (RadianceChannel channel : {&math::Vector3::X, &math::Vector3::Y, &math::Vector3::Z})
     {
         uint32 firstColumn = 0;
         SkinSpotSeedEnergies cpuTotal{};
@@ -11976,7 +11978,7 @@ struct SkinSpotDirectionalMoments final
 SkinSpotDirectionalMoments MeasureSkinSpotDirectionalMoments(const SkinSpotProbes& probes,
                                                              const SkinSeedImages& images,
                                                              const Array<rr::ReferencePixel>& specular,
-                                                             float32 math::Vector3::* channel)
+                                                             RadianceChannel channel)
 {
     SkinSpotDirectionalMoments moments;
     for (usize probe = 0; probe < probes.GetSize(); ++probe)
