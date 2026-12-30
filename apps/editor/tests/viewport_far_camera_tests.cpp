@@ -40,7 +40,8 @@ const QRectF FRAME_PIXEL{0, 0, 800, 600};
 /// Acceptance bound for a point projected to a pixel and picked back.
 constexpr float64 ROUND_TRIP_TOLERANCE_PIXELS = 0.1;
 /// Edge of the distant cube as a fraction of the camera distance, so it covers the same pixels at each distance.
-constexpr float64 CUBE_SIZE_FRACTION = 0.5;
+/// At 5 km the cube reaches the largest scale that a World accepts, 1000.
+constexpr float64 CUBE_SIZE_FRACTION = 0.2;
 /// Edge of a cube near the camera, and that camera's distance from it, in metres.
 constexpr float64 NEAR_CUBE_SIZE_METRES = 4;
 constexpr float64 NEAR_CUBE_DISTANCE_METRES = 12;
