@@ -19,9 +19,10 @@ defines the cooked grid in V1. Choose how to use it in a World.
 - For the viewport, Play and packaged games, [import a voxel file as meshes](#draw-a-voxel-file-in-a-world)
   using the V4 scene importer.
 
-See [Edit cells in the World](#edit-cells-in-the-world) for V5 editing, undo/redo,
-incremental chunk updates and measured latency, and
-[Collide with edited cells](#collide-with-edited-cells) for V6 collision in Play.
+See [Edit cells in the World](#edit-cells-in-the-world) for editing, undo, redo
+and incremental chunk updates, [Collide with edited cells](#collide-with-edited-cells)
+for collision in Play, and [Collide with a voxel grid](#collide-with-a-voxel-grid) for
+**Explore as Player** and the walking controller.
 
 ## Cells, palette and limits
 
@@ -353,6 +354,70 @@ in `results.json`. Use a new output folder for each run.
 
 *The packaged macOS app after two edits. Boxes rest on the added bricks, in the dug hole
 and on the untouched ground.*
+
+## Collide with a voxel grid
+
+This section covers **Explore as Player** and SDK clients that give voxel meshes to
+the walking controller. Saved Play and packaged games
+[collide with the cells](#collide-with-edited-cells).
+
+Attach **Static Collider** to a visible, enabled **Voxel Grid**. The player walks on
+the drawn mesh of each palette material. The usual preview mesh, object and walking
+triangle limits apply. Reduce occupied cells or distinct materials if the Editor
+reports a limit.
+
+In Explore as Player, a live edit stages drawing and collision together.
+Removing support lets the player fall. Adding cells through the player or
+the recovery spawn rejects the edit before it enters history. The previous
+scene remains usable. Undo and redo stage restored cells against the same
+body before moving the history cursor. While the viewport prepares a
+replacement frame, movement pauses at the accepted pose. Earlier frames
+cannot publish new collision. An empty grid supplies no support. Starting a new walk
+still requires at least one colliding surface.
+
+An SDK client can pass each section to `WalkingController` as a
+`StaticColliderInstance`. Set `VoxelGrid` to the same nonzero value for
+all sections of one closed grid and leave `Group` zero. Call
+`ReplaceStaticGeometry` with the full static scene after the chunk cache
+updates. It cooks all supplied sections, preserves the active walk on
+failure and rejects moving groups. For asynchronous drawing, call
+`StageStaticGeometry`, hold the pose fixed and call `PublishStaticGeometry`
+only for the matching completed frame. See
+[the collision design](../../architecture/voxel-worlds.md#draw-and-collide).
+
+The installed SDK exercise in `tests/sdk_consumer/voxel_play.cpp` cooks and
+reloads a 32 × 12 × 16 scene with 0.25 m cells and two materials. It walks
+across the seam and up one step, slides against a wall, rejects a complete
+enclosure and removes a 4 × 4 patch under the player. A separate dynamic
+sphere in PhysicsRigid rests on the seam and falls through the same hole.
+The test compares 32 downward rays before and after removal with
+`RaycastVoxelCells` to 0.000001 m and brackets player visibility hits to
+0.01 m.
+
+The edit budget for this scene is one 120 Hz tick (8.33 ms at p95).
+On Linux x86-64 (Xeon Platinum 8573C, four virtual CPUs, Clang 23 Release),
+100 fresh runs of `ExerciseVoxelPlay` measured the following wall times.
+Sort each output independently and take observations 50 and 95. Rebuild
+starts with the updated mesh cache and ends at controller replacement.
+Total starts before the removal and includes both seam remeshes. It excludes
+Editor history, graphics upload, frame presentation and the separate rigid
+body test.
+
+| Workload | Rebuild median | Rebuild p95 | Total median | Total p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Relocated Release consumer after compilation | 2.34 ms | 5.93 ms | 3.59 ms | 7.65 ms |
+| Concurrent compilation, static analysis and API generation | 4.88 ms | 22.26 ms | 9.34 ms | 34.71 ms |
+
+The concurrent run missed the budget. This path cooks every section again. Play
+reuses the unchanged chunks and meets
+[its own budget](../../architecture/voxel-worlds.md#edit-budget) on Voxel
+Courtyard. As a follow-up, benchmark a native
+PhysicsCollision grid shape with immutable occupancy blocks, dirty-block
+replacement and box casts against exposed cell faces. Compare it with
+reusing unchanged triangle sections on this fixture and Voxel Courtyard.
+Require the same ray, seam, step, containment and removal checks. Repeat
+both workloads to distinguish cooking cost from CPU scheduling delays
+before choosing the runtime representation.
 
 ## Measure a voxel World
 

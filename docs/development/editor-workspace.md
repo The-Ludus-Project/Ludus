@@ -1722,8 +1722,17 @@ for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
 `VoxelGrids` natively).
 
-Play draws the grid too. Add a **Static Collider** to the same entity to let the
-player and other bodies collide with its cells. Play then follows edits to the
+To walk on the grid, select its entity, choose **Add Component** →
+**Static Collider** and put the First Person Player above a filled cell.
+In **Explore as Player**, removing the floor makes the player fall. An
+addition overlapping the player or the recovery spawn is rejected. Move
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
 cells, and the World uses realtime lighting. See
 [Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
 

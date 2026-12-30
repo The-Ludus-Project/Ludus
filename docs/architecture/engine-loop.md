@@ -463,6 +463,12 @@ now provides three pieces of that contract.
   It records the accepted submission for the slot it wrote, and `PollSubmission`
   publishes that image when the submission completes.
 
+A producer whose frame is one self-contained pass does not need a recording.
+The Editor's [depth readback](../../apps/editor/src/render_target_reader.cpp)
+compiles its packing pass as an ordered graph. `rhi::ExecuteOrderedGraph`
+reserves the submission before it opens a frame, so a refusal keeps the
+compiled graph for the next poll and leaves the device free for other producers.
+
 The Editor preview's
 [standalone shadow frame](../../apps/editor/src/internal/preview_shadow_frame.h)
 owns a `FrameRecording`. A refused submission leaves its frame open, so the

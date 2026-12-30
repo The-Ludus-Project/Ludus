@@ -60,11 +60,27 @@ them. Apply the same rule to new issues and reused cards.
 | Priority | Use when |
 | --- | --- |
 | P0 | A verified failure blocks integration, promotion, or a committed release. Link the failing gate or regression. |
-| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
+| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, removes a [blocker for people](#tell-blockers-from-additions), or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
 | P2 | A scoped roadmap deliverable has acceptance criteria and can wait for its milestone or prerequisites. |
 | P3 | A bounded follow-up has a named Ludus consumer, representative fixture, or documented problem that can drive its next evaluation. |
 | P4 | A conditional improvement to a Ludus capability or workflow has a specific problem to verify. Record the symptom, budget, or platform evidence that would justify the work. |
 | P5 | Exploratory research or an optional capability still needs a concrete Ludus use case. Record what would justify evaluating it. |
+
+#### Tell blockers from additions
+
+A **blocker** stops someone from finishing a supported task, and no documented
+step gets them through. An **addition** makes a task better or possible for the
+first time. Before ranking the card, try the task from the start with only what
+that person has. A setup that already works on your machine can hide the
+blocker. Say in the rationale who is stopped and where.
+
+Fix a blocker on a current outcome before adding to it. If a documented
+step gets people through, publish that step first and rank the full fix by its own
+value. Additions follow the table and can wait until an outcome needs them.
+
+This adapts "Prioritize enablers and blockers" in the
+[Linear Method](https://linear.app/method/prioritize-enablers-and-blockers), with
+thanks to Linear. Ludus adds the check from a clean start.
 
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.

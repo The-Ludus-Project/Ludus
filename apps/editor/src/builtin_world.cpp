@@ -126,8 +126,8 @@ bool CanAttachWorldStaticCollider(const QJsonObject& entity)
     return components.contains(GetStaticColliderComponentId()) == false &&
            (ReadWorldRenderable(entity).Source != WorldRenderableSource::None ||
             components.contains(GetTerrainComponentId()) == true ||
-            components.contains(GetApertureComponentId()) == true ||
-            components.contains(GetVoxelComponentId()) == true);
+            components.contains(GetVoxelComponentId()) == true ||
+            components.contains(GetApertureComponentId()) == true);
 }
 QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world)
 {

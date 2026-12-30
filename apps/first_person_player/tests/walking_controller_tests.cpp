@@ -122,6 +122,24 @@ TEST_CASE("Rejected collision and spawn inputs preserve the accepted walk", "[fi
     CHECK(walk.Advance(WALK_VELOCITY_WORLD, FRAME_SECONDS, false).X > acceptedEyeWorld.X);
 }
 
+TEST_CASE("Static collision changes only when the accepted replacement is published", "[first-person][voxel]")
+{
+    using StartStatus = WalkingController::StartStatus;
+    const StaticColliderInstance floor[]{MakeFloor()};
+    WalkingController walk;
+    REQUIRE(walk.Start(floor, SPAWN_EYE_WORLD) == StartStatus::Ready);
+    constexpr Vector3d BELOW_FLOOR{0, -1, 0};
+    REQUIRE(walk.StageStaticGeometry({}) == StartStatus::Ready);
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == false);
+    StaticColliderInstance occupied = MakeWall();
+    occupied.MeshToWorld.Translation = {};
+    REQUIRE(walk.StageStaticGeometry({&occupied, 1}) == StartStatus::SpawnObstructed);
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == false);
+    walk.PublishStaticGeometry();
+    CHECK(walk.HasLineOfSight(BELOW_FLOOR) == true);
+    CHECK(walk.Advance({}, FRAME_SECONDS, false).Y < EYE_HEIGHT_METRES);
+}
+
 TEST_CASE("One cook tests several spawns and finds the floor each one lands on", "[first-person]")
 {
     constexpr float64 RAISED_METRES = 3;
