@@ -6,6 +6,7 @@
 // second pass is an opaque Load pass with its own technique. See "Qualify pass merging (RG4b)" in
 // docs/development/render-graph-authoring.md.
 
+#include "../src/internal/render_graph_ordered.h"
 #include "render_graph_gpu_fixture.h"
 #include "render_graph_ordered_fixture.h"
 #include "render_graph_scratch.h"
@@ -262,6 +263,57 @@ TEST_CASE("Removing and restoring a loaded pane updates physical lifetimes and p
         }
         previous = Move(expected);
     }
+}
+
+TEST_CASE("Pruned writes keep cooked versions in boundary diagnostics", "[ordered-graph][scene-participation]")
+{
+    // Exercise lowering independently of which draw selections the mixed raster/upscale profile admits.
+    constexpr usize COOKED_COUNT = 4;
+    constexpr usize RETAINED_COUNT = 3;
+    constexpr uint32 OVERLAY = 3;
+    StaticArray<format::Pass, COOKED_COUNT> plan{};
+    for (format::Pass& operation : plan)
+    {
+        operation.Depth = format::ABSENT;
+        operation.SourceColor = format::ABSENT;
+    }
+    plan[0].Color = 0;
+    plan[1].Color = 0;
+    plan[1].ColorLoad = format::Load::Load;
+    plan[2].Color = 1;
+    plan[2].SourceColor = 0;
+    plan[2].Program = format::Technique::BilinearUpscale;
+    plan[OVERLAY].Color = 0;
+    plan[OVERLAY].ColorLoad = format::Load::Load;
+    StaticArray<renderer::internal::OrderedPass, RETAINED_COUNT> retained{};
+    retained[0].Cooked = 0;
+    retained[0].Backing = 0;
+    retained[1].Cooked = 2;
+    retained[1].Backing = 1;
+    retained[1].SourceBacking = 0;
+    retained[1].IsUpscale = true;
+    retained[2].Cooked = OVERLAY;
+    retained[2].Backing = 0;
+    retained[2].Attachment.ColorLoad = rhi::RasterLoad::Load;
+    renderer::internal::OrderedLoweringInputs inputs;
+    inputs.Plan = {plan.GetData(), COOKED_COUNT};
+    inputs.Passes = {retained.GetData(), RETAINED_COUNT};
+    StaticArray<uint32, format::MAX_PASSES> groups{};
+    groups[1] = 1;
+    groups[2] = 2;
+    renderer::RenderGraphExecutionReport report;
+    renderer::internal::ExplainBoundaries(inputs, groups, report);
+    CHECK(report.Boundaries[OVERLAY] == renderer::RenderGraphPassBoundary::InterveningRead);
+    CHECK(report.BoundaryOperation[OVERLAY] == 2);
+    CHECK(report.BoundaryResource[OVERLAY] == 0);
+    CHECK(report.BoundaryVersion[OVERLAY] == 2);
+
+    // Without the reader the report names the surviving predecessor and its actual write.
+    retained[1] = retained[2];
+    inputs.Passes = {retained.GetData(), 2};
+    renderer::internal::ExplainBoundaries(inputs, groups, report);
+    CHECK(report.BoundaryOperation[OVERLAY] == 0);
+    CHECK(report.BoundaryVersion[OVERLAY] == 1);
 }
 
 TEST_CASE("RG4b control keeps the boundary that an intervening sampled read requires",
