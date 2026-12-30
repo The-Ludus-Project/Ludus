@@ -1,4 +1,4 @@
-#include <ludus/graphics/renderer/graph_transfer.hpp>
+#include "internal/graph_transfer.hpp"
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/pointer.hpp>
@@ -90,7 +90,9 @@ Status TranslateFailure(DeviceResult result) noexcept
     }
 }
 
-bool HasSameBacking(const GraphTransferBinding& first, const GraphTransferBinding& second) noexcept
+} // namespace
+
+bool internal::HasSameBacking(const GraphTransferBinding& first, const GraphTransferBinding& second) noexcept
 {
     if (first.Host.IsEmpty() == false && second.Host.IsEmpty() == false)
     {
@@ -102,10 +104,12 @@ bool HasSameBacking(const GraphTransferBinding& first, const GraphTransferBindin
            (first.Texture != rhi::TextureHandle{} && first.Texture == second.Texture);
 }
 
-DeviceResult
-CheckBinding(const GraphExecutor& executor, const GraphResidentCopy& copy, const GraphTransferBinding& binding) noexcept
+DeviceResult internal::CheckBinding(const GraphExecutor& executor,
+                                    const GraphResidentCopy& copy,
+                                    const GraphTransferBinding& binding) noexcept
 {
-    if (copy.Format == GraphStorage::Opaque)
+    const bool isTransfer = copy.Source != GRAPH_ABSENT || copy.RemoteReaders.IsNoneSet() == false;
+    if (isTransfer == true && copy.Format == GraphStorage::Opaque)
     {
         return DeviceResult::Unsupported;
     }
@@ -132,7 +136,7 @@ CheckBinding(const GraphExecutor& executor, const GraphResidentCopy& copy, const
     const usize limit = executor.Profile.Storage.TransferBytes;
     if (hasBuffer == true)
     {
-        if (row % WORD_BYTES != 0 || copy.RowPitch % WORD_BYTES != 0 || limit < WORD_BYTES)
+        if (isTransfer == true && (row % WORD_BYTES != 0 || copy.RowPitch % WORD_BYTES != 0 || limit < WORD_BYTES))
         {
             return DeviceResult::Unsupported;
         }
@@ -178,6 +182,8 @@ CheckBinding(const GraphExecutor& executor, const GraphResidentCopy& copy, const
     return DeviceResult::Ready;
 }
 
+namespace
+{
 // Cursor addresses the packed host snapshot. Neither GPU's physical row pitch
 // is used for the other GPU. Split even a single row that exceeds a ring slice.
 Slice MakeSlice(const GraphResidentCopy& copy,
@@ -301,7 +307,7 @@ struct GraphTransferQueue::State final
             inoutReport.Copy = index;
             const GraphTransferBinding& binding = bindings[index];
             const GraphExecutor& executor = Schedule.Inventory.Executors[copy.Owner];
-            inoutReport.DeviceStatus = CheckBinding(executor, copy, binding);
+            inoutReport.DeviceStatus = internal::CheckBinding(executor, copy, binding);
             if (inoutReport.DeviceStatus != DeviceResult::Ready)
             {
                 return TranslateFailure(inoutReport.DeviceStatus);
@@ -309,7 +315,7 @@ struct GraphTransferQueue::State final
             for (usize prior = 0; prior < index; ++prior)
             {
                 const GraphResidentCopy& other = Schedule.Copies[prior];
-                if (other.Owner == copy.Owner && HasSameBacking(Bindings[prior], binding) == true &&
+                if (other.Owner == copy.Owner && internal::HasSameBacking(Bindings[prior], binding) == true &&
                     (copy.Alias == 0 || other.Alias != copy.Alias))
                 {
                     return Status::Invalid;
@@ -442,8 +448,7 @@ struct GraphTransferQueue::State final
     Status Advance(Job& inoutJob, GraphTransferReport& inoutReport) noexcept
     {
         const GraphResidentCopy& target = Schedule.Copies[inoutJob.Copy];
-        if ((Schedule.CanOverlap == false && Completed != target.First) ||
-            Residency.GetProgress(Schedule, target.Source).Completion == 0)
+        if (Residency.GetProgress(Schedule, target.Source).Completion == 0)
         {
             return Status::Pending;
         }
@@ -516,7 +521,20 @@ struct GraphTransferQueue::State final
             {
                 continue;
             }
+            if (Schedule.CanOverlap == false && Schedule.Copies[job.Copy].First != Completed)
+            {
+                if (result == Status::Ready)
+                {
+                    result = Status::Pending;
+                }
+                continue;
+            }
             const Status step = Advance(job, inoutReport);
+            if (Schedule.CanOverlap == false && (step == Status::Pending || step == Status::Busy))
+            {
+                inoutReport.Copy = job.Copy;
+                return step;
+            }
             if (step == Status::Ready)
             {
                 continue;
@@ -565,6 +583,10 @@ GraphTransferStatus GraphTransferQueue::Poll() noexcept
 {
     if (mState.Get() != nullptr)
     {
+        if (mReport.Status == Status::Cancelled)
+        {
+            return mReport.Status;
+        }
         mReport.Status = mState->Pump(mReport);
         if (mReport.Status != Status::Ready && mReport.Status != Status::Pending && mReport.Status != Status::Busy)
         {
@@ -576,7 +598,8 @@ GraphTransferStatus GraphTransferQueue::Poll() noexcept
 
 bool GraphTransferQueue::IsReady(uint32 pass) const noexcept
 {
-    return mState.Get() != nullptr && mState->Residency.IsReady(mState->Schedule, pass) == true &&
+    return mReport.Status != Status::Cancelled && mState.Get() != nullptr &&
+           mState->Residency.IsReady(mState->Schedule, pass) == true &&
            IsGraphInventoryCurrent(mState->Schedule.Inventory, mState->Schedule.Inventory.Identity) == true;
 }
 
@@ -632,6 +655,36 @@ bool GraphTransferQueue::CanPublish(const GraphFrameIdentity& frame) const noexc
 GraphTransferReport GraphTransferQueue::GetReport() const noexcept
 {
     return mReport;
+}
+
+bool GraphTransferQueue::Drain() noexcept
+{
+    if (mState.Get() == nullptr)
+    {
+        return true;
+    }
+    mReport.Status = Status::Cancelled;
+    bool isDone = true;
+    for (Job& job : mState->Jobs)
+    {
+        if (job.Active.Bytes == 0)
+        {
+            continue;
+        }
+        const DeviceResult status =
+            job.Step == Phase::Read ? rhi::GetStatus(job.Device, job.Readback) : rhi::GetStatus(job.Device, job.Upload);
+        if (status == DeviceResult::Pending || status == DeviceResult::NotReady)
+        {
+            isDone = false;
+            continue;
+        }
+        static_cast<void>(job.Release());
+    }
+    if (isDone == true)
+    {
+        mState.Reset();
+    }
+    return isDone;
 }
 
 void GraphTransferQueue::Cancel() noexcept

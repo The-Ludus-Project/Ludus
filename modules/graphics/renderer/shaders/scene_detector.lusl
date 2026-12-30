@@ -360,11 +360,14 @@ bool HasOmittedDetectorEdges(uint32 header)
 {
     return (header & LUDUS_DETECTOR_HEADER_OMITTED) != 0;
 }
-/// Resolve a mapped three-vector record to one half-plane in this visibility scene. Coincident frames cannot
+/// Resolve a mapped three-vector record to one unbounded boundary in this visibility scene. Coincident frames cannot
 /// identify an owner. Refuse ambiguity, a second use of the same edge or a stale mapping before measuring.
 bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3 directionWorld,
                             float32x3 coveredDirectionWorld, inout uint32 edgeMask)
 {
+    // Mapping places a point in two steps, while visibility composes the transforms first. Allow the
+    // detector position budget (one micrometre) for float32 rounding. Two matches still fail below.
+    const float32 originToleranceWorld = 0.000001;
     // Unit axes may have been normalized independently during packing and visibility preparation.
     const float32 axisTolerance = 0.00001;
     uint32 offset = 0;
@@ -376,10 +379,10 @@ bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3
         {
             return false;
         }
-        if (surface.Kind == SceneAnalyticKind::HalfPlane)
+        for (uint32 local = 0; local < surface.Mask.BoundaryCount; ++local)
         {
-            SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, 0);
-            if (edge.IsValid == true && all(edge.PointWorld == originWorld) == true &&
+            SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, local);
+            if (edge.IsValid == true && length(edge.PointWorld - originWorld) <= originToleranceWorld &&
                 length(edge.TangentWorld - directionWorld) <= axisTolerance &&
                 length(edge.OpaqueSideWorld - coveredDirectionWorld) <= axisTolerance)
             {
@@ -387,7 +390,7 @@ bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3
                 {
                     return false;
                 }
-                selected = 1 << offset;
+                selected = 1 << (offset + local);
             }
         }
         offset += surface.Mask.BoundaryCount;

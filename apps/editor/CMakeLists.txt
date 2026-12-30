@@ -248,6 +248,8 @@ set(editor_viewport_sources
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
+    src/internal/view_unprojection.h
+    src/view_unprojection.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
     src/terrain_probe_overlay.cpp
@@ -1183,6 +1185,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
+    src/world_play_voxel.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_transform_parent.cpp
@@ -2271,6 +2274,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp
+        tests/viewport_far_camera_tests.cpp
         tests/mesh_silhouette_tests.cpp
         tests/orientation_widget_tests.cpp
         tests/design_token_tests.cpp
@@ -2625,6 +2629,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        set(editor_detector "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector")
+        file(GLOB_RECURSE editor_detector_inputs CONFIGURE_DEPENDS "${editor_detector}/*")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${editor_detector_inputs}
+            "${editor_external_inputs}/prepare_slits.py" "${editor_external_inputs}/slits.lusl")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare_slits.py"
+            "${editor_external_inputs_staged}-slits" "${editor_detector}" ${editor_external_inputs_profile}
+            COMMAND_ERROR_IS_FATAL ANY)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
             MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE

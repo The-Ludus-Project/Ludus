@@ -71,7 +71,7 @@ first_person::PlayableSnapshotDiagnostic DecodeDiagnostic(const QByteArray& byte
     return diagnostic;
 }
 } // namespace
-TEST_CASE("Play retains every solid voxel chunk of a saved World", "[editor][play][voxel]")
+TEST_CASE("Play collides with the cells of a saved voxel grid and not with its drawn mesh", "[editor][play][voxel]")
 {
     QTemporaryDir temporary;
     REQUIRE(temporary.isValid() == true);
@@ -105,13 +105,16 @@ TEST_CASE("Play retains every solid voxel chunk of a saved World", "[editor][pla
     REQUIRE(isPrepared == true);
     first_person::PlayableSnapshot snapshot;
     REQUIRE(Decode(ReadBytes(output), snapshot) == true);
-    REQUIRE(snapshot.ColliderObjects.GetSize() == 4);
-    REQUIRE(snapshot.VoxelGrids.GetSize() == snapshot.Scene.Objects.GetSize());
-    for (const foundation::usize index : snapshot.ColliderObjects)
-    {
-        CHECK(snapshot.VoxelGrids[index] != 0);
-        CHECK(snapshot.VoxelGrids[index] == snapshot.VoxelGrids[snapshot.ColliderObjects[0]]);
-    }
+    // A second collider from the drawn mesh would keep blocking after an edit removes the cells.
+    CHECK(snapshot.ColliderObjects.IsEmpty() == true);
+    REQUIRE(snapshot.VoxelGrids.GetSize() == 1);
+    // Every solid cell arrives, on both sides of the chunk seams at 16.
+    const content::voxel::VoxelGrid& grid = snapshot.VoxelGrids[0].Grid;
+    CHECK(content::voxel::GetVoxelCell(grid, 12, 12, 4) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 15, 16, 5) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 16, 15, 5) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 19, 19, 9) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 20, 19, 9) == 0);
 }
 
 TEST_CASE("Hosted Play confirms only a visible frame in its own control directory", "[world][ambience]")

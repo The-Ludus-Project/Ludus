@@ -49,7 +49,7 @@ PulseAudio or ALSA playback service. It reports startup failure explicitly.
 ## Composer workflow
 
 1. Export mono/stereo WAV or FLAC from REAPER or another DAW. Keep the DAW project
-   separately. MIDI is rendered to audio for this first workflow.
+   separately. For a MIDI score, you can also [render a WAV with the SDK](../architecture/midi.md#render-a-wav-on-the-host).
    For an existing 48 kHz stereo Ogg Vorbis bed, follow the
    [native import steps](../architecture/audio-authoring.md#import-an-ogg-vorbis-bed).
    The editor converts it to PCM16 WAV using FFmpeg.

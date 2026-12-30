@@ -44,8 +44,6 @@ constexpr usize ALPHA_CHANNEL = 3;
 /// The skin resolve writes the radiance without skin diffuse and the skin diffuse.
 constexpr usize SKIN_LIGHTING_TARGET_COUNT = 2;
 constexpr usize SKIN_STAGE_COUNT = 4;
-/// Column of a homogeneous transform that holds its translation.
-constexpr usize TRANSLATION_COLUMN = 3;
 namespace skin_slots = ludus::shaders::renderer_skin_composite::slots;
 namespace blur_slots = ludus::shaders::renderer_skin_blur::slots;
 // The skin recipes declare every binding in one shared order (renderer_skin_diffusion.luslh), so one binding table
@@ -103,18 +101,6 @@ math::Matrix4 MakeTranslation(math::Vector3 offsetWorld) noexcept
     translation.Translation = offsetWorld;
     return math::ToMatrix4(translation);
 }
-// One component of a homogeneous transform applied to a point: the dot product of the transform's row with (point, 1).
-float32 TransformPointComponent(float32 rowX,
-                                float32 rowY,
-                                float32 rowZ,
-                                float32 rowTranslation,
-                                math::Vector3 pointWorld) noexcept
-{
-    return static_cast<float32>(static_cast<float64>(rowX) * static_cast<float64>(pointWorld.X) +
-                                static_cast<float64>(rowY) * static_cast<float64>(pointWorld.Y) +
-                                static_cast<float64>(rowZ) * static_cast<float64>(pointWorld.Z) +
-                                static_cast<float64>(rowTranslation));
-}
 } // namespace
 bool HasDeferredProfile(const rhi::DeviceProfile& profile, const rhi::FormatCapabilities& rgba16Float) noexcept
 {
@@ -130,37 +116,8 @@ bool HasDeferredProfile(const rhi::DeviceProfile& profile, const rhi::FormatCapa
 // (about 2e-3 there). Translating its inverse back gives the same clip-to-world matrix the resolve reads.
 [[nodiscard]] bool TryMakeCameraClipToEye(const ViewDescription& camera, math::Matrix4& outClipToEye) noexcept
 {
-    const math::Vector3 eyeWorld = camera.CameraPosition;
-    if (math::IsFinite(eyeWorld) == false)
-    {
-        return false;
-    }
-    // Only the translation column changes. It cancels to about zero in w, so it is accumulated in float64.
-    const math::Matrix4& worldToClip = camera.WorldToClip;
-    math::Matrix4 eyeRelativeToClip = worldToClip;
-    eyeRelativeToClip.Columns[TRANSLATION_COLUMN] = {
-        TransformPointComponent(worldToClip.Columns[0].X,
-                                worldToClip.Columns[1].X,
-                                worldToClip.Columns[2].X,
-                                worldToClip.Columns[TRANSLATION_COLUMN].X,
-                                eyeWorld),
-        TransformPointComponent(worldToClip.Columns[0].Y,
-                                worldToClip.Columns[1].Y,
-                                worldToClip.Columns[2].Y,
-                                worldToClip.Columns[TRANSLATION_COLUMN].Y,
-                                eyeWorld),
-        TransformPointComponent(worldToClip.Columns[0].Z,
-                                worldToClip.Columns[1].Z,
-                                worldToClip.Columns[2].Z,
-                                worldToClip.Columns[TRANSLATION_COLUMN].Z,
-                                eyeWorld),
-        TransformPointComponent(worldToClip.Columns[0].W,
-                                worldToClip.Columns[1].W,
-                                worldToClip.Columns[2].W,
-                                worldToClip.Columns[TRANSLATION_COLUMN].W,
-                                eyeWorld),
-    };
-    return math::TryInverse(eyeRelativeToClip, outClipToEye) == math::MathStatus::Success;
+    return math::TryInverseAboutPoint(camera.WorldToClip, camera.CameraPosition, outClipToEye) ==
+           math::MathStatus::Success;
 }
 math::Matrix4 MakeCameraClipToEye(const math::Matrix4& clipToWorld, math::Vector3 eyeWorld) noexcept
 {

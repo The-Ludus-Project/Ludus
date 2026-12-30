@@ -54,6 +54,14 @@ inline constexpr foundation::uint32 PLAYABLE_WORLD_WEATHER_START_VERSION = 13;
 inline constexpr foundation::uint32 PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION = 14;
 /// Adds a session-scoped loop. Version 14's ambienceZones member may be null.
 inline constexpr foundation::uint32 PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION = 15;
+/// Adds "voxelGrids", the World's collidable voxel grids. Their LUVOX assets follow the scene in the payload, which
+/// "sceneBytes" always delimits. The other members are those of version 15; "ambience" may be null or name either
+/// scope. A World with collidable grids carries no cooked lighting, because Play can edit its geometry.
+inline constexpr foundation::uint32 PLAYABLE_WORLD_VOXEL_VERSION = 16;
+/// Most collidable voxel grids in one World.
+inline constexpr foundation::usize MAX_PLAYABLE_VOXEL_GRIDS = 16;
+/// Largest total size of a World's collidable LUVOX assets.
+inline constexpr foundation::usize MAX_PLAYABLE_VOXEL_BYTES = foundation::usize{128} * 1024 * 1024;
 /// Value of the optional ambience scope that keeps the first loop across World activations.
 inline constexpr char PLAYABLE_AMBIENCE_SESSION[] = "session";
 /// Maximum authored fade-in duration for World ambience, in milliseconds.

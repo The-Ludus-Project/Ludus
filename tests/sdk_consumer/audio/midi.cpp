@@ -1,7 +1,9 @@
 #include "midi_fixture.h"
 
+#include <ludus/audio/midi/render.h>
 #include <ludus/audio/midi/score.h>
 #include <ludus/foundation/base/borrowed_view.hpp>
+#include <ludus/foundation/containers/array.hpp>
 
 int ExerciseInstalledMidi() noexcept
 {
@@ -9,6 +11,19 @@ int ExerciseInstalledMidi() noexcept
     using namespace ludus::foundation;
     Score score;
     if (ReadScore(midi_fixture::ARC, score).Result != Status::Ok || score.ChannelMask != 4 || score.EndFrame != 60000)
+    {
+        return 1;
+    }
+    Bank bank;
+    Array<uint8> wav;
+    if (MakeStarterBank(bank).Result != Status::Ok)
+    {
+        return 1;
+    }
+    const RenderReport rendered = RenderScore(score, bank, wav, { .HasLoop = true, .BeginTick = 480, .EndTick = 720 });
+    if (rendered.Error.Result != Status::Ok || rendered.Peak != 8367 || rendered.Frames != score.EndFrame ||
+        rendered.LoopBegin != 24000 || rendered.LoopEnd != 42000 ||
+        wav.GetSize() != WAV_HEADER_BYTES + FRAME_BYTES * rendered.Frames)
     {
         return 1;
     }

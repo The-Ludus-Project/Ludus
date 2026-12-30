@@ -17,6 +17,7 @@
 #include <ludus/gameplay/camera/camera.hpp>
 #include <ludus/gameplay/playable_world/playable_lighting.h>
 #include <ludus/gameplay/playable_world/playable_rain.h>
+#include <ludus/gameplay/playable_world/playable_voxel.h>
 #include <ludus/gameplay/weather/climate.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
@@ -29,9 +30,9 @@
 namespace ludus::first_person
 {
 /// Encoded admission bound including the manifest terminator and the scene payload.
-inline constexpr foundation::usize MAX_PLAYABLE_SNAPSHOT_BYTES = content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES +
-                                                                 1 + content::scene_format::MAX_ASSEMBLED_BUNDLE_BYTES +
-                                                                 content::scene_format::MAX_COOKED_WORLD_LIGHTING_BYTES;
+inline constexpr foundation::usize MAX_PLAYABLE_SNAPSHOT_BYTES =
+    content::scene_format::MAX_PLAYABLE_MANIFEST_BYTES + 1 + content::scene_format::MAX_ASSEMBLED_BUNDLE_BYTES +
+    content::scene_format::MAX_COOKED_WORLD_LIGHTING_BYTES + content::scene_format::MAX_PLAYABLE_VOXEL_BYTES;
 
 /// Spawn identity borrows the snapshot's manifest. Position is the eye in metres.
 struct PlayerSpawn final
@@ -160,13 +161,13 @@ struct PlayableSnapshot final
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
     foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.
     foundation::Array<foundation::uint8> BehaviorPackage; ///< Cooked behavior package bytes, or empty.
-    /// Per scene object, the one-based owning entity for static voxel sections, zero for ordinary meshes.
-    foundation::Array<foundation::uint32> VoxelGrids;
     foundation::Array<foundation::usize> ColliderObjects; ///< Scene object indices that collide with the player.
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;
     foundation::Array<PlayerLightFlicker> LightFlickers; ///< Flickering lights.
     foundation::Array<PlayerFluidSurface> FluidSurfaces; ///< Fluid surface settings.
+    /// Collidable voxel grids. Their scene objects are not in ColliderObjects: the cells collide.
+    foundation::Array<PlayerVoxelGrid> VoxelGrids;
     /// The World's validated cooked climate; empty when the World authors no climate.
     gameplay::weather::Climate Climate;
     /// Saved weather state Play starts in, checked against Climate; empty for the climate's authored baseline.

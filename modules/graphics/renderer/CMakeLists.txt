@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -135,6 +135,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/graph_schedule.hpp
     include/ludus/graphics/renderer/graph_transfer.hpp
+    include/ludus/graphics/renderer/graph_frame.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -529,6 +530,7 @@ if(LUDUS_BUILD_TESTS)
         tests/graph_executors_tests.cpp
         tests/graph_schedule_tests.cpp
         tests/graph_transfer_tests.cpp
+        tests/graph_frame_tests.cpp
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
@@ -663,7 +665,7 @@ if(LUDUS_BUILD_TESTS)
             ludus_attach_d3d12_agility(ludus_graph_transfer_device_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
         endif()
-        add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests)
+        add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-transfer]")
         set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES
             LABELS "gpu;renderer" TIMEOUT 120 SKIP_RETURN_CODE 4)
     endif()
@@ -750,6 +752,20 @@ if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
     add_test(NAME ludus_native_float64 COMMAND ludus_native_float64_tests "[reference-compute]")
     set_tests_properties(ludus_native_float64 PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
+endif()
+if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET luslc AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS) OR
+    (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
+    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp)
+    target_compile_definitions(ludus_graph_transfer_device_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    foreach(kernel IN ITEMS graph_visibility graph_output)
+        ludus_compile_shader(TARGET ludus_graph_transfer_device_tests NAME ${kernel}
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/${kernel}.lusl" COMPUTE ComputeMain)
+    endforeach()
+    add_test(NAME ludus_graph_frame_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-frame]")
+    set_tests_properties(ludus_graph_frame_device_tests PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
 if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
