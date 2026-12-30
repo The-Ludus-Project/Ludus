@@ -1,5 +1,6 @@
 """Keep the published S5 exercise and installed S7 door fixture in agreement."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -40,7 +41,8 @@ class Checkpoints(unittest.TestCase):
                 rule['threshold'] = 2
                 self.assertEqual(value, qualify.document(original / qualify.GRAPH))
                 package = qualify.behavior_workspace.cook.package(stage / 'behaviors/package.json')
-                self.assertEqual(package[0]['graph'], 'encounter.json')
+                self.assertEqual([entry.get('graph') for entry in package
+                                  if int(entry['asset'], 16) == qualify.DOOR_SEQUENCE_ASSET], ['encounter.json'])
 
         def inventory(root):
             return {path.relative_to(root): qualify.digest(path) for path in root.rglob('*') if path.is_file()}
@@ -48,6 +50,35 @@ class Checkpoints(unittest.TestCase):
         three = inventory(self.root / 'three')
         self.assertNotEqual(two.pop(qualify.GRAPH), three.pop(qualify.GRAPH))
         self.assertEqual(two, three)
+
+    def test_published_examples_match_the_fixture_and_cook(self):
+        guide = (qualify.ROOT / 'docs/architecture/behavior-s5.md').read_text(encoding='utf-8')
+        for name, threshold in qualify.CHECKPOINTS.items():
+            stage = self.root / name
+            qualify.prepare_checkpoint(stage, name)
+            graph, rule = qualify.door_rule(stage)
+            lowered, _ = qualify.behavior_graph.lower(graph, 'Event')
+            self.assertIn(f'if state.Interactions >= {threshold} and not state.OpenRequested then', lowered)
+            self.assertIn(rule['id'], guide)
+            row = next(line for line in guide.splitlines() if line.startswith(f'| `{name}` |'))
+            tick = qualify.DOOR_WHY['accepted' if name == 'two' else 'repaired']['journey'][0]['tick']
+            self.assertIn(f'Checkpoint {name} PASS: opened at tick {tick} after {threshold} fresh presses.', row)
+        self.assertEqual(re.findall(r'"\$player" --trace (\d+)', guide), [qualify.HELD, qualify.PRESSED_AGAIN])
+        self.assertIn('Behavior cook failed: integer out of range', guide)
+
+    def test_restarting_never_overwrites_an_existing_project(self):
+        output = qualify.ROOT / 'out'
+        output.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=output) as directory:
+            stage = Path(directory) / 'checkpoint'
+            command = [sys.executable, str(LAUNCHER), '--prepare-only', '--output', stage, '--checkpoint']
+            subprocess.run([*command, 'two'], check=True, capture_output=True)
+            saved = stage / qualify.GRAPH
+            saved.write_text('reader draft')
+            result = subprocess.run([*command, 'three'], text=True, capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('preserve existing edits', result.stderr)
+            self.assertEqual(saved.read_text(), 'reader draft')
 
     def test_saved_graph_must_match_the_selected_checkpoint_even_under_optimization(self):
         stage = self.root / 'door'
