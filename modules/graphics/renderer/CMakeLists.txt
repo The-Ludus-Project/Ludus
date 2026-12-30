@@ -1,6 +1,6 @@
 # Private raw-accumulation access; no public SDK API and omitted when tests are off.
 if(LUDUS_BUILD_TESTS)
-    set_source_files_properties(src/renderer.cpp src/gpu_preview_ray.cpp src/render_graph.cpp src/render_graph_deferred.cpp
+    set_source_files_properties(src/renderer.cpp src/render_graph.cpp src/render_graph_deferred.cpp
         src/render_graph_atmosphere.cpp PROPERTIES COMPILE_DEFINITIONS LUDUS_RENDERER_TEST_READBACK=1)
 endif()
 # The LTC table (docs/development/ltc-table.md) is fitted offline by tools/ltc-fit into data/ltc_table.bin with its

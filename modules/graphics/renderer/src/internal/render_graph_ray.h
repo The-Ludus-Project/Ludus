@@ -48,6 +48,10 @@ public:
     // captures. Keep the completed preview/frame alive through the readback.
     [[nodiscard]] static rhi::RasterStatus
     GetAccumulation(Renderer& inoutRenderer, GpuPreview preview, rhi::BufferHandle& outBuffer) noexcept;
+    // Only the opacity fixture opts a fresh native preview into layout B, before reserving any scenes.
+    [[nodiscard]] static rhi::RasterStatus EnableOpacityPartitioningForTesting(Renderer& inoutRenderer) noexcept;
+    // Check the actual traversal flag on a live preview before writing its benchmark receipt.
+    [[nodiscard]] static bool HasMixedOpacityRangesForTesting(const Renderer& renderer, GpuPreview preview) noexcept;
     // Test-only alias of GetAccumulation for fixtures that drive a Renderer preview directly.
     [[nodiscard]] static rhi::RasterStatus
     GetAccumulationForTesting(Renderer& inoutRenderer, GpuPreview preview, rhi::BufferHandle& outBuffer) noexcept;
