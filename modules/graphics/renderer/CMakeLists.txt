@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -763,7 +763,8 @@ if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET 
             SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/${kernel}.lusl" COMPUTE ComputeMain)
     endforeach()
     add_test(NAME ludus_graph_frame_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-frame]")
-    set_tests_properties(ludus_graph_frame_device_tests PROPERTIES
+    add_test(NAME ludus_graph_fork_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-fork]")
+    set_tests_properties(ludus_graph_frame_device_tests ludus_graph_fork_device_tests PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
 if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND

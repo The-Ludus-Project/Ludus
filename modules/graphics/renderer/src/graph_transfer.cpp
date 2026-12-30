@@ -19,6 +19,11 @@ using DeviceResult = rhi::RasterStatus;
 constexpr usize WORD_BYTES = sizeof(uint32);
 constexpr usize ROW_ALIGNMENT = rhi::STAGING_ROW_ALIGNMENT_BYTES;
 
+bool CanAdvance(Status status) noexcept
+{
+    return status == Status::Ready || status == Status::Pending || status == Status::Busy;
+}
+
 enum class Phase : uint8
 {
     Read,
@@ -583,14 +588,18 @@ GraphTransferStatus GraphTransferQueue::Poll() noexcept
 {
     if (mState.Get() != nullptr)
     {
-        if (mReport.Status == Status::Cancelled)
+        if (CanAdvance(mReport.Status) == false)
         {
             return mReport.Status;
         }
         mReport.Status = mState->Pump(mReport);
-        if (mReport.Status != Status::Ready && mReport.Status != Status::Pending && mReport.Status != Status::Busy)
+        if (CanAdvance(mReport.Status) == false)
         {
-            mState.Reset();
+            // A sibling route may still have a live ticket. Preserve the failure and
+            // keep observing those tickets until the owner finishes draining.
+            const Status failure = mReport.Status;
+            static_cast<void>(Drain());
+            mReport.Status = failure;
         }
     }
     return mReport.Status;
@@ -598,7 +607,7 @@ GraphTransferStatus GraphTransferQueue::Poll() noexcept
 
 bool GraphTransferQueue::IsReady(uint32 pass) const noexcept
 {
-    return mReport.Status != Status::Cancelled && mState.Get() != nullptr &&
+    return CanAdvance(mReport.Status) == true && mState.Get() != nullptr &&
            mState->Residency.IsReady(mState->Schedule, pass) == true &&
            IsGraphInventoryCurrent(mState->Schedule.Inventory, mState->Schedule.Inventory.Identity) == true;
 }

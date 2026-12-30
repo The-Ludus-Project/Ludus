@@ -2,6 +2,7 @@
 #include "internal/backend.h"
 #include "internal/lifecycle.h"
 #include "internal/native_interop.h"
+#include "internal/owner.h"
 #include "internal/profile.h"
 #include "internal/queue_domains.h"
 #include "internal/spatial_upscale_backend.h"
@@ -68,6 +69,8 @@ void Reset() noexcept
     LossOnCompletion = 0;
     Submitted = 0;
     Completed = 0;
+    OwnerLimit = 1;
+    Owners = {};
     CompletionPolls = 0;
     ShouldCompleteAfterPoll = false;
     Draws = Passes = Barriers = 0;
@@ -531,6 +534,11 @@ RasterStatus RasterReserveSubmission() noexcept
 }
 void RasterSubmit(uint64 ordinal) noexcept
 {
+    if (reference::OwnerLimit > 1)
+    {
+        reference::Owners[internal::GetBoundOwnerSlot()].Submitted = ordinal;
+        return;
+    }
     reference::Submitted = ordinal;
 }
 uint64 RasterCompleted() noexcept
@@ -541,6 +549,10 @@ uint64 RasterCompleted() noexcept
     if (token != 0)
     {
         internal::Fail(token, StartupError::DeviceLost);
+    }
+    if (reference::OwnerLimit > 1)
+    {
+        return reference::Owners[internal::GetBoundOwnerSlot()].Completed;
     }
     const uint64 completed = reference::Completed;
     if (reference::ShouldCompleteAfterPoll == true)
@@ -786,6 +798,7 @@ bool RasterAllocationBytes(internal::RasterKind, usize, uint64& output) noexcept
 void RasterShutdown() noexcept {}
 void RasterReset() noexcept
 {
+    reference::Owners[internal::GetBoundOwnerSlot()] = {};
     reference::Submitted = 0;
     reference::Completed = 0;
 }
