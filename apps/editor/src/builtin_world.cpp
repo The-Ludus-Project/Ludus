@@ -524,7 +524,7 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
         outError = QStringLiteral("Reduce the fixture's authored emission power or increase its surface area.");
         return false;
     }
-    radiance = math::Hadamard(radiance, surface.EmissionMapMean);
+    radiance = math::Hadamard(radiance, ComputeEmissionMapMean(presented, object));
     const float32 peak = math::Max(radiance.X, math::Max(radiance.Y, radiance.Z));
     const math::Vector3 hue = peak > 0 ? radiance / peak : math::Vector3{1, 1, 1};
     // A spot starts at the surface's on-axis intensity. A point distributes the

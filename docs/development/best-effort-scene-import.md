@@ -901,7 +901,7 @@ and per-texel roughness. The IR already holds, and the cook reports dropping:
 | `interface` | omits boundary-only shapes from the cooked scene and reports `SHAPE_SKIPPED`. This applies to inline and named materials, including PBRT's legacy `none` and explicit empty type. PBRT also ignores area-light assignments on these shapes |
 | `mix` | the first material |
 | other materials | named unsupported models keep their identity as an unresolved material, with any `reflectance` (colour or texture) and `roughness` they declare. World shows them in purple and offers a [shared material mapping or a material created from these values](editor-workspace.md#repair-an-unsupported-imported-material). Unsupported inline materials retain the grey default. Both report `MATERIAL_DEFAULTED` |
-| area lights | emissive material in pbrt-v4 photometric units (RGB keeps its magnitude), source sidedness and optional power; unequal resolved radiances stay separate |
+| area lights | emissive material in pbrt-v4 photometric units (RGB keeps its magnitude), source sidedness and optional power; unequal resolved radiances stay separate. An image (`filename`) is not imported: the surface emits one constant colour and the report shows `EMISSION_APPROXIMATED`. Use glTF with an emissive texture for a patterned lamp |
 | point, spot, distant lights | transformed world position/direction, RGB candela or lux, optional power/illuminance and spot cone |
 | infinite light | authored constant or HDR environment, converted from PBRT equal-area mapping to engine equirectangular mapping |
 | unsupported light types | skipped and counted |

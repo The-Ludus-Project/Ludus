@@ -4332,7 +4332,8 @@ parent preserves the light's world position and aim.
 
 The initial point uses an area-weighted centre and an isotropic estimate of the
 mesh's luminous flux. The initial spot uses the largest triangle's centre and
-normal, an estimated on-axis intensity, and the default Light cone. Tune these
+normal, an estimated on-axis intensity, and the default Light cone. For a mesh with
+an emission map, both use the average of the image parts that the mesh shows. Tune these
 starting values in the viewport for the desired beam, coverage and shadows.
 Keep movement and aim in the fixture's transform. To delete the mesh or restore
 its physical emission, clear the light's **Fixture mesh** assignment first.

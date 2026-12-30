@@ -98,9 +98,6 @@ struct PreviewSurface final
     foundation::int32 TerrainColorAtlas = -1;
     foundation::int32 TerrainSurfaceAtlas = -1; ///< Linear normal, roughness and metallic atlas.
     foundation::int32 TerrainControl = -1;      ///< Linear layer records, palettes, weights and broad tint.
-    /// Linear mean RGB of EmissionTexture (one without a map): scales the area-light proxy
-    /// of a texture-modulated emitter, which emits that mean on average.
-    foundation::math::Vector3 EmissionMapMean{1, 1, 1};
 };
 struct PreviewObject final
 {
@@ -562,6 +559,19 @@ GetRenderSceneMeshPositions(const RenderScene& scene, foundation::int32 meshInde
 /// Triangle-list indices of scene mesh meshIndex, from the same storage as GetRenderSceneMeshPositions.
 [[nodiscard]] foundation::BorrowedView<const foundation::uint32>
 GetRenderSceneMeshIndices(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// Mip-zero texture coordinates of scene mesh meshIndex, one per position, from the same storage as
+/// GetRenderSceneMeshPositions.
+[[nodiscard]] foundation::BorrowedView<const foundation::math::Vector2>
+GetRenderSceneMeshUvs(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// @brief Linear RGB factor that object's emission map applies to its emission, averaged over the placed surface.
+///
+/// Scales the substitute light and lighting totals of a texture-modulated emitter. Texels outside the object's texture
+/// coordinates do not count, so a lamp that uses part of a shared image keeps its own brightness. Triangles are
+/// weighted by world area. Texels are blended and addressed like the renderer's linear sampler, within a fixed sample
+/// budget, so a map with more texels than samples gives a close estimate. Alpha masks are ignored.
+/// @return One without an emission map or a surface with area.
+[[nodiscard]] foundation::math::Vector3 ComputeEmissionMapMean(const RenderScene& scene,
+                                                               const PreviewObject& object) noexcept;
 /// Area-weighted vertex normals for an authored PreviewMesh, whose document carries none.
 /// Lit programs and the render-graph forward path need a normal per vertex. A vertex that only
 /// degenerate triangles use gets +Y, so every normal is unit length. Triangles with an index outside
