@@ -2849,8 +2849,11 @@ Build the native editor using [Enable the rendered authoring surface](#enable-th
    viewport after a short debounce, before **Apply Changes** commits the edit.
    Incomplete or invalid text retains the last valid image without changing the
    document or moving keyboard focus. **Reset Fields** restores the applied view.
-   **Tint…** opens a display-sRGB picker and fills pending linear RGB values;
-   Apply/Reset still own the transaction, while numeric fields remain available.
+   **Viewport → Tint…** opens a display-sRGB picker over the linear RGB fields. When
+   the pointer rests, the World shows the colour with the picker still open.
+   **OK** keeps it as an unapplied edit; **Cancel** restores the previous values
+   exactly. Apply/Reset still own the transaction, while numeric fields remain
+   available.
    **Save World** persists the applied data. Invalid fields stay in the inspector.
 4. Expand **Camera and diagnostics**. Use editor camera controls or select
    **Preview Camera** to see its authored pose and lens. **Frame all visible

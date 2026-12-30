@@ -95,9 +95,6 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
-#include <QColorDialog>
-#include <QColorSpace>
-#include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDialog>
@@ -6196,9 +6193,7 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
-                connect(swatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
-                connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
-                connect(swatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
+                connectColourSwatch(*swatch);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6569,73 +6564,39 @@ void WorldWorkspace::PickTint(const QString& id, const QJsonObject& binding)
     {
         return;
     }
-    const auto component = binding.value(QStringLiteral("component")).toString();
-    const auto properties = binding.value(QStringLiteral("properties")).toObject();
-    const auto values = Document_.Entity(id).value(QStringLiteral("components")).toObject().value(component).toObject();
-    const auto channel = [&values, &properties](const QString& key) {
-        return static_cast<foundation::float32>(
-            foundation::math::Clamp(values.value(properties.value(key).toString()).toDouble(),
-                                    foundation::float64{0},
-                                    foundation::float64{1}));
+    const QString component = binding.value(QStringLiteral("component")).toString();
+    const QJsonObject properties = binding.value(QStringLiteral("properties")).toObject();
+    const auto findField = [this, &component, &properties](const QString& channel) {
+        return qobject_cast<QLineEdit*>(Fields_.value(FieldKey(component, properties.value(channel).toString())));
     };
-    // Thanks to The Qt Company, "QColorTransform Class", Qt 6 GUI:
-    // https://doc.qt.io/qt-6/qcolortransform.html . Private presentation converts
-    // display-sRGB picker colors to the renderer's linear tint; engine values
-    // remain plain RGB, and no independent transfer approximation is introduced.
-    const auto linearToDisplay =
-        QColorSpace(QColorSpace::SRgbLinear).transformationToColorSpace(QColorSpace(QColorSpace::SRgb));
-    const auto displayToLinear =
-        QColorSpace(QColorSpace::SRgb).transformationToColorSpace(QColorSpace(QColorSpace::SRgbLinear));
-    const auto initial = linearToDisplay.map(
-        QColor::fromRgbF(channel(QStringLiteral("r")), channel(QStringLiteral("g")), channel(QStringLiteral("b"))));
-    auto* picker = new QColorDialog(initial, this);
-    picker->setObjectName(QStringLiteral("worldTintPicker"));
-    picker->setWindowTitle(QStringLiteral("Tint — ") + Document_.Entity(id).value(QStringLiteral("name")).toString());
-    picker->setAttribute(Qt::WA_DeleteOnClose);
-    const auto generation = DocumentGeneration_;
-    const auto draft = Document_.Draft();
-    connect(picker,
-            &QColorDialog::colorSelected,
-            this,
-            [this, id, component, properties, generation, draft, initial, displayToLinear](const QColor& display) {
-                if (DocumentGeneration_ != generation || id != Selected_ || Pending_ || Document_.Draft() != draft)
-                {
-                    Changed(QStringLiteral(
-                        "World or selection changed while choosing tint. Choose again; fields were preserved."));
-                    return;
-                }
-                if (display.rgba64() == initial.rgba64())
-                {
-                    Changed(QStringLiteral("Tint is unchanged."));
-                    return;
-                }
-                QLineEdit* fields[3]{};
-                const QString names[]{QStringLiteral("r"), QStringLiteral("g"), QStringLiteral("b")};
-                for (foundation::usize i = 0; i < 3; ++i)
-                {
-                    fields[i] = qobject_cast<QLineEdit*>(
-                        Fields_.value(FieldKey(component, properties.value(names[i]).toString())));
-                    if (fields[i] == nullptr)
-                    {
-                        Changed(QStringLiteral("Tint mapping no longer matches the inspector. Fields were preserved."));
-                        return;
-                    }
-                }
-                const auto linear = displayToLinear.map(display);
-                if (linear.isValid() == false)
-                {
-                    return;
-                }
-                const foundation::float32 channels[]{linear.redF(), linear.greenF(), linear.blueF()};
-                for (foundation::usize i = 0; i < 3; ++i)
-                {
-                    fields[i]->setText(FormatInspectorNumber(static_cast<foundation::float64>(channels[i])));
-                }
-                markInspectorPending();
-                Changed(QStringLiteral(
-                    "Tint chosen. Apply Changes validates all fields together; Reset Fields cancels it."));
-            });
-    picker->open();
+    QLineEdit* redOrNull = findField(QStringLiteral("r"));
+    QLineEdit* greenOrNull = findField(QStringLiteral("g"));
+    QLineEdit* blueOrNull = findField(QStringLiteral("b"));
+    if (redOrNull == nullptr || greenOrNull == nullptr || blueOrNull == nullptr)
+    {
+        Changed(QStringLiteral("Tint mapping no longer matches the inspector. Fields were preserved."));
+        return;
+    }
+    // A project may map the tint to properties the inspector shows without a swatch, so Tint… brings its own, hidden
+    // beside the fields. It previews and cancels like a visible one, and goes with the fields when the World changes.
+    QWidget* rowOrNull = redOrNull->parentWidget();
+    LUDUS_ASSERT(rowOrNull != nullptr);
+    const QString name = QStringLiteral("worldTintSwatch");
+    ColourSwatch* swatchOrNull = rowOrNull->findChild<ColourSwatch*>(name, Qt::FindDirectChildrenOnly);
+    if (swatchOrNull == nullptr)
+    {
+        swatchOrNull = new ColourSwatch(*redOrNull, *greenOrNull, *blueOrNull, rowOrNull);
+        swatchOrNull->setObjectName(name);
+        swatchOrNull->hide();
+        connectColourSwatch(*swatchOrNull);
+    }
+    swatchOrNull->OpenPicker(QStringLiteral("Tint — ") + Document_.Entity(id).value(QStringLiteral("name")).toString());
+}
+void WorldWorkspace::connectColourSwatch(ColourSwatch& inoutSwatch)
+{
+    connect(&inoutSwatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
+    connect(&inoutSwatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
+    connect(&inoutSwatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
 }
 void WorldWorkspace::markInspectorPending()
 {

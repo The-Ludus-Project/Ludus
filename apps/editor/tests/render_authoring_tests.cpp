@@ -26,15 +26,18 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -49,6 +52,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -459,7 +463,7 @@ TEST_CASE("Artists choose display tint into pending linear fields with atomic Ap
     auto* tint = world.findChild<QPushButton*>(QStringLiteral("worldPickTint"));
     REQUIRE(tint->isEnabled());
     tint->click();
-    auto* picker = world.findChild<QColorDialog*>(QStringLiteral("worldTintPicker"));
+    QColorDialog* picker = world.findChild<QColorDialog*>(QStringLiteral("inspectorColourPicker"));
     REQUIRE(picker != nullptr);
     picker->setCurrentColor(QColor(128, 128, 128));
     picker->accept();
@@ -510,39 +514,107 @@ TEST_CASE("Orbit-only projects and tiny geometry do not need a camera component 
         f.Error));
     CHECK(view.InfiniteFar);
 }
-TEST_CASE("Tint dialogs preserve data on unchanged color and reject callbacks after World replacement",
+TEST_CASE("Tint previews in the World while its picker is open and Cancel leaves nothing to apply",
           "[editor][render-authoring]")
 {
+    // Stored with more digits than a picker colour holds, so a rounded copy would not pass for the original.
+    constexpr float64 AUTHORED_GREEN = 0.123456;
+    constexpr int32 LOAD_MILLISECONDS = 5000;
     Fixture f;
+    // A project may name the mapped properties anything; the inspector shows a swatch only for r, g and b.
+    const QString prefix = GENERATE(QString(), QStringLiteral("tint_"));
+    CAPTURE(prefix.toStdString());
+    const auto rewrite = [&f](const QString& file, const QString& before, const QString& after) {
+        const QString path = f.Path(file);
+        QString text = QString::fromUtf8(Read(path));
+        REQUIRE(text.contains(before) == true);
+        Write(path, text.replace(before, after).toUtf8());
+    };
+    for (const QString& channel : {QStringLiteral("r"), QStringLiteral("g"), QStringLiteral("b")})
+    {
+        const QString id = prefix + channel;
+        const float64 value = channel == QStringLiteral("g") ? AUTHORED_GREEN : 1.0;
+        rewrite(QStringLiteral("world.schema.json"),
+                QStringLiteral("\"id\": \"%1\"").arg(channel),
+                QStringLiteral("\"id\": \"%1\"").arg(id));
+        rewrite(QStringLiteral("render.preview.json"),
+                QStringLiteral("\"%1\": \"%1\"").arg(channel),
+                QStringLiteral("\"%1\": \"%2\"").arg(channel, id));
+        rewrite(QStringLiteral("rendering.world.json"),
+                QStringLiteral("\"%1\": 1").arg(channel),
+                QStringLiteral("\"%1\": %2").arg(id).arg(value));
+    }
     WorldWorkspace world;
     world.SetProject(f.Root, 1);
-    const auto path = f.Path(QStringLiteral("rendering.world.json"));
+    const QString path = f.Path(QStringLiteral("rendering.world.json"));
     REQUIRE(world.Open(path));
-    QTreeWidget* listOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
-    REQUIRE(listOrNull != nullptr);
-    listOrNull->setCurrentItem(listOrNull->topLevelItem(0));
-    auto* panel = world.findChild<RenderPanel*>();
-    QSignalSpy loaded(panel, &RenderPanel::Loaded);
-    REQUIRE(panel->Refresh(false));
-    REQUIRE(loaded.wait(5000));
-    auto* tint = world.findChild<QPushButton*>(QStringLiteral("worldPickTint"));
-    REQUIRE(tint->isEnabled());
-    tint->click();
-    auto* picker = world.findChild<QColorDialog*>(QStringLiteral("worldTintPicker"));
-    REQUIRE(picker != nullptr);
-    picker->accept();
-    CHECK_FALSE(world.Dirty());
-    QTest::qWait(1);
-    tint->click();
-    picker = world.findChild<QColorDialog*>(QStringLiteral("worldTintPicker"));
-    REQUIRE(picker != nullptr);
-    REQUIRE(world.Open(path));
-    picker->setCurrentColor(QColor(128, 128, 128));
-    picker->accept();
-    CHECK_FALSE(world.Dirty());
-    CHECK(world.findChild<QLabel*>(QStringLiteral("worldStatus"))
-              ->text()
-              .contains(QStringLiteral("World or selection changed")));
+    QTreeWidget* entitiesOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(entitiesOrNull != nullptr);
+    entitiesOrNull->setCurrentItem(entitiesOrNull->topLevelItem(0));
+    RenderPanel* panelOrNull = world.findChild<RenderPanel*>();
+    REQUIRE(panelOrNull != nullptr);
+    QSignalSpy loaded(panelOrNull, &RenderPanel::Loaded);
+    REQUIRE(panelOrNull->Refresh(false));
+    REQUIRE(loaded.wait(LOAD_MILLISECONDS));
+    QPushButton* tintOrNull = world.findChild<QPushButton*>(QStringLiteral("worldPickTint"));
+    REQUIRE(tintOrNull != nullptr);
+    REQUIRE(tintOrNull->isEnabled() == true);
+    const QString field = QStringLiteral("worldField:renderable/") + prefix;
+    QPointer<QLineEdit> red = world.window()->findChild<QLineEdit*>(field + QStringLiteral("r"));
+    QPointer<QLineEdit> green = world.window()->findChild<QLineEdit*>(field + QStringLiteral("g"));
+    REQUIRE(red != nullptr);
+    REQUIRE(green != nullptr);
+    const QString originalGreen = green->text();
+    const QJsonObject applied = world.Document().Draft();
+    const auto open = [&world, tintOrNull]() {
+        tintOrNull->click();
+        return world.window()->findChild<QColorDialog*>();
+    };
+
+    SECTION("a drag draws the draft and Cancel restores it")
+    {
+        QSignalSpy drawn(&world, &WorldWorkspace::DrawnDraftChanged);
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        CHECK(picker->windowTitle().contains(QStringLiteral("Tint")) == true);
+        picker->setCurrentColor(QColor(0, 0, 0));
+        CHECK(red->text() == QStringLiteral("0"));
+        REQUIRE(drawn.wait() == true);
+        CHECK(picker->isVisible() == true);
+        CHECK(world.Document().Draft() == applied);
+        drawn.clear();
+        picker->reject();
+        CHECK(green->text() == originalGreen);
+        CHECK(world.Dirty() == false);
+        REQUIRE(drawn.wait() == true);
+        // Tint… returns once the restored colours are drawn, and the next pick starts again from them.
+        REQUIRE(QTest::qWaitFor([tintOrNull]() { return tintOrNull->isEnabled(); }) == true);
+        picker = open();
+        REQUIRE(picker != nullptr);
+        picker->setCurrentColor(QColor(0, 0, 0));
+        picker->accept();
+        CHECK(world.Dirty() == true);
+        REQUIRE(world.Apply() == true);
+        CHECK(world.Document().Draft() != applied);
+    }
+    SECTION("accepting the opening colour keeps every stored digit")
+    {
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        picker->accept();
+        CHECK(green->text() == originalGreen);
+        CHECK(world.Dirty() == false);
+    }
+    SECTION("replacing the World closes the picker with its fields")
+    {
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        REQUIRE(world.Open(path));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        CHECK(picker == nullptr);
+        CHECK(world.Dirty() == false);
+        CHECK(world.Document().Draft() == applied);
+    }
 }
 TEST_CASE("Duplicate textured objects share surfaces while distinct material capacity failures preserve the scene",
           "[editor][render-authoring]")

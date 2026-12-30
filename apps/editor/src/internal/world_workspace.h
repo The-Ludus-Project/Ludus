@@ -68,6 +68,7 @@ struct RenderScene;
 struct TerrainRouteJob;
 class WorldSequenceTimeline;
 class LevelWorkspace;
+class ColourSwatch;
 class InspectorLabelColumn;
 class InspectorSection;
 struct WorldRenderable;
@@ -792,6 +793,8 @@ private:
     void markInspectorPending();
     void markInspectorPendingWithoutPreview();
     void setInspectorPending(bool shouldPreview);
+    /// Preview the colours this swatch's picker reports as pending inspector edits, and undo them when it reverts.
+    void connectColourSwatch(ColourSwatch& inoutSwatch);
     /// A colour picker closed without a change: preview the fields as they were, pending only if they were before.
     void revertPickedColour();
     /// Offer Create Render Variable on a scalar field of the schema.
@@ -823,6 +826,7 @@ private:
     [[nodiscard]] bool setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError);
     void restoreInheritedCoating();
     void applySharedCoating();
+    /// Open the colour picker on the fields the preview binding maps to an entity's tint, with a live World preview.
     void PickTint(const QString& id, const QJsonObject& binding);
     void Snapshot();
     /// Create sun as one undoable edit and select it; the status gives the reason when the World cannot be edited.

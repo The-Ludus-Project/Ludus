@@ -434,6 +434,8 @@ public:
     [[nodiscard]] QColor GetDisplayColour() const;
     /// Write a picked display colour into the fields (as the picker does) and notify.
     void SetDisplayColour(const QColor& display);
+    /// Open the picker, as a click does. An empty title keeps the dialog's own.
+    void OpenPicker(const QString& title = {});
     /// The swatch's fixed size; it has no text to fit.
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
@@ -450,7 +452,6 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    void chooseColour();
     [[nodiscard]] QStringList getFieldTexts() const;
     /// Write the channel texts and notify, unless the fields already hold them.
     void writeFieldTexts(const QStringList& texts);
