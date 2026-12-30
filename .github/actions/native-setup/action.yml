@@ -28,7 +28,7 @@ inputs:
 outputs:
   conan-cache-key:
     description: Key that the Conan writer saves, for a job that saves before its last step
-    value: ${{ steps.conan-packages.outputs.cache-primary-key }}
+    value: ${{ steps.conan-key.outputs.key }}
   conan-cache-hit:
     description: Whether the Conan writer restored exactly that key
     value: ${{ steps.conan-packages.outputs.cache-hit }}
@@ -117,19 +117,30 @@ runs:
     # Conan keys hash only Conan inputs: the local recipes and the support files the
     # Catch2 recipe exports. Vendored FetchContent or source trees under third_party
     # would give develop pull requests a key that the batch on main never saves.
+    # actions/cache reports only cache-hit; its restore-only form reports the key too. A job that
+    # saves the packages itself needs the key after a miss, so this step names it.
+    # Thanks to the actions/cache authors, v4 action.yml ("outputs") and src/stateProvider.ts:
+    # https://github.com/actions/cache/blob/v4/src/stateProvider.ts
+    - name: Name the Conan package cache
+      id: conan-key
+      if: inputs.prerequisites-only != 'true'
+      shell: bash
+      env:
+        KEY: conan-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('conanfile.py', 'conan.lock', 'third_party/*/conanfile.py', 'tests/support/prepare_catch_headers.py', 'tests/support/catch_stream.*', 'config/conan/**', 'config/tool_versions.json', 'CMakePresets.json') }}
+      run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
     - name: Cache selected Conan packages
       id: conan-packages
       if: inputs.prerequisites-only != 'true' && inputs.conan-cache-writer == 'true'
       uses: actions/cache@v4
       with:
         path: out/conan/home
-        key: conan-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('conanfile.py', 'conan.lock', 'third_party/*/conanfile.py', 'tests/support/prepare_catch_headers.py', 'tests/support/catch_stream.*', 'config/conan/**', 'config/tool_versions.json', 'CMakePresets.json') }}
+        key: ${{ steps.conan-key.outputs.key }}
     - name: Restore selected Conan packages without saving
       if: inputs.prerequisites-only != 'true' && inputs.conan-cache-writer != 'true'
       uses: actions/cache/restore@v4
       with:
         path: out/conan/home
-        key: conan-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ hashFiles('conanfile.py', 'conan.lock', 'third_party/*/conanfile.py', 'tests/support/prepare_catch_headers.py', 'tests/support/catch_stream.*', 'config/conan/**', 'config/tool_versions.json', 'CMakePresets.json') }}
+        key: ${{ steps.conan-key.outputs.key }}
         # Read-only jobs never save, so an older package set is a safe start: the
         # locked install reuses matching packages and builds only what is missing.
         restore-keys: |

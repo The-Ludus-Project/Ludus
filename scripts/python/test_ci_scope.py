@@ -1196,15 +1196,20 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         # The batch tests on a machine with an init process, as an ordinary user; the container has neither.
         self.assertIn("      options: --init\n", cache)
         self.assertRegex(cache, r"setpriv --bounding-set=-dac_override,-dac_read_search [^\n]*\\\n *out/host-tools/venv/bin/ctest ")
-        # Each save uses the path and key of the setup step that restored it.
+        # Each save uses the path and key of the setup step that restored it. Only the restore-only action
+        # reports its key; actions/cache reports none, so a separate step names the Conan one.
         for name, restored in (("compiler-cache", "Restore compiler outputs without saving"),
                                ("shader-stages", "Restore shader stages without saving"),
                                ("conan-cache", "Cache selected Conan packages")):
             with self.subTest(cache=name):
                 step = setup.split(f"\n    - name: {restored}\n", 1)[1].split("\n    - name:", 1)[0]
-                identity = re.search(r"(?m)^      id: (.*)$", step).group(1)
-                self.assertIn(f"  {name}-key:\n", setup)
-                self.assertIn(f"value: ${{{{ steps.{identity}.outputs.cache-primary-key }}}}\n", setup)
+                key = f"${{{{ steps.{re.search(r'(?m)^      id: (.*)$', step).group(1)}.outputs.cache-primary-key }}}}"
+                if "uses: actions/cache/restore@v4\n" not in step:
+                    key = re.search(r"(?m)^        key: (.*)$", step).group(1)
+                    self.assertRegex(key, r"^\$\{\{ steps\.[a-z-]+\.outputs\.key \}\}$")
+                    owner = key.split(".")[1]
+                    self.assertRegex(setup, rf"\n      id: {owner}\n(?:      .*\n)*      run: echo \"key=\$KEY\" >> ")
+                self.assertRegex(setup, rf"\n  {name}-key:\n    description: .*\n    value: {re.escape(key)}\n")
                 path = re.search(r"(?m)^        path: (.*)$", step).group(1)
                 self.assertIn(f"          path: {path}\n          key: ${{{{ steps.setup.outputs.{name}-key }}}}\n", cache)
 
