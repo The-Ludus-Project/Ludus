@@ -372,6 +372,12 @@ published. [ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the
 contract; [continuous integration](continuous-integration.md#publish-prebuilt-sdks-after-promotion)
 describes the publishing workflow.
 
+Both native publishers build the renderer with the pinned offline shader tools.
+Older Linux archives, including `8c76e8cfb`, omit passes such as
+[clear glass](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
+Published archives are immutable. To keep such a revision, build its SDK from
+source with the shader tools enabled before compiling the consumer.
+
 | Asset | Contents |
 | --- | --- |
 | `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
