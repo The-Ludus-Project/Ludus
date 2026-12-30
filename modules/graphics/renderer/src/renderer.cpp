@@ -4541,7 +4541,7 @@ Status Renderer::updateMesh(const internal::MeshUpdate& update, Mesh& inoutMesh)
         return Status::CapacityExceeded;
     }
     if (input.VertexCount < mesh.VertexCount || input.IndexCount == 0 || input.IndexCount % TRIANGLE_INDEX_COUNT != 0 ||
-        input.Normals == nullptr)
+        input.Positions == nullptr || input.Indices == nullptr || input.Normals == nullptr)
     {
         return Status::InvalidDescription;
     }

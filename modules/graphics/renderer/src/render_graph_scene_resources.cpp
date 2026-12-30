@@ -298,7 +298,8 @@ bool Append(Array<uint8>& inoutBytes, const T* valuesOrNull, usize count) noexce
 bool IsMeshComplete(const MeshDescription& mesh) noexcept
 {
     return mesh.VertexCount != 0 && mesh.IndexCount != 0 && mesh.IndexCount % TRIANGLE_CORNER_COUNT == 0 &&
-           mesh.Normals != nullptr && mesh.Tangents.IsValid() == true && mesh.Colors.IsValid() == true &&
+           mesh.Positions != nullptr && mesh.Indices != nullptr && mesh.Normals != nullptr &&
+           mesh.Tangents.IsValid() == true && mesh.Colors.IsValid() == true &&
            mesh.MaterialTexcoords1.IsValid() == true &&
            (mesh.Tangents.IsEmpty() == true || mesh.Tangents.GetSize() == mesh.VertexCount) &&
            (mesh.Colors.IsEmpty() == true || mesh.Colors.GetSize() == mesh.VertexCount) &&

@@ -1413,6 +1413,8 @@ struct IdentifiedMeshFixture final
     renderer::RenderGraphReport Report;
     uint32 MaterialIndex = 0;
     uint64 SceneRevision = 0;
+    bool HasPositionStorage = true; ///< False submits the counts without the positions.
+    bool HasIndexStorage = true;    ///< False submits the counts without the indices.
 
     IdentifiedMeshFixture()
     {
@@ -1457,10 +1459,10 @@ struct IdentifiedMeshFixture final
     [[nodiscard]] rhi::RasterStatus Update()
     {
         renderer::RenderGraphMesh& mesh = Graph.Meshes[0];
-        mesh.Geometry.Positions = Positions.GetData();
+        mesh.Geometry.Positions = HasPositionStorage == true ? Positions.GetData() : nullptr;
         mesh.Geometry.VertexCount = Positions.GetSize();
         mesh.Geometry.Normals = Normals.GetData();
-        mesh.Geometry.Indices = Indices.GetData();
+        mesh.Geometry.Indices = HasIndexStorage == true ? Indices.GetData() : nullptr;
         mesh.Geometry.IndexCount = Indices.GetSize();
         mesh.MaterialBindings = {&MaterialIndex, 1};
         mesh.Content = Content;
@@ -1679,6 +1681,19 @@ TEST_CASE("A failed change of an identified mesh keeps the drawable scene", "[re
         CHECK(rhi::reference::BufferWrites == 0);
         fixture.Positions[0].Y = 0;
         fixture.Change();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    SECTION("counts without their storage are refused before any read")
+    {
+        const bool hasIndices = GENERATE(false, true);
+        fixture.HasIndexStorage = hasIndices;
+        fixture.HasPositionStorage = hasIndices == false;
+        CHECK(fixture.Update() == rhi::RasterStatus::InvalidDescription);
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        CHECK(rhi::reference::BufferWrites == 0);
+        fixture.HasIndexStorage = true;
+        fixture.HasPositionStorage = true;
         REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
         CHECK(fixture.HasCurrentCopy() == true);
     }
