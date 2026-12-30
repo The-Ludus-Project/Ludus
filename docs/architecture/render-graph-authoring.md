@@ -819,6 +819,18 @@ execution during host work. Per-owner budget peaks include staging charges.
 The RHI reports storage-epoch high-water marks for host metadata and
 logical resources. Neither figure measures physical VRAM.
 
+On one [physical Apple M5](https://github.com/The-Ludus-Project/Ludus/issues/4188#issuecomment-8235653044),
+the largest absolute power error was 3.11443 × 10⁻⁸ across all
+placements. The binary32 control missed by 0.9985. CPU-only execution
+was fastest on this small row. In 15 warm frames the one-GPU concurrent
+schedule had two overlapping ray intervals, at most 1.083 µs. Two
+sessions on the same adapter had none. The shared host showed substantial
+scheduling delays. Use the linked per-pass and end-to-end measurements
+to check accounting. A throughput claim for a full diffraction workload
+requires running that workload on the intended devices. The
+[coverage ledger](../development/gpu-coverage-ledger.md#ledger) tracks
+the remaining physical pairs.
+
 ## Owners and representations
 
 | Owner | Responsibility | Boundary |
