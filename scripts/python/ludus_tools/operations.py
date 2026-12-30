@@ -28,6 +28,7 @@ from .buildlock import BuildTreeLock
 from .errors import (
     GENERATION_FAILED,
     INVALID_PROJECT,
+    LegacyProjectError,
     ToolingError,
 )
 from .lockfile import parse_lock_file, parse_local_settings_file, validate_descriptor_lock_agreement
@@ -117,9 +118,10 @@ def resolve_project(
     descriptor = desc.parse_descriptor_file(paths.descriptor_path)
 
     if descriptor.version == 1:
-        raise ToolingError(
+        raise LegacyProjectError(
             INVALID_PROJECT,
-            "this is a version-1 project; run 'ludus project migrate' before configure/build/run",
+            "this is a version-1 project, which cannot be built. Run "
+            "'ludus project migrate <project> --engine <version>', then Project > Repair Project Setup.",
         )
     if descriptor.engine is None:
         raise ToolingError(INVALID_PROJECT, "version-2 'cmake' project is missing its engine requirement")

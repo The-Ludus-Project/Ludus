@@ -39,7 +39,7 @@ def _resolve(library, program, choice):
     for item in value['programs']:
         if item['id'] == program:
             item['operation'] = choice
-    _, programs, _, _, validated = build._validate_manifest(value, False)
+    _, programs, techniques, _, validated = build._validate_manifest(value, False)
     direct, declarations = validated
     if program in direct:
         operation, provider = direct[program]
@@ -53,6 +53,9 @@ def _resolve(library, program, choice):
     table, roots = planning.resolve(plans, declarations, programs, library.package, library.snapshot,
                                     build, value['profiles'], value['budgets'].get(planning.BUDGET,
                                     planning.MAX_SPECIALIZATIONS), operations.DIRECTION['capabilities'])
+    interface = techniques.get(build.ray.TECHNIQUE, {}).get('scene_interface', {})
+    if build.collections.FIELD in interface:
+        build.collections.check_budget(interface['scene_query_providers'], len(table), value['budgets'], build)
     prefix, headers, origins = operations._scoped_proposal(
         roots[program], table, build.Snapshot(library.snapshot.root), build)
     _check_source(library, program, table[next(iter(roots[program].values()))], prefix, headers, origins)

@@ -78,6 +78,21 @@ class OperationChoiceTests(unittest.TestCase):
         self.value['operations'] = [None]
         self.assertTrue(self.inspect()['diagnostics'])
 
+    def test_collection_members_share_the_specialization_budget(self):
+        interface = self.value['techniques'][-1]['scene_interface']
+        providers = interface.pop('scene_query_providers')
+        interface.update(query_collections={'surface': 'Closest', 'blocker': 'Visibility'})
+        for role, reducer in [('surface', 'NearestSurface'), ('blocker', 'AnyBlocker')]:
+            self.value['operations'].append(dict(id=interface['query_collections'][role], version=2, role=role,
+                                                  cardinality='Collection', reducer=reducer, providers=providers))
+        # Four scoped specializations fit on their own. The two distinct collection members also count.
+        self.value['budgets']['operation_specializations'] = 5
+        row = self.find(self.inspect())
+        self.assertFalse(row['is_compatible'])
+        self.assertIn('operation specializations', row['message'])
+        self.value['budgets']['operation_specializations'] = 6
+        self.assertTrue(self.find(self.inspect())['is_compatible'])
+
     def test_exclusive_binding_and_published_collection_are_separate(self):
         for program in self.value['programs'][:2]:
             program['operation'] = dict(id='Bounce', version=1, provider='Uniform')
