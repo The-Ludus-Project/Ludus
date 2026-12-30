@@ -10,14 +10,10 @@ class QComboBox;
 class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
-class QMessageBox;
 class QWidget;
 
 namespace ludus::editor
 {
-/// Confirmation only. The controller performs the paired write after explicit acceptance.
-[[nodiscard]] QMessageBox* MakeProjectUpdateDialog(QWidget& inoutParent);
-
 struct ProjectSetupOptions
 {
     QString Sdk;

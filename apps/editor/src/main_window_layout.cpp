@@ -202,7 +202,9 @@ void MainWindow::BuildUi()
     mSetupNoticeCheckOrNull =
         mSetupNoticeOrNull->AddAction(QStringLiteral("projectSetupNoticeCheck"), QStringLiteral("Check again"));
     QToolButton* dismiss = mSetupNoticeOrNull->GetDismiss();
-    dismiss->setToolTip(QStringLiteral("Hide this notice. You can return to setup from the Project menu."));
+    dismiss->setToolTip(QStringLiteral("Hide this notice until the setup problem changes. The status bar keeps "
+                                       "showing the setup state, and Project > Repair Project Setup… stays "
+                                       "available."));
     mSetupReadyTimerOrNull = new QTimer(this);
     mSetupReadyTimerOrNull->setSingleShot(true);
     mSetupReadyTimerOrNull->setInterval(NOTICE_READY_MILLISECONDS);
@@ -221,11 +223,6 @@ void MainWindow::BuildUi()
     connect(mPlayProgressOrNull, &PlayProgressNotice::RestartRequested, this, &MainWindow::restartBuiltInPlay);
     connect(mPlayProgressOrNull, &PlayProgressNotice::PlayWithLatestRequested, this, &MainWindow::playWithLatestEdits);
     connect(mSetupNoticeRepairOrNull, &QPushButton::clicked, this, [this]() {
-        if (mUpdateProjectActionOrNull->isVisible() == true)
-        {
-            mUpdateProjectActionOrNull->trigger();
-            return;
-        }
         if (mSetupNoticeRepairOrNull->property("opensSettings").toBool() == true)
         {
             static_cast<void>(mDocuments->OpenDocument(ProjectSettings_));
@@ -235,7 +232,6 @@ void MainWindow::BuildUi()
     });
     connect(mSetupNoticeCheckOrNull, &QPushButton::clicked, this, [this]() { CheckSetupAction_->trigger(); });
     connect(dismiss, &QToolButton::clicked, this, [this]() {
-        mIsUpdateDismissed = mUpdateProjectActionOrNull->isVisible();
         mDismissedSetupProblem = Controller_->State().SetupProblem;
         if (mSetupNoticeStage == SetupNoticeStage::Ready)
         {

@@ -123,7 +123,7 @@ def resolve_project(
                                      "Build it with scripts/build and the workspace preset.")
         raise LegacyProjectError(
             INVALID_PROJECT,
-            "this is a version-1 project, which cannot be built. Choose Project > Update Project in the Editor or run "
+            "This is a version-1 project. Reopen it in the desktop Editor and choose Update Project or run "
             "'ludus project migrate <project> --engine <version>', then Project > Repair Project Setup.",
         )
     if descriptor.engine is None:

@@ -76,14 +76,13 @@ Capabilities EditorController::Caps() const
             caps.CanReleaseInit = caps.CanPackage = caps.CanChangePlatforms = false;
         }
     }
-    caps.CanMigrateProject = caps.CanMigrateProject == true && caps.CanOpen == true && SetupCheckPending_ == false;
 #if defined(Q_OS_MACOS)
     caps.CanBuildDebug = false;
 #endif
 #if defined(Q_OS_WASM)
     // New Project stays available: CreateProject renders the bundled template without a tool process.
     caps.CanConfigure = caps.CanBuild = caps.CanBuildRun = caps.CanBuildDebug = false;
-    caps.CanMigrateProject = caps.CanProjectCheck = caps.CanProjectSetup = false;
+    caps.CanProjectCheck = caps.CanProjectSetup = false;
     caps.CanReleaseInit = caps.CanPackage = caps.CanChangePlatforms = false;
 #endif
     return caps;

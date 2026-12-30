@@ -248,12 +248,17 @@ SetupGuidance DescribeSetupProblem(const QString& problem)
         guidance.Fix = GetFix(code);
         guidance.IsRepairable = IsRepairable(code);
         guidance.IsOutOfDate = code == ResultCode::BootstrapStale;
-        if (code == ResultCode::InvalidProject &&
-            remainder.startsWith(QStringLiteral("Missing supported base preset: ")) == true)
+        // These inputs live outside Project Settings. Keep the tool's instructions in Details and
+        // offer the action that selects the SDK or retries after the preset has been added.
+        const bool isMissingPreset = remainder.startsWith(QStringLiteral("Missing supported base preset: "));
+        const bool isMissingComponent = remainder.startsWith(QStringLiteral("SDK lacks required components: "));
+        if (code == ResultCode::InvalidProject && (isMissingPreset == true || isMissingComponent == true))
         {
             QString instruction;
-            guidance.Headline = TakeFirstSentence(remainder, instruction);
-            guidance.Fix = QStringLiteral("Add the named configure preset to CMakePresets.json, then repair again.");
+            guidance.Headline = MakeSentence(TakeFirstSentence(remainder, instruction));
+            guidance.Fix = isMissingPreset == true
+                               ? QStringLiteral("Add this configure preset to CMakePresets.json, then repair again.")
+                               : QStringLiteral("Choose an SDK with these components in Repair Project Setup.");
             guidance.IsRepairable = true;
         }
         if (code == ResultCode::MissingTools && remainder.startsWith(GetSetupMissingPrefix()) == true)

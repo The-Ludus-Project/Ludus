@@ -641,22 +641,6 @@ void MainWindow::BuildMenus()
     NewProjectAction_->setObjectName(QStringLiteral("newProjectAction"));
     CheckSetupAction_ = projectMenu->addAction(QStringLiteral("&Check Setup"));
     CheckSetupAction_->setObjectName(QStringLiteral("checkSetupAction"));
-    mUpdateProjectActionOrNull = projectMenu->addAction(QStringLiteral("&Update Project…"));
-    mUpdateProjectActionOrNull->setObjectName(QStringLiteral("updateProjectAction"));
-    connect(mUpdateProjectActionOrNull, &QAction::triggered, this, [this]() {
-        const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
-        const QString digest = Controller_->State().SavedDigest;
-        QMessageBox* dialog = MakeProjectUpdateDialog(*this);
-        connect(dialog, &QMessageBox::finished, this, [this, epoch, digest](foundation::int32 result) {
-            if (result == QMessageBox::Ok && Controller_->State().ProjectEpoch == epoch &&
-                Controller_->State().SavedDigest == digest)
-            {
-                mIsUpdateDismissed = false;
-                Controller_->MigrateProject();
-            }
-        });
-        dialog->open();
-    });
     SetupProjectAction_ = projectMenu->addAction(QStringLiteral("&Repair Project Setup..."));
     SetupProjectAction_->setObjectName(QStringLiteral("setupProjectAction"));
     connect(NewProjectAction_, &QAction::triggered, this, &MainWindow::OnNewProject);
@@ -1677,7 +1661,6 @@ void MainWindow::OnStateChanged()
     LUDUS_PROFILE_SCOPE(EditorStateChanged);
     if (RenderedProjectEpoch_ != Controller_->State().ProjectEpoch)
     {
-        mIsUpdateDismissed = false;
         mDocuments->ClearClosedDocumentHistory();
 #if !defined(Q_OS_WASM)
         // Starting Play advances the epoch without changing projects. Keep unsaved preferences.
@@ -2208,14 +2191,6 @@ void MainWindow::RenderCapabilities()
                                     AudioLaunchPending_ == false && AudioClosing_ == false);
     CloseProjectAction_->setToolTip(QStringLiteral("Close the project and return to Welcome. Stop active work first."));
     CheckSetupAction_->setEnabled(caps.CanProjectCheck);
-#if defined(Q_OS_WASM)
-    mUpdateProjectActionOrNull->setVisible(false);
-#else
-    const WorkspaceState& project = Controller_->State();
-    mUpdateProjectActionOrNull->setVisible(project.Document == DocumentState::ProjectLoaded &&
-                                           project.Saved.Version == 1 && project.Saved.ProviderKind == Provider::Cmake);
-#endif
-    mUpdateProjectActionOrNull->setEnabled(caps.CanMigrateProject);
     SetupProjectAction_->setEnabled(caps.CanProjectSetup);
     OpenAction_->setEnabled(caps.CanOpen && Content_->Importing() == false);
     RecentMenu_->setEnabled(caps.CanOpen && Content_->Importing() == false &&
@@ -2404,7 +2379,6 @@ constexpr foundation::int32 PROGRESS_COMPLETE = 100;
 void MainWindow::renderSetupNotice(bool hasSetupProblem)
 {
     const WorkspaceState& state = Controller_->State();
-    const bool isLegacy = mUpdateProjectActionOrNull->isVisible();
     const bool isRepairing = state.Busy() == true && state.ActiveAction == ActionKind::ProjectSetup;
     const bool isChecking = state.Busy() == true && state.ActiveAction == ActionKind::ProjectCheck &&
                             mSetupNoticeStage != SetupNoticeStage::Hidden;
@@ -2414,7 +2388,7 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
     {
         stage = SetupNoticeStage::Working;
     }
-    else if (isLegacy == true || hasSetupProblem == true)
+    else if (hasSetupProblem == true)
     {
         stage = SetupNoticeStage::NeedsRepair;
     }
@@ -2447,24 +2421,6 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
         case SetupNoticeStage::Hidden:
             break;
         case SetupNoticeStage::NeedsRepair: {
-            if (isLegacy == true)
-            {
-                const bool hasFailed =
-                    state.ActiveAction == ActionKind::ProjectMigrate && state.Result.Kind == Outcome::Failed;
-                isShown = mIsUpdateDismissed == false && mIsViewportFocused == false;
-                headline = hasFailed == true ? QStringLiteral("Project update failed.")
-                                             : QStringLiteral("Update this version-1 project to build it.");
-                detail = hasFailed == true       ? ReplaceResultCodeNames(state.Result.Message)
-                         : state.Dirty() == true ? QStringLiteral("Save or reload your project settings first.")
-                                                 : QStringLiteral("Version 2 enables Repair Project Setup.");
-                details = hasFailed == true ? detail : ReplaceResultCodeNames(state.SetupProblem);
-                tooltip = details;
-                notice.ActionLabel = QStringLiteral("Update project…");
-                notice.IsActionEnabled = mUpdateProjectActionOrNull->isEnabled();
-                notice.ActionTooltip = QStringLiteral("Review the files that will change before updating.");
-                isRepairShown = true;
-                break;
-            }
             RepairGate gate;
             gate.IsRepairAllowed = SetupProjectAction_->isEnabled();
             gate.IsPlaySessionActive = Controller_->PlayState().Phase != PlayPhase::Stopped;
@@ -2516,7 +2472,7 @@ void MainWindow::renderSetupNotice(bool hasSetupProblem)
     mSetupNoticeRepairOrNull->setEnabled(notice.IsActionEnabled);
     mSetupNoticeRepairOrNull->setToolTip(notice.ActionTooltip);
     mSetupNoticeRepairOrNull->setVisible(isRepairShown);
-    mSetupNoticeCheckOrNull->setVisible(isRepairShown == true && isLegacy == false);
+    mSetupNoticeCheckOrNull->setVisible(isRepairShown);
     mSetupNoticeCheckOrNull->setEnabled(CheckSetupAction_->isEnabled());
     mSetupNoticeOrNull->GetDismiss()->setVisible(stage == SetupNoticeStage::NeedsRepair ||
                                                  stage == SetupNoticeStage::Ready);
@@ -2578,7 +2534,6 @@ void MainWindow::showSetupGuidance()
     }
     // A dismissed notice returns with its technical details open, which is what the person asked to see.
     mDismissedSetupProblem.clear();
-    mIsUpdateDismissed = false;
     mSetupNoticeOrNull->SetDetailsExpanded(true);
     RenderStatus();
     if (mSetupNoticeOrNull->isVisible() == true && mSetupNoticeRepairOrNull->isEnabled() == true)

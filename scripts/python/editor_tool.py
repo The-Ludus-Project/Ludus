@@ -1066,8 +1066,6 @@ class Operation:
             if self._operation == "project_create":
                 return self._execute_setup(None)
             descriptor = self._load_clean_descriptor()
-            if self._operation == "project_migrate":
-                return self._execute_migration(descriptor)
             if self._operation == "play_world":
                 return self._play_world(descriptor)
             if self._operation in ("project_check", "project_setup"):
@@ -1242,23 +1240,6 @@ class Operation:
             return self._supervisor.captured_stdout
         finally:
             self._supervisor.capture_stdout = False
-
-    def _execute_migration(self, descriptor) -> OperationResult:
-        from ludus_tools.create import DESCRIPTOR_NAME, migrate_v1_to_v2
-        from ludus_tools.creation_engine import checkout_engine_version
-        from ludus_tools.native import default_profile
-
-        self._writer.phase(self._stage)
-        if self._project_path.name != DESCRIPTOR_NAME or self._project_path.is_symlink():
-            raise ToolingError("InvalidProject", f"Open the original {DESCRIPTOR_NAME} to update this project.")
-        version = checkout_engine_version(self._context.tooling_root)
-        # Version 1 only knew Linux preset names. Keep the build flavor on the current host.
-        preset = default_profile().rsplit("-", 1)[0] + "-" + descriptor.preset.rsplit("-", 1)[1]
-        self._check_cancel()
-        migrate_v1_to_v2(self._project_path.parent, engine_version=version, preset=preset,
-                         expected_sha256=self._expected)
-        return OperationResult("success", self._stage, "Ok",
-                               "Updated to version 2. Choose Project > Repair Project Setup to build and test.")
 
     def _execute_setup(self, descriptor) -> OperationResult:
         from ludus_tools.project_setup import check_project, repair_project, supported_project, select_repair_sdk
@@ -1970,14 +1951,12 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin", "project_migrate"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
         raise ProtocolError("request project must be an absolute path")
     expected = message.get("expected_sha256", "")
-    if operation == "project_migrate" and not expected:
-        raise ProtocolError("project_migrate requires a saved descriptor digest")
     if not isinstance(expected, str) or (expected and len(expected) != 64):
         raise ProtocolError("expected_sha256 must be 64 hex characters")
     fields = {"platform": 16, "itch_target": 128} if operation == "release_init" else {"profile": 64, "version": 128, "sdk": 4096} if operation == "package" else {}

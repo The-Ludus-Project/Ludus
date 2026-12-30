@@ -275,6 +275,15 @@ class Migration(unittest.TestCase):
         }
         (project_dir / "ludus.project.json").write_text(json.dumps(v1, indent=2))
 
+    def test_engine_workspace_does_not_offer_sdk_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td) / "workspace"
+            self._write_v1(project, provider="ludus")
+            with self.assertRaises(operations.LegacyProjectError) as failure:
+                operations.resolve_project(project, store=SdkStore(Path(td) / "store"))
+            self.assertIn("scripts/build", failure.exception.message)
+            self.assertNotIn("Update Project", failure.exception.message)
+
     def test_migrate_preserves_and_locks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "legacy"
@@ -369,6 +378,15 @@ class Resolution(unittest.TestCase):
         tar = Path(self.td.name) / "sdk.tar.gz"
         _make_sdk_tar(tar, _manifest_json(**over))
         return self.store.install_archive(tar)
+
+    def test_scripted_game_needs_an_sdk_with_behavior(self) -> None:
+        installed = self._install()
+        project = Path(__file__).resolve().parents[2] / "examples/scripted-game"
+        with self.assertRaises(ToolingError) as failure:
+            operations.resolve_project(project, store=self.store, cli_sdk_prefix=installed.prefix,
+                                       enforce_host_toolchain=False)
+        self.assertIn("LUDUS_BUILD_BEHAVIOR=ON", failure.exception.message)
+        self.assertIn("Repair Project Setup", failure.exception.message)
 
     def test_cli_override_precedence(self) -> None:
         installed = self._install()

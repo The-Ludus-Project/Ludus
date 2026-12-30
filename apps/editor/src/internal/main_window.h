@@ -650,7 +650,6 @@ private:
     StateView* mWelcomeProblemOrNull = nullptr;
     /// Setup problem whose notice the user dismissed; a different problem shows it again.
     QString mDismissedSetupProblem;
-    bool mIsUpdateDismissed = false;
 
     // Project lifecycle presentation; controller actions own all operations.
     /// The page column whose sections share one label column.
@@ -709,7 +708,6 @@ private:
     QStringList RecentProjectsStamp_;
     QAction* NewProjectAction_ = nullptr;
     QAction* CheckSetupAction_ = nullptr;
-    QAction* mUpdateProjectActionOrNull = nullptr;
     QAction* SetupProjectAction_ = nullptr;
     QAction* OpenAction_ = nullptr;
     QAction* SaveAction_ = nullptr;

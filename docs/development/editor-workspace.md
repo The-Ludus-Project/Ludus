@@ -530,19 +530,9 @@ still works and history remains available for the current session.
 
 ## Create, initialize, repair and update projects
 
-Opening a version-1 CMake project offers **Update project** above the workspace.
-You can also choose **Project > Update Project**. Save or reload pending project
-settings first. The confirmation defaults to **Cancel**. Updating rewrites
-`ludus.project.json` for this desktop and creates `ludus.lock.json` for the
-Editor’s engine version. It keeps the target, build flavor and launch settings.
-The engine-developer workspace (`provider: "ludus"`) stays at version 1.
-
-After updating, choose **Project > Repair Project Setup** to select an SDK,
-configure, build and test. If repair reports a missing base preset, add a
-`configurePresets` entry in the source folder’s `CMakePresets.json` with the
-reported name, the Ninja generator and the matching build type, then retry.
-**Check Setup** and **Repair Project Setup** require a saved, clean version-2
-CMake project.
+The **Project** menu provides **New Project**, **Check Setup**, and
+**Repair Project Setup**. Setup actions require a saved, clean v2
+CMake project; save pending edits first.
 
 For Ludus-Sandbox, open its `ludus.project.json`, choose **Repair Project Setup**,
 leave **Use this project's selected engine (recommended)** selected, and click
@@ -7870,12 +7860,21 @@ and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 
-Choose **File > Open Sample > editor-sdk-project** for a writable copy of
-the external SDK example. Choose **Project > Repair Project Setup** to generate
-the local configure, build and test presets for your desktop. This sample links
-the installed FoundationBase library and runs its executable as a CTest test.
-The **scripted-game** sample needs an SDK built with the optional
-[Behavior component](../architecture/behavior-s5.md#prepare-and-use).
+An external project (`examples/editor-sdk-project/`) uses `provider: "cmake"`,
+`source_dir: "."`, and its own `CMakePresets.json`. Its two supported native
+presets must produce single-config Ninja trees at `<source>/out/build/<preset>`.
+The sample's preset supplies `CMAKE_PREFIX_PATH` from `$env{LUDUS_SDK_PREFIX}`;
+the matching SDK must already be installed:
+
+```bash
+./scripts/install-sdk linux-clang-development   # produces out/install/<preset>
+export LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development"
+./scripts/editor --project examples/editor-sdk-project/ludus.project.json
+```
+
+The adapter does not choose, build, or install an SDK, and never injects engine
+Conan profiles into the external project. The external project compiles no engine
+sources. Unsupported generators/tree layouts fail explicitly.
 
 ## Operations, cancellation and close
 

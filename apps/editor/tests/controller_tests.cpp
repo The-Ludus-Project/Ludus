@@ -297,60 +297,6 @@ TEST_CASE("Project setup actions gate clean SDK projects and new project dialogs
     CHECK_FALSE(ComputeCapabilities(state).CanProjectCheck);
 }
 
-TEST_CASE("A version-1 CMake project offers a cancellable update and enables Repair after confirmation",
-          "[editor][setup][migration]")
-{
-    QTemporaryDir directory;
-    const QByteArray original = ValidDescriptor();
-    const QString descriptor = WriteDescriptor(directory, original);
-    const QString lock = directory.filePath(QStringLiteral("ludus.lock.json"));
-    WriteCMakeProject(directory.path(), true);
-    EditorController controller(AvailableTooling());
-    MainWindow window(&controller);
-    window.show();
-    controller.OpenProject(descriptor);
-    QAction* updateOrNull = window.findChild<QAction*>(QStringLiteral("updateProjectAction"));
-    QAction* repairOrNull = window.findChild<QAction*>(QStringLiteral("setupProjectAction"));
-    QPushButton* offerOrNull = window.findChild<QPushButton*>(QStringLiteral("projectSetupNoticeRepair"));
-    REQUIRE(updateOrNull != nullptr);
-    REQUIRE(repairOrNull != nullptr);
-    REQUIRE(offerOrNull != nullptr);
-    REQUIRE(QTest::qWaitFor([&]() { return offerOrNull->isEnabled() == true && offerOrNull->isVisible() == true; },
-                            ADAPTER_WAIT_MILLISECONDS) == true);
-    CHECK(repairOrNull->isEnabled() == false);
-    CHECK(offerOrNull->text().contains(QStringLiteral("Update")) == true);
-    offerOrNull->click();
-    QMessageBox* dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("projectUpdateDialog"));
-    REQUIRE(dialogOrNull != nullptr);
-    CHECK(dialogOrNull->informativeText().contains(QStringLiteral("ludus.project.json")) == true);
-    CHECK(dialogOrNull->informativeText().contains(QStringLiteral("ludus.lock.json")) == true);
-    REQUIRE(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
-    dialogOrNull->defaultButton()->click();
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    QFile file(descriptor);
-    REQUIRE(file.open(QIODevice::ReadOnly) == true);
-    CHECK(file.readAll() == original);
-    file.close();
-    CHECK(QFile::exists(lock) == false);
-
-    ProjectDescriptor draft = controller.State().Draft;
-    draft.Name = QStringLiteral("Unsaved");
-    controller.EditDraft(draft);
-    CHECK(updateOrNull->isEnabled() == false);
-    controller.UndoProjectEdit();
-    REQUIRE(updateOrNull->isEnabled() == true);
-    updateOrNull->trigger();
-    dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("projectUpdateDialog"));
-    REQUIRE(dialogOrNull != nullptr);
-    dialogOrNull->button(QMessageBox::Ok)->click();
-    REQUIRE(QTest::qWaitFor([&]() { return repairOrNull->isEnabled(); }, ADAPTER_WAIT_MILLISECONDS) == true);
-    CHECK(controller.State().Saved.Version == 2);
-    CHECK(controller.State().Dirty() == false);
-    CHECK(updateOrNull->isVisible() == false);
-    CHECK(QFile::exists(lock) == true);
-    CHECK(QFile::exists(directory.filePath(QStringLiteral("CMakeUserPresets.json"))) == false);
-}
-
 TEST_CASE("Opening an SDK project automatically reports missing setup without running hooks", "[editor][setup]")
 {
     QTemporaryDir dir;

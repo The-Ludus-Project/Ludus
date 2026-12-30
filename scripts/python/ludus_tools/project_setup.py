@@ -649,12 +649,7 @@ def prepare_local_presets(source, configured, records, build_type, *, keep_web, 
         if inherited in roots:
             fields = dict(fields, inherits=inherited)
         elif not standalone and not profile.startswith("windows-msvc-"):
-            raise ToolingError(
-                INVALID_PROJECT,
-                f"Missing supported base preset: {profile}. In {source / 'CMakePresets.json'}, add a "
-                f"configurePresets entry named '{profile}' or '{profile}-base' with generator 'Ninja' "
-                "for this host. Then run Project > Repair Project Setup again.",
-            )
+            raise ToolingError(INVALID_PROJECT, f"Missing supported base preset: {profile}")
         name = "ludus-local-" + profile
         marker = {OWNER: profile}
         local["configurePresets"].append(dict(fields, name=name, hidden=False,

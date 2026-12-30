@@ -85,7 +85,6 @@ Capabilities ComputeCapabilities(const WorkspaceState& state)
     caps.CanBuild = CanStartJob(state, ActionKind::Build);
     caps.CanBuildRun = CanStartJob(state, ActionKind::BuildRun);
     caps.CanBuildDebug = CanStartJob(state, ActionKind::BuildDebug);
-    caps.CanMigrateProject = CanStartJob(state, ActionKind::ProjectMigrate);
     caps.CanProjectCheck = CanStartJob(state, ActionKind::ProjectCheck);
     caps.CanProjectSetup = CanStartJob(state, ActionKind::ProjectSetup);
     caps.CanProjectCreate = CanStartJob(state, ActionKind::ProjectCreate);
@@ -121,9 +120,6 @@ bool CanStartJob(const WorkspaceState& state, ActionKind kind)
     }
     switch (kind)
     {
-        case ActionKind::ProjectMigrate:
-            return state.HasSaved == true && state.Dirty() == false && state.Saved.Version == 1 &&
-                   state.Saved.ProviderKind == Provider::Cmake;
         case ActionKind::ProjectCheck:
         case ActionKind::ProjectSetup:
         case ActionKind::ReleaseInit:

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 1,
   "name": "Ludus external SDK sample",
   "provider": "cmake",
   "source_dir": ".",
@@ -8,16 +8,5 @@
   "run": {
     "cwd": ".",
     "args": []
-  },
-  "engine": {
-    "version": "0.1.0",
-    "components": [
-      "FoundationBase"
-    ],
-    "features": []
-  },
-  "template": {
-    "id": "migrated",
-    "version": 1
   }
 }

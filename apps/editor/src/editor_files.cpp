@@ -680,7 +680,7 @@ bool CopyEditorSample(const QString& id, QString& descriptor, const QString& des
         (void)QDir(destination).removeRecursively();
         return false;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     QFile original(result);
     if (original.open(QIODevice::ReadOnly) == false)
     {
@@ -691,11 +691,7 @@ bool CopyEditorSample(const QString& id, QString& descriptor, const QString& des
     original.close();
     if (document.value(QStringLiteral("version")).toInt() == 2)
     {
-#    if defined(Q_OS_WIN)
-        document.insert(QStringLiteral("preset"), QStringLiteral("windows-msvc-development"));
-#    else
         document.insert(QStringLiteral("preset"), QStringLiteral("macos-clang-development"));
-#    endif
         QSaveFile output(result);
         const auto bytes = QJsonDocument(document).toJson();
         if (output.open(QIODevice::WriteOnly) == false || output.write(bytes) != bytes.size() ||
