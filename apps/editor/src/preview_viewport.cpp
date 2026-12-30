@@ -2465,7 +2465,11 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
                                              "camera, or the view saved with \"Set start view\"."));
     connect(goToStartView, &QAction::triggered, preview, [preview]() { static_cast<void>(preview->GoToStartView()); });
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+#    if defined(__APPLE__)
+    QAction* replay = viewMenu->addAction(QStringLiteral("Virtual Camera…"));
+#    else
     QAction* replay = viewMenu->addAction(QStringLiteral("Virtual Camera replay…"));
+#    endif
     replay->setObjectName(QStringLiteral("viewportVirtualCamera"));
     replay->setToolTip(
         QStringLiteral("Frame a shot and open a separate looping camera view. Orbit here to see its frustum."));

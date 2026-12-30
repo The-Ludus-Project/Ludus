@@ -3,6 +3,9 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
+#if defined(__APPLE__)
+#    include "internal/tracker_controls.h"
+#endif
 #include "internal/viewport_object_interaction.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/world_workspace.h"
@@ -53,7 +56,13 @@ public:
         mStatus->setWordWrap(true);
         mStatus->setTextFormat(Qt::PlainText);
         layout->addWidget(mStatus);
+#if defined(__APPLE__)
+        mTracker = new TrackerControls(*this, inoutPreview, static_cast<uint64>(qHash(mPath)) | 1U);
+        layout->addWidget(mTracker);
+        QPushButton* restart = new QPushButton(QStringLiteral("Switch to replay from current view"), this);
+#else
         QPushButton* restart = new QPushButton(QStringLiteral("Restart from current view"), this);
+#endif
         layout->addWidget(restart, 0, Qt::AlignLeft);
         resize(MONITOR_WIDTH, MONITOR_HEIGHT + restart->sizeHint().height() + layout->spacing() * 2);
         connect(restart, &QPushButton::clicked, this, &VirtualCameraWindow::start);
@@ -101,6 +110,9 @@ private:
 
     void stop()
     {
+#if defined(__APPLE__)
+        mTracker->Stop();
+#endif
         mTimer.stop();
         releaseCapture();
         if (mOverlay.isNull() == false)
@@ -111,6 +123,10 @@ private:
 
     void fail(const QString& error)
     {
+#if defined(__APPLE__)
+        mTracker->Stop();
+        mTracker->setEnabled(false);
+#endif
         mTimer.stop();
         releaseCapture();
         mStatus->setText(error +
@@ -119,6 +135,11 @@ private:
 
     void start()
     {
+#if defined(__APPLE__)
+        mTracker->Stop();
+        mTracker->setEnabled(true);
+        setWindowTitle(QStringLiteral("Virtual Camera · Replay"));
+#endif
         releaseCapture();
         if (mPreview.isNull() == true || mPreview->HasDevice() == false ||
             mReplay.Start(mPreview->GetVisibleCameraSample(), static_cast<uint64>(qHash(mPath)) | 1U) == false)
@@ -133,6 +154,32 @@ private:
         service();
     }
 
+    bool prepareView(graphics::renderer::ViewDescription& outView, QString& outError)
+    {
+        foundation::math::Aabb3 boundsWorld;
+        const bool hasBounds = mPreview->TryGetSceneBounds(boundsWorld);
+#if defined(__APPLE__)
+        if (mTracker->IsSelected() == true)
+        {
+            mPendingShot = mTracker->Sample();
+            return PrepareCameraView(mPreview->Scene(),
+                                     mExtent,
+                                     mPendingShot,
+                                     outView,
+                                     outError,
+                                     hasBounds == true ? &boundsWorld : nullptr);
+        }
+#endif
+        const uint64 elapsedUs =
+            mClock.isValid() == true ? static_cast<uint64>(mClock.nsecsElapsed()) / NANOSECONDS_PER_MICROSECOND : 0;
+        return mReplay.Prepare(mPreview->Scene(),
+                               mExtent,
+                               elapsedUs,
+                               outView,
+                               outError,
+                               hasBounds == true ? &boundsWorld : nullptr);
+    }
+
     void service()
     {
         if (mWorld.isNull() == true || mPreview.isNull() == true || mGraph.isNull() == true ||
@@ -143,6 +190,14 @@ private:
             close();
             return;
         }
+#if defined(__APPLE__)
+        mTracker->Refresh();
+        if (mTracker->IsSelected() == true)
+        {
+            setWindowTitle(QStringLiteral("Virtual Camera · Session Camera"));
+            mStatus->setText(QStringLiteral("Session Camera · Orbit the World view to see its frustum."));
+        }
+#endif
         // Only the producer holding an unfinished frame can resume it on the shared surface.
         const bool hasOpenFrame = mCapture.HasOpenSubmission();
         if (hasOpenFrame == false &&
@@ -172,6 +227,13 @@ private:
             }
             else if (phase == ViewportRasterPhase::Complete)
             {
+#if defined(__APPLE__)
+                // Retire a pending readback after loss, revocation or a rebase.
+                if (mPendingEpoch != mTracker->GetEpoch())
+                {
+                    return;
+                }
+#endif
                 if (mCapture.GetImage().isNull() == true)
                 {
                     fail(QStringLiteral("The camera graph returned no colour image."));
@@ -184,6 +246,13 @@ private:
                 mPresented = QPixmap::fromImage(mCapture.GetImage());
                 fitImage();
                 mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView));
+#if defined(__APPLE__)
+                if (mTracker->IsSelected() == true)
+                {
+                    mTracker->Published(mPendingShot);
+                    return;
+                }
+#endif
                 mStatus->setText(QStringLiteral("Synthetic replay · Orbit the World view to see the camera frustum."));
             }
             return;
@@ -208,17 +277,8 @@ private:
             mCapture.EnableContinuousPresentation();
             mRevision = revision;
         }
-        const uint64 elapsedUs =
-            mClock.isValid() == true ? static_cast<uint64>(mClock.nsecsElapsed()) / NANOSECONDS_PER_MICROSECOND : 0;
-        foundation::math::Aabb3 boundsWorld;
-        const bool hasBounds = mPreview->TryGetSceneBounds(boundsWorld);
         graphics::renderer::ViewDescription view;
-        if (mReplay.Prepare(mPreview->Scene(),
-                            mExtent,
-                            elapsedUs,
-                            view,
-                            error,
-                            hasBounds == true ? &boundsWorld : nullptr) == false)
+        if (prepareView(view, error) == false)
         {
             fail(error);
             return;
@@ -242,6 +302,9 @@ private:
                 return;
             }
         }
+#if defined(__APPLE__)
+        mPendingEpoch = mTracker->GetEpoch();
+#endif
         mPendingView = view;
     }
 
@@ -256,6 +319,11 @@ private:
     QPixmap mPresented;
     QElapsedTimer mClock;
     QTimer mTimer;
+#if defined(__APPLE__)
+    TrackerControls* mTracker;
+    gameplay::camera::CameraSample mPendingShot;
+    uint64 mPendingEpoch = 0;
+#endif
     VirtualCameraReplay mReplay;
     ViewportRasterCapture mCapture;
     graphics::renderer::ViewDescription mPendingView;

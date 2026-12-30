@@ -1,0 +1,168 @@
+import Foundation
+import Network
+
+@main
+struct PoseTests {
+    static func wait(_ label: String, until ready: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while !ready() {
+            if Date() >= deadline {
+                print("Timeout: \(label)")
+                exit(1)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+    }
+
+    // Drive the actual Editor listener through the same sender as the iPad.
+    // Read the one-use key from a private pipe, never a command line or log.
+    static func simulateTracker() {
+        guard let port = readLine(), let key = readLine() else { exit(1) }
+        let sender = PoseSender()
+        let start = PosePolicy.now()
+        sender.sample = {
+            let now = PosePolicy.now()
+            let seconds = Double(now - start) / Double(PosePolicy.microseconds)
+            let x = Float(sin(seconds * .pi / 2))
+            return Measurement(origin: 1, captureUs: now, position: [x, 0, 0], rotation: [0, 0, 0, 1])
+        }
+        sender.pair(address: "127.0.0.1:" + port, key: key)
+        wait("Editor approval") { sender.phase == .approved }
+        sender.start(hasPermission: true)
+        while sender.phase == .sharing {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    static func main() {
+        if CommandLine.arguments.dropFirst() == ["--simulate-tracker"] {
+            simulateTracker()
+            return
+        }
+        let age: UInt64 = 100_000
+        var gate = PoseAdmission()
+        let sample = Measurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])
+        var request = PoseRequest(generation: 1, sequence: 1, sentUs: 200_000)
+        var reply = PoseReply(request: request, deviceUs: 100_000, measurement: sample)
+        func evaluate() -> PoseAdmission.Result {
+            gate.admit(reply, for: request, now: 220_000, maxAge: age)
+        }
+        guard case .accepted(let timed) = evaluate(), timed.captureUs == 200_000,
+              timed.uncertaintyUs == 10_000 else { fatalError("clock mapping") }
+        guard case .rejected = evaluate() else { fatalError("duplicate") }
+        request.sequence += 1
+        guard case .rejected = evaluate() else { fatalError("wrong echo") }
+        reply.request = request
+        reply.measurement?.origin = 1
+        guard case .rejected = evaluate() else { fatalError("old origin") }
+        for invalid in [SIMD4<Float>.zero, [.nan, 0, 0, 1]] {
+            request.sequence += 1
+            reply.request = request
+            reply.measurement = sample
+            reply.measurement?.rotation = invalid
+            guard case .rejected = evaluate() else { fatalError("invalid rotation") }
+        }
+        request.sequence += 1
+        reply.request = request
+        reply.measurement = sample
+        reply.deviceUs += age
+        guard case .lost = evaluate() else { fatalError("expired pose") }
+
+        let sender = PoseSender()
+        var samples = 0
+        sender.sample = {
+            samples += 1
+            var current = sample
+            current.captureUs = PosePolicy.now()
+            return current
+        }
+        func pair(_ host: PoseHost, wrongKey: Bool = false) -> (String, String) {
+            wait("listener") { host.port != nil }
+            let address = "127.0.0.1:\(host.port!)"
+            let key = wrongKey ? String(repeating: "0", count: 32) : host.key
+            sender.pair(address: address, key: key)
+            wait("TLS") { host.phase == .approval || host.phase == .ended }
+            return (address, key)
+        }
+        let expired = PoseHost(maximumAge: age)
+        precondition(!expired.checkDeadline(at: .now + .seconds(PosePolicy.pairingSeconds + 1)))
+        expired.approve()
+        precondition(expired.phase == .ended)
+        let wrong = PoseHost(maximumAge: age)
+        _ = pair(wrong, wrongKey: true)
+        precondition(wrong.phase == .ended)
+        let denied = PoseHost(maximumAge: age)
+        _ = pair(denied)
+        denied.approve()
+        wait("permission") { sender.phase == .approved }
+        sender.start(hasPermission: false)
+        precondition(sender.phase == .stopped && samples == 0)
+        wait("permission refusal") { denied.phase == .ended }
+
+        // Authenticated but malformed records must not reach the camera.
+        for bytes in [Data([0, 0]), Data([255, 255]), Data([1, 0, 123])] {
+            let malformed = PoseHost(maximumAge: age)
+            wait("malformed listener") { malformed.port != nil }
+            let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: malformed.port!)!,
+                                          using: PosePolicy.parameters(key: malformed.key)!)
+            let peer = PoseLink(connection)
+            peer.onReady = {
+                peer.receive(PoseRequest.self) { _ in
+                    connection.send(content: bytes, completion: .idempotent)
+                }
+            }
+            peer.start()
+            wait("malformed peer approval") { malformed.phase == .approval }
+            malformed.approve()
+            wait("malformed record rejected") { malformed.phase == .ended }
+            precondition(malformed.pose == nil)
+            peer.onReady = {}
+            peer.close()
+        }
+
+        let host = PoseHost(maximumAge: age)
+        let (address, key) = pair(host)
+        precondition(host.pose == nil && samples == 0 && host.phase == .approval)
+        host.approve()
+        wait("grant") { sender.phase == .approved }
+        precondition(samples == 0)
+        sender.start(hasPermission: true)
+        wait("first pose") { host.pose != nil }
+        host.calibrate()
+        host.measure(now: PosePolicy.now())
+        precondition(host.statistics.contains("0.000 m") && host.statistics.contains("age p50/p95"))
+        let other = PoseSender()
+        other.pair(address: address, key: key)
+        wait("second writer refused") { other.phase == .stopped }
+        precondition(host.phase == .sharing)
+        sender.stop()
+        let stopped = samples
+        wait("local stop") { host.phase == .ended }
+        sender.start(hasPermission: true)
+        host.approve()
+        precondition(sender.phase == .stopped && host.pose == nil && samples == stopped)
+
+        let unavailable = PoseHost(maximumAge: age)
+        _ = pair(unavailable)
+        unavailable.approve()
+        wait("approved before network loss") { sender.phase == .approved }
+        sender.start(hasPermission: true)
+        wait("sharing before network loss") { unavailable.pose != nil }
+        // Sever the host and stop before the network callback can reach the sender.
+        unavailable.end("Network lost")
+        sender.stop()
+        let beforeRestore = samples
+        precondition(sender.phase == .stopped)
+        let replacement = PoseHost(maximumAge: age)
+        _ = pair(replacement)
+        replacement.approve()
+        wait("replacement approved") { sender.phase == .approved }
+        precondition(samples == beforeRestore && replacement.pose == nil)
+        sender.start(hasPermission: true)
+        wait("replacement pose") { replacement.pose != nil }
+        replacement.end("Revoked")
+        wait("revocation") { sender.phase == .stopped }
+        precondition(replacement.pose == nil)
+        print("Pose admission, TLS pairing, permission, single writer, stop, re-pair and revocation passed")
+    }
+}
