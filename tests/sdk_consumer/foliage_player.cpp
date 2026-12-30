@@ -48,7 +48,13 @@ bool TryEncodeTile(uint64 revision, TileRoot placement, Array<uint8>& outBytes) 
     const pages::FoliagePage page{column, 0, 0, 1, {x, UNIT, x, UNIT, height, height}};
     const pages::FoliagePageSetDescription description
     {
-        .Header = { .GeneratorVersion = 1, .PageSize = UNIT * CELLS, .DomainId = DOMAIN, .TerrainRevision = revision },
+        .Header =
+        {
+            .GeneratorVersion = 1,
+            .PageSize = UNIT * CELLS,
+            .DomainId = TREE_DOMAIN,
+            .TerrainRevision = revision,
+        },
         .Layers = {&layer, 1},
         .Species = {&species, 1},
         .Pages = {&page, 1},
@@ -170,7 +176,7 @@ bool TryPlayBorder(rhi::DeviceHandle device, rhi::SurfaceHandle surface) noexcep
     FoliageStreamView view;
     FoliageStream stream;
     if (TryCreateView(device, renderer, part, view) == false ||
-        stream.TryInitialize({ .Domain = DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = BUDGET }) !=
+        stream.TryInitialize({ .Domain = TREE_DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = BUDGET }) !=
             Status::Success ||
         stream.TryConnect(renderer, device) == false)
     {

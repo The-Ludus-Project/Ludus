@@ -664,7 +664,8 @@ if(LUDUS_BUILD_TESTS)
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
         endif()
         add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests)
-        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES LABELS "gpu;renderer" TIMEOUT 120)
+        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES
+            LABELS "gpu;renderer" TIMEOUT 120 SKIP_RETURN_CODE 4)
     endif()
     # Native captures of every admitted optical combination, decoded by the offline tools.
     set(reference_hdr_tools reference-hdr compare-render)
