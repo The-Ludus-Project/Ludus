@@ -57,6 +57,19 @@ class DirectionProposalTests(unittest.TestCase):
                     build.validate_manifest(value)
 
     @unittest.skipUnless(HAS_COMPILERS, 'requires SDK shader tools')
+    def test_generated_entries_discover_the_estimator_resources_parameter(self):
+        estimator = self.source / 'main_shaders/estimate.luslh'
+        estimator.write_text(estimator.read_text().replace(
+            'RayQueryContext queries)', 'RayQueryContext queries, in EstimateResources resources)'))
+        self.value['programs'][1]['graph_resources'] = False
+        self.manifest.write_text(json.dumps(self.value))
+        snapshot, _, _, programs, *_ = build.capture_graph_shader_inputs(
+            self.manifest, helper=os.environ['LUDUS_RG1_HELPER'], compiler=os.environ['LUDUS_RG1_SLANG'])
+        headers = snapshot.language_resource_headers
+        self.assertIn(b'struct EstimateResources', headers[programs['EstimateUniform']['source']])
+        self.assertNotIn(programs['EstimateCosine']['source'], headers)
+
+    @unittest.skipUnless(HAS_COMPILERS, 'requires SDK shader tools')
     def test_one_estimator_two_paired_implementations_and_unchanged_reflection(self):
         # Sibling shadow files must not replace the checked package-relative header.
         (self.source / 'cosine.luslh').write_text('#error Wrong provider\n')

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from . import render_graph_buffers as buffers
 from . import render_graph_language as language
 from . import render_graph_query_slots as slots
 
@@ -171,7 +172,10 @@ def resolve(bindings, programs, package, snapshot, helper, build, *, profiles, l
             _check_provider(snapshot, helper, build, tool, style, entry, prefix, provider)
             checked.add(implementation)
         snapshot.capture(entry, prefix + f'#include "{estimator}"\n'.encode(), generated=True)
-        programs[identity] = {**program, 'source': entry}
+        # Detect the optional Resources parameter on the authored function before
+        # replacing its source with an include. Explicit choices still win.
+        programs[identity] = {**program, 'source': entry,
+                              'graph_resources': buffers.requests_named_resources(program, snapshot)}
         records.append({**DIRECTION, 'operation': operation['id'], 'interface': operation['interface'],
                         'implementation': implementation, 'type': provider['type'], 'source': provider['source'],
                         'revision': build.digest(snapshot.files[provider['source']]), 'program': identity,
