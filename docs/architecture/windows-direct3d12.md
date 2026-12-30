@@ -486,6 +486,15 @@ bindings, uniform members, and vertex inputs or compute workgroup dimensions.
 The Direct3D 12 backend compares the entry, register kinds, and compute workgroup
 dimensions against the DXIL container before creating a pipeline.
 
+The RT1 trace recipes set `dxil_out_of_line`. For these kernels the driver
+asks Slang for HLSL and reflection, then passes the transformed HLSL to the
+same pinned DXC. Large helpers would otherwise be duplicated at each call.
+Shader model 6.0 rejects aggregate arguments at these call boundaries, so
+each helper has a parameterless entry and private, per-invocation storage
+for its inputs, updates and return value. No additional descriptors or
+shared memory are involved. The generated `.compute.hlsl` and the two
+commands in the manifest are available for inspection.
+
 `config/shader_toolchain.json` pins the Slang Windows archive and the DXC
 release archive by SHA-256, plus the two DLLs themselves. On the Windows host:
 

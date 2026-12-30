@@ -276,8 +276,6 @@
 #define LUDUS_REFERENCE_MAX_SHADOW_INTERFACES 64
 
 #define LUDUS_REFERENCE_GROUP_WIDTH 64
-// A single minimum-width WARP wave for the trace kernel. Reduction still uses a full group.
-#define LUDUS_REFERENCE_DXIL_TRACE_GROUP_WIDTH 4
 #define LUDUS_REFERENCE_STACK_SIZE 64
 
 // Per-pixel dispatch status word: query counts in the low two bytes, event flags,

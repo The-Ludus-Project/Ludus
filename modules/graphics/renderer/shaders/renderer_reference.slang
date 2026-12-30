@@ -75,11 +75,6 @@ StructuredBuffer<uint4> textureWords LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_RE
 
 // Keeps the conventional brace layout of both kernel entry points under the pinned formatter.
 #define LUDUS_REFERENCE_COMPUTE_ENTRY [numthreads(LUDUS_REFERENCE_GROUP_WIDTH, 1, 1)]
-#if LUDUS_SHADER_IS_DXIL
-#    define LUDUS_REFERENCE_TRACE_ENTRY [numthreads(LUDUS_REFERENCE_DXIL_TRACE_GROUP_WIDTH, 1, 1)]
-#else
-#    define LUDUS_REFERENCE_TRACE_ENTRY LUDUS_REFERENCE_COMPUTE_ENTRY
-#endif
 
 static const uint REVERSE_Z_FLAG = 1;
 static const uint INFINITE_FAR_FLAG = 2;
@@ -5258,7 +5253,7 @@ uint PermutePixel(uint index, uint count)
 // One sample per band pixel still at the image's minimum committed count. A pixel
 // commits its own sample only when every AOV sum stays finite; a failed pixel keeps
 // its previous sums and retries the same addressed sample on a later dispatch.
-LUDUS_REFERENCE_TRACE_ENTRY void TraceMain(uint3 positionPixel : SV_DispatchThreadID)
+LUDUS_REFERENCE_COMPUTE_ENTRY void TraceMain(uint3 positionPixel : SV_DispatchThreadID)
 {
     uint row = Band.x + positionPixel.y;
     if (positionPixel.x >= Dimensions.x || row >= Band.y)

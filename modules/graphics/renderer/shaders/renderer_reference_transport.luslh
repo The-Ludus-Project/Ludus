@@ -5897,11 +5897,7 @@ uint32 PermutePixel(uint32 index, uint32 count)
 // One sample per band pixel still at the image's minimum committed count. A pixel
 // commits its own sample only when every AOV sum stays finite; a failed pixel keeps
 // its previous sums and retries the same addressed sample on a later dispatch.
-#if LUDUS_DXIL
-[stage(compute), threads(LUDUS_REFERENCE_DXIL_TRACE_GROUP_WIDTH, 1, 1)]
-#else
 [stage(compute), threads(LUDUS_REFERENCE_GROUP_WIDTH, 1, 1)]
-#endif
 void TraceMain(in uint32x3 positionPixel : DispatchThreadId)
 {
 #if LUDUS_REFERENCE_STRAND_CAPTURE != 0

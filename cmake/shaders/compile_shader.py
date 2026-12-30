@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline, pinned Slang CLI driver for installed Ludus consumers."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -587,6 +588,77 @@ def require_pinned_dxc(dxc_path, lock):
             raise RuntimeError(f'{library} differs from SDK pin')
 
 
+# Only the simple top-level signatures emitted by the pinned compiler. Skip arrays,
+# entry points with semantics, generic declarations and functions with attributes.
+DXIL_FUNCTION = re.compile(r'^(\w+) (\w+)\(([\w ,]*)\)\n(\{\n.*?^\})', re.MULTILINE | re.DOTALL)
+DXIL_PARAMETER = re.compile(r'(?:(in|out|inout) )?(\w+) (\w+)')
+DXIL_CALL_PREFIX = 'LudusDxilCall_'
+# Measure expanded source before DXC inlining. Ignore line directives, whose
+# absolute paths depend on the build host.
+DXIL_INLINE_CHARACTERS = 20000
+DXIL_DUPLICATE_CHARACTERS = 8000
+
+
+def _marshal_dxil_call(match):
+    # SM 6.0 cannot pass vector or structure parameters to out-of-line helpers.
+    # HLSL static mutable data is private to the invocation. Slang shaders are
+    # non-recursive, so a helper needs one frame even when its caller is a loop.
+    result, name, parameters, body = match.groups()
+    prefix = DXIL_CALL_PREFIX + name
+    arguments, declarations, before, after = [], [], [], []
+    for index, item in enumerate(parameters.split(', ')):
+        parsed = DXIL_PARAMETER.fullmatch(item)
+        if not parsed:
+            return match.group()
+        direction, kind, argument = parsed.groups()
+        slot = f'{prefix}_parameter{index}'
+        declarations.append(f'static {kind} {slot};')
+        if direction != 'out':
+            before.append(f'    {slot} = {argument};')
+        if direction in ('out', 'inout'):
+            after.append(f'    {argument} = {slot};')
+        arguments.append(slot)
+    invoke = f'{prefix}_body({", ".join(arguments)});'
+    if result != 'void':
+        declarations.append(f'static {result} {prefix}_result;')
+        invoke = f'{prefix}_result = {invoke}'
+        after.append(f'    return {prefix}_result;')
+    return '\n'.join([f'{result} {prefix}_body({parameters})', body, *declarations,
+                      f'[noinline] void {prefix}()', '{', f'    {invoke}', '}',
+                      f'{result} {name}({parameters})', '{', *before, f'    {prefix}();', *after, '}'])
+
+
+def compact_dxil_trace(source):
+    """Retain the original signature at callers and use a parameterless helper at the DXIL boundary."""
+    if DXIL_CALL_PREFIX in source:
+        raise RuntimeError('Reserved DXIL call prefix already used in the shader')
+    functions = DXIL_FUNCTION.finditer(source)
+    # Count includes one definition. The first call needs a body even if it stays out of line.
+    uses = Counter(re.findall(r'\b(\w+)\(', source))
+    costs = {}
+    pieces = []
+    cursor = 0
+    # Slang emits callees before callers. Include a callee's expanded size unless we
+    # already moved it out of line. Charge the wrapper for declarations, input and output copies.
+    for function in functions:
+        _, name, parameters, body = function.groups()
+        simple = re.sub(r'^#line[^\n]*|\s+', '', body, flags=re.MULTILINE)
+        cost = len(simple) + sum(costs.get(call, 0) for call in re.findall(r'\b(\w+)\(', body))
+        costs[name] = cost
+        if not parameters or (cost <= DXIL_INLINE_CHARACTERS and (uses[name] - 2) * cost <= DXIL_DUPLICATE_CHARACTERS):
+            continue
+        if source[max(0, function.start() - 128):function.start()].rstrip().endswith(']'):
+            continue
+        rendered = _marshal_dxil_call(function)
+        if rendered != function.group():
+            pieces += [source[cursor:function.start()], rendered]
+            cursor = function.end()
+            costs[name] = 3 * len(parameters)
+    if not cursor:
+        raise RuntimeError('No large DXIL functions found. Check the pinned Slang HLSL format.')
+    return ''.join([*pieces, source[cursor:]])
+
+
 def compile_dxil(args, lock):
     # Thanks to the Slang team, "Supported Compilation Targets" (DXIL through DXC),
     # User Guide: https://docs.shader-slang.org/en/latest/external/slang/docs/user-guide/09-targets.html
@@ -603,11 +675,21 @@ def compile_dxil(args, lock):
         artifact = output / f'{args.name}.{stage}.dxil'
         reflection = output / f'{stage}.reflection.json'
         depfile = output / f'{stage}.d'
-        command = [args.compiler, args.source, '-target', 'dxil', '-profile', 'sm_6_0',
-                   '-entry', source_entry, '-stage', stage, '-D', 'LUDUS_DXIL=1', '-o', str(artifact),
+        out_of_line = stage == 'compute' and getattr(args, 'dxil_out_of_line', False)
+        hlsl = output / f'{args.name}.{stage}.hlsl'
+        profile = ['-profile', 'sm_6_0', '-entry', source_entry, '-stage', stage]
+        command = [args.compiler, args.source, '-target', 'hlsl' if out_of_line else 'dxil', *profile,
+                   '-D', 'LUDUS_DXIL=1', '-o', str(hlsl if out_of_line else artifact),
                    '-reflection-json', str(reflection), '-depfile', str(depfile),
                    '-dxc-path', args.dxc_path, *extra]
         commands.append(command)
+        if out_of_line:
+            # Keep Slang's target reflection and dependencies. Only internal functions change.
+            run(command)
+            hlsl.write_text(compact_dxil_trace(hlsl.read_text(encoding='utf-8')), encoding='utf-8')
+            command = [args.compiler, str(hlsl), '-target', 'dxil', *profile, '-pass-through', 'dxc',
+                       '-dxc-path', args.dxc_path, '-o', str(artifact)]
+            commands.append(command)
         if '52001' in run(command):
             raise RuntimeError('Slang could not load dxil.dll to sign the DXIL output')
         dependencies.append(depfile_dependencies(depfile))
@@ -699,6 +781,7 @@ def main():
     parser.add_argument('--metal', action='store_true')
     # Windows hosts: compile and sign DXIL with the pinned DXC libraries in this directory.
     parser.add_argument('--dxil', action='store_true')
+    parser.add_argument('--dxil-out-of-line', action='store_true')
     parser.add_argument('--dxc-path')
     parser.add_argument('--raster', action='store_true')
     parser.add_argument('--fragment-storage', action='store_true')

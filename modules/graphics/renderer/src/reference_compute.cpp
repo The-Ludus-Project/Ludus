@@ -30,13 +30,7 @@ namespace ludus::graphics::renderer::internal
 using Status = rhi::RasterStatus;
 namespace
 {
-// Windows compiles the DXIL trace entry. The single-group reduction has its own fixed width.
-#if defined(LUDUS_PLATFORM_WINDOWS)
-constexpr uint32 TRACE_GROUP_WIDTH = LUDUS_REFERENCE_DXIL_TRACE_GROUP_WIDTH;
-#else
-constexpr uint32 TRACE_GROUP_WIDTH = LUDUS_REFERENCE_GROUP_WIDTH;
-#endif
-/// Status bytes are four uint4 words.
+/// Status bytes are three uint4 words.
 constexpr usize STATUS_WORD_COUNT = REFERENCE_COMPUTE_STATUS_BYTES / sizeof(uint32);
 /// Committed sums are read back on every multiple of this sample count, as well as at
 /// powers of two, failure and completion, bounding readback traffic for long captures.
@@ -137,10 +131,10 @@ bool IsExpectedBinding(const rhi::RasterBinding& actual) noexcept
     }
     return false;
 }
-bool IsExpectedKernel(const rhi::RasterShaderDescription& kernel, uint32 groupWidth, bool shouldBindEverything) noexcept
+bool IsExpectedKernel(const rhi::RasterShaderDescription& kernel, bool shouldBindEverything) noexcept
 {
-    if (kernel.WorkgroupSize[0] != groupWidth || kernel.WorkgroupSize[1] != 1 || kernel.WorkgroupSize[2] != 1 ||
-        kernel.Bindings.GetSize() > COMPUTE_BINDINGS.GetSize() ||
+    if (kernel.WorkgroupSize[0] != LUDUS_REFERENCE_GROUP_WIDTH || kernel.WorkgroupSize[1] != 1 ||
+        kernel.WorkgroupSize[2] != 1 || kernel.Bindings.GetSize() > COMPUTE_BINDINGS.GetSize() ||
         (shouldBindEverything == true && kernel.Bindings.GetSize() != COMPUTE_BINDINGS.GetSize()))
     {
         return false;
@@ -341,7 +335,7 @@ Status BuildDispatchGraph(const ReferenceComputePipelines& pipelines,
             hasStrands == true ? math::Min(STRAND_SEGMENT_PIXELS, GetRemainingBandPixels(job)) : job.Description.Width;
         status = appendPass("Reference compute transport",
                             isOptical == true ? pipelines.OpticalTracePipeline : pipelines.TracePipeline,
-                            1 + (width - 1) / TRACE_GROUP_WIDTH,
+                            (width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH,
                             hasStrands == true ? 1 : compute.Uniform.EndRow - compute.Uniform.FirstRow);
     }
     // All bands read the same minimum count. Reduce the entire image once, including failed pixels.
@@ -670,9 +664,8 @@ Status CreateReferenceComputePipelines(rhi::DeviceHandle device,
     {
         return Status::Unsupported;
     }
-    if (IsExpectedKernel(trace, TRACE_GROUP_WIDTH, hasStrandTrace == false) == false ||
-        IsExpectedKernel(reduce, LUDUS_REFERENCE_GROUP_WIDTH, false) == false ||
-        (opticalTraceOrNull != nullptr && IsExpectedKernel(*opticalTraceOrNull, TRACE_GROUP_WIDTH, true) == false))
+    if (IsExpectedKernel(trace, hasStrandTrace == false) == false || IsExpectedKernel(reduce, false) == false ||
+        (opticalTraceOrNull != nullptr && IsExpectedKernel(*opticalTraceOrNull, true) == false))
     {
         return Status::InvalidDescription;
     }
@@ -888,7 +881,7 @@ Status CreateReferenceComputeJob(const ReferenceComputeInputs& inputs, Reference
     const uint64 resourceRemaining = resourceBudget - math::Min(resourceBudget, usage.ResourceBytes);
     if (gpuBytes > resourceRemaining ||
         math::Max(math::Max(sceneBytes, texelBytes), accumulationBytes) > compute.MaxStorageRange ||
-        1 + (width - 1) / TRACE_GROUP_WIDTH > compute.MaxDispatch[0] ||
+        (width + LUDUS_REFERENCE_GROUP_WIDTH - 1) / LUDUS_REFERENCE_GROUP_WIDTH > compute.MaxDispatch[0] ||
         1 + (height - 1) / bands > compute.MaxDispatch[1])
     {
         return Status::CapacityExceeded;
