@@ -21,6 +21,8 @@ constexpr uint32 CORNERS_PER_TRIANGLE = 3;
 constexpr uint32 MIN_ODD_DOMAIN_SAMPLES = 3;
 constexpr usize MAX_INDEX_VALUE = 0xFFFFFFFFULL;
 constexpr float64 STRIP_RAY_MARGIN_METRES = 1.0;
+constexpr float64 STRIP_CLIP_MARGIN_METRES = 1.0e-3;
+constexpr float64 STRIP_CONTACT_TOLERANCE_METRES = 1.0e-5;
 constexpr float64 TRIANGLE_INTERSECTION_EPSILON = 1.0e-12;
 constexpr float64 DIRECTION_EPSILON_SQUARED = 1.0e-30;
 
@@ -105,6 +107,101 @@ struct DomainBounds final
 [[nodiscard]] bool IsFiniteVector(const math::Vector3d& vector) noexcept
 {
     return math::IsFinite(vector.X) == true && math::IsFinite(vector.Y) == true && math::IsFinite(vector.Z) == true;
+}
+
+struct ClippedInterval final
+{
+    float64 EnterMetres = 0;
+    float64 ExitMetres = 0;
+};
+
+struct AxisClipBounds final
+{
+    float64 Origin = 0;
+    float64 Direction = 0;
+    float64 MinBound = 0;
+    float64 MaxBound = 0;
+};
+
+[[nodiscard]] bool TryClipAxis(const AxisClipBounds& axis, ClippedInterval& inoutInterval) noexcept
+{
+    if (axis.Direction == 0.0)
+    {
+        return axis.Origin >= axis.MinBound && axis.Origin <= axis.MaxBound;
+    }
+    const float64 first = (axis.MinBound - axis.Origin) / axis.Direction;
+    const float64 second = (axis.MaxBound - axis.Origin) / axis.Direction;
+    inoutInterval.EnterMetres = math::Max(inoutInterval.EnterMetres, math::Min(first, second));
+    inoutInterval.ExitMetres = math::Min(inoutInterval.ExitMetres, math::Max(first, second));
+    return inoutInterval.EnterMetres <= inoutInterval.ExitMetres;
+}
+
+[[nodiscard]] bool TryClipRayToAabb(const RaySegment& ray,
+                                    const math::Aabb3& bounds,
+                                    float64 marginMetres,
+                                    ClippedInterval& outInterval) noexcept
+{
+    ClippedInterval interval{0.0, ray.MaxDistanceMetres};
+    const AxisClipBounds axisX{ray.OriginWorld.X,
+                               ray.DirectionWorld.X,
+                               static_cast<float64>(bounds.Min.X) - marginMetres,
+                               static_cast<float64>(bounds.Max.X) + marginMetres};
+    const AxisClipBounds axisY{ray.OriginWorld.Y,
+                               ray.DirectionWorld.Y,
+                               static_cast<float64>(bounds.Min.Y) - marginMetres,
+                               static_cast<float64>(bounds.Max.Y) + marginMetres};
+    const AxisClipBounds axisZ{ray.OriginWorld.Z,
+                               ray.DirectionWorld.Z,
+                               static_cast<float64>(bounds.Min.Z) - marginMetres,
+                               static_cast<float64>(bounds.Max.Z) + marginMetres};
+    if (TryClipAxis(axisX, interval) == false || TryClipAxis(axisY, interval) == false ||
+        TryClipAxis(axisZ, interval) == false)
+    {
+        return false;
+    }
+    outInterval = interval;
+    return true;
+}
+
+struct TileRayAxis final
+{
+    float64 OriginMetres = 0;
+    float64 Direction = 0;
+};
+
+/// Match GetRayCellRange in ContentTerrain's terrain_surface.cpp so the shared budget reflects actual tile scans.
+[[nodiscard]] uint32 ComputeTileRayAxisCells(TileRayAxis axis,
+                                             const surface::TerrainTileDescription& description) noexcept
+{
+    const uint32 cellsPerSide = description.CellsPerSide;
+    if (axis.Direction != 0.0)
+    {
+        return cellsPerSide;
+    }
+    const float64 spacingMetres = static_cast<float64>(description.SpacingMetres);
+    if (axis.OriginMetres < 0.0 || axis.OriginMetres > static_cast<float64>(cellsPerSide) * spacingMetres)
+    {
+        return 0;
+    }
+    uint32 column = static_cast<uint32>(axis.OriginMetres / spacingMetres);
+    if (axis.OriginMetres < static_cast<float64>(column) * spacingMetres)
+    {
+        --column;
+    }
+    if (column > 0 && axis.OriginMetres == static_cast<float64>(column) * spacingMetres)
+    {
+        return math::Min(column + 1, cellsPerSide) - (column - 1);
+    }
+    return math::Min(column + 1, cellsPerSide) - column;
+}
+
+[[nodiscard]] usize ComputeTileRayCellCount(const surface::TerrainTile& tile,
+                                            const surface::TerrainTileRay& ray) noexcept
+{
+    const surface::TerrainTileDescription description = tile.GetDescription();
+    const uint32 columns = ComputeTileRayAxisCells({ray.OriginTile.X, ray.DirectionTerrain.X}, description);
+    const uint32 rows = ComputeTileRayAxisCells({ray.OriginTile.Z, ray.DirectionTerrain.Z}, description);
+    return static_cast<usize>(columns) * static_cast<usize>(rows);
 }
 
 [[nodiscard]] bool IsWithinCollisionRange(const math::Vector3& point) noexcept
@@ -784,37 +881,73 @@ RegionalTerrainStatus RegionalTerrainCollision::TryRaycast(const math::Vector3d&
     RaycastState state{ .RemainingBudget = cellBudget };
     float64 bestDistance = maxDistanceMetres;
 
-    // 1. Transition strip BVH query (covers the single ring between the fine perimeter and OuterFirst..OuterLast).
-    if (maxDistanceMetres > 0.0 && maxDistanceMetres <= static_cast<float64>(collision::MAX_QUERY_DISTANCE_METERS) &&
-        IsWithinCollisionRange({static_cast<float32>(originWorld.X),
-                                static_cast<float32>(originWorld.Y),
-                                static_cast<float32>(originWorld.Z)}) == true)
+    // 1. Transition strip BVH query, clipped to the strip AABB in float64 so long rays and distant origins still
+    //    test the strip instead of silently omitting it.
+    ClippedInterval stripInterval;
+    const RaySegment fullSegment{originWorld, direction, maxDistanceMetres};
+    if (TryClipRayToAabb(fullSegment, mStripMesh.GetBoundsMesh(), STRIP_CLIP_MARGIN_METRES, stripInterval) == true)
     {
-        const collision::RaycastInput stripInput
+        if (maxDistanceMetres == 0.0)
         {
-            .OriginMesh = originWorld,
-            .DirectionMesh = direction,
-            .MaxDistanceMeters = maxDistanceMetres,
-            .FacePolicy = collision::TriangleFacePolicy::TwoSided,
-            .Traversal = collision::QueryTraversal::Hierarchy,
-        };
-        collision::RaycastResult stripResult;
-        const collision::Status stripQueryStatus = mStripMesh.RaycastClosest(stripInput, stripResult);
-        if (stripQueryStatus != collision::Status::Success)
-        {
-            return RegionalTerrainStatus::CollisionFailed;
-        }
-        if (stripResult.HasHit == true)
-        {
-            state.HasHit = true;
-            bestDistance = stripResult.DistanceMeters;
-            state.BestHit =
+            RegionalTerrainSample contactSample;
+            if (sampleStripHeight(originWorld.X, originWorld.Z, contactSample) == RegionalTerrainStatus::Success &&
+                math::Abs(contactSample.HeightMetres - originWorld.Y) <= STRIP_CONTACT_TOLERANCE_METRES)
             {
-                .DistanceMetres = stripResult.DistanceMeters,
-                .PositionWorld = stripResult.PositionMesh,
-                .NormalWorld = stripResult.NormalMesh,
-                .Zone = RegionalTerrainZone::TransitionStrip,
-            };
+                state.HasHit = true;
+                bestDistance = 0.0;
+                state.BestHit =
+                {
+                    .DistanceMetres = 0.0,
+                    .PositionWorld = originWorld,
+                    .NormalWorld = contactSample.NormalWorld,
+                    .Zone = RegionalTerrainZone::TransitionStrip,
+                };
+            }
+        }
+        else
+        {
+            const math::Vector3d clippedOrigin = originWorld + (direction * stripInterval.EnterMetres);
+            const float64 clippedLength = stripInterval.ExitMetres - stripInterval.EnterMetres;
+            if (clippedLength > static_cast<float64>(collision::MAX_QUERY_DISTANCE_METERS) ||
+                IsWithinCollisionRange({static_cast<float32>(clippedOrigin.X),
+                                        static_cast<float32>(clippedOrigin.Y),
+                                        static_cast<float32>(clippedOrigin.Z)}) == false)
+            {
+                return RegionalTerrainStatus::InvalidArgument;
+            }
+            if (clippedLength > 0.0)
+            {
+                const collision::RaycastInput stripInput
+                {
+                    .OriginMesh = clippedOrigin,
+                    .DirectionMesh = direction,
+                    .MaxDistanceMeters = clippedLength,
+                    .FacePolicy = collision::TriangleFacePolicy::TwoSided,
+                    .Traversal = collision::QueryTraversal::Hierarchy,
+                };
+                collision::RaycastResult stripResult;
+                const collision::Status stripQueryStatus = mStripMesh.RaycastClosest(stripInput, stripResult);
+                if (stripQueryStatus != collision::Status::Success)
+                {
+                    return RegionalTerrainStatus::CollisionFailed;
+                }
+                if (stripResult.HasHit == true)
+                {
+                    const float64 totalDistance = stripInterval.EnterMetres + stripResult.DistanceMeters;
+                    if (totalDistance <= bestDistance)
+                    {
+                        state.HasHit = true;
+                        bestDistance = totalDistance;
+                        state.BestHit =
+                        {
+                            .DistanceMetres = totalDistance,
+                            .PositionWorld = stripResult.PositionMesh,
+                            .NormalWorld = stripResult.NormalMesh,
+                            .Zone = RegionalTerrainZone::TransitionStrip,
+                        };
+                    }
+                }
+            }
         }
     }
 
@@ -842,6 +975,11 @@ RegionalTerrainStatus RegionalTerrainCollision::TryRaycast(const math::Vector3d&
                 .DirectionTerrain = direction,
                 .MaximumDistanceMetres = bestDistance,
             };
+            const usize requiredCells = ComputeTileRayCellCount(mFinePages[pageIndex].GetTile(), tileRay);
+            if (requiredCells > state.RemainingBudget)
+            {
+                return RegionalTerrainStatus::BudgetExceeded;
+            }
             surface::TerrainTileHit tileHit;
             const surface::TerrainTileStatus tileStatus =
                 surface::TryRaycastTerrainTile(mFinePages[pageIndex].GetTile(),
@@ -852,6 +990,7 @@ RegionalTerrainStatus RegionalTerrainCollision::TryRaycast(const math::Vector3d&
             {
                 return RegionalTerrainStatus::BudgetExceeded;
             }
+            state.RemainingBudget -= requiredCells;
             if (tileStatus == surface::TerrainTileStatus::Success &&
                 (state.HasHit == false || tileHit.DistanceMetres < state.BestHit.DistanceMetres))
             {
@@ -908,6 +1047,11 @@ RegionalTerrainStatus RegionalTerrainCollision::TryRaycast(const math::Vector3d&
                     .DirectionTerrain = direction,
                     .MaximumDistanceMetres = bestDistance,
                 };
+                const usize requiredCells = ComputeTileRayCellCount(mCoarsePages[pageIndex].GetTile(), tileRay);
+                if (requiredCells > state.RemainingBudget)
+                {
+                    return RegionalTerrainStatus::BudgetExceeded;
+                }
                 surface::TerrainTileHit tileHit;
                 const surface::TerrainTileStatus tileStatus =
                     surface::TryRaycastTerrainTile(mCoarsePages[pageIndex].GetTile(),
@@ -918,6 +1062,7 @@ RegionalTerrainStatus RegionalTerrainCollision::TryRaycast(const math::Vector3d&
                 {
                     return RegionalTerrainStatus::BudgetExceeded;
                 }
+                state.RemainingBudget -= requiredCells;
                 if (tileStatus == surface::TerrainTileStatus::Success &&
                     (state.HasHit == false || tileHit.DistanceMetres < state.BestHit.DistanceMetres))
                 {

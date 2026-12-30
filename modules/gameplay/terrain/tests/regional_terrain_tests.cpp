@@ -206,6 +206,20 @@ TEST_CASE("Regional terrain collision welds seams and never queries coarse benea
     CHECK(stripHit.Zone == RegionalTerrainZone::TransitionStrip);
     CHECK(stripHit.PositionWorld.Y == Catch::Approx(EvaluatePlaneHeight(25.0, 0.0)).margin(2e-3));
 
+    // A ray exceeding PhysicsCollision's MAX_QUERY_DISTANCE_METERS is clipped to the strip AABB and still hits.
+    RegionalTerrainHit longStripHit;
+    REQUIRE(regional.TryRaycast({25.0, 200.0, 0.0}, {0.0, -1.0, 0.0}, 1000001.0, RAY_CELL_BUDGET, longStripHit) ==
+            RegionalTerrainStatus::Success);
+    CHECK(longStripHit.Zone == RegionalTerrainZone::TransitionStrip);
+    CHECK(longStripHit.PositionWorld.Y == Catch::Approx(stripHit.PositionWorld.Y).margin(1e-4));
+
+    // A zero-length segment starting directly on the transition strip reports a contact at distance zero.
+    RegionalTerrainHit zeroStripHit;
+    REQUIRE(regional.TryRaycast(stripHit.PositionWorld, {0.0, -1.0, 0.0}, 0.0, RAY_CELL_BUDGET, zeroStripHit) ==
+            RegionalTerrainStatus::Success);
+    CHECK(zeroStripHit.Zone == RegionalTerrainZone::TransitionStrip);
+    CHECK(zeroStripHit.DistanceMetres == Catch::Approx(0.0));
+
     RegionalTerrainHit coarseHit;
     REQUIRE(regional.TryRaycast({60.0, 200.0, 0.0}, {0.0, -1.0, 0.0}, 400.0, RAY_CELL_BUDGET, coarseHit) ==
             RegionalTerrainStatus::Success);
@@ -216,6 +230,12 @@ TEST_CASE("Regional terrain collision welds seams and never queries coarse benea
     RegionalTerrainHit grazingHit;
     REQUIRE(regional.TryRaycast({-80.0, 120.0, 0.0}, {1.0, -0.5, 0.0}, 300.0, RAY_CELL_BUDGET, grazingHit) ==
             RegionalTerrainStatus::Miss);
+
+    // The cell budget is shared across overlapping fine pages rather than reset per page.
+    constexpr usize SINGLE_FINE_PAGE_CELLS = static_cast<usize>(FINE_CELLS_PER_PAGE) * FINE_CELLS_PER_PAGE;
+    RegionalTerrainHit budgetHit;
+    CHECK(regional.TryRaycast({-15.0, 120.0, -15.0}, {1.0, -0.1, 1.0}, 100.0, SINGLE_FINE_PAGE_CELLS, budgetHit) ==
+          RegionalTerrainStatus::BudgetExceeded);
 
     // Strip mesh exposes classified internal edges for smooth sliding across the transition apron.
     const collision::TriangleMesh& stripMesh = regional.GetTransitionStripMesh();
