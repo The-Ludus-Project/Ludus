@@ -583,3 +583,124 @@ TEST_CASE("A bounded field without edges keeps its shadow role", "[scene-partici
     CHECK(format::IsSceneIntentAdmitted(Declare(SceneRole::Blocker, 0) |
                                         format::GetSceneClassBit(SceneRole::Blocker, SceneClass::Field)) == true);
 }
+
+TEST_CASE("Camera preparation publishes only complete selections with the drawing generation",
+          "[scene-participation][camera-candidates]")
+{
+    ParticipationFixture fixture;
+    REQUIRE(fixture.Initialize() == rhi::RasterStatus::Ready);
+    renderer::ViewDescription& camera = fixture.Cameras[0];
+    constexpr uint64 CONTENT = 17;
+    camera.Preparation.Traversal = format::CameraTraversal::Compact;
+    camera.Preparation.Capacity = 0;
+    REQUIRE(fixture.Update(0, 1) == rhi::RasterStatus::Ready);
+    const auto readSelection = [&fixture]() {
+        return fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing).Passes[0].Preparation;
+    };
+    CHECK(readSelection().HasOverflow == false);
+    CHECK(readSelection().Retained == 0);
+    REQUIRE(fixture.Update(1, 2, nullptr, CONTENT) == rhi::RasterStatus::Ready);
+    CHECK(readSelection().HasOverflow == true);
+    CHECK(readSelection().Retained == 1);
+    CHECK(fixture.Render() == 1);
+
+    camera.Preparation.Capacity = 1;
+    camera.WorldToClip.Columns[3].X = OFF_CAMERA_X;
+    REQUIRE(fixture.Update(1, 3, nullptr, CONTENT) == rhi::RasterStatus::Pending);
+    CHECK(readSelection().HasOverflow == true);
+    CHECK(fixture.Query(OPAQUE_ID, SceneRole::Receiver, SceneExtraction::Latest).Preparation.InputCount == 0);
+    REQUIRE(fixture.Graph.Poll() == rhi::RasterStatus::Ready);
+    CHECK(readSelection().HasOverflow == false);
+    CHECK(readSelection().InputCount == 1);
+    CHECK(readSelection().Retained == 0);
+    CHECK(fixture.Query(OPAQUE_ID, SceneRole::Receiver).IsOutsideView == true);
+
+    // Move a mirrored receiver back under the same camera. Stale bounds would drop it.
+    fixture.Items[0].MeshToWorld.Columns[0].X = -1;
+    fixture.Items[0].MeshToWorld.Translation.X = -OFF_CAMERA_X;
+    camera.SelectCameraGeometryOrNull = [](BorrowedView<const renderer::CameraGeometry> receivers,
+                                           const math::Frustum&,
+                                           float32,
+                                           BorrowedView<bool> outRetained) noexcept {
+        // Deliberately faulty selector rejects the transformed plate.
+        for (usize index = 0; index < receivers.GetSize(); ++index)
+        {
+            outRetained[index] = receivers[index].SourceId != OPAQUE_ID;
+        }
+    };
+    REQUIRE(fixture.Update(1, 4) == rhi::RasterStatus::Ready);
+    const renderer::SceneParticipationRecord record = fixture.Query(OPAQUE_ID, SceneRole::Receiver);
+    CHECK(record.HasBounds == true);
+    CHECK(record.IsOutsideView == false);
+    CHECK(record.Preparation.FirstFalseNegative.SourceId == OPAQUE_ID);
+    CHECK(record.Preparation.FirstFalseNegative.BoundsWorld.Min == record.BoundsWorld.Min);
+    CHECK(record.Preparation.FirstFalseNegative.BoundsWorld.Max == record.BoundsWorld.Max);
+    CHECK(readSelection().Retained == 1);
+    CHECK(fixture.Render() == 1);
+
+    // An invalid traversal must not publish, and a reload cannot inherit diagnostic state.
+    camera.Preparation.Traversal = static_cast<format::CameraTraversal>(255);
+    CHECK(fixture.Update(1, 5) == rhi::RasterStatus::InvalidDescription);
+    CHECK(readSelection().FirstFalseNegative.SourceId == OPAQUE_ID);
+    fixture.Graph.Reset();
+    REQUIRE(fixture.Initialize() == rhi::RasterStatus::Ready);
+    camera = {};
+    REQUIRE(fixture.Update(1, 6) == rhi::RasterStatus::Ready);
+    CHECK(readSelection().FirstFalseNegative.SourceId == 0);
+    CHECK(readSelection().Retained == 0);
+}
+
+TEST_CASE("Camera selection never limits off-camera blockers or reflected surfaces",
+          "[scene-participation][camera-candidates]")
+{
+    const renderer::internal::SceneRoleRules rules = MakeHybridRules(0);
+    renderer::internal::SceneMember member;
+    member.SourceId = OPAQUE_ID;
+    member.HasBounds = true;
+    member.BoundsWorld = {{2, 0, 0}, {3, 1, 1}};
+    renderer::ViewDescription camera;
+    camera.Preparation.Traversal = format::CameraTraversal::Compact;
+    const auto read = [&](SceneRole role) {
+        return renderer::internal::GetMemberParticipation(rules, member, role, {&camera, 1});
+    };
+    CHECK(read(SceneRole::Receiver).IsOutsideView == true);
+    CHECK(read(SceneRole::Blocker).Status == SceneParticipation::Covered);
+    CHECK(read(SceneRole::Surface).Status == SceneParticipation::Covered);
+    CHECK(rules.IsRaySceneExcluded(member.Class) == false);
+    camera.CullMargin = 2;
+    CHECK(read(SceneRole::Receiver).IsOutsideView == false);
+}
+
+TEST_CASE("Instance bounds refitted from cached geometry agree with a cold rebuild", "[camera-candidates]")
+{
+    ParticipationFixture fixture;
+    const BorrowedView<const renderer::RenderGraphMesh> meshes{fixture.Meshes.GetData(), 1};
+    const BorrowedView<const renderer::RenderGraphItem> items{fixture.Items.GetData(), 1};
+    renderer::internal::SceneMemberTablePtr initial;
+    renderer::internal::SceneMemberTablePtr refitted;
+    renderer::internal::SceneMemberTablePtr rebuilt;
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 1, {}, initial) == true);
+    fixture.Items[0].MeshToWorld.Columns[0].X = -1;
+    fixture.Items[0].MeshToWorld.Translation.X = OFF_CAMERA_X;
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 1, initial, refitted) == true);
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 0, {}, rebuilt) == true);
+    CHECK(refitted->Members[0].BoundsWorld.Min == rebuilt->Members[0].BoundsWorld.Min);
+    CHECK(refitted->Members[0].BoundsWorld.Max == rebuilt->Members[0].BoundsWorld.Max);
+    const renderer::internal::SceneRoleRules rules = MakeHybridRules(0);
+    const auto isOutside = [&](const renderer::internal::SceneMemberTablePtr& table) {
+        return renderer::internal::GetMemberParticipation(rules,
+                                                          table->Members[0],
+                                                          SceneRole::Receiver,
+                                                          {fixture.Cameras.GetData(), 1})
+            .IsOutsideView;
+    };
+    CHECK(isOutside(initial) == false);
+    CHECK(isOutside(refitted) == true);
+    for (math::Vector3& position : fixture.Positions)
+    {
+        position.X += OFF_CAMERA_X;
+    }
+    REQUIRE(renderer::internal::TryMakeSceneMembers(meshes, items, nullptr, 2, refitted, rebuilt) == true);
+    CHECK(isOutside(rebuilt) == false);
+    CHECK(isOutside(refitted) == true);
+}

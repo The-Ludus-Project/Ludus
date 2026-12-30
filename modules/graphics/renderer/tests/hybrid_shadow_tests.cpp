@@ -495,11 +495,16 @@ bool RenderGraphImages(const Device& device,
     REQUIRE(initialized == S::Ready);
     REQUIRE((source == ColorSource::FirstResource || HYBRID_RAY_PASS_INDEX < plan.Passes.GetSize()));
     const uint32 colorResource = source == ColorSource::FirstResource ? 0 : plan.Passes[HYBRID_RAY_PASS_INDEX].Color;
+    using ludus::content::render_graph_format::CameraTraversal;
     uint64 revision = 0;
-    for (LinearImage* image : {&outBlockerVisible, &outBlockerOffscreen})
+    LinearImage moved{};
+    for (LinearImage* image : {&outBlockerVisible, &outBlockerOffscreen, &moved})
     {
+        // Keep the box outside the second camera window. Its shadow must move with it.
+        scene.Items[1].MeshToWorld.Translation.Y = image == &moved ? BLOCKER_MAXIMUM_WORLD.Y : 0;
         const float32 offsetWorld = image == &outBlockerVisible ? BLOCKER_VISIBLE_CAMERA_OFFSET_WORLD : 0;
         scene.Cameras[0].WorldToClip = BuildCamera(offsetWorld);
+        scene.Cameras[0].Preparation.Traversal = CameraTraversal::SharedGroups;
         ++revision;
         UpdateGraph(graph, scene, revision);
         LinearImage firstFrame{};
@@ -511,7 +516,17 @@ bool RenderGraphImages(const Device& device,
         {
             CHECK(firstFrame == *image);
         }
+        // A change to camera preparation alone cannot remove the caster from the light or ray view.
+        for (const CameraTraversal method : {CameraTraversal::FullScan, CameraTraversal::Compact})
+        {
+            scene.Cameras[0].Preparation.Traversal = method;
+            UpdateGraph(graph, scene, ++revision);
+            LinearImage comparison{};
+            ReadGraphImage(device, graph, colorResource, comparison);
+            CHECK(comparison == *image);
+        }
     }
+    CHECK(moved != outBlockerOffscreen);
     return true;
 }
 

@@ -33,6 +33,7 @@
 #include "internal/render_graph_world_members.h"
 #include "internal/render_target_reader.h"
 #include "internal/world_data_render_feed.h"
+#include "internal/world_terrain.h"
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
@@ -3938,6 +3939,48 @@ bool RenderGraphPreview::GetObjectParticipation(renderer::SceneExtraction extrac
     }
     outRows = MakeRenderGraphParticipationRows(records, ListPlanPasses(state.Active.Catalogue));
     return true;
+}
+
+QString RenderGraphPreview::FindCameraExample() const
+{
+    const renderer::RenderGraph* graphOrNull = mState->Activation.GetActiveOrNull();
+    if (graphOrNull == nullptr)
+    {
+        return {};
+    }
+    const RenderGraphWorldMembers* membersOrNull = mState->FindMembersOrNull(graphOrNull->GetDrawableSceneRevision());
+    if (membersOrNull == nullptr)
+    {
+        return {};
+    }
+    QString retained;
+    QString rejected;
+    for (qsizetype index = 0; index < membersOrNull->Objects.size(); ++index)
+    {
+        const QString& id = membersOrNull->Objects[index].Id;
+        const uint64 source = static_cast<uint64>(index) + 1;
+        StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT> roles;
+        if (id.isEmpty() == true || IsTerrainWaterObjectId(id) == true ||
+            graphOrNull->GetSceneParticipation(renderer::SceneExtraction::Drawing, source, roles) == false)
+        {
+            continue;
+        }
+        const renderer::SceneParticipationRecord& receiver = roles[static_cast<usize>(format::SceneRole::Receiver)];
+        if (receiver.Preparation.InputCount == 0 || receiver.HasBounds == false)
+        {
+            continue;
+        }
+        if (receiver.Preparation.FirstFalseNegative.SourceId == source)
+        {
+            return id;
+        }
+        QString& example = receiver.IsOutsideView == true ? rejected : retained;
+        if (example.isEmpty() == true)
+        {
+            example = id;
+        }
+    }
+    return rejected.isEmpty() == true ? retained : rejected;
 }
 
 QByteArray RenderGraphPreview::GetParticipationIdentity() const

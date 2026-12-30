@@ -160,6 +160,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/voxel_query.hpp
     include/ludus/graphics/renderer/scene_shader.hpp
     include/ludus/graphics/renderer/external_input.hpp
+    include/ludus/graphics/renderer/camera_candidates.hpp
     include/ludus/graphics/renderer/scene_participation.hpp
     include/ludus/graphics/renderer/wave_tracing.hpp
     include/ludus/graphics/renderer/wave_camera_aperture.hpp

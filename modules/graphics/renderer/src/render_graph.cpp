@@ -33,6 +33,7 @@
 #include <ludus/foundation/math/queries.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/frame_producer.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
@@ -1500,6 +1501,7 @@ struct RenderGraph::State final
         rhi::OrderedGraph RasterGraph{};
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
+        StaticArray<CameraPreparationReport, format::MAX_PASSES> Preparations{};
         PassInputs Inputs{};
         StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
         StaticArray<usize, format::MAX_PASSES> Counts{};
@@ -1512,6 +1514,7 @@ struct RenderGraph::State final
         internal::SceneMemberTablePtr Members;
         /// What the latest encoded frame of this scene did with each pass.
         StaticArray<ScenePassActivity, format::MAX_PASSES> Activities{};
+        uint64 SubmissionNanoseconds = 0;
         RenderGraphSceneRevisions Revisions{};
         /// Atmosphere of the ray camera the World-feature tables were resolved from (internal::AreRayAtmospheresEqual).
         AtmosphereDescription RayAtmosphere{};
@@ -1571,6 +1574,7 @@ struct RenderGraph::State final
         StaticArray<core::UniquePtr<internal::RenderGraphDeferredPass>, format::MAX_PASSES> DeferredPasses{};
         StaticArray<bool, format::MAX_PASSES> HasRayCamera{};
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
+        StaticArray<CameraPreparationReport, format::MAX_PASSES> Preparations{};
         PassInputs Inputs{};
         ExternalInputSet ExternalInputs{};
         SharedPtr<internal::PreparedShadowResources> Shadows;
@@ -1711,6 +1715,7 @@ struct RenderGraph::State final
                 view.PreviousFoliageView = Current->Views[i];
                 status =
                     GetContext(pass.Program).PrepareView(Current->Snapshots[i], view, candidate->Views[i], viewReport);
+                candidate->Preparations[i] = viewReport.Preparation;
             }
             if (IsAccepted(status) == false)
             {
@@ -1805,6 +1810,8 @@ struct RenderGraph::State final
             Current->ForwardGeneration->CommitCameraShadows(update.Shadows);
         }
         Current->Cameras = update.Cameras;
+        Current->Preparations = update.Preparations;
+        Current->SubmissionNanoseconds = 0;
         Current->Inputs = update.Inputs;
         Current->ExternalInputs = update.ExternalInputs;
         Current->Revision = update.Revision;
@@ -2143,8 +2150,15 @@ struct RenderGraph::State final
                     inoutScene.ForwardGeneration.Get() != nullptr
                         ? inoutScene.ForwardGeneration->GetItems()
                         : BorrowedView<const SceneItem>{inoutScene.Items[i].GetData(), inoutScene.Counts[i]};
+                const bool shouldMeasure = Passes[i].Program != format::Technique::RayTracing &&
+                                           inoutScene.Cameras[Passes[i].Camera].ShouldMeasurePreparation == true;
+                const uint64 start = shouldMeasure == true ? time::NowTicks() : 0;
                 const Status created =
                     context.CreateSnapshot(items.GetDataOrNull(), items.GetSize(), inoutScene.Snapshots[i]);
+                if (shouldMeasure == true)
+                {
+                    inoutScene.Preparations[i].SnapshotNanoseconds = time::NowTicks() - start;
+                }
                 if (IsAccepted(created) == false)
                 {
                     return created;
@@ -2204,6 +2218,8 @@ struct RenderGraph::State final
                 const ViewDescription view =
                     MakeRasterPassView(inoutScene.Cameras[Passes[i].Camera], Programs, Passes[i]);
                 const Status prepared = context.PrepareView(inoutScene.Snapshots[i], view, inoutScene.Views[i], report);
+                report.Preparation.SnapshotNanoseconds = inoutScene.Preparations[i].SnapshotNanoseconds;
+                inoutScene.Preparations[i] = report.Preparation;
                 if (IsAccepted(prepared) == false)
                 {
                     return prepared;
@@ -5788,6 +5804,13 @@ bool RenderGraph::GetSceneParticipation(
                                                                 member,
                                                                 static_cast<format::SceneRole>(role),
                                                                 view.Cameras);
+            SceneParticipationRecord& record = outRecords[role];
+            if (record.Role == format::SceneRole::Receiver && record.Status == SceneParticipation::Covered &&
+                record.Pass < mState->Header.PassCount && mState->Current.Get() != nullptr &&
+                mState->Current->Members.Get() == view.TableOrNull && mState->Current->Revision == view.Revision)
+            {
+                record.Preparation = mState->Current->Preparations[record.Pass];
+            }
         }
         return true;
     }
@@ -5807,8 +5830,14 @@ SceneParticipationReport RenderGraph::GetSceneParticipationReport(SceneExtractio
     // The latest update shares its table with the drawing scene until its content changes.
     if (mState->Current.Get() != nullptr && mState->Current->Members.Get() == view.TableOrNull)
     {
+        const bool isDrawing = mState->Current->Revision == view.Revision;
+        report.SubmissionNanoseconds = isDrawing == true ? mState->Current->SubmissionNanoseconds : 0;
         for (usize pass = 0; pass < mState->Header.PassCount; ++pass)
         {
+            if (isDrawing == true)
+            {
+                report.Passes[pass].Preparation = mState->Current->Preparations[pass];
+            }
             report.Passes[pass].Activity = mState->Current->Activities[pass];
         }
     }
@@ -6123,6 +6152,9 @@ Status RenderGraph::Render(rhi::SurfaceHandle surface,
             return Status::NotReady;
         }
     }
+    const bool shouldMeasure =
+        state.Header.CameraCount != 0 && state.Current->Cameras[0].ShouldMeasurePreparation == true;
+    const uint64 start = shouldMeasure == true ? time::NowTicks() : 0;
     const Status prepared = PrepareEncoding();
     if (prepared != Status::Ready)
     {
@@ -6134,7 +6166,12 @@ Status RenderGraph::Render(rhi::SurfaceHandle surface,
         return started;
     }
     state.Recording.Record(state.EncodePasses(surface));
-    return state.FinishFrame(outCompletion);
+    const Status submitted = state.FinishFrame(outCompletion);
+    if (shouldMeasure == true)
+    {
+        state.Current->SubmissionNanoseconds = IsAccepted(submitted) == true ? time::NowTicks() - start : 0;
+    }
+    return submitted;
 }
 Status RenderGraph::Encode(rhi::SurfaceHandle surface) noexcept
 {

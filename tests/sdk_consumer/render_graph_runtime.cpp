@@ -511,7 +511,8 @@ bool AdvanceActivation() noexcept
 struct LifecycleState final
 {
     usize Step = 0;
-    uint32 Pipelines = 0;     ///< Native pipelines of the generation before the first edit.
+    uint32 Pipelines = 0; ///< Native pipelines of the generation before the first edit.
+    bool IsArmed = false;
     bool IsPreparing = false; ///< The current step's World is submitted and not drawable yet.
 };
 LifecycleState gLifecycle;
@@ -557,7 +558,7 @@ bool AdvanceLifecycleUpdate() noexcept
     items[1].SourceId = lifecycle::PANE_ID;
     items[1].Coverage = renderer::RenderGraphMaterial::Transparent;
     items[1].Material.Color = NEAR_PANE;
-    items[1].MeshToWorld.Translation.Z = lifecycle::PANE_DEPTH_OFFSET;
+    items[1].MeshToWorld = lifecycle::MakePaneTransform(step);
     gCameras[0] = lifecycle::MakeCamera(step);
     renderer::RenderGraphReport report;
     const rhi::RasterStatus updated = gActivation.Update({gMeshes.GetData(), gMeshes.GetSize()},
@@ -601,9 +602,10 @@ void FinishLifecycleStep() noexcept
 {
     const renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
     const lifecycle::Step& step = lifecycle::STEPS[gLifecycle.Step];
-    if (lifecycle::MatchesReport(step, graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing)) ==
-            false ||
-        MatchesLifecyclePlate(step, graph) == false ||
+    const renderer::SceneParticipationReport drawing =
+        graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+    lifecycle::ReportFrame(gDevice, step, drawing, gLifecycle.IsArmed);
+    if (lifecycle::MatchesReport(step, drawing) == false || MatchesLifecyclePlate(step, graph) == false ||
         lifecycle::MatchesPixels(step, gPixels.GetData(), WIDTH, HEIGHT) == false ||
         gActivation.GetReport().ActiveGeneration != GENERATION_COUNT ||
         CountPreparedPipelines(graph) != gLifecycle.Pipelines)
@@ -792,6 +794,7 @@ void Tick() noexcept
         {
             return;
         }
+        gLifecycle.IsArmed = rhi::ArmGpuTiming(gDevice) == rhi::RasterStatus::Ready;
         gStep = Step::CaptureLifecycle;
     }
     if (gStep == Step::CaptureLifecycle && CaptureFrame(*gActivation.GetActiveOrNull()) == true)
@@ -824,6 +827,9 @@ int main()
 #endif
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+#if !defined(LUDUS_PLATFORM_WEB)
+    description.EnableGpuTiming = true;
+#endif
     const int32 selection = Selection();
     description.Selection = selection == 1   ? rhi::BackendSelection::WebGPU
                             : selection == 2 ? rhi::BackendSelection::WebGL2

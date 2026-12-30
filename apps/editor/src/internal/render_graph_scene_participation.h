@@ -40,6 +40,7 @@ struct RenderGraphParticipationSnapshot final
     QVector<RenderGraphParticipationRow> Drawing; ///< Rows of the drawing extraction.
     QVector<RenderGraphParticipationRow> Latest;  ///< Rows of the latest extraction.
     bool HasNewerExtraction = false;              ///< The latest extraction is not the drawing one.
+    bool HasCameraCandidates = false;             ///< At least one raster pass reports receiver selection.
     foundation::uint32 Members = 0;               ///< Members of the drawing extraction.
     foundation::uint32 PendingMembers = 0;        ///< Members whose content still loads.
 };
@@ -66,6 +67,8 @@ public:
     void ShowProblem(const QString& message);
 
 Q_SIGNALS:
+    /// Inspect a camera decision in the drawing generation.
+    void CameraExampleRequested();
     /// Show the node that authors an operation of the drawing graph.
     void PassRequested(const QString& operation);
     /// Select the object in the World.
@@ -89,6 +92,7 @@ private:
     QLabel* mReplacement;
     QLabel* mObject;
     QPushButton* mShowObject;
+    QPushButton* mInspectCamera;
     QComboBox* mExtraction;
     QTableWidget* mRows;
     QLabel* mDetail;

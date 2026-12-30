@@ -3548,3 +3548,83 @@ TEST_CASE("Compute reference status retains the selected failure and addressed s
     CHECK(information.FailureSample == 7);
     CHECK(information.Failure == rr::ReferenceFailure::TraversalCapacityExceeded);
 }
+
+TEST_CASE("Compaction preserves source indices on a partial overflow and across in-flight views",
+          "[renderer][camera-candidates]")
+{
+    using ludus::content::render_graph_format::CameraTraversal;
+    Session session;
+    StaticArray<rr::SceneItem, 4> items{session.Item(1), session.Item(2, {3, 0, 0}), session.Item(3), session.Item(4)};
+    items[3].Pass = rr::Layer::Overlay;
+    rr::Snapshot snapshot;
+    REQUIRE(session.Renderer.CreateSnapshot(items.GetData(), items.GetSize(), snapshot) == RasterResult::Ready);
+    rr::ViewDescription camera;
+    rr::ViewReport report;
+    const auto prepare = [&](rr::PreparedView& outView) {
+        REQUIRE(session.Renderer.PrepareView(snapshot, camera, outView, report) == RasterResult::Ready);
+        CHECK(report.Preparation.InputCount == 3);
+        CHECK(report.Preparation.Retained == 2);
+        REQUIRE(report.Visible == 3);
+        CHECK(report.SourceIds[0] == 1);
+        CHECK(report.SourceIds[1] == 3);
+        CHECK(report.SourceIds[2] == 4);
+    };
+    rr::PreparedView first;
+    prepare(first);
+    rhi::SubmissionToken completion;
+    REQUIRE(session.Renderer.Submit(first, session.Surface, completion) == RasterResult::Ready);
+    for (const CameraTraversal method : {CameraTraversal::FullScan, CameraTraversal::Compact})
+    {
+        camera.Preparation.Traversal = method;
+        camera.Preparation.Capacity = 2;
+        rr::PreparedView next;
+        prepare(next);
+        CHECK(report.Preparation.HasOverflow == false);
+        CHECK(report.Preparation.BoundsTests == 3);
+        REQUIRE(session.Renderer.Release(next) == RasterResult::Ready);
+    }
+    camera.Preparation.Capacity = 1;
+    rr::PreparedView fallback;
+    prepare(fallback);
+    CHECK(report.Preparation.HasOverflow == true);
+    CHECK(report.Preparation.BoundsTests == 6);
+    CHECK(session.Renderer.GetStatus(first) == RasterResult::Ready);
+    rhi::reference::Completed = rhi::reference::Submitted;
+}
+
+TEST_CASE("Camera selection visits a bounded batch and the live tail in source order", "[camera-candidates]")
+{
+    using ludus::content::render_graph_format::CameraPreparationPlan;
+    using ludus::content::render_graph_format::CameraTraversal;
+    constexpr usize COUNT = CameraPreparationPlan::BATCH_CAPACITY + 1;
+    Session session;
+    StaticArray<rr::SceneItem, COUNT> items{};
+    for (usize index = 0; index < COUNT; ++index)
+    {
+        items[index] = session.Item(index + 1);
+    }
+    rr::Snapshot snapshot;
+    REQUIRE(session.Renderer.CreateSnapshot(items.GetData(), COUNT, snapshot) == RasterResult::Ready);
+    rr::ViewDescription camera;
+    camera.Preparation.Traversal = CameraTraversal::Compact;
+    camera.SelectCameraGeometryOrNull = [](BorrowedView<const rr::CameraGeometry> receivers,
+                                           const math::Frustum&,
+                                           float32,
+                                           BorrowedView<bool> outRetained) noexcept {
+        if (receivers.GetSize() == CameraPreparationPlan::BATCH_CAPACITY &&
+            outRetained.GetSize() == receivers.GetSize())
+        {
+            for (usize index = 0; index < receivers.GetSize(); ++index)
+            {
+                outRetained[index] = receivers[index].SourceId == index + 1;
+            }
+        }
+        // Deliberately miss the one receiver in the tail.
+    };
+    rr::PreparedView view;
+    rr::ViewReport report;
+    REQUIRE(session.Renderer.PrepareView(snapshot, camera, view, report) == RasterResult::Ready);
+    CHECK(report.Preparation.FirstFalseNegative.SourceId == COUNT);
+    CHECK(report.Preparation.HasOverflow == false);
+    CHECK(report.Visible == COUNT);
+}
