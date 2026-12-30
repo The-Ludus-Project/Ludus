@@ -316,11 +316,11 @@ public:
     /// Ask to open stage `slot` of displayed node `node`, as its stage button and context menu do:
     /// emits ShaderStageRequested. False, emitting nothing, when the node has no such stage.
     [[nodiscard]] bool RequestShaderStage(const QString& node, const QString& slot);
-    /// Report why a navigation the author started on the canvas failed, and the repair, beside the
-    /// stage actions when they show, else in a notice over the viewport. The next selection or
-    /// configuration change clears it. Never edits the draft.
+    /// Report why a navigation or connection the author started on the canvas failed, and the repair,
+    /// beside the stage actions when they show, else in a notice over the viewport. Empty clears it, as do
+    /// the next wire drag, accepted connection, selection or configuration change. Never edits the draft.
     void ShowNavigationProblem(const QString& message);
-    /// The shown navigation problem; empty when none.
+    /// The shown navigation or connection problem; empty when none.
     [[nodiscard]] QString GetNavigationProblem() const;
     /// Layout position for node, a record not in the draft yet, that puts its input connector on
     /// inputPosition once it is added with a `from` -> `node.input` connection. Uses the same port
@@ -419,6 +419,8 @@ private:
     [[nodiscard]] QString previewBodyLink(const QString& node, QColor& outColour);
     /// End the dragged wire at the input a body drop connects or adds, so the candidate edge is visible.
     void snapLinkPreview();
+    /// Aim the held wire at a viewport position and preview what a release there would do.
+    void previewLinkAt(QPoint pointer);
     void updateLinkFeedback(QPointF position);
     /// Frame bounds in the viewport. With shouldClearMinimap the minimap's corner is left free, so a fitted graph
     /// never starts with cards hidden under it.
@@ -512,6 +514,8 @@ private:
     QPointF mDragOffset;
     QPointF mPressPosition;
     QString mLinkFrom;
+    /// Viewport position of the pointer holding mLinkFrom's wire; scrolling moves the scene under it.
+    QPoint mLinkPointer;
     QGraphicsPathItem* mLinkPreviewOrNull = nullptr;
     QGraphicsTextItem* mLinkHintOrNull = nullptr;
     QGraphicsEllipseItem* mLinkPortOrNull = nullptr;
