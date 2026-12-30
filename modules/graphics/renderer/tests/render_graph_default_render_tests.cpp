@@ -1997,8 +1997,10 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         REQUIRE(update(SCENE_COUNT - 1) == rhi::RasterStatus::Ready);
         // Published faces wait for the first frame, which draws all five within its budgets.
         CHECK(fixture.Graph.GetReport().PendingMeshLightShadowFaces == 5);
+        CHECK(fixture.Graph.HasPendingShadowMaps() == true);
         render();
         CHECK(fixture.Graph.GetReport().PendingMeshLightShadowFaces == 0);
+        CHECK(fixture.Graph.HasPendingShadowMaps() == false);
         const uint8 litRed = fixture.Pixels[center];
         const uint8 litGreen = fixture.Pixels[center + 1];
         CHECK(litRed > 16);
