@@ -70,10 +70,12 @@ struct PoseTests {
 
         let sender = PoseSender()
         var samples = 0
+        var positionX: Float = 0
         sender.sample = {
             samples += 1
             var current = sample
             current.captureUs = PosePolicy.now()
+            current.position.x = positionX
             return current
         }
         func pair(_ host: PoseHost, wrongKey: Bool = false) -> (String, String) {
@@ -128,9 +130,12 @@ struct PoseTests {
         precondition(samples == 0)
         sender.start(hasPermission: true)
         wait("first pose") { host.pose != nil }
+        precondition(host.readPose()?.measurement.position.x == 0)
+        positionX = 0.5
+        wait("next reply before calibration confirmation") { host.pose?.measurement.position.x == positionX }
         host.calibrate()
         host.measure(now: PosePolicy.now())
-        precondition(host.statistics.contains("0.000 m") && host.statistics.contains("age p50/p95"))
+        precondition(host.statistics.contains("0.500 m") && host.statistics.contains("age p50/p95"))
         let other = PoseSender()
         other.pair(address: address, key: key)
         wait("second writer refused") { other.phase == .stopped }

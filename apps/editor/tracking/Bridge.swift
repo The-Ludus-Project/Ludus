@@ -1,24 +1,29 @@
 import Foundation
 
-// Synchronous GUI-thread snapshots only. The listener never holds a Qt object.
+// Timestamp replies away from the Qt/Metal presentation loop. Only bounded
+// state changes and snapshots run on this queue. No synchronous socket I/O
+// or callbacks to the GUI. A revoked host cannot publish another snapshot.
+private let hostQueue = DispatchQueue(label: "org.ludus.pose-host", qos: .userInitiated)
 @_cdecl("LudusOpenPoseHost")
 func openPoseHost(_ maxAge: UInt64) -> UnsafeMutableRawPointer {
-    Unmanaged.passRetained(PoseHost(maximumAge: maxAge)).toOpaque()
+    hostQueue.sync {
+        Unmanaged.passRetained(PoseHost(maximumAge: maxAge, queue: hostQueue)).toOpaque()
+    }
 }
 
 @_cdecl("LudusClosePoseHost")
 func closePoseHost(_ handle: UnsafeMutableRawPointer) {
-    Unmanaged<PoseHost>.fromOpaque(handle).takeRetainedValue().end("Revoked.")
+    hostQueue.sync { Unmanaged<PoseHost>.fromOpaque(handle).takeRetainedValue().end("Revoked.") }
 }
 
 @_cdecl("LudusApprovePoseHost")
 func approvePoseHost(_ handle: UnsafeMutableRawPointer) {
-    Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().approve()
+    hostQueue.sync { Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().approve() }
 }
 
 @_cdecl("LudusMarkPoseHost")
 func markPoseHost(_ handle: UnsafeMutableRawPointer) {
-    Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().calibrate()
+    hostQueue.sync { Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().calibrate() }
 }
 
 typealias StatusSink = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>, UInt16,
@@ -29,20 +34,22 @@ typealias PoseSink = @convention(c) (UnsafeMutableRawPointer, UInt64, UInt64, UI
 @_cdecl("LudusReadPoseHost")
 func readPoseHost(_ handle: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer, _ isExtraction: Bool,
                   _ status: StatusSink, _ pose: PoseSink) {
-    let host = Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue()
-    host.checkDeadline()
-    let now = PosePolicy.now()
-    host.expireSample(now: now)
-    if isExtraction { host.measure(now: now) }
-    let port = host.phase == .listening ? (host.port ?? 0) : 0
-    let text = port == 0 ? host.message + host.statistics : host.key
-    text.withCString {
-        status(context, $0, port, host.phase == .approval, host.phase == .ended, host.holds, host.discarded)
+    let (text, port, canApprove, hasEnded, holds, discarded, now, generation, latest) = hostQueue.sync {
+        let host = Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue()
+        host.checkDeadline()
+        let now = PosePolicy.now()
+        host.expireSample(now: now)
+        if isExtraction { host.measure(now: now) }
+        let port = host.phase == .listening ? (host.port ?? 0) : 0
+        let text = port == 0 ? host.message + host.statistics : host.key
+        return (text, port, host.phase == .approval, host.phase == .ended, host.holds,
+                host.discarded, now, host.generation, host.readPose())
     }
-    if let value = host.pose {
+    text.withCString { status(context, $0, port, canApprove, hasEnded, holds, discarded) }
+    if let value = latest {
         let p = value.measurement.position
         let q = value.measurement.rotation
-        pose(context, now, host.generation, value.measurement.origin, value.sequence, value.captureUs,
+        pose(context, now, generation, value.measurement.origin, value.sequence, value.captureUs,
              value.uncertaintyUs, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
     }
 }

@@ -2465,7 +2465,7 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
                                              "camera, or the view saved with \"Set start view\"."));
     connect(goToStartView, &QAction::triggered, preview, [preview]() { static_cast<void>(preview->GoToStartView()); });
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-#    if defined(__APPLE__)
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     QAction* replay = viewMenu->addAction(QStringLiteral("Virtual Camera…"));
 #    else
     QAction* replay = viewMenu->addAction(QStringLiteral("Virtual Camera replay…"));

@@ -3,7 +3,7 @@ import Network
 import Security
 import simd
 
-// Both endpoints run on the main queue. One request buys one replaceable sample.
+// Each endpoint owns one serial queue. One request permits one replaceable sample.
 // The version fixes the role (pose only), framing, units and component order.
 enum PosePolicy {
     static let version = 1
@@ -74,7 +74,7 @@ final class PoseLink {
 
     init(_ connection: NWConnection) { self.connection = connection }
 
-    func start() {
+    func start(on queue: DispatchQueue = .main) {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, !self.isClosed else { return }
             switch state {
@@ -87,7 +87,7 @@ final class PoseLink {
             default: break
             }
         }
-        connection.start(queue: .main)
+        connection.start(queue: queue)
     }
 
     func close() {

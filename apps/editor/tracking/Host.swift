@@ -58,15 +58,24 @@ final class PoseHost {
     private(set) var key = ""
     private(set) var port: UInt16?
     let generation = UInt64.random(in: 1...UInt64.max)
+    private let queue: DispatchQueue
     private let maximumAge: UInt64
+    private var lastRead: Measurement?
     private var mark: Measurement?
     private var ages: [UInt64] = []
     private var nextAge = 0
     private static let capacity = 300
     private(set) var statistics = ""
 
+    // The next network reply can arrive between the GUI reading the
+    // calibration pose and confirming that the camera accepted it.
+    func readPose() -> TimedPose? {
+        lastRead = pose?.measurement
+        return pose
+    }
+
     func calibrate() {
-        mark = pose?.measurement
+        mark = lastRead
         ages.removeAll(keepingCapacity: true)
         nextAge = 0
         statistics = ""
@@ -99,7 +108,8 @@ final class PoseHost {
     private var sequence: UInt64 = 0
     private var peer = ""
 
-    init(maximumAge: UInt64) {
+    init(maximumAge: UInt64, queue: DispatchQueue = .main) {
+        self.queue = queue
         self.maximumAge = maximumAge
         deadline = .now + .seconds(PosePolicy.pairingSeconds)
         key = (0..<PosePolicy.keyBytes).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
@@ -124,7 +134,7 @@ final class PoseHost {
                   self.checkDeadline() else { connection.forceCancel(); return }
             self.accept(connection)
         }
-        listener.start(queue: .main)
+        listener.start(queue: queue)
         checkTimer()
     }
 
@@ -141,7 +151,7 @@ final class PoseHost {
             self.phase = .approval
             self.status = "iPad request from \(self.peer) · Approve only your tracker."
         }
-        candidate.start()
+        candidate.start(on: queue)
     }
 
     @discardableResult
@@ -155,7 +165,7 @@ final class PoseHost {
     }
 
     private func checkTimer() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             if self?.checkDeadline() == true { self?.checkTimer() }
         }
     }
@@ -196,7 +206,7 @@ final class PoseHost {
             }
             self.deadline = .now + .seconds(PosePolicy.idleSeconds)
             self.sequence += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(PosePolicy.pollMilliseconds)) { [weak self] in
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(PosePolicy.pollMilliseconds)) { [weak self] in
                 self?.poll()
             }
         }

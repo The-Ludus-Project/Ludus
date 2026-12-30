@@ -84,6 +84,7 @@
 #endif
 
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
@@ -8443,7 +8444,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     world.GetRenderPreview().SetOrthographic(false);
     world.GetRenderPreview().Zoom(-5);
     REQUIRE(waitForFrame(beforePerspective) == true);
-#    if defined(__APPLE__)
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     const bool shouldTrack = qEnvironmentVariableIsSet("LUDUS_EDITOR_TRACKER_LOOPBACK");
     if (shouldTrack == true)
     {
@@ -8484,7 +8485,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->pixmap().isNull() == false; },
                             TIMEOUT_MILLISECONDS) == true);
-#    if defined(__APPLE__)
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     QProcess tracker;
     if (shouldTrack == true)
     {
@@ -8516,8 +8517,17 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     }
 #    endif
     const QImage first = imageOrNull->pixmap().toImage();
-    REQUIRE(QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
-                            TIMEOUT_MILLISECONDS) == true);
+    const bool hasMoved = QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
+                                          TIMEOUT_MILLISECONDS);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == true && hasMoved == false)
+    {
+        QLabel* statusOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        REQUIRE(statusOrNull != nullptr);
+        FAIL_CHECK(statusOrNull->text().toUtf8().constData());
+    }
+#    endif
+    REQUIRE(hasMoved == true);
     CHECK(world.GetRenderPreview().Navigation() == navigation);
     CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
     CHECK(world.Dirty() == isInitiallyDirty);
@@ -8557,7 +8567,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
         REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
     }
-#    if defined(__APPLE__)
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     if (shouldTrack == true)
     {
         REQUIRE(world.CanUndo() == true);

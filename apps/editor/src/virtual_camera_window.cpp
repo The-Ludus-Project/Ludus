@@ -1,9 +1,11 @@
 #include "internal/virtual_camera.h"
 
+#include <ludus/foundation/base/config.h>
+
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
 #    include "internal/tracker_controls.h"
 #endif
 #include "internal/viewport_object_interaction.h"
@@ -56,7 +58,7 @@ public:
         mStatus->setWordWrap(true);
         mStatus->setTextFormat(Qt::PlainText);
         layout->addWidget(mStatus);
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker = new TrackerControls(*this, inoutPreview, static_cast<uint64>(qHash(mPath)) | 1U);
         layout->addWidget(mTracker);
         QPushButton* restart = new QPushButton(QStringLiteral("Switch to replay from current view"), this);
@@ -110,7 +112,7 @@ private:
 
     void stop()
     {
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Stop();
 #endif
         mTimer.stop();
@@ -123,7 +125,7 @@ private:
 
     void fail(const QString& error)
     {
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Stop();
         mTracker->setEnabled(false);
 #endif
@@ -135,7 +137,7 @@ private:
 
     void start()
     {
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Stop();
         mTracker->setEnabled(true);
         setWindowTitle(QStringLiteral("Virtual Camera · Replay"));
@@ -158,7 +160,7 @@ private:
     {
         foundation::math::Aabb3 boundsWorld;
         const bool hasBounds = mPreview->TryGetSceneBounds(boundsWorld);
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         if (mTracker->IsSelected() == true)
         {
             mPendingShot = mTracker->Sample();
@@ -190,7 +192,7 @@ private:
             close();
             return;
         }
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Refresh();
         if (mTracker->IsSelected() == true)
         {
@@ -227,7 +229,7 @@ private:
             }
             else if (phase == ViewportRasterPhase::Complete)
             {
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
                 // Retire a pending readback after loss, revocation or a rebase.
                 if (mPendingEpoch != mTracker->GetEpoch())
                 {
@@ -246,7 +248,7 @@ private:
                 mPresented = QPixmap::fromImage(mCapture.GetImage());
                 fitImage();
                 mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView));
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
                 if (mTracker->IsSelected() == true)
                 {
                     mTracker->Published(mPendingShot);
@@ -302,7 +304,7 @@ private:
                 return;
             }
         }
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mPendingEpoch = mTracker->GetEpoch();
 #endif
         mPendingView = view;
@@ -319,7 +321,7 @@ private:
     QPixmap mPresented;
     QElapsedTimer mClock;
     QTimer mTimer;
-#if defined(__APPLE__)
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     TrackerControls* mTracker;
     gameplay::camera::CameraSample mPendingShot;
     uint64 mPendingEpoch = 0;
