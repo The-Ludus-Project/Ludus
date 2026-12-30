@@ -52,7 +52,8 @@ for the example of integrating light sampling and continuation in one loop.
 · [Editor exercise](rendering-workflows.md#follow-a-stage-2-binding-from-the-world-to-lusl)
 
 The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
-is available for scene compute. Nested resolution, collections, measurement
+supports [nested role and class resolution](../development/render-graph-authoring.md#resolve-proposals-by-scene-role)
+for scene compute. Collections, measurement
 composition and Editor inspection below remain proposals.
 
 A researcher supplies a second
@@ -78,8 +79,8 @@ alone cannot introduce a new resource kind.
 ### Who decides what runs
 
 The following records describe information exchanged at each boundary.
-They are design notation. Shader manifest v2 implements the single proposal
-choice through an explicit program assignment.
+They are design notation. Shader manifest v2 implements exclusive proposals
+through a program assignment or a class map with versioned dependencies.
 Readers preserve the meaning of existing packages.
 
 | Owner | Decision and output |

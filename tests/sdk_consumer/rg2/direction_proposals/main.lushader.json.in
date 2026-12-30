@@ -143,6 +143,7 @@
       ],
       "scene_interface": {
         "version": 1,
+        "scene_query_providers": ["TriangleScan", "Analytic"],
         "surface_queries": 1,
         "visibility_queries": 0,
         "kernel_linking": "PerProgram"
