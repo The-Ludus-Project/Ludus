@@ -12,6 +12,7 @@
 #include <QLayout>
 #include <QMargins>
 #include <QObject>
+#include <QPainter>
 #include <QPalette>
 #include <QToolButton>
 #include <QVariant>
@@ -151,6 +152,30 @@ void AddGraphPropertiesGrid(QFormLayout& inoutForm, QWidget& inoutRoot)
         inoutRoot.setProperty(GRID_ROOT_PROPERTY, QVariant::fromValue(static_cast<QObject*>(gridOrNull)));
     }
     gridOrNull->Update();
+}
+
+QWidget& MakeGraphPropertiesSeparator(QWidget& inoutParent)
+{
+    class Separator final : public QWidget
+    {
+    public:
+        explicit Separator(QWidget& inoutRoot) : QWidget(&inoutRoot)
+        {
+            setFixedHeight(design::SPACING_EXTRA_SMALL);
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        }
+
+    protected:
+        void paintEvent(QPaintEvent* event) override
+        {
+            static_cast<void>(event);
+            QPainter painter(this);
+            painter.setPen(palette().color(QPalette::Midlight));
+            const int32 y = height() - 1;
+            painter.drawLine(0, y, width() - 1, y);
+        }
+    };
+    return *new Separator(inoutParent);
 }
 
 void AddGraphPropertiesHelp(QFormLayout& inoutForm, QLabel& inoutHelp)

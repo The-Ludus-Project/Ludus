@@ -837,10 +837,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mGraphSummary->setWordWrap(true);
     mGraphSummary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mGraphSummary->setForegroundRole(QPalette::PlaceholderText);
-    QFrame* summarySeparator = new QFrame(mInspector);
+    QWidget* summarySeparator = &MakeGraphPropertiesSeparator(*mInspector);
     summarySeparator->setObjectName(QStringLiteral("renderGraphSummarySeparator"));
-    summarySeparator->setFrameShape(QFrame::HLine);
-    summarySeparator->setFrameShadow(QFrame::Plain);
     inspectorLayout->addWidget(summarySeparator);
     inspectorLayout->addWidget(mGraphSummary);
     mNodeTools->setObjectName(QStringLiteral("renderGraphNodeTools"));

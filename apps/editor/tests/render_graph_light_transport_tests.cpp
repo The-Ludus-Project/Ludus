@@ -633,6 +633,9 @@ TEST_CASE("Graph properties headers keep their position and chevron side when ex
 
     properties.resize(NARROW_PROPERTIES_WIDTH, PROPERTIES_HEIGHT);
     settle();
+    INFO("panel " << panel->width() << ", viewport " << inspectorOrNull->viewport()->width() << ", minimum "
+                  << panel->minimumSizeHint().width() << "/" << panel->minimumWidth() << ", vertical scrollbar "
+                  << inspectorOrNull->verticalScrollBar()->isVisible());
     CHECK(inspectorOrNull->horizontalScrollBar()->maximum() == 0);
     CHECK(settingsOrNull->width() == modesOrNull->width());
     CHECK(getX(*settingsOrNull) == panel->layout()->contentsMargins().left());
