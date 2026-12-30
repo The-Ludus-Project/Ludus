@@ -48,6 +48,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QPersistentModelIndex>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -57,6 +58,8 @@
 #include <QSignalSpy>
 #include <QSize>
 #include <QSortFilterProxyModel>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
 #include <QSysInfo>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -1058,11 +1061,18 @@ TEST_CASE("The content browser lists cooked scene assets with thumbnails, chips 
     search->setText(QStringLiteral("nothing like this"));
     CHECK(table->model()->rowCount() == 0);
     CHECK(noMatches->isVisibleTo(&workspace) == true);
-    search->clear();
-    textures->click();
-    materials->click();
+    CHECK(noMatches->text().contains(QStringLiteral("7 assets")) == true);
+    // One action undoes the search and both chips, and hides itself with the message.
+    QPushButton* showAll = workspace.findChild<QPushButton*>(QStringLiteral("contentShowAll"));
+    REQUIRE(showAll != nullptr);
+    REQUIRE(showAll->isVisible() == true);
+    showAll->click();
+    CHECK(search->text().isEmpty() == true);
+    CHECK(textures->isChecked() == false);
+    CHECK(materials->isChecked() == false);
     CHECK(table->model()->rowCount() == 7);
     CHECK(noMatches->isVisibleTo(&workspace) == false);
+    CHECK(showAll->isVisible() == false);
 
     // Recooking the texture publishes a new key; the browser refreshes and the old thumbnail is not shown.
     WriteSceneProject(root.path(), QStringLiteral("checker2"));
@@ -1174,6 +1184,67 @@ TEST_CASE("Queued imports show overall progress, keep failures readable and retr
         CHECK(table->model()->index(row, 0).data(CONTENT_FAILED_ROLE).toBool() == false);
     }
     CHECK(workspace.RetryImport(QStringLiteral("source/bad")) == false);
+    workspace.Shutdown();
+    CHECK(workspace.Finished());
+}
+
+TEST_CASE("A failed import stays marked in a dock too narrow for the Status column",
+          "[editor][content][widget][layout]")
+{
+    constexpr int32 NARROW_WIDTH = 220;
+    // Name and Type fit here; Status does not.
+    constexpr int32 TYPE_ONLY_WIDTH = 340;
+    constexpr int32 WIDE_WIDTH = 900;
+    constexpr int32 DOCK_HEIGHT = 560;
+    QTemporaryDir root;
+    QTemporaryDir exported;
+    ContentWorkspace workspace;
+    workspace.SetProject(root.path(), 1);
+    Wait(workspace);
+    REQUIRE(workspace.QueueImport(WriteExportedWav(exported, 500), QStringLiteral("source/good")) == true);
+    REQUIRE(workspace.QueueImport(WriteBrokenWav(exported), QStringLiteral("source/bad")) == true);
+    Wait(workspace);
+    QTableView* table = workspace.findChild<QTableView*>(QStringLiteral("contentTable"));
+    REQUIRE(table != nullptr);
+    const QStringList ids = GetVisibleIds(*table);
+    const int32 badRow = static_cast<int32>(ids.indexOf(QStringLiteral("source/bad")));
+    const int32 goodRow = static_cast<int32>(ids.indexOf(QStringLiteral("source/good")));
+    REQUIRE(badRow >= 0);
+    REQUIRE(goodRow >= 0);
+
+    // Paint each Name cell as the view does, over the same background and without its text or selection.
+    const auto paintIcon = [table](int32 row) {
+        const QModelIndex index = table->model()->index(row, static_cast<int>(ContentColumn::Name));
+        QImage image(CONTENT_THUMBNAIL_SIZE, CONTENT_THUMBNAIL_SIZE, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QStyleOptionViewItem option;
+        option.initFrom(table);
+        option.widget = table;
+        option.state = QStyle::State_Enabled;
+        option.rect = image.rect();
+        option.decorationSize = table->iconSize();
+        option.showDecorationSelected = false;
+        QPainter painter(&image);
+        table->itemDelegateForIndex(index)->paint(&painter, option, index);
+        return image;
+    };
+    const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    for (const int32 width : {NARROW_WIDTH, TYPE_ONLY_WIDTH, WIDE_WIDTH})
+    {
+        CAPTURE(width);
+        workspace.resize(width, DOCK_HEIGHT);
+        workspace.show();
+        QApplication::processEvents();
+        if (captures.isEmpty() == false)
+        {
+            REQUIRE(workspace.grab().save(captures + QStringLiteral("-content-failed-%1.png").arg(width)) == true);
+        }
+        const bool isStatusHidden = table->isColumnHidden(static_cast<int>(ContentColumn::Status));
+        CHECK(isStatusHidden == (width != WIDE_WIDTH));
+        // Both rows are audio sources, so their icons differ only by the failure mark. A wide dock marks Status.
+        CHECK((paintIcon(badRow) != paintIcon(goodRow)) == isStatusHidden);
+    }
+    workspace.DismissFailure(QStringLiteral("source/bad"));
     workspace.Shutdown();
     CHECK(workspace.Finished());
 }

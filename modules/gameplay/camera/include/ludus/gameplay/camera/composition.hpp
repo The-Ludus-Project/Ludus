@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
 namespace ludus::gameplay::camera
@@ -46,6 +47,8 @@ struct CameraFramingTarget final
     foundation::math::Vector3d CenterWorld{};
     /// Finite nonnegative radius in world units. Zero identifies a point target.
     foundation::float32 Radius = 0;
+    /// Exact memberwise comparison.
+    [[nodiscard]] friend constexpr bool operator==(const CameraFramingTarget&, const CameraFramingTarget&) = default;
 };
 
 /// Result of projecting the input group from the accepted stable camera.
@@ -59,11 +62,26 @@ enum class CameraFramingStatus : foundation::uint8
     FramingLimited,
 };
 
+/// What kept a FramingLimited view from fitting, so a caller can name the value to change.
+enum class CameraFramingLimit : foundation::uint8
+{
+    /// Framing was disabled or the view fits.
+    None,
+    /// The authored maximum dolly and lens limit together leave no fitting view.
+    AuthoredLimits,
+    /// The finite far plane ended the retreat before the authored maximum dolly.
+    FarPlane,
+    /// The composed view fitted, and the collision correction moved the eye away from it.
+    Collision,
+};
+
 /// Image-space evidence measured after base collision and before presentation effects.
 struct CameraFramingTrace final
 {
     /// Whether the accepted stable view fits the target group.
     CameraFramingStatus Status = CameraFramingStatus::Disabled;
+    /// Cause of FramingLimited; None for every other status.
+    CameraFramingLimit Limit = CameraFramingLimit::None;
     /// The authored safe rectangle used to evaluate the accepted view.
     CameraFramingRectangle SafeRectangle{};
     /// Whether bounds and residual could be projected (all target bounds are in front of the eye).
@@ -72,6 +90,10 @@ struct CameraFramingTrace final
     CameraFramingRectangle ProjectedBounds{};
     /// Projected group center minus the authored composition point, in normalized framebuffer coordinates.
     foundation::math::Vector2 CompositionResidual{};
+    /// Number of leading TargetBounds entries that are valid: the submitted count, or zero without a projection.
+    foundation::usize TargetCount = 0;
+    /// Conservative projected bounds of each target, in submission order. Their union is ProjectedBounds.
+    foundation::StaticArray<CameraFramingRectangle, MAX_CAMERA_FRAMING_TARGETS> TargetBounds{};
 };
 
 /// Number of simultaneously stored camera-only impulses per director.

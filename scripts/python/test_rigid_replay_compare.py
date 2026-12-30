@@ -32,13 +32,18 @@ class RigidReplayCompareTest(unittest.TestCase):
         self.assertFalse(is_passing)
         self.assertIn("worst=tick=15 body=ball", lines[0])
 
-    def test_contact_bodies_use_the_settling_tolerance(self):
-        first = make_run(body="stack-top")
-        is_passing, lines = rigid_replay_compare.compare(first, make_run(y=1.001, vy=-2.01, body="stack-top"))
+    def test_contact_bodies_allow_rounding_and_reject_drift_in_either_quantity(self):
+        first = make_run(body="stack-top", y=0.0, vy=0.0)
+        rounded = make_run(body="stack-top", y=1.0e-9, vy=-1.0e-9)
+        is_passing, lines = rigid_replay_compare.compare(first, rounded)
         self.assertTrue(is_passing)
-        self.assertIn("contact max-position-difference=1.000e-03", lines[1])
-        is_passing, _ = rigid_replay_compare.compare(first, make_run(y=1.01, body="stack-top"))
-        self.assertFalse(is_passing)
+        self.assertIn("contact max-position-difference=1.000e-09", lines[1])
+        for y, vy in ((2.0e-9, 0.0), (0.0, -2.0e-9)):
+            with self.subTest(y=y, vy=vy):
+                drift = make_run(body="stack-top", y=y, vy=vy)
+                is_passing, lines = rigid_replay_compare.compare(first, drift)
+                self.assertFalse(is_passing)
+                self.assertIn("worst=tick=15 body=stack-top", lines[1])
 
     def test_missing_sample_is_reported_unavailable(self):
         is_passing, lines = rigid_replay_compare.compare(make_run(), make_run(ticks=(15,)))

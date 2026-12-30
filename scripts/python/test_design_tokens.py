@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -121,20 +122,57 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual(viewport["dark"], viewport["light"])
 
 
+def displayed_variables(css: str, appearance: str, is_high_contrast: bool) -> dict[str, str]:
+    """Custom properties a browser applies from the generated ``css``: later matching blocks win."""
+    matching = {f"(prefers-color-scheme: {appearance})"}
+    if is_high_contrast:
+        matching.add("(prefers-contrast: more)")
+    variables = {}
+    blocks = re.findall(r"(?:@media ([^{]+) \{\s*)?:root \{([^}]*)\}", css)
+    for query, body in blocks:
+        if all(condition in matching for condition in query.split(" and ") if condition):
+            variables.update(re.findall(r"(--[\w-]+): ([^;]+);", body))
+    return variables
+
+
 class ConsumerTests(unittest.TestCase):
     def setUp(self):
         self.document = design_tokens.load()
 
     def test_browser_stylesheet_carries_the_current_tokens(self):
         stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")
-        self.assertTrue(design_tokens.stylesheet_is_current(self.document, stylesheet),
+        self.assertTrue(design_tokens.stylesheet_is_current(design_tokens.render_css(self.document), stylesheet),
                         "run python3 scripts/python/design_tokens.py --write")
 
     def test_stale_stylesheet_is_detected(self):
-        stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")
-        stale = stylesheet.replace(self.document["colours"]["surface.workspace"]["dark"], "#000000", 1)
-        self.assertFalse(design_tokens.stylesheet_is_current(self.document, stale))
-        self.assertFalse(design_tokens.stylesheet_is_current(self.document, "body {}"))
+        for path, render in design_tokens.STYLESHEETS:
+            with self.subTest(stylesheet=path.name):
+                stylesheet = path.read_text(encoding="utf-8")
+                block = render(self.document)
+                stale = stylesheet.replace(self.document["colours"]["accent.primary"]["dark"], "#000000", 1)
+                self.assertNotEqual(stale, stylesheet)
+                self.assertFalse(design_tokens.stylesheet_is_current(block, stale))
+                self.assertFalse(design_tokens.stylesheet_is_current(block, "body {}"))
+
+    def test_wiki_stylesheet_carries_the_current_tokens(self):
+        stylesheet = design_tokens.WIKI_STYLESHEET.read_text(encoding="utf-8")
+        self.assertTrue(design_tokens.stylesheet_is_current(design_tokens.render_wiki_css(self.document), stylesheet),
+                        "run python3 scripts/python/design_tokens.py --write")
+        # The header keeps the Block's charcoal, which is brand artwork rather than a theme token.
+        hand_written = stylesheet[stylesheet.index(design_tokens.END_MARKER):]
+        for line in hand_written.splitlines():
+            if "--md-primary-fg-color" not in line:
+                self.assertNotRegex(line, r"#[0-9a-fA-F]{6}\b")
+
+    def test_wiki_accent_reads_on_the_material_surfaces(self):
+        # Page, code and table surfaces of the pinned Material for MkDocs theme.
+        surfaces = {design_tokens.LIGHT: ("#ffffff", "#f5f5f5"), design_tokens.DARK: ("#1e2129", "#272a35")}
+        for appearance, backgrounds in surfaces.items():
+            for is_high_contrast, minimum in ((False, 4.5), (True, 7)):
+                accent = design_tokens.colour(self.document, "accent.primary", appearance, is_high_contrast)
+                for background in backgrounds:
+                    with self.subTest(appearance=appearance, background=background, high=is_high_contrast):
+                        self.assertGreaterEqual(design_tokens.contrast_ratio(accent, background), minimum)
 
     def test_browser_stylesheet_uses_variables_not_literals(self):
         stylesheet = design_tokens.BROWSER_STYLESHEET.read_text(encoding="utf-8")
@@ -150,6 +188,23 @@ class ConsumerTests(unittest.TestCase):
     def test_css_variable_names(self):
         self.assertEqual(design_tokens.css_variable("surface.workspace"), "--ludus-surface-workspace")
         self.assertEqual(design_tokens.css_variable("accent.onPrimary"), "--ludus-accent-on-primary")
+
+    def test_browser_displays_the_colours_that_contrast_checks_use(self):
+        for replaced in design_tokens.APPEARANCES:
+            # A colour replaced in one appearance only must not reach the other one.
+            document = json.loads(json.dumps(self.document))
+            name = "selection.amber"
+            document["highContrast"][replaced][name] = "#123456"
+            for source in (self.document, document):
+                css = design_tokens.render_css(source)
+                for appearance in design_tokens.APPEARANCES:
+                    for is_high_contrast in (False, True):
+                        with self.subTest(replaced=replaced, appearance=appearance, high=is_high_contrast):
+                            displayed = displayed_variables(css, appearance, is_high_contrast)
+                            expected = {design_tokens.css_variable(key):
+                                        design_tokens.colour(source, key, appearance, is_high_contrast)
+                                        for key in source["colours"]}
+                            self.assertEqual({key: displayed.get(key) for key in expected}, expected)
 
     def test_init_palettes_come_from_the_tokens(self):
         for appearance, palette in init_theme.PALETTES.items():

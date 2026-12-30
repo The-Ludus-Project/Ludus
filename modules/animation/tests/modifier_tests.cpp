@@ -95,6 +95,62 @@ TEST_CASE("Aim respects offset, swing, twist, weight and singular inputs", "[ani
     REQUIRE(rig.Run(input).Result == SolveResult::Unreachable);
 }
 
+TEST_CASE("Weighted aim follows the same swing arc for either roll direction", "[animation][modifiers]")
+{
+    Rig rig;
+    const ModifierSlot head{0, true};
+    PoseModifier aim{ .Id = 1, .Kind = ModifierKind::Aim, .Joints = {&head, 1} };
+    rig.Prepare(aim);
+    ModifierInput input{ .TargetWorld = { .Translation = Y } };
+    for (const float32 sign : {-1.0F, 1.0F})
+    {
+        input.PoleWorld = Z * sign;
+        for (const float32 weight : {0.0F, 0.5F, 1.0F})
+        {
+            input.Weight = weight;
+            const ModifierReport report = rig.Run(input);
+            const math::Affine3& joint = rig.Component.GetJoints()[0];
+            const float32 angle = QUARTER_TURN * weight;
+            const Vector3 forward{math::Cos(angle), math::Sin(angle), 0};
+            const Vector3 up = Cross(Z, forward) * math::Cos(angle) + input.PoleWorld * math::Sin(angle);
+            CHECK(Length(joint.Columns[0] - forward) < ERROR_LIMIT);
+            CHECK(Length(joint.Columns[1] - up) < ERROR_LIMIT);
+            CHECK(math::Abs(report.AngleError - (QUARTER_TURN - angle)) < ERROR_LIMIT);
+        }
+    }
+    aim.Settings.SwingLimit = QUARTER_TURN * 0.5F;
+    aim.Settings.TwistLimit = 0.5F;
+    rig.Prepare(aim);
+    input.PoleWorld = Z;
+    input.Weight = 0.5F;
+    const ModifierReport limited = rig.Run(input);
+    CHECK(math::Abs(limited.AngleError - (QUARTER_TURN - aim.Settings.SwingLimit * input.Weight)) < ERROR_LIMIT);
+    CHECK(math::Abs(rig.Component.GetJoints()[0].Columns[1].Z - math::Sin(aim.Settings.TwistLimit * input.Weight)) <
+          ERROR_LIMIT);
+}
+
+TEST_CASE("Weighted aim swings the offset target point under a rotated parent", "[animation][modifiers]")
+{
+    Rig rig;
+    const ModifierSlot head{1, true};
+    PoseModifier aim{ .Id = 1, .Kind = ModifierKind::Aim, .Joints = {&head, 1} };
+    aim.Settings.OffsetLocal = Y;
+    const math::Quaternion parent = MakeRotation(X, QUARTER_TURN);
+    REQUIRE(rig.Authored.TrySetJoint(0, { .Rotation = parent }) == AnimationStatus::Success);
+    rig.Prepare(aim);
+    const Vector3 origin = Rotate(parent, rig.Authored.GetJoints()[1].Translation);
+    const Vector3 target = origin + Rotate(parent, Y - X);
+    ModifierInput input{ .Weight = 0.5F, .TargetWorld = { .Translation = target }, .PoleWorld = Rotate(parent, Z) };
+    rig.Run(input);
+    // The offset point X + Y swings to -X + Y. Halfway it lies on parent-space +Y.
+    const Vector3 point = aim.Settings.OffsetLocal + X;
+    const Vector3 midpoint = origin + Rotate(parent, Y * math::Sqrt(2.0F));
+    CHECK(Length(TransformPoint(rig.Component.GetJoints()[1], point) - midpoint) < ERROR_LIMIT);
+    input.Weight = 1;
+    CHECK(rig.Run(input).AngleError < ERROR_LIMIT);
+    CHECK(Length(TransformPoint(rig.Component.GetJoints()[1], point) - target) < ERROR_LIMIT);
+}
+
 TEST_CASE("An offset aim ray can reach a tangent point in front of its local origin", "[animation][modifiers]")
 {
     Rig rig;

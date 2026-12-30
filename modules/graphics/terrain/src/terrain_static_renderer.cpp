@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
+#include "internal/terrain_device_status.h"
 #include "renderer_terrain_static_slots.h"
 
 #include <cstring>
@@ -20,41 +21,15 @@ using namespace foundation;
 namespace content_terrain = content::terrain;
 namespace slots = ludus::shaders::renderer_terrain_static::slots;
 namespace locations = ludus::shaders::renderer_terrain_static::locations;
-namespace
+using internal::DestroyHandle;
+using internal::GetBytes;
+using internal::IsAccepted;
+using internal::ToTerrainStatus;
+namespace internal
 {
-using Status = rhi::RasterStatus;
-constexpr usize CHANNELS = content_terrain::TERRAIN_PATCH_MATERIAL_CHANNELS;
-constexpr uint32 NO_MATERIAL = ~uint32{0};
-constexpr usize ATTRIBUTE_COUNT = 4;
-constexpr usize EXPECTED_BINDING_COUNT = 7;
-constexpr usize MATRIX_FLOATS = 16;
-constexpr usize VECTOR_FLOATS = 4;
-/// AnchorToClip, SunDirection, SunColor, AmbientColor and GridAnchorAnchor, as renderer_terrain_static.lusl declares.
-constexpr usize VIEW_VECTORS = 4;
-constexpr usize VIEW_FLOATS = MATRIX_FLOATS + VIEW_VECTORS * VECTOR_FLOATS;
-constexpr usize INDICES_PER_TRIANGLE = 3;
-constexpr usize VIEW_BYTES = VIEW_FLOATS * sizeof(float32);
-constexpr usize PALETTE_BYTES = VECTOR_FLOATS * sizeof(float32);
-constexpr usize FALLBACK_TEXEL_BYTES = 4;
-constexpr uint8 FALLBACK_TEXEL_VALUE = 255;
-/// Shaders and layout the pipeline waits for.
-constexpr usize PIPELINE_DEPENDENCY_COUNT = 3;
-/// Pipeline, sampler and fallback view that must be Ready before a revision can publish.
-constexpr usize CREATED_OBJECT_COUNT = 3;
-
-[[nodiscard]] bool IsAccepted(Status status) noexcept
+TerrainRenderStatus ToTerrainStatus(rhi::RasterStatus status) noexcept
 {
-    return status == Status::Ready || status == Status::Pending;
-}
-
-/// A status that a later poll may turn Ready.
-[[nodiscard]] bool IsPending(Status status) noexcept
-{
-    return status == Status::Pending || status == Status::NotReady;
-}
-
-[[nodiscard]] TerrainRenderStatus ToTerrainStatus(Status status) noexcept
-{
+    using Status = rhi::RasterStatus;
     switch (status)
     {
         case Status::Ready:
@@ -80,18 +55,36 @@ constexpr usize CREATED_OBJECT_COUNT = 3;
     }
     return TerrainRenderStatus::DeviceFailure;
 }
-
-/// Release a handle; a null handle is rejected as InvalidHandle and left unchanged, which is harmless here.
-template <typename HandleType>
-void DestroyHandle(rhi::DeviceHandle device, HandleType& inoutHandle) noexcept
+} // namespace internal
+namespace
 {
-    static_cast<void>(rhi::Destroy(device, inoutHandle));
-    inoutHandle = {};
-}
+using Status = rhi::RasterStatus;
+constexpr usize CHANNELS = content_terrain::TERRAIN_PATCH_MATERIAL_CHANNELS;
+constexpr uint32 NO_MATERIAL = ~uint32{0};
+constexpr uint32 NO_GROUP = ~uint32{0};
+/// Largest page-relative first vertex an indirect command can hold.
+constexpr uint32 MAX_BASE_VERTEX = ~uint32{0} >> 1;
+constexpr usize ATTRIBUTE_COUNT = 4;
+constexpr usize EXPECTED_BINDING_COUNT = 7;
+constexpr usize MATRIX_FLOATS = 16;
+constexpr usize VECTOR_FLOATS = 4;
+/// AnchorToClip, SunDirection, SunColor, AmbientColor and GridAnchorAnchor, as renderer_terrain_static.lusl declares.
+constexpr usize VIEW_VECTORS = 4;
+constexpr usize VIEW_FLOATS = MATRIX_FLOATS + VIEW_VECTORS * VECTOR_FLOATS;
+constexpr usize INDICES_PER_TRIANGLE = 3;
+constexpr usize VIEW_BYTES = VIEW_FLOATS * sizeof(float32);
+constexpr usize PALETTE_BYTES = VECTOR_FLOATS * sizeof(float32);
+constexpr usize FALLBACK_TEXEL_BYTES = 4;
+constexpr uint8 FALLBACK_TEXEL_VALUE = 255;
+/// Shaders and layout the pipeline waits for.
+constexpr usize PIPELINE_DEPENDENCY_COUNT = 3;
+/// Pipeline, sampler and fallback view that must be Ready before a revision can publish.
+constexpr usize CREATED_OBJECT_COUNT = 3;
 
-[[nodiscard]] BorrowedView<const uint8> GetBytes(const void* data, usize size) noexcept
+/// A status that a later poll may turn Ready.
+[[nodiscard]] bool IsPending(Status status) noexcept
 {
-    return {static_cast<const uint8*>(data), size};
+    return status == Status::Pending || status == Status::NotReady;
 }
 
 /// The recipe's expected binding kinds, by generated slot.
@@ -271,6 +264,17 @@ HasInput(const rhi::RasterShaderDescription& vertex, uint32 location, rhi::Raste
     }
     return TerrainRenderStatus::Success;
 }
+/// Most patches one indirect draw may hold, or zero when the device cannot offset indirect draws.
+[[nodiscard]] uint32 GetMaximumCommands(rhi::DeviceHandle device) noexcept
+{
+    rhi::DeviceInfo info;
+    if (rhi::GetDeviceInfo(device, info) != rhi::DeviceStatus::Ready || info.Enabled.IndirectRendering == false ||
+        info.Profile.Indirect.HasDrawOffsets == false)
+    {
+        return 0;
+    }
+    return info.Profile.Indirect.MaxCommandsPerDraw;
+}
 } // namespace
 
 TerrainStaticRenderer::~TerrainStaticRenderer() noexcept
@@ -335,6 +339,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryCreate(rhi::DeviceHandle device,
     state.IsCreated = true;
     state.Target = description.Target;
     state.DepthCompare = description.DepthCompare;
+    state.MaximumCommands = GetMaximumCommands(device);
     const auto fail = [&](TerrainRenderStatus status) noexcept {
         candidate.Destroy(device);
         return status;
@@ -516,6 +521,7 @@ void TerrainStaticRenderer::destroyRevision(rhi::DeviceHandle device, Revision& 
         DestroyHandle(device, buffer);
     }
     DestroyHandle(device, inoutRevision.Indices);
+    destroyCut(device, inoutRevision.Cut);
     inoutRevision = {};
 }
 
@@ -715,7 +721,7 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
 
     // Fixed detail keeps its single canonical pattern. Adaptive draws cache the
     // stitch patterns once all patches have been measured from these same vertices.
-    Array<uint16> indices;
+    Array<uint16>& indices = candidate.FixedIndices;
     Array<TerrainLodPatch> measured;
     if (input.ShouldSelectDetail == true)
     {
@@ -744,7 +750,8 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     // Prepare each page's patches into one vertex buffer.
     const usize patchBytes = grid.VerticesPerPatch * TERRAIN_VERTEX_STRIDE_BYTES;
     usize pageBytes = 0;
-    if (TryMultiply(patchesPerPage, patchBytes, pageBytes) == false || pageBytes > capabilities.MaxBufferSize)
+    if (TryMultiply(patchesPerPage, patchBytes, pageBytes) == false || pageBytes > capabilities.MaxBufferSize ||
+        patchesPerPage * grid.VerticesPerPatch > static_cast<usize>(MAX_BASE_VERTEX))
     {
         return fail(TerrainRenderStatus::CapacityExceeded);
     }
@@ -763,22 +770,11 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
     {
         return fail(TerrainRenderStatus::AllocationFailed);
     }
-    // Counting sort of the draws by palette, so Record binds each palette once.
-    Array<usize> nextDraw;
-    if (nextDraw.TryResize(distinct.GetSize(), 0) == false)
+    // The current page's draw group per palette.
+    Array<uint32> pageGroups;
+    if (pageGroups.TryResize(distinct.GetSize(), NO_GROUP) == false)
     {
         return fail(TerrainRenderStatus::AllocationFailed);
-    }
-    for (const uint32 palette : patchPalettes)
-    {
-        ++nextDraw[palette];
-    }
-    usize first = 0;
-    for (usize& slot : nextDraw)
-    {
-        const usize count = slot;
-        slot = first;
-        first += count;
     }
     Array<TerrainVertex> vertices;
     if (vertices.TryResize(patchesPerPage * grid.VerticesPerPatch) == false)
@@ -811,6 +807,10 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         maximumError = math::Max(maximumError, record.MaximumErrorMetres);
         const usize pageColumn = static_cast<usize>(record.Address.X - layout.FirstPage.X);
         const usize pageRow = static_cast<usize>(record.Address.Z - layout.FirstPage.Z);
+        for (uint32& group : pageGroups)
+        {
+            group = NO_GROUP;
+        }
         for (uint32 patchRow = 0; patchRow < grid.PatchesPerPageAxis; ++patchRow)
         {
             for (uint32 patchColumn = 0; patchColumn < grid.PatchesPerPageAxis; ++patchColumn)
@@ -857,13 +857,23 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
                         return fail(detailStatus);
                     }
                 }
-                candidate.Draws[input.ShouldSelectDetail == true ? revisionPatch : nextDraw[palette]] =
+                if (pageGroups[palette] == NO_GROUP)
                 {
-                    .Page = static_cast<uint32>(pageIndex),
-                    .Palette = palette,
-                    .VertexOffset = localPatch * patchBytes,
+                    pageGroups[palette] = static_cast<uint32>(candidate.Groups.GetSize());
+                    if (candidate.Groups.TryAdd(
+                    {
+                        .Page = static_cast<uint32>(pageIndex),
+                        .Palette = palette,
+                    }) == false)
+                    {
+                        return fail(TerrainRenderStatus::AllocationFailed);
+                    }
+                }
+                candidate.Draws[revisionPatch] =
+                {
+                    .Group = pageGroups[palette],
+                    .FirstVertex = static_cast<uint32>(localPatch * grid.VerticesPerPatch),
                 };
-                ++nextDraw[palette];
             }
         }
         const Status status = rhi::CreateBuffer(device,
@@ -901,19 +911,33 @@ TerrainRenderStatus TerrainStaticRenderer::TryLoadRevision(rhi::DeviceHandle dev
         return fail(ToTerrainStatus(indexStatus));
     }
     candidate.IndexCount = static_cast<uint32>(grid.IndicesPerPatch);
+    candidate.PatternIndexCount = static_cast<uint32>(patterns.GetSize());
     candidate.VertexCount = static_cast<uint32>(grid.VerticesPerPatch);
+    candidate.PageVertexCount = static_cast<uint32>(patchesPerPage * grid.VerticesPerPatch);
+    if (input.ShouldSelectDetail == false)
+    {
+        // Every view draws the same patches, so the draws are part of the revision.
+        const TerrainRenderStatus built =
+            buildCut(device, candidate, mState.MaximumCommands, mState.Scratch, candidate.Cut);
+        if (built != TerrainRenderStatus::Success)
+        {
+            return fail(built);
+        }
+    }
     candidate.Statistics =
     {
         .Pages = pageCount,
         .Patches = patchCount,
+        .Draws = candidate.Cut.Packets.GetSize(),
         .Palettes = distinct.GetSize(),
         .Triangles = patchCount * (grid.IndicesPerPatch / INDICES_PER_TRIANGLE),
         .VertexBytes = vertexBytes,
         .IndexBytes = indexBytes,
+        .DrawBytes = candidate.Cut.Bytes,
         .MaximumHeightErrorMetres = maximumError,
     };
-    // The newest candidate wins; sets built for an older candidate no longer match.
-    destroySets(device, mState.CandidateSets);
+    // The newest candidate wins; sets and draws built for an older candidate no longer match.
+    discardCandidateDraws(device);
     destroyRevision(device, mState.Candidate);
     mState.Candidate = Move(candidate);
     return TerrainRenderStatus::Success;
@@ -965,7 +989,7 @@ TerrainRenderStatus TerrainStaticRenderer::TrySetView(rhi::DeviceHandle device, 
     {
         return ToTerrainStatus(status);
     }
-    destroySets(device, mState.CandidateSets);
+    discardCandidateDraws(device);
     DestroyHandle(device, mState.CandidateView);
     mState.CandidateView = uniform;
     mState.CandidateCamera = view;
@@ -995,6 +1019,21 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
     Revision& revision = hasCandidateRevision == true ? state.Candidate : state.Published;
     const rhi::BufferHandle view = hasCandidateView == true ? state.CandidateView : state.PublishedView;
 
+    // Select before waiting for the uploads, so that the cut's own buffer adds no further frame of latency.
+    const bool isAdaptive = revision.Detail.GetIndices().IsEmpty() == false;
+    if (isAdaptive == true && view != rhi::BufferHandle{} && state.HasCandidateCut == false)
+    {
+        const TerrainRenderStatus selected =
+            selectCandidateCut(device,
+                               revision,
+                               hasCandidateView == true ? state.CandidateCamera : state.PublishedCamera);
+        if (selected != TerrainRenderStatus::Success)
+        {
+            discardCandidates(device);
+            return selected;
+        }
+    }
+
     // Every buffer the next published state reads must be Ready before its binding sets can exist. A failure
     // outranks pending work, which outranks readiness.
     TerrainRenderStatus buffers = TerrainRenderStatus::Success;
@@ -1021,6 +1060,14 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
         {
             accumulate(rhi::GetStatus(device, palette.Uniform));
         }
+        if (revision.Cut.Bytes != 0)
+        {
+            accumulate(rhi::GetStatus(device, revision.Cut.Buffer));
+        }
+    }
+    if (state.HasCandidateCut == true && state.CandidateCut.Bytes != 0)
+    {
+        accumulate(rhi::GetStatus(device, state.CandidateCut.Buffer));
     }
     if (hasCandidateView == true)
     {
@@ -1057,35 +1104,50 @@ TerrainRenderStatus TerrainStaticRenderer::Poll(rhi::DeviceHandle device) noexce
         }
         return sets;
     }
-    if (revision.Detail.GetIndices().IsEmpty() == false)
-    {
-        const TerrainView& camera = hasCandidateView == true ? state.CandidateCamera : state.PublishedCamera;
-        math::Matrix4 anchorToClip = camera.AnchorToClip;
-        if (camera.GridAnchorAnchor != math::Vector3{})
-        {
-            constexpr usize TRANSLATION_COLUMN = 3;
-            anchorToClip.Columns[TRANSLATION_COLUMN] = camera.AnchorToClip.Columns[TRANSLATION_COLUMN] -
-                                                       camera.AnchorToClip.Columns[0] * camera.GridAnchorAnchor.X -
-                                                       camera.AnchorToClip.Columns[1] * camera.GridAnchorAnchor.Y -
-                                                       camera.AnchorToClip.Columns[2] * camera.GridAnchorAnchor.Z;
-        }
-        const TerrainRenderStatus selected = revision.Detail.TrySelect(anchorToClip, camera.Lod);
-        if (selected != TerrainRenderStatus::Success)
-        {
-            discardCandidates(device);
-            return selected;
-        }
-        revision.Statistics.Lod = revision.Detail.GetStatistics();
-        revision.Statistics.Patches = revision.Detail.GetDraws().GetSize();
-        revision.Statistics.Triangles = revision.Statistics.Lod.Triangles;
-    }
     publish(device);
     return state.Published.Draws.IsEmpty() == false ? TerrainRenderStatus::Success : TerrainRenderStatus::NotReady;
 }
 
-void TerrainStaticRenderer::discardCandidates(rhi::DeviceHandle device) noexcept
+TerrainRenderStatus TerrainStaticRenderer::selectCandidateCut(rhi::DeviceHandle device,
+                                                              Revision& inoutRevision,
+                                                              const TerrainView& camera) noexcept
+{
+    State& state = mState;
+    math::Matrix4 anchorToClip = camera.AnchorToClip;
+    if (camera.GridAnchorAnchor != math::Vector3{})
+    {
+        constexpr usize TRANSLATION_COLUMN = 3;
+        anchorToClip.Columns[TRANSLATION_COLUMN] = camera.AnchorToClip.Columns[TRANSLATION_COLUMN] -
+                                                   camera.AnchorToClip.Columns[0] * camera.GridAnchorAnchor.X -
+                                                   camera.AnchorToClip.Columns[1] * camera.GridAnchorAnchor.Y -
+                                                   camera.AnchorToClip.Columns[2] * camera.GridAnchorAnchor.Z;
+    }
+    const TerrainRenderStatus selected = inoutRevision.Detail.TrySelect(anchorToClip, camera.Lod);
+    if (selected != TerrainRenderStatus::Success)
+    {
+        return selected;
+    }
+    const TerrainRenderStatus built =
+        buildCut(device, inoutRevision, state.MaximumCommands, state.Scratch, state.CandidateCut);
+    if (built != TerrainRenderStatus::Success)
+    {
+        return built;
+    }
+    state.CandidateLod = inoutRevision.Detail.GetStatistics();
+    state.HasCandidateCut = true;
+    return TerrainRenderStatus::Success;
+}
+
+void TerrainStaticRenderer::discardCandidateDraws(rhi::DeviceHandle device) noexcept
 {
     destroySets(device, mState.CandidateSets);
+    destroyCut(device, mState.CandidateCut);
+    mState.HasCandidateCut = false;
+}
+
+void TerrainStaticRenderer::discardCandidates(rhi::DeviceHandle device) noexcept
+{
+    discardCandidateDraws(device);
     destroyRevision(device, mState.Candidate);
     DestroyHandle(device, mState.CandidateView);
 }
@@ -1105,6 +1167,23 @@ void TerrainStaticRenderer::publish(rhi::DeviceHandle device) noexcept
         state.PublishedView = state.CandidateView;
         state.PublishedCamera = state.CandidateCamera;
         state.CandidateView = {};
+    }
+    if (state.HasCandidateCut == true)
+    {
+        // Trade the packet storage, so that alternating views reuse both allocations.
+        Swap(state.Published.Cut.Packets, state.CandidateCut.Packets);
+        const rhi::BufferHandle replaced = state.Published.Cut.Buffer;
+        state.Published.Cut.Buffer = state.CandidateCut.Buffer;
+        state.Published.Cut.Bytes = state.CandidateCut.Bytes;
+        state.CandidateCut.Buffer = replaced;
+        TerrainRenderStatistics& statistics = state.Published.Statistics;
+        statistics.Lod = state.CandidateLod;
+        statistics.Patches = state.CandidateCut.Patches;
+        statistics.Triangles = state.CandidateCut.Triangles;
+        statistics.Draws = state.Published.Cut.Packets.GetSize();
+        statistics.DrawBytes = state.Published.Cut.Bytes;
+        destroyCut(device, state.CandidateCut);
+        state.HasCandidateCut = false;
     }
     if (state.CandidateSets.IsEmpty() == false)
     {
@@ -1126,22 +1205,27 @@ TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) cons
         return TerrainRenderStatus::NotReady;
     }
     const Revision& revision = state.Published;
-    const usize vertexBytes = static_cast<usize>(revision.VertexCount) * TERRAIN_VERTEX_STRIDE_BYTES;
-    const BorrowedView<const TerrainLodDraw> selected = revision.Detail.GetDraws();
-    const bool isAdaptive = revision.Detail.GetIndices().IsEmpty() == false;
-    for (usize i = 0; i < revision.Statistics.Patches; ++i)
+    for (const DrawPacket& packet : revision.Cut.Packets)
     {
-        const PatchDraw& patch = revision.Draws[isAdaptive == true ? selected[i].Patch : i];
+        const DrawGroup& group = revision.Groups[packet.Group];
         const StaticArray<rhi::RasterVertexSlice, 1> slices{
-            {{revision.PageBuffers[patch.Page], patch.VertexOffset, vertexBytes}}};
+            {{revision.PageBuffers[group.Page],
+              static_cast<usize>(packet.FirstVertex) * TERRAIN_VERTEX_STRIDE_BYTES,
+              static_cast<usize>(packet.VertexCount) * TERRAIN_VERTEX_STRIDE_BYTES}}};
         rhi::RasterDraw draw;
         draw.Pipeline = state.Pipeline;
-        draw.Bindings = revision.Palettes[patch.Palette].Bindings;
+        draw.Bindings = revision.Palettes[group.Palette].Bindings;
         draw.Vertices = {slices.GetData(), slices.GetSize()};
-        draw.Indices = revision.Indices;
-        draw.IndexOffset = isAdaptive == true ? selected[i].FirstIndex * sizeof(uint16) : 0;
-        draw.IndexCount = isAdaptive == true ? selected[i].IndexCount : revision.IndexCount;
-        draw.VertexCount = revision.VertexCount;
+        draw.Indices = packet.IsMerged == true ? revision.Cut.Buffer : revision.Indices;
+        draw.IndexOffset = packet.IndexOffset;
+        draw.IndexCount = packet.IndexCount;
+        draw.VertexCount = packet.VertexCount;
+        if (packet.CommandCount != 0)
+        {
+            draw.Indirect = revision.Cut.Buffer;
+            draw.IndirectOffset = packet.CommandOffset;
+            draw.IndirectCount = packet.CommandCount;
+        }
         const Status status = rhi::DrawIndexed(device, draw);
         if (status != Status::Ready)
         {
@@ -1154,7 +1238,7 @@ TerrainRenderStatus TerrainStaticRenderer::Record(rhi::DeviceHandle device) cons
 void TerrainStaticRenderer::Destroy(rhi::DeviceHandle device) noexcept
 {
     State& state = mState;
-    destroySets(device, state.CandidateSets);
+    discardCandidateDraws(device);
     destroyRevision(device, state.Candidate);
     destroyRevision(device, state.Published);
     DestroyHandle(device, state.CandidateView);

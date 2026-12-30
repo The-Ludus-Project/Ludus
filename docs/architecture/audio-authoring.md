@@ -35,6 +35,10 @@ An editor preview alone does not prove packaged playback or device behavior on
 another machine. Check the linked evidence for accepted native paths and pending
 device/platform tests.
 
+For MIDI today, render the score with your instruments before import.
+The [MIDI design](midi.md) proposes direct desktop audition, reproducible
+renders and a separate evaluation of live synthesis.
+
 ### Identity and ownership
 
 Content catalogs associate stable logical IDs with project-relative paths.

@@ -185,6 +185,23 @@ constexpr usize RECTANGLE_CORNER_COUNT = 4;
     return true;
 }
 
+/// Unit plan direction the player entity `key` looks in when Play starts, or null when it has no readable spawn.
+[[nodiscard]] QPointF ReadPlayerFacing(const WorldDocument& world, const QString& key)
+{
+    gameplay::camera::CameraSample spawn;
+    float32 speed = 0;
+    QString error;
+    if (ReadWorldFirstPersonPlayer(world, key, spawn, speed, error) == false)
+    {
+        return {};
+    }
+    const math::Vector3 forwardWorld = math::Rotate(spawn.Pose.Orientation, {0, 0, -1});
+    const float64 east = static_cast<float64>(forwardWorld.X);
+    const float64 south = static_cast<float64>(forwardWorld.Z);
+    const float64 length = math::Sqrt(east * east + south * south);
+    return length > 0 ? QPointF(east / length, south / length) : QPointF();
+}
+
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): an entity's components, then a scene binding descriptor.
 [[nodiscard]] bool IsAttached(const QJsonObject& components, const QJsonObject& binding)
 {
@@ -522,6 +539,10 @@ QList<WorldMapFeature> CollectWorldMapFeatures(const WorldDocument& world,
         if (feature.FootprintPlan.isNull() == true && hasSceneBounds == true && feature.Layer == WorldMapLayer::Objects)
         {
             feature.FootprintPlan = boundsPlan;
+        }
+        if (feature.Layer == WorldMapLayer::Players)
+        {
+            feature.FacingPlan = ReadPlayerFacing(world, feature.Key);
         }
         features.append(feature);
     }

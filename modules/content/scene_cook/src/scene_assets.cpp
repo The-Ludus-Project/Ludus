@@ -5033,6 +5033,26 @@ GetSourceMaterialNames(const BundleParts& parts, Array<std::string_view>& outNam
 
 /// Licence text recorded when a best-effort source directory has none.
 constexpr std::string_view MISSING_LICENSE_TEXT = "No LICENSE.txt or LICENSE.md was found beside the imported scene.\n";
+/// Introduces a creator credit that the source embeds, ahead of MISSING_LICENSE_TEXT.
+constexpr std::string_view EMBEDDED_CREDIT_LABEL = "Credit embedded in the imported scene: ";
+/// Manifest author of a source without an embedded credit.
+constexpr std::string_view UNNAMED_AUTHOR = "See retained LICENSE.txt";
+
+/// Write the licence record of a source directory without a licence file: the credit its scene embeds, if any, and
+/// the missing file. The credit names a creator but grants no licence, so both are stated.
+[[nodiscard]] bool TryMakeMissingLicense(std::string_view credit, Array<uint8>& outLicense) noexcept
+{
+    outLicense.Clear();
+    ByteWriter writer(outLicense);
+    if (credit.empty() == false)
+    {
+        writer.Append(EMBEDDED_CREDIT_LABEL);
+        writer.Append(credit);
+        writer.Append("\n");
+    }
+    writer.Append(MISSING_LICENSE_TEXT);
+    return writer.IsOk();
+}
 
 /// Cooked outputs of one import and the profile that produced them.
 struct RoutedCook final
@@ -5138,7 +5158,8 @@ struct RoutedCook final
     const JsonIndex root = tree.AddObject();
     tree.SetMember(root, "version", tree.AddInteger(1));
     tree.SetMember(root, "source", tree.AddString(entry));
-    tree.SetMember(root, "author", tree.AddString("See retained LICENSE.txt"));
+    const std::string_view credit = imported.Copyright.GetView();
+    tree.SetMember(root, "author", tree.AddString(credit.empty() == true ? UNNAMED_AUTHOR : credit));
     tree.SetMember(root, "license", tree.AddString("See retained LICENSE.txt"));
     tree.SetMember(root, "source_format", tree.AddString(DescribeSourceFormat(imported.Format)));
     tree.SetMember(root, "importer", tree.AddString(imported.Profile));
@@ -5172,10 +5193,7 @@ struct RoutedCook final
     }
     inoutCook.Cooked.Bundle = std::move(imported.Bundle);
     inoutCook.Cooked.License = std::move(imported.License);
-    if (inoutCook.Cooked.License.IsEmpty() == true &&
-        inoutCook.Cooked.License.TryAddRange(
-            foundation::BorrowedView<const uint8>(reinterpret_cast<const uint8*>(MISSING_LICENSE_TEXT.data()),
-                                                  MISSING_LICENSE_TEXT.size())) == false)
+    if (inoutCook.Cooked.License.IsEmpty() == true && TryMakeMissingLicense(credit, inoutCook.Cooked.License) == false)
     {
         return inoutFailure.FailOutOfMemory();
     }

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-from release_fixture import REPO, editor_tool, extract_moved, file_digest, package, write_json
+from release_fixture import PLAY_POSE_TOLERANCE, REPO, editor_tool, extract_moved, file_digest, package, write_json
 
 from ludus_tools import first_person_template as starter
 from ludus_tools import world_release
@@ -207,38 +207,57 @@ class Fixture:
             raise RuntimeError("Editing one project changed the other")
 
     def check_door(self):
-        """Change the saved script from two interactions to three and compare Play with a moved export."""
+        """Edit the same saved rule twice and compare each revision in Play and a moved export."""
         project = self.args.workspace / "locked-door"
         shutil.copytree(LOCKED_DOOR, project)
         script = project / "scripts/open_door.luau"
-        source = script.read_text()
-        if "INTERACTIONS_TO_OPEN = 2" not in source:
-            raise RuntimeError("The example's authored count changed. Update this fixture's control case.")
-        packages = {}
-        for count in (2, 3):
-            script.write_text(source.replace("INTERACTIONS_TO_OPEN = 2", f"INTERACTIONS_TO_OPEN = {count}"))
+        previous = 2
+        revisions = []
+        for count in (2, 3, 4):
+            source = script.read_text()
+            setting = f"local INTERACTIONS_TO_OPEN = {previous}"
+            if source.splitlines().count(setting) != 1:
+                raise RuntimeError(f"Expected one saved door rule with {previous} presses in {script}")
+            if count != previous:
+                script.write_text(source.replace(setting, f"local INTERACTIONS_TO_OPEN = {count}"))
+            previous = count
             name = f"door-{count}"
             behavior = self.cook(project, name)
             play = self.prepare(project, LOCKED_DOOR_WORLD, name, behavior)
-            packages[count], runtime, manifest = self.export(project, self.args.sdk, name, LOCKED_DOOR_WORLD)
-            self.identities[name]["package"] = file_digest(behavior)
-            for presses in (2, 3):
-                expected = "reached" if presses >= count else "stalled"
-                walks = [self.walker.play(f"{name} play {presses} presses", self.player, play, starter.SPAWN,
-                                          door_route(presses), expected, has_behavior=True),
-                         self.walker.release(f"{name} release {presses} presses", runtime, manifest,
-                                             door_route(presses), expected)]
-                for walk, log in walks:
-                    opened = len(re.findall(r"opened Door exit\.door", log))
-                    if opened != (1 if expected == "reached" else 0):
-                        raise RuntimeError(f"{name}: expected the door to open once in a passing walk: {log[-2000:]}")
-                    if expected == "stalled" and not DOOR_Z < walk["eyeWorld"][2] < DOOR_Z + .5:
-                        raise RuntimeError(f"{name}: the stall was not at the closed door: {walk['eyeWorld']}")
-        if len({identity["archive"] for identity in (self.identities["door-2"], self.identities["door-3"])}) != 2:
-            raise RuntimeError("The changed script did not change the archive")
-        self.check_missing_package(runtime, manifest)
+            _, runtime, manifest = self.export(project, self.args.sdk, name, LOCKED_DOOR_WORLD)
+            identity = self.identities[name]
+            identity["package"] = file_digest(behavior)
+            with (runtime / world_release.SNAPSHOT).open("rb") as snapshot:
+                if json.loads(snapshot.readline())["behaviorPackage"]["sha256"] != identity["package"]:
+                    raise RuntimeError(f"{name}: the exported script package differs from the Play cook")
+            revisions.append(identity)
+            # Preserve the original extra-press check. Each edit must reject the previous threshold.
+            trials = (2, 3) if count == 2 else (count - 1, count)
+            for presses in trials:
+                self.check_door_walk(name, play, runtime, manifest, presses, count)
+        for key in ("package", "archive"):
+            if len({revision[key] for revision in revisions}) != len(revisions):
+                raise RuntimeError(f"Saved door rules reused a {key} digest: {revisions}")
+        self.check_missing_package(runtime, manifest, count)
 
-    def check_missing_package(self, runtime, manifest):
+    def check_door_walk(self, name, play, runtime, manifest, presses, count):
+        expected = "reached" if presses >= count else "stalled"
+        route = door_route(presses)
+        play_walk, play_log = self.walker.play(f"{name} play {presses} presses", self.player, play, starter.SPAWN,
+                                                route, expected, has_behavior=True)
+        release_walk, release_log = self.walker.release(f"{name} release {presses} presses", runtime, manifest,
+                                                        route, expected)
+        for surface, walk, log in (("Play", play_walk, play_log), ("Release", release_walk, release_log)):
+            opened = len(re.findall(r"opened Door exit\.door", log))
+            if opened != (1 if expected == "reached" else 0):
+                raise RuntimeError(f"{name} {surface}: {presses} presses opened the door {opened} times: {log[-2000:]}")
+            if expected == "stalled" and not DOOR_Z < walk["eyeWorld"][2] < DOOR_Z + .5:
+                raise RuntimeError(f"{name} {surface}: the stall was not at the closed door: {walk['eyeWorld']}")
+        distance = math.dist(play_walk["eyeWorld"], release_walk["eyeWorld"])
+        if play_walk["ticks"] != release_walk["ticks"] or distance > PLAY_POSE_TOLERANCE:
+            raise RuntimeError(f"{name}: Play and Release diverged after {presses} presses: {self.walker.rows[-2:]}")
+
+    def check_missing_package(self, runtime, manifest, count):
         """Remove the one artifact only this app needs from a disposable copy of its export, then restore it."""
         copy = self.args.workspace / "door-incomplete"
         shutil.copytree(runtime, copy, symlinks=True)
@@ -248,7 +267,7 @@ class Fixture:
         header = json.loads(line)
         del header["behaviorPackage"]
         snapshot.write_bytes(json.dumps(header).encode() + b"\n" + scene)
-        directory, walk = self.walker._begin("door incomplete", door_route(3))
+        directory, walk = self.walker._begin("door incomplete", door_route(count))
         run = subprocess.run([str(copy / manifest["entryPoint"]), *walk], cwd=directory, env={"PATH": "/usr/bin:/bin"},
                              capture_output=True, text=True, timeout=RUN_SECONDS)
         log = run.stdout + run.stderr
@@ -256,7 +275,7 @@ class Fixture:
             raise RuntimeError(f"The incomplete export did not name its missing script package: {log[-2000:]}")
         print("door incomplete | refused before the first frame: no cooked script package", flush=True)
         snapshot.write_bytes(complete)
-        self.walker.release("door restored", copy, manifest, door_route(3))
+        self.walker.release("door restored", copy, manifest, door_route(count))
 
 
 def main():
@@ -264,10 +283,12 @@ def main():
     path = lambda value: Path(value).resolve()
     parser.add_argument("--editor", type=path, required=True, help="Development Editor beside its first-person player")
     parser.add_argument("--sdk", type=path, required=True, help="macOS Release SDK with the Behavior provider")
-    parser.add_argument("--native-sdk", type=path, required=True, help="macOS Release SDK without the Behavior provider")
+    parser.add_argument("--native-sdk", type=path, help="macOS Release SDK without the Behavior provider")
     parser.add_argument("--workspace", type=path, required=True, help="absent directory for projects and evidence")
     parser.add_argument("--only", choices=("starter", "spawn", "door"), help="run one part")
     args = parser.parse_args()
+    if args.only != "door" and args.native_sdk is None:
+        parser.error("--native-sdk is required for the starter and spawn checks")
     args.workspace.mkdir()
     fixture = Fixture(args)
     parts = dict(starter=fixture.check_starter, spawn=fixture.check_spawn_variant, door=fixture.check_door)

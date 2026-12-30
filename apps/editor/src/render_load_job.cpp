@@ -17,6 +17,10 @@ RenderLoadJob::RenderLoadJob(const QString& root,
 {
     const auto load = [this, previousMaterials, previousFoliage]() {
         Success_ = RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials, previousFoliage);
+        if (Success_ == true)
+        {
+            Scene_.SourceWorld = QSharedPointer<const WorldDocument>::create(World_);
+        }
     };
 #if defined(Q_OS_WASM)
     QTimer::singleShot(0, this, [this, load]() {

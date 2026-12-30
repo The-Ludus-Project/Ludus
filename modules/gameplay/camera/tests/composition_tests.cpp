@@ -142,6 +142,143 @@ TEST_CASE("Live framing measures the stable camera at wide and tall physical ext
     CHECK(sample == accepted);
 }
 
+TEST_CASE("Framing evidence names the target, the crossed edge and the limit", "[camera]")
+{
+    using ludus::foundation::StaticArray;
+    StaticArray<CameraFramingTarget, TARGET_COUNT> targets{
+        {{ .CenterWorld = {-1, 0, -6}, .Radius = 0.4F }, { .CenterWorld = {1, 0, -6}, .Radius = 0.4F }}};
+    CameraRigDefinition definition = MakeFramingDefinition();
+    // A fixed lens and camera distance, so the group cannot shrink into the rectangle.
+    definition.Framing.MaximumDolly = 0;
+    definition.Framing.MaximumVerticalExtent = 0;
+    const CameraFrameInput frame
+    {
+        .ViewportAspect = 1,
+        .FramingTargets = {targets.GetData(), targets.GetSize()},
+    };
+    CameraDirector director;
+    REQUIRE(director.SetBaseRig({ .Definition = definition }) == CameraStatus::Success);
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    for (const usize outside : {usize{0}, usize{1}})
+    {
+        // The composition point pulls one target over the left edge, then the other over the right edge.
+        definition.Framing.Composition = {outside == 0 ? 0.3F : 0.7F, 0.5F};
+        ++definition.Revision;
+        REQUIRE(director.TryEditBaseRig(definition) == CameraEditField::None);
+        REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+        const CameraFramingTrace& framing = trace.Framing;
+        CHECK(framing.Status == CameraFramingStatus::FramingLimited);
+        CHECK(framing.Limit == CameraFramingLimit::AuthoredLimits);
+        REQUIRE(framing.TargetCount == TARGET_COUNT);
+        CHECK((framing.TargetBounds[0].Minimum.X < framing.SafeRectangle.Minimum.X) == (outside == 0));
+        CHECK((framing.TargetBounds[1].Maximum.X > framing.SafeRectangle.Maximum.X) == (outside == 1));
+        CHECK(framing.TargetBounds[0].Maximum.X < framing.SafeRectangle.Maximum.X);
+        CHECK(framing.TargetBounds[1].Minimum.X > framing.SafeRectangle.Minimum.X);
+        CHECK(framing.TargetBounds[0].Minimum == framing.ProjectedBounds.Minimum);
+        CHECK(framing.TargetBounds[1].Maximum == framing.ProjectedBounds.Maximum);
+        CHECK(ValidateCameraSample(sample) == CameraStatus::Success);
+    }
+
+    // The far plane, not the authored dolly, ends the retreat.
+    definition.Lens.Projection = CameraProjection::PerspectiveFinite;
+    definition.Lens.FarPlane = 7;
+    definition.Framing.MaximumDolly = 12;
+    CameraDirector clipped;
+    REQUIRE(clipped.SetBaseRig({ .Definition = definition }) == CameraStatus::Success);
+    REQUIRE(clipped.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.Framing.Status == CameraFramingStatus::FramingLimited);
+    CHECK(trace.Framing.Limit == CameraFramingLimit::FarPlane);
+
+    // With room to retreat the same shot fits and reports no limit.
+    definition.Lens.FarPlane = 100;
+    CameraDirector fitted;
+    REQUIRE(fitted.SetBaseRig({ .Definition = definition }) == CameraStatus::Success);
+    REQUIRE(fitted.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    CHECK(trace.Framing.Status == CameraFramingStatus::Fits);
+    CHECK(trace.Framing.Limit == CameraFramingLimit::None);
+}
+
+// Thanks to Hoh, Zhang and Dodgson, "Rule-of-Thirds or Centered? A Study in Preference in Photo Composition": the
+// comparison holds the subject fixed and changes only its normalized position. Neither position is a default.
+TEST_CASE("One subject reaches a centered or a thirds target at the same size and direction", "[camera]")
+{
+    constexpr float32 THIRD = 1.0F / 3.0F;
+    constexpr float64 SUBJECT_DEPTH = 6;
+    const CameraFramingTarget subject{ .CenterWorld = {0.4, 0.3, -SUBJECT_DEPTH}, .Radius = 0.5F };
+    CameraRigDefinition definition = MakeFramingDefinition();
+    for (const float32 aspect : {WIDE_ASPECT, TALL_ASPECT})
+    {
+        for (const math::Vector2 composition : {math::Vector2{0.5F, 0.5F}, math::Vector2{THIRD, THIRD}})
+        {
+            definition.Framing.Composition = composition;
+            CameraDirector director;
+            REQUIRE(director.SetBaseRig({ .Definition = definition }) == CameraStatus::Success);
+            CameraSample sample;
+            CameraDirectorTrace trace;
+            REQUIRE(director.TryUpdate({ .ViewportAspect = aspect, .FramingTargets = {&subject, 1} }, sample, &trace) ==
+                    CameraStatus::Success);
+            CHECK(trace.Framing.Status == CameraFramingStatus::Fits);
+            // Same orientation, lens and depth, hence the same apparent size.
+            CHECK(sample.Pose.Orientation == math::Quaternion{});
+            CHECK(sample.Lens.VerticalFov == definition.Lens.VerticalFov);
+            CHECK(sample.Pose.Position.Z == 0);
+            const float64 visibleHeight =
+                2 * SUBJECT_DEPTH * std::tan(static_cast<float64>(definition.Lens.VerticalFov) / 2);
+            const float64 imageX =
+                0.5 + (subject.CenterWorld.X - sample.Pose.Position.X) / (visibleHeight * static_cast<float64>(aspect));
+            const float64 imageY = 0.5 - (subject.CenterWorld.Y - sample.Pose.Position.Y) / visibleHeight;
+            CHECK(math::Abs(imageX - static_cast<float64>(composition.X)) < PROJECTION_TOLERANCE);
+            CHECK(math::Abs(imageY - static_cast<float64>(composition.Y)) < PROJECTION_TOLERANCE);
+        }
+    }
+}
+
+TEST_CASE("Repeated impulses at the effect limit leave no drift in a collision-checked camera", "[camera]")
+{
+    constexpr usize UPDATE_COUNT = 600;
+    constexpr usize UPDATES_PER_IMPULSE = 7;
+    CameraDirector director;
+    CameraRigRequest request;
+    request.Definition.Collision.IsEnabled = true;
+    REQUIRE(director.SetBaseRig(request) == CameraStatus::Success);
+    EffectBlocker queries;
+    const CameraFrameInput frame
+    {
+        .DeltaSeconds = FRAME_SECONDS / 2,
+        .CollisionQueriesOrNull = &queries,
+        .ViewportAspect = 1,
+    };
+    CameraSample sample;
+    CameraDirectorTrace trace;
+    REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    const CameraSample stable = trace.Stable;
+    bool hasEffect = false;
+    for (usize update = 0; update < UPDATE_COUNT; ++update)
+    {
+        if (update % UPDATES_PER_IMPULSE == 0)
+        {
+            REQUIRE(director.AddImpulse(
+            {
+                .EventId = update + 1,
+                .DurationSeconds = 0.5F,
+                .TranslationLocal = {0, 1, 0},
+                .RotationLocal = {0.14F, 0.14F, 0.14F},
+            }) == CameraStatus::Success);
+        }
+        REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+        REQUIRE(trace.Stable.Pose == stable.Pose);
+        REQUIRE(ValidateCameraSample(sample) == CameraStatus::Success);
+        hasEffect = hasEffect == true || sample.Pose != stable.Pose;
+    }
+    CHECK(hasEffect == true);
+    for (usize update = 0; update < UPDATE_COUNT; ++update)
+    {
+        REQUIRE(director.TryUpdate(frame, sample, &trace) == CameraStatus::Success);
+    }
+    CHECK(sample.Pose == stable.Pose);
+}
+
 TEST_CASE("Camera impulses expire without drift and respect admission and comfort limits", "[camera]")
 {
     CameraDirector director;

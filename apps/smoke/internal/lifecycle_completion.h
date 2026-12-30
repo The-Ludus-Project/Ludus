@@ -4,7 +4,7 @@
 
 #include <mutex>
 
-namespace ludus::smoke::lifecycle
+namespace ludus::smoke
 {
 /// A bounded, one-shot result record for one adapter operation per generation.
 /// The adapter owns the record and keeps its storage live through callback
@@ -72,4 +72,4 @@ private:
     State mState = State::Empty;
     Result mResult{};
 };
-} // namespace ludus::smoke::lifecycle
+} // namespace ludus::smoke

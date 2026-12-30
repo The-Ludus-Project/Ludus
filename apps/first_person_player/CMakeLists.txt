@@ -34,6 +34,13 @@ target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather 
     Ludus::GameplayAmbience Ludus::GameplayWildlife PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
+# Composes a standalone window's title from the current prompt and the player's key bindings.
+add_library(ludus_player_prompt STATIC player_prompt.cpp)
+target_include_directories(ludus_player_prompt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_prompt PUBLIC Ludus::FoundationStrings "$<COMPILE_ONLY:Ludus::Platform>"
+    PRIVATE Ludus::Input)
+ludus_apply_project_defaults(ludus_player_prompt)
+
 # Walks a route through the player's controls and reports where it stops.
 add_library(ludus_player_walk_trial STATIC walk_trial.cpp)
 target_include_directories(ludus_player_walk_trial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -214,6 +221,13 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_first_person_view_tests COMMAND ludus_first_person_view_tests)
     set_tests_properties(ludus_first_person_view_tests PROPERTIES LABELS "unit")
 
+    add_executable(ludus_first_person_prompt_tests tests/player_prompt_tests.cpp)
+    target_link_libraries(ludus_first_person_prompt_tests PRIVATE ludus_player_prompt Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_first_person_prompt_tests)
+    ludus_enable_test_exceptions(ludus_first_person_prompt_tests)
+    add_test(NAME ludus_first_person_prompt_tests COMMAND ludus_first_person_prompt_tests)
+    set_tests_properties(ludus_first_person_prompt_tests PROPERTIES LABELS "unit" TIMEOUT 30)
+
     add_executable(ludus_first_person_device_tests tests/player_device_tests.cpp)
     target_include_directories(ludus_first_person_device_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ludus_first_person_device_tests
@@ -276,7 +290,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_walk_trial ludus_player_render_logic
-        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky
+        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky ludus_player_prompt
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)

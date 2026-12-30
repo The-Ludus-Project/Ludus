@@ -132,7 +132,8 @@ Prepare the release preset with tests, build the GPU test executable and run the
 ```
 
 The wrapper first runs the over-budget case, then the cold processes, each against an empty cache directory,
-then the warm processes against the cooked cache. Each process prints the estimate and the admission decision. It then prints each metric with
+then the warm processes against the cooked cache. A last process compares the
+[terrain submission paths](../modules/graphics/terrain.md#verify-stitched-terrain-and-submission-cost). Each process prints the estimate and the admission decision. It then prints each metric with
 its value, evidence, limit and verdict, followed by the run record and the calibration rates. The definitions
 are:
 
@@ -144,7 +145,7 @@ are:
 | Reads | Bytes returned by FoundationFilesystem reads of the manifest, page pack and foliage page set. |
 | Frame CPU | Wall time from reading the previous GPU sample to the end of frame submission, including any wait for a frame slot. |
 | Frame GPU | `GetGpuTiming` for frames whose timing is available. Terrain is the only GPU work, so it is also the terrain GPU time. |
-| Terrain CPU | `TrySetView`, `Poll` and `Record`: per-view detail selection, publication and draw recording. |
+| Terrain CPU | `TrySetView`, `Poll` and `Record`: per-view detail selection, draw preparation, publication and draw recording, in wall time. The run record splits it into selection and recording, and adds the CPU time that the thread itself used. |
 | Stalls and worst frame | Every CPU frame time and every GPU frame sample. The device keeps one GPU probe in flight, so GPU times sample the route rather than cover every frame. A time longer than two 60 Hz periods counts as a stall. |
 | Generation | Field generation, terrain cook, foliage cook and writes, in the cold run. |
 
@@ -157,26 +158,25 @@ failures and over-budget results with the same detail as passes.
 
 ## Resident baseline
 
-Captured on 15 December 2026 on the calibration host: Apple M5, 16 GiB, macOS 26.6, Metal, `macos-clang-release`,
-1920 × 1080 offscreen, three cold and five warm runs of the pinned resident workload. Other agent sessions
-shared the host throughout: the one-minute load average was 27 to 46 around the runs, and their GPU work
-shared the device. The route draws 11,521 frames over 1,152 m. The revision holds 16 pages, 53.5 MB of
-vertices and 256 KB of index patterns. Detail selection draws about 27,000 triangles per view. The cold
-run cooks 262,653 foliage placements.
+Captured on 29 December 2026 on the calibration host: Apple M5, 16 GiB, macOS 26.6, Metal, `macos-clang-release`,
+1920 × 1080 offscreen, three cold and five warm runs of the pinned resident workload. The one-minute load average
+was 11 to 12 around the runs. The route draws 11,521 frames over 1,152 m. The revision holds 16 pages, 53.5 MB of
+vertices and 256 KB of index patterns. Detail selection draws about 27,000 triangles per view, in at most 14 draws.
+The cold run cooks 262,653 foliage placements.
 
 | Metric | Limit | Estimate | Cold runs | Warm runs (median, range) | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| Time to first control | 10 s cold, 3 s warm | 1.15 s, 0.51 s | 1.60–2.01 s | 0.66 s (0.53–1.41) | Within |
-| Peak CPU bytes | 1 GiB | 24.5 MB | 42.2 MB | 16.3 MB | Within |
+| Time to first control | 10 s cold, 3 s warm | 1.15 s, 0.51 s | 0.65–0.73 s | 0.39 s (0.36–0.57) | Within |
+| Peak CPU bytes | 1 GiB | 24.5 MB | 42.2 MB | 16.4 MB | Within |
 | Peak GPU bytes | 384 MiB | 124.7 MB (lower bound) | 124.2 MB | 124.2 MB | Within |
 | Reads before control | 256 MiB | 10.60 MB | 10.61 MB | 10.61 MB | Within |
-| Generation | 30 s | 0.64 s | 0.67–1.04 s | — | Within |
-| Frame CPU p99 | 16.7 ms | Unknown | 13.2–26.5 ms | 28.0 ms (16.4–35.8) | Over |
-| Frame GPU p99 | 16.7 ms | Unknown | 12.6–13.6 ms | 18.7 ms (13.0–21.7) | Over |
-| Worst frame | 33.3 ms | Unknown | 38.8–359 ms | 146 ms (60–498) | Over |
-| Stall frames | 0 | Unknown | 3–61 | 81 (9–147) | Over |
-| Terrain CPU p99 | 0.75 ms | Unknown | 4.6–8.6 ms | 11.2 ms (7.7–15.6) | Over |
-| Terrain GPU p99 | 2 ms | Unknown | 12.6–13.6 ms | 18.7 ms (13.0–21.7) | Over |
+| Generation | 30 s | 0.64 s | 0.36–0.44 s | — | Within |
+| Frame CPU p99 | 16.7 ms | Unknown | 0.89–1.63 ms | 1.88 ms (1.22–2.06) | Within |
+| Frame GPU p99 | 16.7 ms | Unknown | 0.51–1.42 ms | 1.80 ms (0.58–2.39) | Within |
+| Worst frame | 33.3 ms | Unknown | 7.8–30.2 ms | 10.4 ms (8.3–12.9) | Within |
+| Stall frames | 0 | Unknown | 0 | 0 | Within |
+| Terrain CPU p99 | 0.75 ms | Unknown | 0.44–0.50 ms | 0.44 ms (0.43–0.54) | Within |
+| Terrain GPU p99 | 2 ms | Unknown | 0.51–1.42 ms | 1.80 ms (0.58–2.39) | Over in two warm runs |
 | Foliage CPU p95, GPU p95 | 0.75 ms, 2.5 ms | Unknown | Unknown | Unknown | Unverified |
 | Preview | 0.25 s | Unknown | Unknown | Unknown | Unverified |
 
@@ -186,23 +186,44 @@ within 16 KB. The peak CPU estimate is high for a warm start and low for a cold 
 the cook's working copies: the foliage cook's terrain tiles and the foliage set held both decoded and encoded.
 Both peaks stay below 5 % of the limit.
 
-The frame tails follow the host load, not the workload. The medians stay steady across runs: frame CPU 1.3–2.0
-ms, terrain CPU 0.98–1.22 ms, of which detail selection takes 0.12–0.14 ms. An earlier series of the same
-renderer at a load average near 46 produced one warm run with frame CPU p99 4.7 ms, frame GPU p99 1.9 ms, worst
-frame 14.7 ms and no stalls. Only terrain CPU p99 was over, at 3.0 ms. A later series of six warm runs at a load average of 51–63 kept
-frame CPU p99 at 11.1–18.0 ms and frame GPU p99 at 10.6–12.4 ms: five of the six fit their 16.7 ms limits. Each
-of those runs still had 9–33 stalls and a worst frame of 93–359 ms, which other processes' scheduling explains.
-Treat stalls and the worst frame as unqualified until an idle-host run repeats them.
+Terrain CPU time fits its target in all eight runs. The run records split it as follows:
 
-Terrain CPU time is over its target even at the median. `Record`, which issues one indexed draw per patch for
-1,024 patches, takes 0.83–1.06 ms at the median, more than the whole 0.75 ms terrain CPU target. The renderer
-needs fewer draw submissions before the resident workload can qualify
-([follow-up](https://github.com/The-Ludus-Project/Ludus/issues/3597)). Detail selection itself fits its 0.5 ms
-share.
+| Terrain CPU | Median over a run | p99 over a run |
+| --- | --- | --- |
+| Selection and draw preparation (`TrySetView`, `Poll`) | 0.095–0.115 ms | 0.21–0.31 ms |
+| Recording (`Record`) | 0.099–0.118 ms | 0.23–0.28 ms |
+| Both | 0.194–0.237 ms | 0.43–0.54 ms |
+| Both, thread CPU time | 0.188–0.231 ms | 0.35–0.43 ms |
 
-The calibration in `Ludus::WorldBudget` comes from the best observation of each rate over these eight runs:
+The renderer [groups the patches of a page and palette](../modules/graphics/terrain.md#group-draws-by-page-and-palette)
+into one draw. The baseline of 15 December issued one draw per patch: `Record` took 0.83–1.06 ms at the median, and
+terrain CPU p99 was 3.0 ms in its quietest run. On the same poses and host load as the grouped draws, the previous
+path still takes 0.74 ms at the median and 1.87 ms at p99.
+
+The wall-clock tails follow the host load. The calibration host also runs other work, so the same day has six series
+of three cold and five warm runs:
+
+| Load average | Terrain CPU median | Terrain CPU p99 | Thread CPU p99 | Runs within 0.75 ms |
+| --- | --- | --- | --- | --- |
+| 82–149 | 0.31–0.33 ms | 26–61 ms | Not measured | 0 of 8 |
+| 30–39 | 0.27–0.30 ms | 3.2–16.5 ms | 0.45–0.52 ms | 0 of 8 |
+| 16–48 | 0.24–0.29 ms | 0.64–6.2 ms | 0.40–0.47 ms | 2 of 8 |
+| 15–20 | 0.23–0.27 ms | 0.42–2.7 ms | 0.37–0.43 ms | 4 of 8 |
+| 12–17 | 0.16–0.25 ms | 0.51–1.07 ms | 0.37–0.38 ms | 4 of 8 |
+| 11–12 (table above) | 0.19–0.24 ms | 0.43–0.54 ms | 0.35–0.43 ms | 8 of 8 |
+
+The median and the thread's own CPU time fit the target in every series that measured them. Qualify wall-clock tails
+only at a load average near the ten processors of the host.
+
+Terrain GPU p99 exceeded its 2 ms limit in two warm runs, at 2.05 and 2.39 ms. In the busier series it stayed near
+0.7 ms at the median. A lower GPU clock on the idle device would explain this, but no run measured the clock, so
+treat terrain GPU time as unqualified.
+
+The calibration in `Ludus::WorldBudget` comes from the best observation of each rate over the eight runs of 15
+December, at load averages of 27 to 46:
 2.6 million samples and 1.1 million placements cooked per second, 6.1 GB/s read, 130 MB/s of terrain vertices
-prepared, and 0.097 s of device and pipeline startup.
+prepared, and 0.097 s of device and pipeline startup. The quiet runs above were up to twice as fast. The calibration
+keeps the slower rates, so its time estimates stay conservative.
 
 The estimates for the streamed rows on this calibration are as follows. Traversal: 5.2 s cold and 2.2 s warm to
 first control, 402 MB of GPU bytes as a lower bound, 9.8 KB read per metre and 38 s of generation. Stress: 4.4 s
@@ -231,6 +252,7 @@ show the same message as text, with the reduction as its next step.
   coordinated residency ([OW3](https://github.com/The-Ludus-Project/Ludus/issues/3455)) before OV1 and OV2 can
   measure them. Until then their rows hold estimates only.
 - Other targets, backends and resolutions need their own rows and calibration.
-- The frame tails above come from a shared host. Requalify them on an idle host before treating any tail as a
-  pass or a regression.
+- The calibration host is shared. Repeat a tail at a load average near its processor count before treating it as
+  a pass or a regression.
+- Terrain GPU p99 needs a run that records or fixes the GPU clock.
 - The peak CPU estimate leaves out the cook's working copies (see the resident baseline).

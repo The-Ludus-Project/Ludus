@@ -216,6 +216,9 @@ TEST_CASE("Local workspace layout survives restart independently of project docu
         window.addDockWidget(Qt::LeftDockWidgetArea, Dock(window, QStringLiteral("outputDock")));
         Dock(window, QStringLiteral("liveInspectorDock"))->hide();
         window.findChild<QToolBar*>()->hide();
+        QAction* pin = window.findChild<QAction*>(QStringLiteral("view.pinGraphToolbar"));
+        REQUIRE(pin != nullptr);
+        pin->trigger();
         REQUIRE(window.close());
     }
     REQUIRE(QFileInfo::exists(path));
@@ -225,7 +228,12 @@ TEST_CASE("Local workspace layout survives restart independently of project docu
     CHECK(reopened.dockWidgetArea(Dock(reopened, QStringLiteral("outputDock"))) == Qt::LeftDockWidgetArea);
     CHECK(Dock(reopened, QStringLiteral("liveInspectorDock"))->isHidden());
     CHECK(reopened.findChild<QToolBar*>()->isHidden());
+    QToolBar* graph = reopened.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"));
+    REQUIRE(graph != nullptr);
+    CHECK(graph->isHidden() == false);
     Reset(reopened);
+    CHECK(graph->isHidden() == true);
+    CHECK(reopened.findChild<QAction*>(QStringLiteral("view.pinGraphToolbar"))->isChecked() == false);
     CheckDefaultPanels(reopened);
     CHECK(controller.State().DescriptorPath == initial.DescriptorPath);
     CHECK(controller.State().Draft == initial.Draft);

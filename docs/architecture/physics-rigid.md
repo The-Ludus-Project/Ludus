@@ -981,19 +981,21 @@ independent answers:
 Each run prints `rigid-replay` lines: samples every 15 ticks, the impulse
 timing, the rejection and a summary with the state hash and the stepping cost.
 `scripts/python/rigid_replay_compare.py` pairs two runs' samples tick by tick
-and reports unavailable samples:
+and reports unavailable samples. All bodies must agree within 1e-9 m in
+position and 1e-9 m/s in velocity per component. The report separates the
+stack from the two spheres so a change in contact behavior is easy to see.
 
-| Bodies | Tolerance | Native (Debug) against Wasm, macOS arm64 |
-| --- | --- | --- |
-| Free flight and bouncing: ball, high sphere | 1e-9 m, 1e-9 m/s | Bitwise equal |
-| Resting in contact: the stack | 5 mm, 5 cm/s (the settling evidence) | 1.2 mm and 2.5 cm/s at most |
+Before solver revision 5, rounding the world-space areas of two equal faces
+could switch the clipping reference and reverse the solve order (#2687).
+Revision 5 keeps the first face when both alignment and area tie, as described
+in [contact generation](physics-collision.md#from-a-normal-to-contact-points).
+In a Linux x86-64 Debug replay with fused multiply-add enabled in the SDK
+consumer, the maximum stack differences against Wasm over all 180 ticks
+were 7.59e-18 m and 8.41e-17 m/s. The feature order and signed separations
+matched at every tick.
+This comparison allows different state hashes across builds.
 
-The stack is compared as settling evidence because it starts exactly aligned.
-Its corner depths tie, and a rounding-level difference (native arm64 contracts
-multiply-adds, Wasm does not) changes the order its contact points are solved
-in. The runs differ by 1e-18 m at tick 15 and 1e-6 m at tick 30. Both still
-settle within the declared bounds. Issue #2687 tracks making that order
-independent of rounding, after which this tolerance should tighten.
+The original measurements below cover the replay on macOS arm64.
 
 | Run | Build | Size | Stepping cost per tick |
 | --- | --- | --- | --- |

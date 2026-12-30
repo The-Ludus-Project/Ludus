@@ -125,6 +125,9 @@ public:
     /// If EndFrame reservation fails with a frame still open, this object retains
     /// recording ownership; retry Render before any other frame/setup/reset call.
     [[nodiscard]] rhi::RasterStatus Render(rhi::SurfaceHandle surface, rhi::SubmissionToken& completion) noexcept;
+    /// Whether Render left its frame open because the frame's submission could not be reserved. This viewport then
+    /// owns the device's open frame; see Render for the retry. Owner-thread query.
+    [[nodiscard]] bool HasOpenFrame() const noexcept;
     /// Acquire the latest completed image. Null frame required. Ready publishes
     /// both outputs; rejection preserves them. Acquired images are never overwritten.
     [[nodiscard]] rhi::RasterStatus Acquire(ViewportFrame& inoutFrame, ViewportImage& outImage) noexcept;

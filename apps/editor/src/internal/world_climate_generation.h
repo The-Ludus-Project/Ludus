@@ -43,6 +43,8 @@ struct WorldClimateTerrain final
     QString Key;
     /// Entity name.
     QString Name;
+    /// Name a list shows; see WorldDocument::GetEntityChoiceNames. Not saved with a generation.
+    QString ChoiceName = {};
 };
 
 /// Inputs an author chooses for one generation.

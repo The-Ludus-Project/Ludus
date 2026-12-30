@@ -5,6 +5,8 @@
 
 #include <ludus/graphics/renderer/viewport.hpp>
 
+#include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/rhi/rhi.h>
 
@@ -26,7 +28,7 @@ namespace renderer = ludus::graphics::renderer;
 
 namespace
 {
-#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
 constexpr int32 PREVIEW_TIMEOUT_MILLISECONDS = 30000;
 constexpr int32 PREVIEW_PIXELS = 64;
 
@@ -50,7 +52,9 @@ bool AwaitFrame(RenderPreview& inoutPreview)
 {
     return QTest::qWaitFor([&inoutPreview]() { return inoutPreview.HasPendingFrame(); }, PREVIEW_TIMEOUT_MILLISECONDS);
 }
+#endif
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && defined(Q_OS_LINUX)
 /// Tick without returning to the event loop until this preview submits another frame. Completion is
 /// observed only by a later Tick, so that frame is in flight when this returns true.
 bool SubmitFrame(RenderPreview& inoutPreview)
@@ -172,6 +176,41 @@ TEST_CASE("Preview publication permits a receiver to stop the resource owner", "
     CHECK(preview.FrameAvailable() == false);
 #else
     SKIP("Headless preview generation regression requires the native Linux preview");
+#endif
+}
+
+TEST_CASE("Every native preview producer submits offscreen-only frames", "[editor][preview-generation][gpu]")
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW) && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
+    rhi::Shutdown();
+    RenderPreview preview;
+    bool isAdmitted = false;
+    QObject::connect(&preview, &RenderPreview::DeviceRequested, &preview, [&preview, &isAdmitted]() {
+        isAdmitted = preview.AdmitOffscreenDevice();
+    });
+    preview.Resize(PREVIEW_PIXELS, PREVIEW_PIXELS);
+    REQUIRE(preview.SetScene(MakeScene(QByteArrayLiteral("offscreen"))) == true);
+    const bool hasStarted = preview.Start();
+    if (isAdmitted == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No headless GPU device");
+    }
+    REQUIRE(hasStarted == true);
+    // The admitted device refuses surface passes, so no producer on it can wait for a drawable.
+    REQUIRE(rhi::BeginFrame(preview.GetDevice(), preview.GetSurface()) == rhi::DeviceStatus::Ready);
+    CHECK(rhi::BeginRasterPass(preview.GetDevice(), rhi::RasterPassDescription{}) == rhi::RasterStatus::InvalidState);
+    rhi::SubmissionToken empty;
+    REQUIRE(rhi::EndFrame(preview.GetDevice(), empty) == rhi::RasterStatus::Ready);
+    // The viewport still draws and publishes its image.
+    REQUIRE(AwaitFrame(preview) == true);
+    renderer::ViewportFrame frame;
+    renderer::ViewportImage image;
+    REQUIRE(preview.TakeFrame(frame, image) == true);
+    CHECK(image.Width == static_cast<uint32>(PREVIEW_PIXELS));
+    preview.ReleaseFrame(frame);
+    preview.Stop();
+#else
+    SKIP("Requires the native preview's headless device");
 #endif
 }
 
