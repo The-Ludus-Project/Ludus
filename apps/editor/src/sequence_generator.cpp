@@ -7,6 +7,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 
 #include <QCheckBox>
@@ -15,6 +16,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -37,6 +39,11 @@ constexpr int DEFAULT_BUDGET = 1024;
 constexpr int TOLERANCE_DIGITS = 6;
 constexpr float64 MIN_ERROR = 0.000001;
 constexpr float64 DEFAULT_ERROR = 0.01;
+constexpr float64 DEFAULT_ANGLE_ERROR = 0.1;
+constexpr QLatin1StringView RESTS_FIELD(" rests=");
+constexpr QLatin1StringView INSERTED_FIELD(" inserted=");
+constexpr qsizetype DIGEST_CHARACTERS = 16;
+constexpr int EXACT_DIGITS = 17;
 constexpr float64 DEFAULT_AMOUNT = 0.2;
 constexpr float64 MAX_DISTANCE = 1'000'000;
 constexpr int DIALOG_WIDTH = 465;
@@ -49,6 +56,7 @@ enum class Generator : int
     Sweep,
     Authored,
     Uniform,
+    Ease,
     Anticipation,
     Relative,
 };
@@ -64,38 +72,56 @@ bool ReadTime(const QString& text, uint32 rate, uint64& outTick)
     return true;
 }
 
+/// Read one timed pose per line. A line keeps the stored components and blend of the offered key it came from: the
+/// one at its time or, while no line was added or removed, the one at its position.
 bool ReadControls(const QString& text,
-                  const sequence::SequenceDocument& document,
-                  usize trackIndex,
+                  const sequence::SequenceTrackRecord& track,
+                  uint32 ticksPerSecond,
+                  const Array<Key>& offered,
                   Array<Key>& outKeys,
                   QString& outError)
 {
     const QStringList lines = text.split('\n'_L1, Qt::SkipEmptyParts);
-    const sequence::SequenceTrackRecord& track = document.Tracks[trackIndex];
     for (const QString& line : lines)
     {
         const qsizetype separator = line.indexOf(':'_L1);
         Key key{ .Channel = track.Channel };
-        if (separator < 1 || ReadTime(line.left(separator), document.TicksPerSecond, key.Tick) == false ||
+        if (separator < 1 || ReadTime(line.left(separator), ticksPerSecond, key.Tick) == false ||
             (outKeys.IsEmpty() == false && key.Tick <= outKeys.GetLast().Tick))
         {
             outError = QObject::tr("Enter increasing times, one per line, followed by a colon and three values.");
             return false;
         }
         const QString value = line.mid(separator + 1).trimmed();
-        Key original;
-        // Preserve exact stored components when only timing or other keys changed.
-        if (sequence::TryGetSequenceKey(document, trackIndex, outKeys.GetSize(), original) == true &&
-            FormatSequenceValue(original) == value)
+        const usize position = outKeys.GetSize();
+        const Key* sameTimeOrNull = nullptr;
+        for (const Key& candidate : offered)
         {
-            original.Tick = key.Tick;
-            original.Interpolation = sequencer::SequenceInterpolation::Linear;
-            key = original;
+            if (candidate.Tick == key.Tick)
+            {
+                sameTimeOrNull = &candidate;
+            }
+        }
+        const Key* samePositionOrNull = position < offered.GetSize() ? &offered[position] : nullptr;
+        const uint64 tick = key.Tick;
+        // Preserve exact stored components when only timing or other keys changed.
+        if (sameTimeOrNull != nullptr && FormatSequenceValue(*sameTimeOrNull) == value)
+        {
+            key = *sameTimeOrNull;
+        }
+        else if (samePositionOrNull != nullptr && FormatSequenceValue(*samePositionOrNull) == value)
+        {
+            key = *samePositionOrNull;
         }
         else if (TryParseSequenceValue(value, key, outError) == false)
         {
             return false;
         }
+        key.Tick = tick;
+        const bool isSameList = lines.size() == static_cast<qsizetype>(offered.GetSize());
+        const Key* blendOrNull = sameTimeOrNull == nullptr && isSameList == true ? samePositionOrNull : sameTimeOrNull;
+        key.Interpolation =
+            blendOrNull == nullptr ? sequencer::SequenceInterpolation::Linear : blendOrNull->Interpolation;
         if (outKeys.TryAdd(key) == false)
         {
             outError = QObject::tr("Free memory and retry the preview.");
@@ -108,6 +134,85 @@ bool ReadControls(const QString& text,
         return false;
     }
     return true;
+}
+
+/// A dialog that grows to fit its wrapped report, which a fixed height would clip.
+class GeneratorDialog final : public QDialog
+{
+public:
+    using QDialog::QDialog;
+
+protected:
+    bool event(QEvent* event) override
+    {
+        const bool isHandled = QDialog::event(event);
+        if (event->type() == QEvent::LayoutRequest && layout() != nullptr)
+        {
+            const int32 needed = layout()->totalHeightForWidth(width());
+            if (needed > height())
+            {
+                resize(width(), needed);
+            }
+        }
+        return isHandled;
+    }
+};
+
+/// Digest of every key whose tick is not listed, so any edit to an inserted key is recognised.
+QString DigestInsertedKeys(const sequence::SequenceDocument& document, usize trackIndex, const QStringList& rests)
+{
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    const auto add = [&hash](float64 value) {
+        // Adding zero folds negative zero, which has no separate spelling in a saved sequence.
+        hash.addData(QByteArray::number(value + 0.0, 'g', EXACT_DIGITS) + ' ');
+    };
+    Key key;
+    for (usize i = 0; sequence::TryGetSequenceKey(document, trackIndex, i, key) == true; ++i)
+    {
+        const QString tick = QString::number(key.Tick);
+        if (rests.contains(tick) == true)
+        {
+            continue;
+        }
+        hash.addData(tick.toLatin1() + ' ' + QByteArray::number(static_cast<int>(key.Interpolation)) + ' ');
+        for (const float32 value :
+             {key.Vector.X, key.Vector.Y, key.Vector.Z, key.Rotation.X, key.Rotation.Y, key.Rotation.Z, key.Rotation.W})
+        {
+            add(static_cast<float64>(value));
+        }
+        add(key.PositionWorld.X);
+        add(key.PositionWorld.Y);
+        add(key.PositionWorld.Z);
+    }
+    return QString::fromLatin1(hash.result().toHex().first(DIGEST_CHARACTERS));
+}
+
+/// Times where a previously eased track rests. Easing the inserted keys too would stop at each one.
+/// Returns an empty list if a rest or an inserted key was moved, added, removed or edited since, because leaving out
+/// the other keys would then discard that edit. A changed value or blend at a rest is kept with its pose.
+QStringList ReadRests(const sequence::SequenceDocument& document, usize trackIndex)
+{
+    const std::string_view notes = document.Tracks[trackIndex].Generation.View();
+    const QString recipe = QString::fromUtf8(notes.data(), static_cast<qsizetype>(notes.size()));
+    const qsizetype inserted = recipe.indexOf(INSERTED_FIELD);
+    const qsizetype field = recipe.indexOf(RESTS_FIELD);
+    if (recipe.startsWith("v1 ease"_L1) == false || inserted < 0 || field < inserted)
+    {
+        return {};
+    }
+    const QStringList rests = recipe.mid(field + RESTS_FIELD.size()).split(','_L1, Qt::SkipEmptyParts);
+    for (const QString& rest : rests)
+    {
+        Key key;
+        const uint64 tick = rest.toULongLong();
+        const usize index = sequence::FindSequenceKey(document, trackIndex, tick);
+        if (sequence::TryGetSequenceKey(document, trackIndex, index, key) == false || key.Tick != tick)
+        {
+            return {};
+        }
+    }
+    const QString digest = recipe.mid(inserted + INSERTED_FIELD.size(), DIGEST_CHARACTERS);
+    return digest == DigestInsertedKeys(document, trackIndex, rests) ? rests : QStringList();
 }
 
 bool GenerateRelative(const sequencer::PreparedSequenceScene& scene,
@@ -277,7 +382,7 @@ void WorldSequenceTimeline::generateKeys()
     const QByteArray world = mCapturedScene;
     const uint32 rate = document.TicksPerSecond;
     const uint64 tick = mPlayheadTick;
-    QDialog dialog(this);
+    GeneratorDialog dialog(this);
     dialog.setWindowTitle(tr("Generate editable keys · %1").arg(getTrackName(track.TrackId)));
     dialog.setMinimumWidth(DIALOG_WIDTH);
     QFormLayout layout(&dialog);
@@ -298,11 +403,20 @@ void WorldSequenceTimeline::generateKeys()
             mode.addItem(tr("Camera relative to selected World object"), static_cast<int>(Generator::Relative));
         }
     }
+    // Between the travel modes and the modes that need another selection, or last for rotation and scale.
+    mode.insertItem(isPosition == true ? mode.count() - 1 : mode.count(),
+                    tr("Ease between poses · rest at each"),
+                    static_cast<int>(Generator::Ease));
     layout.addRow(tr("Generator"), &mode);
     QPlainTextEdit controls;
     controls.setObjectName(QStringLiteral("sequenceControls"));
     controls.setMaximumHeight(TEXT_HEIGHT);
+    const QStringList rests = ReadRests(document, index);
+    const bool isEditedEase = rests.isEmpty() == true && track.Generation.View().starts_with("v1 ease") == true;
+    Array<Key> allKeys;
+    Array<Key> restKeys;
     QStringList lines;
+    QStringList restLines;
     Key first;
     Key last;
     for (usize i = 0; i < track.KeyCount; ++i)
@@ -316,8 +430,20 @@ void WorldSequenceTimeline::generateKeys()
             first = last;
         }
         lines.append(QStringLiteral("%1: %2").arg(last.Tick).arg(FormatSequenceValue(last)));
+        const bool isRest = rests.contains(QString::number(last.Tick));
+        if (isRest == true)
+        {
+            restLines.append(lines.last());
+        }
+        if (allKeys.TryAdd(last) == false || (isRest == true && restKeys.TryAdd(last) == false))
+        {
+            showProblem(tr("Free memory and open the generator again."));
+            return;
+        }
     }
-    controls.setPlainText(lines.join('\n'_L1));
+    const QString allPoses = lines.join('\n'_L1);
+    const QString restPoses = restLines.size() < 2 ? allPoses : restLines.join('\n'_L1);
+    controls.setPlainText(allPoses);
     layout.addRow(tr("Tick or seconds (2s)\nfollowed by X, Y, Z"), &controls);
     QLineEdit duration(QString::number(last.Tick - first.Tick));
     duration.setObjectName(QStringLiteral("sequenceGeneratorDuration"));
@@ -328,8 +454,11 @@ void WorldSequenceTimeline::generateKeys()
     QDoubleSpinBox error;
     error.setDecimals(TOLERANCE_DIGITS);
     error.setRange(MIN_ERROR, MAX_DISTANCE);
-    error.setValue(DEFAULT_ERROR);
-    layout.addRow(tr("Bake error (m)"), &error);
+    const bool isRotation = track.Channel == Channel::Rotation || track.Channel == Channel::CameraRotation;
+    error.setValue(isRotation == true ? DEFAULT_ANGLE_ERROR : DEFAULT_ERROR);
+    const QString unit =
+        isRotation == true ? QStringLiteral("°") : (track.Channel == Channel::Scale ? QStringLiteral("×") : tr("m"));
+    layout.addRow(tr("Bake error (%1)").arg(unit), &error);
     QSpinBox budget;
     budget.setRange(2, static_cast<int>(sequence::GetSequenceContentLimits().Sampler.MaxKeys));
     budget.setValue(DEFAULT_BUDGET);
@@ -404,13 +533,25 @@ void WorldSequenceTimeline::generateKeys()
         const bool isTravel = generator == Generator::Uniform || generator == Generator::Authored;
         layout.setRowVisible(&duration, isTravel == true || generator == Generator::Anticipation);
         layout.setRowVisible(&retime, isTravel == true && track.Channel == Channel::CameraPosition);
-        layout.setRowVisible(&budget, isTravel);
-        layout.setRowVisible(&error, isTravel);
+        layout.setRowVisible(&budget, isTravel == true || generator == Generator::Ease);
+        layout.setRowVisible(&error, isTravel == true || generator == Generator::Ease);
         layout.setRowVisible(&clearance, isTravel);
         layout.setRowVisible(&amount, generator == Generator::Anticipation);
         layout.setRowVisible(&offset, generator == Generator::Relative);
         layout.setRowVisible(&orientation, generator == Generator::Relative);
         controls.setReadOnly(generator == Generator::Anticipation);
+        // Offer the poses of an earlier ease again, but never replace text the author changed.
+        const QString& offered = generator == Generator::Ease ? restPoses : allPoses;
+        if (controls.toPlainText() == (generator == Generator::Ease ? allPoses : restPoses))
+        {
+            controls.setPlainText(offered);
+        }
+        if (generator == Generator::Ease && isEditedEase == true)
+        {
+            message.setText(tr("This track was eased before and its original poses are not recorded, or its keys were "
+                               "edited since. Every key is listed. Remove the lines the motion should pass through, "
+                               "then Preview."));
+        }
         invalidate();
     };
     connect(&mode, &QComboBox::currentIndexChanged, &dialog, changeMode);
@@ -459,10 +600,20 @@ void WorldSequenceTimeline::generateKeys()
         }
         QString reason;
         Array<Key> keys;
-        if (ReadControls(controls.toPlainText(), draft, index, keys, reason) == false)
+        const Array<Key>& offered = generator == Generator::Ease && restKeys.GetSize() >= 2 ? restKeys : allKeys;
+        if (ReadControls(controls.toPlainText(), track, rate, offered, keys, reason) == false)
         {
             message.setText(reason);
             return;
+        }
+        bool hasStep = false;
+        for (Key& key : keys)
+        {
+            if (generator != Generator::Ease)
+            {
+                key.Interpolation = sequencer::SequenceInterpolation::Linear;
+            }
+            hasStep = hasStep == true || key.Interpolation == sequencer::SequenceInterpolation::Step;
         }
         uint64 ticks = 0;
         const bool isTravel = generator == Generator::Authored || generator == Generator::Uniform;
@@ -553,6 +704,42 @@ void WorldSequenceTimeline::generateKeys()
                 status =
                     sequence::TryReplaceSequenceKeys(track.TrackId, {keys.GetData(), keys.GetSize()}, draft, problem);
             }
+        }
+        if (generator == Generator::Ease && status == Status::Success)
+        {
+            const sequence::SequenceEase settings
+            {
+                .TrackId = track.TrackId,
+                .MaximumError = isRotation == true ? math::DegreesToRadians(error.value()) : error.value(),
+                .MaxKeys = static_cast<usize>(budget.value()),
+            };
+            sequence::SequenceEaseReport report;
+            status = sequence::TryEaseSequenceKeys(settings, draft, report, problem);
+            if (status != Status::Success)
+            {
+                const std::string_view repair = problem.Reason.View();
+                message.setText(tr("%1 Ticks %2–%3")
+                                    .arg(QString::fromUtf8(repair.data(), static_cast<qsizetype>(repair.size())))
+                                    .arg(report.FirstTick)
+                                    .arg(report.LastTick));
+                return;
+            }
+            recipe = QStringLiteral("v1 ease source=%1 error=%2").arg(QString::fromLatin1(revision)).arg(error.value());
+            QStringList ticksAtRest;
+            for (const Key& key : keys)
+            {
+                ticksAtRest.append(QString::number(key.Tick));
+            }
+            // A long list does not fit in the notes. The next ease then offers every key, as for other tracks.
+            const QString field =
+                INSERTED_FIELD + DigestInsertedKeys(draft, index, ticksAtRest) + RESTS_FIELD + ticksAtRest.join(','_L1);
+            if (recipe.size() + field.size() <= static_cast<qsizetype>(content::MAX_MESSAGE_BYTES))
+            {
+                recipe += field;
+            }
+            const float64 bound =
+                isRotation == true ? math::RadiansToDegrees(report.MaximumError) : report.MaximumError;
+            details = tr("Rests at %1 poses · error ≤ %2 %3.").arg(keys.GetSize()).arg(bound).arg(unit);
         }
         if (isTravel == true && status == Status::Success)
         {
@@ -693,13 +880,13 @@ void WorldSequenceTimeline::generateKeys()
         Key end;
         (void)sequence::TryGetSequenceKey(draft, index, 0, begin);
         (void)sequence::TryGetSequenceKey(draft, index, count - 1, end);
-        message.setText(tr("%1 · %2 → %3 keys · ticks %4–%5 · linear. %6")
+        message.setText(tr("%1 · %2 → %3 keys · ticks %4–%5 · %6. %7")
                             .arg(GetSequenceTrackName(track))
                             .arg(track.KeyCount)
                             .arg(count)
                             .arg(begin.Tick)
                             .arg(end.Tick)
-                            .arg(details));
+                            .arg(hasStep == true ? tr("linear and step") : tr("linear"), details));
         original.setEnabled(true);
         apply->setEnabled(true);
         compare();

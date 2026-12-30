@@ -617,6 +617,155 @@ TEST_CASE("An uneven camera bend stays within the reported bake error at off-key
     CHECK(maximum <= report.MaximumError);
 }
 
+TEST_CASE("Easing rests at every pose, keeps holds and steps and stays within its bound", "[sequence_edit]")
+{
+    using foundation::float64;
+    constexpr usize PROBES = 997;
+    constexpr usize CONTROL_COUNT = 5;
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    foundation::StaticArray<SequenceKey, CONTROL_COUNT> controls{{
+        MakeTranslation(0, {0, 0, 0}),
+        MakeTranslation(SECOND, {4, 2, 0}),
+        MakeTranslation(2 * SECOND, {4, 2, 0}),
+        MakeTranslation(3 * SECOND, {1, 2, 0}),
+        MakeTranslation(END, {0, 0, 0}),
+    }};
+    controls[3].Interpolation = sequencer::SequenceInterpolation::Step;
+    RequireSuccess(TryReplaceSequenceKeys(CRATE_TRACK, controls, document, error), error);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+    const SequenceEase ease{ .TrackId = CRATE_TRACK, .MaximumError = 0.01, .MaxKeys = 512 };
+    SequenceEaseReport report;
+    RequireSuccess(TryEaseSequenceKeys(ease, document, report, error), error);
+    CHECK(report.MaximumError > 0);
+    CHECK(report.MaximumError <= ease.MaximumError);
+    CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+    SequenceDocument reopened;
+    RequireSuccess(TryReadSequenceSource(Write(document), reopened, error), error);
+    const usize row = FindSequenceTrack(reopened, CRATE_TRACK);
+    REQUIRE(reopened.Tracks[row].KeyCount == report.KeyCount);
+    usize previous = 0;
+    for (usize i = 0; i < CONTROL_COUNT; ++i)
+    {
+        SequenceKey pose;
+        const usize position = FindSequenceKey(reopened, row, controls[i].Tick);
+        REQUIRE(TryGetSequenceKey(reopened, row, position, pose) == true);
+        CHECK(pose.Tick == controls[i].Tick);
+        CHECK(pose.Vector == controls[i].Vector);
+        CHECK(pose.Interpolation == controls[i].Interpolation);
+        // Only the first and third spans both move and blend linearly.
+        if (i > 0)
+        {
+            CHECK((position - previous > 1) == (i == 1 || i == 3));
+        }
+        previous = position;
+    }
+    float64 maximum = 0;
+    float64 travelled = 0;
+    float64 slowest = 1;
+    float64 fastest = 0;
+    for (usize probe = 1; probe <= PROBES; ++probe)
+    {
+        const uint64 tick = SECOND * probe / PROBES;
+        const usize next = FindSequenceKey(reopened, row, tick);
+        SequenceKey before;
+        SequenceKey after;
+        REQUIRE(TryGetSequenceKey(reopened, row, next - 1, before) == true);
+        REQUIRE(TryGetSequenceKey(reopened, row, next, after) == true);
+        const float64 alpha = static_cast<float64>(tick - before.Tick) / static_cast<float64>(after.Tick - before.Tick);
+        const float64 actual =
+            static_cast<float64>(before.Vector.X) * (1 - alpha) + static_cast<float64>(after.Vector.X) * alpha;
+        const float64 u = static_cast<float64>(tick) / static_cast<float64>(SECOND);
+        maximum = math::Max(maximum, math::Abs(actual - 4 * u * u * (3 - 2 * u)));
+        slowest = math::Min(slowest, actual - travelled);
+        fastest = math::Max(fastest, actual - travelled);
+        travelled = actual;
+    }
+    CHECK(maximum <= report.MaximumError + 0.000001);
+    // Never backward, and the middle moves well over a linear span's constant step.
+    CHECK(slowest >= 0);
+    CHECK(fastest * PROBES > 4 * 1.4);
+}
+
+TEST_CASE("Easing a hinge stays on its arc and starts slowly", "[sequence_edit]")
+{
+    using foundation::float64;
+    constexpr float64 DEGREE = math::kPi / 180;
+    for (const float32 degrees : {90.0F, 180.0F, 0.5F})
+    {
+        CAPTURE(degrees);
+        SequenceDocument document = MakeDocument();
+        SequenceContentError error;
+        SequenceKey pose{ .Channel = sequencer::SequenceChannel::Rotation, .Rotation = {0, 0, 0, 1} };
+        RequireSuccess(TryAddSequenceTrack(MakeTrack(SPIN_TRACK, CRATE, pose.Channel), pose, document, error), error);
+        pose.Tick = 2 * SECOND;
+        REQUIRE(math::TryFromAxisAngle({0, 1, 0}, math::DegreesToRadians(degrees), pose.Rotation) ==
+                math::MathStatus::Success);
+        if (degrees == 180)
+        {
+            // An exact half turn exercises the tie that playback breaks toward a positive axis.
+            pose.Rotation = {0, 1, 0, 0};
+        }
+        RequireSuccess(TrySetSequenceKey(SPIN_TRACK, pose, document, error), error);
+        const SequenceEase ease{ .TrackId = SPIN_TRACK, .MaximumError = 0.1 * DEGREE, .MaxKeys = 512 };
+        SequenceEaseReport report;
+        RequireSuccess(TryEaseSequenceKeys(ease, document, report, error), error);
+        CHECK(report.MaximumError <= ease.MaximumError);
+        // Even a turn smaller than the bound's worth of keys must not collapse to linear playback.
+        CHECK(report.KeyCount >= 5);
+        const usize row = FindSequenceTrack(document, SPIN_TRACK);
+        for (usize i = 0; i < report.KeyCount; ++i)
+        {
+            SequenceKey key;
+            REQUIRE(TryGetSequenceKey(document, row, i, key) == true);
+            const float64 u = static_cast<float64>(key.Tick) / static_cast<float64>(2 * SECOND);
+            const float64 expected = static_cast<float64>(degrees) * u * u * (3 - 2 * u);
+            const float64 angle =
+                2 * math::Atan2(static_cast<float64>(key.Rotation.Y), static_cast<float64>(key.Rotation.W)) / DEGREE;
+            CHECK(math::Abs(angle - expected) < 0.001);
+            CHECK(key.Rotation.X == 0);
+            CHECK(key.Rotation.Z == 0);
+        }
+    }
+}
+
+TEST_CASE("A refused ease names the repair and keeps every key", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    SequenceEaseReport report;
+    const auto requireRefusal = [&](const SequenceEase& ease) {
+        const std::string before = Write(document);
+        CHECK(TryEaseSequenceKeys(ease, document, report, error) != SequenceContentStatus::Success);
+        CHECK(error.Reason.View().empty() == false);
+        CHECK(Write(document) == before);
+    };
+    requireRefusal({ .TrackId = 99, .MaximumError = 0.01, .MaxKeys = 512 });
+    requireRefusal({ .TrackId = CRATE_TRACK, .MaximumError = 0, .MaxKeys = 512 });
+    requireRefusal(
+    {
+        .TrackId = CRATE_TRACK,
+        .MaximumError = std::numeric_limits<foundation::float64>::infinity(),
+        .MaxKeys = 512,
+    });
+    requireRefusal({ .TrackId = CRATE_TRACK, .MaximumError = 0.01, .MaxKeys = 8 });
+    requireRefusal({ .TrackId = CRATE_TRACK, .MaximumError = 1e-300, .MaxKeys = 512 });
+    // Three ticks cannot hold an ease.
+    const foundation::StaticArray<SequenceKey, 2> close{{
+        MakeTranslation(0, {0, 0, 0}),
+        MakeTranslation(3, {1, 0, 0}),
+    }};
+    RequireSuccess(TryReplaceSequenceKeys(CRATE_TRACK, close, document, error), error);
+    requireRefusal({ .TrackId = CRATE_TRACK, .MaximumError = 0.01, .MaxKeys = 512 });
+    CHECK(report.LastTick == 3);
+    const foundation::StaticArray<SequenceKey, 2> still{{
+        MakeTranslation(0, {1, 0, 0}),
+        MakeTranslation(SECOND, {1, 0, 0}),
+    }};
+    RequireSuccess(TryReplaceSequenceKeys(CRATE_TRACK, still, document, error), error);
+    requireRefusal({ .TrackId = CRATE_TRACK, .MaximumError = 0.01, .MaxKeys = 512 });
+}
+
 TEST_CASE("Uniform travel pins both edges of an interior hold", "[sequence_edit]")
 {
     SequenceDocument document = MakeDocument();
