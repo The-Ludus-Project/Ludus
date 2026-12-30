@@ -1,5 +1,8 @@
 #include "../src/internal/graph_placement.hpp"
 
+#include <ludus/foundation/parsing/json.hpp>
+#include <ludus/graphics/renderer/graph_execution.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::graphics::renderer
@@ -67,6 +70,59 @@ struct Scenario final
         return internal::SelectGraphPlacement(graph, Inventory, Request, Costs, Plan, Report);
     }
 };
+
+TEST_CASE("Execution controls freeze assignments and keep the last accepted plan on rejection", "[graph-placement]")
+{
+    constexpr GraphRequirements HOST{ .CanRunOnCpu = true };
+    constexpr GraphPassRequirements STAGE{ .Requirements = HOST };
+    constexpr StaticArray<GraphPassRequirements, 2> STAGES{STAGE, STAGE};
+    const GraphExecutorPlan plan{IDENTITY, HOST, STAGES};
+    GraphExecutionRequest request;
+    request.Schedule.Frame = REQUEST.Frame;
+    request.Schedule.Owners = {&LIMIT, 1};
+    GraphSchedule schedule;
+    GraphPlacementReport report;
+    CHECK(PlanGraphExecution(plan, CHAIN, request, schedule, report) == false);
+    request.Allowed.IsCpuAllowed = true;
+    REQUIRE(PlanGraphExecution(plan, CHAIN, request, schedule, report) == true);
+    REQUIRE(schedule.Copies.GetSize() == 1);
+    CHECK(schedule.Copies[0].Route == GraphRoute::Local);
+    request.Placement = GraphPlacement::Automatic;
+    request.Schedule.CanOverlap = true;
+    REQUIRE(PlanGraphExecution(plan, CHAIN, request, schedule, report) == true);
+    REQUIRE(report.Selected < report.Trials.GetSize());
+    constexpr usize REPORT_BYTES = 4096;
+    StaticArray<uint8, REPORT_BYTES> bytes{};
+    usize size = 0;
+    CHECK(WriteGraphExecution(CHAIN, request, schedule, report, {bytes.GetData(), 1}, size) == false);
+    REQUIRE(size == 0);
+    REQUIRE(WriteGraphExecution(CHAIN, request, schedule, report, bytes, size) == true);
+    parsing::JsonDocument document;
+    parsing::ParseError error;
+    REQUIRE(document.Read({reinterpret_cast<const char*>(bytes.GetData()), size}, error) == parsing::ParseStatus::Ok);
+    const parsing::JsonValue root = document.Root();
+    REQUIRE(root.Get("targets").Count() == 1);
+    REQUIRE(root.Get("passes").Count() == 2);
+    CHECK(root.Get("passes").At(1).Get("waits").Count() == 1);
+    CHECK(root.Get("copies").Count() == 1);
+    CHECK(root.Get("digest").Count() == SHA256_DIGEST_BYTES);
+    const Sha256Digest accepted = schedule.Digest;
+    request.Expected = accepted;
+    request.Placement = GraphPlacement::Explicit;
+    constexpr StaticArray<GraphPin, 2> PINS{{{PASSES[0].Name, 0}, {PASSES[1].Name, 0}}};
+    request.Schedule.Pins = PINS;
+    REQUIRE(PlanGraphExecution(plan, CHAIN, request, schedule, report) == true);
+    request.Schedule.CanOverlap = false;
+    CHECK(PlanGraphExecution(plan, CHAIN, request, schedule, report) == false);
+    CHECK(report.Failure.Error == GraphPlanError::StaleInventory);
+    CHECK(schedule.Digest == accepted);
+    CHECK(schedule.CanOverlap == true);
+    const GraphPin unavailable{PASSES[0].Name, 1};
+    request.Schedule.Pins = {&unavailable, 1};
+    CHECK(PlanGraphExecution(plan, CHAIN, request, schedule, report) == false);
+    CHECK(report.Failure.Error == GraphPlanError::UnknownPin);
+    CHECK(schedule.Digest == accepted);
+}
 
 TEST_CASE("Automatic placement compares padded transfers and waits with single-owner controls", "[graph-placement]")
 {
