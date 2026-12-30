@@ -54,6 +54,7 @@ struct FootReport final
 struct CharacterReport final
 {
     uint64 Tick = 0;
+    uint64 LastSkippedTick = 0; ///< Previous presentations older than this tick have no motion history.
     CharacterState State = CharacterState::IdleCarry;
     float32 StateWeight = 1;       ///< End-of-tick blend fraction of State.
     float32 Speed = 0;             ///< Metres per second along the heading.
@@ -76,15 +77,21 @@ public:
     [[nodiscard]] bool TryPrepare(CharacterAssets&& other) noexcept;
     /// Advance one TICK_SECONDS step and publish its pose.
     /// @return False after logging the failure; the last published pose stays readable and the caller stops ticking.
-    [[nodiscard]] bool TryTick(const CharacterInput& input) noexcept;
+    /// Defer palettes when visibility depends on this tick's motor output. All constraints still run.
+    [[nodiscard]] bool TryTick(const CharacterInput& input, bool shouldPresent = true) noexcept;
+    /// Build all mesh palettes for the current tick after a deferred tick.
+    [[nodiscard]] bool TryPresent() noexcept;
+    /// Borrow the current gameplay plan trace until the next tick.
+    [[nodiscard]] animation::PoseTrace GetTrace() const noexcept;
 
     /// Start a looping editor take on a prepared motion. Sample exact times with TrySeekEdit.
     [[nodiscard]] bool TryPlayEdit(const AnimationEdit& edit) noexcept;
-    [[nodiscard]] bool TrySeekEdit(float64 seconds, EditSample& outSample) noexcept;
+    [[nodiscard]] bool TrySeekEdit(float64 seconds, EditSample& outSample, bool shouldPresent = true) noexcept;
 
     /// The cooked rig, valid for the lifetime of this instance.
     [[nodiscard]] const content::procedural::HumanRig& GetRig() const noexcept;
-    /// Bind-mesh to posed-mesh palette of a mesh level at the last tick. Valid until the next TryTick.
+    /// Bind-mesh to posed-mesh palette of a mesh level at the last tick, empty while deferred. Valid until the next
+    /// TryTick.
     [[nodiscard]] foundation::BorrowedView<const foundation::math::Affine3> GetPalette(usize level) const noexcept;
     /// Component pose of the last tick, in skeleton joint order. Valid until the next TryTick.
     [[nodiscard]] foundation::BorrowedView<const foundation::math::Affine3> GetJoints() const noexcept;
@@ -117,11 +124,13 @@ private:
     [[nodiscard]] bool solveBody(bool shouldPulse) noexcept;
     [[nodiscard]] bool solveSupportHand() noexcept;
     [[nodiscard]] bool publish() noexcept;
+    void beginPresentation() noexcept;
     [[nodiscard]] foundation::math::Vector3 getSoleWorld(const Foot& foot,
                                                          const animation::ComponentPose& pose) const noexcept;
     [[nodiscard]] animation::RootTransform getJointFrame(const animation::LocalPose& pose, uint32 joint) const noexcept;
 
     EditSampler mSampler;
+    bool mHasPalette = false;
     bool mIsEditing = false;
     bool mHasProp = false;
     uint64 mEditTick = 0;
