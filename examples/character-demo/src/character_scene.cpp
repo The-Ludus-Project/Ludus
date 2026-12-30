@@ -2,12 +2,14 @@
 
 #include "motion_view.h"
 #include "renderer_composite.h"
+#include "renderer_compute_skinning.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
 #include "renderer_lit_shadow.h"
 #include "renderer_lit_skinned.h"
 #include "renderer_lit_skinned_shadow.h"
 #include "renderer_motion.h"
+#include "renderer_motion_computed.h"
 #include "renderer_motion_skinned.h"
 #include "renderer_output.h"
 #include "renderer_shadow.h"
@@ -151,9 +153,13 @@ bool CharacterScene::TryInitialize(rhi::DeviceHandle device,
                                    const content::procedural::HumanRig& rig,
                                    uint32 width,
                                    uint32 height,
+                                   bool shouldCompute,
+                                   bool hasFormation,
                                    const CharacterMotion* frozenPoseOrNull) noexcept
 {
     mDevice = device;
+    mHasCompute = shouldCompute;
+    mHasFormation = hasFormation;
     if (frozenPoseOrNull != nullptr && (&frozenPoseOrNull->GetRig() != &rig || frozenPoseOrNull->GetReport().Tick == 0))
     {
         return false;
@@ -183,11 +189,13 @@ bool CharacterScene::createPrograms() noexcept
     limits.Meshes = SCENE_MESHES;
     limits.Snapshots = RETAINED_FRAMES * 2;
     limits.Views = RETAINED_FRAMES * VIEWS_PER_FRAME;
-    limits.Objects = SCENE_OBJECTS;
-    limits.Materials = static_cast<uint32>(ITEM_COUNT) * (RETAINED_FRAMES + 1);
+    limits.Objects = mHasFormation == true ? FORMATION_DRAWS : SCENE_OBJECTS;
+    limits.Materials =
+        (mHasFormation == true ? FORMATION_DRAWS : static_cast<uint32>(ITEM_COUNT)) * (RETAINED_FRAMES + 1);
     limits.ShadowAtlases = RETAINED_FRAMES;
     limits.SkinPoses = RETAINED_FRAMES * SKIN_LEVELS;
-    const rhi::RasterShaderDescription skinnedMotion = shaders::renderer_motion_skinned::Vertex();
+    const rhi::RasterShaderDescription skinnedMotion =
+        mHasCompute == true ? shaders::renderer_motion_computed::Vertex() : shaders::renderer_motion_skinned::Vertex();
     return waitFor(mRenderer.Initialize(mDevice,
                                         shaders::renderer_flat::Vertex(),
                                         shaders::renderer_flat::Fragment(),
@@ -203,6 +211,10 @@ bool CharacterScene::createPrograms() noexcept
                                                 shaders::renderer_shadow::Fragment()),
                    "Lighting setup",
                    [&] { return mRenderer.PollLighting(); }) == true &&
+           (mHasCompute == false ||
+            waitFor(mRenderer.InitializeComputeSkinning(shaders::renderer_compute_skinning::Compute()),
+                    "Compute skinning (use --raster-skinning on unsupported devices)",
+                    [&] { return mRenderer.PollComputeSkinning(); }) == true) &&
            waitFor(mRenderer.InitializeMotion(shaders::renderer_motion::Vertex(),
                                               shaders::renderer_motion::Fragment(),
                                               &skinnedMotion),
@@ -214,12 +226,12 @@ bool CharacterScene::createPrograms() noexcept
                                                mRigidProgram),
                    "Rigid material program",
                    [&] { return mRenderer.GetStatus(mRigidProgram); }) == true &&
-           waitFor(mRenderer.PrewarmLitProgram(shaders::renderer_lit_skinned::Vertex(),
-                                               shaders::renderer_lit_skinned::Fragment(),
-                                               shaders::renderer_lit_skinned_shadow::Fragment(),
-                                               mSkinnedProgram),
-                   "Skinned material program",
-                   [&] { return mRenderer.GetStatus(mSkinnedProgram); }) == true;
+           (mHasCompute == true || waitFor(mRenderer.PrewarmLitProgram(shaders::renderer_lit_skinned::Vertex(),
+                                                                       shaders::renderer_lit_skinned::Fragment(),
+                                                                       shaders::renderer_lit_skinned_shadow::Fragment(),
+                                                                       mSkinnedProgram),
+                                           "Skinned material program",
+                                           [&] { return mRenderer.GetStatus(mSkinnedProgram); }) == true);
 }
 
 bool CharacterScene::createMeshes(const content::procedural::HumanRig& rig,
@@ -432,10 +444,11 @@ RasterStatus CharacterScene::createMaterial(Item item, rr::ShadowAtlas atlas, rr
             break;
     }
     rr::LightSelection selection;
-    return mRenderer.CreateLitMaterial(item == Item::Character && mFrozenTick == 0 ? mSkinnedProgram : mRigidProgram,
-                                       description,
-                                       outMaterial,
-                                       selection);
+    return mRenderer.CreateLitMaterial(
+        item == Item::Character && mFrozenTick == 0 && mHasCompute == false ? mSkinnedProgram : mRigidProgram,
+        description,
+        outMaterial,
+        selection);
 }
 
 bool CharacterScene::createMotionPipelines() noexcept
@@ -607,7 +620,7 @@ bool CharacterScene::describeCamera(const SceneCamera& camera, rr::ViewDescripti
     outView.CameraPosition = eye;
     outView.CameraForward = target - eye;
     outView.Depth = rr::DepthConvention::ReverseZ;
-    outView.EnableLod = true;
+    outView.EnableLod = mHasFormation == false;
     outView.LodWidth = mWidth;
     outView.LodHeight = mHeight;
     outView.ShouldPrepareMotion = true;
@@ -646,9 +659,12 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
     }
     rr::SceneItem& character = next.Drawn[static_cast<usize>(Item::Character)];
     character.Geometry = mLevels[0];
-    character.LodGeometry = mLevels[1];
-    character.LodPixels = camera.ShouldForceDistantLevel == true ? FORCED_LEVEL_PIXELS : mDistantLevelPixels;
-    character.PreviousLod = GetPresentedLevel() != 0;
+    if (mHasFormation == false)
+    {
+        character.LodGeometry = mLevels[1];
+        character.LodPixels = camera.ShouldForceDistantLevel == true ? FORCED_LEVEL_PIXELS : mDistantLevelPixels;
+        character.PreviousLod = GetPresentedLevel() != 0;
+    }
     character.Transform = next.MeshToWorld;
     rr::SceneItem& tool = next.Drawn[static_cast<usize>(Item::Tool)];
     tool.Geometry = mTool;
@@ -671,15 +687,20 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
         {
             copy[i] = palette[i];
         }
-        if (mFrozenTick != 0)
+        if (mFrozenTick != 0 || (mHasFormation == true && level != 0))
         {
             continue;
         }
-        const rr::SkinPoseDescription description
+        rr::SkinPoseDescription description{palette};
+        if (mHasCompute == true && previousOrNull != nullptr)
         {
-            .Palette = palette,
-            .PreviousPalette = mHistory.GetPalette(ASSET_GENERATION, level, palette.GetSize()),
-        };
+            const rr::SceneItem& previous = mPresented.Drawn[static_cast<usize>(Item::Character)];
+            description.PreviousPose = level == 0 ? previous.Skin : previous.LodSkin;
+        }
+        else if (mHasCompute == false)
+        {
+            description.PreviousPalette = mHistory.GetPalette(ASSET_GENERATION, level, palette.GetSize());
+        }
         rr::SkinPose& pose = level == 0 ? character.Skin : character.LodSkin;
         if (HasFailed(mRenderer.CreateSkinPose(mLevels[level], description, pose), "Skin pose") == true)
         {
@@ -690,17 +711,66 @@ bool CharacterScene::beginCandidate(const CharacterMotion& motion, const SceneCa
     return true;
 }
 
+bool CharacterScene::createSnapshot(rr::ShadowAtlas atlas, rr::Snapshot& outSnapshot) noexcept
+{
+    const Items& items = mCandidate.Drawn;
+    if (mHasFormation == false)
+    {
+        return HasFailed(mRenderer.CreateSnapshot(items.GetData(), ITEM_COUNT, outSnapshot), "Character snapshot") ==
+               false;
+    }
+    // Synchronized drill, separate world transforms and a shared pose.
+    constexpr float32 SPACING_METRES = 1.5F;
+    StaticArray<rr::SceneItem, FORMATION_DRAWS> formation{};
+    constexpr usize SURFACE_COUNT = FORMATION_COLUMNS * 2;
+    StaticArray<rr::MaterialVersion, SURFACE_COUNT> surfaces{};
+    bool isReady = true;
+    for (usize i = 0; i < FORMATION_COUNT && isReady == true; ++i)
+    {
+        const float32 x = static_cast<float32>(i % FORMATION_COLUMNS) - 0.5F * (FORMATION_COLUMNS - 1);
+        const float32 z = static_cast<float32>(i / FORMATION_COLUMNS) - 0.5F * (FORMATION_ROWS - 1);
+        const math::Vector3 offsetWorld = math::Vector3{x, 0, z} * SPACING_METRES;
+        for (usize j = 0; j < 2; ++j)
+        {
+            const usize index = i * 2 + j;
+            rr::SceneItem& item = formation[index];
+            item = items[j];
+            item.SourceId = index + 1;
+            if (index < SURFACE_COUNT &&
+                HasFailed(createMaterial(static_cast<Item>(j), atlas, surfaces[index]), "Formation surface") == true)
+            {
+                isReady = false;
+                break;
+            }
+            item.Surface = surfaces[index % SURFACE_COUNT];
+            item.Transform.Translation = item.Transform.Translation + offsetWorld;
+            item.PreviousTransform.Translation = item.PreviousTransform.Translation + offsetWorld;
+        }
+    }
+    formation[FORMATION_DRAWS - 1] = items[static_cast<usize>(Item::Floor)];
+    formation[FORMATION_DRAWS - 1].SourceId = FORMATION_DRAWS;
+    const bool hasSnapshot =
+        isReady == true && HasFailed(mRenderer.CreateSnapshot(formation.GetData(), FORMATION_DRAWS, outSnapshot),
+                                     "Formation snapshot") == false;
+    for (rr::MaterialVersion& surface : surfaces)
+    {
+        ReleaseQuietly(mRenderer, surface);
+    }
+    return hasSnapshot;
+}
+
 bool CharacterScene::prepareAtlas() noexcept
 {
-    if (HasFailed(mRenderer.CreateSnapshot(mCandidate.Drawn.GetData(), ITEM_COUNT, mCandidate.Casters),
-                  "Caster snapshot") == true)
+    if (createSnapshot({}, mCandidate.Casters) == false)
     {
         return false;
     }
+    constexpr float32 FORMATION_HALF_EXTENT_METRES = 16;
+    const float32 halfExtent = mHasFormation == true ? FORMATION_HALF_EXTENT_METRES : SHADOW_HALF_EXTENT_METRES;
     const math::Vector3 center = mCandidate.MeshToWorld.Translation;
     const math::Aabb3 bounds{
-        center + math::Vector3{-SHADOW_HALF_EXTENT_METRES, SHADOW_BOTTOM_METRES, -SHADOW_HALF_EXTENT_METRES},
-        center + math::Vector3{SHADOW_HALF_EXTENT_METRES, SHADOW_TOP_METRES, SHADOW_HALF_EXTENT_METRES},
+        center + math::Vector3{-halfExtent, SHADOW_BOTTOM_METRES, -halfExtent},
+        center + math::Vector3{halfExtent, SHADOW_TOP_METRES, halfExtent},
     };
     rr::ShadowRegion region;
     region.Light = MakeSun();
@@ -717,10 +787,11 @@ bool CharacterScene::prepareAtlas() noexcept
 
 bool CharacterScene::beginView() noexcept
 {
+    const rr::ShadowAtlas atlas = mCandidate.Atlas;
     for (usize i = 0; i < ITEM_COUNT; ++i)
     {
         rr::MaterialVersion shadowed;
-        const RasterStatus status = createMaterial(static_cast<Item>(i), mCandidate.Atlas, shadowed);
+        const RasterStatus status = createMaterial(static_cast<Item>(i), atlas, shadowed);
         if (HasFailed(status, "Shadowed material") == true)
         {
             return false;
@@ -728,8 +799,7 @@ bool CharacterScene::beginView() noexcept
         mCandidate.Drawn[i].Surface = shadowed;
         mCandidate.HasShadowedMaterials[i] = true;
     }
-    if (HasFailed(mRenderer.CreateSnapshot(mCandidate.Drawn.GetData(), ITEM_COUNT, mCandidate.Lit), "Lit snapshot") ==
-            true ||
+    if (createSnapshot(atlas, mCandidate.Lit) == false ||
         HasFailed(mRenderer.PrepareView(mCandidate.Lit, mCandidate.Camera, mCandidate.View, mCandidate.Report),
                   "Lit view") == true)
     {
@@ -745,7 +815,8 @@ bool CharacterScene::advance() noexcept
     {
         const rr::SceneItem& character = mCandidate.Drawn[static_cast<usize>(Item::Character)];
         const RasterStatus full = mFrozenTick == 0 ? mRenderer.GetStatus(character.Skin) : RasterStatus::Ready;
-        const RasterStatus distant = mFrozenTick == 0 ? mRenderer.GetStatus(character.LodSkin) : RasterStatus::Ready;
+        const RasterStatus distant =
+            mFrozenTick == 0 && mHasFormation == false ? mRenderer.GetStatus(character.LodSkin) : RasterStatus::Ready;
         if (HasFailed(full, "Skin pose") == true || HasFailed(distant, "Distant skin pose") == true)
         {
             return false;
@@ -753,6 +824,10 @@ bool CharacterScene::advance() noexcept
         if (full == RasterStatus::Pending || distant == RasterStatus::Pending)
         {
             return true;
+        }
+        if (mIsSinglePass == true)
+        {
+            return beginView();
         }
         if (mCandidate.HasAtlas == false && prepareAtlas() == false)
         {
@@ -769,7 +844,8 @@ bool CharacterScene::advance() noexcept
     if (mStage == Stage::View)
     {
         const RasterStatus view = mRenderer.GetStatus(mCandidate.View);
-        return HasFailed(view, "Lit view") == false && (view == RasterStatus::Pending || publish() == true);
+        return HasFailed(view, "Lit view") == false &&
+               (view == RasterStatus::Pending || mIsSinglePass == true || publish() == true);
     }
     return true;
 }
@@ -823,13 +899,21 @@ bool CharacterScene::TryPrepare(const CharacterMotion& motion, const SceneCamera
     return isPrepared;
 }
 
-bool CharacterScene::TryPrepareReplay(const CharacterMotion& motion, bool shouldDrawShadow) noexcept
+bool CharacterScene::TryPrepareReplay(const CharacterMotion& motion,
+                                      bool shouldDrawShadow,
+                                      bool shouldCompareCompute) noexcept
 {
-    // Repeating a tick makes the candidate shadow and last published lit view use identical geometry.
+    // For compute comparisons the single pass consumes a fresh pose with no atlas.
+    // Keep the last shadowed view intact for the normal pipelined multipass draw.
+    const uint32 draws = mHasFormation == true ? FORMATION_DRAWS : static_cast<uint32>(ITEM_COUNT);
     const auto poll = [&] {
         if (advance() == false)
         {
             return RasterStatus::Failed;
+        }
+        if (mIsSinglePass == true && mStage == Stage::View)
+        {
+            return mRenderer.GetStatus(mCandidate.View);
         }
         return mStage == Stage::View || mStage == Stage::Casters ? RasterStatus::Pending : RasterStatus::Ready;
     };
@@ -838,18 +922,23 @@ bool CharacterScene::TryPrepareReplay(const CharacterMotion& motion, bool should
         return false;
     }
     if (mPresented.Tick != 0 &&
-        (mPresented.Tick != motion.GetReport().Tick || mPresented.Report.Visible != ITEM_COUNT ||
-         mPresented.Report.Draws != ITEM_COUNT || mPresented.Report.LodObjects != 0 || GetShadowFallbacks() != 0))
+        (mPresented.Tick != motion.GetReport().Tick || mPresented.Report.Visible != draws ||
+         mPresented.Report.Draws != draws || mPresented.Report.LodObjects != 0 || GetShadowFallbacks() != 0))
     {
         LUDUS_LOG_ERROR(SCENE_LOG, "Replay requires the full character, tool and floor. Use the neutral A5 fixture.");
         return false;
     }
-    if (shouldDrawShadow == false)
+    if (shouldDrawShadow == false && shouldCompareCompute == false)
     {
         return mPresented.Tick != 0;
     }
-    return beginCandidate(motion, {}) == true && waitFor(poll(), "Replay casters", poll) == true &&
-           mStage == Stage::Drawable;
+    mIsSinglePass = shouldDrawShadow == false;
+    constexpr SceneCamera FORMATION_CAMERA{ .Distance = 31, .YawRadians = 0, .PitchRadians = 0.65F };
+    return beginCandidate(motion, mHasFormation == true ? FORMATION_CAMERA : SceneCamera{}) == true &&
+           waitFor(poll(), "Replay casters", poll) == true &&
+           mStage == (mIsSinglePass == true ? Stage::View : Stage::Drawable) &&
+           (mIsSinglePass == false || (mCandidate.Report.Visible == draws && mCandidate.Report.Draws == draws &&
+                                       mCandidate.Report.LodObjects == 0));
 }
 
 bool CharacterScene::drawMotion(rhi::TextureHandle target, bool isDrawable) noexcept
@@ -876,16 +965,33 @@ bool CharacterScene::drawMotion(rhi::TextureHandle target, bool isDrawable) noex
     return isDrawable == false || HasFailed(rhi::DrawIndexed(mDevice, draw), "Motion view") == false;
 }
 
-bool CharacterScene::TryDraw(rhi::TextureHandle target, SceneOutput output) noexcept
+bool CharacterScene::encodePose(rhi::SurfaceHandle surface, const Candidate& candidate) noexcept
 {
-    // Depth-only draws come first, as DrawShadowAtlas requires.
-    if (mStage == Stage::Drawable)
+    const rr::SceneItem& character = candidate.Drawn[static_cast<usize>(Item::Character)];
+    return HasFailed(mRenderer.EncodeSkinning(character.Skin, surface), "Full skinning dispatch") == false &&
+           (mHasFormation == true ||
+            HasFailed(mRenderer.EncodeSkinning(character.LodSkin, surface), "Distant skinning dispatch") == false);
+}
+
+bool CharacterScene::TryDraw(rhi::SurfaceHandle surface, rhi::TextureHandle target, SceneOutput output) noexcept
+{
+    if (mStage == Stage::Drawable || mIsSinglePass == true)
     {
-        if (HasFailed(mRenderer.DrawShadowAtlas(mCandidate.Atlas, SCENE_OBJECTS * 2), "Shadow pass") == true)
+        const Candidate& next = mCandidate;
+        if (mHasCompute == true && encodePose(surface, next) == false)
         {
             return false;
         }
-        mStage = Stage::Drawn;
+        const uint32 capacity = mHasFormation == true ? FORMATION_DRAWS : SCENE_OBJECTS;
+        if (mIsSinglePass == false &&
+            HasFailed(mRenderer.DrawShadowAtlas(next.Atlas, capacity * 2), "Shadow pass") == true)
+        {
+            return false;
+        }
+        if (mIsSinglePass == false)
+        {
+            mStage = Stage::Drawn;
+        }
     }
     const bool isDrawable = mPresented.Tick != 0;
     if (output == SceneOutput::Motion)
@@ -898,7 +1004,9 @@ bool CharacterScene::TryDraw(rhi::TextureHandle target, SceneOutput output) noex
     {
         pass.Clear[i] = SKY_COLOR[i];
     }
-    if (isDrawable == true && HasFailed(mRenderer.DrawView(mPresented.View, pass), "Lit pass") == true)
+    if (isDrawable == true &&
+        HasFailed(mRenderer.DrawView(mIsSinglePass == true ? mCandidate.View : mPresented.View, pass), "Lit pass") ==
+            true)
     {
         return false;
     }
@@ -913,6 +1021,14 @@ bool CharacterScene::TryDraw(rhi::TextureHandle target, SceneOutput output) noex
 
 bool CharacterScene::TryFinishFrame() noexcept
 {
+    if (mIsSinglePass == true)
+    {
+        releaseCandidate(mCandidate);
+        mCandidate = {};
+        mIsSinglePass = false;
+        mStage = Stage::Idle;
+        return true;
+    }
     if (mStage != Stage::Drawn)
     {
         return true;
@@ -959,6 +1075,7 @@ void CharacterScene::Reset() noexcept
     mStage = Stage::Idle;
     mHistory.Reset();
     mRenderer.Reset();
+    mIsSinglePass = false;
     (void)rhi::Destroy(mDevice, mMotionOffscreen);
     (void)rhi::Destroy(mDevice, mMotionSurface);
     (void)rhi::Destroy(mDevice, mMotionLayout);

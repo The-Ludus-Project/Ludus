@@ -579,6 +579,61 @@ TEST_CASE("outline and sticky navigation jump to the current declaration", "[edi
     CHECK(editor.textCursor().blockNumber() == editor.blockCount() - 2);
 }
 
+TEST_CASE("the scope header shows a pinned scope once and still shows a different pinned scope",
+          "[editor][code-editor][syntax][code-header]")
+{
+    CodeEditor editor;
+    constexpr int32 WIDTH = 640;
+    constexpr int32 HEIGHT = 240;
+    editor.resize(WIDTH, HEIGHT);
+    editor.SetLanguage(CodeLanguage::Cpp);
+    QString source = QStringLiteral("int First() {\n");
+    constexpr int32 BODY_LINES = 60;
+    source += QStringLiteral("  Work();\n").repeated(BODY_LINES);
+    source += QStringLiteral("}\nint Second() {\n  return 2;\n}\n");
+    editor.setPlainText(source);
+    editor.show();
+    static_cast<void>(WaitForResult(editor));
+    QToolButton* stickyOrNull = editor.findChild<QToolButton*>(QStringLiteral("codeSyntaxSticky"));
+    QToolButton* breadcrumbsOrNull = editor.findChild<QToolButton*>(QStringLiteral("codeSyntaxBreadcrumbs"));
+    REQUIRE(stickyOrNull != nullptr);
+    REQUIRE(breadcrumbsOrNull != nullptr);
+    constexpr int32 MIDDLE_LINE = 30;
+    editor.GoToLine(MIDDLE_LINE);
+    editor.centerCursor();
+    editor.GetStructure().UpdateHeader();
+    REQUIRE(QTest::qWaitFor([stickyOrNull]() { return stickyOrNull->isVisible(); }) == true);
+    CHECK(stickyOrNull->text() == QStringLiteral("First"));
+    CHECK(breadcrumbsOrNull->isVisible() == false);
+    const int32 singleHeight = editor.GetStructure().GetHeaderHeight();
+    QToolButton* outlineOrNull = editor.findChild<QToolButton*>(QStringLiteral("codeSyntaxOutline"));
+    REQUIRE(outlineOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([stickyOrNull, outlineOrNull]() {
+                return stickyOrNull->geometry().top() <= outlineOrNull->geometry().center().y() &&
+                       stickyOrNull->geometry().bottom() >= outlineOrNull->geometry().center().y();
+            }) == true);
+    CHECK(stickyOrNull->geometry().intersects(outlineOrNull->geometry()) == false);
+
+    const int32 secondLine = editor.document()->find(QStringLiteral("return 2;")).blockNumber();
+    // The caret can be in another function while the viewport still shows the first one.
+    editor.GoToLine(secondLine + 1, 3, false);
+    QScrollBar* scroll = editor.verticalScrollBar();
+    editor.GoToLine(MIDDLE_LINE, 1, false);
+    const int32 middleScroll = scroll->value();
+    editor.GoToLine(secondLine + 1, 3, false);
+    scroll->setValue(middleScroll);
+    editor.GetStructure().UpdateHeader();
+    REQUIRE(editor.textCursor().blockNumber() == secondLine);
+    CHECK(breadcrumbsOrNull->isVisible() == true);
+    CHECK(breadcrumbsOrNull->text().contains(QStringLiteral("Second")) == true);
+    CHECK(stickyOrNull->isVisible() == true);
+    CHECK(stickyOrNull->text() == QStringLiteral("First"));
+    CHECK(editor.GetStructure().GetHeaderHeight() > singleHeight);
+
+    stickyOrNull->click();
+    CHECK(editor.textCursor().blockNumber() == 0);
+}
+
 TEST_CASE("a large syntax request leaves the event loop available and folds by indentation",
           "[editor][code-editor][syntax]")
 {

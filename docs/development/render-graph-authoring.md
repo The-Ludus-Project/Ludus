@@ -59,6 +59,39 @@ compatibility is never inferred from those labels.
    shader come from the same saved package. Closing a pane leaves its draft
    available through the [document well](editor-workspace.md#workspace-layout).
 
+### Change how the World is lit
+
+The **Default** configuration lights opaque surfaces in one shader,
+`main_shaders/lighting.lusl`. Choose it in the source picker above the code.
+`ResolveDeferredLighting` returns the lit pixel. Change the result before you
+return it:
+
+```lusl
+#include "graph_schemas.luslh"
+
+DeferredLightingOutput LightingMain(in DeferredVarying value)
+{
+    DeferredLightingOutput shaded = ResolveDeferredLighting(value);
+    // A flat warm fill light, easiest to see in shadow.
+    shaded.Color.xyz += float32x3(0.03, 0.024, 0.018);
+    return shaded;
+}
+```
+
+`Color` is scene-linear radiance before the graph's **ToneMap**. Return `Depth`
+unchanged. To keep the original for comparison, make the edit in a second graph
+from **File → New Render Graph...**, then
+[compare the two](editor-workspace.md#compare-an-edited-graph-with-the-original).
+
+**When the picture does not change:** the renderer uses its built-in lighting
+shader in place of yours when an **Atmosphere** lights the World. It does the
+same for clear glass, for skin diffusion and in the viewport's lighting views.
+The build still succeeds and the status lines do not mention it
+([#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766)). To see your
+shader, use a World without those features. For a sample such as
+[Light Court](../examples/light-court.md), delete the Atmosphere entity in a copy
+of the World.
+
 ## Follow, pin and return to a shader stage
 
 A pipeline pass can compile several programs. The visibility and secondary
@@ -7700,6 +7733,77 @@ cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
 
+### Reduce mixed scene queries
+
+For Metal or SPIR-V scene compute with software traversal, set the shader
+manifest's top-level `version` to `2` and add these `operations`. In the ray
+technique's existing `scene_interface`, replace `scene_query_providers` with
+`"query_collections": {"surface":"Closest","blocker":"Visibility"}`.
+Keep the scene interface declaration at version 1. The operation version
+selects the [v2 query contract](#query-scenes-through-interface-v2).
+
+```json
+[
+  {"id":"Closest","version":2,"cardinality":"Collection","role":"surface",
+   "reducer":"NearestSurface","providers":["TriangleBvh","Analytic","Field"]},
+  {"id":"Visibility","version":2,"cardinality":"Collection","role":"blocker",
+   "reducer":"AnyBlocker","providers":["Field","Analytic","TriangleBvh"]}
+]
+```
+
+Use `TraceClosestInteraction` and `TestRayVisibility` or
+`TestInteractionVisibility` in the same estimator as before. Each call
+charges one logical query. Both reducers use closed world-distance intervals,
+generation-checked exclusions and the existing alpha-mask policy.
+
+| Role | Reduction | Empty | Unresolved traversal |
+| --- | --- | --- | --- |
+| Surface, including camera rays | Nearest accepted hit, breaking exact ties by source identity, instance and local feature | Miss | Fail if an unresolved interval could change the answer |
+| Blocker | Any certified blocker, even outside the camera view | Clear (Miss) | Fail unless a certified blocker decides the segment |
+
+Choose one triangle owner across both operations. Replace `TriangleBvh`
+with `TriangleScan` in both lists for a full scan. `Analytic`, `Voxel` and
+`Field` add independent representations. The compiler rejects repeated names,
+overlapping triangle owners and missing or incompatible reducers. It links
+the union once in canonical order and limits traversal separately for each
+role. The union counts once against `budgets.operation_specializations`
+alongside the scoped proposals. A supplied device inventory must include
+`compute-storage`. A surface hit can still be excluded on a shadow ray.
+
+To make the field cast shadows without returning field hits, remove it from
+`Closest` only and set `domains` on the graph's Scene node to
+`{"receiver":["Opaque","Analytic"],"surface":["Opaque","Analytic"]}`.
+Without an explicit [role exclusion](#declare-scene-domains-per-role), a
+missing blocker or surface provider for a linked class fails the build.
+Omitting triangles also requires explicit domains for the affected roles.
+For two empty provider lists use
+`{"receiver":[],"surface":[],"blocker":[]}`. A missing World resource or a
+failed query never establishes emptiness.
+
+Inspect `query_collections` in the build report and runtime resource names
+for reducers, member implementations, resources, distinct provider count,
+programs and per-target kernel keys. Object counts and list permutations
+do not specialize kernels. This profile covers engine providers on the
+shared scene compute technique. Project-defined reducers, native ray
+pipelines and custom traversal slots are outside this profile.
+
+The `[collections]` cases of `ludus_render_graph_ray_tests` run the
+`rg2/mixed_query` estimator against an independent float64 triangle scan,
+analytic intersections and closed-form rounded boxes. They compare identities,
+visibility and 3,072 raw linear paths per parity case. The mean tolerance is
+0.5% per channel. For paths with matching vertices and samples the tolerance
+is 0.4% relative plus 0.002 absolute. The test bounds silhouette
+divergence and coincident surfaces separately. The installed compiler check
+`test_render_graph_collections` also compares stage counts and cache misses
+against the original provider list.
+
+At `38fa59ee3` on an Apple M5, the three members shared the same eight
+stage keys as the original list. Both runtime files measured 2,016,748
+bytes. Separate cold Metal cooks took 37.5 seconds for the original list
+and 51.2 seconds for the collection on a busy host. These single samples
+include contention. Both permutations had zero stage misses when reusing
+the original build cache.
+
 ### Share primary interactions between hybrid visibility and ray-only paths
 
 A visibility-buffer graph (`scene_interface.visibility_buffer: true`) can
@@ -12799,10 +12903,16 @@ centre in multiples of 32 texels (3 metres). The padded footprint contains all
 four perspective corners at 12 metres of forward depth, including the maximum
 snap displacement. The light-space depth interval intersects the extruded
 receiver column with the complete scene bounds so an offscreen ridge or roof
-can cast into the view. The near map uses two packed depth codes of bias plus
-the usual receiver uncertainty and slope adjustment. From 10 to 12 metres of
-forward depth the resolve smoothly blends the two visibility values. Beyond
-12 metres it samples the whole-scene map.
+can cast into the view. The near map allows two packed depth codes for
+quantization and up to four more for the difference between rasterized caster
+depth and reconstructed receiver depth. This difference can persist at a
+texel centre, where the slope rounding allowance vanishes. The extra bias
+along the light ray is capped at one eighth of a near texel (about 12 mm)
+to keep long depth intervals from pulling shadows away from their casters.
+The usual receiver uncertainty and slope adjustment still apply.
+
+From 10 to 12 metres of forward depth the resolve smoothly blends the two
+visibility values. Beyond 12 metres it samples the whole-scene map.
 
 The two near slots use free tiles in the 2048 × 2048 atlas. Mesh-light faces
 retain their assigned space. When two directional maps and both sky levels

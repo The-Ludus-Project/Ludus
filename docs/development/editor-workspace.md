@@ -884,6 +884,18 @@ Transform, like a scene instance's, shows Position, Rotation and Scale as one
 X Y Z row each with four significant digits, such as 1.878; the field's tooltip
 gives the stored value, and **Apply Changes** keeps it unless you edit that field.
 Save the World to retain the objects; duplication and deletion use the regular entity commands.
+
+A **Cube**, **Plane** or **Sphere** has a constant material in its **Renderable**
+section. **Colour** is its linear base colour. **Metallic** runs from 0 (paint, plastic, stone
+or paper) to 1 (bare metal, which reflects in the tint colour). **Roughness** runs
+from 0.045 (a small, sharp highlight) to 1 (matte). New objects start at 0 and
+0.5. Both need a light: without one in the World, the viewport shows the unlit
+colour, and a metal with nothing around it to reflect stays dark outside its
+highlights. Lit viewports, render graphs, reference captures and packaged
+Worlds read the same values. A World saved before these fields existed keeps 0 and
+0.5 until you edit them. For material presets or texture maps, use an
+[imported mesh](#material-presets-in-the-material-group).
+
 Lights start two metres above and in front of the origin, aimed down 45 degrees.
 **Sun** is a directional light of 10 lux, placed and aimed as described in
 [Lighting a World that renders black](#lighting-a-world-that-renders-black).
@@ -2918,6 +2930,22 @@ without a binding, the open graph draft. A successful GPU build is unnecessary.
 No graph file or device preference changes. The ordinary **Step** and
 **Resume** commands still use the viewport GPU.
 
+Choose **World Graph → Execution** to pause and set session controls for
+**Step on CPU…** and Reference CPU captures. Select single, explicit or
+automatic placement and serial or concurrent scheduling. List `cpu`
+first in **Allowed**. For a GPU export add a catalog entry such as
+`gpu:0`, then enter `Main/output=gpu:0` in **Pins**. Separate multiple
+pins with commas. Prefix a group name with `group:`. Host shaders need
+`cpu`. These settings leave graph and project files unchanged.
+
+**Validate only…** checks the current graph and drawable size without
+advancing the displayed frame. Inspect the last accepted pass owners,
+waits, copy routes and bytes. **Copy plan** exports the assignment and
+target requirements as JSON. Use it as
+[execution.json in the CLI](../architecture/render-graph-authoring.md#run-a-trusted-offscreen-capture)
+or choose **Replay from clipboard** at the same resolution. Validation
+checks the original devices again. Editing any field leaves replay mode.
+
 The inspector shows compilation and pass progress. **Cancel CPU step** keeps
 the prior frame and its raw values. Repeat **Step on CPU…** to advance the
 same graph's history once. A change of graph, World, camera or drawable size
@@ -3605,6 +3633,10 @@ rotation is rigid, +Y up and -Z forward; XY follow requires identity rotation.
 Other entity components remain untouched. Camera selection uses the persistent
 World ID and falls back visibly to editor orbit when the selected camera is removed.
 
+A renderable may also map `metallic` (0 to 1) and `roughness` (0.045 to 1) to number
+properties of its component. Each is optional: an unmapped property draws as metallic
+0 and roughness 0.5.
+
 #### Masked coverage and per-draw values
 
 A renderable may carry an optional `coverage` object. It tells the viewport's
@@ -3681,7 +3713,7 @@ mip and nearest/clamp sampling; bytes are interpreted as sRGB with opaque output
 PNG profiles do not select another render color space in this adapter.
 
 The adapter validates at most six declared meshes/eight textures and eight
-distinct texture/tint combinations (identical surfaces are shared), within the renderer's fixed material-version budget.
+distinct combinations of texture, tint, metallic and roughness (identical surfaces are shared), within the renderer's fixed material-version budget.
 World retains its 128-entity bound. Positions, transformed vertices and numeric
 extraction are bounded to ±1,000,000. Resource admission can fail earlier on a
 particular device; file/schema validation does not promise GPU availability.
@@ -6706,23 +6738,8 @@ The viewport row uses its current output and renderer choice at the start of
 the run. **Automatic** chooses a display frame for raster outputs, including
 added rows, and accumulation for ray outputs that support it.
 
-To compare an edited lighting shader against the original in one run, follow these steps.
-
-1. Keep each graph in its own project folder, for example `graphs/Main` and
-   `graphs/MyLighting`. Save and **Build & Preview** each before opening
-   **Compare with…**. A bound World may still show a different graph.
-2. Select **Main/main.lurender.json#Last build** in the first row. Choose
-   **Add graph output** and select **MyLighting/main.lurender.json#Last build**
-   in the second. Each row uses the last built package on disk, including any
-   drafts in that build. Rebuild after edits. These choices are for a single
-   comparison. Remove them to use an experiment recipe.
-3. Use RT1 as the shared baseline. Keep exposure and tone curve fixed.
-   **Capture** freezes one World, camera and extent for both images. Check
-   both rows are complete and use the same measurement space. Lower RMSE
-   means closer agreement across the whole image. Inspect **Difference** on
-   the shadowed walls to see where the lighting changed.
-4. **Save…** the results and [reopen the comparison](#reopen-a-saved-graph-comparison)
-   to check the folder names, images and numbers.
+To measure two builds in one run, see
+[Compare an edited graph with the original](#compare-an-edited-graph-with-the-original).
 
 Open **Graph settings** to choose **Display frame** for a raster output that
 supports it or **Accumulate** for a ray output. **Accumulate** records the
@@ -6897,10 +6914,31 @@ re-tracing the scene or changing random samples.
    [#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
    separate.
 
+#### Compare an edited graph with the original
+
+1. Keep each graph in its own project folder, for example `graphs/Main` and
+   `graphs/MyLighting`. Save and **Build & Preview** each before opening
+   **Reference… → Compare with…** in the World viewport. A bound World may
+   still show a different graph.
+2. Select **Main/main.lurender.json#Last build** in the first row. Choose
+   **Add graph output** and select **MyLighting/main.lurender.json#Last build**
+   in the second. Each row uses the last built package on disk, including any
+   drafts in that build. Rebuild after edits. These choices are for a single
+   comparison. Remove them to use an experiment recipe.
+3. Use RT1 as the shared baseline. Keep exposure and tone curve fixed.
+   **Capture** freezes one World, camera and extent for both images. Check
+   both rows are complete and use the same measurement space. Lower RMSE
+   means closer agreement across the whole image. Inspect **Difference** on
+   the shadowed walls to see where the lighting changed.
+4. **Save…** the results and [reopen the comparison](#reopen-a-saved-graph-comparison)
+   to check the folder names, images and numbers.
+
 #### Reopen a saved graph comparison
 
-Choose **Tools → Open saved comparison…** and select the `comparison.json` from
-a saved comparison results folder. Keep the manifest and its PNGs together.
+Choose **Tools → Open saved comparison…**. For one output compared with RT1,
+select `<name>.comparison.json`. Keep `<name>.png`, `<name>.raster.png` and
+`<name>.difference.png` beside it with their original names. For several outputs,
+select `comparison.json` in the saved results folder and keep its PNGs there.
 The viewer keeps the shared baseline beside the scrollable series, with every
 candidate's render, saved difference, error metrics and status in run order. A
 graph output baseline is the first row of the series, and a run without a

@@ -754,6 +754,15 @@ public:
         appendShaderToolArguments(inoutArguments);
         return mTooling;
     }
+    /// Session-only controls shared by the World inspector and Reference capture.
+    [[nodiscard]] LUDUS_INLINE const QJsonObject& GetCaptureExecution() const noexcept
+    {
+        return mCaptureExecution;
+    }
+    LUDUS_INLINE void SetCaptureExecution(const QJsonObject& request)
+    {
+        mCaptureExecution = request;
+    }
     /// Shared World graph controls in native GPU builds.
     [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
     {
@@ -833,8 +842,10 @@ Q_SIGNALS:
     void LivePreviewChanged(bool isEnabled);
     /// A source/setup/extraction/activation diagnostic changed independently of a compiler job.
     void RenderProblemChanged();
+    void CapturePlanReady(const QJsonObject& report);
 
 private:
+    QJsonObject mCaptureExecution;
     /// Why renaming or deleting configuration of the root graph would leave ludus.rendering.json naming a
     /// configuration that no longer exists, with the repair; empty when no binding starts with it.
     [[nodiscard]] QString getConfigurationBindingBlock(const QString& configuration) const;

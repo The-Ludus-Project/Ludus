@@ -22,8 +22,10 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QMainWindow>
 #include <QPainter>
 #include <QPushButton>
+#include <QRegion>
 #include <QStyleOption>
 #include <QTabBar>
 #include <QTabWidget>
@@ -73,6 +75,33 @@ public:
         {
             painter->fillRect(option->rect, NativeFill());
             return;
+        }
+        if (element == PE_FrameTabBarBase && IsTabBaseEmulated == true && widgetOrNull != nullptr)
+        {
+            const QStyleOptionTabBarBase* baseOrNull = qstyleoption_cast<const QStyleOptionTabBarBase*>(option);
+            if (baseOrNull != nullptr)
+            {
+                painter->save();
+                if (baseOrNull->documentMode == true)
+                {
+                    // QMacStyle fills the whole document tab bar itself.
+                    painter->fillRect(widgetOrNull->rect(), NativeFill());
+                }
+                else
+                {
+                    // Beside dock tabs it asks the editor style for a tab widget frame.
+                    QRegion region(baseOrNull->rect);
+                    region -= baseOrNull->tabBarRect;
+                    painter->setClipRegion(region);
+                    QStyleOptionTabWidgetFrame frame;
+                    frame.initFrom(widgetOrNull);
+                    frame.shape = baseOrNull->shape;
+                    frame.rect = widgetOrNull->rect();
+                    proxy()->drawPrimitive(PE_FrameTabWidget, &frame, painter, widgetOrNull);
+                }
+                painter->restore();
+                return;
+            }
         }
         QCommonStyle::drawPrimitive(element, option, painter, widgetOrNull);
     }
@@ -141,10 +170,23 @@ public:
         return QCommonStyle::styleHint(hint, optionOrNull, widgetOrNull, outReturnDataOrNull);
     }
 
+    [[nodiscard]] int
+    pixelMetric(PixelMetric metric, const QStyleOption* optionOrNull, const QWidget* widgetOrNull) const override
+    {
+        if (metric == PM_TabBarBaseOverlap && IsTabBaseEmulated == true)
+        {
+            return NATIVE_TAB_BASE_OVERLAP;
+        }
+        return QCommonStyle::pixelMetric(metric, optionOrNull, widgetOrNull);
+    }
+
     [[nodiscard]] static QColor NativeFill()
     {
         return QColor::fromRgb(NATIVE_FILL_RGB);
     }
+
+    bool IsTabBaseEmulated = false;
+    static constexpr int NATIVE_TAB_BASE_OVERLAP = 11;
 };
 
 /// An editor style over the macOS stand-in, refreshed from the workspace palette.
@@ -590,6 +632,78 @@ TEST_CASE("Every widget class takes the body font, whatever the platform theme g
     CHECK(group.font().pointSizeF() == body.pointSizeF());
     CHECK(bar.font().pointSizeF() == body.pointSizeF());
     CHECK(check.font().pointSizeF() == body.pointSizeF());
+}
+
+TEST_CASE("The space after the last tab matches the tab strip in both themes", "[editor][style][macos][tabs]")
+{
+    constexpr int32 ROOT_WIDTH = 720;
+    constexpr int32 ROOT_HEIGHT = 160;
+    constexpr int32 BAR_EXTRA_WIDTH = 40;
+    const QPalette original = QApplication::palette();
+    for (const bool isDark : {true, false})
+    {
+        INFO((isDark == true ? "dark" : "light"));
+        QMainWindow root;
+        ApplyWorkspaceStyle(&root);
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        MacLikeEditorStyle mac;
+        static_cast<MacLikeStyle*>(mac.Style.baseStyle())->IsTabBaseEmulated = true;
+        QWidget* central = new QWidget(&root);
+        root.setCentralWidget(central);
+
+        QTabWidget* documents = new QTabWidget(central);
+        documents->setDocumentMode(true);
+        documents->addTab(new QWidget, QStringLiteral("Project Settings"));
+        documents->addTab(new QWidget, QStringLiteral("Code"));
+        documents->addTab(new QWidget, QStringLiteral("Scripts"));
+        documents->setCurrentIndex(1);
+        documents->setGeometry(0, 0, ROOT_WIDTH, ROOT_HEIGHT / 2);
+
+        // Qt makes dock tab bars direct children of the main window, as wide as their tabs and a little more.
+        QTabBar* docks = new QTabBar(&root);
+        docks->setShape(QTabBar::RoundedSouth);
+        docks->setExpanding(false);
+        docks->addTab(QStringLiteral("Properties"));
+        docks->addTab(QStringLiteral("Live Inspector"));
+        docks->setCurrentIndex(0);
+
+        root.resize(ROOT_WIDTH, ROOT_HEIGHT);
+        mac.Apply(root);
+        root.show();
+        QApplication::processEvents();
+        docks->setGeometry(0, ROOT_HEIGHT / 2, docks->sizeHint().width() + BAR_EXTRA_WIDTH, docks->sizeHint().height());
+        docks->show();
+        QApplication::processEvents();
+
+        for (QTabBar* bar : {documents->tabBar(), docks})
+        {
+            INFO(bar->tabText(0).toStdString());
+            QRect tabs;
+            for (int32 index = 0; index < bar->count(); ++index)
+            {
+                tabs = tabs.united(bar->tabRect(index));
+            }
+            REQUIRE(tabs.right() + 1 < bar->width());
+            const QImage image = RenderWidgetAtLogicalSize(*bar);
+            const QColor expected = root.palette().color(QPalette::Window);
+            const QRect idle = bar->tabRect(bar->currentIndex() == 0 ? 1 : 0);
+            CHECK(image.pixelColor(idle.left() + 1, idle.center().y()).rgb() == expected.rgb());
+            int32 mismatches = 0;
+            for (int32 y = 0; y < bar->height(); ++y)
+            {
+                for (int32 x = tabs.right() + 1; x < bar->width(); ++x)
+                {
+                    if (image.pixelColor(x, y).rgb() != expected.rgb())
+                    {
+                        ++mismatches;
+                    }
+                }
+            }
+            CHECK(mismatches == 0);
+        }
+        MacLikeEditorStyle::Release(root);
+    }
+    QApplication::setPalette(original);
 }
 
 TEST_CASE("Style gallery over a macOS-like platform style renders for visual comparison",

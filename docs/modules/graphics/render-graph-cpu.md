@@ -59,6 +59,10 @@ encoded normal `128 128 255 255`. Frame 3 starts a new history. The output direc
 must be new. The CLI publishes it only after all frames and byte counts succeed.
 It accepts up to 4096 frames and 4 GiB of exports. Allow space for temporary copies.
 
+For validation without a frame, add `--validate-only`. To allow selected GPU
+exports, inspect placement or replay a frozen assignment, see
+[Control and inspect execution](../../architecture/render-graph-authoring.md#control-and-inspect-execution).
+
 ### Use the SDK with your own World
 
 Link `Ludus::GraphicsRenderer` and include `<ludus/graphics/renderer/cpu_graph.hpp>`.

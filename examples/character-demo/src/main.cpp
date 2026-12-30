@@ -55,6 +55,16 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
             inoutOptions.Run.IsScripted = true;
             continue;
         }
+        if (flag == "--compute-skinning" || flag == "--raster-skinning")
+        {
+            inoutOptions.Run.ShouldComputeSkinning = flag == "--compute-skinning";
+            continue;
+        }
+        if (flag == "--formation")
+        {
+            inoutOptions.Run.HasFormation = true;
+            continue;
+        }
         if (flag == "--inspect-animation")
         {
             inoutOptions.ShouldInspect = true;
@@ -87,7 +97,8 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
             LUDUS_LOG_ERROR(DEMO_LOG,
                             "Cannot use {} {}. Options: --assets DIRECTORY, --build builds/NAME.json, "
                             "--capture DIRECTORY or --profile-skinning DIRECTORY, --script, --frames COUNT, "
-                            "--animation PROJECT [--inspect-animation].",
+                            "--animation PROJECT [--inspect-animation], --compute-skinning or --raster-skinning, "
+                            "--formation with --profile-skinning.",
                             flag,
                             value);
             return false;
@@ -105,6 +116,11 @@ int Run(int argumentCount, char** arguments) noexcept
         TryLoadCharacter(options.Assets, options.Build, assets) == false ||
         motion.TryPrepare(ludus::foundation::Move(assets)) == false)
     {
+        return 1;
+    }
+    if (options.Run.HasFormation == true && options.Run.ShouldProfileSkinning == false)
+    {
+        LUDUS_LOG_ERROR(DEMO_LOG, "Use --formation with --profile-skinning DIRECTORY.");
         return 1;
     }
     if (options.Run.ShouldProfileSkinning == true &&

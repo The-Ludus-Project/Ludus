@@ -861,6 +861,22 @@
       "LUDUS_SKINNED": 0
     }
   },
+  "renderer_compute_skinning": {
+    "source": "renderer_compute_skinning.lusl",
+    "compute": "ComputeMain",
+    "defines": {
+      "LUDUS_SKINNED": 2
+    }
+  },
+  "renderer_motion_computed": {
+    "source": "renderer_motion.lusl",
+    "vertex": "VertexMain",
+    "fragment": "FragmentMain",
+    "raster_storage": true,
+    "defines": {
+      "LUDUS_SKINNED": 2
+    }
+  },
   "renderer_motion_skinned": {
     "source": "renderer_motion.lusl",
     "vertex": "VertexMain",

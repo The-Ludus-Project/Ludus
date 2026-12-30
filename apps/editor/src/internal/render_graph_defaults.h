@@ -25,6 +25,9 @@ inline constexpr QLatin1String PROJECT_RENDER_GRAPH_DIRECTORY("graphs/Main");
 /// Map each direct project graph folder to its last built runtime. Omit linked and incomplete packages.
 [[nodiscard]] QMap<QString, QString> ListBuiltGraphPackages(const QString& projectRoot);
 
+/// Name a project graph by its package folder. Keep the parent for packages outside graphs/.
+[[nodiscard]] QString GetProjectGraphLabel(const QString& projectGraphPath);
+
 /// Read-only Qt resource directory holding the default graph's authored sources.
 [[nodiscard]] QString GetDefaultRenderGraphSource();
 

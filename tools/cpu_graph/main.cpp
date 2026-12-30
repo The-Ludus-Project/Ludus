@@ -2,6 +2,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/cpu_graph.hpp>
+#include <ludus/graphics/renderer/graph_capture_placement.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
 
 #include <cstdio>
@@ -118,6 +119,37 @@ CpuGraphStatus PrepareTriangle(BorrowedView<const CpuGraphOperation> operations,
 
 CpuGraphStatus Capture() noexcept
 {
+    GraphCapturePlacement placement;
+    const char* repairOrNull = placement.Prepare({REQUEST, REQUEST_SIZE});
+    if (repairOrNull != nullptr)
+    {
+        const BorrowedView<const char> subject = placement.GetSubject();
+        if (subject.IsEmpty() == false)
+        {
+            std::fwrite(subject.GetDataOrNull(), 1, subject.GetSize(), stderr);
+            std::fputs(" · ", stderr);
+        }
+        std::fputs(repairOrNull, stderr);
+        return CpuGraphStatus::InvalidArgument;
+    }
+    const BorrowedView<const uint8> inspection = placement.GetReport();
+    if (inspection.IsEmpty() == false)
+    {
+        std::FILE* fileOrNull = std::fopen("execution.json", "wb");
+        if (fileOrNull == nullptr)
+        {
+            return CpuGraphStatus::InvalidArgument;
+        }
+        const usize written = std::fwrite(inspection.GetDataOrNull(), 1, inspection.GetSize(), fileOrNull);
+        if (std::fclose(fileOrNull) != 0 || written != inspection.GetSize())
+        {
+            return CpuGraphStatus::InvalidArgument;
+        }
+    }
+    if constexpr (VALIDATE_ONLY == true)
+    {
+        return CpuGraphStatus::Success;
+    }
     StaticArray<Library, KERNEL_COUNT> libraries{};
     Array<CpuKernel> kernels;
     Array<CpuGraphOperation> operations;
@@ -167,13 +199,18 @@ CpuGraphStatus Capture() noexcept
                 }
             }
         }
+        if (placement.FinishExports(graph, {}) == false)
+        {
+            std::fputs("Export failed. Check the selected device or move the export to cpu.\n", stderr);
+            return CpuGraphStatus::InvalidArgument;
+        }
         for (const Output& output : OUTPUTS)
         {
             if (bytes.TryResize(output.Bytes) == false)
             {
                 return CpuGraphStatus::OutOfMemory;
             }
-            const CpuGraphStatus copied = graph.ReadOutput(output.Index, {bytes.GetData(), bytes.GetSize()});
+            const CpuGraphStatus copied = placement.ReadOutput(graph, output.Index, {bytes.GetData(), bytes.GetSize()});
             if (copied != CpuGraphStatus::Success)
             {
                 return copied;

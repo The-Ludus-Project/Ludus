@@ -2,8 +2,8 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/graph_execution.hpp>
 #include <ludus/graphics/renderer/graph_frame.hpp>
-#include <ludus/graphics/renderer/graph_placement.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
@@ -258,12 +258,23 @@ struct Frame final
             // Keep the external host readback fixed while both compute kernels are movable.
             const GraphPin hostExport{PASSES[EXPORT].Name, HOST};
             request.Pins = {&hostExport, 1};
-            REQUIRE(PlanAutomaticGraphSchedule(topology,
-                                               inventory,
-                                               request,
-                                               probeOrNull->Costs,
-                                               Plan,
-                                               probeOrNull->Report) == true);
+            const GraphExecutionRequest execution
+            {
+                .Placement = GraphPlacement::Automatic,
+                .Allowed = allowed,
+                .Schedule = request,
+                .Costs = probeOrNull->Costs,
+            };
+            REQUIRE(PlanGraphExecution({identity, PORTABLE, requirements},
+                                       topology,
+                                       execution,
+                                       Plan,
+                                       probeOrNull->Report) == true);
+            constexpr usize REPORT_BYTES = 8192;
+            StaticArray<uint8, REPORT_BYTES> bytes{};
+            usize size = 0;
+            REQUIRE(WriteGraphExecution(topology, execution, Plan, probeOrNull->Report, bytes, size) == true);
+            CHECK(size > 0);
             const Sha256Digest selected = Plan.Digest;
             REQUIRE(ReplayGraphSchedule(topology, inventory, request, Plan, failure) == true);
             CHECK(Plan.Digest == selected);
