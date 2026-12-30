@@ -746,11 +746,15 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
             with store.select_engine(sdk, paths.project_dir):
                 write_object(paths.local_settings_path, local_settings.to_json())
         ignore = source / ".gitignore"
-        contents = ignore.read_text() if ignore.exists() else ""
-        for entry in ("/CMakeUserPresets.json", "/.ludus/", "/assets/.scene-writer.lock", ".DS_Store"):
-            if entry not in contents.splitlines():
-                contents += "\n" + entry + "\n"
-        ignore.write_text(contents)
+        # Preserve custom rules and line endings byte for byte, even on repeated repair.
+        contents = ignore.read_bytes() if ignore.exists() else b""
+        lines = contents.splitlines()
+        rules = (b"/CMakeUserPresets.json", b"/.ludus/", b"/.ludus-trash/", b"/assets/.scene-writer.lock", b".DS_Store")
+        missing = [entry for entry in rules if entry not in lines]
+        if missing:
+            newline = b"\r\n" if b"\r\n" in contents else b"\n"
+            with ignore.open("ab") as stream:
+                stream.write(b"".join(newline + entry + newline for entry in missing))
         _list(source, configured, records, runner, env)
         for profile in records:
             cancel_check()

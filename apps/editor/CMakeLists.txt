@@ -1053,7 +1053,8 @@ target_link_libraries(ludus_editor_content_jobs PRIVATE "$<COMPILE_ONLY:ludus_ed
 
 ludus_editor_add_objects(ludus_editor_project_explorer
     src/internal/project_explorer.h src/project_explorer.cpp
-    src/internal/project_files.h src/project_files.cpp)
+    src/internal/project_files.h src/project_files.cpp
+    src/internal/project_restore.h src/project_restore.cpp)
 target_link_libraries(ludus_editor_project_explorer PUBLIC ludus_editor_presentation)
 
 ludus_editor_add_objects(ludus_editor_document_well src/internal/document_well.h src/document_well.cpp

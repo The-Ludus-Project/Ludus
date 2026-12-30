@@ -89,8 +89,8 @@ destination and reject child symlinks; package copies are bounded to 64 MiB,
 4096 entries and 12 directory levels, and publish only after the full copy succeeds.
 
 Select several files under **Render Graphs** and choose **Remove** or press
-Delete (Backspace on macOS) to move them together. Confirm the files in the
-dialog. If their open package has edits, **Save and Move to Trash** saves the
+Delete (Backspace on macOS) to remove them together. Confirm the files in the
+dialog. If their open package has edits, **Save and Remove** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
@@ -102,17 +102,25 @@ matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
-confirmation. For example, removing `Lighting` moves all of `graphs/Lighting/`,
+confirmation. For example, selecting `Lighting` removes all of `graphs/Lighting/`,
 including shaders, hidden files and subfolders, even when search hides them.
 Close any Code tabs using files inside it and switch away from
-any World or script loaded from it first. Choose **Save and Move to Trash** to
+any World or script loaded from it first. Choose **Save and Remove** to
 include pending graph edits. The folder action is unavailable for graphs at the
-project root. **Remove** and the Delete shortcut still move only selected files.
+project root. **Remove** and the Delete shortcut still remove only selected files.
 
-Remove preserves each file's relative path in one recovery folder under
-`.ludus-trash`. To restore the files, move them back to their original paths and
-choose **Refresh**. References in other files keep their original paths. Switch
-away from a loaded World, graph shader, or script source before removing it.
+To bring files back, right-click anywhere in **Project Explorer** and choose
+**Restore Removed Files**. Choose a removal by local date and time and check
+the list of original paths. **Restore** brings back the whole selection,
+including hidden files and empty subfolders in a removed graph folder.
+If a path is already taken, nothing moves. Rename or move the item at that
+path and try again.
+
+The Editor keeps removed files in the project's `.ludus-trash` folder.
+New projects ignore this folder in Git. Run **Repair Project Setup** to add
+the rule to an older project. References in other files keep their original
+paths. Switch away from a loaded World, graph shader, or script source before
+removing it.
 
 The Configuration workspace retains its explicitly loaded preview/draft across
 project changes. Quitting prompts for unsaved preferences. Project settings,
