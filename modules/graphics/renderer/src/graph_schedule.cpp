@@ -578,6 +578,11 @@ struct ScheduleDigest final
                   Hasher.Add({bytes.GetData(), bytes.GetSize()}) == true;
     }
 
+    void AddFlag(bool isSet) noexcept
+    {
+        Add(static_cast<uint64>(isSet));
+    }
+
     void AddName(GraphName name) noexcept
     {
         Add(name.GetSize());
@@ -596,8 +601,8 @@ Sha256Digest ComputeScheduleDigest(const GraphTopology& graph,
     digest.Add(request.Frame.Frame);
     digest.Add(request.Frame.Scene);
     digest.Add(request.Frame.Settings);
-    digest.Add(request.Frame.ShouldResetHistory);
-    digest.Add(request.CanOverlap);
+    digest.AddFlag(request.Frame.ShouldResetHistory);
+    digest.AddFlag(request.CanOverlap);
     digest.Add(request.Owners.GetSize());
     for (usize index = 0; index < request.Owners.GetSize(); ++index)
     {
@@ -609,16 +614,16 @@ Sha256Digest ComputeScheduleDigest(const GraphTopology& graph,
         digest.Add(owner.Readbacks);
         digest.Add(owner.Heap);
         digest.Add(owner.Bytes);
-        digest.Add(executor.IsCpu);
+        digest.AddFlag(executor.IsCpu);
         digest.Add(static_cast<uint64>(executor.Backend));
-        digest.Add(executor.HasPresentation);
-        digest.Add(executor.HasMetalFxSpatial);
+        digest.AddFlag(executor.HasPresentation);
+        digest.AddFlag(executor.HasMetalFxSpatial);
         digest.Add(static_cast<uint64>(executor.Kind));
         digest.Add(executor.Profile.Storage.ResourceBytes);
         digest.Add(executor.Profile.Storage.TransferBytes);
         digest.Add(executor.Profile.Storage.TransferSlices);
-        digest.Add(executor.Enabled.HasShaderFloat64);
-        digest.Add(executor.Enabled.RayQueries);
+        digest.AddFlag(executor.Enabled.HasShaderFloat64);
+        digest.AddFlag(executor.Enabled.RayQueries);
         digest.Add(executor.Adapter.DriverId);
         for (const uint8 byte : executor.Adapter.Bytes)
         {
@@ -640,10 +645,10 @@ Sha256Digest ComputeScheduleDigest(const GraphTopology& graph,
         digest.Add(resource.Width);
         digest.Add(resource.Height);
         digest.Add(resource.ElementBytes);
-        digest.Add(resource.IsHistory);
-        digest.Add(resource.IsImported);
-        digest.Add(resource.IsInitialized);
-        digest.Add(resource.IsLocal);
+        digest.AddFlag(resource.IsHistory);
+        digest.AddFlag(resource.IsImported);
+        digest.AddFlag(resource.IsInitialized);
+        digest.AddFlag(resource.IsLocal);
         digest.Add(resource.ExportVersion);
         digest.Add(request.Aliases.IsEmpty() == true ? 0 : request.Aliases[index]);
     }
@@ -653,7 +658,7 @@ Sha256Digest ComputeScheduleDigest(const GraphTopology& graph,
         digest.Add(index);
         digest.AddName(graph.Passes[index].Name);
         digest.AddName(graph.Passes[index].Group);
-        digest.Add(graph.Passes[index].IsOutput);
+        digest.AddFlag(graph.Passes[index].IsOutput);
         digest.Add(schedule.Passes[index].Owner);
         digest.Add(schedule.Passes[index].Scratch);
         for (const uint64 word : schedule.Passes[index].Waits.GetWords())
@@ -678,8 +683,8 @@ Sha256Digest ComputeScheduleDigest(const GraphTopology& graph,
         digest.Add(copy.Source);
         digest.Add(copy.Revision);
         digest.Add(copy.RowPitch);
-        digest.Add(copy.IsRetained);
-        digest.Add(copy.IsDefined);
+        digest.AddFlag(copy.IsRetained);
+        digest.AddFlag(copy.IsDefined);
     }
     return digest.IsValid == true ? digest.Hasher.Finish() : Sha256Digest{};
 }

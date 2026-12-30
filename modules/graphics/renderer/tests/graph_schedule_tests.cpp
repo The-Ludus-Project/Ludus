@@ -145,26 +145,26 @@ TEST_CASE("Graph preflight preserves single-owner order and inserts only necessa
 TEST_CASE("Graph joins protect versions through independent readers and reuse staged copies", "[graph-schedule]")
 {
     constexpr usize PASS_COUNT = 4;
-    constexpr StaticArray<GraphPassIdentity, PASS_COUNT> passes{FIRST,
-                                                                SECOND,
-                                                                {MakeName("branch")},
-                                                                {MakeName("join")}};
-    constexpr StaticArray<GraphVersionUse, PASS_COUNT> uses{{
+    constexpr StaticArray<GraphPassIdentity, PASS_COUNT> BRANCH_PASSES{FIRST,
+                                                                       SECOND,
+                                                                       {MakeName("branch")},
+                                                                       {MakeName("join")}};
+    constexpr StaticArray<GraphVersionUse, PASS_COUNT> BRANCH_USES{{
         { .Pass = 0, .Resource = 0, .Write = 1 },
         { .Pass = 1, .Resource = 0, .Read = 1 },
         { .Pass = 2, .Resource = 0, .Read = 1 },
         { .Pass = 3, .Resource = 0, .Write = 2 },
     }};
     constexpr usize OWNER_COUNT = 3;
-    constexpr StaticArray<GraphOwnerLimits, OWNER_COUNT> owners{OWNER, OWNER, OWNER};
-    const StaticArray<GraphPin, 2> pins{{{SECOND.Name, 2}, {passes[2].Name, 2}}};
+    constexpr StaticArray<GraphOwnerLimits, OWNER_COUNT> BRANCH_OWNERS{OWNER, OWNER, OWNER};
+    const StaticArray<GraphPin, 2> pins{{{SECOND.Name, 2}, {BRANCH_PASSES[2].Name, 2}}};
     const GraphTopology topology
     {
         .Identity = GRAPH_ID,
         .Configuration = MakeName("Default"),
-        .Passes = passes,
+        .Passes = BRANCH_PASSES,
         .Resources = {&DEPTH, 1},
-        .Uses = uses,
+        .Uses = BRANCH_USES,
     };
     const GraphScheduleRequest request
     {
@@ -172,7 +172,7 @@ TEST_CASE("Graph joins protect versions through independent readers and reuse st
         .DefaultOwner = 1,
         .CanOverlap = true,
         .Pins = pins,
-        .Owners = owners,
+        .Owners = BRANCH_OWNERS,
         .StagingBytes = 64,
     };
     GraphSchedule plan;
