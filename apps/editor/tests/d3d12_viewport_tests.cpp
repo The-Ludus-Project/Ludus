@@ -146,6 +146,9 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
     REQUIRE(preview.SetScene(scene) == true);
     preview.SetShading(PreviewShading::Solid);
     REQUIRE(preview.Start() == true);
+    // Start requests a Qt device. Traversal availability depends on its asynchronous admission.
+    REQUIRE(WaitForPresentation([&viewport]() { return viewport.PresentedFrames() > 0; }) == true);
+    REQUIRE(preview.HasDevice() == true);
     QComboBox traversal;
     PopulateReferenceTraversalChoices(traversal, ludus::graphics::renderer::ReferenceTraversal::CpuOracle);
     UpdateReferenceTraversalAvailability(traversal, &preview, true);
@@ -154,7 +157,6 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
     CHECK(choicesOrNull->item(static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute))
               ->isEnabled() == true);
     CHECK(traversal.currentIndex() == static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute));
-    REQUIRE(WaitForPresentation([&viewport]() { return viewport.PresentedFrames() > 0; }) == true);
 
     QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
     REQUIRE(surfaceOrNull != nullptr);
