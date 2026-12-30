@@ -1,5 +1,6 @@
 """Read-only Algorithm Library operations, resolved against each compute program's draft."""
 from copy import deepcopy
+from typing import NamedTuple
 
 from . import render_graph_build as build, render_graph_operation_plan as planning
 from . import render_graph_operations as operations, render_graph_query_slots as slots
@@ -33,14 +34,32 @@ def _check_source(library, program, provider, prefix, headers, origins):
         library.checked_proposals.add(key)
 
 
-def _resolve(library, program, choice):
+class _Plan(NamedTuple):
+    direct: dict
+    table: dict
+    roots: dict
+    members: tuple
+
+
+def _plan(library, program, choice):
     """Use the compiler's actual specialization keys. Never publish a candidate during inspection."""
     value = deepcopy(library.value)
     for item in value['programs']:
         if item['id'] == program:
             item['operation'] = choice
-    _, programs, techniques, _, validated = build._validate_manifest(value, False)
+    _, programs, techniques, _, validated = build._validate_manifest(value, False, operation_program=program)
     direct, declarations = validated
+    plans = [dict(plan, operation_plan=[]) for plan in library.plans]
+    table, roots = planning.resolve(plans, declarations, {program: programs[program]}, library.package,
+                                    library.snapshot, build, value['profiles'], planning.MAX_SPECIALIZATIONS,
+                                    operations.DIRECTION['capabilities'])
+    interface = techniques.get(build.ray.TECHNIQUE, {}).get('scene_interface', {})
+    members = tuple(interface['scene_query_providers']) if build.collections.FIELD in interface else ()
+    return _Plan(direct, table, roots, members)
+
+
+def _resolve(library, program, plan):
+    direct, table, roots, _ = plan
     if program in direct:
         operation, provider = direct[program]
         source = provider['source']
@@ -49,13 +68,6 @@ def _resolve(library, program, choice):
         revision = build.digest(data)
         return {'': {operation['id']: {'implementation': slots.get_implementation_id(library.package, operation, provider),
                                       'revision': revision, 'path': [operation['id'] + '.' + provider['id']]}}}
-    plans = [dict(plan, operation_plan=[]) for plan in library.plans]
-    table, roots = planning.resolve(plans, declarations, programs, library.package, library.snapshot,
-                                    build, value['profiles'], value['budgets'].get(planning.BUDGET,
-                                    planning.MAX_SPECIALIZATIONS), operations.DIRECTION['capabilities'])
-    interface = techniques.get(build.ray.TECHNIQUE, {}).get('scene_interface', {})
-    if build.collections.FIELD in interface:
-        build.collections.check_budget(interface['scene_query_providers'], len(table), value['budgets'], build)
     prefix, headers, origins = operations._scoped_proposal(
         roots[program], table, build.Snapshot(library.snapshot.root), build)
     _check_source(library, program, table[next(iter(roots[program].values()))], prefix, headers, origins)
@@ -90,17 +102,29 @@ def _compiled(published, program, resolved, name):
     return []
 
 
-def _choices(library, program, choice, callers, published):
+def _report(library, error):
+    failure = {'code': error.code, 'message': error.message, 'location': error.location or {}}
+    if failure not in library.diagnostics:
+        library.diagnostics.append(failure)
+
+
+def _choices(library, program, choice, callers, published, plans):
     role = choice.get('scene_role', '')
     classes = sorted({name for plan, item, _ in planning._callers(library.plans, {program})
                       for name in plan.get('scene_domains', {}).get('domains', {}).get(role, ())}) if role else ['']
-    try:
-        current = _resolve(library, program, choice)
-    except ToolingError as error:
-        current = {}
-        failure = {'code': error.code, 'message': error.message, 'location': error.location or {}}
-        if failure not in library.diagnostics:
-            library.diagnostics.append(failure)
+    # Replace this program's contribution, retaining shared keys still needed by another caller.
+    others = {key for identity, plan in plans.items() if identity != program for key in plan.table}
+
+    def check_budget(plan):
+        build.collections.check_budget(plan.members, len(others.union(plan.table)), library.value['budgets'], build)
+
+    current = {}
+    if program in plans:
+        try:
+            current = _resolve(library, program, plans[program])
+            check_budget(plans[program])
+        except ToolingError as error:
+            _report(library, error)
     for name in classes:
         for operation in library.value['operations']:
             identity = operation['id']
@@ -120,7 +144,9 @@ def _choices(library, program, choice, callers, published):
                        'source_checked': library.tool is not None and library.tool.is_file(),
                        **{key: operation[key] for key in ('stage', 'measure', 'space', 'units', 'capabilities')}}
                 try:
-                    resolved = selected if row['is_bound'] else _resolve(library, program, candidate)[name][identity]
+                    plan = plans[program] if row['is_bound'] else _plan(library, program, candidate)
+                    check_budget(plan)
+                    resolved = selected if row['is_bound'] else _resolve(library, program, plan)[name][identity]
                 except ToolingError as error:
                     if 'unreachable selection' in error.message and identity != choice['id']:
                         continue
@@ -137,23 +163,33 @@ def describe(library, published):
     programs = library.value.get('programs')
     if not isinstance(programs, list):
         return []
+    plans = {}
+    bindings = {}
     for program in programs:
         if not isinstance(program, dict) or not isinstance(program.get('operation'), dict):
             continue
         identity = program.get('id')
         if not isinstance(identity, str):
             continue
+        bindings[identity] = program['operation']
+        try:
+            plans[identity] = _plan(library, identity, program['operation'])
+        except ToolingError as error:
+            _report(library, error)
+        except (KeyError, TypeError, AttributeError, IndexError):
+            return []
+    for identity, choice in bindings.items():
         callers = [{'source': item['source'], 'configuration': item['asset_configuration'],
                     'node': item['pipeline']['id'], 'root_configuration': plan['configuration'], 'instance': item['id']}
                    for plan, item, _ in planning._callers(library.plans, {identity})]
         if callers:
             try:
-                for choice in _choices(library, identity, program['operation'], callers, published):
+                for row in _choices(library, identity, choice, callers, published, plans):
                     if len(result) >= planning.MAX_SPECIALIZATIONS:
                         library.diagnostics.append({'code': 'RenderGraphBuildCapacity', 'location': {},
                             'message': 'Too many operation choices to inspect. Split the package or reduce providers.'})
                         return []
-                    result.append(choice)
+                    result.append(row)
             except (KeyError, TypeError, AttributeError, IndexError):
                 # read() already reports malformed declarations. Never offer a partially decoded edit.
                 return []

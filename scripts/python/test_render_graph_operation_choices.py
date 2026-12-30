@@ -27,9 +27,9 @@ class OperationChoiceTests(unittest.TestCase):
             return library.describe(self.path, helper=self.root, output=self.output)
 
     @staticmethod
-    def find(inventory, provider='Cosine', domain='Analytic'):
+    def find(inventory, provider='Cosine', domain='Analytic', program='EstimateUniform'):
         row, = [row for row in inventory['operation_choices']
-                if row['program'] == 'EstimateUniform' and row['class'] == domain and row['provider'] == provider]
+                if row['program'] == program and row['class'] == domain and row['provider'] == provider]
         return row
 
     def test_repair_one_draft_selection_without_changing_the_other_callers_or_classes(self):
@@ -60,6 +60,49 @@ class OperationChoiceTests(unittest.TestCase):
         program['operation'] = repair['after']
         self.assertFalse(self.inspect()['diagnostics'])
         self.assertFalse(self.output.exists())
+
+    def test_repair_two_invalid_programs_independently(self):
+        first, second = self.value['programs'][:2]
+        second['operation']['selections'][0]['provider'] = 'Gone'
+        result = self.inspect()
+        self.assertTrue(self.find(result, 'Uniform')['is_bound'])
+        self.assertTrue(self.find(result)['is_compatible'])
+        self.assertIn('EstimateCosine', result['diagnostics'][0]['message'])
+
+        first['operation'] = self.find(result)['after']
+        first['operation']['selections'][0]['provider'] = 'Missing'
+        broken = self.inspect()
+        self.assertEqual(2, len(broken['diagnostics']))
+        repair = self.find(broken, 'Uniform')
+        self.assertTrue(repair['is_compatible'])
+        first['operation'] = repair['after']
+        remaining = self.inspect()
+        self.assertEqual(1, len(remaining['diagnostics']))
+        repair = self.find(remaining, program='EstimateCosine')
+        self.assertTrue(repair['is_compatible'])
+        second['operation'] = repair['after']
+        self.assertFalse(self.inspect()['diagnostics'])
+
+    def test_direct_provider_failure_does_not_disable_a_scoped_repair(self):
+        first, second = self.value['programs'][:2]
+        first['operation']['selections'] = [{'id': 'Bounce', 'provider': 'Missing', 'class': 'Analytic'}]
+        second['operation'] = dict(id='Bounce', version=1, provider='Gone')
+        result = self.inspect()
+        self.assertTrue(self.find(result)['is_compatible'])
+        self.assertTrue(self.find(result, 'Cosine', '', 'EstimateCosine')['is_compatible'])
+        self.assertEqual(2, len(result['diagnostics']))
+
+    def test_package_budget_counts_distinct_keys_across_programs(self):
+        self.value['budgets']['operation_specializations'] = 2
+        result = self.inspect()
+        self.assertIn('4 operation specializations', result['diagnostics'][0]['message'])
+        bound = self.find(result, 'Uniform')
+        self.assertTrue(bound['is_bound'])
+        self.assertFalse(bound['is_compatible'])
+        repair = self.find(result, 'Uniform', program='EstimateCosine')
+        self.assertTrue(repair['is_compatible'])
+        self.value['programs'][1]['operation'] = repair['after']
+        self.assertFalse(self.inspect()['diagnostics'])
 
     def test_rejection_includes_path_and_source_and_split_preserves_other_classes(self):
         self.value['programs'][0]['operation']['provider'] = 'Delegate'
