@@ -109,6 +109,38 @@ inline const GraphPublishedCopy& GetVersion(const GraphFrameRunner& runner, uint
     return published[index];
 }
 
+inline void PrepareFrameStorage(const GraphFrameRunner& runner,
+                                const GraphSchedule& plan,
+                                Array<GraphTransferBinding>& outBindings,
+                                Array<Array<uint8>>& outRows)
+{
+    REQUIRE(outBindings.TryResize(plan.Copies.GetSize()) == true);
+    REQUIRE(outRows.TryResize(plan.Copies.GetSize()) == true);
+    for (usize index = 0; index < plan.Copies.GetSize(); ++index)
+    {
+        const GraphResidentCopy& copy = plan.Copies[index];
+        GraphTransferBinding& binding = outBindings[index];
+        binding.Generation = copy.Generation;
+        if (copy.IsPriorHistory == true)
+        {
+            binding = GetVersion(runner, copy.Resource).Binding;
+            continue;
+        }
+        Array<uint8>& bytes = outRows[index];
+        REQUIRE(bytes.TryResize(static_cast<usize>(copy.Bytes), 0xcd) == true);
+        if (plan.Inventory.Executors[copy.Owner].IsCpu == true)
+        {
+            binding.Host = {bytes.GetData(), bytes.GetSize()};
+            continue;
+        }
+        rhi::RasterStatus status = rhi::CreateBuffer(plan.Inventory.Executors[copy.Owner].Device,
+                                                     {rhi::BufferRole::Storage, bytes.GetSize()},
+                                                     {bytes.GetData(), bytes.GetSize()},
+                                                     binding.Buffer);
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    }
+}
+
 struct Frame final
 {
     GraphSchedule Plan;
@@ -210,31 +242,7 @@ struct Frame final
         }
         GraphPlanFailure failure;
         REQUIRE(PlanGraphSchedule(topology, inventory, request, Plan, failure) == true);
-        REQUIRE(Bindings.TryResize(Plan.Copies.GetSize()) == true);
-        REQUIRE(Rows.TryResize(Plan.Copies.GetSize()) == true);
-        for (usize index = 0; index < Plan.Copies.GetSize(); ++index)
-        {
-            const GraphResidentCopy& copy = Plan.Copies[index];
-            GraphTransferBinding& binding = Bindings[index];
-            binding.Generation = copy.Generation;
-            if (copy.IsPriorHistory == true)
-            {
-                binding = GetVersion(runner, HISTORY).Binding;
-                continue;
-            }
-            Array<uint8>& bytes = Rows[index];
-            REQUIRE(bytes.TryResize(static_cast<usize>(copy.Bytes), 0xcd) == true);
-            if (copy.Owner == HOST)
-            {
-                binding.Host = {bytes.GetData(), bytes.GetSize()};
-                continue;
-            }
-            rhi::RasterStatus status = rhi::CreateBuffer(device,
-                                                         {rhi::BufferRole::Storage, bytes.GetSize()},
-                                                         {bytes.GetData(), bytes.GetSize()},
-                                                         binding.Buffer);
-            REQUIRE(status == rhi::RasterStatus::Ready);
-        }
+        PrepareFrameStorage(runner, Plan, Bindings, Rows);
     }
 
     Status Begin(GraphFrameRunner& inoutRunner) const noexcept
