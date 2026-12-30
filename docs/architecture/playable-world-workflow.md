@@ -187,19 +187,29 @@ the same start, session, behavior and package contracts as they qualify.
 For a built-in Raster World on macOS, use a saved version-2 project and choose
 **Release → Package Release → macos-world-release**. The package needs a macOS
 Release SDK with `PlayableWorldRaster`. **New Project** selects a Development SDK
-only, so prepare a Release one before the first package. The first run builds
-the engine.
+only. Leave **SDK** empty, and the first package finds the Release one:
+
+- If this editor's Release engine is already prepared, the project selects it
+  and packaging continues.
+- Otherwise the Editor asks before it builds one. **Prepare and Package** builds
+  the engine and then the package. The first build can take half an hour or
+  more. **Output** shows the progress, and **Stop** cancels it. **Cancel** is the
+  default and changes nothing.
+
+The project keeps its Development SDK, and later packages reuse the Release one.
+A stopped or failed build leaves both selections and earlier packages unchanged.
+Enter a folder in **SDK** to use another Release SDK. An SDK that you selected
+for the project yourself is never replaced.
+
+To prepare the engine from the command line instead:
 
 ```sh
 ludus project repair /path/to/MyRoom --tools /path/to/Ludus --profile macos-clang-release
 ```
 
-This saves the Release SDK in the project's local settings and keeps the
-Development one. Leave **SDK** empty in the dialog to use it, or enter another
-Release SDK's folder. If `ludus` is not installed, see
+This also configures, builds and tests the project with that engine. If `ludus`
+is not installed, see
 [Equivalent CLI creation](../wiki/getting-started/first-project.md#equivalent-cli-creation).
-[#4655](https://github.com/The-Ludus-Project/Ludus/issues/4655) tracks preparing
-it from the dialog.
 
 A World with Interact Behavior also needs the SDK's
 optional Behavior provider. The dialog shows the saved Starting World and
