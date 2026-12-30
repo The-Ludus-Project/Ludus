@@ -109,6 +109,11 @@ enum class SceneExclusionScope : foundation::uint8
                                         foundation::BorrowedView<const RenderGraphItem> items,
                                         foundation::Array<RenderGraphItem>& inoutStorage,
                                         foundation::BorrowedView<const RenderGraphItem>& outItems) noexcept;
+/// Classify an empty raster operation against the entire extraction before any camera test.
+[[nodiscard]] ScenePassDecision ClassifyEmptyPass(const SceneRoleRules& rules,
+                                                  const SceneMemberTable& table,
+                                                  foundation::usize index,
+                                                  const content::render_graph_format::Pass& pass) noexcept;
 /// Whether a raster pass without draws leaves every attachment as it found it, so skipping it is unobservable: each
 /// aspect either loads its contents or is discarded afterwards. A clear is work and always runs.
 [[nodiscard]] bool IsDeadWithoutDraws(const content::render_graph_format::Pass& pass) noexcept;

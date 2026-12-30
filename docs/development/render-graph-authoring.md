@@ -9761,14 +9761,65 @@ is not drawing yet.
 
 #### Empty work
 
-A raster pass with nothing to draw is skipped only when skipping cannot be seen:
-each attachment either keeps its loaded contents or is discarded afterwards. A
-pass that clears still runs, so exports, history and readback never show an
-earlier frame. Objects outside the camera's view still count, so moving the
-camera never skips a pass. Adding the first object reuses the prepared
-generation without compiling. Hosts read the outcome of each pass from
-`RenderGraph::GetSceneParticipationReport` and one object's records from
-`GetSceneParticipation`.
+Direct, ordered and merged execution can omit an empty flat color-and-depth
+raster pass. The renderer decides once per extraction, before camera culling.
+It checks the cooked receiver service (or the legacy raster technique), the
+members of that class and the draw list. A loaded attachment that the pass
+would store unchanged keeps its previous contents. This is the empty result
+for a compositing pass. A clear still runs, including when the last object
+disappears. An off-camera member still participates.
+
+Read `RenderGraph::GetSceneParticipationReport(SceneExtraction::Drawing)`.
+`Passes[i].Decision` explains the latest activity. `SkippedPasses` counts
+omitted logical operations. In merged execution this can save a logical
+operation without saving a physical render pass. Use `GetExecutionReport()`
+to check the physical count and planned traffic. A skipped operation has
+no ordered or physical pass index. The first and last use of each backing
+refer to the surviving cooked operations.
+
+| Decision | What the renderer does |
+| --- | --- |
+| `Empty`, `Excluded` | Skip an identity pass with no members of its class or only explicitly excluded members. |
+| `Loading`, `Missing`, `Unproved` | Keep the pass. Pending content, missing support and unknown effects cannot establish emptiness. A rejected update keeps the previous drawing extraction. |
+| `Participating` | Keep members even when a camera cannot see them. |
+| `ObservableEffect` | Keep clears, discards, storage and image work, history, visibility producers, lighting and transport. |
+| `Disabled`, `NotEvaluated` | The host requested the control, or this extraction has no recorded decision. |
+
+Call `RenderGraph::SetEmptyPassPruning(false)` between frames to run the
+unpruned control and pass `true` to restore the default. The switch drops
+a prepared, unsubmitted ordered graph. It leaves the generation, prepared
+pipelines, export handles and retirement rules intact. An identity pass
+preserves the same color for every later read, including preview and
+readback. No extra attachment aliasing is enabled. Query work still uses
+the existing empty results (miss for closest and clear for visibility)
+and keeps off-camera blockers.
+
+The installed `ludus_sdk_render_graph_runtime_consumer` repeats each of
+seven World edits with pruning off and on in all three execution modes.
+It checks every exported byte against the direct control, the generation
+and pipeline counts, and the last writer after pane removal and reinsertion.
+Its timings include recording, submission, completion, export readback and
+the checks, with one World update shared by the six captures per step.
+The [final-reader control](https://github.com/The-Ludus-Project/Ludus/issues/3859)
+also removes and restores a nested reader's export in the logical plan.
+
+At `f44358b5c`, an Apple M5 ran nine repetitions of the seven edits.
+All 378 frames matched the direct control byte for byte at 96 × 64.
+Each pruned run omitted four pane operations. The separate merge checks
+compared exports, a sampled read between writers, delayed consumers and
+resized generations with outstanding frames. An incompatible replacement
+left the active generation drawable in all three modes.
+
+| Recording mode | Control, ms | Pruned, ms |
+| --- | ---: | ---: |
+| Direct | 34.326 | 61.334 |
+| Ordered | 59.693 | 66.015 |
+| Merged ordered | 35.078 | 16.711 |
+
+These are median wall-clock totals for seven captures per mode. Each
+control preceded its pruned capture, and the host was running other
+builds. The measurements establish the work omitted and show substantial
+timing variability. They do not establish a speedup.
 
 #### Limits
 
@@ -9778,8 +9829,8 @@ generation without compiling. Hosts read the outcome of each pass from
   shader calls a query.
 - Boundary is Unknown for ray passes: no budget declares edge queries. Distance
   fields are the exception. They are Unsupported or Intentionally excluded there.
-- Empty passes are skipped in direct execution. Ordered and merged execution keep
-  them.
+- Empty-pass pruning requires a flat receiver pass that loads and stores both
+  attachments. All other operations stay in the plan.
 - No World source streams content yet. Hosts report such objects through
   `SceneShaderInputs::PendingMembers`.
 - Built-in templates declare no domains.

@@ -6,6 +6,7 @@
 // second pass is an opaque Load pass with its own technique. See "Qualify pass merging (RG4b)" in
 // docs/development/render-graph-authoring.md.
 
+#include "../src/internal/render_graph_ordered.h"
 #include "render_graph_gpu_fixture.h"
 #include "render_graph_ordered_fixture.h"
 #include "render_graph_scratch.h"
@@ -196,6 +197,125 @@ TEST_CASE("RG4b merged pass pair matches the serial control and reports one phys
         CHECK(reports[mode].PassNames[1][0] != '\0');
     }
 }
+TEST_CASE("Removing and restoring a loaded pane updates physical lifetimes and preserves the export",
+          "[render-graph][gpu][ordered-graph][merge][scene-participation]")
+{
+    GraphGpuFixture fixture;
+    renderer::RenderGraphPlan plan = packages::rg2_merge::MakePlan();
+    Array<format::Pass> passes;
+    REQUIRE(passes.TryAddRange(plan.Passes) == true);
+    REQUIRE(passes.GetSize() == 2);
+    // Unlike the merge cost fixture, the empty pane is an identity on both attachments.
+    passes[1].DepthStore = format::Store::Store;
+    plan.Passes = passes.AsView();
+    const uint32 color = passes[1].Color;
+    Initialize(fixture, plan, MakeMergePrograms());
+    const MergeScene scene{fixture.Items[0]};
+    uint64 revision = 0;
+    Array<uint8> previous;
+    for (const usize count : {ITEM_COUNT, usize{1}, ITEM_COUNT, usize{0}})
+    {
+        CAPTURE(count);
+        Update(fixture, {scene.Items.GetData(), count}, ++revision);
+        Array<uint8> expected;
+        REQUIRE(fixture.Graph.SetEmptyPassPruning(false) == rhi::RasterStatus::Ready);
+        RenderExport(fixture, renderer::RenderGraphExecution::Direct, color, expected);
+        if (previous.IsEmpty() == false)
+        {
+            CHECK(CountMismatches(previous, expected) > 0);
+        }
+        REQUIRE(fixture.Graph.SetEmptyPassPruning(true) == rhi::RasterStatus::Ready);
+        for (const renderer::RenderGraphExecution mode : MODES)
+        {
+            Array<uint8> actual;
+            RenderExport(fixture, mode, color, actual);
+            if (count == 0)
+            {
+                // CountMismatches requires drawn coverage. Removing every member must instead restore
+                // the clear value to every pixel, including the footprint of the previous panes.
+                REQUIRE(expected.GetSize() == ATTACHMENT_BYTES);
+                REQUIRE(actual.GetSize() == expected.GetSize());
+                usize mismatches = 0;
+                for (usize index = 0; index < expected.GetSize(); ++index)
+                {
+                    const uint8 clear = expected[index % TEXEL_BYTES];
+                    mismatches += expected[index] != clear || actual[index] != clear ? 1U : 0U;
+                }
+                CHECK(mismatches == 0);
+            }
+            else
+            {
+                CHECK(CountMismatches(expected, actual) == 0);
+            }
+            const renderer::SceneParticipationReport activity =
+                fixture.Graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+            const bool shouldSkip = count < ITEM_COUNT;
+            CHECK(activity.SkippedPasses == (shouldSkip == true ? 1U : 0U));
+            CHECK(activity.Passes[0].Activity == renderer::ScenePassActivity::Encoded);
+            if (mode != renderer::RenderGraphExecution::Direct)
+            {
+                const renderer::RenderGraphExecutionReport report = fixture.Graph.GetExecutionReport();
+                CHECK(report.GraphPasses[1] == (shouldSkip == true ? format::ABSENT : 1U));
+                CHECK(report.LastPass[color] == (shouldSkip == true ? 0U : 1U));
+                REQUIRE(report.RasterPasses != 0);
+                CHECK(report.PhysicalPasses[report.RasterPasses - 1].IsExported == true);
+            }
+        }
+        previous = Move(expected);
+    }
+}
+
+TEST_CASE("Pruned writes keep cooked versions in boundary diagnostics", "[ordered-graph][scene-participation]")
+{
+    // Exercise lowering independently of which draw selections the mixed raster/upscale profile admits.
+    constexpr usize COOKED_COUNT = 4;
+    constexpr usize RETAINED_COUNT = 3;
+    constexpr uint32 OVERLAY = 3;
+    StaticArray<format::Pass, COOKED_COUNT> plan{};
+    for (format::Pass& operation : plan)
+    {
+        operation.Depth = format::ABSENT;
+        operation.SourceColor = format::ABSENT;
+    }
+    plan[0].Color = 0;
+    plan[1].Color = 0;
+    plan[1].ColorLoad = format::Load::Load;
+    plan[2].Color = 1;
+    plan[2].SourceColor = 0;
+    plan[2].Program = format::Technique::BilinearUpscale;
+    plan[OVERLAY].Color = 0;
+    plan[OVERLAY].ColorLoad = format::Load::Load;
+    StaticArray<renderer::internal::OrderedPass, RETAINED_COUNT> retained{};
+    retained[0].Cooked = 0;
+    retained[0].Backing = 0;
+    retained[1].Cooked = 2;
+    retained[1].Backing = 1;
+    retained[1].SourceBacking = 0;
+    retained[1].IsUpscale = true;
+    retained[2].Cooked = OVERLAY;
+    retained[2].Backing = 0;
+    retained[2].Attachment.ColorLoad = rhi::RasterLoad::Load;
+    renderer::internal::OrderedLoweringInputs inputs;
+    inputs.Plan = {plan.GetData(), COOKED_COUNT};
+    inputs.Passes = {retained.GetData(), RETAINED_COUNT};
+    StaticArray<uint32, format::MAX_PASSES> groups{};
+    groups[1] = 1;
+    groups[2] = 2;
+    renderer::RenderGraphExecutionReport report;
+    renderer::internal::ExplainBoundaries(inputs, groups, report);
+    CHECK(report.Boundaries[OVERLAY] == renderer::RenderGraphPassBoundary::InterveningRead);
+    CHECK(report.BoundaryOperation[OVERLAY] == 2);
+    CHECK(report.BoundaryResource[OVERLAY] == 0);
+    CHECK(report.BoundaryVersion[OVERLAY] == 2);
+
+    // Without the reader the report names the surviving predecessor and its actual write.
+    retained[1] = retained[2];
+    inputs.Passes = {retained.GetData(), 2};
+    renderer::internal::ExplainBoundaries(inputs, groups, report);
+    CHECK(report.BoundaryOperation[OVERLAY] == 0);
+    CHECK(report.BoundaryVersion[OVERLAY] == 1);
+}
+
 TEST_CASE("RG4b control keeps the boundary that an intervening sampled read requires",
           "[render-graph][gpu][ordered-graph][merge]")
 {
@@ -410,6 +530,18 @@ TEST_CASE("RG4b merged pair follows resized reloads retired with frames in fligh
                     updated = IsAccepted(status) == true ? serial : updated;
                 }
             }
+            // A replacement with another CPU interface must leave the accepted generation drawable,
+            // even when a previous generation still has a frame in flight.
+            bytes[format::HEADER_FIELD_COUNT * sizeof(uint32)] ^= 1;
+            renderer::RenderGraphPackage* incompatibleOrNull = new (std::nothrow) renderer::RenderGraphPackage;
+            core::UniquePtr<renderer::RenderGraphPackage> incompatible{incompatibleOrNull};
+            REQUIRE(incompatible.Get() != nullptr);
+            REQUIRE(incompatible->Decode({bytes.GetData(), bytes.GetSize()}) ==
+                    renderer::RenderGraphPackageStatus::Ready);
+            REQUIRE(activation.Stage(Move(incompatible)) == rhi::RasterStatus::Unsupported);
+            CHECK(activation.GetReport().Candidate == renderer::RenderGraphCandidateState::RestartRequired);
+            REQUIRE(activation.GetReport().ActiveGeneration == serial);
+            REQUIRE(activation.GetActiveOrNull() == activeOrNull);
             renderer::RenderGraph& graph = *activeOrNull;
             rhi::SubmissionToken completion;
             REQUIRE(graph.Render(fixture.Surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
