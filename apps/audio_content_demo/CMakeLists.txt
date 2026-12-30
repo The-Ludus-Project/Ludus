@@ -11,7 +11,8 @@ if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME ludus_audio_content_demo COMMAND ludus_audio_content_demo --offline "${_content_fixture}")
     set_tests_properties(ludus_audio_content_demo PROPERTIES FIXTURES_REQUIRED audio_content LABELS "audio;content")
     add_test(NAME ludus_audio_content_package COMMAND Python3::Interpreter
-        "${PROJECT_SOURCE_DIR}/tests/audio_content_package_tests.py" "$<TARGET_FILE:ludus_content_validate>")
+        "${PROJECT_SOURCE_DIR}/tests/audio_content_package_tests.py" "$<TARGET_FILE:ludus_content_validate>"
+        "$<TARGET_FILE:ludus_audio_transition_timing>")
     set_tests_properties(ludus_audio_content_package PROPERTIES LABELS "audio;content;packaging")
     add_test(NAME ludus_audio_point_source_package COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/examples/audio-content/verify_point_source_package.py"

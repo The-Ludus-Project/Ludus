@@ -2,6 +2,7 @@
 
 #include <ludus/audio/audio_source.h>
 #include <ludus/audio/content/definitions.h>
+#include <ludus/audio/content/music_score.h>
 
 #include <QByteArray>
 #include <QDir>
@@ -25,6 +26,72 @@ std::string_view View(const QByteArray& bytes)
 QString Text(std::string_view text)
 {
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+// Inspect only sections touched by this replacement. Pin every peer consulted
+// for alignment in the import transaction's final dependency check.
+QString CheckScoreReplacement(const audio::content::MusicScore& score,
+                              std::string_view root,
+                              const content::Catalog& catalog,
+                              std::string_view source,
+                              const audio::SourceInfo& replacement,
+                              QHash<QString, content::Digest>& inoutDependencies)
+{
+    for (usize i = 0; i < score.SectionCount; ++i)
+    {
+        const audio::content::MusicSection& section = score.Sections[i];
+        bool hasSource = false;
+        for (usize j = 0; j < section.LayerCount; ++j)
+        {
+            hasSource |= section.Layers[j].Source.View() == source;
+        }
+        if (hasSource == false)
+        {
+            continue;
+        }
+        const QString label = Text(score.Id.View()) + QStringLiteral(" / ") + Text(section.Id.View());
+        if (replacement.Frames < section.LoopEnd)
+        {
+            return QStringLiteral("%1 needs at least %2 frames for its loop. Export the full stem and retry.")
+                .arg(label)
+                .arg(section.LoopEnd);
+        }
+        for (usize j = 0; j < section.LayerCount; ++j)
+        {
+            const std::string_view id = section.Layers[j].Source.View();
+            if (id == source)
+            {
+                continue;
+            }
+            const content::Resource* peerOrNull = catalog.Find(id);
+            content::Bytes bytes;
+            audio::SourceInfo info;
+            if (peerOrNull == nullptr || peerOrNull->Type != content::Kind::AudioSource ||
+                content::ReadFile(root, peerOrNull->Path.View(), audio::BROWSER_ENCODED_CAP_BYTES, bytes) != CS::Ok ||
+                audio::InspectSource(bytes.Data(),
+                                     peerOrNull->Path.View().ends_with(".flac") ? audio::SourceFormat::Flac
+                                                                                : audio::SourceFormat::Wav,
+                                     info) != audio::Status::Ok)
+            {
+                return QStringLiteral("Restore %1 in %2 before replacing this stem.").arg(Text(id), label);
+            }
+            if (info.SampleRate != replacement.SampleRate || info.Frames != replacement.Frames)
+            {
+                return QStringLiteral("Match %1 in %2. Export %3 frames at %4 Hz.")
+                    .arg(Text(id), label)
+                    .arg(info.Frames)
+                    .arg(info.SampleRate);
+            }
+            const QString path = Text(peerOrNull->Path.View());
+            const content::Digest digest = content::Hash(bytes.Data());
+            if (inoutDependencies.contains(path) == true && inoutDependencies.value(path) != digest)
+            {
+                return QStringLiteral("A stem changed during validation. Refresh and retry.");
+            }
+            inoutDependencies.insert(path, digest);
+        }
+    }
+    return {};
 }
 
 /// Share of the progress bar each ContentImportStage starts at, plus the end. Validation visits every dependent
@@ -203,6 +270,23 @@ ContentImportResult ImportAudioSource(const ContentImportSource& source,
         audio::content::Sound sound;
         if (dependent.Type == content::Kind::Music)
         {
+            if (audio::content::IsDynamicMusicDocument(document.String()) == true)
+            {
+                audio::content::MusicScore score;
+                if (audio::content::ReadMusicScore(document.String(), score, diagnostic) != CS::Ok ||
+                    score.Id.View() != dependent.Id.View())
+                {
+                    return failed(CS::Invalid,
+                                  QStringLiteral("Repair %1 in score %2 and retry.")
+                                      .arg(QString::fromUtf8(diagnostic.Field), Text(dependent.Id.View())));
+                }
+                const QString reason = CheckScoreReplacement(score, rootView, catalog, idView, info, dependencies);
+                if (reason.isEmpty() == false)
+                {
+                    return failed(CS::Invalid, reason);
+                }
+                continue;
+            }
             audio::content::Music music;
             if (audio::content::ReadMusic(document.String(), music, diagnostic) != CS::Ok ||
                 music.Id.View() != dependent.Id.View())

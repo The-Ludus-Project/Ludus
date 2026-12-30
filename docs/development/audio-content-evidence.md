@@ -15,6 +15,93 @@ world binding are outside this implementation. Implementation checkboxes describ
 delivered code; the remaining acceptance gates below prevent a release-complete
 claim. The PR remains a draft until those gates are reviewed.
 
+## C7 Dynamic score editor
+
+The [composer workflow](../examples/audio-content.md#author-and-audition-a-dynamic-score)
+uses the C6 two-section fixture. The editor changes are in
+`apps/editor/src/{audio_workspace,score_editor,audio_preview,score_audition,content_import}.cpp`
+and the corresponding internal headers. The browser preview reports that
+playback requires the desktop. `modules/audio/content` adds a validated draft
+entry to the existing loader. `apps/content_pack` admits the fixture's
+`accents` group. The sample and package tests replay the saved edge via
+`examples/audio-content/transition_timing.cpp`.
+
+### Offline observations
+
+A focused Ubuntu 24.04 build used Clang 23, Qt 6.4 and an offscreen Qt
+application with the production Audio workspace and mixer. The build linked
+the affected sources in isolation. Full Editor and installed SDK qualification
+remain separate. An automated mouse journey selected each alternative, waited
+for an observed frame and stopped. The bar trial was applied, undone, redone,
+saved, reopened and packaged. The [stopped comparison](../assets/editor/score-auditions.png)
+shows the two authored runs before applying the edit. Values below are frames
+relative to the start of each run at 48 kHz. The mixer test scanned the right
+channel for the single incoming marker.
+
+| Run | Requested | Accepted | Observed | Marker |
+| --- | ---: | ---: | ---: | ---: |
+| Authored beat | 24,000 | 24,000 | 24,000 | 24,384 |
+| Same target sent after the first beat | 24,000 | 48,000 | 48,000 | 48,384 |
+| Trial bar, then saved and packaged | 24,000 | 96,000 | 96,000 | 96,384 |
+
+The late run submitted the initial state request after its target. The C6
+replacement test separately checked the sealed request at frame 23,937.
+The two-layer outgoing and two-layer incoming sections used the four-stream
+budget. A fifth stream failed validation. No physical output was available.
+
+The focused build ran the following commands from the checkout root. The
+temporary driver exposed the score cases as `score_tests` and the transition
+consumer as `transition`. In a regular build use `ludus_editor_tests "[score]"`
+and `ludus_audio_transition_timing` respectively.
+
+```sh
+out/c7/native/modules/audio/content/ludus_audio_content_tests
+out/c7/native/modules/audio/content/ludus_audio_content_worker_tests
+QT_QPA_PLATFORM=offscreen out/c7/native/score_tests
+python3 tests/audio_content_package_tests.py out/c7/native/apps/content_pack/ludus_content_validate out/c7/native/transition
+python3 examples/audio-content/generate_transition_fixture.py out/c7/content
+revision=$(scripts/package-audio-content --validator out/c7/native/apps/content_pack/ludus_content_validate \
+  --content out/c7/content --output out/c7/release music/journey)
+python3 examples/audio-content/verify_transition_capture.py out/c7/native/transition "$revision" out/c7/capture.wav
+# After saving the bar in the workspace, publish again.
+revision=$(scripts/package-audio-content --validator out/c7/native/apps/content_pack/ludus_content_validate \
+  --content out/c7/content --output out/c7/release music/journey)
+out/c7/native/transition "$revision" --accepted
+```
+
+Seven content, seven worker, six score and five package cases passed. These
+include invalid gain edits, missing references, retention of the live score on
+failed preparation, dirty switching, preview shutdown and good and short
+reimports. The two published revisions replayed their respective saved edges.
+Reproduce the integrated checks with a Linux Editor test build using the
+following commands, adjusting the build directory for the selected preset.
+
+```sh
+build=out/build/linux-clang-development
+QT_QPA_PLATFORM=offscreen "$build/apps/editor/ludus_editor_tests" "[score]"
+ctest --test-dir "$build" -R '^ludus_audio_(content_(tests|worker_tests|package)|transition_timing)$' -V
+```
+
+### Pending listening and navigation trial
+
+Use a native output and an independent composer. Record the device, sample
+rate and score revision. Keep the answer table hidden during the trial.
+
+- Present both stopped beat runs. Time the diagnosis from presentation to the
+  composer's choice of deferred run and transition beat. Record the answer,
+  elapsed seconds and correctness against the acknowledgement and transient.
+- Ask for a cut on the next downbeat. Compare beat and bar from the same
+  source at the same intensity. Record what changed audibly, the choice,
+  wrong versions and any confusion between a trial and the saved cue. Have
+  the composer apply it, undo, redo, save, reopen and replay the package.
+- Have the composer reach the same passage twice using Play score and state
+  selection, then twice with the labeled transition. Reset before each attempt,
+  use the same one-beat lead-in and record elapsed seconds, wrong-section starts,
+  target and observed frame for each repeat. Compare the two repeat pairs.
+- Repeat the authoring and reimport journey with aligned DAW exports. Check
+  playback on the native device and listen for discontinuities under the
+  four-stream load. No participant answers or listening results have been recorded.
+
 ## MIDI reader M1
 
 The [desktop reader](../architecture/midi.md#read-a-score-on-the-host) uses

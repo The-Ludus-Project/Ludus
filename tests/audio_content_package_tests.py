@@ -18,9 +18,26 @@ spec = importlib.util.spec_from_loader(loader.name, loader)
 pack = importlib.util.module_from_spec(spec)
 loader.exec_module(pack)
 VALIDATOR = sys.argv.pop(1)
+TRANSITION = sys.argv.pop(1)
 
 
 class PackageTests(unittest.TestCase):
+    def test_composer_fixture_keeps_its_original_accent_and_timing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            content = Path(temporary) / "content"
+            generate_score(content)
+            path = content / "journey.json"
+            score = json.loads(path.read_text())
+            for timing in ("beat", "bar"):
+                score["transitions"][0]["quantize"] = timing
+                path.write_text(json.dumps(score))
+                package = pack.package(VALIDATOR, content, Path(temporary) / "release", ["music/journey"])
+                self.assertEqual(json.loads((package / "journey.json").read_text()), score)
+                self.assertEqual((package / "accent.json").read_bytes(), (content / "accent.json").read_bytes())
+                replay = subprocess.run([TRANSITION, package, "--accepted"], check=True, capture_output=True, text=True)
+                boundary = 24000 if timing == "beat" else 96000
+                self.assertIn(f"request=24000 accepted={boundary} observed={boundary} markers=1", replay.stdout)
+
     def test_dynamic_dependencies_and_capacity_preserve_last_good_package(self):
         with tempfile.TemporaryDirectory() as temporary:
             content = Path(temporary) / "content"

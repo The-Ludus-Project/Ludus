@@ -100,7 +100,8 @@ bool Run(int argc, char** argv) noexcept
         return false;
     }
     const auto catalogHash = Hex(content::Hash(bytes.Data()));
-    const std::string_view buses[] = {"master", "sfx", "music"}, groups[] = {"default", "impacts"};
+    const std::string_view buses[] = {"master", "sfx", "music"};
+    const std::string_view groups[] = {"default", "impacts", "accents"};
     const audio::content::Routing routing{buses, groups};
     const auto hasBus = [&](std::string_view name) {
         for (std::string_view bus : routing.Buses)

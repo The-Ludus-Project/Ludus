@@ -10,6 +10,7 @@ from generate_transition_fixture import MARKER_OFFSET, RATE
 
 
 def verify(executable, content, output):
+    subprocess.run([executable, content, "--accepted"], check=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         raw = Path(directory) / "replacement.f32"
         subprocess.run([executable, content, raw], check=True)

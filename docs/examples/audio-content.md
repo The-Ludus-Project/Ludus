@@ -62,7 +62,7 @@ PulseAudio or ALSA playback service. It reports startup failure explicitly.
 4. Choose **New sound** or **New music**, give the definition an ID, and enter
    registered source IDs. Sound variations are comma separated (maximum 16).
    The starter editor profile uses buses `master`, `sfx`, `music` and groups
-   `default`, `impacts`. Games supply their own explicit routing profile.
+   `default`, `impacts`, `accents`. Games supply their own explicit routing profile.
 5. Set gain, priority and looping. Sound also exposes rate, spatial defaults,
    cooldown and active suppression. Loop points are source frames; left/right
    mouse dragging sets beginning/end in the waveform overview. For variations,
@@ -180,6 +180,86 @@ path. Neutral front and rear bearings with equal lateral projection and
 distance yield the same stereo cues. Turning the in-game listener can
 separate those bearings in the output. Perceptual performance for nearby or
 mirrored bearings depends on the signal, playback setup and listener.
+
+## Author and audition a dynamic score
+
+In a disposable project, generate the two-section example in an empty content
+directory. Replace `$CONTENT` with the project's resolved source directory
+followed by `/content`. The generator writes its own catalog.
+
+```sh
+python3 examples/audio-content/generate_transition_fixture.py "$CONTENT"
+```
+
+Open **Audio content**, choose **Reload**, then open **music/journey**. The
+example has two layers per section, 120 quarter notes per minute and 4/4 meter.
+
+1. Choose **Play score** for manual navigation. Once the beat grid appears,
+   choose **State · arrived**. Move **Intensity** to raise the second layer.
+   **Stinger · accent** requests a resident one-shot. Stop before comparing runs.
+2. Select **explore → arrive** under **Transition**. Leave **Try timing** at
+   **As authored** and **Send request** at **On time**. **Audition transition**
+   restarts the source section and requests the destination on the first beat.
+   Both ends need a mapped state. Wait for **observed**, then **Stop score**.
+3. Repeat with **After the first beat**. The worker submits the same target
+   on its first update past that beat. Compare the two rows using frames from
+   the start of each run. At 48 kHz the beat request is +24,000 in both.
+   A late beat request defers to +48,000. A bar request can still reach
+   +96,000. A planned time can change before admission. **Observed** reports
+   the renderer's applied frame. Device latency is separate.
+4. Return to **On time**, try **Next bar**, and audition again. **Discard timing**
+   resets the choice without adding an edit. **Apply timing** changes just this
+   edge in one undo step. Check **Undo**, **Redo**, **Save audio** and reopen.
+   **Play score** always uses the current authored draft.
+5. **Find result** selects the latest audition for the chosen transition and
+   revision. Activate a matching row to locate its transition. Earlier revisions
+   stay read-only. The editor keeps up to eight runs and 32 edit snapshots
+   while the score is open. Saving writes the score alone. Reopening starts a
+   new history.
+
+![Stopped beat auditions with matching targets and different applied frames](../assets/editor/score-auditions.png)
+
+The upper run missed the first beat. The lower run landed on it. This capture
+used the offline mixer. On Linux or macOS connect an output before opening the
+editor for listening tests. **Offline** means the worker rendered without
+sending samples to a device. Browser and Windows score playback are disabled.
+
+### Use your own stems
+
+Export lossless mono or stereo WAV or FLAC stems from the same DAW start,
+including any leading silence. Match rate, channels and frame count within each
+section. Import each under a stable source ID. Select a registered source and
+choose **New score**. Enter an exclusive loop end in source frames. The two
+starter sections share the source until you change their layer IDs.
+
+Choose a section, layer, transition, state, stinger, tempo or meter under
+**Properties** and use **Edit properties**. Loop ranges include the first frame
+and exclude the end. A gain curve such as `[[0,0],[0.5,0.25],[1,1]]` maps
+increasing intensity to linear gain. Use **Edit score JSON** to add rows or
+rename linked IDs together. Follow the [score grammar](../architecture/audio-authoring.md#dynamic-music-extension).
+Plan for four streams total across the outgoing and incoming layers, including
+muted stems. Use non-looping sounds for stingers. Stop other previews if
+replacement would exceed the stream budget. Reimport under the same ID, then
+replay to load the revision. Repair an incompatible length or layout in the DAW
+before retrying. For save games retain compatible score identity, state and
+intensity and restart at a section boundary. Live handles and sample cursors
+are local to playback.
+
+### Verify the saved transition
+
+For the generated fixture, build the [native consumer](#build-with-an-installed-sdk)
+in Development. From the repository root package the accepted definition and
+run only its saved edge. Set `$VALIDATOR` to the built `ludus_content_validate`.
+
+```sh
+revision=$(scripts/package-audio-content --validator "$VALIDATOR" \
+  --content "$CONTENT" --output out/score-release music/journey)
+examples/audio-content/out/development/audio_transition_timing "$revision" --accepted
+```
+
+The fixture checks one right-channel transient 384 frames after the applied
+cut. Expect frame 24,384 for the beat or 96,384 for the bar. Keep the original
+tempo, meter, section IDs, zero fade and source files for this check.
 
 ## Render a dynamic music transition
 

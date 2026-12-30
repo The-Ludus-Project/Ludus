@@ -8,6 +8,7 @@
 #include <ctime>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <string_view>
 
 namespace
 {
@@ -27,6 +28,7 @@ constexpr float32 MARKER_THRESHOLD = 0.1F;
 
 enum class Operation : uint8
 {
+    Accepted,
     Reference,
     Replace,
     Late,
@@ -85,13 +87,19 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
                                     0,
                                     INITIAL_FRAME + 1,
                                     changedBoundary) == false ||
-        firstBoundary != INITIAL_FRAME || changedBoundary != REPLACEMENT_FRAME ||
+        (operation != Operation::Accepted &&
+         (firstBoundary != INITIAL_FRAME || changedBoundary != REPLACEMENT_FRAME)) ||
         director.Start(lease, 0) != Status::Ok)
     {
         std::fprintf(stderr, "Score acquisition or initial transport failed at %s\n", diagnostic.Field);
         return false;
     }
-    const uint32 last = operation == Operation::Distant ? DISTANT_FRAME + BEAT_FRAMES : LAST_FRAME;
+    constexpr uint32 BAR_BEATS = 4;
+    const uint32 accepted =
+        score.Transitions[0].Quantize == content::MusicBoundary::Bar ? BAR_BEATS * BEAT_FRAMES : BEAT_FRAMES;
+    const uint32 last = operation == Operation::Distant    ? DISTANT_FRAME + BEAT_FRAMES
+                        : operation == Operation::Accepted ? accepted + BEAT_FRAMES
+                                                           : LAST_FRAME;
     if (outSamples.TryResize(last * CHANNEL_COUNT) == false)
     {
         return false;
@@ -124,11 +132,16 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
     {
         return false;
     }
-    if (operation == Operation::Distant)
+    if (operation == Operation::Distant || operation == Operation::Accepted)
     {
-        if (director.SelectState("arrived", { .RequestedFrame = DISTANT_FRAME - 1 }) != Status::Pending ||
-            director.GetTransport().Incoming.IsValid() == true || renderThrough(last) == false ||
-            director.GetTransport().AppliedFrame != DISTANT_FRAME)
+        const bool isDistant = operation == Operation::Distant;
+        const uint32 boundary = isDistant == true ? DISTANT_FRAME : accepted;
+        const uint32 request = isDistant == true ? DISTANT_FRAME - 1 : INITIAL_FRAME;
+        if (director.SelectState("arrived", { .RequestedFrame = request }) !=
+                (isDistant == true ? Status::Pending : Status::Ok) ||
+            director.GetTransport().Incoming.IsValid() == isDistant ||
+            director.GetTransport().BoundaryFrame != boundary || renderThrough(last) == false ||
+            director.GetTransport().AppliedFrame != boundary)
         {
             return false;
         }
@@ -137,12 +150,21 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
         {
             if (outSamples[frame * CHANNEL_COUNT + 1] > MARKER_THRESHOLD)
             {
-                if (frame != DISTANT_FRAME + MARKER_OFFSET)
+                if (frame != boundary + MARKER_OFFSET)
                 {
                     return false;
                 }
                 ++markers;
             }
+        }
+        if (operation == Operation::Accepted)
+        {
+            std::printf("request=%u accepted=%u observed=%llu markers=%u expected_marker=%u\n",
+                        request,
+                        boundary,
+                        static_cast<unsigned long long>(director.GetTransport().AppliedFrame),
+                        markers,
+                        boundary + MARKER_OFFSET);
         }
         return markers == 1;
     }
@@ -262,6 +284,11 @@ int main(int argumentCount, char** arguments)
     if (argumentCount != 2 && argumentCount != WITH_CAPTURE)
     {
         return 1;
+    }
+    if (argumentCount == WITH_CAPTURE && std::string_view(arguments[2]) == "--accepted")
+    {
+        Array<float32> samples;
+        return Capture(arguments[1], Operation::Accepted, REGULAR_BLOCK, samples) == true ? 0 : 1;
     }
     for (const uint32 block : {REGULAR_BLOCK, IRREGULAR_BLOCK})
     {
