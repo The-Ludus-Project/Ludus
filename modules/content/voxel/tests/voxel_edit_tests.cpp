@@ -277,6 +277,54 @@ TEST_CASE("Rejected edits leave the grid and patch unchanged and report cause an
     }
 }
 
+TEST_CASE("An edit checks the cells it reads and leaves the others to the whole-grid check", "[voxel][edit]")
+{
+    VoxelGrid grid = MakeSeamTestGrid();
+    VoxelChunkMeshCache cache;
+    REQUIRE(cache.TryBuild(grid).IsSuccess() == true);
+    constexpr uint16 OUTSIDE_PALETTE = 9;
+    // The damaged cell is in chunk (0, 0, 0). The edits below touch chunk (1, 1, 0), and then the damaged one.
+    const usize damaged = GetVoxelCellIndex(grid, 2, 3, 4);
+    grid.Cells[damaged] = OUTSIDE_PALETTE;
+    REQUIRE(ValidateVoxelGrid(grid).Status == VoxelStatus::OutOfRange);
+    CHECK(cache.TryBuild(grid).Status == VoxelStatus::OutOfRange);
+
+    VoxelEditPatch patch;
+    const VoxelEditRequest far
+    {
+        .Operation = VoxelEditOperation::Add,
+        .Box = VoxelCellBox::Single(28, 28, 8),
+        .Material = 2,
+    };
+    REQUIRE(TryApplyVoxelEdit(grid, far, patch).IsSuccess() == true);
+    VoxelEditReport report;
+    REQUIRE(cache.TryApplyPatchAndUpdate(grid, patch, report).IsSuccess() == true);
+    CHECK(report.RebuiltChunkCount == 1);
+    REQUIRE(TryUndoVoxelEdit(grid, patch).IsSuccess() == true);
+
+    const auto requireDamage = [&](const VoxelResult& result) {
+        CHECK(result.Status == VoxelStatus::OutOfRange);
+        CHECK(result.Field == "cells");
+        CHECK(result.Index == damaged);
+    };
+    const VoxelEditRequest across
+    {
+        .Operation = VoxelEditOperation::Add,
+        .Box = { .Minimum = { .X = 0, .Y = 3, .Z = 4 }, .Maximum = { .X = 3, .Y = 3, .Z = 4 } },
+        .Material = 2,
+    };
+    VoxelEditPatch refused;
+    requireDamage(TryApplyVoxelEdit(grid, across, refused));
+    CHECK(refused.Changes.IsEmpty() == true);
+    CHECK(GetVoxelCell(grid, 0, 3, 4) == voxel_format::EMPTY_CELL);
+    const VoxelChunkCoordinate chunks[]{{ .X = 0 }};
+    VoxelChunkMeshUpdate update;
+    requireDamage(cache.TryPrepareUpdate(grid, chunks, update));
+    VoxelCellInspection inspection;
+    requireDamage(InspectVoxelCell(grid, { .X = 2, .Y = 3, .Z = 4 }, inspection));
+    CHECK(InspectVoxelCell(grid, { .X = 1, .Y = 3, .Z = 4 }, inspection).IsSuccess() == true);
+}
+
 TEST_CASE("Voxel inspection reports exact cell, block, chunk and material", "[voxel][edit]")
 {
     const VoxelGrid grid = MakeSeamTestGrid();

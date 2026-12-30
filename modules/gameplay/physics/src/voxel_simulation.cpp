@@ -513,39 +513,81 @@ Status VoxelSimulation::State::PublishCollider(StagedCollider& inoutCollider) no
 Status VoxelSimulation::State::CollectColliderChunks(Array<usize>& outChunks) const noexcept
 {
     const VoxelChunkCoordinate counts = Meshes.GetChunkCounts();
+    constexpr uint32 EDGE = voxel_format::CHUNK_EDGE_CELLS;
+    // Only the chunks around the edit are marked and visited, so a large grid does not add to the cost.
+    const auto getFirst = [](uint32 cell) noexcept -> uint32 { return cell == 0 ? 0 : (cell - 1) / EDGE; };
+    const auto getLast = [](uint32 cell, uint32 count) noexcept -> uint32 {
+        return math::Min((cell + 1) / EDGE, count - 1);
+    };
+    VoxelChunkCoordinate first = counts;
+    VoxelChunkCoordinate last;
+    for (const VoxelCellChange& change : Staged.Patch.Changes)
+    {
+        first =
+        {
+            .X = math::Min(first.X, getFirst(change.X)),
+            .Y = math::Min(first.Y, getFirst(change.Y)),
+            .Z = math::Min(first.Z, getFirst(change.Z)),
+        };
+        last =
+        {
+            .X = math::Max(last.X, getLast(change.X, counts.X)),
+            .Y = math::Max(last.Y, getLast(change.Y, counts.Y)),
+            .Z = math::Max(last.Z, getLast(change.Z, counts.Z)),
+        };
+    }
+    if (Staged.Patch.Changes.IsEmpty() == true)
+    {
+        return Status::Success;
+    }
+    const VoxelChunkCoordinate extent
+    {
+        .X = last.X - first.X + 1,
+        .Y = last.Y - first.Y + 1,
+        .Z = last.Z - first.Z + 1,
+    };
+    const auto getLocal = [&](const VoxelChunkCoordinate& chunk) noexcept -> usize {
+        return content_voxel::GetVoxelChunkLinearIndex(
+            extent,
+            { .X = chunk.X - first.X, .Y = chunk.Y - first.Y, .Z = chunk.Z - first.Z });
+    };
     Array<uint8> marks;
-    if (marks.TryResize(Meshes.GetLinearChunkCount(), uint8{0}) == false)
+    if (marks.TryResize(usize{extent.X} * extent.Y * extent.Z, uint8{0}) == false)
     {
         return Status::AllocationFailed;
     }
-    constexpr uint32 EDGE = voxel_format::CHUNK_EDGE_CELLS;
     for (const VoxelCellChange& change : Staged.Patch.Changes)
     {
         if ((change.PreviousMaterial == voxel_format::EMPTY_CELL) == (change.NewMaterial == voxel_format::EMPTY_CELL))
         {
             continue; // Painting changes no surface.
         }
-        const uint32 lastX = math::Min((change.X + 1) / EDGE, counts.X - 1);
-        const uint32 lastY = math::Min((change.Y + 1) / EDGE, counts.Y - 1);
-        const uint32 lastZ = math::Min((change.Z + 1) / EDGE, counts.Z - 1);
-        for (uint32 z = change.Z == 0 ? 0 : (change.Z - 1) / EDGE; z <= lastZ; ++z)
+        for (uint32 z = getFirst(change.Z); z <= getLast(change.Z, counts.Z); ++z)
         {
-            for (uint32 y = change.Y == 0 ? 0 : (change.Y - 1) / EDGE; y <= lastY; ++y)
+            for (uint32 y = getFirst(change.Y); y <= getLast(change.Y, counts.Y); ++y)
             {
-                for (uint32 x = change.X == 0 ? 0 : (change.X - 1) / EDGE; x <= lastX; ++x)
+                for (uint32 x = getFirst(change.X); x <= getLast(change.X, counts.X); ++x)
                 {
-                    marks[content_voxel::GetVoxelChunkLinearIndex(counts, { .X = x, .Y = y, .Z = z })] = 1;
+                    marks[getLocal({ .X = x, .Y = y, .Z = z })] = 1;
                 }
             }
         }
     }
-    for (usize chunk = 0; chunk < marks.GetSize(); ++chunk)
+    for (uint32 z = first.Z; z <= last.Z; ++z)
     {
-        const bool hasSurface =
-            ChunkBodies[chunk] != rigid::BodyHandle{} || GetMesh(GetCoordinate(chunk)).Indices.IsEmpty() == false;
-        if (marks[chunk] != 0 && hasSurface == true && outChunks.TryAdd(chunk) == false)
+        for (uint32 y = first.Y; y <= last.Y; ++y)
         {
-            return Status::AllocationFailed;
+            for (uint32 x = first.X; x <= last.X; ++x)
+            {
+                const VoxelChunkCoordinate coordinate{ .X = x, .Y = y, .Z = z };
+                const usize chunk = content_voxel::GetVoxelChunkLinearIndex(counts, coordinate);
+                const bool hasSurface =
+                    ChunkBodies[chunk] != rigid::BodyHandle{} || GetMesh(coordinate).Indices.IsEmpty() == false;
+                if (marks[getLocal(coordinate)] != 0 && hasSurface == true && outChunks.TryAdd(chunk) == false)
+                {
+                    return Status::AllocationFailed;
+                }
+            }
         }
     }
     return Status::Success;
@@ -930,6 +972,11 @@ BorrowedView<const VoxelChunkSurface> VoxelSimulation::GetStagedSurfaces() const
         return {};
     }
     return mStateOrNull->Staged.Surfaces.AsView();
+}
+
+const content_voxel::VoxelChunkMeshUpdate* VoxelSimulation::GetStagedMeshesOrNull() const noexcept
+{
+    return HasStagedEdit() == true ? &mStateOrNull->Staged.Meshes : nullptr;
 }
 
 Status VoxelSimulation::PublishEdit() noexcept
