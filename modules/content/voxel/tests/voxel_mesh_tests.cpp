@@ -5,6 +5,7 @@
 #include <ludus/content/voxel/voxel_mesh.h>
 #include <ludus/content/voxel/voxel_raycast.h>
 #include <ludus/content/voxel/voxel_source.h>
+#include <ludus/content/voxel/voxel_surface.h>
 
 #include <voxel_golden_corpus.h>
 
@@ -12,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <limits>
+#include <map>
 
 namespace
 {
@@ -362,4 +364,87 @@ TEST_CASE("Chunk mesh rejects a chunk outside the grid and keeps its output", "[
     REQUIRE(TryBuildVoxelChunkMesh(grid, {1, 0, 0}, mesh).IsSuccess() == true);
     CHECK(mesh.Vertices.IsEmpty() == true);
     CHECK(mesh.Sections.IsEmpty() == true);
+}
+
+TEST_CASE("Material meshes hold every chunk's faces once, by palette index", "[voxel][mesh]")
+{
+    Random random;
+    const VoxelGrid grid = MakeRandomGrid(random, 0.2);
+    VoxelChunkMeshCache cache;
+    REQUIRE(cache.TryBuild(grid).IsSuccess() == true);
+    Array<VoxelMaterialMesh> meshes;
+    REQUIRE(TryBuildVoxelMaterialMeshes(cache, meshes) == true);
+
+    // Sum each material's outward area moments: they identify the faces without depending on vertex order.
+    struct Moment final
+    {
+        usize IndexCount = 0;
+        math::Vector3d Sum{};
+    };
+    std::map<uint16, Moment> expected;
+    const auto accumulate = [](Moment& inoutMoment, math::Vector3 position, math::Vector3 normal) {
+        ++inoutMoment.IndexCount;
+        const float64 along = static_cast<float64>(math::Dot(position, normal));
+        inoutMoment.Sum = inoutMoment.Sum + math::Vector3d{static_cast<float64>(position.X) * along,
+                                                           static_cast<float64>(position.Y) * along,
+                                                           static_cast<float64>(position.Z) * along};
+    };
+    const VoxelChunkCoordinate counts = cache.GetChunkCounts();
+    for (uint32 z = 0; z < counts.Z; ++z)
+    {
+        for (uint32 y = 0; y < counts.Y; ++y)
+        {
+            for (uint32 x = 0; x < counts.X; ++x)
+            {
+                const VoxelChunkMesh* chunkOrNull = cache.GetChunkMeshOrNull({x, y, z});
+                REQUIRE(chunkOrNull != nullptr);
+                for (const VoxelMeshSection& section : chunkOrNull->Sections)
+                {
+                    for (usize i = 0; i < section.IndexCount; ++i)
+                    {
+                        const VoxelMeshVertex& vertex =
+                            chunkOrNull->Vertices[chunkOrNull->Indices[section.FirstIndex + i]];
+                        accumulate(expected[section.Material], vertex.PositionGrid, vertex.NormalGrid);
+                    }
+                }
+            }
+        }
+    }
+    REQUIRE(meshes.GetSize() == expected.size());
+    for (const VoxelMaterialMesh& mesh : meshes)
+    {
+        REQUIRE(expected.contains(mesh.Material) == true);
+        REQUIRE(mesh.NormalGrid.GetSize() == mesh.PositionGrid.GetSize());
+        REQUIRE(mesh.Uv.GetSize() == mesh.PositionGrid.GetSize());
+        Moment actual;
+        for (const uint32 index : mesh.Indices)
+        {
+            REQUIRE(index < mesh.PositionGrid.GetSize());
+            accumulate(actual, mesh.PositionGrid[index], mesh.NormalGrid[index]);
+        }
+        CHECK(actual.IndexCount == expected[mesh.Material].IndexCount);
+        CHECK(actual.Sum == expected[mesh.Material].Sum);
+    }
+}
+
+TEST_CASE("A palette entry's emission keeps its luminance and tint", "[voxel][mesh]")
+{
+    constexpr float32 NITS = 200.0F;
+    const VoxelSurface red = ResolveVoxelSurface(
+    {
+        .Red = 255,
+        .Roughness = 51,
+        .Metallic = 255,
+        .EmissionNits = NITS,
+    });
+    CHECK(red.BaseColor.X == 1.0F);
+    CHECK(red.BaseColor.Y == 0.0F);
+    CHECK(red.Roughness == Catch::Approx(0.2F));
+    CHECK(red.Metallic == 1.0F);
+    CHECK(red.EmissionNits.X == Catch::Approx(NITS / 0.2126F));
+    CHECK(red.EmissionNits.Y == 0.0F);
+    const VoxelSurface black = ResolveVoxelSurface({ .EmissionNits = NITS });
+    CHECK(black.EmissionNits.X == NITS);
+    CHECK(black.EmissionNits.Z == NITS);
+    CHECK(ResolveVoxelSurface({ .Red = 255 }).EmissionNits.X == 0.0F);
 }

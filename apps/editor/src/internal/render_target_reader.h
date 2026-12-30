@@ -4,6 +4,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/raster.h>
 
@@ -28,9 +29,10 @@ enum class RenderTargetReadStatus : foundation::uint8
 /// snapshot. RHI readback is RGBA8-only, so a Depth32Float subresource is first drawn by an editor-owned shader that
 /// packs each texel's IEEE bits into the bytes of an RGBA8 attachment, which is then copied the same way and
 /// reassembled bit-exactly. Every step is a nonblocking request polled on later ticks, so the GUI thread never waits on
-/// a fence. Owner-thread use only, between frames: Begin may encode one direct frame on the borrowed surface, and the
-/// source texture must not be written or released until IsSourcePending returns false. Snapshot reads then use owned
-/// storage.
+/// a fence. Owner-thread use only, between frames: Begin or a later Poll submits the depth packing pass as one ordered
+/// graph on the borrowed surface. When the RHI cannot reserve that submission yet, the read stays Pending, no frame is
+/// left open and the next Poll submits again. The source texture must not be written or released until IsSourcePending
+/// returns false. Snapshot reads then use owned storage.
 class RenderTargetReader final
 {
 public:
@@ -40,7 +42,8 @@ public:
     RenderTargetReader& operator=(const RenderTargetReader&) = delete;
 
     /// Start reading mip 0 of an RGBA8Unorm colour or Depth32Float depth aspect.
-    /// @param surface Headless surface of the device; used only to encode the depth packing frame.
+    /// @param surface Headless surface of the device; used only to submit the depth packing pass. It must
+    /// outlive the read.
     /// @param shouldSnapshotSource Copy colour into owned GPU storage so band reads allow source reuse.
     /// False preserves the output reader's existing direct readback path. Depth always packs into owned storage.
     /// @param region Optional top-oriented read rectangle. An empty rectangle reads the full attachment.
@@ -84,9 +87,15 @@ public:
 
 private:
     [[nodiscard]] bool preparePacking(foundation::uint32 width, foundation::uint32 height) noexcept;
-    [[nodiscard]] bool encodePacking(graphics::rhi::SurfaceHandle surface,
-                                     graphics::rhi::TextureHandle texture) noexcept;
+    /// Compile the pass that packs the texture's depth into mSnapshot. Failure leaves partial inputs for Cancel.
+    [[nodiscard]] bool buildPackingGraph(graphics::rhi::TextureHandle texture) noexcept;
+    /// Submit the compiled pass. Pending when the RHI has no submission capacity yet; the pass is then kept.
+    [[nodiscard]] graphics::rhi::RasterStatus submitPacking() noexcept;
+    /// Submit a pass that was refused earlier, or report its GPU completion.
+    [[nodiscard]] graphics::rhi::RasterStatus pollPacking() noexcept;
+    void releasePackingInputs() noexcept;
     graphics::rhi::DeviceHandle mDevice{};
+    graphics::rhi::SurfaceHandle mSurface{};
     OffscreenFrameReader mReader;
     graphics::rhi::RasterShaderHandle mVertex{};
     graphics::rhi::RasterShaderHandle mFragment{};
@@ -96,7 +105,12 @@ private:
     graphics::rhi::BufferHandle mIndices{};
     graphics::rhi::TextureHandle mSnapshot{};
     graphics::rhi::TransferTicket mSnapshotCopy{};
+    /// Inputs of a packing pass that is not submitted yet.
+    graphics::rhi::OrderedGraph mPackingGraph{};
+    graphics::rhi::TextureViewHandle mPackingSource{};
+    graphics::rhi::BindingSetHandle mPackingBinding{};
     graphics::rhi::SubmissionToken mPackingProducer{};
+    bool mIsPackingSubmitted = false;
     bool mIsSnapshotPending = false;
     bool mIsBorrowingSource = false;
     foundation::uint32 mSnapshotWidth = 0;

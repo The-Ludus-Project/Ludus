@@ -466,7 +466,7 @@ void BrowserRenderGraph::draw(const RenderPreview& preview, const QSize& drawabl
         return;
     }
     if (mRenderedGeneration == report.ActiveGeneration && mRenderedRevision == mSceneRevision &&
-        graphOrNull->HasPendingSamples() == false)
+        graphOrNull->HasPendingSamples() == false && graphOrNull->HasPendingShadowMaps() == false)
     {
         return;
     }

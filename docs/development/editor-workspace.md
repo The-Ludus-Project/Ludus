@@ -1720,8 +1720,21 @@ color plus emission. Surfaces that the World's first directional light does not
 reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
-`VoxelGrids` natively). Play collision for edited voxels remains tracked in
-[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+`VoxelGrids` natively).
+
+To walk on the grid, select its entity, choose **Add Component** →
+**Static Collider** and put the First Person Player above a filled cell.
+In **Explore as Player**, removing the floor makes the player fall. An
+addition overlapping the player or the recovery spawn is rejected. Move
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
 
 ### Place a distance field
 
@@ -3225,8 +3238,15 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Shift+Home / **View → Go to start view** | Return to an imported scene's [start view](#scene-start-view) |
 | Escape, right-button release, focus loss or hiding the viewport | Stop fly movement and release mouse capture |
 
-Plain left-drag is reserved for selection/tools. Double-clicking empty space
-leaves the camera in place. An absent, hidden or non-renderable selection makes
+Plain left-drag is reserved for selection/tools. Selection, gizmo drags and
+terrain brushes work from distant cameras too; tests cover up to 5 km from the World
+origin. If the viewport cannot turn a click into a ray from the current camera, it says
+**Cannot pick from this camera position. Press Home to frame all.** at the pointer and
+keeps the selection.
+
+![The label at the pointer when a click cannot become a ray: Cannot pick from this camera position. Press Home to frame all.](../assets/editor/pick-ray-unavailable.png)
+
+Double-clicking empty space leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
 preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.

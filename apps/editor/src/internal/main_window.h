@@ -147,6 +147,8 @@ private Q_SLOTS:
     /// Ask before moving the project's CI pin to this editor's engine (main_window_ci_pin.cpp).
     void OnCiPinOffered(const CiPinOffer& offer);
     void OnCiPinFinished(bool isSuccessful, const QString& text);
+    /// Ask before building this editor's Release engine, then package again (main_window_release_engine.cpp).
+    void onReleaseEngineOffered(const QString& profile, const QString& version);
     void OnNewProject();
     void OnCloseProject();
     void ShowShortcuts();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 
@@ -38,6 +39,16 @@ TryEvaluatePlanarScreen(const foundation::geometry::PlanarConstruction& construc
 TryBuildPlanarMask(const foundation::geometry::PlanarConstruction& construction,
                    PlanarMask& outMask,
                    foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
+/// Evaluate a finite construction once for visibility and element extraction.
+/// On success replace both outputs. A constant region has an empty mask and uses IsOccupiedAtInfinity
+/// to distinguish a full plane from an empty screen. Failures preserve both outputs and report the
+/// geometry diagnostic when requested. The node table is borrowed for this call only.
+[[nodiscard]] foundation::geometry::GeometryStatus
+TryEvaluateContourScreen(const foundation::geometry::PlanarConstruction& construction,
+                         PlanarMask& outMask,
+                         foundation::geometry::PlanarContours& outContours,
+                         foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
+
 /// Evaluate a plane/rectangle expression once in local metres, preserving only its directed finite contours.
 /// The caller supplies the node storage and evaluation budgets for the call. Apply the supporting frame at placement.
 /// Empty, constant, over-capacity or unrepresentable results fail without changing outMask.

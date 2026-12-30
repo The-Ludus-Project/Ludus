@@ -56,12 +56,13 @@ enum class ViewportRasterPhase : foundation::uint8
     Failed,    ///< GetError explains why; nothing was captured.
 };
 
-/// One offscreen frame of the World viewport's project graph at a chosen extent and frozen camera.
+/// The World viewport's project graph drawn offscreen at a chosen extent and frozen camera.
 ///
 /// A private RenderGraphPreview on the viewport's device loads the same package, fallback, output
 /// and renderer choice as the live producer, so the image is the current rendering scheme's, not
 /// the built-in raster renderer's. It reads the output back to the CPU and never presents.
-/// A graph that keeps accumulating (a progressive ray-traced graph) is captured after
+/// The capture draws as many frames as the graph's shadow maps need, so no receiver misses a shadow that the
+/// settled viewport shows. A graph that keeps accumulating (a progressive ray-traced graph) is captured after
 /// RASTER_CAPTURE_MAXIMUM_FRAMES frames. Owner (GUI) thread only; Release before the device stops.
 class ViewportRasterCapture final
 {
@@ -124,7 +125,8 @@ public:
     {
         return mTexture;
     }
-    /// Frames presented for the captured camera; above one only for accumulating graphs.
+    /// Frames presented for the captured camera; above one for accumulating graphs and for scenes whose shadow maps
+    /// take several frames.
     [[nodiscard]] LUDUS_INLINE foundation::uint32 GetFrameCount() const noexcept
     {
         return mFrameCount;

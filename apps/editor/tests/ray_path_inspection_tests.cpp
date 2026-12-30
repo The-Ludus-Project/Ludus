@@ -21,7 +21,11 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/matrix.hpp>
+#include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/transform.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
@@ -229,6 +233,29 @@ TEST_CASE("Ray path inspector keeps controls readable in a narrow dock and synch
     CHECK(colorOrNull->currentData().toInt() == static_cast<int32>(RayPathColorMode::BounceDepth));
     CHECK(inspector.SelectEventRow(-1) == false);
     CHECK(inspector.GetDetailsText().isEmpty() == true);
+}
+
+TEST_CASE("Ray path overlays draw the frustum of a camera far from the World origin", "[editor][ray-paths]")
+{
+    constexpr math::Vector3 CAMERA_WORLD{3000, 250, 4000};
+    constexpr float32 NEAR_PLANE = 0.01F;
+    math::Matrix4 worldToView;
+    math::Matrix4 viewToClip;
+    REQUIRE(math::TryLookAt(CAMERA_WORLD, {}, {0, 1, 0}, worldToView) == math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(1, 1, NEAR_PLANE, 6000, viewToClip) == math::MathStatus::Success);
+    RayPathCamera camera;
+    camera.WorldToClip = viewToClip * worldToView;
+    // The graph camera's conventional depth is w - z of the reverse-depth view.
+    for (math::Vector4& column : camera.WorldToClip.Columns)
+    {
+        column.Z = column.W - column.Z;
+    }
+    camera.CameraPositionWorld = CAMERA_WORLD;
+    const RayPathOverlay overlay = BuildRayPathOverlay(camera, {}, {}, {});
+    constexpr usize FRUSTUM_LINES = 12;
+    REQUIRE(static_cast<usize>(overlay.Lines.size()) == FRUSTUM_LINES);
+    // The near rectangle comes first, a few centimetres from the camera.
+    CHECK(math::Length(overlay.Lines[0].StartWorld - CAMERA_WORLD) < 4 * NEAR_PLANE);
 }
 
 TEST_CASE("Ray path overlays draw the frozen camera, color events and stay within the overlay limit",

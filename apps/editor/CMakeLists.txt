@@ -248,6 +248,8 @@ set(editor_viewport_sources
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
+    src/internal/view_unprojection.h
+    src/view_unprojection.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
     src/terrain_probe_overlay.cpp
@@ -277,8 +279,6 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     endif()
     list(APPEND editor_viewport_sources src/internal/viewport_object_overlay_item.h
         src/viewport_object_overlay_item.cpp src/viewport_object_overlay_geometry.cpp)
-    # The readback fallback is selected only on Linux, but the shared viewport code references it.
-    list(APPEND editor_viewport_sources src/internal/offscreen_frame_reader.h src/offscreen_frame_reader.cpp)
     # RG3b trusted render-graph preview reads exported color back through the same frame reader.
     list(APPEND editor_viewport_sources src/internal/render_graph_preview.h src/render_graph_preview.cpp
          src/internal/render_graph_world_members.h src/render_graph_world_members.cpp
@@ -314,7 +314,6 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
     # The Renderer tab's texture viewer reads any graph attachment (colour or depth) back the same way.
     list(APPEND editor_viewport_sources
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
-        src/internal/render_target_reader.h src/render_target_reader.cpp
         src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
         src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
         src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
@@ -412,10 +411,6 @@ function(ludus_editor_compile_render_graph_host target)
         MANIFEST "${default_graph}/main.lushader.json" RUNTIME_PACKAGE)
     target_compile_definitions(${target} PRIVATE
         "LUDUS_EDITOR_DEFAULT_RENDER_GRAPH_RUNTIME=\"${editor_default_graph_RUNTIME_PACKAGE}\"")
-    # Texture viewer depth readback: packs Depth32Float bits into an RGBA8 attachment.
-    ludus_compile_shader(TARGET ${target} NAME editor_texture_depth_pack RASTER
-        SOURCE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shaders/texture_depth_pack.lusl"
-        VERTEX VertexMain FRAGMENT FragmentMain)
 endfunction()
 
 function(ludus_editor_add_shader_api target)
@@ -624,6 +619,22 @@ target_link_libraries(ludus_editor_core
 )
 ludus_apply_project_defaults(ludus_editor_core)
 
+if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    # Nonblocking texture readback for the texture viewer, pixel inspection and the viewport's readback fallback.
+    # It needs only the RHI, so its tests drive it on the reference backend, which can refuse a submission.
+    add_library(ludus_editor_texture_readback STATIC
+        src/internal/offscreen_frame_reader.h src/offscreen_frame_reader.cpp
+        src/internal/render_target_reader.h src/render_target_reader.cpp)
+    target_include_directories(ludus_editor_texture_readback PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(ludus_editor_texture_readback PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_texture_readback PUBLIC Qt6::Gui Ludus::GraphicsRhi Ludus::FoundationContainers
+        Ludus::FoundationMath Ludus::FoundationProfiling)
+    # Depth readback packs Depth32Float bits into an RGBA8 attachment.
+    ludus_compile_shader(TARGET ludus_editor_texture_readback NAME editor_texture_depth_pack RASTER
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/shaders/texture_depth_pack.lusl"
+        VERTEX VertexMain FRAGMENT FragmentMain)
+    ludus_apply_project_defaults(ludus_editor_texture_readback)
+endif()
 
 # The display images a viewport presents, and the graph's snapshots of them. They need only the RHI and
 # renderer, so their tests drive them on the reference backend, which can refuse a submission.
@@ -1174,6 +1185,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
+    src/world_play_voxel.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_transform_parent.cpp
@@ -1317,6 +1329,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
     src/main_window_ci_pin.cpp
+    src/main_window_release_engine.cpp
     src/main_window_play.cpp
     src/internal/play_progress.h
     src/play_progress.cpp
@@ -1482,6 +1495,7 @@ if(EMSCRIPTEN)
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
 endif()
 if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_readback)
     target_sources(ludus_editor_application PRIVATE
         src/reference_power_view.cpp
         src/wave_power.cpp
@@ -1959,6 +1973,19 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+    if(LUDUS_EDITOR_RENDER_PREVIEW)
+        # Depth packing and its submission retry on the reference backend. Needs no GPU.
+        add_executable(ludus_editor_texture_readback_tests tests/render_target_reader_tests.cpp)
+        target_include_directories(ludus_editor_texture_readback_tests PRIVATE src
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
+        target_compile_definitions(ludus_editor_texture_readback_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+        target_link_libraries(ludus_editor_texture_readback_tests PRIVATE ludus_editor_texture_readback
+            Ludus::GraphicsRhi ludus_rhi_reference_backend ludus_rhi_reference_device Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_editor_texture_readback_tests)
+        ludus_enable_test_exceptions(ludus_editor_texture_readback_tests)
+        add_test(NAME ludus_editor_texture_readback_tests COMMAND ludus_editor_texture_readback_tests)
+        set_tests_properties(ludus_editor_texture_readback_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
+    endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         # Outline composition and its frame retry on the reference backend. Needs no GPU.
         add_executable(ludus_editor_graph_display_tests tests/graph_display_frames_tests.cpp)
@@ -2246,6 +2273,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp
+        tests/viewport_far_camera_tests.cpp
         tests/mesh_silhouette_tests.cpp
         tests/orientation_widget_tests.cpp
         tests/design_token_tests.cpp
@@ -2495,6 +2523,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
             tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
+            tests/shadow_completion_viewport_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2599,6 +2628,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        set(editor_detector "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector")
+        file(GLOB_RECURSE editor_detector_inputs CONFIGURE_DEPENDS "${editor_detector}/*")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${editor_detector_inputs}
+            "${editor_external_inputs}/prepare_slits.py" "${editor_external_inputs}/slits.lusl")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare_slits.py"
+            "${editor_external_inputs_staged}-slits" "${editor_detector}" ${editor_external_inputs_profile}
+            COMMAND_ERROR_IS_FATAL ANY)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
             MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE

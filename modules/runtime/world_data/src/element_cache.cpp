@@ -152,6 +152,9 @@ FailProvider(WorldDataError& outError, WorldDataStatus status, std::string_view 
     inoutItem.HasPose = false;
     if (inoutItem.Keys.IsEmpty() == true)
     {
+        // A full plane has no edges but still needs the presented pose for visibility.
+        inoutItem.Pose = entityToWorld;
+        inoutItem.HasPose = true;
         return WorldDataStatus::Ready;
     }
     if (definition.HasDirection == true && CanFollowDirections(entityToWorld) == false)

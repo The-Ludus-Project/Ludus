@@ -9,6 +9,8 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/math/transform.hpp>
 
@@ -22,11 +24,12 @@
 
 namespace ludus::graphics::renderer
 {
-/// ID of the operation that lists the boundaries of one evaluated screen, by ascending local X.
+/// ID of the operation that lists the boundaries of one evaluated screen, by ascending local X for lines or in loop
+/// order for segments.
 inline constexpr std::string_view ENUMERATE_BOUNDARIES_OPERATION = "Enumerate Boundaries";
 /// Input domain of ENUMERATE_BOUNDARIES_OPERATION.
 inline constexpr std::string_view EVALUATED_GEOMETRY_DOMAIN = "Evaluated Geometry";
-/// Element type of ENUMERATE_BOUNDARIES_OPERATION.
+/// Element type of ENUMERATE_BOUNDARIES_OPERATION for infinite lines.
 inline constexpr std::string_view BOUNDARY_ELEMENT = "Boundary";
 /// Point field in metres: the boundary at local y = 0.
 inline constexpr std::string_view BOUNDARY_ORIGIN_FIELD = "Origin";
@@ -49,7 +52,34 @@ inline constexpr foundation::uint32 MAX_WORLD_SCREEN_BOUNDARIES =
 // NOLINTNEXTLINE(performance-enum-size): 32-bit record value.
 enum class WorldBoundaryDomain : foundation::uint32
 {
-    InfiniteLine = 1, ///< A straight line without ends.
+    InfiniteLine = 1,  ///< A straight line without ends.
+    FiniteSegment = 2, ///< Ordered side between two vertices of a contour.
+};
+
+/// Operation indices and kinds of persistent owners in a finite provider.
+enum class WorldContourKind : foundation::uint8
+{
+    Segment, ///< One directed finite side.
+    Corner,  ///< One turning vertex with both incident directions.
+    Vertex,  ///< Every vertex, including straight subdivisions.
+    Loop,    ///< One closed contour.
+};
+
+/// Supported finite operations in WorldContourKind order.
+inline constexpr foundation::usize WORLD_CONTOUR_OPERATIONS = 4;
+/// Turning vertices of the evaluated geometry.
+inline constexpr std::string_view ENUMERATE_CORNERS_OPERATION = "Enumerate Corners";
+/// Vertices with incidence in the unfiltered topology.
+inline constexpr std::string_view ENUMERATE_VERTICES_OPERATION = "Enumerate Vertices";
+/// Closed contour ranges in the unfiltered topology.
+inline constexpr std::string_view ENUMERATE_LOOPS_OPERATION = "Enumerate Boundary Loops";
+
+/// Identity in one evaluation. Index addresses Segments, Vertices (including corners), or Loops.
+struct WorldContourElement final
+{
+    content::Digest Key{};                             ///< Construction provenance, independent of storage and pose.
+    WorldContourKind Kind = WorldContourKind::Segment; ///< Collection that Index addresses.
+    foundation::usize Index = 0;                       ///< Index in the original topology, never a filtered row.
 };
 
 /// Which geometry an entity has for boundary extraction.
@@ -60,7 +90,8 @@ enum class WorldScreenKind : foundation::uint8
     Plane,        ///< An unbounded plane. It has no boundary.
     HalfPlane,    ///< The half x >= 0 of the plane z = 0.
     PlanarMask,   ///< Openings authored directly in WorldScreen::Mask.
-    Construction, ///< The expression in WorldScreen::Nodes.
+    Construction, ///< Parallel expression in WorldScreen::Nodes.
+    Contours,     ///< Plane and rectangle expression in WorldScreen::Nodes.
 };
 
 /// Authored screen of one entity, in the local space of the screen.
@@ -76,7 +107,7 @@ struct WorldScreen final
     bool IsCoveredSideFlipped = false;
     /// Openings of a PlanarMask.
     PlanarMask Mask{};
-    /// Table of a Construction.
+    /// Node table of a Construction or Contours expression.
     foundation::Array<foundation::geometry::PlanarNode> Nodes;
     /// Index of the evaluated root in Nodes.
     foundation::usize Root = 0;
@@ -84,7 +115,7 @@ struct WorldScreen final
     bool IsStrictSlitScreen = false;
     /// Work budget, PlanarConstruction::MaxInstances.
     foundation::usize MaxInstances = foundation::geometry::MAX_PLANAR_INSTANCES;
-    /// Memory budget, PlanarConstruction::MaxBytes. Set it for a Construction.
+    /// Memory budget, PlanarConstruction::MaxBytes. Set it for Construction and Contours.
     foundation::usize MaxBytes = 0;
     /// AnalyticSurface::SourceId of each opaque interval, by ascending local x, for a Construction that needs more
     /// openings than one mask holds. Every interval is then a surface of its own. Such a construction is refused with
@@ -115,7 +146,7 @@ struct WorldBoundarySource final
     foundation::usize CopyCount = 0;
 };
 
-/// One surviving boundary of an evaluated screen.
+/// One surviving infinite boundary of an evaluated screen.
 struct WorldBoundary final
 {
     /// Persistent identity within the entity. Coincident operand sides share one boundary with a combined key.
@@ -158,6 +189,11 @@ struct EvaluatedWorldScreen final
     /// Array copies, grouped by generating side.
     foundation::Array<WorldBoundaryCopy> Copies;
 
+    /// Finite incidence and contributors used to build Mask for WorldScreenKind::Contours.
+    foundation::geometry::PlanarContours Contours;
+    /// Stable identities of the finite operations, grouped by kind.
+    foundation::Array<WorldContourElement> Elements;
+
     /// Number of surfaces that TryMakeWorldScreenSurface can make. Zero for an empty screen.
     [[nodiscard]] LUDUS_INLINE foundation::usize GetSurfaceCount() const noexcept
     {
@@ -173,8 +209,8 @@ struct EvaluatedWorldScreen final
 /// @param screen Authored geometry, read only during the call.
 /// @param outEvaluation Replaced only on success.
 /// @param diagnosticOrNull Optional reason and construction node of a failure.
-/// @return Success, also for a screen without boundaries. UnsupportedRepresentation for geometry that has no infinite
-/// line boundaries, such as a finite or curved operand. Otherwise the failure of TryEvaluatePlanarScreen.
+/// @return Success, also for a screen without boundaries. UnsupportedRepresentation for geometry outside the selected
+/// representation, such as a rectangle in a parallel construction. Otherwise the failure of TryEvaluatePlanarScreen.
 [[nodiscard]] foundation::geometry::GeometryStatus
 TryEvaluateWorldScreen(const WorldScreen& screen,
                        EvaluatedWorldScreen& outEvaluation,
@@ -225,16 +261,30 @@ struct WorldBoundaryOwner final
 {
     /// Stable key of the screen entity.
     content::ResourceId Entity{};
-    /// WorldBoundary::Key. Save it with Entity as the persistent identity.
+    /// WorldBoundary::Key or WorldContourElement::Key. Save it with Entity as the persistent identity.
     content::Digest Key{};
     /// Evaluation that the remaining fields describe. Never zero after a successful lookup.
     foundation::uint64 Generation = 0;
     /// AnalyticSurface::SourceId of the surface that has the boundary.
     foundation::uint64 SourceId = 0;
-    /// AnalyticEdge::BoundaryId in that surface.
+    /// AnalyticEdge::BoundaryId for lines and segments. Other owners use Boundary.
     foundation::uint32 BoundaryId = 0;
-    /// Index in EvaluatedWorldScreen::Boundaries.
+    /// For finite owners, identifies which topology array Boundary addresses.
+    WorldContourKind Kind = WorldContourKind::Segment;
+    /// Index in EvaluatedWorldScreen::Boundaries for lines, or WorldContourElement::Index for contours.
     foundation::usize Boundary = 0;
+};
+
+/// Segment stream followed by the corner stream. Each has its own filters, bounds and reflected layout.
+using WorldContourDeclarations = foundation::StaticArray<runtime::world_data::WorldDataDeclaration, 2>;
+
+/// Visibility and owner maps to retain with the two streams of a single World Data submission.
+struct WorldContourScene final
+{
+    foundation::Array<AnalyticSurface> Surfaces;    ///< All matched surfaces, independent of row filters.
+    foundation::Array<WorldBoundaryOwner> Segments; ///< Active finite segment owners in packed row order.
+    foundation::Array<WorldBoundaryOwner> Corners;  ///< Active corner owners in packed row order.
+    foundation::uint64 Revision = 0;                ///< World revision represented by the whole set.
 };
 
 /// Implements ENUMERATE_BOUNDARIES_OPERATION for World Data sessions.
@@ -249,8 +299,10 @@ public:
     /// @param inoutSource Host adapter. Keep it alive as long as the provider.
     /// @param components One to MAX_ELEMENT_COMPONENTS component IDs whose edits can change a screen. Keep the text
     /// alive as long as the provider. Further components are ignored.
+    /// @param domain FiniteSegment registers all four contour operations and refuses infinite-line geometry.
     explicit WorldBoundaryProvider(WorldScreenSource& inoutSource,
-                                   foundation::BorrowedView<const std::string_view> components) noexcept;
+                                   foundation::BorrowedView<const std::string_view> components,
+                                   WorldBoundaryDomain domain = WorldBoundaryDomain::InfiniteLine) noexcept;
     /// Operations refer to storage of the provider.
     WorldBoundaryProvider(const WorldBoundaryProvider&) = delete;
     /// Operations refer to storage of the provider.
@@ -292,6 +344,24 @@ public:
     ResolveRows(const runtime::world_data::WorldDataRecords& records,
                 foundation::Array<WorldBoundaryOwner>& outOwners) const noexcept;
 
+    /// Make the World-space FiniteEdgeData and CornerData mappings for a finite provider.
+    /// Set Query on both declarations and supply their generated Layouts and pre-filter Elements.MaxElements
+    /// bounds before Activate. Keep the provider alive through session use. A line provider cannot activate them.
+    [[nodiscard]] WorldContourDeclarations MakeContourDeclarations() noexcept;
+
+    /// Resolve the segment and corner streams of a ready presentation against this provider and its World.
+    /// Pass the two declarations in that order at indices zero and one. Call on the owner thread before
+    /// changing the source or inspecting a different World state. Both must select the same entities.
+    /// Complete coverage rejects any filtered rows. Partial coverage permits independent subsets, including
+    /// empty ones. Both require explicit finite-side and corner support. No transport is supplied.
+    /// @return Ready replaces outScene. Unsupported, Incomplete, Unresolved, invalid records or allocation
+    /// failure preserve it. Submit both records and the resulting visibility at Revision together.
+    [[nodiscard]] runtime::world_data::WorldDataStatus
+    PrepareContours(const runtime::world_data::WorldDataSession& session,
+                    foundation::geometry::PlanarConsumer consumer,
+                    runtime::world_data::WorldElementCoverage coverage,
+                    WorldContourScene& outScene) const noexcept;
+
     /// Drop the evaluation of a removed entity.
     /// @param entity Stable key.
     void Forget(std::string_view entity) noexcept;
@@ -305,17 +375,20 @@ private:
     struct Entry final
     {
         content::ResourceId Entity{};               ///< World entity that owns the screen.
+        content::Digest PlacementRevision{};        ///< Revision of the local geometry and its placement in the entity.
         content::Digest Revision{};                 ///< Shape revision that Evaluation was made from.
         foundation::uint64 Generation = 0;          ///< Changes with every evaluation of this entity.
         EvaluatedWorldScreen Evaluation;            ///< Boundaries in the screen's local frame.
         foundation::math::Affine3 ScreenToEntity{}; ///< Pose of that frame in the entity.
+        foundation::uint64 SourceId = 0;            ///< Visibility identity of the screen.
         bool IsCoveredSideFlipped = false;          ///< Whether a half-plane covers its negative side.
     };
 
     [[nodiscard]] foundation::usize findEntry(std::string_view entity) const noexcept;
 
     WorldScreenSource& mSource;
-    runtime::world_data::WorldElementOperation mOperation{};
+    foundation::StaticArray<runtime::world_data::WorldElementOperation, WORLD_CONTOUR_OPERATIONS> mOperations{};
+    bool mIsFinite = false;
     foundation::Array<Entry> mEntries;
     foundation::uint64 mGeneration = 0;
 };

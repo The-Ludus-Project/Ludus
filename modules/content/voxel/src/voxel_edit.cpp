@@ -570,6 +570,21 @@ VoxelResult VoxelChunkMeshCache::TryUpdateChunks(const VoxelGrid& grid,
                                                  foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
                                                  usize& outRebuiltChunkCount) noexcept
 {
+    VoxelChunkMeshUpdate update;
+    const VoxelResult prepared = TryPrepareUpdate(grid, chunks, update);
+    if (prepared.IsSuccess() == false)
+    {
+        return prepared;
+    }
+    CommitUpdate(update);
+    outRebuiltChunkCount = chunks.GetSize();
+    return VoxelResult{};
+}
+
+VoxelResult VoxelChunkMeshCache::TryPrepareUpdate(const VoxelGrid& grid,
+                                                  foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
+                                                  VoxelChunkMeshUpdate& outUpdate) const noexcept
+{
     const VoxelResult gridValidation = ValidateVoxelGrid(grid);
     if (gridValidation.IsSuccess() == false)
     {
@@ -580,8 +595,8 @@ VoxelResult VoxelChunkMeshCache::TryUpdateChunks(const VoxelGrid& grid,
     {
         return detail::MakeFailure(VoxelStatus::InvalidArgument, "chunkCounts");
     }
-    foundation::Array<VoxelChunkMesh> replacements;
-    if (replacements.TryResize(chunks.GetSize()) == false)
+    VoxelChunkMeshUpdate update;
+    if (update.Meshes.TryResize(chunks.GetSize()) == false || update.Chunks.TryAddRange(chunks) == false)
     {
         return detail::MakeFailure(VoxelStatus::AllocationFailed, "chunks");
     }
@@ -592,19 +607,26 @@ VoxelResult VoxelChunkMeshCache::TryUpdateChunks(const VoxelGrid& grid,
         {
             return detail::MakeFailure(VoxelStatus::OutOfRange, "chunk", VOXEL_UNKNOWN_OFFSET, index);
         }
-        const VoxelResult built = TryBuildVoxelChunkMesh(grid, chunk, replacements[index]);
+        const VoxelResult built = TryBuildVoxelChunkMesh(grid, chunk, update.Meshes[index]);
         if (built.IsSuccess() == false)
         {
             return built;
         }
     }
-    for (usize index = 0; index < chunks.GetSize(); ++index)
-    {
-        const usize linearIndex = GetVoxelChunkLinearIndex(counts, chunks[index]);
-        SwapChunkMesh(mChunks[linearIndex], replacements[index]);
-    }
-    outRebuiltChunkCount = chunks.GetSize();
+    outUpdate.Chunks.Swap(update.Chunks);
+    outUpdate.Meshes.Swap(update.Meshes);
     return VoxelResult{};
+}
+
+void VoxelChunkMeshCache::CommitUpdate(VoxelChunkMeshUpdate& inoutUpdate) noexcept
+{
+    LUDUS_ASSERT(inoutUpdate.Chunks.GetSize() == inoutUpdate.Meshes.GetSize());
+    for (usize index = 0; index < inoutUpdate.Chunks.GetSize(); ++index)
+    {
+        const usize linearIndex = GetVoxelChunkLinearIndex(mChunkCounts, inoutUpdate.Chunks[index]);
+        LUDUS_ASSERT(linearIndex < mChunks.GetSize());
+        SwapChunkMesh(mChunks[linearIndex], inoutUpdate.Meshes[index]);
+    }
 }
 
 VoxelResult VoxelChunkMeshCache::TryApplyPatchAndUpdate(const VoxelGrid& grid,

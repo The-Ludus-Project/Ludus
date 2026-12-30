@@ -65,6 +65,8 @@ existing item that covers the work.
   step. Record the pending or failing check and its link on the issue or PR.
   Do not hold an issue there for hardware the project lacks: follow
   [GPU acceptance per backend and capability](#gpu-acceptance-per-backend-and-capability).
+  Do not hold a finished feature there for a trial with other people: give the trial
+  [its own card](docs/wiki/contribute/index.md#scope-a-card-so-it-can-finish).
 - After integration and verification of the issue's acceptance criteria, link
   the merged PR and evidence from the issue, close it as completed, and verify
   the card is **Done**. Set **Done** if project automation leaves the status

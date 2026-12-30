@@ -1,0 +1,28 @@
+#pragma once
+
+struct FiniteEdgeData
+{
+    float32x3 BeginWorld;
+    float32x3 EndWorld;
+    float32x3 CoveredDirectionWorld;
+};
+
+struct CornerData
+{
+    float32x3 PositionWorld;
+    float32x3 FirstDirectionWorld;
+    float32x3 SecondDirectionWorld;
+    float32x3 NormalWorld;
+};
+
+struct ContourProbe
+{
+    uint32x4 Counts;
+    uint32x4 Begin;
+    uint32x4 End;
+    uint32x4 Covered;
+    uint32x4 Position;
+    uint32x4 First;
+    uint32x4 Second;
+    uint32x4 Normal;
+};

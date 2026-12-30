@@ -65,9 +65,12 @@ bool VirtualCameraReplay::Prepare(const RenderScene& scene,
     return true;
 }
 
-QList<QList<foundation::math::Vector3>> MakeCameraFrustum(const foundation::math::Matrix4& worldToClip)
+QList<QList<foundation::math::Vector3>> MakeCameraFrustum(const graphics::renderer::ViewDescription& view)
 {
-    const RayPathOverlay overlay = BuildRayPathOverlay({ .WorldToClip = worldToClip, .LaunchExtent = {} }, {}, {}, {});
+    RayPathCamera camera;
+    camera.WorldToClip = view.WorldToClip;
+    camera.CameraPositionWorld = view.CameraPosition;
+    const RayPathOverlay overlay = BuildRayPathOverlay(camera, {}, {}, {});
     QList<QList<foundation::math::Vector3>> lines;
     for (const RayPathLine& line : overlay.Lines)
     {

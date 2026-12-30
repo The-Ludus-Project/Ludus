@@ -1,6 +1,6 @@
 # Composing rendering algorithms across geometry representations
 
-**Proposed architecture** · [Design issue and delivery plan](https://github.com/The-Ludus-Project/Ludus/issues/3681)
+[Initial design #3681](https://github.com/The-Ludus-Project/Ludus/issues/3681) · [Stage 2 proposal](#stage-2-operation-contracts)
 
 A developer should be able to add a surface representation once and reuse an
 existing path tracer wherever that representation can answer its queries.
@@ -45,6 +45,160 @@ merely because the first hit came from rasterization. Thanks to Matt Pharr,
 Wenzel Jakob and Greg Humphreys, *Physically Based Rendering*, fourth edition,
 [§13.4, A Better Path Tracer](https://www.pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer),
 for the example of integrating light sampling and continuation in one loop.
+
+## Stage 2 operation contracts
+
+**Proposed** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
+· [Editor exercise](rendering-workflows.md#follow-a-stage-2-binding-from-the-world-to-lusl)
+
+The first test of extensibility is small. A researcher supplies a second
+direction proposal in an installed project. Selecting it replaces both sampling
+and density evaluation. The graph wiring, integrator source, geometry providers
+and engine stay unchanged. The second test adds an optical operation that
+requires a different implementation for each boundary representation.
+
+### What authors can rely on
+
+| Available in the authoring guide | Stage 2 extends it to |
+| --- | --- |
+| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | Project-defined operations such as a direction proposal with paired density evaluation |
+| [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
+| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and conservative skipping of empty raster work in direct execution | Per-operation obligations and effect checks across nested and merged work |
+| [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
+
+A project can implement operations over data it can already read. A new
+World storage format, acceleration build command or GPU binding still needs
+a compatible producer, lifetime owner and reader. Registering a function
+alone cannot introduce a new resource kind.
+
+### Who decides what runs
+
+The following records describe information exchanged at each boundary.
+They are design notation. A new manifest version opts into these contracts.
+Readers preserve the meaning of existing packages.
+
+| Owner | Decision and output |
+| --- | --- |
+| Graph author in `.lurender.json` | Choose subgraph instances, named role domains, legal technique tuples, measurement outputs and observable effects. Keep a caller path for each use of a shared graph. |
+| Package author in `.lushader.json` | Give an operation a package-qualified ID, revision, cardinality and LUSL interface. List admitted implementations, defaults, role and representation constraints, requirements, resource access, effects and target profiles. Declare the measure, units, spaces and supported sample family where relevant. |
+| LUSL author | Implement callable members together. Use [interfaces and concepts](shading-language.md#interfaces-concepts-and-templates) for signatures and compile-time constraints. A sampling policy owns sample generation, probability replay and null-event semantics. The integrator owns how it uses the probabilities. |
+| Offline graph builder | Expand the selected tuple using the [resolution procedure](#resolution-procedure). Emit concrete entry points, reflected layouts and a bounded table mapping each caller and obligation to its implementation, dependencies and source. Preserve this mapping when two callers share compiled code. |
+| Loader and scene preparation | Reject incompatible versions, indices, budgets and capabilities before activation. Join the table to the current World, check coverage and publish a consistent generation. Count changes select work within that plan. |
+| Editor and experiment runner | Read the same binding table and participation report. Save the selected tuple, resolved IDs and revisions alongside measurement and device evidence. |
+
+### Resolve one choice or many
+
+Consider one root graph with camera, optical and inspection subgraphs.
+The camera pass requests a direction proposal and a closest interaction.
+The table shows one admissible result of the offline build.
+
+| Requirement | Participating implementations | Combination |
+| --- | --- | --- |
+| One direction proposal at a scattering vertex | The selected material proposal or the project proposal | Bind exactly one sample and replay pair for this call |
+| Closest surface along a continuation ray | One of triangle scan or BVH, plus analytic and bounded field queries | Minimum accepted world distance with the [v2 identity rules](../development/render-graph-authoring.md#query-scenes-through-interface-v2) |
+| Visibility of a connection | Every admitted blocker class, including the field | Any certified blocker within the segment |
+| Optical boundary candidates | Mesh feature extraction and analytic screen contours | Ordered union by physical feature identity with explicit seam ownership |
+
+For a concrete build, give the camera two legal tuples. Both select the
+triangle BVH, analytic provider and field marcher. One selects the material
+proposal and the other selects the project proposal. Emit two camera
+variants with the same three-way closest query. Do not emit a variant for
+every subset of resident objects. If camera and optical callers share a
+blocker implementation, share code only when its complete specialization
+key matches. Keep their role membership and caller paths distinct.
+
+Resolve exclusivity **within** each obligation before combining providers.
+A scan and a BVH covering the same triangles would duplicate ownership.
+Require an explicit choice or a unique declared default. For a collection,
+name its reducer, allowed overlap, empty result, ordering and failure rules.
+No surface gives a miss, no blocker gives a clear segment and no eligible
+boundary gives an empty list. Those identities apply only after coverage
+succeeds. Propagate failed queries and overflow. Permit early exit only
+when the reducer contract makes the remaining calls and effects irrelevant.
+Keep distinct edges even when their projected positions coincide.
+
+For example, an optical caller requests a slice map for an analytic line.
+Bind the line adapter for that operation and boundary model. A mesh adapter
+must check the stationary point against the segment and identify unsupported
+endpoint physics. Both return roots, branch probabilities, Jacobians and a
+replayable density under the same declared measure. Reuse the connection
+estimator wherever those contracts match. Never substitute a mesh segment
+for an infinite line merely because their tangents match.
+
+A rounded field can still block both legs. If the author also requires it
+to diffract and no feature adapter exists, report the failed chain, for example
+`Bench / Optical / Connections → boundary → Field → enumerate edges`.
+Offer to bind a compatible feature model or explicitly narrow the boundary
+domain. Keep the blocker obligation. Changing the proposal cannot repair
+missing geometry.
+
+### Execute several subgraphs safely
+
+1. Check the union of declared roles against the World before camera
+   selection. Preserve the distinction between an absent class, pending
+   content and an unsupported obligation. Keep the full transport view for
+   continuation, shadow and optical segments. Camera culling proves nothing
+   about those queries.
+2. Resolve a matching raster and procedural sample or select the authored
+   ray route. Feed one first interaction to the same path estimator. Direction
+   belongs to path construction. A light subpath or bidirectional connection
+   can request its own candidate set without inheriting the camera frustum.
+3. When the last field disappears, substitute its defined empty result.
+   Walk backwards from exports, inspection, history and other effects.
+   Skip a producer only if every consumer still receives its required value.
+   Recompute attachment lifetimes and barriers before merging or aliasing.
+   Keep a required clear even when no intersections remain. An unknown effect
+   keeps its producer live.
+4. Invalidate affected history and publish updated bindings, counts and
+   diagnostics together. On reinsertion reuse the cooked variants. On
+   failure keep the last drawable generation and identify the failed revision.
+   Compare to an unpruned plan with the same inputs.
+
+### Test contribution ownership
+
+Use two outputs initially. The camera estimates linear RGB. A virtual detector
+reports relative power. Restrict the optical calculation to its selected
+receiver, emitter and event while retaining every required blocker. These
+outputs can share geometry and appear side by side. Adding their values has
+no defined meaning.
+
+For a positive combination test, supply a calibrated sensor and a reference
+with two wavelength bands. Integrate both routes over the same footprint,
+time interval and spectral response with the same quadrature weights.
+Within each coherent group combine complex amplitudes before measuring
+power. Sum independent groups in power. Apply the sensor response once.
+For example, let the two bands have independent powers 2 and 4 in the
+same units. With effective weights 0.25 and 0.75 for one channel, the
+combined result must be 3.5. Replacing the second band with two coherent
+amplitudes of 1 in matched field units preserves 3.5. Reversing the phase
+of one amplitude cancels that band and leaves 0.5. Compare each band and
+the final linear channels to a direct reference.
+
+For each eligible event record which estimator owns it. When replacing a
+term, remove every competing way the old estimator produces that term,
+including NEE and continuation hits. Preserve both techniques for the
+complement. Reject gaps, duplicate ownership and incompatible measures
+unless a declared estimator accounts for the overlap. A missing calibration
+keeps the separate outputs available and rejects a requested combined output.
+The [transport rules](#combining-transport-results) apply at every vertex.
+
+### Stage 2 delivery order
+
+| Work | Requires | Evidence to move on |
+| --- | --- | --- |
+| [#4708 Operation contracts](https://github.com/The-Ludus-Project/Ludus/issues/4708) | Existing traversal control | Swap a project sampling policy and replay its density in an installed project |
+| [#4709 Offline resolution](https://github.com/The-Ludus-Project/Ludus/issues/4709) | #4708 | Deterministic bindings and bounded variants with useful ambiguity, cycle and missing-provider diagnostics |
+| [#4710 Collections](https://github.com/The-Ludus-Project/Ludus/issues/4710) | #4709 | Match full-scan hits and shadows after permuting providers |
+| [#4711 Diffraction adapters](https://github.com/The-Ludus-Project/Ludus/issues/4711) | #4710 | Compare analytic and mesh cases within shared validity and replay the slice density |
+| [#4712 Empty work](https://github.com/The-Ludus-Project/Ludus/issues/4712) | #4709 | Preserve outputs and history across removal and reinsertion in every execution mode |
+| [#4713 Measurement ownership](https://github.com/The-Ludus-Project/Ludus/issues/4713) | #4708 | Pass a calibrated control and reject incompatible or duplicated contributions |
+| [#4714 Algorithm Library](https://github.com/The-Ludus-Project/Ludus/issues/4714) | #4709 | Repair a binding from the canvas and reproduce the CLI selection |
+| [#4715 Installed comparison](https://github.com/The-Ludus-Project/Ludus/issues/4715) | #4711–#4714 and [#3687](https://github.com/The-Ludus-Project/Ludus/issues/3687) | Reopen and replay the mixed World with the [required evidence](#delivery-and-evidence) |
+
+Use the conservative scan as the control throughout. The programmable
+camera candidate benchmark [#3688](https://github.com/The-Ludus-Project/Ludus/issues/3688)
+can replace that selection in a separate comparison. Record coverage and
+cost before changing a default.
 
 ## Work through one World
 

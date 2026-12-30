@@ -12,6 +12,7 @@
 #include "internal/world_light_flicker.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_play_sequence.h"
+#include "internal/world_play_voxel.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_terrain.h"
 #include "internal/world_weather_start.h"
@@ -359,6 +360,8 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
+                                  // Drawn as chunk meshes; a Static Collider also ships its cells.
+                                  GetVoxelComponentId(),
                                   // Play loads the whole World, so every entity is already always loaded.
                                   GetAlwaysLoadedComponentId(),
                                   GetWorldAtmosphereComponentId()};
@@ -453,12 +456,14 @@ bool PreparePlayableWorld(const QString& root,
     bool hasSwitches = false;
     uint32 manifestVersion = 0;
     RenderScene authored;
+    WorldPlayVoxels voxels;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
         EncodeWorldPlaySwitches(world, entities, hasSwitches, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
-        RenderScene::Load(root, world, authored, outError, false) == false)
+        RenderScene::Load(root, world, authored, outError, false) == false ||
+        EncodeWorldPlayVoxels(root, relativeWorld, world, authored, voxels, outError) == false)
     {
         return false;
     }
@@ -537,6 +542,8 @@ bool PreparePlayableWorld(const QString& root,
     QSet<QString> matchedFluids;
     QJsonArray objects;
     QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
+    // Play collides with the cells of these grids, so an edit moves the surface that blocks as well as the drawn one.
+    colliders.subtract(voxels.Entities);
     for (qsizetype i = 0; i < composed.Objects.size(); ++i)
     {
         const PreviewObject& object = composed.Objects[i];
@@ -643,7 +650,13 @@ bool PreparePlayableWorld(const QString& root,
     }
     QByteArray lighting;
     const bool shouldShipLighting = world.Draft().value(QLatin1StringView(format::WORLD_COOKED_LIGHTING)).toBool();
-    if (shouldShipLighting == true)
+    const bool hasVoxels = voxels.Grids.isEmpty() == false;
+    if (shouldShipLighting == true && hasVoxels == true)
+    {
+        warnings.append(QStringLiteral("Using realtime lighting. Cooked lighting cannot follow a Voxel Grid that Play "
+                                       "can edit. To ship it, remove Static Collider from the World's Voxel Grids."));
+    }
+    else if (shouldShipLighting == true)
     {
         lighting = EncodeCookedWorldLighting(QDir(root).filePath(relativeWorld), composed);
         if (lighting.isEmpty() == false && hasSwitches == false)
@@ -757,6 +770,20 @@ bool PreparePlayableWorld(const QString& root,
             manifest.insert("behaviorPackage"_L1, QJsonValue::Null);
         }
     }
+    if (hasVoxels == true)
+    {
+        for (const QLatin1StringView member :
+             {"ambience"_L1, "weatherStart"_L1, "ambienceZones"_L1, "behaviorPackage"_L1})
+        {
+            if (manifest.contains(member) == false)
+            {
+                manifest.insert(member, QJsonValue::Null);
+            }
+        }
+        manifest.insert("version"_L1, static_cast<int32>(format::PLAYABLE_WORLD_VOXEL_VERSION));
+        manifest.insert("sceneBytes"_L1, bundle.size());
+        manifest.insert("voxelGrids"_L1, voxels.Grids);
+    }
     QByteArray header = QJsonDocument(manifest).toJson(QJsonDocument::Compact);
     SealCookedWorldLighting(header, lighting);
     header.append('\n');
@@ -767,7 +794,8 @@ bool PreparePlayableWorld(const QString& root,
     }
     QSaveFile file(destination);
     if (file.open(QIODevice::WriteOnly) == false || file.write(header) != header.size() ||
-        file.write(bundle) != bundle.size() || file.write(lighting) != lighting.size())
+        file.write(bundle) != bundle.size() || file.write(lighting) != lighting.size() ||
+        file.write(voxels.Cells) != voxels.Cells.size())
     {
         outError = QStringLiteral("Choose a writable snapshot destination. %1").arg(file.errorString());
         return false;

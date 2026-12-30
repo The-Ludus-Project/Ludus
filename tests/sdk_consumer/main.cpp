@@ -43,6 +43,7 @@ bool ExerciseInstalledFoliagePages() noexcept;
 bool ExerciseInstalledSprites() noexcept;
 bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledVoxel() noexcept;
+bool ExerciseInstalledVoxelPhysics() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledWorldCells() noexcept;
@@ -240,7 +241,7 @@ constexpr int TERRAIN_READBACK_FAILURE = 112;
 constexpr int WORLD_BUDGET_FAILURE = 117;
 /// Exit code when the installed biome targets do not validate, write or read back a definition and palette.
 constexpr int BIOME_FAILURE = 118;
-/// Exit code when the installed voxel targets do not reproduce the golden voxel corpus.
+/// Exit code when the installed voxel targets do not reproduce the golden voxel corpus or collide with edited cells.
 constexpr int VOXEL_FAILURE = 119;
 /// Exit code when two projects do not install the SDK's environment packs identically or an override leaks.
 constexpr int ENVIRONMENT_PACK_FAILURE = 120;
@@ -426,7 +427,7 @@ int main()
     {
         return ENVIRONMENT_PACK_FAILURE;
     }
-    if (ExerciseInstalledVoxel() == false)
+    if (ExerciseInstalledVoxel() == false || ExerciseInstalledVoxelPhysics() == false)
     {
         return VOXEL_FAILURE;
     }
