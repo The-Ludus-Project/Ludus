@@ -2188,6 +2188,7 @@ void ResetResult(BestEffortResult& outResult) noexcept
     outResult.Bundle.Clear();
     outResult.Report.Clear();
     outResult.License.Clear();
+    outResult.Copyright.Clear();
     outResult.Inputs.Clear();
     outResult.InputDigests.Clear();
     outResult.Objects.Clear();
@@ -2459,6 +2460,7 @@ void ReportDisabledLights(const SceneIr& scene, const CookedLighting& lighting, 
         }
         outResult.License.Clear();
     }
+    outResult.Copyright = static_cast<String&&>(scene.Copyright);
     const Digest licenseDigest = Hash(foundation::MakeSpan(outResult.License));
     const Status collected = CollectInputs(scene,
                                            root.GetView(),

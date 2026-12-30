@@ -293,7 +293,7 @@ decision can leave implementation or qualification work in a follow-up.
 | 4 | [Subsystem consumers](#4-subsystems-are-built-ahead-of-any-loop) | Consumer policy adopted, separate integrations | [#1786](https://github.com/The-Ludus-Project/Ludus/issues/1786) |
 | 5 | [GameApi players](#5-three-game-api-frame-loops) | Shared update sequence | [#1787](https://github.com/The-Ludus-Project/Ludus/issues/1787) |
 | 6 | [GameHost responsibilities](#6-hostsession-concentrates-five-responsibilities) | Command, reload and reply handling split | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
-| 7 | [Frame bookkeeping](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Open for producer adoption | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
+| 7 | [Frame bookkeeping](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Shared by the renderer and Editor producers | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
 | 8 | [Pacing policies](#8-two-pacing-policies-over-one-pacer) | Shared Platform pacer | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
 | 9 | [Lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) | Open for comparison with GameHost | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
 | 10 | [RHI entry points](#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api) | Synchronous facade removed | [#1792](https://github.com/The-Ludus-Project/Ludus/issues/1792) |
@@ -450,18 +450,35 @@ now provides three pieces of that contract.
   retry when a close cannot reserve its submission.
   [RenderGraph](../../modules/graphics/renderer/src/render_graph.cpp) and the
   [editor browser graph](../../apps/editor/src/internal/browser_render_graph.h)
-  own recordings.
+  own recordings. So do the Editor's
+  [graph display frames](../../apps/editor/src/internal/graph_display_frames.h),
+  for the frame that composes the selection outline. They keep their own five
+  image slots, because Qt can hold more images than `FrameProducer` has slots.
 - `FrameProducer` adds two output slots, generation leases and a producer
   token for each slot. [RasterViewport](../../modules/graphics/renderer/src/viewport.cpp)
-  uses it to publish an output only after a successful frame.
+  uses it to publish an output only after a successful frame. The
+  [GPU preview job](../../modules/graphics/renderer/src/internal/gpu_preview_services.h)
+  submits through `ExecuteOrderedGraph`, which opens and closes the frame itself.
+  It records the accepted submission for the slot it wrote, and `PollSubmission`
+  publishes that image when the submission completes.
 
-**Remaining work.** [Editor render preview](../../apps/editor/src/render_preview.cpp)
-still detects an open shadow frame and retries `EndFrame` directly. It also
-tracks when to re-enter `RasterViewport::Render` for a retained recording.
-[#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) calls for
-adoption one producer at a time. Force close reservation to fail, then verify
-that only the owner retries, pending preparation preserves the last drawable
-and the lease survives until its last consumer returns. Keep renderer
+The Editor preview's
+[standalone shadow frame](../../apps/editor/src/internal/preview_shadow_frame.h)
+owns a `FrameRecording`. A refused submission leaves its frame open, so the
+preview retries that close before any other device work and then prepares a new
+atlas. A
+[reference-backend test](../../apps/editor/tests/preview_shadow_frame_tests.cpp)
+runs it beside `RasterViewport` on one device. While the shadow frame is open,
+the viewport neither publishes, submits nor closes it.
+
+[Editor render preview](../../apps/editor/src/render_preview.cpp) asks
+`RasterViewport::HasOpenFrame` whether to re-enter `Render` for a retained
+recording. After a refused frame closes, the preview keeps its last image and
+draws the view again.
+
+When adding a producer, force close reservation to fail. Verify that only the
+owner retries, pending preparation preserves the last drawable and the lease
+survives until its last consumer returns. Keep renderer
 decomposition aligned with the [refactoring rules](../../AGENTS.md#responsibility-boundaries-and-incremental-refactoring)
 and [renderer priorities](editor-gui-systems.md#implementation-boundaries-and-refactoring).
 
@@ -482,8 +499,9 @@ Vulkan, Metal, Direct3D 12, WebGPU and WebGL 2 all accept offscreen-only
 targets. These frames skip surface image acquisition, clearing and presentation.
 They use a nonzero logical extent and can record explicit texture passes,
 compute and transfers. A later presented frame resumes drawable acquisition on
-the same device. Switching the Editor's standalone producers to the shared path
-is tracked in [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789).
+the same device. The Editor's native preview device sets this target once, when
+it is admitted. Its viewport, shadow, graph and display frames all record
+offscreen, and Qt presents the published images.
 [FrameTarget contract](../../modules/graphics/rhi/include/ludus/graphics/rhi/rhi.h)
 
 The Vulkan Wayland fixture uses a host-signaled Vulkan timeline semaphore to hold two offscreen

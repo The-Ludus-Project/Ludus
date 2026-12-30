@@ -1,6 +1,7 @@
 #include "internal/foliage.h"
 #include <ludus/content/foliage_format/lufol.h>
 #include <ludus/content/foliage_pages/foliage_pages.h>
+#include <ludus/content/foliage_pages/foliage_transform.h>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/addressed_random.hpp>
@@ -28,21 +29,6 @@ float32 GetRank(uint64 domain, const FoliagePlacement& placement) noexcept
     return math::SampleFloat01({domain}, {scope, event, 0});
 }
 
-math::Affine3 MakeTransform(const FoliagePlacement& placement, math::Vector3 positionWorld, float32 scale) noexcept
-{
-    // Shortest rotation from +Y to the cooked upper-hemisphere normal, then yaw in that tangent frame.
-    const float32 x = static_cast<float32>(placement.NormalX) / format::NORMAL_UNITS;
-    const float32 z = static_cast<float32>(placement.NormalZ) / format::NORMAL_UNITS;
-    const float32 y = math::Sqrt(math::Max(0.0F, 1 - x * x - z * z));
-    const float32 factor = 1 / (1 + y);
-    const math::Vector3 right{1 - x * x * factor, -x, -x * z * factor};
-    const math::Vector3 forward{-x * z * factor, -z, 1 - z * z * factor};
-    const float32 yaw = static_cast<float32>(placement.Yaw) * (math::kTauF / format::YAW_UNITS_PER_TURN);
-    const float32 sine = math::Sin(yaw) * scale;
-    const float32 cosine = math::Cos(yaw) * scale;
-    return {{right * cosine - forward * sine, math::Vector3{x, y, z} * scale, forward * cosine + right * sine},
-            positionWorld};
-}
 } // namespace
 
 Status ExtractFoliage(const FoliagePageSetView& pages,
@@ -87,7 +73,6 @@ Status ExtractFoliage(const FoliagePageSetView& pages,
     }
     candidate->Domain = pages.GetHeader().DomainId;
     candidate->IsCosmetic = extraction.IsCosmetic;
-    const float64 unit = static_cast<float64>(extraction.SampleMetres) / format::LATTICE_UNITS_PER_TERRAIN_SAMPLE;
     FoliageResidency residency;
     // Count before allocating. A sparse variant pays only for its own roots and nonempty runs.
     const auto visit = [&](bool shouldWrite) noexcept -> Status {
@@ -109,7 +94,8 @@ Status ExtractFoliage(const FoliagePageSetView& pages,
                 {
                     return Status::InvalidDescription;
                 }
-                if (placement.Species != species || placement.Variant != extraction.Variant)
+                if (placement.Species != species || placement.Variant != extraction.Variant ||
+                    GetFoliageKey(candidate->Domain, placement) == extraction.SuppressedKey)
                 {
                     continue;
                 }
@@ -123,21 +109,18 @@ Status ExtractFoliage(const FoliagePageSetView& pages,
                     {
                         return Status::InvalidDescription;
                     }
-                    const FoliageRoot root = ComputeFoliageRoot(layers[layer].CellSize, placement);
-                    const math::Vector3 positionWorld{
-                        static_cast<float32>(static_cast<float64>(extraction.OriginWorld.X) +
-                                             static_cast<float64>(root.X) * unit),
-                        static_cast<float32>(static_cast<float64>(extraction.OriginWorld.Y) +
-                                             static_cast<float64>(placement.Height) /
-                                                 format::ROOT_HEIGHT_UNITS_PER_METRE),
-                        static_cast<float32>(static_cast<float64>(extraction.OriginWorld.Z) +
-                                             static_cast<float64>(root.Z) * unit)};
-                    if (math::IsFinite(positionWorld) == false)
+                    math::Affine3 rootToWorld;
+                    if (TryGetFoliageTransform(placement,
+                                               layers[layer],
+                                               extraction.OriginWorld,
+                                               extraction.SampleMetres,
+                                               rootToWorld) == false)
                     {
                         return Status::InvalidDescription;
                     }
+                    const math::Vector3 positionWorld = rootToWorld.Translation;
                     const float32 scale = static_cast<float32>(placement.Scale) / format::SCALE_UNITS_PER_ONE;
-                    candidate->Roots[rootIndex] = {MakeTransform(placement, positionWorld, scale),
+                    candidate->Roots[rootIndex] = {rootToWorld,
                                                    GetRank(candidate->Domain, placement),
                                                    placement.CellX,
                                                    placement.CellZ,

@@ -74,6 +74,12 @@ public:
     /// Button text of that repair; empty when the message alone says what to do.
     [[nodiscard]] QString DescribeRepair(const QJsonObject& problem) const;
 
+    /// Freeze the live values and open Save as Baseline with variable id selected, or none when it is empty.
+    /// @return Project-relative path of the saved baseline, or empty.
+    QString SaveBaseline(QWidget& inoutSurface, const QString& id);
+    /// Freeze the live values and compare them with a saved baseline. Nothing is written.
+    void CompareBaseline(QWidget& inoutSurface, const QString& id);
+
     /// Add the variable commands of one canvas node, or of the whole graph when producer is empty.
     void AddMenu(QMenu& inoutMenu, QWidget& inoutSurface, const QString& producer);
     /// Add one submenu per event (for a variable) or variable (for an event) with the possible accesses.

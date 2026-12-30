@@ -66,6 +66,20 @@ bool HasSkippedPrimitiveMessage(const DiagnosticLog& log, std::string_view text)
     return false;
 }
 
+/// Occurrences recorded for exactly this code, warning severity and message.
+uint32 CountMessages(const DiagnosticLog& log, std::string_view code, std::string_view message)
+{
+    for (const Diagnostic& diagnostic : log.GetEntries())
+    {
+        if (diagnostic.Code.GetView() == code && diagnostic.Severity == DiagnosticSeverity::Warning &&
+            diagnostic.Message.GetView() == message)
+        {
+            return diagnostic.Count;
+        }
+    }
+    return 0;
+}
+
 /// A minimal valid asset: one triangle from a base64 buffer, with optional extra
 /// top-level members and replacement mesh/accessor JSON.
 std::string
@@ -637,6 +651,34 @@ TEST_CASE("glTF JSON with external files and the equivalent GLB cook identical b
     CHECK(jpegReport.find("\"texture_width\": 8") != std::string_view::npos);
 }
 
+TEST_CASE("glTF keeps a bounded creator credit and explains one that is too long", "[scene_cook][gltf]")
+{
+    constexpr std::string_view VERSION = R"("version":"2.0")";
+    const auto makeCredited = [&](const std::string& credit) {
+        std::string text = MakeTriangle();
+        text.insert(text.find(VERSION), R"("copyright":")" + credit + R"(",)");
+        return text;
+    };
+    SceneIr kept;
+    DiagnosticLog keptLog;
+    REQUIRE(ReadGltf(makeCredited(R"(\u00a9 Ada \"A\" Example)"), kept, keptLog) == Status::Ok);
+    CHECK(kept.Copyright.GetView() == "\xc2\xa9 Ada \"A\" Example");
+    CHECK(HasCode(keptLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr longest;
+    DiagnosticLog longestLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES, 'a')), longest, longestLog) == Status::Ok);
+    CHECK(longest.Copyright.GetView().size() == gltf::MAX_CREDIT_BYTES);
+    CHECK(HasCode(longestLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr dropped;
+    DiagnosticLog droppedLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES + 1, 'a')), dropped, droppedLog) == Status::Ok);
+    CHECK(dropped.Copyright.IsEmpty() == true);
+    CHECK(dropped.Meshes.GetSize() == 1);
+    CHECK(droppedLog.CountOccurrences(codes::METADATA_IGNORED) == 1);
+}
+
 TEST_CASE("glTF attribute reports distinguish unsupported data from mismatched counts", "[scene_cook][gltf]")
 {
     // The first two primitives repeat the same optional metadata. Only the last has a malformed UV count.
@@ -1033,6 +1075,141 @@ TEST_CASE("Optional glTF iridescence cooks the base material and explains the fa
     CHECK(texture.Pixels[0] == FULL_SRGB_BYTE);
     CHECK(texture.Pixels[1] == HALF_LINEAR_SRGB_BYTE);
     CHECK(texture.Pixels[2] == 0);
+}
+
+TEST_CASE("Skipped glTF material extensions name the source material, the repair and the core fallback",
+          "[scene_cook][gltf]")
+{
+    constexpr std::string_view MATERIALS =
+        R"("materials":[{"name":"Plain"},)"
+        R"({"name":"Tinted","pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0,1],"metallicFactor":0.25,)"
+        R"("roughnessFactor":0.75},"extensions":{"KHR_materials_pbrSpecularGlossiness":)"
+        R"({"diffuseFactor":[0,0,1,1],"specularFactor":[0,1,0],"glossinessFactor":1}}},)"
+        R"({"name":"Glass","extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}},)"
+        R"({"name":"Paint","extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1}}}])";
+    // The primitives visit the materials out of order, so an import-order index would differ from the source index.
+    constexpr std::string_view PRIMITIVES = R"(,"material":3},{"attributes":{"POSITION":0},"material":1},)"
+                                            R"({"attributes":{"POSITION":0},"material":2},)"
+                                            R"({"attributes":{"POSITION":0},"material":0)";
+    constexpr std::string_view USED =
+        R"("extensionsUsed":["KHR_materials_pbrSpecularGlossiness","KHR_materials_transmission",)"
+        R"("KHR_materials_clearcoat"],)";
+    constexpr std::string_view TINTED_WARNING =
+        "materials[1]: Re-export with core metallic-roughness inputs. KHR_materials_pbrSpecularGlossiness was "
+        "skipped. The imported material uses the base metallic-roughness inputs.";
+    constexpr std::string_view GLASS_WARNING =
+        "materials[2]: Re-export with core metallic-roughness inputs. KHR_materials_transmission was skipped. The "
+        "imported material uses the base metallic-roughness inputs.";
+    constexpr std::string_view PAINT_WARNING =
+        "materials[3]: Re-export with core metallic-roughness inputs. KHR_materials_clearcoat was skipped. The "
+        "imported material uses the base metallic-roughness inputs.";
+    const std::string source = MakeTriangle("," + std::string(USED) + std::string(MATERIALS), {}, PRIMITIVES);
+
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(source, scene, log) == Status::Ok);
+    CHECK(CountMessages(log, codes::MATERIAL_APPROXIMATED, TINTED_WARNING) == 1);
+    CHECK(CountMessages(log, codes::MATERIAL_APPROXIMATED, PAINT_WARNING) == 1);
+    CHECK(CountMessages(log, codes::TRANSMISSION_DROPPED, GLASS_WARNING) == 1);
+    CHECK(log.CountOccurrences(codes::MATERIAL_APPROXIMATED) == 2);
+    CHECK(log.CountOccurrences(codes::TRANSMISSION_DROPPED) == 1);
+
+    // The skipped values must not reach the core inputs.
+    REQUIRE(scene.Materials.GetSize() == 4);
+    const IrMaterial& tinted = scene.Materials[1];
+    REQUIRE(tinted.Name.GetView() == "Tinted");
+    CHECK(tinted.BaseColour[0] == 1.0);
+    CHECK(tinted.BaseColour[1] == 0.5);
+    CHECK(tinted.BaseColour[2] == 0.0);
+    CHECK(tinted.Metallic == 0.25);
+    CHECK(tinted.Roughness == 0.75);
+    CHECK(tinted.IsApproximated == true);
+    REQUIRE(scene.Materials[3].Name.GetView() == "Plain");
+    CHECK(scene.Materials[3].IsApproximated == false);
+
+    ScratchDirectory scratch;
+    const std::string entry = scratch.GetPath("scene.gltf");
+    WriteFile(entry, source);
+    EditorSceneRequest request;
+    request.Operation = EditorSceneOperation::PreviewImport;
+    request.Source = scratch.Path;
+    AssetOptions options;
+    options.SourceEntry = "scene.gltf";
+    EditorSceneResult preview;
+    AssetError previewError;
+    REQUIRE(OperateEditorScene(request, options, preview, previewError) == true);
+    const std::string_view previewText(reinterpret_cast<const char*>(preview.Response.GetData()),
+                                       preview.Response.GetSize());
+    BestEffortResult cooked;
+    CookError error;
+    REQUIRE(ImportGltfBestEffort(entry, {}, cooked, error) == true);
+    CHECK(cooked.Bundle.IsEmpty() == false);
+    const std::string_view report(reinterpret_cast<const char*>(cooked.Report.GetData()), cooked.Report.GetSize());
+    for (const std::string_view warning : {TINTED_WARNING, GLASS_WARNING, PAINT_WARNING})
+    {
+        CAPTURE(warning);
+        CHECK(previewText.find(warning) != std::string_view::npos);
+        CHECK(report.find(warning) != std::string_view::npos);
+    }
+
+    WriteFile(entry,
+              MakeTriangle(R"(,"extensionsRequired":["KHR_materials_pbrSpecularGlossiness"],)" + std::string(USED) +
+                               std::string(MATERIALS),
+                           {},
+                           PRIMITIVES));
+    BestEffortResult rejected;
+    CHECK(ImportGltfBestEffort(entry, {}, rejected, error) == false);
+    CHECK(rejected.Bundle.IsEmpty() == true);
+    const std::string_view rejectedReport(reinterpret_cast<const char*>(rejected.Report.GetData()),
+                                          rejected.Report.GetSize());
+    CHECK(rejectedReport.find(codes::EXTENSION_REQUIRED) != std::string_view::npos);
+    CHECK(rejectedReport.find(codes::MATERIAL_APPROXIMATED) == std::string_view::npos);
+}
+
+TEST_CASE("A long glTF material extension name cannot displace the material index and repair", "[scene_cook][gltf]")
+{
+    const std::string name = "VENDOR_materials_" + std::string(400, 'x');
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(MakeTriangle(R"(,"materials":[{"extensions":{")" + name + R"(":{}}}])", {}, R"(,"material":0)"),
+                     scene,
+                     log) == Status::Ok);
+    REQUIRE(log.GetEntries().GetSize() == 1);
+    const Diagnostic& warning = log.GetEntries()[0];
+    CHECK(warning.Code.GetView() == codes::MATERIAL_APPROXIMATED);
+    CHECK(warning.Severity == DiagnosticSeverity::Warning);
+    CHECK(warning.Message.GetView().starts_with(
+              "materials[0]: Re-export with core metallic-roughness inputs. VENDOR_materials_xxx") == true);
+    CHECK(warning.Message.GetView().size() < name.size());
+}
+
+TEST_CASE("Skipped glTF material extensions keep the diagnostics cap and the full count", "[scene_cook][gltf]")
+{
+    constexpr usize MATERIAL_COUNT = 20;
+    constexpr usize ENTRY_CAP = 16;
+    std::string materials = R"(,"materials":[)";
+    std::string primitives = R"(,"material":0)";
+    for (usize i = 0; i < MATERIAL_COUNT; ++i)
+    {
+        materials += i == 0 ? "" : ",";
+        materials += R"({"extensions":{"KHR_materials_pbrSpecularGlossiness":{}}})";
+        if (i != 0)
+        {
+            primitives += R"(},{"attributes":{"POSITION":0},"material":)" + std::to_string(i);
+        }
+    }
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(MakeTriangle(materials + "]", {}, primitives), scene, log) == Status::Ok);
+    CHECK(scene.Materials.GetSize() == MATERIAL_COUNT);
+    REQUIRE(log.GetEntries().GetSize() == ENTRY_CAP);
+    CHECK(log.CountOccurrences(codes::MATERIAL_APPROXIMATED) == MATERIAL_COUNT);
+    for (usize i = 0; i < ENTRY_CAP; ++i)
+    {
+        CAPTURE(i);
+        CHECK(log.GetEntries()[i].Message.GetView().starts_with("materials[" + std::to_string(i) + "]: Re-export") ==
+              true);
+    }
 }
 
 TEST_CASE("glTF malformed containers, JSON and references fail without partial output", "[scene_cook][gltf]")

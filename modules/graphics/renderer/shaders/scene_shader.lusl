@@ -884,18 +884,23 @@ extern slang
 {
     StructuredBuffer<float32x4> LudusAtmosphereSky;
 };
+/// Whether the Atmosphere's sky table replaces the World environment in this scene.
+bool HasAtmosphereSky()
+{
+    return uint32(LudusAtmosphereSky[0].x) != 0 && uint32(LudusAtmosphereSky[0].y) != 0;
+}
 /// Bilinear Atmosphere sky radiance toward a unit world direction. False when the scene keeps the World environment,
 /// as for a World without an Atmosphere or a camera outside its shell.
 bool TryEvaluateAtmosphereSky(float32x3 directionWorld, out float32x3 radiance)
 {
     radiance = float32x3(0);
-    const float32x4 header = LudusAtmosphereSky[0];
-    const uint32 width = uint32(header.x);
-    const uint32 height = uint32(header.y);
-    if (width == 0 || height == 0)
+    if (HasAtmosphereSky() == false)
     {
         return false;
     }
+    const float32x4 header = LudusAtmosphereSky[0];
+    const uint32 width = uint32(header.x);
+    const uint32 height = uint32(header.y);
     // Texel centres sit at half-texel offsets; longitude wraps, latitude clamps at the poles.
     const float32x2 positionTexel =
         ComputeEnvironmentCoordinates(directionWorld) * float32x2(float32(width), float32(height)) - float32x2(0.5);
@@ -1369,6 +1374,122 @@ float32 EvaluateLightPdfSolidAngle(SceneContext scene, float32x3 receiverPositio
         EvaluateIncidentLightPdfSolidAngle(scene, receiverPositionWorld, endpoint);
 }
 static const float32 UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE = 1 / (4 * PI);
+static const float32 ENVIRONMENT_TICKET_COUNT = LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT;
+// Thanks to Matt Pharr, Wenzel Jakob and Greg Humphreys, Physically Based Rendering, 4th ed., section 12.5.2 "Image
+// Infinite Lights", https://pbr-book.org/4ed/Light_Sources/Infinite_Area_Lights: sample an image's row, then a texel of
+// that row, in proportion to radiance times solid angle. As in RT1 the density is constant per steradian across a texel.
+// Ludus selects with the integer tickets that BuildEnvironmentSamplingTable packs (renderer_gpu_preview_layout.h), so a
+// selected texel's density is exactly the share of random numbers that reach it.
+/// Consecutive tickets that one row of the environment map, or one texel of a row, holds.
+struct EnvironmentTicketInterval
+{
+    uint32 Index;
+    float32 FirstTicket;
+    float32 TicketCount;
+};
+/// Whether the environment source samples its HDR map. A constant or black environment, and an Atmosphere sky in place
+/// of the map, keep the uniform sphere proposal.
+bool HasEnvironmentMapProposal()
+{
+#if defined(LUDUS_ATMOSPHERE_SKY_BINDING)
+    if (HasAtmosphereSky() == true)
+    {
+        return false;
+    }
+#endif
+    return SurfaceLayout.w != 0 && asuint(SceneValue(SurfaceLayout.w - LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS).z) != 0;
+}
+uint32x2 GetEnvironmentMapExtent()
+{
+    return asuint(SceneValue(SurfaceLayout.w - LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS).xy);
+}
+/// First word of the row records, which follow the texels.
+uint32 GetEnvironmentRowsWord(uint32x2 extentTexel)
+{
+    return SurfaceLayout.w + extentTexel.x * extentTexel.y;
+}
+/// The tickets of entry `index` in the level whose first entry is the word `firstWord`.
+EnvironmentTicketInterval LoadEnvironmentTickets(uint32 firstWord, uint32 index)
+{
+    EnvironmentTicketInterval result = 0;
+    result.Index = index;
+    result.FirstTicket = index == 0 ? 0 : SceneValue(firstWord + index - 1).w;
+    result.TicketCount = SceneValue(firstWord + index).w - result.FirstTicket;
+    return result;
+}
+/// The entry holding `ticket`, by bisection. Entries without tickets are never selected.
+EnvironmentTicketInterval SelectEnvironmentTickets(uint32 firstWord, uint32 count, float32 ticket)
+{
+    uint32 first = 0;
+    uint32 last = count - 1;
+    while (first < last)
+    {
+        const uint32 middle = first + (last - first) / 2;
+        if (SceneValue(firstWord + middle).w <= ticket)
+        {
+            first = middle + 1;
+        }
+        else
+        {
+            last = middle;
+        }
+    }
+    return LoadEnvironmentTickets(firstWord, first);
+}
+/// Density per steradian of a texel from its row's and its own tickets and its solid angle in steradians.
+float32 ComputeEnvironmentTexelPdf(float32 rowTicketCount, float32 texelTicketCount, float32 solidAngle)
+{
+    return (rowTicketCount / ENVIRONMENT_TICKET_COUNT) * (texelTicketCount / ENVIRONMENT_TICKET_COUNT) / solidAngle;
+}
+/// Density per steradian with which SampleEnvironmentMap proposes a unit world direction. Zero for a black texel.
+/// @pre HasEnvironmentMapProposal() is true.
+float32 EvaluateEnvironmentMapPdf(float32x3 directionWorld)
+{
+    const uint32x2 extentTexel = GetEnvironmentMapExtent();
+    const uint32x2 cell = min(uint32x2(ComputeEnvironmentCoordinates(directionWorld) * float32x2(extentTexel)),
+                              extentTexel - uint32x2(1));
+    const uint32 rowsWord = GetEnvironmentRowsWord(extentTexel);
+    const EnvironmentTicketInterval row = LoadEnvironmentTickets(rowsWord, cell.y);
+    const EnvironmentTicketInterval texel = LoadEnvironmentTickets(SurfaceLayout.w + cell.y * extentTexel.x, cell.x);
+    return ComputeEnvironmentTexelPdf(row.TicketCount, texel.TicketCount, SceneValue(rowsWord + cell.y).x);
+}
+/// Draw a direction from the environment map: sampleLatitude selects a row and the position within it, sampleLongitude a
+/// texel of that row and the position within it. Returns the selected texel's own radiance and density, so rounding at a
+/// texel's edge cannot pair one texel's radiance with another's density.
+/// @pre HasEnvironmentMapProposal() is true. Both samples are in [0,1).
+void SampleEnvironmentMap(float32 sampleLatitude,
+                          float32 sampleLongitude,
+                          out float32x3 directionWorld,
+                          out float32x3 radiance,
+                          out float32 pdfSolidAngle)
+{
+    const uint32x2 extentTexel = GetEnvironmentMapExtent();
+    const uint32 rowsWord = GetEnvironmentRowsWord(extentTexel);
+    const float32 lastTicket = ENVIRONMENT_TICKET_COUNT - 1;
+    const float32x2 ticket =
+        min(floor(float32x2(sampleLatitude, sampleLongitude) * ENVIRONMENT_TICKET_COUNT), float32x2(lastTicket));
+    const EnvironmentTicketInterval row = SelectEnvironmentTickets(rowsWord, extentTexel.y, ticket.x);
+    const uint32 rowWord = SurfaceLayout.w + row.Index * extentTexel.x;
+    const EnvironmentTicketInterval texel = SelectEnvironmentTickets(rowWord, extentTexel.x, ticket.y);
+    // A ticket stands for the middle of its share, so one ticket samples the centre of its row or texel.
+    const float32 rowFraction = (ticket.x - row.FirstTicket + 0.5) / row.TicketCount;
+    const float32 texelFraction = (ticket.y - texel.FirstTicket + 0.5) / texel.TicketCount;
+    // Uniform solid angle is uniform in cos(theta) = cos^2(theta/2) - sin^2(theta/2). Each square stays accurate at the
+    // pole where it vanishes, unlike 1 - cos^2(theta).
+    const float32x2 edgeHalfTheta =
+        float32x2(float32(row.Index), float32(row.Index + 1)) * (PI / (2 * float32(extentTexel.y)));
+    const float32x2 edgeSine = sin(edgeHalfTheta);
+    const float32x2 edgeCosine = cos(edgeHalfTheta);
+    const float32 sineSquared = lerp(edgeSine.x * edgeSine.x, edgeSine.y * edgeSine.y, rowFraction);
+    const float32 cosineSquared = lerp(edgeCosine.x * edgeCosine.x, edgeCosine.y * edgeCosine.y, rowFraction);
+    const float32 radius = 2 * sqrt(sineSquared * cosineSquared);
+    const float32 longitude = (float32(texel.Index) + texelFraction) * (2 * PI / float32(extentTexel.x));
+    directionWorld =
+        NormalizeOrZero(float32x3(radius * cos(longitude), cosineSquared - sineSquared, radius * sin(longitude)));
+    radiance = SceneValue(rowWord + texel.Index).xyz;
+    pdfSolidAngle =
+        ComputeEnvironmentTexelPdf(row.TicketCount, texel.TicketCount, SceneValue(rowsWord + row.Index).x);
+}
 /// Slots to reserve for an addressed default incident proposal, regardless of which kind is selected.
 static const uint32 SCENE_INCIDENT_LIGHT_DIMENSION_COUNT = 3;
 static const uint32 INCIDENT_LIGHT_SECOND_DIMENSION_OFFSET = 1;
@@ -1439,6 +1560,14 @@ IncidentLightSample
                                                     triangle,
                                                     float32x2(root * (1 - shapeSample.z), root * shapeSample.z),
                                                     positionWorld);
+    }
+    else if (light.Kind == SceneLightKind::Environment && HasEnvironmentMapProposal() == true)
+    {
+        SampleEnvironmentMap(sampleLatitude  = shapeSample.y,
+                             sampleLongitude = shapeSample.z,
+                             directionWorld  => result.DirectionWorld,
+                             radiance        => result.IncidentCoefficient,
+                             pdfSolidAngle   => result.ConditionalProbability);
     }
     else if (light.Kind == SceneLightKind::Environment)
     {
@@ -1887,15 +2016,23 @@ TriangleData GetEmitterTriangle(SceneContext scene, uint32 emitterIndex, uint32 
     uint32 triangle = asuint(SceneValue(Offsets.z + uint32(emitter.x) + primitiveInEmitter).x);
     return GetTriangle(scene, triangle);
 }
-/// Uniform environment density per steradian, excluding the source PMF. Zero when the source is absent.
-float32 EvaluateIncidentEnvironmentPdfSolidAngle(SceneContext scene)
+/// Density per steradian with which the environment source proposes a unit world direction, excluding the source PMF.
+/// An HDR map is proposed in proportion to texel luminance, so a black texel has zero density. A constant or black
+/// environment and an Atmosphere sky have the uniform sphere density. Zero when the source is absent.
+float32 EvaluateIncidentEnvironmentPdfSolidAngle(SceneContext scene, float32x3 directionWorld)
 {
-    return GetEnvironmentLightIndex(scene) != SCENE_INVALID_INDEX ? UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE : 0;
+    if (GetEnvironmentLightIndex(scene) == SCENE_INVALID_INDEX)
+    {
+        return 0;
+    }
+    return HasEnvironmentMapProposal() == true ? EvaluateEnvironmentMapPdf(directionWorld)
+        : UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE;
 }
-/// Joint environment density for the legacy uniform source selection and sphere proposal.
+/// Joint environment density for the legacy uniform source selection and the environment source's proposal.
 float32 EvaluateEnvironmentPdfSolidAngle(SceneContext scene, float32x3 directionWorld)
 {
-    return EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) * UNIFORM_ENVIRONMENT_PDF_SOLID_ANGLE;
+    return EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
+        EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld);
 }
 /// Evaluate selection mass for a catalog index under the requested policy.
 float32 EvaluateLightSelectionPmf(SceneContext scene, uint32 lightIndex, LightSelectionPolicy policy)
@@ -1936,7 +2073,7 @@ RayLightEvaluation EvaluateLightAlongRay(SceneContext scene,
     {
         result.Radiance = EvaluateEnvironment(scene, directionWorld);
         result.SelectionPmf = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene), policy);
-        result.ConditionalPdfSolidAngle = EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+        result.ConditionalPdfSolidAngle = EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld);
     }
     return result;
 }
@@ -2093,6 +2230,7 @@ SceneLightSample SampleLightAtAddresses(SceneContext scene,
 /// Use independent addresses for source selection and the conditional incident proposal. Reserve
 /// SCENE_INCIDENT_LIGHT_DIMENSION_COUNT dimensions starting at incidentDimension.
 /// Returns selection and incident probabilities separately. Check Incident.HasSample before use.
+/// An HDR environment is sampled in proportion to texel luminance (EvaluateIncidentEnvironmentPdfSolidAngle).
 /// An exhausted incident address latches failure when the selected proposal needs it.
 /// Leaves the invocation random stream and ray query budgets untouched.
 SceneLightSample SampleLight(SceneContext scene,

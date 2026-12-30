@@ -1,8 +1,8 @@
 # Terrain foliage architecture
 
-**Status:** Proposed. Deliver a bounded World with authored grasses, shrubs and
-trees. Cook placement once, then draw the same records in the World viewport
-and a packaged native or browser game.
+A bounded World can cook placement once, draw the same records in the World
+viewport and a packaged game, and [bind a harvestable tree](#harvest-one-tree-in-a-finite-world)
+in SDK play.
 
 ## Environmental systems today
 
@@ -11,7 +11,7 @@ and a packaged native or browser game.
 | Atmosphere | The World ships an [Earth clear-sky Atmosphere](renderer-systems.md#clear-sky-atmosphere-design) with atmospheric scattering and aerial perspective on supported render graphs. The [editor workflow](../development/editor-workspace.md#add-a-clear-sky-atmosphere) covers Sun, Moon and night sky. Celestial drivers consume date, time and location. |
 | Clouds | [#1319](https://github.com/The-Ludus-Project/Ludus/issues/1319) tracks a bounded cloud-layer and aerial-perspective prototype. |
 | Climate, weather and wind | [ContentTerrain](../modules/content/terrain.md) supplies terrain-derived slope, drainage and wetness. The [CPU fluid field](fluid-field.md) supplies grid simulation and [Sandbox owns its wind modes](drift-game-integration.md). [GameplayWeather](../modules/gameplay/weather.md) provides regional weather samples and the [shared World wind](../modules/gameplay/weather.md#world-wind). [Plant response](https://github.com/The-Ludus-Project/Ludus/issues/1697) has separate acceptance. |
-| Foliage | Ludus has [room-scoped deterministic scatter](procedural-content-generation.md#p0-room-scoped-scatter), terrain surface queries, indexed instancing, masked materials and authored mesh LOD. The [terrain cook](#terrain-cook) produces deterministic placements. Full World authoring and player integration remain proposed. |
+| Foliage | Ludus has [room-scoped deterministic scatter](procedural-content-generation.md#p0-room-scoped-scatter), terrain surface queries, indexed instancing, masked materials and authored mesh LOD. The [terrain cook](#terrain-cook) produces deterministic placements. The World editor and the installed player share the cooked placement set. |
 
 The proposed [biome rules](environment-generation.md#biome-rules) produce
 masks and species inputs for the same placement rules as hand-authored
@@ -901,13 +901,51 @@ them, so a changed cook cannot leave an old fixture behind. Regenerate both file
 
 ![The cooked World mounted by the installed SDK: Vulkan on the left, WebGPU on the right, both with 686 plants. The flat colours belong to the sample's renderer](../assets/foliage/cooked-sdk.png)
 
-Interactive species later publish trunk proxies from canonical root transforms.
-At a simulation boundary, commit a harvest suppression and optional entity
-promotion together, or keep the original plant and proxy on failure. Persist
-deltas by placement key and resolve them before tile reactivation. Use a
-generation check and idempotent state change for repeated or stale commands.
-Camera culling, deformation and failed GPU uploads leave collision authority
-with simulation. Expose both revisions while presentation catches up.
+### Harvest one tree in a finite World
+
+The installed SDK exercise in `tests/sdk_consumer/foliage.cpp` uses
+`Ludus::GameplayPhysics` and `<ludus/gameplay/physics/interactive_tree.h>`.
+It advances the World through explicit `TickDriver::Step` calls at the default
+60 Hz fixed rate. The application owns the simulation demand and the save slot.
+Painted plants stay decorative until the game binds one.
+
+1. Construct an `InteractiveTree` with the World entity registry, geometry
+   store and the collision world attached to that store. Give the tree exclusive
+   ownership of one placement. Keep the services alive until tree destruction
+   in a structural phase with all collision reads finished.
+2. After committing terrain, validate its LUFOL page set against the domain and
+   terrain revision. Call `TryInstall` with the page view and a `TreeRecipe`.
+   Use the same lattice origin and sample spacing as `FoliageExtraction`.
+   Supply the species key, the full placement key (domain, cell X/Z, layer,
+   slot), and a positive mesh-space trunk radius and height. Height must
+   exceed the diameter. The capsule starts at the cooked root and follows
+   the scaled local Y axis. Yaw leaves its circular cross section unchanged.
+3. At the structural Commit of a fixed tick, after releasing query views,
+   call `TryCommit(frame.Version, hasDemand, TreeAction::UpdateDemand)`.
+   Require success before simulating against the trunk. Leaving simulation
+   range releases the collider and shape. Camera visibility never controls
+   that decision. Resolve a ray hit against the current `Trunk` handle and
+   retain the observed version with the interaction.
+4. Commit `Harvest` for the resident tree. The same operation removes the
+   proxy, suppresses its placement and creates a nonblocking harvest entity
+   at `RootToWorld`. A full registry preserves the standing tree. `Reset`
+   removes the entity and restores the proxy if demanded. Free capacity
+   before retrying a failed transition. Discard stale commands after a
+   version change and resolve the next hit again.
+5. Copy the committed frame for extraction. Set `SuppressedKey` on every
+   mesh part, advance the World geometry revision on replacement and skip
+   empty stands. Keep the last drawable view and its version during a delay
+   or failed upload. Publish ready work only if the captured session and
+   revision still match. A stale image cannot supply a current hit.
+6. Store the exact `TREE_SAVE_BYTES` returned through `TrySave` in the
+   game's save. Pass the populated `TreeSave` to the next `TryInstall`
+   before drawing or admitting collision. Reload resolves the placement by
+   key and recreates a harvested entity with a fresh identity. If the version,
+   key, species or state tag is invalid, retain the save and restore matching
+   content before retrying. Passing no save explicitly starts a new tree.
+
+This exercise covers one fixed placement in a finite World. Streaming and
+eviction across tiles are tracked in [#1701](https://github.com/The-Ludus-Project/Ludus/issues/1701).
 
 ## Qualification and backlog
 

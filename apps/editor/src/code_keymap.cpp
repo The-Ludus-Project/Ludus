@@ -54,6 +54,11 @@ constexpr char VSCODE_PROFILE_VALUE[] = "vscode";
         },
         CodeKeymapBinding
         {
+            .CommandId = QString::fromLatin1(SHADER_STYLE_COMMAND_ID),
+            .Shortcut = QStringLiteral("Ctrl+Alt+I"),
+        },
+        CodeKeymapBinding
+        {
             .CommandId = QString::fromLatin1(FORMAT_SELECTION_COMMAND_ID),
             .Shortcut = QStringLiteral("Alt+Shift+F"),
         },
@@ -77,7 +82,7 @@ CodeKeymap::CodeKeymap()
     }
     else
     {
-        // A fresh install: default to Ludus until the first-use choice is made.
+        // New installations use Ludus until a different profile is selected in Options.
         mActiveProfile = CodeKeymapProfile::Ludus;
         mHasStoredProfile = false;
     }

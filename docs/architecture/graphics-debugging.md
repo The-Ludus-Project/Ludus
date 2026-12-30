@@ -1653,18 +1653,19 @@ six indices each. Calls 71–74 showed no culling, solid fill and full
 viewport and scissor. Call 75 drew one indexed triangle. That rehearsal
 used a 1356 × 934 viewport and automatic Editor clipping planes, so it
 establishes hosted replay only. The fixed comparison above uses separate
-traces. Raw traces and manifests stay with the operator. Vulkan selected-World
-evidence is tracked in [#3117](https://github.com/The-Ludus-Project/Ludus/issues/3117).
+traces. Raw traces and manifests stay with the operator. See the separate [Vulkan selected-World evidence](#physical-vulkan-editor-evidence).
 This run makes no D3D12 or WebGPU claim.
 
 ### Pair an Editor World capture with the staged SDK graph
 
-Build `ludus_editor_tests` with native preview support on macOS. Give the
-runner one verified SDK exposure, material, or shader-revision bundle and a
-fresh evidence directory. Use `--emission 0.75` for the brighter material
-capture. The runner imports a single emissive patch into a temporary World,
-opens the selected World in the Editor workspace, and loads the SDK bundle's
-verified runtime graph.
+Build `ludus_editor_tests` with native preview support. The runner imports a
+single emissive patch into a temporary World and submits the **verified SDK
+runtime package** through the selected World's viewport. It reads the green
+emission from the SDK World. Pass `--emission 0.75` to require the brighter
+material. Use a fresh destination for each run.
+
+On macOS, capture one verified SDK bundle with Metal. The runner checks for
+the exact generated MSL payload in the native trace.
 
 ```sh
 python tests/sdk_consumer/masked_prepass/verify_editor_viewport.py \
@@ -1673,16 +1674,144 @@ python tests/sdk_consumer/masked_prepass/verify_editor_viewport.py \
 ludus capture verify out/editor-exposure/bundle
 ```
 
-The test uses Qt's offscreen viewport readback and resubmits the accepted
-camera after the capture controller arms. The Metal trace records a native
-frame from the Editor viewport device. The runner checks the submitted graph
-digest, the World and native frame identities, and the presence of the exact
-SDK resolve shader bytes in the trace. The attached still samples a stable
-neighbouring frame and compares its patch with the SDK readback. The World
-geometry, camera and extent of this Editor fixture differ from the SDK sample.
-Use the native viewer to inspect the captured frame's actual attachments and
-record source display and stepping. The report also records request latency
-and bytes written for each run.
+#### Linux selected-World capture and detached replay
+
+Use the [headless Vulkan capture route](#delivered-g3-renderdoc-contract-and-replay).
+Build both the SDK and the Editor with `LUDUS_PLATFORM_ENABLE_WAYLAND=OFF`.
+The Editor uses Qt offscreen readback. The stock RenderDoc viewer runs over
+XWayland on the tested Wayland desktop. This check excludes swapchain
+presentation, hosted Play and the [Wayland capture layer](#wayland-vulkan-annotation-capture).
+
+Start with the pinned compiler, dependencies, shader tools, Qt and a matching
+[installed SDK](../development/project-sdk-workflow.md). Register RenderDoc's
+Vulkan layer for the capture process. These commands use Bash, an SDK prefix
+in `SDK`, and the official RenderDoc 1.47 distribution under `out/`. Replace
+the Intel ICD path when testing another GPU.
+
+```bash
+export PATH="$PWD/out/host-tools/venv/bin:$PATH"
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
+rd="$PWD/out/renderdoc_1.47/bin"
+tools="$PWD/out/shader-tools"
+fixture="$PWD/tests/sdk_consumer/masked_prepass"
+build="$PWD/out/build/linux-clang-development"
+consumer="$PWD/out/build/masked-consumer"
+manifest="$SDK/share/Ludus/LudusSdkManifest.json"
+shaders=(-DLUDUS_SLANG_COMPILER="$tools/slang/bin/slangc"
+         -DLUDUS_SPIRV_VALIDATOR="$tools/spirv-tools/usr/bin/spirv-val"
+         -DLUDUS_SPIRV_CROSS="$tools/spirv-cross/bin/spirv-cross")
+cmake --preset linux-clang-development -DLUDUS_BUILD_EDITOR=ON \
+  -DLUDUS_EDITOR_RENDER_PREVIEW=ON -DLUDUS_WARNINGS_AS_ERRORS=ON \
+  -DLUDUS_PLATFORM_ENABLE_WAYLAND=OFF -DLUDUS_SLANG_ROOT="$tools/slang" "${shaders[@]}"
+cmake --build "$build" --target ludus_editor_tests
+cmake -G Ninja -S "$fixture" -B "$consumer" -DCMAKE_CXX_COMPILER=clang++-23 \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$SDK" "${shaders[@]}"
+cmake --build "$consumer"
+ctest --test-dir "$consumer" --output-on-failure
+```
+
+Capture the ordinary graph before running the revision trial, which changes
+the consumer build. Use fresh SDK bundles that include the resolve layout.
+The material runner randomizes the intervention names and includes two restores.
+
+```bash
+launch=(--launcher="$rd/renderdoccmd" --launcher=capture --launcher=--wait-for-exit)
+python3 "$fixture/verify_exposure.py" "$consumer" "$manifest" out/exposure "${launch[@]}"
+python3 "$fixture/verify_capture_edits.py" material "$consumer" "$manifest" out/material "${launch[@]}"
+python3 "$fixture/verify_capture_edits.py" revisions "$consumer" "$manifest" out/revisions "${launch[@]}"
+mkdir out/editor-captures
+for trial in exposure material revisions; do
+  inputs="out/$trial"
+  if [ "$trial" = material ]; then inputs="$inputs/review"; fi
+  python3 "$fixture/verify_editor_viewport.py" "$build/apps/editor/ludus_editor_tests" \
+    "$inputs" "out/editor-captures/$trial" --trial "$trial" "${launch[@]}" || exit 1
+done
+```
+
+Move the Editor evidence away from the build. Each bundle includes the
+World and imported glTF, runtime and resource map, resolve artifact and
+source map, SDK sample, viewport still and native capture. Replay needs the
+[same helpers and host tooling](#review-the-clustered-deferred-exposure-and-texture-fixture)
+plus `verify_editor_viewport.py`. No SDK bundle or project tree is needed.
+
+```bash
+mv out/editor-captures out/detached
+for trial in exposure material revisions; do
+  QT_QPA_PLATFORM=xcb LUDUS_G5_HELPER_DIRECTORY="$fixture" \
+    LUDUS_RENDERDOC_CAPTURE_DIRECTORY="$PWD/out/detached/$trial" \
+    LUDUS_RENDERDOC_CAPTURE_TRIAL="editor-$trial" \
+    "$rd/qrenderdoc" --python "$fixture/verify_exposure_replay.py" || exit 1
+  test -s "out/detached/$trial/renderdoc-replay.json" || exit 1
+done
+```
+
+The manifest binds the Editor PID, viewport device generation, World path
+and captured Ludus frame to the trace. The test resubmits the accepted
+camera after arming and checks the submitted runtime digest. The P6 still
+comes from a stable neighbouring frame. Replay compares the captured display
+export with that still, then checks the centre patch against the SDK sample
+within two 8-bit channel values. Camera, geometry and extent differ between
+the two producers.
+
+Inspect `renderdoc-replay.json` for material and resolve events, attachment
+samples, the actual `deferredView.Options.z` exposure, and the hash of the
+SPIR-V bound at the resolve draw. The SDK retains authored LUSL alongside
+the lowered Slang input for the default resolve. Both edited helpers use
+the same Slang path. RenderDoc's embedded source file count and executable
+stepping are separate observations.
+
+#### Physical Vulkan Editor evidence
+
+On 2026-12-29, all nine captures from
+[the tested fixture](https://github.com/The-Ludus-Project/Ludus/commit/84108c1d3d8efb5c65bc6816478ad960e9896fda)
+replayed after relocation on Intel UHD Graphics 620 (WHL GT2, 8086:3ea0),
+Mesa ANV 26.2.4-1ubuntu1~26.04.1, Ubuntu 26.04.1 LTS and Qt 6.10.2.
+The official Linux RenderDoc 1.47 build
+`b0e1370309f7d7bf986a73830446ca39d9b8c1fd` captured offscreen and replayed
+over XWayland using the commands above. The local Development build used
+Clang/LLD 23.1.4, CMake 3.29.6 and `-DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O0 -g0 -DNDEBUG"`.
+The installed SDK was built at `7873a13fb6cc2d3b0430999cf3c677999eeacbfb`.
+The final Editor build included the fixture fix on top of `aa5212123`, the
+revision embedded at configure time. The fixture disables automatic live
+builds so a delayed build of the default document cannot replace the SDK graph.
+
+Each process captured Ludus frame 2 of `patch.world.json` on viewport
+surface generation 1. At (225, 304) in the 450 × 608 export, event 31
+wrote the green emission and reverse-Z depth 0.00005884951679. Event 53
+sampled those attachments, exported matching D32 depth and resolved the
+colour. At (0, 0) emission, depth and display remained zero. Every RGB byte
+matched the corresponding still. Both restores matched the full baseline.
+The [replay records](../development/evidence/vulkan-editor-3117.json)
+give the producer PIDs, SDK and Editor capture IDs, executed shader hashes,
+graph generations, resource IDs, latencies and bundle sizes. Latency runs
+from the capture request until the controller finishes and includes native
+trace finalization. It does not measure GPU frame time.
+
+| Trial | Green emission | Bound exposure | Display RGB | Request ms |
+| --- | ---: | ---: | --- | ---: |
+| Centre low | 0.5 | 1 | 0, 156, 0 | 200 |
+| Centre high | 0.5 | 2 | 0, 188, 0 | 225 |
+| Baseline | 0.5 | 1 | 0, 156, 0 | 240 |
+| Capture A | 0.5 | 2 | 0, 188, 0 | 270 |
+| Restore 1 | 0.5 | 1 | 0, 156, 0 | 443 |
+| Capture B | 0.75 | 1 | 0, 175, 0 | 222 |
+| Restore 2 | 0.5 | 1 | 0, 156, 0 | 216 |
+| First helper | 0.5 | 1 | 156, 0, 0 | 243 |
+| Second helper | 0.5 | 1 | 0, 0, 156 | 229 |
+
+| First helper, `color.grb` | Second helper, `color.rbg` |
+| --- | --- |
+| ![Red patch in the selected World](../development/evidence/vulkan-editor-3117-first.png) | ![Blue patch in the same view](../development/evidence/vulkan-editor-3117-second.png) |
+
+Both helpers kept the path `main_shaders/lighting.slang` and the same
+`DeferredLighting` program. The executed fragment hashes started with
+`209765dcd172` and `03951803deed`. A control repacked the first trace with
+the second shader, source, map and expected shader hash. Bundle integrity
+passed, then replay rejected the bound module. RenderDoc reflection reported
+zero embedded source files for all nine draws. Authored text is available
+in the bundles. Native source display and executable stepping remain
+unverified. This automated check leaves independent diagnosis to
+[#1260](https://github.com/The-Ludus-Project/Ludus/issues/1260).
 
 ## Shader artifacts and performance interpretation
 

@@ -6,11 +6,13 @@
 #include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -21,6 +23,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPalette>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -56,6 +59,44 @@ void TriggerAction(CodeEditor& inoutEditor, const QString& label)
         }
     }
     FAIL("Missing code editor action");
+}
+
+// Open the source context menu over a document position, as the platform does for a right click or the
+// menu key, and run the enabled command labelled `label`. Returns whether the menu offered it.
+bool RunMenuCommandAt(CodeEditor& inoutEditor, int32 position, QContextMenuEvent::Reason reason, const QString& label)
+{
+    QTextCursor target(inoutEditor.document());
+    target.setPosition(position);
+    const QPoint point = inoutEditor.cursorRect(target).center();
+    bool hasRun = false;
+    QTimer::singleShot(0, &inoutEditor, [&hasRun, &label]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menuOrNull == nullptr)
+        {
+            return;
+        }
+        for (QAction* action : menuOrNull->actions())
+        {
+            if (action->text() == label && action->isEnabled() == true)
+            {
+                hasRun = true;
+                action->trigger();
+                break;
+            }
+        }
+        menuOrNull->close();
+    });
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mousePress(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    QContextMenuEvent event(reason, point, inoutEditor.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(inoutEditor.viewport(), &event);
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mouseRelease(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    return hasRun;
 }
 
 constexpr int32 CALLOUT_TEST_RED_EXCESS = 15;
@@ -909,4 +950,47 @@ TEST_CASE("automatic bracket pairs respect comments strings and native undo", "[
     const QString before = editor.toPlainText();
     QTest::keyClicks(&editor, QStringLiteral("("));
     CHECK(editor.toPlainText() == before);
+}
+
+TEST_CASE("the source context menu acts on the text under the pointer", "[editor][text][context-menu]")
+{
+    const QString source = QStringLiteral("alpha beta\ngamma delta\n");
+    const int32 inBeta = static_cast<int32>(source.indexOf(QStringLiteral("beta"))) + 2;
+    const int32 inDelta = static_cast<int32>(source.indexOf(QStringLiteral("delta"))) + 2;
+    const QString duplicate = QStringLiteral("Duplicate Lines");
+    // The two menus are built separately: one for a document that owns the history, one for a plain view.
+    const bool hasDocumentHistory = GENERATE(false, true);
+    CAPTURE(hasDocumentHistory);
+    CodeEditor editor;
+    editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    editor.setPlainText(source);
+    editor.SetDocumentHistory(hasDocumentHistory);
+    editor.show();
+    editor.setFocus();
+    FinishHighlighting();
+    SelectText(editor, 0, 0);
+
+    SECTION("a right click moves the caret there first")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\ngamma delta\ngamma delta\n"));
+    }
+    SECTION("a right click inside the selection keeps it")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inBeta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().selectedText() == QStringLiteral("alpha beta"));
+    }
+    SECTION("a right click outside the selection replaces it with the caret")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().hasSelection() == false);
+        CHECK(editor.textCursor().position() == inDelta);
+    }
+    SECTION("the menu key keeps the caret and acts there")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Keyboard, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\nalpha beta\ngamma delta\n"));
+    }
 }

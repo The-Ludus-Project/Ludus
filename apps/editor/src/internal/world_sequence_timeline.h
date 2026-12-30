@@ -32,6 +32,7 @@ namespace ludus::editor
 {
 class PreviewViewport;
 class WorldDocument;
+class RendererWorkspace;
 
 /// A validated editor sequence source and its authored bindings.
 struct EditorSequenceSource final
@@ -62,6 +63,9 @@ public:
                   const QString& selected,
                   bool canEdit);
     void StopPreview();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    void SetCaptureWorkspace(RendererWorkspace& inoutWorkspace);
+#endif
     [[nodiscard]] bool IsPreviewing() const noexcept;
     [[nodiscard]] bool ConfirmDiscard();
     /// Read and validate an editable project sequence before changing the active World or timeline.
@@ -125,6 +129,11 @@ private:
                        const QKeySequence& shortcut,
                        void (WorldSequenceTimeline::*slot)());
     void fillKeyMenu(QMenu& inoutMenu);
+    void generateKeys();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    void exportSequence();
+    QPointer<RendererWorkspace> mCaptureWorkspaceOrNull;
+#endif
     void fillAlignMenu(QMenu& inoutMenu);
     void fillTimingMenu(QMenu& inoutMenu);
 

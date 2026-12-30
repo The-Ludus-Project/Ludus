@@ -9,13 +9,17 @@
 // the native editor's General page holds the startup sound
 // (docs/development/editor-workspace.md#startup-sound).
 
+#include "internal/code_keymap.h"
 #include "internal/render_graph_build_settings.h"
+#include "internal/theme_preferences.h"
 
 #include <QDialog>
 #include <QString>
 
 QT_BEGIN_NAMESPACE
 class QCheckBox;
+class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -33,6 +37,16 @@ class OptionsDialog final : public QDialog
 public:
     explicit OptionsDialog(QWidget* parentOrNull = nullptr);
 
+    /// Edit additional requests for contrast and reduced motion, separate from platform defaults.
+    void SetAppearance(ThemePreferences preferences);
+    /// Return the appearance draft for application on acceptance.
+    [[nodiscard]] ThemePreferences GetAppearance() const;
+
+    /// Select a keyboard profile in the draft without changing live bindings.
+    void SetKeymapProfile(CodeKeymapProfile profile);
+    /// Profile to apply when the dialog is accepted.
+    [[nodiscard]] CodeKeymapProfile GetKeymapProfile() const;
+
     /// Show settings for editing; replaces every field.
     void SetBuildSettings(const RenderGraphBuildSettings& settings);
     /// The edited settings. Paths are trimmed; tool paths are kept when the override is off,
@@ -42,7 +56,7 @@ public:
     /// An empty sdk says no automatic build has run for this project yet.
     void SetResolvedBuildTools(const QString& sdk, const RenderGraphBuildTools& tools);
     /// Show whether the editor plays its startup sound. The browser editor has no startup
-    /// sound and no General page, so there this does nothing.
+    /// sound, so there this does nothing.
     void SetPlaysStartupSound(bool shouldPlay);
     /// The edited startup-sound choice; always false in the browser editor.
     [[nodiscard]] bool ShouldPlayStartupSound() const;
@@ -56,6 +70,10 @@ private:
 
     QListWidget* mPages;
     QStackedWidget* mStack;
+    QComboBox* mKeymap;
+    QCheckBox* mHighContrast;
+    QCheckBox* mReduceMotion;
+    QFormLayout* mToolForm;
     QCheckBox* mOverrideTools;
     QLineEdit* mHelper;
     QLineEdit* mCompiler;

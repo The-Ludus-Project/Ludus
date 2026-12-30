@@ -62,9 +62,11 @@ ludus_editor_detector_sweep
 ludus_editor_document_core_tests
 ludus_editor_environment_pack_tests
 ludus_editor_geometry_tests
+ludus_editor_graph_display_tests
 ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
 ludus_editor_scene_publication
+ludus_editor_shadow_frame_tests
 ludus_editor_spacing_lint
 ludus_editor_terrain_probe
 ludus_editor_terrain_stream
@@ -88,6 +90,7 @@ ludus_filesystem_persistence_fault_tests
 ludus_filesystem_tests
 ludus_filesystem_watch_fault_tests
 ludus_first_person_device_tests
+ludus_first_person_prompt_tests
 ludus_first_person_response_analysis
 ludus_first_person_view_tests
 ludus_first_person_walking_tests
@@ -126,6 +129,7 @@ ludus_graphics_terrain_tests
 ludus_graphics_text_tests
 ludus_human_hair_tests
 ludus_human_population_tests
+ludus_human_wardrobe
 ludus_input_alloc_tests
 ludus_input_tests
 ludus_link_session_tests
@@ -177,6 +181,8 @@ ludus_reference_fiber_tests
 ludus_reference_hdr_reference-hdr
 ludus_reflection_generator_tests
 ludus_reflection_tests
+ludus_region_tests
+ludus_region_tiles_tests
 ludus_render_callback_worker_tests
 ludus_render_callbacks_tests
 ludus_render_graph_bindings
@@ -221,6 +227,7 @@ ludus_weather_format_tests
 ludus_weather_play
 ludus_wildlife_play
 ludus_world_agent_replay
+ludus_world_boundary_tests
 ludus_world_budget_tests
 ludus_world_camera_view_tests
 ludus_world_cell_cook_tests

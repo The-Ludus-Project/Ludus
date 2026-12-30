@@ -7,6 +7,7 @@ import re
 import shutil
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from . import behavior_cook, world_graph_tools
@@ -224,6 +225,8 @@ def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch
              "SDK's player only draws Engine Raster. Select an SDK with PlayableWorldBoundGraphs, or bind Engine "
              "Raster as the Starting World's default.", "SdkIncompatible")
     output = scratch / "bound-graphs"
+    if root_compiler is None:
+        root_compiler = partial(bound.compile_root, runtime_profile=BOUND_GRAPH_PROFILE)
     try:
         result = bound.cook(project=root, output=output, worlds=(world,), graph=resolved["graph"],
                             configuration=resolved["configuration"], profile=BOUND_GRAPH_PROFILE,

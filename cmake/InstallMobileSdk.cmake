@@ -18,7 +18,7 @@ foreach(component FoundationBase FoundationTime FoundationMemory FoundationConta
     endif()
 endforeach()
 if(TARGET Ludus::Audio)
-    ludus_sdk_register_dependency(miniaudio "0.11.23" "MIT-0" bundled)
+    ludus_sdk_register_dependency(miniaudio "0.11.26" "MIT-0" bundled)
 endif()
 if(TARGET Ludus::Behavior)
     # The provider's archives, host cooker tools and profile install from its module.

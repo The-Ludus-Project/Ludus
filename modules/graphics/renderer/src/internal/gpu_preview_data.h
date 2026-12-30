@@ -19,6 +19,7 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/compute.h>
+#include <ludus/graphics/rhi/frame_producer.h>
 #include <ludus/graphics/rhi/graph.h>
 
 #include <atomic>
@@ -188,12 +189,11 @@ struct GpuPreviewTiles final
     rhi::BindingSetHandle Bindings{};
     bool HasBindings = false;
 };
+/// Output of one GpuPreviewRecord::Output slot.
 struct GpuFrameRecord final
 {
-    uint64 Generation = 1;
-    bool Owned = false;
     rhi::TextureHandle Texture{};
-    rhi::SubmissionToken Producer{};
+    /// Accumulated samples in the published image.
     uint32 Samples = 0;
 };
 /// A job's slot in GpuPreviewState::Scenes when it holds no uploaded scene.
@@ -444,7 +444,10 @@ struct GpuPreviewRecord final
     GpuPreviewExternalInputs ExternalInputs{};
     /// Storage that a staged camera update binds, adopted when it commits.
     GpuPreviewExternalInputs PendingExternalInputs{};
-    GpuFrameRecord Frames[2];
+    /// Slot leases, producers and publication; bound to the device for the record's lifetime, so slot
+    /// generations continue across the jobs that reuse it.
+    rhi::FrameProducer Output;
+    GpuFrameRecord Frames[rhi::FrameProducer::SLOT_COUNT];
     GpuPreviewInfo Info;
     GpuPreviewUniform Uniform{};
     GpuPreviewCameraUpdate CameraUpdate;
@@ -455,9 +458,6 @@ struct GpuPreviewRecord final
     bool HasPendingCamera = false;
     uint32 Width = 0;
     uint32 Height = 0;
-    uint32 PendingFrame = 0;
-    uint32 LatestFrame = 0;
-    bool HasImage = false;
     usize DataBytes = 0;
     usize TexelBytes = 0;
     bool ComputeBindingsCreated = false;

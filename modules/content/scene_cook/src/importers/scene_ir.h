@@ -410,6 +410,8 @@ struct SceneIr final
     IrLightCounts Lights;
     Array<IrAnalyticLight> AnalyticLights;
     IrVoxelGrid Voxels;
+    /// Creator credit embedded in the source (glTF `asset.copyright`), as authored; empty when absent.
+    String Copyright;
     /// Film resolution when declared; zero otherwise.
     uint32 FilmWidth = 0;
     uint32 FilmHeight = 0;

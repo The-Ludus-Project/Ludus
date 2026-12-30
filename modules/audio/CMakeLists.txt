@@ -137,7 +137,8 @@ if(LUDUS_BUILD_TESTS)
     else()
         add_test(NAME ludus_audio_tests COMMAND ludus_audio_tests)
     endif()
-    set_tests_properties(ludus_audio_tests PROPERTIES LABELS "unit;audio")
+    # A malformed source must not hang the decoder; bound the suite so that regression fails here.
+    set_tests_properties(ludus_audio_tests PROPERTIES LABELS "unit;audio" TIMEOUT 120)
     if(NOT WIN32)
         add_test(NAME ludus_audio_device_tests COMMAND ludus_audio_tests "[.device]")
         # Catch2 3.4 returns 4 when its only case skips for unavailable hardware.

@@ -5,12 +5,16 @@
 
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/renderer/render_graph_capture.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/raster.h>
+#if defined(LUDUS_PLATFORM_WEB)
+#    include <ludus/graphics/rhi/measurement.h>
+#endif
 
 #include <cstring>
 #include <new>
@@ -665,6 +669,20 @@ Status CreateReferenceComputePipelines(rhi::DeviceHandle device,
     {
         return Status::InvalidDescription;
     }
+#if defined(LUDUS_PLATFORM_WEB)
+    // Chrome lost its GPU process compiling TraceMain on Intel gen-9 (#4324). The browser can
+    // withhold the device model. Use the active adapter's family before creating either shader.
+    rhi::MeasurementAdapter adapter;
+    const Status measured = rhi::GetMeasurementAdapter(device, adapter);
+    if (measured != Status::Ready)
+    {
+        return measured;
+    }
+    if (adapter.WebGpuVendor.GetView() == "intel" && adapter.WebGpuArchitecture.GetView() == "gen-9")
+    {
+        return Status::Unsupported;
+    }
+#endif
     ReferenceComputePipelines pipelines;
     Status status = rhi::CreateRasterShader(device, trace, pipelines.TraceShader);
     if (Accepted(status) == true && opticalTraceOrNull != nullptr)

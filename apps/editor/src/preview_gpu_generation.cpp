@@ -247,7 +247,7 @@ PreviewGpuGeneration::PreviewGpuGeneration(rhi::DeviceHandle device,
                                            const PreviewShaderSet& shaders,
                                            const PreviewReferenceSetup* referenceOrNull)
     : Device(device), Source(source), Shading(shading), Shaders(shaders),
-      LightingKey(preview_lighting::MakeKey(source)), IsReference(referenceOrNull != nullptr),
+      LightingKey(preview_lighting::MakeKey(source)), IsReference(referenceOrNull != nullptr), ShadowFrame(device),
       mProbeGrid(source.ProbeGrid)
 {
     if (referenceOrNull != nullptr)
@@ -341,6 +341,35 @@ PreviewPreparationStatus PreviewGpuGeneration::Prepare(rhi::SurfaceHandle surfac
         return PreviewPreparationStatus::Failed;
     }
     return IsPrepared() == true ? PreviewPreparationStatus::Ready : PreviewPreparationStatus::Pending;
+}
+
+PreviewPreparationStatus PreviewGpuGeneration::RetryShadowFrame() noexcept
+{
+    if (advanceShadowStage(ShadowFrame.Retry()) == false)
+    {
+        mHasFailed = true;
+        return PreviewPreparationStatus::Failed;
+    }
+    return PreviewPreparationStatus::Pending;
+}
+
+bool PreviewGpuGeneration::advanceShadowStage(PreviewShadowSubmission submission) noexcept
+{
+    switch (submission)
+    {
+        case PreviewShadowSubmission::Open:
+            return true;
+        case PreviewShadowSubmission::Discarded:
+            // A drawn atlas cannot be drawn again, so the refused one is replaced.
+            LightingStage = PreviewLightingStage::Shadows;
+            return Renderer.Release(Shadows) == rhi::RasterStatus::Ready;
+        case PreviewShadowSubmission::Submitted:
+            LightingStage = PreviewLightingStage::Materials;
+            return true;
+        case PreviewShadowSubmission::Failed:
+            break;
+    }
+    return false;
 }
 
 bool PreviewGpuGeneration::acceptStage(rhi::RasterStatus status, PreparationStage next) noexcept
@@ -1651,32 +1680,20 @@ bool PreviewGpuGeneration::prepareLighting(rhi::SurfaceHandle surface, QString& 
             return false;
         }
 #    endif
-        if (rhi::BeginFrame(Device, surface) != rhi::DeviceStatus::Ready)
+        if (advanceShadowStage(ShadowFrame.Submit(resources.Renderer, resources.Shadows, surface)) == false)
         {
             return false;
         }
-        const rhi::RasterStatus drawn = resources.Renderer.DrawShadowAtlas(resources.Shadows);
-        const rhi::RasterStatus ended = rhi::EndFrame(Device, resources.ShadowProducer);
-        if (drawn != rhi::RasterStatus::Ready)
+        if (ShadowFrame.IsOpen() == true)
         {
-            return false;
-        }
-        if (ended == rhi::RasterStatus::Pending)
-        {
-            resources.IsShadowFrameOpen = true;
             return true;
         }
-        if (ended != rhi::RasterStatus::Ready)
-        {
-            return false;
-        }
-        resources.LightingStage = PreviewLightingStage::Materials;
     }
     if (resources.LightingStage == PreviewLightingStage::Materials)
     {
         if (resources.Lighting.ShadowCount != 0)
         {
-            const rhi::RasterStatus status = rhi::GetStatus(Device, resources.ShadowProducer);
+            const rhi::RasterStatus status = ShadowFrame.GetProducerStatus();
             if (status != rhi::RasterStatus::Ready)
             {
                 return status == rhi::RasterStatus::Pending;

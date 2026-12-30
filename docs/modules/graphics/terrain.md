@@ -328,14 +328,41 @@ prepared or uploaded, and the published revision stays drawable. With detail
 selection, the index patterns are checked once they are built. Zero, the
 default, admits any size the device accepts.
 
-`Record` issues one indexed draw per patch, grouped by palette. `GetStatistics`
-reports the pages, patches, palettes, triangles and buffer bytes of the
-published revision.
+`Record` draws the patches in [groups](#group-draws-by-page-and-palette).
+`GetStatistics` reports the pages, patches, draws, palettes, triangles and
+buffer bytes of the published revision.
 
 Call every method on the device's owner thread between frames, except `Record`,
 which runs inside the raster pass. Use reverse-Z projections from
 `foundation/math/projection.hpp` with `Greater` and a zero depth clear, or a
 conventional projection with `Less`.
+
+### Group draws by page and palette
+
+Patches of one page and one palette read the same vertex buffer and bindings.
+They differ only in their index range and first vertex. `Record` therefore
+draws each such group together, and picks the method from the device profile:
+
+| Device profile | Draws per view | Data written per view |
+| --- | --- | --- |
+| Indirect draws with offsets (`IndirectCapabilities::HasDrawOffsets`): Metal, Vulkan, Direct3D 12, WebGPU | One per group, split at `MaxCommandsPerDraw` patches (64) | 20 bytes per selected patch |
+| Anything else: WebGL 2 | One per group, plus one for each patch above 256 indices | 4 bytes per merged index |
+
+On the first path the CPU writes one `IndexedIndirectArguments` record per
+patch, and the RHI issues a group's records as consecutive native commands. The
+validation, binding and retention work of a draw happens once per group.
+
+The second path is the bounded fallback. It copies the index lists of a group
+into one page-relative 32-bit list. A patch above 256 indices keeps its own
+draw, because another draw costs less than copying that many indices. The
+submission cost then follows the groups and the drawn triangles, not the number
+of patches. `RefinePixels` and `MaximumRefinements` bound those triangles.
+See the [measured cost](#verify-stitched-terrain-and-submission-cost) of both.
+
+A fixed-detail revision writes this data once, in `TryLoadRevision`. With detail
+selection, `Poll` writes it for each new view into a new buffer and publishes it
+together with the view. `GetStatistics().Draws` and `DrawBytes` report the
+result. `DrawBytes` is not part of `MaximumGpuBytes`.
 
 ### Select detail per view
 
@@ -383,8 +410,7 @@ patch. A 1 removes both triangles, a 0 keeps them. Opening patches and their
 visible edge neighbours remain at finest detail. This input only affects
 the raster surface. Callers must keep any collision representation in sync.
 
-The current path retains one draw per visible nonempty patch. It does not
-stream pages, morph between levels or change the World editor's heightmap
+The current path does not stream pages, morph between levels or change the World editor's heightmap
 importer. To inspect the CPU result independently, call
 `TryMeasureTerrainLodPatch` on each prepared T2 vertex block, then
 `TerrainLodHierarchy::TryBuild` and `TrySelect`. Each draw's `FirstIndex`
@@ -687,8 +713,12 @@ browser consumer compare the same frames against the same oracles.
 
 The GPU suite, saved World viewport motion test, and independently launched
 installed-SDK consumer have passed on Metal (Apple M5). Batch validation also
-runs the native GPU suite on Linux lavapipe (Vulkan) and the browser consumer
-on SwiftShader (WebGPU and WebGL 2). Results go in the
+runs the native GPU suite on Linux lavapipe (Vulkan) and on Windows WARP
+(Direct3D 12), and the browser consumer on SwiftShader (WebGPU and WebGL 2).
+The Windows run is part of the
+[source runtime qualification](../../architecture/windows-direct3d12.md#physical-runtime-evidence),
+so the same command covers a physical adapter. There the suite fails if any
+case skips for a missing capability. Results go in the
 [GPU coverage ledger](../../development/gpu-coverage-ledger.md) and
 [T2 motion-precision evidence](#t2-motion-precision-evidence).
 
@@ -797,9 +827,34 @@ the draw calls. GPU timestamps cover the whole frame before readback.
 | Sparse | Ordinary | 2 | 99 | 11.6 | 0 | 1.01 |
 | Sparse | Grouped | 1 | 310 | 8.2 | 600 | 0.84 |
 
-Both grouped cases also allocate 84,672 vertex bytes. The extra preparation
-exceeded the recording savings, so ordinary submission remains the default.
-These software timings do not qualify the
-[resident workload](../../architecture/world-budgets.md#resident-baseline)
-on physical hardware. [#3597](https://github.com/The-Ludus-Project/Ludus/issues/3597)
-tracks that target.
+Both grouped cases also allocate 84,672 vertex bytes. This replay repacks the
+vertices for every view, and that preparation exceeded the recording savings.
+It stays a test candidate. The renderer instead
+[groups draws](#group-draws-by-page-and-palette) over the page buffers it
+already holds, so a new view writes only commands or indices.
+
+The hidden `[.world-budget-submission]` case measures that choice on the
+[resident workload](../../architecture/world-budgets.md#resident-baseline). It
+draws every fourth pose of the route three times, once per submission path, and
+rotates their order so that other load on the host reaches all of them alike.
+`scripts/world-budget-baseline` runs it after the warm runs. Results on the
+calibration host (Apple M5, Metal, Release, 1920 × 1080, 2,881 poses per path)
+on 29 December 2026 at a load average of 11:
+
+| Path | Draws, at most | Bytes per view, at most | Selection p50 (ms) | Record p50 (ms) | Terrain CPU p50 (ms) | Terrain CPU p99 (ms) | Thread CPU p99 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Grouped commands | 14 | 15,000 | 0.110 | 0.100 | 0.210 | 0.566 | 0.443 |
+| Merged indices (fallback) | 46 | 72,336 | 0.197 | 0.065 | 0.263 | 0.620 | 0.484 |
+| One draw per patch (previous) | 750 | 0 | 0.104 | 0.631 | 0.737 | 1.871 | 1.598 |
+
+Selection includes building the commands or the merged list. The previous path
+reads the cut of the grouped renderer, so its selection time includes that work
+too. Thread CPU p99 excludes the time in which other processes held the
+processor. In a series at a load average of 30 to 40, the wall-clock p99 of
+every path rose above 2 ms, while the thread CPU p99 of the grouped draws
+stayed at 0.47 ms. The fallback row is the WebGL 2 code path forced on Metal. It states
+the renderer's own cost, not the cost of a browser's WebGL 2 calls.
+
+The 256-index limit of the fallback comes from the same route at four times
+finer detail. There, merging cost about 5 ns per index and a separate draw about
+1.5 µs, which break even near 300 indices.
