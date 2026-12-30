@@ -1673,6 +1673,8 @@ rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
 and a local `angleDegrees`. Only the evaluated root reaches the renderer.
 At most 32 directed segments may survive, including the plate boundary.
 See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
+To inspect the directed sides and unique corners in a shader, follow the
+[saved aperture example](../architecture/rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).
 
 ### Place a voxel grid
 
