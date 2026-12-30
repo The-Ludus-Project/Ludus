@@ -2559,8 +2559,12 @@ The inspector shows numbers at the precision they were stored with. A value that
 is exactly a float32, as Ludus's float32 converter stores it, shows its shortest
 float32 text: 43.46527099609375 reads "43.46527". The field's tooltip keeps
 every stored digit. An untouched field writes its JSON value back exactly.
-Entity and asset choices show their names. The key stays in the item's tooltip,
-and a short piece of it is added only when two entries share a name.
+Entity and asset choices show their names. The key stays in the item's tooltip.
+When two entries share a name, as two lights added from the same preset do, each
+adds its ID in parentheses. An entity in a version-2 World adds its readable
+label instead, as in **Point Light (point-light-2)**. **Link Existing Lights**,
+the **Player Spawn** choices and the terrain lists name entities the same way, so
+an entity found in one list can be recognized in the next.
 
 Select multiple entities in the World hierarchy to edit shared numeric fields
 with matching units. Properties lists the affected objects and marks a field
