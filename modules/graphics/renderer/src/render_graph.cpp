@@ -5202,6 +5202,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             }
         }
         const Status prepared = state.ForwardResources.Prepare(source,
+                                                               state.LatestMembers->MeshBounds.AsView(),
                                                                candidate->ForwardGeneration,
                                                                footprint,
                                                                matchingCastersOrNull,

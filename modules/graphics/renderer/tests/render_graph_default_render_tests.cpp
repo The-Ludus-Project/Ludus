@@ -615,6 +615,151 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
     }
 }
 
+TEST_CASE("Meshes updated in place draw the same pixels as meshes uploaded whole", "[render-graph][forward-lit][gpu]")
+{
+    GraphGpuFixture fixture;
+    const renderer::RenderGraphPrograms programs =
+        packages::rg2_forward_lit::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                shaders::renderer_composite::Fragment());
+    const auto settle = [&](rhi::RasterStatus status) -> rhi::RasterStatus {
+        constexpr usize POLL_ATTEMPTS = 10000;
+        for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        {
+            threading::SleepFor(timing::Milliseconds(1));
+            status = fixture.Graph.Poll();
+        }
+        return status;
+    };
+    REQUIRE(settle(fixture.Graph.Initialize(fixture.Device,
+                                            packages::rg2_forward_lit::MakePlan(),
+                                            programs,
+                                            nullptr,
+                                            WIDTH,
+                                            HEIGHT)) == rhi::RasterStatus::Ready);
+    // A wall of tiles over the whole view. An edit raises a tile, which changes its shade, or removes it.
+    constexpr usize COLUMNS = 48;
+    constexpr usize ROWS = 32;
+    constexpr usize CORNERS = 4;
+    constexpr usize TILE_INDICES = 6;
+    Array<math::Vector3> positions;
+    Array<math::Vector3> normals;
+    Array<uint32> indices;
+    REQUIRE(positions.TryResize(COLUMNS * ROWS * CORNERS) == true);
+    REQUIRE(normals.TryResize(positions.GetSize()) == true);
+    REQUIRE(indices.TryResize(COLUMNS * ROWS * TILE_INDICES) == true);
+    const auto writeTile = [&](usize tile, bool isPresent, const math::Vector3& normal) {
+        const float32 left = -1 + 2 * static_cast<float32>(tile % COLUMNS) / COLUMNS;
+        const float32 bottom = -1 + 2 * static_cast<float32>(tile / COLUMNS) / ROWS;
+        const StaticArray<uint32, TILE_INDICES> corners{{0, 1, 2, 0, 2, 3}};
+        for (usize corner = 0; corner < CORNERS; ++corner)
+        {
+            const float32 x = corner == 1 || corner == 2 ? 2.0F / COLUMNS : 0.0F;
+            const float32 y = corner >= 2 ? 2.0F / ROWS : 0.0F;
+            positions[tile * CORNERS + corner] = {left + x, bottom + y, 0.5F};
+            normals[tile * CORNERS + corner] = normal;
+        }
+        for (usize index = 0; index < TILE_INDICES; ++index)
+        {
+            const uint32 corner = isPresent == true ? corners[index] : 0;
+            indices[tile * TILE_INDICES + index] = static_cast<uint32>(tile * CORNERS) + corner;
+        }
+    };
+    for (usize tile = 0; tile < COLUMNS * ROWS; ++tile)
+    {
+        writeTile(tile, true, {0, 0, 1});
+    }
+    renderer::RenderGraphMesh& mesh = fixture.Meshes[0];
+    mesh.Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+    mesh.Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    mesh.MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Color = {1, 1, 1};
+    light.Direction = {0, 0, -1};
+    light.Intensity = 1;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {&light, 1};
+    renderer::RenderGraphMeshContent content;
+    content.Identity = renderer::MakeRenderGraphMeshIdentity();
+    content.Revision = 1;
+    content.BaseRevision = 1;
+    uint64 revision = 0;
+    renderer::RenderGraphReport report;
+    renderer::Renderer compositor;
+    REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                       shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+    renderer::ViewMapping mapping;
+    REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                         {0, 0, WIDTH, HEIGHT},
+                                         WIDTH,
+                                         HEIGHT,
+                                         mapping) == rhi::RasterStatus::Ready);
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect;
+    REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    renderer::Presentation presentation;
+    REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+    const auto draw = [&](const renderer::RenderGraphMeshContent& drawn) {
+        mesh.Content = drawn;
+        ++revision;
+        REQUIRE(settle(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                            {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                            {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                            revision,
+                                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                            report,
+                                            &inputs,
+                                            revision)) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+        REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+        const rhi::RasterStatus confirmed = fixture.Graph.ConfirmSubmission(completion);
+        REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
+        REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+    };
+    draw(content);
+    StaticArray<uint8, PIXEL_BYTES> previous = fixture.Pixels;
+    Array<renderer::RenderGraphMeshRange> changedVertices;
+    Array<renderer::RenderGraphMeshRange> changedIndices;
+    constexpr usize EDITS = 8;
+    constexpr usize TILE_STEP = 181;
+    for (usize edit = 0; edit < EDITS; ++edit)
+    {
+        ++content.Revision;
+        const usize tile = (COLUMNS * ROWS / 2 + edit * TILE_STEP) % (COLUMNS * ROWS);
+        writeTile(tile, edit % 2 == 0, {0.8F, 0, 0.6F});
+        REQUIRE(changedVertices.TryAdd(
+        {
+            .First = static_cast<uint32>(tile * CORNERS),
+            .Count = static_cast<uint32>(CORNERS),
+            .Revision = content.Revision,
+        }) == true);
+        REQUIRE(changedIndices.TryAdd(
+        {
+            .First = static_cast<uint32>(tile * TILE_INDICES),
+            .Count = static_cast<uint32>(TILE_INDICES),
+            .Revision = content.Revision,
+        }) == true);
+        content.Vertices = changedVertices.AsView();
+        content.Indices = changedIndices.AsView();
+        draw(content);
+        const StaticArray<uint8, PIXEL_BYTES> updated = fixture.Pixels;
+        CHECK(updated != previous);
+        // Without an identity the same mesh is uploaded whole.
+        draw({});
+        CHECK(updated == fixture.Pixels);
+        previous = updated;
+    }
+    CHECK(fixture.Graph.GetReport().Resources.UpdatedMeshes >= EDITS - 1);
+}
+
 TEST_CASE("forward-lit reuses immutable assets and preserves the drawable scene on rejection",
           "[render-graph][forward-lit][gpu]")
 {
