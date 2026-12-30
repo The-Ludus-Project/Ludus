@@ -886,6 +886,8 @@ ludus_editor_add_objects(ludus_editor_presentation
     src/internal/flow_layout.h src/flow_layout.cpp
     src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
+    src/internal/disclosure_button.h src/disclosure_button.cpp
+    src/internal/graph_properties_layout.h src/graph_properties_layout.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
     src/internal/editor_icons.h src/editor_icons.cpp

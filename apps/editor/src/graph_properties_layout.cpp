@@ -1,0 +1,168 @@
+#include "internal/graph_properties_layout.h"
+
+#include "design_tokens.h"
+#include "internal/disclosure_button.h"
+#include "internal/theme_fonts.h"
+
+#include <ludus/foundation/base/types.h>
+
+#include <QEvent>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLayout>
+#include <QMargins>
+#include <QObject>
+#include <QPalette>
+#include <QToolButton>
+#include <QVariant>
+#include <QWidget>
+
+#include <algorithm>
+
+namespace ludus::editor
+{
+using namespace foundation;
+namespace
+{
+/// Same column proportions as the entity inspector, so both Properties views share one grid.
+constexpr int32 LABEL_COLUMN_PERCENT = 35;
+constexpr int32 PERCENT = 100;
+constexpr int32 LABEL_MINIMUM_CHARACTERS = 12;
+constexpr int32 LABEL_MAXIMUM_CHARACTERS = 22;
+constexpr int32 FIELD_MINIMUM_CHARACTERS = 14;
+constexpr const char* GRID_ROOT_PROPERTY = "graphPropertiesGrid";
+constexpr const char* GRID_FORM_PROPERTY = "isGraphPropertiesGrid";
+constexpr const char* HELP_SPACER_PROPERTY = "isGraphPropertiesHelpSpacer";
+
+class GraphPropertiesGrid final : public QObject
+{
+public:
+    explicit GraphPropertiesGrid(QWidget& inoutRoot) : QObject(&inoutRoot), mRoot(inoutRoot)
+    {
+        mRoot.installEventFilter(this);
+    }
+
+    void Update()
+    {
+        if (mIsUpdating == true)
+        {
+            return;
+        }
+        mIsUpdating = true;
+        int32 width = mRoot.contentsRect().width();
+        const QLayout* layoutOrNull = mRoot.layout();
+        if (layoutOrNull != nullptr)
+        {
+            const QMargins margins = layoutOrNull->contentsMargins();
+            width -= margins.left() + margins.right();
+        }
+        const int32 character = mRoot.fontMetrics().averageCharWidth();
+        const int32 labelWidth = std::clamp(width * LABEL_COLUMN_PERCENT / PERCENT,
+                                            character * LABEL_MINIMUM_CHARACTERS,
+                                            character * LABEL_MAXIMUM_CHARACTERS);
+        const bool isStacked =
+            width > 0 && width - labelWidth - design::SPACING_MEDIUM < character * FIELD_MINIMUM_CHARACTERS;
+        for (QFormLayout* form : mRoot.findChildren<QFormLayout*>())
+        {
+            if (form->property(GRID_FORM_PROPERTY).toBool() == false)
+            {
+                continue;
+            }
+            form->setRowWrapPolicy(isStacked == true ? QFormLayout::WrapAllRows : QFormLayout::DontWrapRows);
+            for (int32 row = 0; row < form->rowCount(); ++row)
+            {
+                const QLayoutItem* itemOrNull = form->itemAt(row, QFormLayout::LabelRole);
+                QLabel* labelOrNull = itemOrNull != nullptr ? qobject_cast<QLabel*>(itemOrNull->widget()) : nullptr;
+                if (labelOrNull == nullptr)
+                {
+                    continue;
+                }
+                if (labelOrNull->property(HELP_SPACER_PROPERTY).toBool() == true)
+                {
+                    labelOrNull->setVisible(isStacked == false);
+                }
+                labelOrNull->setWordWrap(true);
+                if (isStacked == true)
+                {
+                    labelOrNull->setMinimumWidth(0);
+                    labelOrNull->setMaximumWidth(QWIDGETSIZE_MAX);
+                }
+                else if (labelOrNull->minimumWidth() != labelWidth || labelOrNull->maximumWidth() != labelWidth)
+                {
+                    labelOrNull->setFixedWidth(labelWidth);
+                }
+            }
+        }
+        mIsUpdating = false;
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == &mRoot && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest ||
+                                  event->type() == QEvent::Show || event->type() == QEvent::FontChange))
+        {
+            Update();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QWidget& mRoot;
+    bool mIsUpdating = false;
+};
+
+GraphPropertiesGrid* FindGridOrNull(const QWidget& root)
+{
+    return static_cast<GraphPropertiesGrid*>(root.property(GRID_ROOT_PROPERTY).value<QObject*>());
+}
+} // namespace
+
+DisclosureButton& AddGraphDisclosureSection(QFormLayout& inoutForm,
+                                            QWidget& inoutParent,
+                                            const QString& title,
+                                            const QString& objectName,
+                                            QWidget& inoutContent,
+                                            bool isExpanded)
+{
+    DisclosureButton* section = new DisclosureButton(title, &inoutParent);
+    section->setObjectName(objectName);
+    section->SetExpanded(isExpanded);
+    inoutContent.setVisible(isExpanded);
+    QObject::connect(section, &QToolButton::toggled, &inoutContent, [&inoutContent](bool isNowExpanded) {
+        inoutContent.setVisible(isNowExpanded);
+    });
+    inoutForm.setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    inoutForm.addRow(section);
+    inoutForm.addRow(&inoutContent);
+    return *section;
+}
+
+void AddGraphPropertiesGrid(QFormLayout& inoutForm, QWidget& inoutRoot)
+{
+    inoutForm.setProperty(GRID_FORM_PROPERTY, true);
+    inoutForm.setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    inoutForm.setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    inoutForm.setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    inoutForm.setHorizontalSpacing(design::SPACING_MEDIUM);
+    inoutForm.setVerticalSpacing(design::SPACING_SMALL);
+    GraphPropertiesGrid* gridOrNull = FindGridOrNull(inoutRoot);
+    if (gridOrNull == nullptr)
+    {
+        gridOrNull = new GraphPropertiesGrid(inoutRoot);
+        inoutRoot.setProperty(GRID_ROOT_PROPERTY, QVariant::fromValue(static_cast<QObject*>(gridOrNull)));
+    }
+    gridOrNull->Update();
+}
+
+void AddGraphPropertiesHelp(QFormLayout& inoutForm, QLabel& inoutHelp)
+{
+    QLabel* spacer = new QLabel(inoutForm.parentWidget());
+    spacer->setProperty(HELP_SPACER_PROPERTY, true);
+    inoutHelp.setWordWrap(true);
+    inoutHelp.setFont(MakeTypeFont(inoutHelp.font(), TypeRole::Caption));
+    inoutHelp.setForegroundRole(QPalette::PlaceholderText);
+    inoutHelp.setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    inoutForm.addRow(spacer, &inoutHelp);
+}
+} // namespace ludus::editor
