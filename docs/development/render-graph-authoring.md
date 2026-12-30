@@ -1,25 +1,40 @@
 # Save, validate and build render graphs
 
-RG0 implements the offline graph contract in the installable `ludus` host tools.
-It saves reusable graph assets, validates explicit configurations and camera
-output routes, and prints a deterministic serial plan. The same Python backend
-is available to future editor jobs; no Qt or engine checkout is required after
-installation. See [host tools](host-tools.md) for installation and the
-[architecture](../architecture/render-graph-authoring.md) for ownership and later
-stages. RG1 adds explicit offline shader/schema builds and immutable packages,
-using the same CLI/backend. RG2 adds bounded static opaque Renderer admission and
-execution through cooked headers. RG3a adds the editor's Render Graph document, mapped
-diagnostics, runtime generations and atomic activation; the node canvas and live
-in-editor preview are RG3b. RG4a adds measured exact-descriptor pooling of
-transient attachments with a serial control. To begin in the editor, see
-[Start customizing the renderer](#start-customizing-the-renderer).
+A render graph lists the passes that turn a World into an image. Every project can
+use the engine's default graph, so you can start from a picture that already works
+and change one shader.
 
-**RG0 plans are contract diagnostics, not executable renderer packages.** They
-do not compile shaders, evaluate scene draw-item coverage, negotiate device
-capabilities or render pixels. Those checks are reported as pending. RG1 builds shader packages; RG2 owns
-Renderer/RHI integration. `DefaultOpaque`, `DefaultMasked` and `RendererStatic`
-identify the qualified static profile described below; arbitrary mesh/material
-compatibility is never inferred from those labels.
+This page is long. Find your task here, then follow its link.
+
+| You want to | Start with |
+| --- | --- |
+| Change a shader and see it in the World | [Edit a graph and shader beside World](#edit-a-graph-and-shader-beside-world) |
+| Change how the World is lit | [Change how the World is lit](#change-how-the-world-is-lit) |
+| Check whether your version is closer to a reference | [Compare an edited graph with the original](editor-workspace.md#compare-an-edited-graph-with-the-original) |
+| Make a graph for your project and choose where it is used | [Start customizing the renderer](#start-customizing-the-renderer) |
+| Know what the default graph draws | [Default clustered deferred lighting](#default-clustered-deferred-lighting) |
+| Add, connect or arrange nodes | [Author pipeline nodes](#author-pipeline-nodes) and [Edit on the canvas](#edit-on-the-canvas) |
+| Write a ray tracing or compute pass | [Execute a triangle ray pipeline](#execute-a-triangle-ray-pipeline) and [Author scene-aware ray shaders](#author-scene-aware-ray-shaders) |
+| Start from a ready-made technique | [Built-in templates](#built-in-templates) |
+| Control rendering from a script or C++ | [Author render scripts](#author-render-scripts-in-the-rendering-workspace) and [Write a render callback in C++](#write-a-render-callback-in-c) |
+| Render diffraction and other wave effects | [Trace scene optical connections](#trace-scene-optical-connections) |
+| Find out why a graph fails | [Mapped diagnostics](#mapped-diagnostics) and [Explain failed pixels](#explain-failed-pixels) |
+| Work without the Editor | [Create a saved graph and import it](#create-a-saved-graph-and-import-it) and [Build explicit shader packages](#build-explicit-shader-packages-rg1) |
+
+Section names with RG0 to RG4 refer to [implementation stages](#implementation-stages-rg0-to-rg4).
+You don't need them to edit a graph.
+
+### Built-in templates
+
+| Technique | Section |
+| --- | --- |
+| Compute path tracing | [Compute ray-tracing template](#use-the-compute-ray-tracing-template) |
+| Many lights | [ReSTIR DI](#use-the-built-in-restir-di-template) and [projected solid angle sampling](#resample-many-area-lights-with-projected-solid-angle-sampling) |
+| Indirect light | [ReSTIR GI](#use-the-built-in-restir-gi-template) and [Guided ReSTIR FG+](#use-the-built-in-guided-restir-fg-template) |
+| Light and material sampling | [Compare light and BSDF sampling with MIS](#compare-light-and-bsdf-sampling-with-mis) |
+| Forward lighting | [Forward-lit template](#use-the-forward-lit-template) |
+
+More templates are described under [Execute a triangle ray pipeline](#execute-a-triangle-ray-pipeline).
 
 ## Edit a graph and shader beside World
 
@@ -13989,6 +14004,28 @@ Staircase2's large emitters light every receiver near them through thirteen cast
 and most of its receivers find blockers. Per-pixel tap rotation costs no more than a
 fixed pattern there: the extra time is the taps themselves, about a third in the search
 and two thirds in the filter.
+
+## Implementation stages (RG0 to RG4)
+
+RG0 implements the offline graph contract in the installable `ludus` host tools.
+It saves reusable graph assets, validates explicit configurations and camera
+output routes, and prints a deterministic serial plan. The same Python backend
+is available to future editor jobs; no Qt or engine checkout is required after
+installation. See [host tools](host-tools.md) for installation and the
+[architecture](../architecture/render-graph-authoring.md) for ownership and later
+stages. RG1 adds explicit offline shader/schema builds and immutable packages,
+using the same CLI/backend. RG2 adds bounded static opaque Renderer admission and
+execution through cooked headers. RG3a adds the editor's Render Graph document, mapped
+diagnostics, runtime generations and atomic activation; the node canvas and live
+in-editor preview are RG3b. RG4a adds measured exact-descriptor pooling of
+transient attachments with a serial control.
+
+**RG0 plans are contract diagnostics, not executable renderer packages.** They
+do not compile shaders, evaluate scene draw-item coverage, negotiate device
+capabilities or render pixels. Those checks are reported as pending. RG1 builds shader packages; RG2 owns
+Renderer/RHI integration. `DefaultOpaque`, `DefaultMasked` and `RendererStatic`
+identify the qualified static profile described below; arbitrary mesh/material
+compatibility is never inferred from those labels.
 
 ## Create a saved graph and import it
 
