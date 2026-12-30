@@ -227,7 +227,7 @@ bool TryMakeSurfaceMap(const HumanTextureImage& normal, const HumanTextureImage&
             texels[(column * RGBA_TEXEL_BYTES) + METALLIC_CHANNEL] = FULL_CODE;
         }
     }
-    outImage = image;
+    outImage = Move(image);
     return true;
 }
 } // namespace

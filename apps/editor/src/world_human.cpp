@@ -550,7 +550,7 @@ bool MakeInitialHumanRecipe(const QString& projectRoot,
             }
         }
     }
-    outRecipe = recipe;
+    outRecipe = Move(recipe);
     outError.clear();
     return true;
 }
