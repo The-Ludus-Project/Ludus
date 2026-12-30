@@ -862,14 +862,14 @@ TEST_CASE("Holding a button changes its fill before the release acts, whatever i
             inoutOption.state.setFlag(QStyle::State_MouseOver, isHovered);
             inoutOption.state.setFlag(QStyle::State_HasFocus, false);
         };
-        if (QPushButton* push = qobject_cast<QPushButton*>(&inoutButton); push != nullptr)
+        if (QPushButton* pushButtonOrNull = qobject_cast<QPushButton*>(&inoutButton); pushButtonOrNull != nullptr)
         {
             QStyleOptionButton option;
-            option.initFrom(push);
-            option.state.setFlag(QStyle::State_On, push->isChecked());
-            option.state.setFlag(QStyle::State_Sunken, push->isDown());
+            option.initFrom(pushButtonOrNull);
+            option.state.setFlag(QStyle::State_On, pushButtonOrNull->isChecked());
+            option.state.setFlag(QStyle::State_Sunken, pushButtonOrNull->isDown());
             setPointer(option);
-            style.drawPrimitive(QStyle::PE_PanelButtonCommand, &option, &painter, push);
+            style.drawPrimitive(QStyle::PE_PanelButtonCommand, &option, &painter, pushButtonOrNull);
         }
         else
         {
