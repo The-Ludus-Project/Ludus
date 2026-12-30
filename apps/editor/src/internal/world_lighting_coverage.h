@@ -33,7 +33,7 @@ struct WorldLightingSummary final
     /// Visible objects whose surface emits.
     foundation::int32 EmissiveObjectCount = 0;
     /// Luminous flux of the emitting surfaces in lumens: pi x luminance x area per emitting side, with an emission map
-    /// counted at its mean, or the requested power of a power-authored emitter.
+    /// counted at its mean, or the requested power once per placement with positive area.
     foundation::float64 EmittedLumens = 0;
     /// Direction the first disabled imported directional light shines along, when HasSunDirection. The importer keeps
     /// a zero-intensity light's authored direction, and a repair aims the sun the same way.

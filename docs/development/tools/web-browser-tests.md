@@ -101,6 +101,99 @@ Integration, because the tests wait for the GPU inside Wasm. The report prints
 the browser version, adapter and assertion count for the
 [GPU coverage ledger](../gpu-coverage-ledger.md). CI does not run this probe.
 
+## RT1 reference parity on WebGPU
+
+Run the geometric reference tracer on a physical adapter with
+`tools/web-reference-parity-probe`. It compiles the [L6 fixture](../../architecture/renderer-systems.md#gpu-compute-reference),
+the CPU oracle and the renderer to Wasm. It uses the production trace and
+reduce recipes and a canvas device with WebGPU forced. The runner checks
+the selected adapter and rejects software fallback.
+
+Build on the Linux shader-tool host with the [browser prerequisites](web-foundation-probe.md).
+The probe is opt-in. Keep the host shader tools enabled during setup.
+
+```sh
+./init.sh --cli web-emscripten-development --preset-only --with-web-probes
+out/host-tools/venv/bin/cmake --preset web-emscripten-development -DLUDUS_BUILD_WEB_REFERENCE_PARITY=ON
+out/host-tools/venv/bin/cmake --build out/build/web-emscripten-development --target ludus_web_reference_parity_probe
+```
+
+On the test machine install the Playwright dependencies above and run the
+following command from the checkout root. To use another Linux or macOS host,
+copy the probe's `index.html`, `index.js` and `index.wasm` together under
+`tools/web-reference-parity-probe/` in the build directory passed to the runner.
+The host needs `ps` for process measurements and a Chromium build with JSPI.
+Set `LUDUS_QA_BROWSER` to select another executable.
+
+```sh
+node tools/web-browser-tests/reference_parity.mjs out/build/web-emscripten-development
+```
+
+The first page substitutes Intel `gen-9` adapter metadata. It requires
+`EnableReferenceRendering` to return `Unsupported` before creating either RT1
+shader and checks that an explicit `CpuOracle` request still succeeds.
+The second page uses the browser's actual metadata. Chromium can withhold
+the device model, so the guard covers the reported Intel family. If either
+vendor or architecture is hidden, the guard cannot identify that family.
+Other compute work and native backends retain their existing admission rules.
+
+On an admitted device the runner requires both pipelines and two raw linear
+8 × 8 captures per traversal, each at 16 samples per pixel. The orthographic
+camera includes the emitter and the receiving wall. Depth 1 uses seed 123
+and depth 4 uses seed 871. The test checks matching scene fingerprints,
+sample counts and zero invalid contributions. The maximum RGB distance is
+0.002 per pixel for emission, direct, indirect and total radiance. Total
+radiance also has an RMS distance limit of 0.0002. A rejection reports no
+pairs and gives no transport coverage. The runner prints the browser version,
+flags, adapter, pipeline creation times and sampled GPU-process peak RSS
+for the [GPU coverage ledger](../gpu-coverage-ledger.md).
+
+### RT1 compilation measurements
+
+On 2026-12-29, Chromium 140.0.7339.186 on a physical Apple M5
+(`apple`, `metal-3`, macOS 26.6 build 25G72, 16 GiB) accepted the full
+435,345-byte trace WGSL at `7873a13fb` (kernel version 27).
+Each measurement launched a fresh browser with `--enable-unsafe-webgpu`,
+waited for module compilation information and timed
+`createComputePipelineAsync` with automatic layout. The diagnostic variants
+replaced the indicated emitted function bodies with zero returns in separate
+copies. They were never dispatched.
+
+| Entry or diagnostic | Pipeline time | Peak GPU process RSS |
+| --- | ---: | ---: |
+| ReduceMain | 544 ms | 122,832 KiB |
+| TraceMain | 43,730 ms | 180,400 KiB |
+| TraceMain without TracePath | 339 ms | 176,880 KiB |
+| Without SampleResampledEmitter | 21,157 ms | 180,528 KiB |
+| Without TraceMediumScattering | 22,131 ms | 180,192 KiB |
+| Without all three EvaluateBsdfAndSpecularLobe bodies | 32,889 ms | 178,288 KiB |
+
+The trace module itself took 92 ms. Reachable path transport dominated
+pipeline time. Removing either resampling or medium scattering roughly halved
+the observed time. These single runs share callees and vary with host load.
+The 50 ms RSS samples cover module and pipeline creation, exclude swap and
+separate driver compiler processes and show no comparable drop in peak RSS.
+
+The [original UHD 620 trials](https://github.com/The-Ludus-Project/Ludus/issues/4324)
+used Chrome 159.0.8154.112, Mesa 26.2.4 on Ubuntu 26.04.1 and kernel
+version 24. Reduce took 73 ms. The GPU process disappeared after 10–18 minutes
+in all three trace attempts, with 5.3 GB resident plus swap last observed
+in two trials. The cause of the trap remains unknown.
+
+The integrated Wasm run at `01409f473` on the same M5 passed 839 assertions,
+including both raw comparisons. The renderer's explicit pipeline layout took
+118 ms for trace and 64.7 ms for reduce after the standalone experiments.
+Compiler caches may have been warm. The 100 ms sampler recorded 31 GPU-process
+RSS readings during the page run, from a baseline of 109,792 KiB to a peak of
+166,416 KiB. The synthetic Intel page passed six assertions with no RT1
+pipeline calls. [#4489](https://github.com/The-Ludus-Project/Ludus/issues/4489)
+tracks the physical Intel check.
+
+The Mac build used Emscripten 7.0.5, Slang 2026.1.2 and a local validator
+lock for a native build of SPIRV-Tools v2025.1.rc1 (`f289d047`). The SDK
+pins a Linux executable. The probe's WGSL matched both measured kernels
+byte for byte. Use the Linux setup above to reproduce with the SDK pin.
+
 ## Browser editor viewport
 
 After building the [browser editor payload](../browser-editor.md), run its actual

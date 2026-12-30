@@ -129,6 +129,37 @@ class WorldReleaseSdkTests(unittest.TestCase):
     def test_release_with_and_without_default_sdk(self):
         self.check_release()
 
+    def test_release_validates_both_profiles_but_ships_only_metal(self):
+        from test_render_graph_authoring import parse_runtime
+
+        def read_graph():
+            with zipfile.ZipFile(self.package() / 'game.zip') as archive:
+                directory = world_release.BOUND_GRAPHS + '/'
+                table = json.loads(archive.read(directory + 'bindings.json'))
+                artifact, = table['artifacts'].values()
+                self.assertEqual(artifact['profiles'], ['metal'])
+                data = archive.read(directory + artifact['runtime'])
+                names = json.loads(archive.read(directory + artifact['names']))
+                self.assertEqual(names['runtime_sha256'], hashlib.sha256(data).hexdigest())
+                graph = parse_runtime(data)
+                self.assertEqual(graph['interface'], artifact['interface_identity'])
+                self.assertEqual(graph.pop('generation'), names['generation'])
+                return graph
+
+        control = read_graph()
+        self.assertEqual(len(control['stages']), 2)
+        self.assertEqual(len(control['recipe_keys']), 1)
+        self.builder.calls.clear()
+        source = json.dumps({**self.builder.value(), 'profiles': ['metal', 'wgsl']})
+        self.manifest.write_text(source)
+        self.assertEqual(read_graph(), control)
+        self.assertEqual({target for target, _, _ in self.builder.calls}, {'metal', 'wgsl'})
+        self.assertEqual(self.manifest.read_text(), source)
+
+        self.manifest.write_text(json.dumps({**self.builder.value(), 'profiles': ['wgsl']}))
+        with self.assertRaisesRegex(ToolingError, 'Add "metal"'):
+            self.package()
+
     @unittest.skipUnless(os.environ.get('LUDUS_RG1_SLANG'), 'set LUDUS_RG1_SLANG to the pinned slangc')
     def test_real_slang_compiler(self):
         self.builder.runner.stop()

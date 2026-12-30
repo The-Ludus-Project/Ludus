@@ -68,6 +68,7 @@ bool ExerciseInstalledPhysicalCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
 bool ExerciseInstalledCameraVisibility() noexcept;
+bool ExerciseInstalledCameraComposition() noexcept;
 bool ExerciseInstalledSequencer() noexcept;
 bool ExerciseInstalledAnimation() noexcept;
 bool ExerciseInstalledAnimationCodec() noexcept;
@@ -306,6 +307,10 @@ int main()
     if (ExerciseInstalledCameraVisibility() == false)
     {
         return 117;
+    }
+    if (ExerciseInstalledCameraComposition() == false)
+    {
+        return 118;
     }
     if (ExerciseInstalledSequencer() == false)
     {

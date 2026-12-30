@@ -34,14 +34,14 @@ central document well, and **tool windows** dock around it (see
 
 | Document | Purpose |
 | --- | --- |
-| Start Page | New/Open and recent projects while no project is open |
+| Start Page | New, Open, sample projects and recent projects while no project is open |
 | World | 2D/3D placement, game-owned entities/components, typed fields, references, shared history/save/recovery and trusted preview |
 | Render Graph | The open render-graph package: its source tree beside the node **Canvas** and the validated **Plan**, with **Open Source** for the Code workspace ([render-graph authoring](render-graph-authoring.md)) |
 | Code | Any project text file as a code tab: shared buffer, atomic save, external-change conflicts, crash recovery and the code status bar ([code editor](code-editor.md)) |
 | Project Settings | One readable column (at most about 110 characters wide, left-aligned) of **Project** (name, folder, engine, components), **Build** (profile, setup status chip with its check details and Check/Repair actions, Build and run/Stop, collapsible build and launch details) and **Rendering resolution** sections sharing one left-aligned label column; values can be selected and copied, and **Save settings** is the page's primary action, enabled once something changed |
 | Scripts | Project-owned script and sequence drafts |
 | Audio | Content selection, definitions, save and preview |
-| Configuration | Independent offline configuration preview and preference editing |
+| Configuration | Select a setting, edit **Value** and press Enter or choose **Apply preference**. Save the preferences when ready. This offline preview leaves the running game unchanged. |
 
 | Tool window | Purpose |
 | --- | --- |
@@ -95,7 +95,8 @@ default. When the project has no default graph, it uses the built-in graph.
 **Render Graphs** groups files by their containing directory. Expand a folder
 to open a graph. Search matches the full relative path and expands matching
 folders. Clear the search to restore the previous expansion state. Graphs at
-the project root appear directly under **Render Graphs**.
+the project root appear directly under **Render Graphs**. When no document
+matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
@@ -498,12 +499,17 @@ the repository's MIT license, like the rest of Ludus.
 
 ## Recent projects
 
-The **Welcome** work area shows recent projects only when no project is open.
+From the **Start Page**, create a project, open an existing project or choose
+**Open Sample** to explore a writable copy. Recent projects appear below these
+actions when no project is open.
 The **File → Recent Projects** menu remains available while authoring. Double-click
-an entry or choose **Open Selected**. The editor remembers ten successful opens
+an entry, select it and press Enter, or choose **Open Selected**. The editor remembers ten successful opens
 across restarts, including command-line and newly created projects. Missing paths
 are labelled; a failed open preserves the current project. **Clear Recent Projects**
 clears history without deleting projects. Recents no longer reserve a dock column.
+The Start Page hides World Lists until a project opens. If you close the panel
+yourself, reopen it from **Window → World Lists**.
+
 On the Start Page, projects that cannot open sit under one quiet **Missing (N)** row
 that starts closed, so stale paths never push a working project down the list. Click
 it, or press Enter on it, to list them (each keeps its Missing chip); **Remove Missing**
@@ -678,7 +684,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Render Preview). The **Window** menu lists every tool window with a check mark
   to show or hide it.
 - **Window → Reset Window Layout** restores the default documents-first
-  arrangement, all toolbars and the tool-window arrangement above, sized for
+  arrangement, contextual toolbars and the tool-window arrangement above, sized for
   the current window (Properties takes about a fifth of the width, 260 to 360 px;
   the World's hierarchy keeps 260 px and the viewport takes the rest). The
   project resources open at about a fifth of the height; a diagnostics tab
@@ -724,22 +730,25 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   the column never elides "Message". The Code column is hidden while no visible
   row has a code. A details pane under the table shows the selected description
   only when its row cannot: multi-line or elided descriptions.
-- **Toolbars** share the menus' commands in one row that stays the same on every
-  document tab, so switching tabs never moves a button. Groups, in workflow order:
-  Standard holds File (Open, Save) and History (Undo, Redo). **Play and Build** holds the
+- **Toolbars** share their commands with the menus. Standard holds Open, Save,
+  Undo, Redo and **Find Command**. Use Find Command to search across menus
+  without knowing which one to open. **Play and Build** holds the
   Play group, then the Build group. The Play group is **Play** (or **Live Play**), the
   one toolbar command drawn in the accent so it reads first, then **Pause** and
   **Resume**, which take turns in one place (Pause is shown, disabled, until a Live Play
   session runs; Resume replaces it while the session is paused), then **Stop**. The Build
   group is one **Build Game** split button: the button builds, and its arrow lists
   **Build and Launch** and **Build & Debug in RAD** (plus **Build and Run Without a
-  Window** on macOS). Render Graph holds Validate, a
-  **Compile Shaders** split button whose arrow offers Build & Preview, a **Live Preview**
-  toggle that keeps an accent edge while it is on, and an icon-only Cancel; these act on the current
-  graph document from any tab, including the World that previews it. The Live Play
-  Session group (Step, Fast-forward, Reload Code) is the only contextual
-  group: it is shown last, after every other group, and only while a Live Play session is
-  running or paused, so its appearing moves nothing. Each command's verb is distinct:
+  Window** on macOS).
+- **Render Graph** appears when a graph or its code is visible, including in a
+  split view, and while a graph job is pending or running. It contains Validate,
+  **Compile Shaders** (open its arrow for Build & Preview), **Live Preview** and
+  Cancel. Use **View → Toolbars → Always Show Render Graph** to keep these tools
+  on other tabs. The editor remembers this choice on close. **Window → Reset
+  Window Layout** returns to automatic display. **View → Shader Tools** groups
+  Shader Explorer, Algorithm Library, Used By and Target Code.
+- **Live Play Session** shows Step, Fast-forward and Reload Code while the game
+  runs or is paused.
 
   | Button | What it does |
   |---|---|
@@ -751,7 +760,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   | **Compile Shaders** | Compiles the render graph's shaders into `out/render-graph`. Game code is not built. |
 
   Toolbar buttons use short labels; tooltips say what each does. The primary
-  commands (Open, Save, Play or Live Play, Stop, Build Game) and the Render Graph
+  commands (Open, Save, Find Command, Play or Live Play, Stop, Build Game) and the Render Graph
   group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
   icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
@@ -882,6 +891,11 @@ panel and its emission direction in the viewport.
 
 The same menu adds a [First Person Player](#explore-from-a-first-person-player)
 for exploring the scene from a saved spawn.
+
+**Add World Preset → Kit Assembly** lists the assemblies of the
+[construction kits](village-construction-kit.md) installed in the project. Choosing one
+adds and selects all its pieces in one undo step. Without an installed kit, the
+menu points to **Tools → Environment Packs…**.
 
 Choose **Add World Preset → Add Terrain…** or right-click the World
 viewport and choose **Add Terrain…**. The Terrain panel opens beside the
@@ -1598,6 +1612,10 @@ can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
 
+To send the remaining edges to a shader,
+[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+in World Data.
+
 ### Place a voxel grid
 
 1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the
@@ -2240,17 +2258,17 @@ keeps the window and its draft open.
 | Ctrl+M (Control+Shift+M on macOS) | Tab Moves Focus on or off: Tab leaves code editors instead of indenting |
 | F1 | Keyboard Shortcuts help |
 
-Two keymap profiles ship: **Ludus** (the house layout, Ctrl+K opens the command
-palette) and **VS Code** (Ctrl+Shift+P opens the palette and Ctrl+K is free for
-chords). The editor asks which to use on first run and remembers the choice; you
-can change it and override individual bindings later.
+**Tools → Options → General → Keyboard shortcuts** lets you switch between
+**Ludus** (default, Ctrl+K for the command palette) and **VS Code**
+(Ctrl+Shift+P, leaving Ctrl+K free for chords). Choose **OK** to apply the
+profile and remember it for future sessions. On macOS use Command for Ctrl.
 
 **Window → Reopen Closed Document** opens the tab in the active group with its
 draft intact. Repeat the command to step back through recent closes in the
 current project session.
 
-The **Command Palette** (Ctrl/Cmd+K) searches every menu command by name with fuzzy
-matching: letters must appear in order, and consecutive letters, word starts and
+**Find Command** opens the **Command Palette**. Click a result to run it.
+Search letters must appear in order. Consecutive letters, word starts and
 short names rank higher. The matched letters are shown in bold, and each row
 shows the command's menu and shortcut. A command that is not available now is
 shown dimmed after the available ones and cannot run. **Run Command in Context**
@@ -2265,6 +2283,12 @@ menu or toolbar therefore appears in the palette and the F1 list with its label,
 shortcut and availability.
 
 ### Keyboard focus and contrast
+
+In **Tools → Options → General**, select **Always use high contrast** for
+stronger edges and focus rings, or **Always reduce motion** to skip animations.
+Clear either choice to follow your system. **OK** applies the choices and
+remembers them. The environment variables `LUDUS_HIGH_CONTRAST` and
+`LUDUS_REDUCE_MOTION` take priority when set to 1 or 0.
 
 Every control shows keyboard focus with the same accent ring (2 logical px, 3 in
 high contrast): buttons, fields, combo and spin boxes and tabs turn their edge
@@ -5928,6 +5952,8 @@ the frozen camera, and saves the linear mean as a `.lurgcap` file with a PNG
 beside it. The preview and PNG use the captured ray pass's ToneMap curve and
 exposure multiplier when it has a ToneMap. It needs a project graph in the
 viewport. Maximum depth, traversal and comparison describe RT1 and are disabled.
+To check a number instead of an image, [save a baseline](render-graph-authoring.md#save-and-compare-a-baseline);
+it can link this capture's `comparison.json`.
 
 The **Graph** list chooses what the capture renders. **Viewport output**, the
 default, is what the viewport currently draws, and the line below names it, for
@@ -7848,7 +7874,10 @@ using the same absolute `XDG_CONFIG_HOME` override as local development.
 ## Script assets and behavior debugging
 
 The Scripts tab reads project-owned text and bounded structured-sequence assets
-from `ludus.scripts.json`. Save, Cook and Build/Reload are explicit operations.
+from `ludus.scripts.json`. Choose a script to reveal the editing tools.
+Expand **Debugger and Play Capture** for breakpoints, stepping, inspection
+and replay. It opens automatically when Play starts with a script selected
+or a script pauses. Save, Cook and Build/Reload are explicit operations.
 Inspect, source/node breakpoints and step controls use the existing out-of-process
 GameHost channel; partial script ticks block native reload. See the
 [S5 workflow and acceptance](../architecture/behavior-s5.md) for the SDK-only sample,

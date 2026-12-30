@@ -1,15 +1,87 @@
-"""Controls for source attribution in an offline DXC listing."""
+"""Controls for shader debug attribution, execution and validation evidence."""
 
 import importlib.util
+import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 FIXTURE = Path(__file__).resolve().parents[2] / 'tests/sdk_consumer/shader_debug/qualify.py'
 SPEC = importlib.util.spec_from_file_location('capture_shader_debug_qualification', FIXTURE)
 qualify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(qualify)
+VALIDATION = importlib.util.spec_from_file_location('capture_vulkan_validation', FIXTURE.with_name('validate_vulkan.py'))
+validation = importlib.util.module_from_spec(VALIDATION)
+with patch.dict(sys.modules, qualify=qualify):
+    VALIDATION.loader.exec_module(validation)
+
+
+class VulkanValidationTests(unittest.TestCase):
+    def test_only_the_dispatch_descriptor_range_error_qualifies(self):
+        error = b'Validation Error: [ VUID-vkCmdDispatch-None-06935 ]\n'
+        wrong = error.replace(b'None', b'uniformBuffers')
+        self.assertEqual(validation.validation_result(0, b'', 0, error * 2)['status'], 'verified')
+        for control, misuse in (
+            (b'', b'out of bounds'),
+            (b'', wrong),
+            (b'', error.replace(b'Error', b'Warning')),
+            (b'', error + wrong),
+            (b'', error + b'Validation Error: missing ID'),
+            (wrong, error),
+            (b'out-of-bounds', error),
+        ):
+            with self.subTest(control=control, misuse=misuse):
+                self.assertNotEqual(validation.validation_result(0, control, 0, misuse)['status'], 'verified')
+        self.assertEqual(validation.validation_result(1, b'', 0, error)['status'], 'producer failed')
+
+    def test_detached_report_requires_the_dispatch_error_and_successful_children(self):
+        expected = 'VUID-vkCmdDispatch-storageBuffers-06936'
+        error = f'Validation Error: [ {expected} ] | MessageID = 0x1234\n'.encode()
+        wrong = error.replace(b'vkCmdDispatch', b'vkCmdDraw')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ordinary = root / 'off'
+            trace = ordinary / 'trace'
+            native = trace / 'frame.renderdoc'
+            native.mkdir(parents=True)
+            (native / 'frame.rdc').write_bytes(b'fixture')
+            (trace / 'frame.manifest.json').write_bytes(qualify.capture.encode({
+                'format': 'ludus-graphics-capture', 'version': 2, 'backend': 'Vulkan', 'tool': 'RenderDoc',
+                'session': 1, 'request': 1, 'requestedFrame': 4, 'capturedFrame': 5, 'artifact': native.name}))
+            (ordinary / qualify.SOURCE.name).write_bytes(qualify.SOURCE.read_bytes())
+            for name in ('shader.spv', 'listing.txt', 'result.json', 'execution.u32le', 'execution.log'):
+                (ordinary / name).write_bytes(b'fixture')
+            qualify.pack_trace(ordinary, {'worker': 'fixture'}, ordinary / 'shader.spv')
+
+            for case, misuse, exit_code, status in (
+                ('expected', error, 0, 'verified'),
+                ('draw', wrong, 0, 'unexpected validation error'),
+                ('crash', error, -11, 'producer failed'),
+            ):
+                output = root / case
+                arguments = ['validate_vulkan.py', 'worker', str(FIXTURE), str(ordinary), str(output),
+                             '--vulkaninfo', 'vulkaninfo']
+                variants = [[{'artifact': data.hex()}] for data in (b'fixture', b'misuse')]
+                processes = [subprocess.CompletedProcess([], 0, validation.LAYER.encode(), b''),
+                             subprocess.CompletedProcess([], 0, b'', b''),
+                             subprocess.CompletedProcess([], exit_code, misuse, b'')]
+                with self.subTest(case=case), patch.object(sys, 'platform', 'linux'), patch.object(sys, 'argv', arguments), \
+                        patch.object(validation, 'worker_variants', side_effect=variants), \
+                        patch.object(subprocess, 'run', side_effect=processes):
+                    self.assertEqual(validation.main(), 0 if status == 'verified' else 1)
+                    detached = output / 'detached'
+                    qualify.capture.verify(detached)
+                    evidence = detached / 'evidence/validation'
+                    report = json.loads((evidence / 'report.json').read_bytes())
+                    self.assertEqual(report['status'], status)
+                    self.assertEqual((evidence / 'misuse.log').read_bytes(), misuse + b'\n')
+                    observed = expected.replace('vkCmdDispatch', 'vkCmdDraw') if case == 'draw' else expected
+                    self.assertEqual(report['misuseErrorIds'], [observed])
+                    self.assertEqual(report['controlErrorIds'], [])
 
 
 class ShaderDebugEvidenceTests(unittest.TestCase):

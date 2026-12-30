@@ -7734,7 +7734,9 @@ TEST_CASE("Undoing deletion of the last imported entity restores its viewport fr
     QTimer::singleShot(0, []() {
         QMessageBox* confirmationOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(confirmationOrNull != nullptr);
-        confirmationOrNull->button(QMessageBox::Yes)->click();
+        QPushButton* removeOrNull = confirmationOrNull->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+        REQUIRE(removeOrNull != nullptr);
+        removeOrNull->click();
     });
     deleteOrNull->trigger();
     REQUIRE(QTest::qWaitFor([&world]() { return world.CanUndo() == true; }, TIMEOUT_MILLISECONDS) == true);
@@ -11648,7 +11650,9 @@ TEST_CASE("The selected World viewport renders its authored Atmosphere entity",
     QTimer::singleShot(0, &world, []() {
         QMessageBox* confirmationOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         REQUIRE(confirmationOrNull != nullptr);
-        confirmationOrNull->button(QMessageBox::Yes)->click();
+        QPushButton* removeOrNull = confirmationOrNull->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+        REQUIRE(removeOrNull != nullptr);
+        removeOrNull->click();
     });
     deleteOrNull->trigger();
     REQUIRE(waitFor([&]() {

@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -132,6 +132,7 @@ set_target_properties(ludus_graphics_renderer PROPERTIES EXPORT_NAME GraphicsRen
 target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
     include/ludus/graphics/renderer/cpu_ray.hpp
     include/ludus/graphics/renderer/cpu_graph.hpp
+    include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -203,6 +204,16 @@ if(EMSCRIPTEN)
     # tens-of-KiB RenderGraphPrograms temporaries during compilation, as Resources does.
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
+# Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
+set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
+target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
+    FILES include/ludus/graphics/renderer/world_boundaries.hpp)
+target_link_libraries(ludus_world_boundaries PUBLIC Ludus::FoundationGeometry Ludus::GraphicsRenderer Ludus::WorldData)
+ludus_apply_project_defaults(ludus_world_boundaries)
+install(TARGETS ludus_world_boundaries EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 # Keep the World session, extraction and publication dependencies local to hosts that prepare collections.
 add_library(ludus_world_preparation STATIC src/world_preparation.cpp)
 add_library(Ludus::WorldPreparation ALIAS ludus_world_preparation)
@@ -445,11 +456,13 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/scene_query_case_checks.cpp tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
+        tests/scene_query_case_checks.cpp tests/environment_sampling_checks.cpp tests/mixed_query_oracle.cpp
+        tests/reference_path_replay.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/environment_sampling/main_shaders"
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")
     ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
@@ -513,6 +526,7 @@ if(LUDUS_BUILD_TESTS)
     # Direct reference backend objects satisfy the RHI archive's backend symbols before
     # its native device objects are considered. Production renderer/RHI sources compile once.
     add_executable(ludus_renderer_tests
+        tests/graph_executors_tests.cpp
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
@@ -528,6 +542,7 @@ if(LUDUS_BUILD_TESTS)
         tests/render_graph_pool_tests.cpp
         tests/result_readback_tests.cpp
         tests/scene_shader_tests.cpp
+        tests/environment_sampling_table_tests.cpp
         tests/scene_query_oracle_tests.cpp
         tests/analytic_surface_tests.cpp tests/bounded_field_tests.cpp tests/voxel_query_tests.cpp tests/voxel_bounds_tests.cpp
         tests/scene_edge_hit_tests.cpp
@@ -575,7 +590,7 @@ if(LUDUS_BUILD_TESTS)
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
-    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
+    target_link_libraries(ludus_renderer_tests PRIVATE Ludus::GameplayPhysics Ludus::GraphicsRenderer Ludus::GraphicsTerrain ludus_rhi_reference_backend ludus_rhi_reference_device
         ludus_renderer_test_oracles
         Ludus::FoundationStrings Ludus::FoundationContainers Ludus::FoundationThreadingProfiling
         Ludus::FoundationTime Ludus::Resources Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::SceneSource ludus_test_files
@@ -604,6 +619,15 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_reference_material_tests)
     add_test(NAME ludus_reference_material_tests COMMAND ludus_reference_material_tests)
     set_tests_properties(ludus_reference_material_tests PROPERTIES LABELS "unit;renderer;build-contract")
+
+    # Evaluated screens as World Data elements, checked against visibility without a device (#4217).
+    add_executable(ludus_world_boundary_tests tests/world_boundary_tests.cpp)
+    target_include_directories(ludus_world_boundary_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    target_link_libraries(ludus_world_boundary_tests PRIVATE Ludus::WorldBoundaries Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_world_boundary_tests)
+    ludus_enable_test_exceptions(ludus_world_boundary_tests)
+    add_test(NAME ludus_world_boundary_tests COMMAND ludus_world_boundary_tests)
+    set_tests_properties(ludus_world_boundary_tests PROPERTIES LABELS "unit;renderer" TIMEOUT 60)
 
     add_executable(ludus_reference_fiber_tests tests/reference_fiber_tests.cpp)
     target_link_libraries(ludus_reference_fiber_tests PRIVATE Ludus::GraphicsRenderer Catch2::Catch2WithMain)
@@ -645,14 +669,14 @@ if(LUDUS_BUILD_THREADING_BENCHMARK AND NOT EMSCRIPTEN)
         Ludus::GraphicsRenderer Ludus::FoundationContainers Ludus::FoundationThreadingProfiling Ludus::FoundationTime Ludus::Resources)
     ludus_apply_project_defaults(ludus_static_lighting_benchmark)
 endif()
+# The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
+# Share the cold capture and per-case budgets with the editor's reference tests.
+set(renderer_test_reference_cold_gpu_timeout_seconds 180)
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Software-adapter shader preparation belongs to correctness qualification.
     # Sanitizer allocation interception also affects the driver's compiler;
     # give that cold work room without changing warm-frame or numerical checks.
     set(renderer_test_cold_gpu_timeout_seconds 120)
-    # The monolithic reference kernel takes 111 s even with Mesa's bounded-JIT CI profile.
-    # Share the cold capture and per-case budgets with the editor's reference tests.
-    set(renderer_test_reference_cold_gpu_timeout_seconds 180)
     set(renderer_test_case_timeout_seconds 300)
     if(LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN)
         # Hosted runners differ by up to three times on the same case. Batch 52253218714 spent 300 s on the
@@ -666,7 +690,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
-        tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
+        tests/work_item_records.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
         tests/render_graph_planar_mask_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
         tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
@@ -674,9 +698,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         PROPERTIES COMPILE_DEFINITIONS
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     set_target_properties(ludus_graphics_renderer PROPERTIES
-        LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}"
         LUDUS_REFERENCE_TEST_CASE_TIMEOUT_SECONDS "${renderer_test_case_timeout_seconds}")
 endif()
+set_target_properties(ludus_graphics_renderer PROPERTIES
+    LUDUS_REFERENCE_TEST_COLD_TIMEOUT_SECONDS "${renderer_test_reference_cold_gpu_timeout_seconds}")
 if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
     add_executable(ludus_native_float64_tests tests/native_float64_tests.cpp)
@@ -1770,7 +1795,7 @@ endif()
 
 if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_executable(ludus_wave_graph_tests tests/wave_tracing_graph_tests.cpp tests/wave_scene_graph_tests.cpp)
-    target_link_libraries(ludus_wave_graph_tests PRIVATE Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
+    target_link_libraries(ludus_wave_graph_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
         Ludus::FoundationStrings Ludus::FoundationFilesystem Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_wave_graph_tests)
     ludus_enable_test_exceptions(ludus_wave_graph_tests)
@@ -3149,8 +3174,20 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
             "LUDUS_RG3_SCENE_QUERY_V2_${configuration_definition}_DIRECTORY=\"${scene_query_v2_package_directory}\"")
     endforeach()
-    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_scene_query_tests.cpp)
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/work_item_records.cpp
+        tests/render_graph_scene_query_tests.cpp)
     target_include_directories(ludus_render_graph_ray_tests PRIVATE "${scene_query_v2_source}/main_shaders")
+    # Environment importance sampling (issue 3278): SampleLight draws and densities against the CPU distribution. The CPU
+    # kernel test runs the same package (build_cpu_ray_kernels.py).
+    set(environment_sampling_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/environment_sampling")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/environment_sampling"
+        "${environment_sampling_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_environment_sampling
+        MANIFEST "${environment_sampling_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    cmake_path(GET rg2_environment_sampling_RUNTIME_PACKAGE PARENT_PATH environment_sampling_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_ENVIRONMENT_SAMPLING_DIRECTORY=\"${environment_sampling_package_directory}\"")
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_environment_sampling_tests.cpp)
     # Mixed mesh, sphere and plane scene (issue 3684): one integrator source cooked once per scene_query_providers list.
     # Triangles declares no analytic provider, so its graph must reject the scene.
     set(mixed_query_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query")
@@ -3419,7 +3456,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         "endif()\n")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${render_graph_template_labels_file}")
     add_executable(ludus_graph_workgroup_tests tests/graph_workgroup_tests.cpp)
-    target_link_libraries(ludus_graph_workgroup_tests PRIVATE Ludus::GraphicsRenderer
+    target_link_libraries(ludus_graph_workgroup_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_graph_workgroup_tests)
     ludus_enable_test_exceptions(ludus_graph_workgroup_tests)

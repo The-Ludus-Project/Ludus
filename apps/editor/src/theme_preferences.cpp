@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QMainWindow>
+#include <QSettings>
 #include <QStyleHints>
 
 #include <iterator>
@@ -17,6 +18,23 @@ namespace
 {
 using foundation::int32;
 using foundation::usize;
+
+const QString MOTION_KEY = QStringLiteral("appearance/reduceMotion");
+const QString CONTRAST_KEY = QStringLiteral("appearance/highContrast");
+
+ThemePreferences& GetSavedRequests()
+{
+    // World list painting can ask for these colours. Read disk only once per editor process.
+    static ThemePreferences preferences = []() {
+        const QSettings settings;
+        return ThemePreferences
+        {
+            .IsReducedMotion = settings.value(MOTION_KEY, false).toBool(),
+            .IsHighContrast = settings.value(CONTRAST_KEY, false).toBool(),
+        };
+    }();
+    return preferences;
+}
 
 /// Effects Qt animates or fades; each is turned off while motion is reduced.
 constexpr Qt::UIEffect ANIMATED_EFFECTS[] = {
@@ -75,9 +93,26 @@ ThemePreferences ReadSystemThemePreferences()
     return system;
 }
 
+ThemePreferences GetSavedThemePreferences()
+{
+    return GetSavedRequests();
+}
+
+void SaveThemePreferences(ThemePreferences preferences)
+{
+    QSettings settings;
+    settings.setValue(MOTION_KEY, preferences.IsReducedMotion);
+    settings.setValue(CONTRAST_KEY, preferences.IsHighContrast);
+    GetSavedRequests() = preferences;
+}
+
 ThemePreferences GetThemePreferences()
 {
-    return ResolveThemePreferences(ReadSystemThemePreferences(),
+    ThemePreferences system = ReadSystemThemePreferences();
+    const ThemePreferences requests = GetSavedRequests();
+    system.IsReducedMotion = system.IsReducedMotion == true || requests.IsReducedMotion == true;
+    system.IsHighContrast = system.IsHighContrast == true || requests.IsHighContrast == true;
+    return ResolveThemePreferences(system,
                                    ParseEnvironmentOverride(qgetenv(REDUCE_MOTION_VARIABLE)),
                                    ParseEnvironmentOverride(qgetenv(HIGH_CONTRAST_VARIABLE)));
 }

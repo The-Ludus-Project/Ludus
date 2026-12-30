@@ -24,6 +24,7 @@ struct StyleLayer final
     usize CppSection = 0;
     usize CommonSection = 0;
     StyleProperty Base;
+    Array<StyleBinding>* BindingsOrNull = nullptr;
 };
 
 [[nodiscard]] Status RejectStyle(FormatStyle& inoutStyle, StyleProperty property, std::string_view repair) noexcept;
