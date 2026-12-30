@@ -535,6 +535,9 @@ add_subdirectory(third_party/miniaudio)
 # miniaudio dependency; it does not depend on Platform/RHI/Input/Text. It builds
 # for both native and web targets (same production renderer; design section 1).
 add_subdirectory(modules/audio)
+if(NOT EMSCRIPTEN)
+    add_subdirectory(modules/audio/midi)
+endif()
 add_subdirectory(third_party/yyjson)
 add_subdirectory(modules/foundation/parsing)
 add_subdirectory(modules/tooling/shader_compiler)
@@ -644,6 +647,9 @@ add_subdirectory(modules/content/procedural/architecture)
 # Stored-block PNG encoder shared by the human exporter and sequence capture.
 add_subdirectory(modules/content/png)
 add_subdirectory(modules/content/procedural/character)
+add_subdirectory(modules/content/garment_format)
+add_subdirectory(modules/content/procedural/garment)
+add_subdirectory(modules/physics/garment)
 # Persistent procedural generation cache store on Content's file adapter (P1).
 add_subdirectory(modules/content/procedural/storage)
 # Scene cooker (pbrt-reference-v1). The library builds for every target; its
@@ -669,6 +675,7 @@ add_subdirectory(modules/runtime/resources)
 # so it is available to both native and browser configures; the native GameHost
 # runtime library and the loader live under the native branch below.
 add_subdirectory(modules/runtime/game_api)
+add_subdirectory(modules/runtime/lifecycle)
 add_subdirectory(modules/runtime/property_binding)
 add_subdirectory(modules/runtime/render_variables)
 add_subdirectory(modules/runtime/render_callbacks)
@@ -792,7 +799,7 @@ add_subdirectory(apps/device_player)
 
 # Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND
-        (LUDUS_BUILD_EDITOR OR (LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))))
+        (LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (LUDUS_SLANG_COMPILER AND LUDUS_BUILD_SMOKE_APP)))
     add_subdirectory(examples/character-demo)
 endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
@@ -904,7 +911,7 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent PlanFormat RegionTiles)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter GarmentFormat ProceduralGarment PhysicsGarment ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent PlanFormat RegionTiles)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
@@ -926,7 +933,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
+    foreach(_component Midi Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -1000,7 +1007,7 @@ if(NOT APPLE AND NOT WIN32)
     endif()
 endif()
 ludus_sdk_register_dependency(yyjson "0.10.0" "MIT" bundled)
-ludus_sdk_register_dependency(miniaudio "0.11.23" "MIT-0" bundled)
+ludus_sdk_register_dependency(miniaudio "0.11.26" "MIT-0" bundled)
 ludus_sdk_register_dependency(stb_image "2.30" "MIT-or-Unlicense" bundled)
 ludus_sdk_register_dependency(MikkTSpace "3e895b49d05ea07e4c2133156cfa94369e19e409" "Zlib" bundled)
 ludus_sdk_register_dependency(xxHash "0.8.3" "BSD-2-Clause" bundled)

@@ -42,4 +42,30 @@ constexpr foundation::usize SCREEN_BYTES = foundation::usize{64} * 1024;
     };
     return graphics::renderer::TryBuildPlanarMask(input, outMask) == geometry::GeometryStatus::Success;
 }
+/// The World rectangle presets, in local metres. Expected visibility is independent of the contour traversal.
+[[nodiscard]] inline bool BuildRectangle(bool isPlate, graphics::renderer::PlanarMask& outMask) noexcept
+{
+    constexpr foundation::usize NODE_COUNT = 3;
+    constexpr foundation::float64 PLATE_WIDTH = 0.2;
+    constexpr foundation::float64 PLATE_HEIGHT = 0.14;
+    constexpr foundation::float64 WIDTH = 0.1;
+    constexpr foundation::float64 HEIGHT = 0.06;
+    const foundation::StaticArray<Node, NODE_COUNT> nodes = {{
+        {
+            .Id = 1,
+            .Operation = isPlate == true ? Operation::Rectangle : Operation::Plane,
+            .Width = PLATE_WIDTH,
+            .Height = PLATE_HEIGHT,
+        },
+        { .Id = 2, .Operation = Operation::Rectangle, .Width = WIDTH, .Height = HEIGHT },
+        { .Id = NODE_COUNT, .Operation = Operation::Difference, .First = 0, .Second = 1 },
+    }};
+    const geometry::PlanarConstruction input =
+    {
+        .Nodes = {nodes.GetData(), NODE_COUNT},
+        .Root = NODE_COUNT - 1,
+        .MaxBytes = SCREEN_BYTES,
+    };
+    return graphics::renderer::TryBuildContourMask(input, outMask) == geometry::GeometryStatus::Success;
+}
 } // namespace ludus::testing::screens

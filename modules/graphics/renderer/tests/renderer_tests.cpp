@@ -1,6 +1,7 @@
 #include "../src/internal/environment_data.h"
 #include "../src/internal/foliage.h"
 #include "../src/internal/half_float.h"
+#include "../src/internal/light_cluster_texture.h"
 #include "../src/internal/reference_data.h"
 #include "foliage_fixture.h"
 #include "internal/lifecycle.h"
@@ -26,6 +27,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/physics/interactive_tree.h>
 #include <ludus/graphics/renderer/foliage.hpp>
+#include <ludus/graphics/renderer/lighting_layout.h>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -1717,6 +1719,92 @@ TEST_CASE("L5 conservative clusters preserve lights, boundaries and overflow", "
     CHECK(clusters.Assignments == 8); // Cone pruning must not miss transparent recipients.
 }
 
+TEST_CASE("L5 texture overflow masks retain exact ordered membership and legacy fallback", "[renderer][l5]")
+{
+    constexpr float32 GRID_EXTENT = 8;
+    constexpr usize KIND_COUNT = 3;
+    constexpr float32 LIGHT_RANGE = .1F;
+    rr::LightClusterDescription description;
+    description.Bounds = {{0, 0, 0}, {GRID_EXTENT, GRID_EXTENT, GRID_EXTENT}};
+    // Sources arrive in descending order. Two thirds reach the first cell only, as mixed point and spot lights; the
+    // rest are outside the grid.
+    StaticArray<rr::DirectLight, rr::MAX_DIRECT_LIGHTS> lights;
+    const auto reachesFirstCell = [](usize sourceId) { return sourceId % KIND_COUNT != 0; };
+    for (usize i = 0; i < lights.GetSize(); ++i)
+    {
+        rr::DirectLight& light = lights[i];
+        light.SourceId = lights.GetSize() - i;
+        light.Kind = light.SourceId % KIND_COUNT == 1 ? rr::LightKind::Point : rr::LightKind::Spot;
+        light.Position = reachesFirstCell(light.SourceId) == true ? math::Vector3{.5F, .5F, .5F}
+                                                                  : math::Vector3{GRID_EXTENT + 1, 0, 0};
+        light.Range = LIGHT_RANGE;
+    }
+    // A directional light reaches every cell without overflowing the others.
+    lights[0].Kind = rr::LightKind::Directional;
+    rr::LightClusters inspection;
+    rr::LightClusters texture;
+    const auto build = [&](usize count) {
+        REQUIRE(rr::BuildLightClusters(description, lights.GetData(), count, inspection) == rhi::RasterStatus::Ready);
+        REQUIRE(rr::internal::BuildLightClusterTexture(description, lights.GetData(), count, texture) ==
+                rhi::RasterStatus::Ready);
+        CHECK(texture.Count == inspection.Count);
+        CHECK(texture.OverflowCells == inspection.OverflowCells);
+        CHECK(texture.Assignments == inspection.Assignments);
+        CHECK(std::memcmp(texture.Counts, inspection.Counts, sizeof(texture.Counts)) == 0);
+        for (usize i = 0; i < texture.Count; ++i)
+        {
+            CHECK(texture.Lights[i].SourceId == inspection.Lights[i].SourceId);
+        }
+    };
+    build(lights.GetSize());
+    CHECK(texture.OverflowCells == 1);
+    CHECK(inspection.Texels[0] == rr::CLUSTER_OVERFLOW_TAG);
+    CHECK(inspection.Texels[1] <= rr::CLUSTERED_LIGHT_COUNT);
+    CHECK(texture.Texels[0] == rr::CLUSTER_OVERFLOW_TAG);
+    CHECK(texture.Texels[1] == rr::CLUSTER_OVERFLOW_MASK_TAG);
+    for (usize i = 0; i < texture.Count; ++i)
+    {
+        const uint64 sourceId = texture.Lights[i].SourceId;
+        CHECK(sourceId == i + 1);
+        const uint8 byte = texture.Texels[rr::CLUSTER_TEXEL_BYTES + i / rr::CLUSTER_MASK_BYTE_BITS];
+        const bool hasLight = (byte & (1U << (i % rr::CLUSTER_MASK_BYTE_BITS))) != 0;
+        CHECK(hasLight == (reachesFirstCell(sourceId) == true || sourceId == lights.GetSize()));
+    }
+    // Every other cell keeps the payload that older shaders and the inspection API read.
+    CHECK(std::memcmp(texture.Texels + rr::CLUSTER_CELL_BYTES,
+                      inspection.Texels + rr::CLUSTER_CELL_BYTES,
+                      sizeof(texture.Texels) - rr::CLUSTER_CELL_BYTES) == 0);
+
+    // A cell that every light reaches gains nothing from a mask, at the index list's capacity or past it.
+    for (rr::DirectLight& light : lights)
+    {
+        light.Kind = rr::LightKind::Directional;
+    }
+    for (const usize count : {usize{rr::CLUSTER_CELL_BYTES}, usize{rr::CLUSTER_CELL_BYTES + 1}, lights.GetSize()})
+    {
+        CAPTURE(count);
+        build(count);
+        CHECK((texture.OverflowCells != 0) == (count > rr::CLUSTER_CELL_BYTES));
+        CHECK(std::memcmp(texture.Texels, inspection.Texels, sizeof(texture.Texels)) == 0);
+    }
+    // One light outside the cell makes the subset strict, so the smallest overflow gets a mask.
+    lights[0].Kind = rr::LightKind::Point;
+    lights[0].Position = {GRID_EXTENT + 1, 0, 0};
+    build(rr::CLUSTER_CELL_BYTES + 1);
+    CHECK(texture.OverflowCells == 0);
+    build(rr::CLUSTER_CELL_BYTES + 2);
+    CHECK(texture.OverflowCells == sizeof(texture.Counts));
+    CHECK(texture.Texels[1] == rr::CLUSTER_OVERFLOW_MASK_TAG);
+
+    // Failure preserves the previous output.
+    lights[1].SourceId = lights[0].SourceId;
+    const rr::LightClusters preserved = texture;
+    CHECK(rr::internal::BuildLightClusterTexture(description, lights.GetData(), lights.GetSize(), texture) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(texture.OverflowCells == preserved.OverflowCells);
+    CHECK(std::memcmp(texture.Texels, preserved.Texels, sizeof(texture.Texels)) == 0);
+}
+
 TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer][terrain]")
 {
     Session session;
@@ -2600,17 +2688,23 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
     CHECK(viewport.Render(session.Surface, earlier) == rhi::RasterStatus::InvalidDescription);
     rhi::FrameInfo closed;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, closed) == rhi::DeviceStatus::InvalidState);
+    CHECK(viewport.HasOpenFrame() == false);
     rhi::reference::Submission = rhi::RasterStatus::CapacityExceeded;
     rhi::SubmissionToken partial;
     CHECK(partial.IsNull());
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
     rhi::FrameInfo frameInfo;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::Ready);
+    CHECK(viewport.HasOpenFrame() == true);
+    // A retry that is refused again keeps the same frame.
+    CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == true);
     rhi::reference::Completed = rhi::reference::Submitted;
     rhi::reference::Submission = rhi::RasterStatus::Ready;
     // Retry closes exactly the owned frame, preserves the recording failure and
     // publishes completion for any accepted partial work; no false image success.
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == false);
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::InvalidState);
     rhi::reference::Completed = rhi::reference::Submitted;
     REQUIRE(viewport.Poll() == rhi::RasterStatus::Ready);

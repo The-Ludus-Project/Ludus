@@ -3582,7 +3582,7 @@ bool ComposeWorldScene(const RenderScene& authored,
         }
         if (surface.Kind == rr::AnalyticSurfaceKind::PlanarMask)
         {
-            version = math::Max(version, format::VERSION_25);
+            version = math::Max(version, surface.Mask.SegmentCount != 0 ? format::VERSION_26 : format::VERSION_25);
         }
     }
     stream << version << static_cast<uint32>(meshCount) << static_cast<uint32>(materialCount)
@@ -3874,6 +3874,16 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             if (surface.Kind != rr::AnalyticSurfaceKind::PlanarMask)
             {
+                continue;
+            }
+            if (surface.Mask.SegmentCount != 0)
+            {
+                stream << uint32{0} << uint32{surface.Mask.IsOccupiedAtInfinity} << surface.Mask.SegmentCount;
+                for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+                {
+                    const format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                    stream << edge.BeginU << edge.BeginV << edge.EndU << edge.EndV;
+                }
                 continue;
             }
             // format::PlanarMaskRecord; an end that the mask does not have is zero.

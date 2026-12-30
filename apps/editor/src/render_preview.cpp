@@ -18,6 +18,7 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 #include <ludus/foundation/time/time.hpp>
 
+#include <ludus/foundation/base/assert.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/scalar.hpp>
@@ -55,6 +56,10 @@ constexpr int32 NAVIGATION_STATE_VERSION = 2;
 constexpr float32 MINIMUM_ORBIT_RADIUS_WORLD = 0.000001F;
 /// Minimum interval between statistics overlay refreshes, so the text stays readable.
 constexpr int64 STATISTICS_REFRESH_MILLISECONDS = 250;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+/// Extent of the surface that the RHI requires of a device shared with Qt. Nothing draws to it.
+constexpr uint32 SHARED_SURFACE_PIXELS = 8;
+#endif
 /// Nanoseconds per millisecond, for GPU timestamp durations.
 constexpr float64 NANOSECONDS_PER_MILLISECOND = 1000000.0;
 constexpr float64 METRES_PER_KILOMETRE = 1000.0;
@@ -915,7 +920,6 @@ bool RenderPreview::beginResourceRestart() noexcept
     mPreparedFrameIdentity = {};
     mSubmittedFrameIdentity = {};
     mIsAwaitingProducer = false;
-    mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
     mNeedsResourceRestart = false;
     mPreparationFailure.clear();
@@ -989,6 +993,16 @@ bool RenderPreview::Start()
     return false;
 #endif
 }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void RenderPreview::disableSurfacePresentation(const rhi::FrameTarget& extent) noexcept
+{
+    rhi::FrameTarget target = extent;
+    target.ShouldPresentToSurface = false;
+    const rhi::DeviceStatus targeted = rhi::SetFrameTarget(Device_, Surface_, target);
+    LUDUS_ASSERT(targeted == rhi::DeviceStatus::Ready, "The device was just admitted at this extent");
+    static_cast<void>(targeted);
+}
+#endif
 bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
@@ -1000,8 +1014,8 @@ bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
     const rhi::DeviceStatus started = rhi::CreateNativeDevice({ .Name = "Ludus shared editor viewport", .Version = 1 },
                                                               native,
                                                               description,
-                                                              8,
-                                                              8,
+                                                              SHARED_SURFACE_PIXELS,
+                                                              SHARED_SURFACE_PIXELS,
                                                               Device_,
                                                               Surface_);
     if (started != rhi::DeviceStatus::Ready)
@@ -1012,6 +1026,7 @@ bool RenderPreview::AdmitDevice(const rhi::NativeDeviceDescription& native)
         Q_EMIT Failed(Status_);
         return false;
     }
+    disableSurfacePresentation({ .Width = SHARED_SURFACE_PIXELS, .Height = SHARED_SURFACE_PIXELS });
     mIsStarting = false;
     OwnsDevice_ = true;
     ++mDeviceSerial;
@@ -1050,6 +1065,7 @@ bool RenderPreview::AdmitOffscreenDevice()
         Q_EMIT Failed(Status_);
         return false;
     }
+    disableSurfacePresentation({ .Width = headless.Width, .Height = headless.Height });
     mIsStarting = false;
     OwnsDevice_ = true;
     ++mDeviceSerial;
@@ -1814,10 +1830,28 @@ bool RenderPreview::IsPausedForPlay() const noexcept
 {
     return mIsHostingPlay == true || mIsPlayingElsewhere == true;
 }
+void RenderPreview::SetMonitorSubmissionOpen(bool isOpen) noexcept
+{
+    if (mIsMonitorSubmissionOpen == isOpen)
+    {
+        return;
+    }
+    mIsMonitorSubmissionOpen = isOpen;
+    if (isOpen == true)
+    {
+        BeginGpuCapture();
+    }
+    else
+    {
+        EndGpuCapture();
+    }
+}
 bool RenderPreview::HasOpenViewportSubmission() const noexcept
 {
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
-    return mIsRasterSubmissionOpen == true || (mResources.Get() != nullptr && mResources->ShadowFrame.IsOpen() == true);
+    return mIsMonitorSubmissionOpen == true ||
+           (mResources.Get() != nullptr &&
+            (mResources->Viewport.HasOpenFrame() == true || mResources->ShadowFrame.IsOpen() == true));
 #else
     return false;
 #endif
@@ -2502,7 +2536,6 @@ void RenderPreview::resetFrames() noexcept
     mSubmittedFrameIdentity = {};
     mCompletedFrameIdentity = {};
     mIsAwaitingProducer = false;
-    mIsRasterSubmissionOpen = false;
     mFramePump.SetProducerPending(false);
 }
 bool RenderPreview::TakeFrame(rr::ViewportFrame& outFrame, rr::ViewportImage& outImage) noexcept
@@ -2784,22 +2817,23 @@ void RenderPreview::Tick()
         }
         return;
     }
-    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true)
+    if (ready == rhi::DeviceStatus::Ready && mResources.Get() != nullptr && mResources->Viewport.HasOpenFrame() == true)
     {
-        if (mIsRasterSubmissionOpen == false)
-        {
-            return;
-        }
-        // RasterViewport retains recording when completion admission is full.
-        // Retry that owned frame before lifetime service or new setup work.
+        // The viewport owns the open frame: retry its close before lifetime service or new setup work.
         mProducer = {};
         const rhi::RasterStatus retried = mResources->Viewport.Render(Surface_, mProducer);
-        rhi::DeviceInfo after;
-        if (rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true)
+        if (mResources->Viewport.HasOpenFrame() == true)
         {
             return;
         }
-        mIsRasterSubmissionOpen = false;
+        if (retried == rhi::RasterStatus::CapacityExceeded)
+        {
+            // The refusal that left the frame open also refused its draws, so the closed frame published
+            // nothing. Keep the last image and draw the view again on the next tick.
+            mFramePump.SetProducerPending(false);
+            mFramePump.Wake();
+            return;
+        }
         if (retried != rhi::RasterStatus::Ready)
         {
             fail(QStringLiteral("GPU viewport submission failed. World edits are preserved."));
@@ -2808,6 +2842,11 @@ void RenderPreview::Tick()
         NotifyGpuProfileSubmission();
         mIsAwaitingProducer = true;
         mFramePump.SetProducerPending(true);
+        return;
+    }
+    if (ready == rhi::DeviceStatus::Ready && device.FrameOpen == true)
+    {
+        // Another producer on this device owns the open frame and retries it.
         return;
     }
 #    if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
@@ -3040,14 +3079,16 @@ void RenderPreview::Tick()
     mSubmittedWorldLighting.SubmittedTicks = time::NowTicks();
 #    endif
     const rhi::RasterStatus rendered = mResources->Viewport.Render(Surface_, mProducer);
+    if (mResources->Viewport.HasOpenFrame() == true)
+    {
+        // A refused submission reports its own status, such as CapacityExceeded. The next tick retries the close.
+        mFramePump.SetProducerPending(true);
+        return;
+    }
     if (rendered == rhi::RasterStatus::NotReady || rendered == rhi::RasterStatus::Pending)
     {
-        rhi::DeviceInfo after;
-        mIsRasterSubmissionOpen =
-            rhi::GetDeviceInfo(Device_, after) == rhi::DeviceStatus::Ready && after.FrameOpen == true;
-        mFramePump.SetProducerPending(mIsRasterSubmissionOpen);
-        if (rendered == rhi::RasterStatus::NotReady && mIsRasterSubmissionOpen == false && mHasPendingFrame == true &&
-            HasCurrentSceneFrame() == false)
+        mFramePump.SetProducerPending(false);
+        if (rendered == rhi::RasterStatus::NotReady && mHasPendingFrame == true && HasCurrentSceneFrame() == false)
         {
             // Both images are leased, this one by a frame of an earlier scene that no viewport took, as while
             // one holds its shown image. Return it, or the current scene never gets an image to draw into.

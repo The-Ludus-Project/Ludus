@@ -120,3 +120,65 @@ TEST_CASE("Settings preview isolates pending swatches and saves a single undoabl
     sourceOrNull->setPlainText(QString::fromUtf8(saved));
     CHECK(messageOrNull->text().contains(QStringLiteral("rejected")) == false);
 }
+
+TEST_CASE("Settings preview names failures in the variant and language that are not on screen", "[editor][ui]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString path = directory.filePath(QStringLiteral("test.ui.json"));
+    REQUIRE(QFile::copy(QStringLiteral(LUDUS_SETTINGS_FIXTURE), path) == true);
+    QWidget owner;
+    QDialog* dialogOrNull = ludus::editor::OpenUiSourceOrNull(owner, path);
+    REQUIRE(dialogOrNull != nullptr);
+    QPlainTextEdit* sourceOrNull = dialogOrNull->findChild<QPlainTextEdit*>(QStringLiteral("uiSource"));
+    QComboBox* variantOrNull = dialogOrNull->findChild<QComboBox*>(QStringLiteral("uiVariant"));
+    QPushButton* pickOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("uiPick"));
+    QPushButton* saveOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("uiSave"));
+    QLabel* messageOrNull = dialogOrNull->findChild<QLabel*>(QStringLiteral("uiMessage"));
+    REQUIRE(sourceOrNull != nullptr);
+    REQUIRE(variantOrNull != nullptr);
+    REQUIRE(pickOrNull != nullptr);
+    REQUIRE(saveOrNull != nullptr);
+    REQUIRE(messageOrNull != nullptr);
+    const QString original = sourceOrNull->toPlainText();
+    const auto revise = [&original](const QString& before, const QString& after) {
+        REQUIRE(original.count(before) == 1);
+        return QString(original).replace(before, after);
+    };
+    const QString highContrast = QStringLiteral("Switch to High contrast");
+    const QString expandedRejected = QStringLiteral("Expanded · de rejected");
+
+    // The shipped document passes in every view.
+    CHECK(messageOrNull->text().contains(highContrast) == false);
+    CHECK(messageOrNull->text().contains(QStringLiteral("rejected")) == false);
+    CHECK(messageOrNull->text().contains(QStringLiteral("theme.")) == false);
+
+    // A color that fails only in the hidden variant is reported, and is still the author's to save.
+    sourceOrNull->setPlainText(revise(QStringLiteral("[0, 24, 60]"), QStringLiteral("[255, 255, 255]")));
+    CHECK(messageOrNull->text().contains(highContrast + QStringLiteral(" · #101 theme.focused")) == true);
+    CHECK(messageOrNull->text().contains(QStringLiteral("Select Shared focused and preview a repair")) == true);
+    saveOrNull->click();
+    CHECK(ReadSource(path) == sourceOrNull->toPlainText().toUtf8());
+    CHECK(messageOrNull->text().contains(highContrast) == true);
+    variantOrNull->setCurrentIndex(1);
+    CHECK(messageOrNull->text().contains(QStringLiteral("#101 theme.focused")) == true);
+    CHECK(messageOrNull->text().contains(QStringLiteral("Switch to")) == false);
+    variantOrNull->setCurrentIndex(0);
+
+    // The title, prompt and headings sit on the panel surface, not on a button.
+    sourceOrNull->setPlainText(revise(QStringLiteral("[18, 29, 42]"), QStringLiteral("[250, 250, 250]")));
+    CHECK(messageOrNull->text().contains(QStringLiteral("theme.surface")) == true);
+    CHECK(messageOrNull->text().contains(QStringLiteral("Edit surface or text in themes.harbor")) == true);
+
+    // Disabled fills have no swatch scope, so the message names the field to edit.
+    sourceOrNull->setPlainText(revise(QStringLiteral("[62, 70, 79]"), QStringLiteral("[250, 250, 250]")));
+    CHECK(messageOrNull->text().contains(QStringLiteral("Edit disabled or text in themes.harbor")) == true);
+
+    // A translation that no longer fits is reported while the source language stays editable.
+    sourceOrNull->setPlainText(
+        revise(QStringLiteral("Darstellung der Bedienelemente"), QStringLiteral("Darstellung ").repeated(9)));
+    CHECK(messageOrNull->text().contains(expandedRejected) == true);
+    CHECK(pickOrNull->isEnabled() == true);
+    sourceOrNull->setPlainText(original);
+    CHECK(messageOrNull->text().contains(expandedRejected) == false);
+}

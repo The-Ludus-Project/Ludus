@@ -49,6 +49,14 @@ class DiskSpaceTests(unittest.TestCase):
         failed = init_preflight.check_disk_space(self.root, disk_usage=usage(1))
         self.assertIn(f"at least {init_preflight.MINIMUM_FREE_GIGABYTES} GB", failed.message)
 
+    def test_guides_state_the_enforced_thresholds(self):
+        documentation = Path(__file__).resolve().parents[2] / "docs"
+        for guide in ("wiki/getting-started/install.md", "development/building.md"):
+            text = (documentation / guide).read_text(encoding="utf-8")
+            for gigabytes in (init_preflight.MINIMUM_FREE_GIGABYTES, init_preflight.RECOMMENDED_FREE_GIGABYTES):
+                with self.subTest(guide=guide, gigabytes=gigabytes):
+                    self.assertRegex(text, rf"\b{gigabytes} GB\b")
+
     def test_measures_the_out_volume_even_before_out_exists(self):
         seen = []
 

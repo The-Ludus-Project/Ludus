@@ -649,6 +649,7 @@ TEST_CASE("RG2 a frame whose submission cannot be reserved stays owned and its r
     rhi::FrameInfo frame;
     CHECK(rhi::GetFrameInfo(fixture.Device, fixture.Surface, frame) == rhi::DeviceStatus::Ready);
     // The graph keeps the open frame: device work refuses until the close is retried.
+    CHECK(fixture.Graph.HasOpenFrame() == true);
     CHECK(fixture.Graph.Resize(96, 64) == rhi::RasterStatus::InvalidState);
     CHECK(fixture.Graph.Render(fixture.Surface, 96, 64, completion) == rhi::RasterStatus::CapacityExceeded);
     CHECK(rhi::GetFrameInfo(fixture.Device, fixture.Surface, frame) == rhi::DeviceStatus::Ready);
@@ -656,6 +657,7 @@ TEST_CASE("RG2 a frame whose submission cannot be reserved stays owned and its r
     // The retry closes exactly the owned frame without encoding again and keeps the recording failure.
     CHECK(fixture.Graph.Render(fixture.Surface, 96, 64, completion) == rhi::RasterStatus::CapacityExceeded);
     CHECK(rhi::GetFrameInfo(fixture.Device, fixture.Surface, frame) == rhi::DeviceStatus::InvalidState);
+    CHECK(fixture.Graph.HasOpenFrame() == false);
     CHECK(rhi::reference::Draws == 0);
     rhi::reference::Completed = rhi::reference::Submitted;
     CHECK(fixture.Graph.GetOutputSceneRevision() == 0);

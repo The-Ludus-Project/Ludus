@@ -686,6 +686,12 @@ each stage:
    a draft release, uploads the archives and then the manifest, and publishes
    the release.
 
+The release notes list `Project-Change:` lines and merged pull requests since the
+closest earlier published SDK in the commit's history. They are read from Git, and
+a failure to read them is a warning in the notes and the log, not a failed
+publication. AGENTS.md says
+[when to write a `Project-Change:` line](../../AGENTS.md#record-changes-that-projects-must-follow).
+
 The workflow names no platform or flavor. `ludus_tools/published_sdk.py`
 lists them, and generated project CI reads the same module.
 

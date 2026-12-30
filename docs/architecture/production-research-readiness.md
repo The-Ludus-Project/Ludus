@@ -23,9 +23,9 @@ as a record. Read the linked issues for current state.
 
 Each decision still needs its end-to-end proof.
 
-- **Production:** trials with people who are new to Ludus, in
-  [#1609](https://github.com/The-Ludus-Project/Ludus/issues/1609). The
-  [starter and second-app evidence](playable-world-workflow.md#starter-and-second-app-evidence)
+- **Production:** people new to Ludus going from **New Project** to a
+  standalone app, in [#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656).
+  The [starter and second-app evidence](playable-world-workflow.md#starter-and-second-app-evidence)
   covers macOS on Metal without participants.
 - **Research:** two independent opacity runs on a physical GPU, in
   [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). The repaired

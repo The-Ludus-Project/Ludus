@@ -1,12 +1,10 @@
 #include "internal/frame_presenter.h"
-#include "internal/game_frame.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/input/actions.h>
-#include <ludus/input/key.h>
 #include <ludus/input/keyboard_event.h>
 #include <ludus/platform/keyboard_sink.h>
 #include <ludus/platform/native_window.h>
@@ -33,148 +31,6 @@ using ludus::foundation::uint64;
     return value < 0 ? 0 : (value > 1 ? 1 : static_cast<float64>(value));
 }
 } // namespace
-FramePresenter::~FramePresenter() noexcept
-{
-    Stop();
-}
-void FramePresenter::Stop() noexcept
-{
-    if (mWindow)
-    {
-        mWindow->DetachKeyboardSink();
-    }
-    // Renderer state is released while its device is alive. The device borrows the window's native target,
-    // so it is destroyed next; that retires its primary surface.
-    mWorld.Stop();
-    mFrames.Reset();
-    mIsTrackingFrames = false;
-    mWorldFrames = 0;
-    mSurfacePresentedFrames = 0;
-    if (mHasDevice == true)
-    {
-        static_cast<void>(graphics::rhi::DestroyDevice(mDevice));
-        mHasDevice = false;
-    }
-    mDevice = {};
-    mSurface = {};
-    mIsDeviceReady = false;
-    mIsWorldStarted = false;
-    mWindow.Reset();
-}
-RunResult FramePresenter::Start(Presentation mode, bool shouldDrawWorld) noexcept
-{
-    if (mInput.IsValid() == false || mWindow.Get() != nullptr || mHasDevice == true)
-    {
-        return RunResult::Internal;
-    }
-    if (shouldDrawWorld == true && mode != Presentation::Headless && WorldRaster::IsAvailable() == false)
-    {
-        LUDUS_LOG_ERROR(LOG_PRESENTER, "this GameHost build has no Engine Raster World presentation for this platform");
-        return RunResult::RenderingUnavailable;
-    }
-    mShouldDrawWorld = shouldDrawWorld;
-    constexpr input::Binding bindings[] = {
-        { .Action = 0, .PhysicalKey = input::Key::KeyA },
-        { .Action = 0, .PhysicalKey = input::Key::ArrowLeft },
-        { .Action = 1, .PhysicalKey = input::Key::KeyD },
-        { .Action = 1, .PhysicalKey = input::Key::ArrowRight },
-        { .Action = 2, .PhysicalKey = input::Key::Space },
-    };
-    if (mInput.ReplaceBindings({bindings}) != input::BindingStatus::Ok)
-    {
-        return RunResult::Internal;
-    }
-    if (mode == Presentation::Headless)
-    {
-        return RunResult::Ok;
-    }
-    platform::WindowManager manager;
-    if (manager.Initialize({}) == false || manager.CreateWindow(
-                                               {
-                                                   .Name = "Ludus game",
-                                                   .Width = game_api::GAME_WINDOW_WIDTH,
-                                                   .Height = game_api::GAME_WINDOW_HEIGHT,
-                                               },
-                                               mWindow) == false)
-    {
-        mWindow.Reset();
-        return RunResult::WindowUnavailable;
-    }
-    return startOnWindow();
-}
-RunResult FramePresenter::startOnWindow() noexcept
-{
-    attachKeyboardSink();
-    RunResult started = startDevice();
-    if (started == RunResult::Ok && mShouldDrawWorld == true)
-    {
-        // A hosted window reports when the Editor shows and returns each World frame (ADR 0028).
-        mIsTrackingFrames = mFrames.Start(mWindow->GetNativeWindowInfo().HostedSurfaceOrNull);
-        if (mIsTrackingFrames == false)
-        {
-            LUDUS_LOG_ERROR(LOG_PRESENTER, "the hosted window cannot report when its World frames are shown");
-            started = RunResult::RenderingUnavailable;
-        }
-    }
-    if (started != RunResult::Ok)
-    {
-        // Keep the first error; release the window that the failed device start left behind.
-        Stop();
-    }
-    return started;
-}
-RunResult FramePresenter::startDevice() noexcept
-{
-    namespace rhi = graphics::rhi;
-    rhi::DeviceDescription description;
-    if (mShouldDrawWorld == true)
-    {
-        // The same portable Raster budgets the Editor's World viewport and the first-person player admit.
-        description.Required.PortableRaster = true;
-        description.Storage.ResourceBytes = graphics::renderer::RASTER_WORLD_RESOURCE_BYTES;
-        description.Storage.HostBytes = graphics::renderer::RASTER_WORLD_HOST_BYTES;
-    }
-    const rhi::DeviceStatus created = rhi::CreateDevice(
-        {
-            .Name = "Ludus GameHost",
-            .Version = 1,
-        },
-        mWindow->GetNativeWindowInfo(),
-        description,
-        mDevice,
-        mSurface);
-    if (created != rhi::DeviceStatus::Ready && created != rhi::DeviceStatus::Pending)
-    {
-        // A rejected or failed start publishes no handles, so there is no device to destroy.
-        mDevice = {};
-        mSurface = {};
-        return RunResult::RenderingUnavailable;
-    }
-    mHasDevice = true;
-    mIsDeviceReady = created == rhi::DeviceStatus::Ready;
-    return RunResult::Ok;
-}
-bool FramePresenter::pollDeviceReady(RunResult& outResult) noexcept
-{
-    namespace rhi = graphics::rhi;
-    outResult = RunResult::Ok;
-    if (mIsDeviceReady == true)
-    {
-        return true;
-    }
-    rhi::DeviceInfo info;
-    const rhi::DeviceStatus status = rhi::GetDeviceInfo(mDevice, info);
-    if (status == rhi::DeviceStatus::Ready)
-    {
-        mIsDeviceReady = true;
-        return true;
-    }
-    if (status != rhi::DeviceStatus::Pending)
-    {
-        outResult = RunResult::RenderingUnavailable;
-    }
-    return false;
-}
 void FramePresenter::attachKeyboardSink() noexcept
 {
     mWindow->AttachKeyboardSink(
@@ -237,10 +93,13 @@ RunResult FramePresenter::Present(const game_api::RenderParams& render) noexcept
     {
         return RunResult::Ok;
     }
-    RunResult startup = RunResult::Ok;
-    if (pollDeviceReady(startup) == false)
+    if (mIsDeviceReady == false)
     {
-        return startup;
+        const RunResult startup = advanceStartup();
+        if (startup != RunResult::Ok || mIsDeviceReady == false)
+        {
+            return startup;
+        }
     }
     namespace rhi = graphics::rhi;
     const game_api::RenderParams& clear = mClearDigest == 0 ? render : mClearConfiguration;
@@ -341,18 +200,23 @@ RunResult FramePresenter::SubmitWorld(ludus::foundation::BorrowedView<const grap
     {
         return RunResult::Ok;
     }
-    RunResult startup = RunResult::Ok;
-    if (pollDeviceReady(startup) == false)
+    if (mShouldDrawWorld == false)
     {
-        return startup;
+        return RunResult::RenderingUnavailable;
     }
-    if (mIsWorldStarted == false)
+    const bool isStarting = mLifecycle.GetState() == lifecycle::State::Starting;
+    if (isStarting == true)
     {
-        mWorld.Start(mDevice);
-        mIsWorldStarted = true;
+        const RunResult startup = advanceStartup();
+        if (startup != RunResult::Ok || mLifecycle.GetState() != lifecycle::State::Ready)
+        {
+            return startup;
+        }
     }
+    // The final startup poll already prepared this extent. Later resizes belong to the live renderer.
     const platform::NativeWindowInfo window = mWindow->GetNativeWindowInfo();
-    const rhi::RasterStatus prepared = mWorld.Prepare(window.Width, window.Height);
+    const rhi::RasterStatus prepared =
+        isStarting == true ? rhi::RasterStatus::Ready : mWorld.Prepare(window.Width, window.Height);
     if (prepared == rhi::RasterStatus::Pending || prepared == rhi::RasterStatus::NotReady)
     {
         return RunResult::Ok;

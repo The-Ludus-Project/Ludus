@@ -62,6 +62,7 @@ ludus_editor_detector_sweep
 ludus_editor_document_core_tests
 ludus_editor_environment_pack_tests
 ludus_editor_geometry_tests
+ludus_editor_graph_display_tests
 ludus_editor_problem_report_tests
 ludus_editor_reference_window_layout
 ludus_editor_scene_publication
@@ -89,6 +90,7 @@ ludus_filesystem_persistence_fault_tests
 ludus_filesystem_tests
 ludus_filesystem_watch_fault_tests
 ludus_first_person_device_tests
+ludus_first_person_prompt_tests
 ludus_first_person_response_analysis
 ludus_first_person_view_tests
 ludus_first_person_walking_tests
@@ -130,6 +132,8 @@ ludus_human_population_tests
 ludus_human_wardrobe
 ludus_input_alloc_tests
 ludus_input_tests
+ludus_lifecycle_consumer
+ludus_lifecycle_forbidden_dependency
 ludus_link_session_tests
 ludus_localization_cooker
 ludus_localization_release
@@ -137,6 +141,7 @@ ludus_localization_tests
 ludus_logging_exit_without_shutdown_asynchronous
 ludus_logging_exit_without_shutdown_synchronous
 ludus_math_alloc_tests
+ludus_midi_tests
 ludus_mobile_play_tests
 ludus_mobile_session_tests
 ludus_network_core_tests

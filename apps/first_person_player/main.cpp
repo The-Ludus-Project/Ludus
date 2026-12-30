@@ -12,6 +12,7 @@
 #include "player_render_text.h"
 #include "player_renderer.h"
 #include "player_route.h"
+#include "player_scene.h"
 #include "player_sky_control.h"
 #include "player_sky_protocol.h"
 #include "player_voxel_record.h"
@@ -116,6 +117,7 @@ struct Controls final
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
+    bool IsPointerCaptured = false;
 };
 constexpr input::ActionId INTERACT_ACTION = 0;
 constexpr input::Binding INTERACT_BINDINGS[] = {
@@ -154,6 +156,11 @@ void ResetControls(void* context, input::ResetReason reason, const input::FocusB
     controls.ShouldJump = false;
     controls.ShouldCapture = false;
     controls.ShouldRelease = false;
+    // Cocoa gives the pointer back itself when the window loses focus.
+    if (baseline.Focused == false)
+    {
+        controls.IsPointerCaptured = false;
+    }
 }
 // The keyboard sink borrows Controls, including on a failed frame or a cancelled launch.
 struct InputAttachment final
@@ -288,9 +295,10 @@ void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::Relativ
 }
 
 /// Time the current view and save its last frame. After a walk plan, that view is where the walk ended.
-[[nodiscard]] bool RunRasterTrial(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface) noexcept
+[[nodiscard]] bool
+RunRasterTrial(PlayerWorld& inoutWorld, rhi::SurfaceHandle surface, const rr::ViewDescription& view) noexcept
 {
-    if (inoutRenderer.MeasureRaster(surface, gRasterTrialDirectory) == false)
+    if (inoutWorld.Renderer.MeasureRaster(surface, gRasterTrialDirectory, inoutWorld.Scene, view) == false)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
                         "Raster trial failed. Use a visible window, an empty output directory "
@@ -671,6 +679,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint64 trialFocusStart = 0;
     uint32 firstWorldFrame = 0;
     DoorPrompt prompt = DoorPrompt::None;
+    PlayerPrompt titlePrompt;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     uint32 nextSwitchFixtureFrame = 0;
     DoorwayTransition transition;
@@ -780,16 +789,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (controls.ShouldCapture == true)
         {
-            if (native.System == platform::WindowSystem::Cocoa && inoutWindow.TryCaptureRelativePointer() == false)
+            if (native.System == platform::WindowSystem::Cocoa)
             {
-                LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                controls.IsPointerCaptured = inoutWindow.TryCaptureRelativePointer();
+                if (controls.IsPointerCaptured == false)
+                {
+                    LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                }
             }
             controls.ShouldCapture = false;
         }
         if (controls.ShouldRelease == true)
         {
             inoutWindow.ReleaseRelativePointer();
+            controls.IsPointerCaptured = false;
             controls.ShouldRelease = false;
+        }
+        if (hasPresented == true)
+        {
+            titlePrompt.ShowControls(native, controls.IsPointerCaptured);
         }
         input::RelativePointerMotion motion = inoutWindow.TakeRelativePointerMotion();
         if (isPaused == true || wasPaused == true)
@@ -835,8 +853,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (gWalk.GetOutcome() != WalkOutcome::Walking)
                 {
                     const bool hasReached = FinishWalk(world.EyeWorld);
+                    // No time passes, so this is the view that the last frame drew.
+                    rr::ViewDescription lastView;
                     return FinishAmbience(ambience) == true && FinishVoxels(world.Simulation.Voxels) == true &&
-                           (gRasterTrialDirectory.empty() == true || RunRasterTrial(world.Renderer, surface) == true) &&
+                           (gRasterTrialDirectory.empty() == true ||
+                            (world.BuildView({ .Width = width, .Height = height }, 0, lastView) == true &&
+                             RunRasterTrial(world, surface, lastView) == true)) &&
                            hasReached == true;
                 }
             }
@@ -997,7 +1019,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                                        : DoorPrompt::None;
             if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
             {
-                ShowDoorPrompt(native, nextPrompt);
+                titlePrompt.Show(native, nextPrompt);
                 if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
                 {
                     LUDUS_LOG_INFO(LOG_PLAYER,
@@ -1061,7 +1083,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     controls.ShouldJump = false;
                     prompt = DoorPrompt::None;
                     promptedDoorwayOrNull = nullptr;
-                    ShowDoorPrompt(native, DoorPrompt::None);
+                    titlePrompt.Show(native, DoorPrompt::None);
                     LUDUS_LOG_INFO(LOG_PLAYER,
                                    "Entered World {} at spawn {}.",
                                    inoutActive->GetIdentity(),
@@ -1076,7 +1098,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     }
                     continue;
                 }
-                ShowDoorPrompt(native, DoorPrompt::Repair);
+                titlePrompt.Show(native, DoorPrompt::Repair);
             }
             simulationSeconds = static_cast<float64>(world.Simulation.GetElapsedTicks()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
@@ -1148,6 +1170,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 .PresentationSeconds = elapsed,
                 .SimulationSeconds = static_cast<float64>(world.Simulation.GetTick() - previousTick) * TICK_SECONDS,
             });
+        rr::ViewDescription view;
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
             hasFlickerChange == true || hasGeometryChange == true || isResized == true || hasPresented == false ||
             world.EyeWorld != priorEyeWorld ||
@@ -1155,7 +1178,6 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
         {
-            rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
@@ -1187,7 +1209,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (updated == rhi::RasterStatus::Ready)
                 {
                     prompt = DoorPrompt::None;
-                    ShowDoorPrompt(native, prompt);
+                    titlePrompt.Show(native, prompt);
                     if (shouldVerifyRoute == true)
                     {
                         LUDUS_LOG_INFO(LOG_PLAYER, "Pickup prompt cleared at frame {}.", frames);
@@ -1255,7 +1277,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (gRasterTrialDirectory.empty() == false && gWalk.IsEnabled() == false)
         {
-            return RunRasterTrial(world.Renderer, surface);
+            return RunRasterTrial(world, surface, view);
         }
         world.RenderLogic.OnPresented(world.Renderer);
         transition.OnPresented();

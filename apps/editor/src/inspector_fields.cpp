@@ -1547,23 +1547,76 @@ void ColourSwatch::SetDisplayColour(const QColor& display)
     float64 green = 0;
     float64 blue = 0;
     ConvertDisplayToLinearColour(display, red, green, blue);
-    const QVector<QPair<QLineEdit*, float64>> channels{{&mRed, red}, {&mGreen, green}, {&mBlue, blue}};
-    for (const QPair<QLineEdit*, float64>& channel : channels)
+    writeFieldTexts({FormatInspectorNumber(red), FormatInspectorNumber(green), FormatInspectorNumber(blue)});
+}
+
+QStringList ColourSwatch::getFieldTexts() const
+{
+    return {mRed.text(), mGreen.text(), mBlue.text()};
+}
+
+void ColourSwatch::writeFieldTexts(const QStringList& texts)
+{
+    if (texts == getFieldTexts())
     {
-        const QString text = FormatInspectorNumber(channel.second);
-        channel.first->setText(text);
-        Q_EMIT channel.first->textEdited(text);
+        return;
+    }
+    const QVector<QLineEdit*> fields{&mRed, &mGreen, &mBlue};
+    LUDUS_ASSERT(texts.size() == fields.size());
+    for (qsizetype index = 0; index < fields.size(); ++index)
+    {
+        fields.at(index)->setText(texts.at(index));
+        Q_EMIT fields.at(index)->textEdited(texts.at(index));
     }
     Q_EMIT Picked();
 }
 
+// Arc's theme picker offers a grey grid and recolours the window around it while the author drags, so the colour is
+// judged where it will be used. World Properties keeps the full picker and adopts only the preview in place. Thanks to
+// Design Spells, "Colorless color picker in Arc", Spell 018, 0.5 to 4.2 s:
+// https://designspells.com/spells/colorless-color-picker-in-arc
 void ColourSwatch::chooseColour()
 {
+    mHasPreviewedPick = false;
+    mHasAcceptedPick = false;
+    Q_EMIT PickStarted();
     const QColor initial = GetDisplayColour();
+    const QStringList original = getFieldTexts();
     QColorDialog* picker = new QColorDialog(initial.isValid() == true ? initial : QColor(Qt::white), this);
     picker->setObjectName(QStringLiteral("inspectorColourPicker"));
     picker->setAttribute(Qt::WA_DeleteOnClose);
-    connect(picker, &QColorDialog::colorSelected, this, &ColourSwatch::SetDisplayColour);
+    // The picker holds fewer digits than the fields, so its opening colour means the original text, not a rounded copy.
+    const auto preview = [this, initial, original](const QColor& display) {
+        if (initial.isValid() == true && display.rgb() == initial.rgb())
+        {
+            writeFieldTexts(original);
+        }
+        else
+        {
+            SetDisplayColour(display);
+        }
+    };
+    connect(picker, &QColorDialog::currentColorChanged, this, [this, preview](const QColor& display) {
+        mHasPreviewedPick = true;
+        preview(display);
+    });
+    // Accepting the native macOS panel reports the colour, then finishes twice: Rejected while the panel hides, then
+    // Accepted. Take the colour from colorSelected and act on the first finished signal only.
+    connect(picker, &QColorDialog::colorSelected, this, [this, preview](const QColor& display) {
+        mHasAcceptedPick = true;
+        preview(display);
+    });
+    connect(picker, &QDialog::finished, this, [this, picker, original]() {
+        disconnect(picker, nullptr, this, nullptr);
+        if (mHasAcceptedPick == false)
+        {
+            writeFieldTexts(original);
+        }
+        if (mHasPreviewedPick == true && getFieldTexts() == original)
+        {
+            Q_EMIT PickReverted();
+        }
+    });
     picker->open();
 }
 

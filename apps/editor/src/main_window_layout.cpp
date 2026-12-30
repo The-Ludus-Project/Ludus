@@ -71,11 +71,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QObject>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -154,7 +154,10 @@ LUDUS_DEFINE_LOG_CATEGORY(LOG_EDITOR_LAYOUT, "Editor.Layout");
 class ReturnKeyActivationFilter final : public QObject
 {
 public:
-    using QObject::QObject;
+    ReturnKeyActivationFilter(QListWidget* list, QPushButton& inoutOpenButton)
+        : QObject(list), mOpenButton(inoutOpenButton)
+    {
+    }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
@@ -167,12 +170,22 @@ protected:
             if (isActivationKey == true && (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
                 view->currentIndex().isValid() == true)
             {
-                Q_EMIT view->activated(view->currentIndex());
+                if (view->currentIndex().data(RECENT_PROJECT_IS_MISSING_GROUP_ROLE).toBool() == true)
+                {
+                    Q_EMIT view->activated(view->currentIndex());
+                }
+                else
+                {
+                    mOpenButton.click();
+                }
                 return true;
             }
         }
         return QObject::eventFilter(watched, event);
     }
+
+private:
+    QPushButton& mOpenButton;
 };
 } // namespace
 
@@ -1055,15 +1068,24 @@ void MainWindow::BuildUi()
     WelcomeNewButton_ = new QPushButton(QStringLiteral("New Project..."), recentPanel);
     WelcomeNewButton_->setObjectName(QStringLiteral("welcomeNewProject"));
     WelcomeNewButton_->setProperty("visualRole", QStringLiteral("primary"));
-    auto* brandHeading = new QHBoxLayout;
+    QVBoxLayout* greeting = new QVBoxLayout;
+    greeting->setSpacing(design::SPACING_SMALL);
+    greeting->addWidget(title);
+    greeting->addWidget(intro);
+    QHBoxLayout* brandHeading = new QHBoxLayout;
     brandHeading->addWidget(brand);
-    brandHeading->addWidget(title);
-    brandHeading->addStretch();
+    brandHeading->addLayout(greeting, 1);
     recentLayout->addLayout(brandHeading);
-    recentLayout->addWidget(intro);
-    auto* welcomeActions = new QHBoxLayout;
+    WelcomeNewButton_->setIcon(GetEditorIcon(EditorIcon::Add));
+    BrowseProjectButton_->setIcon(GetEditorIcon(EditorIcon::OpenProject));
+    QHBoxLayout* welcomeActions = new QHBoxLayout;
     welcomeActions->addWidget(WelcomeNewButton_);
     welcomeActions->addWidget(BrowseProjectButton_);
+    mSampleButtonOrNull = new QPushButton(QStringLiteral("Open Sample"), recentPanel);
+    mSampleButtonOrNull->setObjectName(QStringLiteral("welcomeOpenSample"));
+    mSampleButtonOrNull->setToolTip(QStringLiteral("Explore a writable copy of an example project."));
+    mSampleButtonOrNull->setIcon(GetEditorIcon(EditorIcon::Scene));
+    welcomeActions->addWidget(mSampleButtonOrNull);
     welcomeActions->addStretch();
     recentLayout->addLayout(welcomeActions);
     mWelcomeNewReasonOrNull = new QLabel(recentPanel);
@@ -1079,16 +1101,18 @@ void MainWindow::BuildUi()
     recentLayout->addWidget(mWelcomeProblemOrNull);
     connect(mWelcomeProblemOrNull, &StateView::ActionTriggered, BrowseProjectButton_, &QPushButton::click);
     recentLayout->addSpacing(design::SPACING_MEDIUM);
-    recentLayout->addWidget(new QLabel(QStringLiteral("Recent projects"), recentPanel));
-    recentLayout->addWidget(mRecentEmptyStateOrNull, 0, Qt::AlignHCenter);
+    QLabel* recents = new QLabel(QStringLiteral("Recent projects"), recentPanel);
+    recents->setFont(MakeTypeFont(recents->font(), TypeRole::Title));
+    recentLayout->addWidget(recents);
+    recentLayout->addWidget(mRecentEmptyStateOrNull, 1, Qt::AlignHCenter | Qt::AlignTop);
     recentLayout->addWidget(RecentList_, 1);
-    recentLayout->addStretch();
     auto* recentActions = new QHBoxLayout;
     recentActions->addWidget(RecentOpenButton_);
     recentActions->addWidget(mRecentRemoveButtonOrNull);
     recentActions->addStretch();
     recentActions->addWidget(mRecentRemoveMissingButtonOrNull);
     recentLayout->addLayout(recentActions);
+    recentLayout->setAlignment(Qt::AlignTop);
     // Document registration order is the Window menu order.
     mDocuments->AddDocument(Welcome_, QStringLiteral("Start Page"));
     mDocuments->AddDocument(World_, QStringLiteral("World"));
@@ -1116,7 +1140,7 @@ void MainWindow::BuildUi()
     };
     connect(RecentList_, &QListWidget::itemClicked, this, toggleMissingGroup);
     connect(RecentList_, &QListWidget::itemActivated, this, toggleMissingGroup);
-    RecentList_->installEventFilter(new ReturnKeyActivationFilter(RecentList_));
+    RecentList_->installEventFilter(new ReturnKeyActivationFilter(RecentList_, *RecentOpenButton_));
     connect(RecentList_, &QListWidget::currentItemChanged, this, [this]() {
         RecentOpenButton_->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
         mRecentRemoveButtonOrNull->setEnabled(Controller_->Caps().CanOpen && hasSelectedRecentProject());
@@ -1246,6 +1270,8 @@ void MainWindow::InitializeWorkspace()
                                  10000);
         return;
     }
+    mShouldRestoreWorldLists = object.value(QStringLiteral("restoreWorldLists")).toBool();
+    mPinGraphToolbarAction->setChecked(object.value(QStringLiteral("pinGraphToolbar")).toBool());
     hideIdleRayPaths();
     mPlayProgressOrNull->RestoreVisibility();
     mShouldSizeDefaultDocks = false;
@@ -1298,42 +1324,17 @@ void MainWindow::showEvent(QShowEvent* event)
         mShouldSizeDefaultDocks = false;
         QTimer::singleShot(0, this, &MainWindow::applyDefaultDockSizes);
     }
-    // The first run with no stored keymap profile offers the Ludus / VS Code
-    // choice once the window is visible, then re-applies the chosen profile.
-    chooseKeymapOnFirstUse();
 }
 
 void MainWindow::applyKeymap()
 {
     mKeymap.ApplyToActions(this);
-}
-
-void MainWindow::chooseKeymapOnFirstUse()
-{
-    if (mKeymap.HasStoredProfile() == true)
+    QString help = mCommandPaletteAction->statusTip();
+    if (mCommandPaletteAction->shortcut().isEmpty() == false)
     {
-        return;
+        help += QStringLiteral(" (%1)").arg(mCommandPaletteAction->shortcut().toString(QKeySequence::NativeText));
     }
-    // Offscreen (headless tests and CI) never shows the modal chooser; the keymap
-    // defaults to Ludus there, which is also the first-run default on a desktop
-    // until the user picks a profile. The choice is only prompted interactively.
-    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
-    {
-        return;
-    }
-    QMessageBox chooser(this);
-    chooser.setObjectName(QStringLiteral("keymapFirstUseChooser"));
-    chooser.setWindowTitle(QStringLiteral("Choose a keymap"));
-    chooser.setText(QStringLiteral("Choose the editor keymap. You can change it later in Options."));
-    chooser.setInformativeText(QStringLiteral("Ludus keeps Ctrl+K for the command palette. VS Code uses Ctrl+Shift+P "
-                                              "and frees Ctrl+K for chords."));
-    QPushButton* ludusButton = chooser.addButton(QStringLiteral("Ludus"), QMessageBox::AcceptRole);
-    QPushButton* vsCodeButton = chooser.addButton(QStringLiteral("VS Code"), QMessageBox::AcceptRole);
-    chooser.setDefaultButton(ludusButton);
-    chooser.exec();
-    mKeymap.SetActiveProfile(chooser.clickedButton() == vsCodeButton ? CodeKeymapProfile::VsCode
-                                                                     : CodeKeymapProfile::Ludus);
-    applyKeymap();
+    mCommandPaletteAction->setToolTip(help);
 }
 
 void MainWindow::arrangeDefaultDocks()
@@ -1676,9 +1677,12 @@ void MainWindow::ResetWorkspaceLayout()
     static_cast<void>(mDocuments->SetPaneFocused(false));
     mDocuments->DockFloatingDocuments();
     mHasTimingOpenedForPlay = false;
+    mPinGraphToolbarAction->setChecked(false);
     (void)restoreState(DefaultLayout_, LAYOUT_VERSION);
     // Also recover panes that were floating, closed or moved when the user requested reset.
     arrangeDefaultDocks();
+    mShouldRestoreWorldLists = Controller_->State().Document != DocumentState::ProjectLoaded;
+    mWorldListsDock->setHidden(mShouldRestoreWorldLists);
     for (QToolBar* toolbar : {mStandardToolbar, GameToolbar_})
     {
         toolbar->show();
@@ -1854,6 +1858,8 @@ void MainWindow::SaveWorkspaceLayout() const
     QJsonObject object;
     object.insert(QStringLiteral("version"), LAYOUT_VERSION);
     object.insert(QStringLiteral("qtVersion"), QString::fromLatin1(qVersion()));
+    object.insert(QStringLiteral("restoreWorldLists"), mShouldRestoreWorldLists);
+    object.insert(QStringLiteral("pinGraphToolbar"), mPinGraphToolbarAction->isChecked());
     object.insert(QStringLiteral("geometry"), QString::fromLatin1(geometry.toBase64()));
     object.insert(QStringLiteral("state"), QString::fromLatin1(state.toBase64()));
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);

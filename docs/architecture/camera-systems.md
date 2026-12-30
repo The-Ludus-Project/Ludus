@@ -750,6 +750,12 @@ with a dedicated late-update policy. Never smooth, shake or override tracked hea
 motion through ordinary follow stages. Comfort locomotion and tracking loss require
 an explicit XR design and device validation before this path is offered.
 
+The [VC0 replay](virtual-camera.md#replay-a-tracked-shot) runs in the native
+World viewport's separate monitor. During presentation it samples the GUI
+session's monotonic clock in microseconds before each raster extraction.
+The installed GameplayCamera evaluator accepts the same trace in a runtime
+without Qt or a graphics device.
+
 The [Virtual Camera roadmap](virtual-camera.md#delivery-roadmap) covers
 handheld tracking for a single World view, independent monitors and recorded
 takes. Its [calibration](virtual-camera.md#from-tracking-space-to-world-space)

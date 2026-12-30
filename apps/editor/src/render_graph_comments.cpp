@@ -17,6 +17,7 @@
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QGraphicsEllipseItem>
+#include <QGraphicsItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
@@ -32,6 +33,7 @@
 #include <QSizeF>
 #include <QStringList>
 #include <QVBoxLayout>
+#include <QVariant>
 #include <QtAlgorithms>
 
 namespace ludus::editor
@@ -65,6 +67,49 @@ constexpr int32 DIALOG_WIDTH = 480;
 constexpr int32 DIALOG_HEIGHT = 320;
 /// Colour of a group made from a selection, until its author edits it.
 constexpr const char* GROUP_COLOUR = "#547FA3";
+/// Item data key of a frame's text colour, beside its identity under key 0.
+constexpr int32 TEXT_COLOUR_KEY = 1;
+constexpr float32 LUMINANCE_RED = 0.2126F;
+constexpr float32 LUMINANCE_GREEN = 0.7152F;
+constexpr float32 LUMINANCE_BLUE = 0.0722F;
+/// Relative luminance where black and white text have the same WCAG contrast ratio, sqrt(1.05 * 0.05) - 0.05.
+/// Taking the better of the two keeps at least 4.58:1 on every colour.
+constexpr float32 EQUAL_CONTRAST_LUMINANCE = 0.1791F;
+
+/// The opaque colour seen where a translucent fill covers an opaque one, blended in display values as Qt paints it.
+QColor BlendOver(const QColor& fill, const QColor& below)
+{
+    const float32 weight = fill.alphaF();
+    return QColor::fromRgbF(fill.redF() * weight + below.redF() * (1 - weight),
+                            fill.greenF() * weight + below.greenF() * (1 - weight),
+                            fill.blueF() * weight + below.blueF() * (1 - weight));
+}
+
+/// Black or white, whichever reads better on an opaque background.
+/// Kurppa Hosk's Pinterest case study (https://www.kurppahosk.com/work/pinterest) prompted this: its cards switch
+/// from white to black lettering on the yellow. The choice by contrast ratio follows W3C, WCAG 2.2, 1.4.3.
+QColor GetReadableTextColour(const QColor& background)
+{
+    const float32 luminance = LUMINANCE_RED * math::DecodeSrgb(background.redF()) +
+                              LUMINANCE_GREEN * math::DecodeSrgb(background.greenF()) +
+                              LUMINANCE_BLUE * math::DecodeSrgb(background.blueF());
+    return luminance > EQUAL_CONTRAST_LUMINANCE ? QColor(Qt::black)
+                                                : GetCanvasColour(design::ThemeColour::TextGraphCard);
+}
+
+/// Colour the title and stage rows of a frame. Notes of an open frame sit on the dark canvas and stay as they are.
+void SetTextColour(const QGraphicsItem& frame, const QColor& colour)
+{
+    for (QGraphicsItem* child : frame.childItems())
+    {
+        QGraphicsSimpleTextItem* textOrNull = qgraphicsitem_cast<QGraphicsSimpleTextItem*>(child);
+        if (textOrNull != nullptr)
+        {
+            textOrNull->setBrush(colour);
+        }
+        SetTextColour(*child, colour);
+    }
+}
 
 /// The frame rectangle that surrounds member cards with the padding and header a stage needs.
 QRectF GetFrameBoundsAround(const QRectF& members)
@@ -538,9 +583,12 @@ void RenderGraphComments::RefreshHighlights(const RenderGraphCommentHighlights& 
         mItems.at(index)->setPen(pen);
         const bool isPruned = mCanvas.GetExecutionPlan().IsEnabled() == true &&
                               mCanvas.GetExecutionPlan().GetStageAnnotation(mMembers.value(identity)).IsPruned == true;
-        mItems.at(index)->setOpacity(
-            isPruned == true || (highlights.TracedNodes.isEmpty() == false && isTraced == false) ? STAGE_DIMMED_OPACITY
-                                                                                                 : 1);
+        const bool isDimmed = isPruned == true || (highlights.TracedNodes.isEmpty() == false && isTraced == false);
+        mItems.at(index)->setOpacity(isDimmed == true ? STAGE_DIMMED_OPACITY : 1);
+        // A dimmed frame lets the dark canvas through, so white reads better there whatever the frame's colour.
+        SetTextColour(*mItems.at(index),
+                      isDimmed == true ? GetCanvasColour(design::ThemeColour::TextGraphCard)
+                                       : mItems.at(index)->data(TEXT_COLOUR_KEY).value<QColor>());
     }
     for (const BoundaryPort& port : mBoundaryPorts)
     {
@@ -623,13 +671,22 @@ void RenderGraphComments::renderFrames()
         headerColour.setAlpha(HEADER_ALPHA);
         QGraphicsRectItem* header =
             new QGraphicsRectItem(QRectF(bounds.topLeft(), QSizeF(bounds.width(), HEADER_HEIGHT)), item);
-        header->setBrush(headerColour);
         header->setPen(Qt::NoPen);
+        const QColor canvas = GetCanvasColour(design::ThemeColour::SurfaceViewport);
+        QColor titleSurface = BlendOver(colour, canvas);
+        // A collapsed stage is one opaque surface, so its title and rows share one readable text colour.
+        if (isCollapsed == false)
+        {
+            header->setBrush(headerColour);
+            titleSurface = BlendOver(headerColour, titleSurface);
+        }
+        const QColor textColour = GetReadableTextColour(titleSurface);
+        item->setData(TEXT_COLOUR_KEY, textColour);
         QGraphicsSimpleTextItem* title = new QGraphicsSimpleTextItem(header);
         QFont font = title->font();
         font.setBold(true);
         title->setFont(font);
-        title->setBrush(Qt::white);
+        title->setBrush(textColour);
         title->setText(QFontMetricsF(font).elidedText((isCollapsed == true ? QStringLiteral("▶ ") : QString{}) +
                                                           frame.value(QStringLiteral("title")).toString(),
                                                       Qt::ElideRight,
@@ -638,13 +695,13 @@ void RenderGraphComments::renderFrames()
         if (isCollapsed == true)
         {
             QGraphicsSimpleTextItem* counts = new QGraphicsSimpleTextItem(item);
-            counts->setBrush(Qt::white);
+            counts->setBrush(textColour);
             counts->setPos(bounds.topLeft() + QPointF(LABEL_PADDING, HEADER_HEIGHT));
             counts->setToolTip(QStringLiteral(
                 "Node-targeted report errors in this stage; graph-level errors remain in the diagnostic toolbar."));
             mCounts.insert(identity, counts);
             QGraphicsSimpleTextItem* summary = new QGraphicsSimpleTextItem(item);
-            summary->setBrush(Qt::white);
+            summary->setBrush(textColour);
             summary->setPos(bounds.topLeft() + QPointF(LABEL_PADDING, HEADER_HEIGHT + STAGE_ROW_HEIGHT));
             mPlanSummaries.insert(identity, summary);
             for (const bool isOutput : {false, true})
@@ -669,7 +726,7 @@ void RenderGraphComments::renderFrames()
                     connector->setToolTip(description.toHtmlEscaped());
                     connector->setData(0, QStringLiteral("#stage-port:") + endpoint);
                     QGraphicsSimpleTextItem* label = new QGraphicsSimpleTextItem(item);
-                    label->setBrush(Qt::white);
+                    label->setBrush(textColour);
                     const float64 labelWidth = bounds.width() / 2 - 2 * LABEL_PADDING;
                     label->setText(QFontMetricsF(label->font()).elidedText(endpoint, Qt::ElideMiddle, labelWidth));
                     label->setToolTip(description.toHtmlEscaped());

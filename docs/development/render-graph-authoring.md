@@ -1318,7 +1318,7 @@ the open package and the selected SDK. Open it in one of these ways:
   **Choose Query Provider...**. Properties can stay hidden.
 - In Properties or modal Details, press **Choose from Library…** in the
   Invocation part.
-- Choose **View → Algorithm Library** for a tool window that stays open, or run
+- Choose **View → Shader Tools → Algorithm Library** for a tool window that stays open, or run
   **Show in Algorithm Library** in the Code tab of a provider source.
 
 Bind a provider from a clean project:
@@ -7804,7 +7804,7 @@ and every path vertex, and compares raw linear radiance.
 
 ### Read a planar mask in a graph
 
-A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+A **planar mask** is a thin opaque screen. For parallel strips, one ordered list
 of openings decides which points are opaque and where light diffracts, so a graph's
 visibility and its edges cannot disagree
 ([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
@@ -7835,7 +7835,7 @@ Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
 The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
 IDs to those indices. Supply placement on the analytic surface.
 
-Only the root produces a mask. It must leave opaque material and one or two
+Only the root produces a mask. For strips it must leave opaque material and one or two
 openings, including any unbounded ends. Finite boundaries must stay within
 ±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
 unsupported or collapsed results leave the destination unchanged. Publish
@@ -7855,14 +7855,24 @@ C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 
+**Rectangular cuts.** Pass the construction to `TryBuildContourMask` and put the
+result on one analytic surface. Apply its frame once with `ShapeToWorld`.
+`Mask.SegmentCount` counts directed sides. Use `TryGetContourEdge` with a
+zero-based segment index. Its first endpoint is `PointWorld` and its second
+is `PointWorld + TangentWorld * LengthWorld`. `OpaqueSideWorld` points into
+the material even under mirroring. A finite side owns only its span.
+Rebuild older analytic graphs to enable contour queries.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
-now 1. A half-plane answers them as a mask with one boundary.
+now 2. A half-plane answers them as a mask with one boundary.
 
 | Function | Purpose |
 | --- | --- |
 | `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
-| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `IsSceneScreenOpen(mask, positionLocal.xy)` | Membership for both strips and contours. Exact rims are opaque |
+| `GetSceneContourEdge(scene, surfaceIndex, segmentIndex)` | Finite side in World space, indexed up to `Mask.SegmentCount` exclusive |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of unbounded diffraction edges, zero for contours, spheres and planes |
 | `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
 | `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
 | `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
@@ -7888,7 +7898,7 @@ bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true 
 
 Leave the same margin out at both ends of a segment and store it in
 `MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
-the edge's line within that margin. Every other screen is tested, and naming an edge
+the finite span or unbounded line within that margin. Every other screen is tested, and naming an edge
 never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
 count here. Test them with `TestRayVisibility`.
 
@@ -7896,15 +7906,15 @@ count here. Test them with `TestRayVisibility`.
 
 | Consumer | Support |
 | --- | --- |
-| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
-| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Saved Worlds and their cells | Yes. Analytic screens stay loaded in every cell |
+| Cooked scenes | Intervals from v25 and contours from [LUSCN v26](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
-| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Virtual detector, CPU and GPU | Up to four unbounded edges. Finite contours report unmodelled geometry. The detector itself exists only in the Editor and is not cooked |
 | Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
 
 Limits:
 
-- A mask has at most two openings, and its boundaries are parallel.
+- An interval mask has at most two openings. A contour mask has at most 32 directed sides.
 - The screen has no thickness, and the detector treats it as absorbing.
 - Boundary coordinates are at most 10<sup>6</sup> local units.
 
@@ -7918,6 +7928,28 @@ and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. Th
 [shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
 compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+For a detached Linux or macOS test, copy `planar_mask/`, `planar_mask.cpp`,
+`planar_screen_fixture.h` and `rg2/planar_mask/` from `tests/sdk_consumer`,
+preserving their relative paths. From the copy, configure against the
+installed SDK with the matching toolchain and pinned shader tools.
+
+```sh
+cmake -S planar_mask -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_PREFIX" \
+  -DLUDUS_SLANG_COMPILER="$LUDUS_SLANG_COMPILER" \
+  -DLUDUS_SPIRV_VALIDATOR="$LUDUS_SPIRV_VALIDATOR"
+cmake --build build
+ctest --test-dir build -V -R '^ludus_sdk_planar_mask$'
+```
+
+After the two slit controls, four sets of 64 rays check the plane, plate,
+reversed plate and plate with a nearer half-plane. The host and shader
+classify the same signed grid, including exact binary32 rims. Compare
+membership, nearest identity, hit distance, facing, decoded hit, visibility
+and endpoint ownership exactly. The fixture compares positions and lengths
+within 2 µm and unit vector components within 0.000002. A capability skip
+leaves the backend unverified.
 
 ### Measure a field on a virtual detector
 
@@ -14720,9 +14752,9 @@ package lies outside the project.
 
 **Tools → Options... → Render Graph** holds the render-graph build settings and
 shows the paths the last automatic build resolved. Its **Override detected shader
-tools (advanced)** checkbox explicitly enables manual paths for an exceptional tool
-setup; an override needs at least the SDK shader helper and the Slang compiler, and
-the dialog refuses OK until both are set. Turning the override off keeps the paths
+tools (advanced)** checkbox reveals manual path fields. Supply both the SDK
+shader helper and Slang compiler. If either is missing, **OK** returns to
+this page and focuses the missing field. Turning the override off keeps the paths
 for later but builds detect tools again. Old editor-wide path preferences do not
 override project detection, and switching projects clears these overrides.
 Each automatic build resolves selection again, so SDK switches and repairs take
@@ -15159,10 +15191,15 @@ when a definition opens generated source. It remembers its visibility and split
 width across focus and source changes.
 External editor and reload actions are grouped under the **Source** menu.
 
-The compact editor strip exposes **Edit**, text size in points, **Wrap** and
-indentation **Guides**, plus the caret's line/Unicode-scalar column and a
-clickable diagnostic count. Text defaults to 13 points; size (8–32 points),
-wrapping and guides persist for subsequently opened editor views. These are
+The compact editor strip exposes **Edit**, **Font**, text size in points, **Wrap**
+and indentation **Guides**, plus the caret's line/Unicode-scalar column and a
+clickable diagnostic count. Text defaults to the system monospace font at 13
+points; font, size (8–32 points), wrapping and guides persist for subsequently
+opened editor views. **Font** lists the fixed-width fonts installed on the
+computer; proportional fonts are left out because column selection and aligned
+comments need equal character widths. If a chosen font is later uninstalled, the
+Editor uses the system font until it returns. Ludus ships no code font, so
+install one under its own license. These are
 presentation preferences: they never alter source bytes or undo history.
 Wrapping is visual; it does not insert newlines. The Edit menu lists commands
 with their shortcuts, and the context menu offers the same editing commands.
@@ -15905,6 +15942,11 @@ plain-text notes and a colour using **Choose Colour…** or an RGB `#RRGGBB` val
 Cancel leaves the draft and undo history unchanged. These controls work in Focus
 Viewport mode with Properties hidden.
 
+The title, and the rows of a collapsed stage, turn black on a light frame colour
+and white on a dark one, so any colour keeps them readable.
+
+![One comment frame in blue, yellow and teal, open above and collapsed below. The text is white on blue and black on yellow and teal.](../assets/editor/comment-frame-colours.png)
+
 Double-click the frame header, or right-click its header and choose **Edit Comment
 Frame…**, to edit its title, notes and colour. Notes appear as a compact plain-text
 preview; hover for the complete text. The frame's context menu also offers
@@ -16421,8 +16463,9 @@ is not mapped, and a duplicated graph keeps the declaration for its copied
 configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
-Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
-select or clear the group. Pan with middle-drag, hold Space while left-dragging,
+Shift-click adds a node and Ctrl-click toggles one. **Select All Nodes** in the
+right-click menu, or its key (Command+A on macOS, Ctrl+A elsewhere), selects every
+node, and **Escape** clears the group. Pan with middle-drag, hold Space while left-dragging,
 or scroll with two fingers on a touchpad; pinch, the mouse wheel and
 Ctrl/Command+scroll zoom. Dragging a selected node moves
 the whole group in one undo step.

@@ -220,6 +220,9 @@ struct BestEffortResult final
     std::string_view Profile;
     /// Verbatim LICENSE.txt (or LICENSE.md) from the import root; empty when absent.
     foundation::Array<uint8> License;
+    /// Creator credit embedded in the source (glTF `asset.copyright`), as authored; empty when absent. It names the
+    /// creator and does not replace License.
+    foundation::String Copyright;
     /// Headline numbers.
     ImportSummary Summary;
     /// Root-relative paths of every file the import read (text sources, PLY or glTF buffer files,

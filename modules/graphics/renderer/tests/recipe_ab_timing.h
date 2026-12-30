@@ -43,8 +43,8 @@ inline bool IsRecipeAbControl() noexcept
     return IsRecipeBenchmark() == true && std::getenv("LUDUS_RENDERER_BENCHMARK_CONTROL") != nullptr;
 }
 
-/// Median of `count` values, which it sorts in place.
-inline foundation::uint64 GetMedian(foundation::uint64* inoutValues, foundation::usize count) noexcept
+/// Sort `count` values in ascending order.
+inline void SortSamples(foundation::uint64* inoutValues, foundation::usize count) noexcept
 {
     for (foundation::usize i = 1; i < count; ++i)
     {
@@ -55,6 +55,21 @@ inline foundation::uint64 GetMedian(foundation::uint64* inoutValues, foundation:
             inoutValues[j] = swapped;
         }
     }
+}
+
+/// Nearest-rank 95th percentile of `count` values, which it sorts in place.
+inline foundation::uint64 GetP95(foundation::uint64* inoutValues, foundation::usize count) noexcept
+{
+    constexpr foundation::usize PERCENTILE = 95;
+    constexpr foundation::usize PERCENT = 100;
+    SortSamples(inoutValues, count);
+    return inoutValues[(count * PERCENTILE + PERCENT - 1) / PERCENT - 1];
+}
+
+/// Median of `count` values, which it sorts in place.
+inline foundation::uint64 GetMedian(foundation::uint64* inoutValues, foundation::usize count) noexcept
+{
+    SortSamples(inoutValues, count);
     const foundation::uint64 low = inoutValues[(count - 1) / 2];
     // Halve the gap rather than the sum, which can overflow for offset signed values.
     return low + (inoutValues[count / 2] - low) / 2;
@@ -73,6 +88,7 @@ void RunRecipeAbTiming(rhi::DeviceHandle device,
 {
     foundation::uint64 blockMeans[RECIPE_AB_VARIANTS][RECIPE_AB_BLOCKS]{};
     foundation::uint64 differences[RECIPE_AB_BLOCKS]{};
+    foundation::uint64 samples[RECIPE_AB_VARIANTS][RECIPE_AB_BLOCKS * RECIPE_AB_FRAMES]{};
     for (foundation::uint32 block = 0; block < RECIPE_AB_BLOCKS; ++block)
     {
         for (foundation::uint32 order = 0; order < RECIPE_AB_VARIANTS; ++order)
@@ -95,7 +111,9 @@ void RunRecipeAbTiming(rhi::DeviceHandle device,
                 REQUIRE(gpu.State == rhi::GpuTimingState::Available);
                 if (frame >= RECIPE_AB_WARMUP_FRAMES)
                 {
-                    total += static_cast<foundation::uint64>(gpu.DurationNanoseconds);
+                    const foundation::uint64 duration = static_cast<foundation::uint64>(gpu.DurationNanoseconds);
+                    samples[variant][block * RECIPE_AB_FRAMES + frame - RECIPE_AB_WARMUP_FRAMES] = duration;
+                    total += duration;
                 }
             }
             blockMeans[variant][block] = total / RECIPE_AB_FRAMES;
@@ -112,8 +130,12 @@ void RunRecipeAbTiming(rhi::DeviceHandle device,
     const foundation::uint64 lusl = GetMedian(blockMeans[RECIPE_AB_LUSL], RECIPE_AB_BLOCKS);
     const foundation::int64 difference =
         static_cast<foundation::int64>(GetMedian(differences, RECIPE_AB_BLOCKS) - SIGN_OFFSET);
+    constexpr foundation::usize SAMPLE_COUNT = foundation::usize{RECIPE_AB_BLOCKS} * RECIPE_AB_FRAMES;
+    const foundation::uint64 slangP95 = GetP95(samples[RECIPE_AB_SLANG], SAMPLE_COUNT);
+    const foundation::uint64 luslP95 = GetP95(samples[RECIPE_AB_LUSL], SAMPLE_COUNT);
     std::printf(
-        "RECIPEAB,%s,%ux%u,%u blocks x %u frames,GPU frame slang=%llu ns,lusl=%llu ns,median difference=%lld ns\n",
+        "RECIPEAB,%s,%ux%u,%u blocks x %u frames,GPU frame slang=%llu ns,lusl=%llu ns,median difference=%lld ns,"
+        "p95 slang=%llu ns,lusl=%llu ns\n",
         recipe,
         width,
         height,
@@ -121,6 +143,8 @@ void RunRecipeAbTiming(rhi::DeviceHandle device,
         RECIPE_AB_FRAMES,
         static_cast<unsigned long long>(slang),
         static_cast<unsigned long long>(lusl),
-        static_cast<long long>(difference));
+        static_cast<long long>(difference),
+        static_cast<unsigned long long>(slangP95),
+        static_cast<unsigned long long>(luslP95));
 }
 } // namespace ludus::graphics::renderer::testing

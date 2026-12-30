@@ -346,7 +346,10 @@ renamed call in the editor and evaluates the rebuilt program independently.
 ### Commands
 
 In the table, Ctrl is Cmd on macOS. The source context menu lists every
-command.
+command. Right-click a name or line to act on it: the caret moves there first,
+so **Go to Definition**, **Rename Symbol** and **Toggle Breakpoint** apply to
+the text under the pointer. Right-click inside a selection to act on the whole
+selection. The keyboard's menu key acts at the caret.
 
 | Command | Default | What it does |
 | --- | --- | --- |
@@ -453,7 +456,7 @@ row above the shader returns there too (see
 
 **Shader Explorer** lists every shader stage of the open render graph and every
 source it compiles, so you can reach a shader without the canvas. Open it from
-**View → Shader Explorer**, or choose **Shader Explorer** above a package
+**View → Shader Tools → Shader Explorer**, or choose **Shader Explorer** above a package
 shader (**Shader tools** in the Rendering Workspace) to reveal that source.
 
 - **Passes** groups stages by the root graph's configuration, then by pass
@@ -657,10 +660,9 @@ not. The constructor can be `ColorRgb`, `ColorRgba`, `float3`, `float4`,
 RGB, as the renderer reads them, and shows them as display (sRGB) colors, like
 the World inspector's tint swatches. The fourth component is the alpha.
 
-- **Pick a color.** Click the swatch, or choose **Pick Color...** from the
-  source context menu with the caret in the constructor. The text changes as
-  you move in the picker. **OK** keeps the color; **Cancel** puts the original
-  text back. Components are written with up to three decimals, keeping their
+- **Pick a color.** Click the swatch, or right-click the constructor and choose
+  **Pick Color...**. The text changes as you move in the picker. **OK** keeps
+  the color; **Cancel** puts the original text back. Components are written with up to three decimals, keeping their
   suffixes and the spacing between them. A color brighter than 1 keeps its
   intensity: the picker edits the color divided by its brightest component,
   and the result is multiplied back.

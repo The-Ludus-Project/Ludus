@@ -199,8 +199,11 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
-World and start digests, and the exact runtime snapshot digest.
+project source tree. From the first controllable frame, its window title names
+the movement, jump and mouse look keys. The player also logs them, but Release
+SDKs compile those Info lines out by default. `build-info.json` records the SDK
+and target identities, World and start digests, and the exact runtime snapshot
+digest.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
@@ -1071,6 +1074,8 @@ When the game shows its first frame, the notice says how to control it and its
   the Editor.
 - In its own window, click the game window, then **WASD** moves, **Space**
   jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+  The window title names these keys until an action such as **E: Pick up** is in
+  reach.
 
 **Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
 in the viewport, the Editor sees the first frame arrive itself. A game in its own
@@ -2270,6 +2275,26 @@ out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py
   --editor <ludus_editor> --sdk <SDK with Behavior> \
   --native-sdk <SDK without Behavior> --workspace <new directory>
 ```
+
+To run just the [repeat edit from #1609](https://github.com/The-Ludus-Project/Ludus/issues/1609),
+build the macOS Development Editor and Release SDK with
+`-DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_BUILD_SHADER_WORKER=ON` so both include
+the script-capable player. Also set `-DLUDUS_COMPILED_LOG_LEVEL=2` on Release
+to retain door events.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --only door --editor <ludus_editor> --sdk <SDK with Behavior> --workspace <new directory>
+```
+
+The fixture keeps the original two-press control, then saves three and four
+presses in the same project. For each edit it starts separate walks with one
+press too few and with exactly the required count. The first must stop at the
+door. The second must open it once and reach the marker. Play and the moved
+app must agree on the tick count and final eye position within 1 mm.
+Check `report.json` in the workspace for the walks and the World, script package
+and archive hashes. Each edit must change the script package and archive.
+The creator trial still measures whether someone can repeat the edit unaided.
 
 These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
 Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not

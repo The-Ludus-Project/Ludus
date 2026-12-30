@@ -247,6 +247,8 @@ struct RenderGraphPrograms final
     /// The linked "Analytic" provider intersects planar masks (AnalyticSurfaceKind::PlanarMask). Update rejects one
     /// otherwise, as it rejects a half-plane without HasHalfPlaneQueries.
     bool HasPlanarMaskQueries = false;
+    /// True when the linked Analytic provider can read evaluated finite screen contours.
+    bool HasContourQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
     /// The package declares the "Field" scene query provider, so interface v2 closest-hit and visibility queries march
@@ -827,7 +829,7 @@ struct RenderGraphSceneResourceReport final
     foundation::uint32 UnshadowedMeshLights = 0;
     /// Latest prepared deferred scene's shadow faces, each rendered once after the scene is published.
     foundation::uint32 MeshLightShadowFaces = 0;
-    foundation::uint32 OverflowClusters = 0;   ///< Latest material's cells using the full light-list fallback.
+    foundation::uint32 OverflowClusters = 0;   ///< Latest material's cells exceeding the compact index-list capacity.
     foundation::uint32 ClusterAssignments = 0; ///< Latest material's stored cell/light intersections.
     foundation::uint32 DroppedLights =
         0; ///< Latest forward material's dropped light count; clustered shading retains all admitted lights.
@@ -1502,6 +1504,10 @@ public:
                                            foundation::uint32 surfaceWidth,
                                            foundation::uint32 surfaceHeight,
                                            rhi::SubmissionToken& outCompletion) noexcept;
+    /// Whether Render left its frame open because the frame's submission could not be reserved. The graph then owns
+    /// the device's open frame: call Render again before any other frame, setup or reset call on the device.
+    /// Owner-thread query; false for a caller-owned frame that Encode records into.
+    [[nodiscard]] bool HasOpenFrame() const noexcept;
     /// Prepare per-frame ray dispatch graphs between frames, after the preceding producer completes.
     /// Render calls this automatically. Call before acquiring a frame when using Encode with ray
     /// passes; preparation allocates graph records but never shades or submits GPU commands.
