@@ -18133,7 +18133,9 @@ diffraction stays in the transport stage (`WT_OPTICAL_CONNECTION`).
   (`BladeCount == 6`, rotated by `BladeRotationRadians` from camera `+X` toward
   `+Y`) pupils only. Unsupported blade counts, nonpositive focal length or gate
   dimensions, out-of-range wavelengths, phase undersampling (pupil cell advance
-  exceeding π/2 at the kernel corner) and scratch-budget overruns return an
+  exceeding π/2 at the kernel corner), sensor subpixel spacing exceeding the
+  optical intensity Nyquist limit (`λ * N / 2`), `PixelSubsamples > 1` with
+  ensemble or equal-phase modes, and scratch-budget overruns return an
   explicit `CameraApertureProblem` with a concrete repair message while
   `CameraApertureGpuSession` retains its prior accepted output intact.
 - **Radiometric measure and normalization.** Input pixels are pre-exposure,

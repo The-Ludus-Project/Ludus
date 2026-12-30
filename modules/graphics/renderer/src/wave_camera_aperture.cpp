@@ -57,6 +57,8 @@ constexpr float64 SINC_TAYLOR_THRESHOLD = 1.0e-4;
 constexpr float64 POLYGON_ZERO_K_SQUARED = 1.0e-20;
 /// Maximum allowed phase advance across one pupil quadrature cell at the kernel corner (radians).
 constexpr float64 MAX_PUPIL_PHASE_STEP_RADIANS = math::kHalfPi;
+/// Tolerance above unit energy allowed for a single normalized PSF intensity tap.
+constexpr float64 MAX_UNIT_TAP_TOLERANCE = 1.0e-3;
 /// Wait bound for synchronous GPU execution and readback inside CameraApertureGpuSession.
 constexpr uint64 GPU_COMPLETION_TIMEOUT_NANOSECONDS = uint64{60} * time::NANOSECONDS_PER_SECOND;
 /// Poll sleep interval while awaiting GPU completion.
@@ -143,31 +145,45 @@ void EvaluateBesselJ0J1(float64 argument, float64& outJ0, float64& outJ1) noexce
     outJ1 = sumJ1 / static_cast<float64>(BESSEL_QUADRATURE_SAMPLES);
 }
 
-[[nodiscard]] math::Complex64 EvaluateCpuPupilAmplitude(float64 sensorXMetres,
-                                                        float64 sensorYMetres,
-                                                        float64 radiusMetres,
-                                                        float64 bladeRotationRadians,
-                                                        float64 invWavelengthFocal,
-                                                        float64 pupilStepMetres,
-                                                        uint32 pupilResolution,
-                                                        uint32 bladeCount) noexcept
+struct CpuPupilQuery final
 {
-    const float64 phaseFactor = -math::kTau * invWavelengthFocal;
-    const float64 cellArea = pupilStepMetres * pupilStepMetres;
+    float64 SensorXMetres = 0.0;
+    float64 SensorYMetres = 0.0;
+    float64 RadiusMetres = 0.0;
+    float64 BladeRotationRadians = 0.0;
+    float64 InvWavelengthFocal = 0.0;
+    float64 PupilStepMetres = 0.0;
+    uint32 PupilResolution = 0;
+    uint32 BladeCount = 0;
+};
+
+struct ExecutionTimings final
+{
+    uint64 ExecuteNanoseconds = 0;
+    uint64 ReadbackNanoseconds = 0;
+};
+
+[[nodiscard]] math::Complex64 EvaluateCpuPupilAmplitude(const CpuPupilQuery& query) noexcept
+{
+    const float64 phaseFactor = -math::kTau * query.InvWavelengthFocal;
+    const float64 cellArea = query.PupilStepMetres * query.PupilStepMetres;
     float64 sumReal = 0.0;
     float64 sumImag = 0.0;
-    for (uint32 pupilY = 0; pupilY < pupilResolution; ++pupilY)
+    for (uint32 pupilY = 0; pupilY < query.PupilResolution; ++pupilY)
     {
-        const float64 etaMetres = (static_cast<float64>(pupilY) + 0.5) * pupilStepMetres - radiusMetres;
-        for (uint32 pupilX = 0; pupilX < pupilResolution; ++pupilX)
+        const float64 etaMetres = (static_cast<float64>(pupilY) + 0.5) * query.PupilStepMetres - query.RadiusMetres;
+        for (uint32 pupilX = 0; pupilX < query.PupilResolution; ++pupilX)
         {
-            const float64 xiMetres = (static_cast<float64>(pupilX) + 0.5) * pupilStepMetres - radiusMetres;
-            if (IsInsideCameraAperturePupil(xiMetres, etaMetres, radiusMetres, bladeCount, bladeRotationRadians) ==
-                false)
+            const float64 xiMetres = (static_cast<float64>(pupilX) + 0.5) * query.PupilStepMetres - query.RadiusMetres;
+            if (IsInsideCameraAperturePupil(xiMetres,
+                                            etaMetres,
+                                            query.RadiusMetres,
+                                            query.BladeCount,
+                                            query.BladeRotationRadians) == false)
             {
                 continue;
             }
-            const float64 phase = phaseFactor * (sensorXMetres * xiMetres + sensorYMetres * etaMetres);
+            const float64 phase = phaseFactor * (query.SensorXMetres * xiMetres + query.SensorYMetres * etaMetres);
             sumReal += math::Cos(phase);
             sumImag += math::Sin(phase);
         }
@@ -234,8 +250,7 @@ template <typename Element>
                                           usize readBufferIndex,
                                           uint8* outBytes,
                                           usize totalBytes,
-                                          uint64& outExecuteNanoseconds,
-                                          uint64& outReadbackNanoseconds) noexcept
+                                          ExecutionTimings& outTimings) noexcept
 {
     const uint64 executeStart = time::NowTicks();
     rhi::OrderedGraph graph;
@@ -264,6 +279,7 @@ template <typename Element>
     }
     if (status != Status::Ready)
     {
+        static_cast<void>(rhi::DiscardOrderedGraph(device, graph));
         return status;
     }
     while (completion.IsNull() == false && time::NowTicks() - executeStart < GPU_COMPLETION_TIMEOUT_NANOSECONDS)
@@ -279,7 +295,7 @@ template <typename Element>
         }
         threading::SleepFor(GPU_POLL_INTERVAL);
     }
-    outExecuteNanoseconds = time::NowTicks() - executeStart;
+    outTimings.ExecuteNanoseconds = time::NowTicks() - executeStart;
 
     const uint64 readbackStart = time::NowTicks();
     rhi::BufferHandle readBuffer;
@@ -335,7 +351,7 @@ template <typename Element>
         }
         offset += chunkBytes;
     }
-    outReadbackNanoseconds = time::NowTicks() - readbackStart;
+    outTimings.ReadbackNanoseconds = time::NowTicks() - readbackStart;
     return Status::Ready;
 }
 
@@ -405,7 +421,8 @@ template <typename Element>
 }
 } // namespace
 
-float64 ComputeCameraAperturePupilArea(float64 radiusMetres, uint32 bladeCount) noexcept
+float64 ComputeCameraAperturePupilArea(float64 radiusMetres, // NOLINT(bugprone-easily-swappable-parameters)
+                                       uint32 bladeCount) noexcept
 {
     if (IsPositiveFinite(radiusMetres) == false)
     {
@@ -421,7 +438,7 @@ float64 ComputeCameraAperturePupilArea(float64 radiusMetres, uint32 bladeCount) 
 
 bool IsInsideCameraAperturePupil(float64 positionXMetres,
                                  float64 positionYMetres,
-                                 float64 radiusMetres,
+                                 float64 radiusMetres, // NOLINT(bugprone-easily-swappable-parameters)
                                  uint32 bladeCount,
                                  float64 bladeRotationRadians) noexcept
 {
@@ -577,6 +594,17 @@ bool ResolveCameraApertureGeometry(const CameraApertureSettings& settings,
                       "use IntensityMean.");
         return false;
     }
+    if ((settings.Mode == CameraApertureMode::RandomizedPhaseEnsemble ||
+         settings.Mode == CameraApertureMode::EqualPhaseControl) &&
+        settings.PixelSubsamples > 1)
+    {
+        SetValidation(outValidation,
+                      CameraApertureProblem::InvalidSampling,
+                      "Ensemble and equal-phase modes propagate pixel-center complex amplitudes and require "
+                      "PixelSubsamples == 1. Use IntensityMean for subpixel-integrated PSFs, or increase capture "
+                      "resolution / tighten gate dimensions.");
+        return false;
+    }
     CameraApertureGeometry geometry;
     geometry.Width = width;
     geometry.Height = height;
@@ -614,6 +642,17 @@ bool ResolveCameraApertureGeometry(const CameraApertureSettings& settings,
                       CameraApertureProblem::PhaseUndersampling,
                       "Pupil quadrature cell phase step exceeds pi/2 at the kernel corner. Increase PupilResolution "
                       "or reduce KernelRadiusPixels.");
+        return false;
+    }
+    const float64 subpixelSpacingX = geometry.PixelPitchXMetres / static_cast<float64>(settings.PixelSubsamples);
+    const float64 subpixelSpacingY = geometry.PixelPitchYMetres / static_cast<float64>(settings.PixelSubsamples);
+    const float64 intensityNyquistSpacing = 0.5 * settings.SensorWavelengthMetres * geometry.FNumber;
+    if (subpixelSpacingX > intensityNyquistSpacing || subpixelSpacingY > intensityNyquistSpacing)
+    {
+        SetValidation(outValidation,
+                      CameraApertureProblem::InvalidSampling,
+                      "Sensor subpixel spacing exceeds the optical intensity Nyquist limit (lambda * fNumber / 2). "
+                      "Increase PixelSubsamples, increase capture resolution, or tighten gate dimensions.");
         return false;
     }
     outGeometry = geometry;
@@ -668,7 +707,7 @@ bool EvaluateRegularPolygonFraunhoferField(float64 radiusMetres,
                                            float64 sensorYMetres,
                                            float64 wavelengthMetres,
                                            float64 focalLengthMetres,
-                                           float64& outReal,
+                                           float64& outReal, // NOLINT(bugprone-easily-swappable-parameters)
                                            float64& outImaginary) noexcept
 {
     if (IsPositiveFinite(radiusMetres) == false || bladeCount < LUDUS_CAMERA_APERTURE_MIN_POLYGON_BLADES ||
@@ -790,14 +829,18 @@ bool BuildCameraAperturePsf(const CameraApertureSettings& settings,
         for (uint32 kx = 0; kx < kernelSide; ++kx)
         {
             const float64 offsetX = static_cast<float64>(static_cast<int32>(kx) - radius);
-            const math::Complex64 centerField = EvaluateCpuPupilAmplitude(offsetX * geometry.PixelPitchXMetres,
-                                                                          offsetY * geometry.PixelPitchYMetres,
-                                                                          geometry.ApertureRadiusMetres,
-                                                                          settings.BladeRotationRadians,
-                                                                          invWavelengthFocal,
-                                                                          pupilStep,
-                                                                          settings.PupilResolution,
-                                                                          settings.BladeCount);
+            const CpuPupilQuery centerQuery
+            {
+                .SensorXMetres = offsetX * geometry.PixelPitchXMetres,
+                .SensorYMetres = offsetY * geometry.PixelPitchYMetres,
+                .RadiusMetres = geometry.ApertureRadiusMetres,
+                .BladeRotationRadians = settings.BladeRotationRadians,
+                .InvWavelengthFocal = invWavelengthFocal,
+                .PupilStepMetres = pupilStep,
+                .PupilResolution = settings.PupilResolution,
+                .BladeCount = settings.BladeCount,
+            };
+            const math::Complex64 centerField = EvaluateCpuPupilAmplitude(centerQuery);
             const float64 ampScale = sqrtPixelArea * invSqrtParseval;
             const float64 normReal = centerField.Real * ampScale;
             const float64 normImag = centerField.Imaginary * ampScale;
@@ -817,19 +860,31 @@ bool BuildCameraAperturePsf(const CameraApertureSettings& settings,
                     {
                         const float64 fracX = (static_cast<float64>(sx) + 0.5) * invSubsamples - 0.5;
                         const float64 sampleX = (offsetX + fracX) * geometry.PixelPitchXMetres;
-                        const math::Complex64 sampleField = EvaluateCpuPupilAmplitude(sampleX,
-                                                                                      sampleY,
-                                                                                      geometry.ApertureRadiusMetres,
-                                                                                      settings.BladeRotationRadians,
-                                                                                      invWavelengthFocal,
-                                                                                      pupilStep,
-                                                                                      settings.PupilResolution,
-                                                                                      settings.BladeCount);
+                        const CpuPupilQuery sampleQuery
+                        {
+                            .SensorXMetres = sampleX,
+                            .SensorYMetres = sampleY,
+                            .RadiusMetres = geometry.ApertureRadiusMetres,
+                            .BladeRotationRadians = settings.BladeRotationRadians,
+                            .InvWavelengthFocal = invWavelengthFocal,
+                            .PupilStepMetres = pupilStep,
+                            .PupilResolution = settings.PupilResolution,
+                            .BladeCount = settings.BladeCount,
+                        };
+                        const math::Complex64 sampleField = EvaluateCpuPupilAmplitude(sampleQuery);
                         intensitySum += math::ComputeComplexSquaredMagnitude(sampleField);
                     }
                 }
                 intensity =
                     (intensitySum / subsampleCount) * (geometry.PixelAreaSquareMetres / geometry.ParsevalEnergyScale);
+            }
+            if (intensity > 1.0 + MAX_UNIT_TAP_TOLERANCE)
+            {
+                SetValidation(outValidation,
+                              CameraApertureProblem::InvalidSampling,
+                              "Normalized PSF tap weight exceeded 1.0 due to sensor undersampling. Increase "
+                              "PixelSubsamples or capture resolution.");
+                return false;
             }
             const usize kernelIndex = usize{ky} * kernelSide + kx;
             psf.AmplitudeReal[kernelIndex] = normReal;
@@ -960,7 +1015,7 @@ bool EvaluateCameraApertureEnsembleCpu(const CameraApertureSettings& settings,
                                        BorrowedView<const math::Vector3> inputRgb,
                                        uint32 width,
                                        uint32 height,
-                                       Array<math::Vector3>& outMeanRgb,
+                                       Array<math::Vector3>& outMeanRgb, // NOLINT(bugprone-easily-swappable-parameters)
                                        Array<math::Vector3>& outVarianceRgb,
                                        CameraApertureMetrics& outMetrics,
                                        CameraApertureValidation& outValidation) noexcept
@@ -971,6 +1026,15 @@ bool EvaluateCameraApertureEnsembleCpu(const CameraApertureSettings& settings,
         SetValidation(outValidation,
                       CameraApertureProblem::InvalidSampling,
                       "Ensemble evaluation requires Mode RandomizedPhaseEnsemble or EqualPhaseControl.");
+        return false;
+    }
+    if (settings.PixelSubsamples > 1)
+    {
+        SetValidation(outValidation,
+                      CameraApertureProblem::InvalidSampling,
+                      "Ensemble and equal-phase modes propagate pixel-center complex amplitudes and require "
+                      "PixelSubsamples == 1. Use IntensityMean for subpixel-integrated PSFs, or increase capture "
+                      "resolution / tighten gate dimensions.");
         return false;
     }
     usize pixelCount = 0;
@@ -1413,21 +1477,31 @@ Status CameraApertureGpuSession::Execute(rhi::DeviceHandle device,
             SetValidation(outValidation, CameraApertureProblem::OutOfMemory, "Failed to allocate host PSF readback.");
             return Status::OutOfMemory;
         }
-        uint64 psfReadbackNs = 0;
+        ExecutionTimings psfTimings{};
         status = ExecuteAndReadBuffer(device,
                                       surface,
                                       candidatePsfWorkload,
                                       1,
                                       reinterpret_cast<uint8*>(candidatePsfHost.GetData()),
                                       psfBytes,
-                                      psfBuildNanoseconds,
-                                      psfReadbackNs);
-        readbackNanoseconds += psfReadbackNs;
+                                      psfTimings);
+        readbackNanoseconds += psfTimings.ReadbackNanoseconds;
         psfBuildNanoseconds = time::NowTicks() - psfStart;
         if (status != Status::Ready)
         {
             SetValidation(outValidation, CameraApertureProblem::GpuFailure, "GPU PSF dispatch or readback failed.");
             return status;
+        }
+        for (usize index = 0; index < candidatePsfHost.GetSize(); ++index)
+        {
+            if (static_cast<float64>(candidatePsfHost[index].Z) > 1.0 + MAX_UNIT_TAP_TOLERANCE)
+            {
+                SetValidation(outValidation,
+                              CameraApertureProblem::InvalidSampling,
+                              "Normalized GPU PSF tap weight exceeded 1.0 due to sensor undersampling. Increase "
+                              "PixelSubsamples or capture resolution.");
+                return Status::InvalidDescription;
+            }
         }
         if (candidatePsfWorkload.GetBuffer(1, psfBuffer) != Status::Ready)
         {
@@ -1505,15 +1579,16 @@ Status CameraApertureGpuSession::Execute(rhi::DeviceHandle device,
             SetValidation(outValidation, CameraApertureProblem::GpuFailure, "GPU aperture convolution setup failed.");
             return status;
         }
-        uint64 convolveReadbackNs = 0;
+        ExecutionTimings convolveTimings{};
         status = ExecuteAndReadBuffer(device,
                                       surface,
                                       runWorkload,
                                       PRIMARY_OUTPUT_BUFFER_INDEX,
                                       reinterpret_cast<uint8*>(primaryOut.GetData()),
                                       imageVectorBytes,
-                                      executeNanoseconds,
-                                      convolveReadbackNs);
+                                      convolveTimings);
+        executeNanoseconds = convolveTimings.ExecuteNanoseconds;
+        uint64 convolveReadbackNs = convolveTimings.ReadbackNanoseconds;
         if (status == Status::Ready)
         {
             status = ReadSecondBuffer(device,
@@ -1598,15 +1673,16 @@ Status CameraApertureGpuSession::Execute(rhi::DeviceHandle device,
             SetValidation(outValidation, CameraApertureProblem::GpuFailure, "GPU aperture ensemble setup failed.");
             return status;
         }
-        uint64 ensembleReadbackNs = 0;
+        ExecutionTimings ensembleTimings{};
         status = ExecuteAndReadBuffer(device,
                                       surface,
                                       runWorkload,
                                       PRIMARY_OUTPUT_BUFFER_INDEX,
                                       reinterpret_cast<uint8*>(primaryOut.GetData()),
                                       imageVectorBytes,
-                                      executeNanoseconds,
-                                      ensembleReadbackNs);
+                                      ensembleTimings);
+        executeNanoseconds = ensembleTimings.ExecuteNanoseconds;
+        uint64 ensembleReadbackNs = ensembleTimings.ReadbackNanoseconds;
         if (status == Status::Ready)
         {
             status = ReadSecondBuffer(device,

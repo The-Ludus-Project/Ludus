@@ -31,7 +31,7 @@ namespace rhi = ludus::graphics::rhi;
 namespace threading = ludus::foundation::threading;
 using Status = rhi::RasterStatus;
 
-constexpr uint64 COLD_TIMEOUT_NS = uint64{120} * time::NANOSECONDS_PER_SECOND;
+constexpr uint64 COLD_TIMEOUT_NS = uint64{LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS} * time::NANOSECONDS_PER_SECOND;
 constexpr time::Duration POLL_INTERVAL = time::Milliseconds(1);
 
 struct Session final
@@ -58,30 +58,35 @@ struct Session final
     };
 }
 
-[[nodiscard]] renderer::CameraApertureSettings MakeBenchSettings(float64 fNumber,
-                                                                 uint32 bladeCount,
-                                                                 float64 bladeRotationRadians,
-                                                                 uint32 pupilResolution,
-                                                                 uint32 kernelRadius,
-                                                                 uint32 pixelSubsamples) noexcept
+struct BenchParameters final
+{
+    float64 FNumber = 16.0;
+    uint32 BladeCount = 0;
+    float64 BladeRotationRadians = 0.0;
+    uint32 PupilResolution = 48;
+    uint32 KernelRadius = 8;
+    uint32 PixelSubsamples = 1;
+};
+
+[[nodiscard]] renderer::CameraApertureSettings MakeBenchSettings(const BenchParameters& parameters) noexcept
 {
     constexpr float64 FOCAL_LENGTH_METRES = 0.05;
     constexpr float64 GATE_EXTENT_METRES = 0.00012;
     renderer::CameraApertureSettings settings;
     settings.Mode = renderer::CameraApertureMode::IntensityMean;
     settings.FocalLengthMetres = FOCAL_LENGTH_METRES;
-    settings.ApertureDiameterMetres = FOCAL_LENGTH_METRES / fNumber;
+    settings.ApertureDiameterMetres = FOCAL_LENGTH_METRES / parameters.FNumber;
     settings.GateWidthMetres = GATE_EXTENT_METRES;
     settings.GateHeightMetres = GATE_EXTENT_METRES;
-    settings.BladeCount = bladeCount;
-    settings.BladeRotationRadians = bladeRotationRadians;
+    settings.BladeCount = parameters.BladeCount;
+    settings.BladeRotationRadians = parameters.BladeRotationRadians;
     settings.IsFocusedAtInfinity = true;
     settings.FocusDistanceMetres = 10.0;
     settings.SensorWavelengthMetres = renderer::DEFAULT_CAMERA_APERTURE_WAVELENGTH_METRES;
     settings.SceneComparisonWavelengthMetres = 0.005;
-    settings.PupilResolution = pupilResolution;
-    settings.KernelRadiusPixels = kernelRadius;
-    settings.PixelSubsamples = pixelSubsamples;
+    settings.PupilResolution = parameters.PupilResolution;
+    settings.KernelRadiusPixels = parameters.KernelRadius;
+    settings.PixelSubsamples = parameters.PixelSubsamples;
     settings.RealizationCount = 256;
     settings.Seed = 3803ULL;
     return settings;
@@ -131,7 +136,7 @@ void LoadWaveScenePackage(renderer::RenderGraphPackage& outPackage)
 } // namespace
 
 TEST_CASE("GPU camera aperture matches CPU oracle for circular and rotated hexagon pupils at two resolutions",
-          "[renderer][gpu][wave-tracing][camera-aperture]")
+          "[renderer][gpu][reference-compute][wave-tracing][camera-aperture]")
 {
     // Pre-declared raw linear tolerances (float32 GPU vs float64 CPU oracle; no exposure fitting/denoising).
     constexpr float64 MAX_PSF_INTENSITY_ERROR = 1.0e-4;
@@ -159,7 +164,14 @@ TEST_CASE("GPU camera aperture matches CPU oracle for circular and rotated hexag
         for (const uint32 blades : BLADE_COUNTS)
         {
             const float64 rotation = blades == 6 ? math::DegreesToRadians(30.0) : 0.0;
-            const renderer::CameraApertureSettings settings = MakeBenchSettings(16.0, blades, rotation, 48, 8, 1);
+            const renderer::CameraApertureSettings settings = MakeBenchSettings(
+            {
+                .FNumber = 16.0,
+                .BladeCount = blades,
+                .BladeRotationRadians = rotation,
+                .PupilResolution = 48,
+                .KernelRadius = 8,
+            });
 
             renderer::CameraAperturePsf cpuPsf;
             renderer::CameraApertureValidation validation;
@@ -231,8 +243,14 @@ TEST_CASE("GPU camera aperture matches CPU oracle for circular and rotated hexag
     // Re-running identical settings and extent reuses the cached GPU PSF without resetting history.
     Array<math::Vector3> repeatInput;
     REQUIRE(repeatInput.TryResize(usize{64} * 64, math::Vector3{1.0F, 1.0F, 1.0F}) == true);
-    const renderer::CameraApertureSettings repeatSettings =
-        MakeBenchSettings(16.0, 6, math::DegreesToRadians(30.0), 48, 8, 1);
+    const renderer::CameraApertureSettings repeatSettings = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .BladeCount = 6,
+        .BladeRotationRadians = math::DegreesToRadians(30.0),
+        .PupilResolution = 48,
+        .KernelRadius = 8,
+    });
     renderer::CameraApertureValidation validation;
     REQUIRE(gpuSession.Execute(device,
                                surface,
@@ -263,11 +281,11 @@ TEST_CASE("GPU camera aperture matches CPU oracle for circular and rotated hexag
 }
 
 TEST_CASE("GPU randomized-phase ensemble and equal-phase negative control match CPU oracle",
-          "[renderer][gpu][wave-tracing][camera-aperture][ensemble]")
+          "[renderer][gpu][reference-compute][wave-tracing][camera-aperture][ensemble]")
 {
-    constexpr uint32 EXTENT = 24;
-    constexpr usize POINT_A = usize{12} * EXTENT + 10;
-    constexpr usize POINT_B = usize{12} * EXTENT + 14;
+    constexpr uint32 EXTENT = 32;
+    constexpr usize POINT_A = usize{16} * EXTENT + 14;
+    constexpr usize POINT_B = usize{16} * EXTENT + 18;
     constexpr float64 MAX_CPU_GPU_PARITY_ERROR = 1.0e-4;
     constexpr float64 MIN_COHERENT_VIOLATION = 0.01;
 
@@ -284,7 +302,13 @@ TEST_CASE("GPU randomized-phase ensemble and equal-phase negative control match 
     renderer::CameraApertureGpuSession gpuSession;
     renderer::CameraApertureValidation validation;
 
-    renderer::CameraApertureSettings baseSettings = MakeBenchSettings(16.0, 6, 0.0, 48, 8, 1);
+    renderer::CameraApertureSettings baseSettings = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .BladeCount = 6,
+        .PupilResolution = 48,
+        .KernelRadius = 8,
+    });
     renderer::CameraAperturePsf cpuPsf;
     REQUIRE(renderer::BuildCameraAperturePsf(baseSettings, EXTENT, EXTENT, cpuPsf, validation) == true);
     Array<math::Vector3> deterministicCpu;
@@ -362,7 +386,7 @@ TEST_CASE("GPU randomized-phase ensemble and equal-phase negative control match 
 }
 
 TEST_CASE("Cooked Wave Tracing graph feeds raw linear capture into camera aperture diffraction and bypass",
-          "[renderer][gpu][wave-tracing][camera-aperture][graph]")
+          "[renderer][gpu][reference-compute][wave-tracing][camera-aperture][graph]")
 {
     constexpr uint32 EXTENT = 16;
     constexpr usize QUAD_VERTICES = 4;
@@ -454,7 +478,13 @@ TEST_CASE("Cooked Wave Tracing graph feeds raw linear capture into camera apertu
     CHECK(ComputeMaxAbsError(gpuSession.GetOutput(), {linearInput.GetData(), linearInput.GetSize()}) == 0.0);
 
     // 2. Active circular diffraction filters raw linear pixels before exposure/ToneMap.
-    const renderer::CameraApertureSettings active = MakeBenchSettings(16.0, 0, 0.0, 32, 4, 1);
+    const renderer::CameraApertureSettings active = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .PupilResolution = 32,
+        .KernelRadius = 4,
+        .PixelSubsamples = 2,
+    });
     REQUIRE(gpuSession.Execute(device,
                                surface,
                                shaders,

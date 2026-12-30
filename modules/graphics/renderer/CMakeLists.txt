@@ -2183,10 +2183,18 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
             MANIFEST "${wave_camera_aperture_scene_staged}/main.lushader.json" RUNTIME_PACKAGE)
         cmake_path(GET wave_camera_aperture_scene_RUNTIME_PACKAGE PARENT_PATH wave_camera_aperture_scene_directory)
         target_compile_definitions(ludus_wave_camera_aperture_gpu_tests PRIVATE
-            LUDUS_WAVE_SCENE_TEMPLATE_DIRECTORY="${wave_camera_aperture_scene_directory}")
-        add_test(NAME ludus_wave_camera_aperture_gpu_tests COMMAND ludus_wave_camera_aperture_gpu_tests)
-        set_tests_properties(ludus_wave_camera_aperture_gpu_tests PROPERTIES
-            LABELS "${renderer_reference_labels}" TIMEOUT ${renderer_test_template_timeout_seconds} SKIP_RETURN_CODE 4)
+            LUDUS_WAVE_SCENE_TEMPLATE_DIRECTORY="${wave_camera_aperture_scene_directory}"
+            "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+        catch_discover_tests(ludus_wave_camera_aperture_gpu_tests TEST_SPEC "[reference-compute]"
+            TEST_PREFIX "ludus_wave_camera_aperture_gpu: " TEST_LIST LUDUS_WAVE_CAMERA_APERTURE_GPU_CASES
+            EXTRA_ARGS --durations yes
+            PROPERTIES TIMEOUT ${renderer_test_template_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
+        set(wave_camera_aperture_labels_file "${CMAKE_CURRENT_BINARY_DIR}/wave_camera_aperture_labels.cmake")
+        file(WRITE "${wave_camera_aperture_labels_file}"
+            "if(LUDUS_WAVE_CAMERA_APERTURE_GPU_CASES)\n"
+            "    set_tests_properties(\${LUDUS_WAVE_CAMERA_APERTURE_GPU_CASES} PROPERTIES LABELS \"${renderer_reference_labels}\")\n"
+            "endif()\n")
+        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${wave_camera_aperture_labels_file}")
     endif()
     add_executable(ludus_metropolis_graph_tests tests/metropolis_graph_tests.cpp)
     target_link_libraries(ludus_metropolis_graph_tests PRIVATE Ludus::GraphicsRenderer

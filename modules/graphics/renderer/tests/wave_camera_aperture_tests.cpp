@@ -12,34 +12,37 @@ using namespace ludus::foundation;
 namespace math = ludus::foundation::math;
 namespace renderer = ludus::graphics::renderer;
 
+struct BenchParameters final
+{
+    float64 FNumber = 16.0;
+    uint32 BladeCount = 0;
+    float64 BladeRotationRadians = 0.0;
+    uint32 PupilResolution = 64;
+    uint32 KernelRadius = 8;
+    uint32 PixelSubsamples = 1;
+};
+
 /// Build a canonical bench configuration: f = 50 mm, wavelength = 550 nm, tight sensor gate so
 /// Airy first minimums span several pixels on small 32x32 / 64x64 benchmark captures.
-[[nodiscard]] renderer::CameraApertureSettings MakeBenchSettings(float64 fNumber,
-                                                                 uint32 bladeCount,
-                                                                 float64 bladeRotationRadians,
-                                                                 uint32 imageExtent,
-                                                                 uint32 pupilResolution,
-                                                                 uint32 kernelRadius,
-                                                                 uint32 pixelSubsamples) noexcept
+[[nodiscard]] renderer::CameraApertureSettings MakeBenchSettings(const BenchParameters& parameters) noexcept
 {
     constexpr float64 FOCAL_LENGTH_METRES = 0.05;
     constexpr float64 GATE_EXTENT_METRES = 0.00012; // 120 um sensor patch -> 3.75 um at 32 px, 1.875 um at 64 px
-    static_cast<void>(imageExtent);
     renderer::CameraApertureSettings settings;
     settings.Mode = renderer::CameraApertureMode::IntensityMean;
     settings.FocalLengthMetres = FOCAL_LENGTH_METRES;
-    settings.ApertureDiameterMetres = FOCAL_LENGTH_METRES / fNumber;
+    settings.ApertureDiameterMetres = FOCAL_LENGTH_METRES / parameters.FNumber;
     settings.GateWidthMetres = GATE_EXTENT_METRES;
     settings.GateHeightMetres = GATE_EXTENT_METRES;
-    settings.BladeCount = bladeCount;
-    settings.BladeRotationRadians = bladeRotationRadians;
+    settings.BladeCount = parameters.BladeCount;
+    settings.BladeRotationRadians = parameters.BladeRotationRadians;
     settings.IsFocusedAtInfinity = true;
     settings.FocusDistanceMetres = 10.0;
     settings.SensorWavelengthMetres = renderer::DEFAULT_CAMERA_APERTURE_WAVELENGTH_METRES;
     settings.SceneComparisonWavelengthMetres = 0.005; // Scaled scene wavelength kept distinct from sensor wavelength.
-    settings.PupilResolution = pupilResolution;
-    settings.KernelRadiusPixels = kernelRadius;
-    settings.PixelSubsamples = pixelSubsamples;
+    settings.PupilResolution = parameters.PupilResolution;
+    settings.KernelRadiusPixels = parameters.KernelRadius;
+    settings.PixelSubsamples = parameters.PixelSubsamples;
     settings.RealizationCount = 512;
     settings.Seed = 20261229ULL;
     return settings;
@@ -90,7 +93,12 @@ TEST_CASE(
 
     for (const float64 fNumber : F_NUMBERS)
     {
-        const renderer::CameraApertureSettings settings = MakeBenchSettings(fNumber, 0, 0.0, EXTENT, 96, 12, 1);
+        const renderer::CameraApertureSettings settings = MakeBenchSettings(
+        {
+            .FNumber = fNumber,
+            .PupilResolution = 96,
+            .KernelRadius = 12,
+        });
         renderer::CameraAperturePsf psf;
         renderer::CameraApertureValidation validation;
         REQUIRE(renderer::BuildCameraAperturePsf(settings, EXTENT, EXTENT, psf, validation) == true);
@@ -159,7 +167,13 @@ TEST_CASE(
         {
             CHECK(psf.KernelRetainedEnergy > 0.85);
             // Sub-pixel integrated encircled energy stays close to exact continuous value.
-            const renderer::CameraApertureSettings refined = MakeBenchSettings(fNumber, 0, 0.0, EXTENT, 96, 12, 4);
+            const renderer::CameraApertureSettings refined = MakeBenchSettings(
+            {
+                .FNumber = fNumber,
+                .PupilResolution = 96,
+                .KernelRadius = 12,
+                .PixelSubsamples = 4,
+            });
             renderer::CameraAperturePsf refinedPsf;
             REQUIRE(renderer::BuildCameraAperturePsf(refined, EXTENT, EXTENT, refinedPsf, validation) == true);
             float64 subpixelEncircled = 0.0;
@@ -199,8 +213,14 @@ TEST_CASE("Camera aperture hexagon pupil at 0 and 30 degrees matches closed-form
     for (usize rotationIndex = 0; rotationIndex < ROTATIONS.GetSize(); ++rotationIndex)
     {
         const float64 rotation = ROTATIONS[rotationIndex];
-        const renderer::CameraApertureSettings settings =
-            MakeBenchSettings(16.0, renderer::CAMERA_APERTURE_HEXAGON_BLADES, rotation, EXTENT, 96, 12, 1);
+        const renderer::CameraApertureSettings settings = MakeBenchSettings(
+        {
+            .FNumber = 16.0,
+            .BladeCount = renderer::CAMERA_APERTURE_HEXAGON_BLADES,
+            .BladeRotationRadians = rotation,
+            .PupilResolution = 96,
+            .KernelRadius = 12,
+        });
         renderer::CameraAperturePsf psf;
         renderer::CameraApertureValidation validation;
         REQUIRE(renderer::BuildCameraAperturePsf(settings, EXTENT, EXTENT, psf, validation) == true);
@@ -305,7 +325,12 @@ TEST_CASE("Camera aperture refines with grid and padding, preserves uniform inte
     constexpr StaticArray<uint32, 3> RESOLUTIONS{{32, 64, 128}};
     for (const uint32 resolution : RESOLUTIONS)
     {
-        const renderer::CameraApertureSettings settings = MakeBenchSettings(16.0, 0, 0.0, EXTENT, resolution, 8, 1);
+        const renderer::CameraApertureSettings settings = MakeBenchSettings(
+        {
+            .FNumber = 16.0,
+            .PupilResolution = resolution,
+            .KernelRadius = 8,
+        });
         renderer::CameraAperturePsf psf;
         REQUIRE(renderer::BuildCameraAperturePsf(settings, EXTENT, EXTENT, psf, validation) == true);
         const usize centerIndex = usize{psf.KernelRadius} * psf.KernelSide + psf.KernelRadius;
@@ -333,8 +358,18 @@ TEST_CASE("Camera aperture refines with grid and padding, preserves uniform inte
     }
 
     // 2. Padding refinement retains strictly more energy.
-    const renderer::CameraApertureSettings smallPad = MakeBenchSettings(16.0, 0, 0.0, EXTENT, 64, 4, 1);
-    const renderer::CameraApertureSettings largePad = MakeBenchSettings(16.0, 0, 0.0, EXTENT, 64, 12, 1);
+    const renderer::CameraApertureSettings smallPad = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .PupilResolution = 64,
+        .KernelRadius = 4,
+    });
+    const renderer::CameraApertureSettings largePad = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .PupilResolution = 64,
+        .KernelRadius = 12,
+    });
     renderer::CameraAperturePsf smallPsf;
     renderer::CameraAperturePsf largePsf;
     REQUIRE(renderer::BuildCameraAperturePsf(smallPad, EXTENT, EXTENT, smallPsf, validation) == true);
@@ -395,9 +430,9 @@ TEST_CASE("Two unequal point sources add in intensity, fail equal-phase control,
     //   within 4.5 * empirical standard error (with small floor).
     constexpr float64 ADDITIVITY_TOLERANCE = 1.0e-5;
     constexpr float64 MIN_COHERENT_VIOLATION = 0.01;
-    constexpr uint32 EXTENT = 24;
-    constexpr usize POINT_A = usize{12} * EXTENT + 10;
-    constexpr usize POINT_B = usize{12} * EXTENT + 14;
+    constexpr uint32 EXTENT = 32;
+    constexpr usize POINT_A = usize{16} * EXTENT + 14;
+    constexpr usize POINT_B = usize{16} * EXTENT + 18;
     const math::Vector3 intensityA{4.0F, 2.0F, 1.0F};
     const math::Vector3 intensityB{1.0F, 0.5F, 0.25F};
 
@@ -412,7 +447,13 @@ TEST_CASE("Two unequal point sources add in intensity, fail equal-phase control,
     inputBoth[POINT_A] = intensityA;
     inputBoth[POINT_B] = intensityB;
 
-    const renderer::CameraApertureSettings settings = MakeBenchSettings(16.0, 6, 0.0, EXTENT, 48, 8, 1);
+    const renderer::CameraApertureSettings settings = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .BladeCount = 6,
+        .PupilResolution = 48,
+        .KernelRadius = 8,
+    });
     renderer::CameraAperturePsf psf;
     renderer::CameraApertureValidation validation;
     REQUIRE(renderer::BuildCameraAperturePsf(settings, EXTENT, EXTENT, psf, validation) == true);
@@ -517,29 +558,113 @@ TEST_CASE("Camera aperture validates inputs with repair guidance and detects his
     CHECK(validation.Problem == renderer::CameraApertureProblem::None);
 
     // Unsupported blade count (5) rejects with concrete repair message.
-    renderer::CameraApertureSettings badBlades = MakeBenchSettings(8.0, 5, 0.0, 32, 32, 8, 1);
+    renderer::CameraApertureSettings badBlades = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .BladeCount = 5,
+        .PupilResolution = 32,
+        .KernelRadius = 8,
+        .PixelSubsamples = 2,
+    });
     CHECK(renderer::ResolveCameraApertureGeometry(badBlades, 32, 32, geometry, validation) == false);
     CHECK(validation.Problem == renderer::CameraApertureProblem::UnsupportedBladeCount);
     CHECK(validation.Message.IsEmpty() == false);
 
     // Invalid focal length, gate and wavelength all reject with repair guidance.
-    renderer::CameraApertureSettings badFocal = MakeBenchSettings(8.0, 0, 0.0, 32, 32, 8, 1);
+    renderer::CameraApertureSettings badFocal = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .PupilResolution = 32,
+        .KernelRadius = 8,
+        .PixelSubsamples = 2,
+    });
     badFocal.FocalLengthMetres = 0.0;
     CHECK(renderer::ResolveCameraApertureGeometry(badFocal, 32, 32, geometry, validation) == false);
     CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidFocalLength);
 
-    renderer::CameraApertureSettings badGate = MakeBenchSettings(8.0, 0, 0.0, 32, 32, 8, 1);
+    renderer::CameraApertureSettings badGate = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .PupilResolution = 32,
+        .KernelRadius = 8,
+        .PixelSubsamples = 2,
+    });
     badGate.GateWidthMetres = 0.0;
     CHECK(renderer::ResolveCameraApertureGeometry(badGate, 32, 32, geometry, validation) == false);
     CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidGate);
 
-    renderer::CameraApertureSettings badWave = MakeBenchSettings(8.0, 0, 0.0, 32, 32, 8, 1);
+    renderer::CameraApertureSettings badWave = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .PupilResolution = 32,
+        .KernelRadius = 8,
+        .PixelSubsamples = 2,
+    });
     badWave.SensorWavelengthMetres = 0.005; // Scaled scene wavelength rejected as physical sensor wavelength.
     CHECK(renderer::ResolveCameraApertureGeometry(badWave, 32, 32, geometry, validation) == false);
     CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidWavelength);
 
+    // Undersampled sensor gate (480 um / 32 = 15 um pitch > lambda*f/16 / 2 = 4.4 um) must be rejected at 1 subsample
+    // and admitted with PixelSubsamples = 4 (tap weights remain strictly <= 1.0).
+    renderer::CameraApertureSettings undersampled = MakeBenchSettings(
+    {
+        .FNumber = 16.0,
+        .PupilResolution = 64,
+        .KernelRadius = 8,
+        .PixelSubsamples = 1,
+    });
+    undersampled.GateWidthMetres = 0.00048;
+    undersampled.GateHeightMetres = 0.00048;
+    CHECK(renderer::ResolveCameraApertureGeometry(undersampled, 32, 32, geometry, validation) == false);
+    CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidSampling);
+    CHECK(validation.Message.IsEmpty() == false);
+
+    undersampled.PixelSubsamples = 4;
+    renderer::CameraAperturePsf subsampledPsf;
+    REQUIRE(renderer::BuildCameraAperturePsf(undersampled, 32, 32, subsampledPsf, validation) == true);
+    const usize subCenter = usize{subsampledPsf.KernelRadius} * subsampledPsf.KernelSide + subsampledPsf.KernelRadius;
+    CHECK(subsampledPsf.Intensity[subCenter] <= 1.0);
+
+    // Ensemble and equal-phase modes reject PixelSubsamples > 1 because they propagate pixel-center amplitudes.
+    renderer::CameraApertureSettings subsampledEnsemble = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .PupilResolution = 64,
+        .KernelRadius = 8,
+        .PixelSubsamples = 4,
+    });
+    subsampledEnsemble.Mode = renderer::CameraApertureMode::RandomizedPhaseEnsemble;
+    CHECK(renderer::ResolveCameraApertureGeometry(subsampledEnsemble, 32, 32, geometry, validation) == false);
+    CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidSampling);
+    subsampledEnsemble.Mode = renderer::CameraApertureMode::EqualPhaseControl;
+    CHECK(renderer::ResolveCameraApertureGeometry(subsampledEnsemble, 32, 32, geometry, validation) == false);
+    CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidSampling);
+
+    Array<math::Vector3> unitInput;
+    Array<math::Vector3> ensembleMean;
+    Array<math::Vector3> ensembleVar;
+    REQUIRE(unitInput.TryResize(usize{32} * 32, math::Vector3{0.0F, 0.0F, 0.0F}) == true);
+    renderer::CameraApertureMetrics ensembleMetrics;
+    CHECK(renderer::EvaluateCameraApertureEnsembleCpu(subsampledEnsemble,
+                                                      subsampledPsf,
+                                                      {unitInput.GetData(), unitInput.GetSize()},
+                                                      32,
+                                                      32,
+                                                      ensembleMean,
+                                                      ensembleVar,
+                                                      ensembleMetrics,
+                                                      validation) == false);
+    CHECK(validation.Problem == renderer::CameraApertureProblem::InvalidSampling);
+
     // History reset fires on pupil edit, rotation edit, wavelength edit and resize.
-    const renderer::CameraApertureSettings baseSettings = MakeBenchSettings(8.0, 6, 0.0, 32, 48, 8, 1);
+    const renderer::CameraApertureSettings baseSettings = MakeBenchSettings(
+    {
+        .FNumber = 8.0,
+        .BladeCount = 6,
+        .PupilResolution = 48,
+        .KernelRadius = 8,
+        .PixelSubsamples = 2,
+    });
     const renderer::CameraApertureHistoryKey baseKey{baseSettings, 32, 32};
     CHECK(renderer::ShouldResetCameraApertureHistory(baseKey, baseKey) == false);
 
