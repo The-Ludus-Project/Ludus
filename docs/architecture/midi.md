@@ -1,8 +1,9 @@
 # MIDI import, audition and playback
 
-**Proposed design.** Today, [render MIDI to audio in a DAW](../examples/audio-content.md#composer-workflow).
+**Desktop reader available.** Host tools can [inspect and time a score](#read-a-score-on-the-host).
+For playback today, [render MIDI to audio in a DAW](../examples/audio-content.md#composer-workflow).
 The [MIDI roadmap](audio-content-milestones.md#midi-delivery) tracks implementation
-and evidence. The controls and command below describe the intended workflow.
+and evidence. The editor controls, instrument rendering and import command below are planned.
 
 A composer should be able to answer “What does this score sound like in my
 game?” before registering anything. A Standard MIDI File specifies events and
@@ -85,6 +86,48 @@ Switch after prefill succeeds. **Stop** invalidates pending play requests as
 well as stopping active playback. Retire buffers after worker and stream
 release. Project switch, launch and shutdown invalidate outstanding work and
 drain preview through the existing shutdown path. No GUI join or callback I/O.
+
+## Read a score on the host
+
+Use the native SDK component `Midi` on a worker. The desktop editor links the
+same library. The reader opens no device, does no file I/O and has no Qt
+dependency. It stays out of the browser and game playback paths.
+
+```cmake
+find_package(Ludus CONFIG REQUIRED COMPONENTS Midi)
+target_link_libraries(my_tool PRIVATE Ludus::Midi)
+```
+
+Include `<ludus/audio/midi/score.h>`. Capture at most `MAX_FILE_BYTES` and
+keep those bytes immutable through the synchronous call. For example, a
+draft owner can retain its last successful `Score` across attempts.
+
+```cpp
+namespace midi = ludus::audio::midi;
+
+midi::Diagnostic Inspect(ludus::foundation::BorrowedView<const ludus::foundation::uint8> capture,
+                         midi::Score& inoutDraft, midi::Cancellation cancellation) noexcept
+{
+    return midi::ReadScore(capture, inoutDraft, cancellation);
+}
+```
+
+On failure show `Diagnostic::Repair` with `Source.ByteOffset`, the zero-based
+track and tick when known, and `Required` and `Allowed` for limits.
+`MAX_TRACKS` means the error is outside a track. A malformed delta reports
+the preceding tick. Cancellation preserves the previous score and its views.
+On success the new score owns all event and text storage. Display names and
+markers as plain text using the offset and length in each event. Bytes outside
+printable ASCII become `?`. The total text payload fits within the file limit.
+`SkippedMetadata` counts omitted events.
+
+Read `ChannelMask` as bits 0–15. Use `Meter{}` for 4/4 until a
+`Kind::TimeSignature` event. Meter requires nonzero counts and a denominator
+exponent of 0–31. The reader accepts the channel messages in the first
+renderer policy below and rejects pressure and unlisted controllers.
+Use `TryGetFrame` for ruler ticks through `EndTick` and `GetEvents` for each
+half-open frame interval. Dispatch events at `EndFrame` once before draining
+tails, even when the last audio block ends exactly there.
 
 ## File and timing contract
 
@@ -209,10 +252,13 @@ Track any required credits in the game distribution.
 
 ### Admission and cost
 
-Proposed initial ceilings for measurement, owned once by the host MIDI
-profile, are 4 MiB per SMF, 64 tracks, 200,000 total events including meta
-events, 64 concurrent voices including releases, 32 MiB of decoded bank data
-and two seconds of release per voice. Count all inputs before expansion.
+The host reader admits at most 4 MiB per SMF, 64 tracks and 200,000 events
+including metadata and ends. It validates the entire capture and counts
+events, tempo segments and text before allocating, then decodes and sorts in
+place. See [measured reader boundaries](../development/audio-content-evidence.md#midi-reader-m1).
+
+The proposed renderer limits are 64 concurrent voices including releases,
+32 MiB of decoded bank data and two seconds of release per voice.
 Charge metadata, decoded samples, timeline, render scratch and output copies
 against a separate proposed 128 MiB job peak. Stream the render to staging.
 Check every length, extent and product before allocation. Bound work by the

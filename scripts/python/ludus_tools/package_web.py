@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from . import __version__, descriptor, operations
 from .buildlock import BuildTreeLock
 from .environment_credits import stage_environment_credits
+from .terrain_credits import stage_terrain_credits
 from .identity import load_prefix_manifest, MANIFEST_RELPATH
 from .lockfile import parse_lock_file, validate_descriptor_lock_agreement
 from .package_verify import file_digest, inventory, verify_package
@@ -168,6 +169,7 @@ def package_web(project: Path, *, profile: str, version: str, sdk: Path | None =
                             selected.install_component, "--prefix", str(payload)], cwd=source_dir, env=env):
             fail("browser install failed", "BuildFailed")
         stage_environment_credits(root, payload)
+        stage_terrain_credits(root, payload)
         records = inventory(payload)
         validate_web(payload, selected.entry_point)
         try:

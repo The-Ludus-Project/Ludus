@@ -902,10 +902,26 @@ Array<uint8> MakeAnalyticFixture(const AnalyticTrailerFixture& fixture = {})
     {
         writeInteger(fixture.Mask.OpeningCount);
         writeInteger(fixture.Mask.Flags);
-        for (const sceneFormat::PlanarMaskOpening& opening : fixture.Mask.Openings)
+        if (fixture.Mask.SegmentCount != 0)
         {
-            writeInteger(std::bit_cast<uint32>(opening.BeginLocal));
-            writeInteger(std::bit_cast<uint32>(opening.EndLocal));
+            writeInteger(fixture.Mask.SegmentCount);
+            for (uint32 index = 0; index < fixture.Mask.SegmentCount && index < sceneFormat::MAX_PLANAR_SEGMENTS;
+                 ++index)
+            {
+                const sceneFormat::PlanarMaskSegment& side = fixture.Mask.Segments[index];
+                writeInteger(std::bit_cast<uint32>(side.BeginU));
+                writeInteger(std::bit_cast<uint32>(side.BeginV));
+                writeInteger(std::bit_cast<uint32>(side.EndU));
+                writeInteger(std::bit_cast<uint32>(side.EndV));
+            }
+        }
+        else
+        {
+            for (const sceneFormat::PlanarMaskOpening& opening : fixture.Mask.Openings)
+            {
+                writeInteger(std::bit_cast<uint32>(opening.BeginLocal));
+                writeInteger(std::bit_cast<uint32>(opening.EndLocal));
+            }
         }
     }
     if (sceneFormat::HasFoliage(fixture.Version) == true && fixture.HasEmptyFoliageTable == true)
@@ -980,6 +996,52 @@ TEST_CASE("Cooked v21 to v23 carry analytic surfaces and reject invalid ones ato
     // A mirrored transform is invertible, so it is valid.
     const Array<uint8> mirrored = MakeAnalyticFixture({ .SphereRadius = -2 });
     CHECK(r::SceneDefinition::Decode(mirrored.GetData(), mirrored.GetSize(), scene) == r::Status::Ok);
+}
+
+TEST_CASE("Cooked v26 validates the directed loops before publishing the screen",
+          "[resources][scene][analytic-surface][planar-mask]")
+{
+    const AnalyticTrailerFixture valid
+    {
+        .Version = sceneFormat::VERSION_26,
+        .SphereKind = sceneFormat::ANALYTIC_PLANAR_MASK,
+        .Mask =
+        {
+            .Flags = 1,
+            .SegmentCount = 4,
+            .Segments = {{-1, -1, 1, -1}, {1, -1, 1, 1}, {1, 1, -1, 1}, {-1, 1, -1, -1}},
+        },
+        .HasMask = true,
+    };
+    const Array<uint8> bytes = MakeAnalyticFixture(valid);
+    r::SceneDefinition scene;
+    REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), bytes.GetSize(), scene) == r::Status::Ok);
+    REQUIRE(scene.AnalyticSurfaces.GetSize() == 2);
+    CHECK(scene.AnalyticSurfaces[0].Mask.IsOccupiedAtInfinity == true);
+    CHECK(scene.AnalyticSurfaces[0].Mask.Segments[2].EndU == -1);
+    const auto reject = [&scene](const AnalyticTrailerFixture& fixture) {
+        const Array<uint8> malformed = MakeAnalyticFixture(fixture);
+        CHECK(r::SceneDefinition::Decode(malformed.GetData(), malformed.GetSize(), scene) == r::Status::Failed);
+        CHECK(scene.AnalyticSurfaces[0].Mask.SegmentCount == 4);
+    };
+    AnalyticTrailerFixture invalid = valid;
+    invalid.Version = sceneFormat::VERSION_25;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.Flags = 2;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.Segments[1].BeginU = 0;
+    reject(invalid);
+    invalid = valid;
+    invalid.Mask.SegmentCount = 3;
+    reject(invalid);
+    invalid.Mask.SegmentCount = sceneFormat::MAX_PLANAR_SEGMENTS + 1;
+    reject(invalid);
+    for (usize count = 0; count < bytes.GetSize(); ++count)
+    {
+        REQUIRE(r::SceneDefinition::Decode(bytes.GetData(), count, scene) == r::Status::Failed);
+    }
 }
 
 TEST_CASE("Cooked v25 carries planar mask openings and rejects invalid ones atomically",

@@ -11,7 +11,8 @@ import unittest
 
 from ludus_tools.errors import ToolingError
 from ludus_tools import render_graph_executors as executors
-from ludus_tools.render_graph_cpu_run import _resource, run_graph, select_frame
+from ludus_tools.render_graph_cpu_run import (_configure_command, _resource, prepare_editor_frame, run_graph,
+                                              select_frame)
 
 
 class SelectedFrameTests(unittest.TestCase):
@@ -30,6 +31,16 @@ class SelectedFrameTests(unittest.TestCase):
         for executor, trusted in [('auto', True), ('cpu', False)]:
             with self.assertRaises(ToolingError):
                 run_graph('missing', 'unused', executor=executor, trust_source=trusted, sdk='', compiler='')
+
+    def test_editor_only_compiles_trusted_source_in_a_new_tree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'host'
+            with self.assertRaisesRegex(ToolingError, 'trust'):
+                prepare_editor_frame('missing', output, width=1, height=1, trust_source=False)
+            self.assertFalse(output.exists())
+            output.mkdir()
+            with self.assertRaisesRegex(ToolingError, 'fresh private'):
+                prepare_editor_frame('missing', output, width=1, height=1, trust_source=True)
 
     def test_serial_position_does_not_replace_semantic_edges(self):
         target = {'format': 'RGBA16Float', 'extent': [4, 4], 'samples': 1}
@@ -57,6 +68,16 @@ class SelectedFrameTests(unittest.TestCase):
                 select_frame(dict(plan, resources={'image': invalid}), 8, 8)
 
 
+class CaptureHostTests(unittest.TestCase):
+    def test_windows_selects_the_sdk_compiler(self):
+        windows = _configure_command('host', 'sdk', os_name='nt', find=lambda name: name)
+        self.assertIn('-DCMAKE_CXX_COMPILER=cl.exe', windows)
+        with self.assertRaisesRegex(ToolingError, 'x64 Native Tools Command Prompt'):
+            _configure_command('host', 'sdk', os_name='nt', find=lambda name: None)
+        other = _configure_command('host', 'sdk', os_name='posix', find=lambda name: None)
+        self.assertFalse([option for option in other if 'CMAKE_CXX_COMPILER' in option])
+
+
 @unittest.skipUnless(os.environ.get('LUDUS_CPU_SDK'), 'set LUDUS_CPU_SDK and put the installed ludus on PATH')
 class InstalledCaptureTests(unittest.TestCase):
     def test_sdk_executor_header_admits_an_authenticated_starter_without_a_gpu(self):
@@ -77,7 +98,8 @@ class InstalledCaptureTests(unittest.TestCase):
             run(cli, 'render-graph', 'new', 'starter', '--template', 'secondary-ray-starter', '--renderer-static',
                 '--output', 'offscreen', '--profiles', 'spirv')
             # Load the SDK's own tools in an isolated interpreter. No imports from the source checkout.
-            run(sys.executable, '-I', '-c', """
+            # Optimized Python drops assert statements, so the script raises explicit errors.
+            run(sys.executable, '-O', '-I', '-c', """
 import os
 from pathlib import Path
 import sys
@@ -87,6 +109,9 @@ sys.path.insert(0, str(tools / 'render_graph'))
 from ludus_tools import render_graph_cpu as cpu, render_graph_executors as executors
 from ludus_tools.render_graph_cpu_run import select_frame
 from ludus_tools.errors import ToolingError
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
 manifest = Path('starter/main.lushader.json')
 options = dict(helper=tools / 'shaders', compiler=Path(sys.argv[2]),
                luslc=sdk / 'bin' / ('luslc.exe' if os.name == 'nt' else 'luslc'))
@@ -101,14 +126,15 @@ stage = cpu.build_cpu_package(manifest, Path('host'), stage_nodes=[node], **opti
 cpu.sign_cpu_package(stage, key_id='test', signing_key=key)
 subset = executors.describe_executor_plan(manifest, view=(32, 24), cpu_package=stage,
     trust_policy={'mode': 'authenticated', 'trusted_keys': {'test': key}}, **options)
-assert [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row] == [node]
-assert cpu.resolve_cpu_generation('host') == Path(generation).resolve()
+admitted = [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row]
+require(admitted == [node], f'stage package admitted {admitted} instead of {node}')
+require(cpu.resolve_cpu_generation('host') == Path(generation).resolve(), 'stage package replaced the CPU frame')
 try:
     select_frame(cpu.verify_cpu_package(stage), 32, 24)
 except ToolingError as error:
-    assert 'rebuild the selected CPU package' in str(error)
+    require('rebuild the selected CPU package' in str(error), f'unexpected rejection: {error}')
 else:
-    raise AssertionError('A partial stage set was accepted as a CPU frame')
+    raise SystemExit('A partial stage set was accepted as a CPU frame')
 """, str(sdk), compiler)
             (root / 'CMakeLists.txt').write_text("""cmake_minimum_required(VERSION 3.29)
 project(ExecutorConsumer LANGUAGES CXX)
@@ -131,8 +157,7 @@ int main()
                : 1;
 }
 """, encoding='utf-8')
-            run('cmake', '-G', 'Ninja', '-S', '.', '-B', 'build', f'-DLudus_DIR={sdk / "lib/cmake/Ludus"}',
-                '-DCMAKE_BUILD_TYPE=RelWithDebInfo')
+            run(*_configure_command('.', sdk / 'lib/cmake/Ludus', build='build'))
             run('cmake', '--build', 'build')
             run(str(root / 'build' / ('consumer.exe' if os.name == 'nt' else 'consumer')))
 

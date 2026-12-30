@@ -78,6 +78,7 @@ CHECKS = [
           run=CONFIGURE_TESTS + r"""out/host-tools/venv/bin/cmake --build out/build/linux-clang-development --target \
   ludus_rhi_render_tests ludus_renderer_render_tests ludus_native_float64_tests ludus_light_transformer_render_tests \
   ludus_point_neighbors_render_tests ludus_render_graph_ray_tests ludus_rhi_ray_tests \
+  ludus_render_graph_cpu_parity_tests \
   ludus_rhi_native_interop_consumer ludus_rhi_r11_consumer ludus_rhi_r9_consumer ludus_rhi_r18c_consumer \
   ludus_world_data_publication_consumer ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
 """),
@@ -141,6 +142,11 @@ CHECKS = [
     check_validated('render-graph', 'Validate render-graph programs and reject skips',
                     f"{RENDERER}/ludus_renderer_render_tests '[render-graph]'",
                     'out/render-graph-vulkan-validation.log', 'build', **ALL_CASES),
+    # The CPU executor and the device run the same packages. The CPU programs are a CTest fixture of these tests.
+    Check('render-graph-cpu-parity', 'Compare unchanged render graphs between the CPU executor and Vulkan',
+          needs=('build',), env=dict(VALIDATION),
+          run=run_validated(rf"{CTEST} --test-dir {BUILD} -V --no-tests=error -R '^ludus_render_graph_cpu_parity_'",
+                            'out/render-graph-cpu-parity-vulkan-validation.log', rejected=('SKIPPED',))),
     # Compute ray-tracing C2 evidence: Mesa llvmpipe is a CPU device, which the Vulkan ray profile rejects,
     # so scene compute packages must select raster here, both with and without the ray preference.
     # The hardware ray cases skip on this runner and need a Vulkan GPU; they are not run here.

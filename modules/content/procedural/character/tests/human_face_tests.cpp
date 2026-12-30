@@ -1,4 +1,5 @@
 #include <ludus/content/procedural/character/human_body.h>
+#include <ludus/content/procedural/character/human_dialogue.h>
 #include <ludus/content/procedural/character/human_face.h>
 
 #include "human_test_support.h"
@@ -1079,5 +1080,145 @@ TEST_CASE_METHOD(NeutralFace, "Invalid face inputs preserve the accepted face an
     rejectTargets(R"("vertices": [130, 131, 141])", R"("vertices": [12, 131, 141])");
     rejectTargets(R"([[0, -0.003, 0.008],)", R"([[0, -0.003, 0.03],)");
     rejectTargets(R"("lower-lip": [0, -0.012434, -0.004739])", R"("chin": [0, -0.012434, -0.004739])");
+}
+
+TEST_CASE_METHOD(NeutralFace,
+                 "Hesitation closes the actual lids and lips on two identities through a turn",
+                 "[dialogue]")
+{
+    using enum HumanFaceFeature;
+    const Bytes clip = ReadPose("hesitation");
+    for (std::string_view name : {"a", "b"})
+    {
+        const Bytes recipe = ReadRecipe(name);
+        REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
+        const HumanFaceInputs inputs = GetInputs(View(recipe));
+        const HumanFace saved = Session.Face;
+        const GenerationDigest accepted = Session.Coordinator.GetAccepted().Digest;
+        HumanDialoguePose first;
+        REQUIRE(TrySampleHumanDialogue(inputs, saved, Borrow(View(clip)), 0, first, Session.Report) ==
+                GenerationStatus::Success);
+        REQUIRE(first.LastFrame == 60);
+        HumanDialoguePose pose;
+        for (uint32 half = 0; half <= 2 * first.LastFrame; ++half)
+        {
+            const float64 frame = half * 0.5;
+            CAPTURE(name, frame);
+            REQUIRE(TrySampleHumanDialogue(inputs, saved, Borrow(View(clip)), frame, pose, Session.Report) ==
+                    GenerationStatus::Success);
+            const auto point = [&](HumanFaceFeature feature) { return pose.Features[static_cast<usize>(feature)]; };
+            CHECK(pose.Quality.MaximumSeamDisplacement == 0);
+            CHECK(pose.Quality.MaximumTransitionStretch <= 0.35);
+            CHECK(pose.Quality.MinimumTeethClearance >= 0.003);
+            CHECK(pose.Quality.NewIntersections == 0);
+            CHECK(pose.Measurements.LipGap >= 0);
+            CHECK(pose.Measurements.LeftLidGap >= 0);
+            CHECK(pose.Measurements.RightLidGap >= 0);
+            CHECK(point(UpperTeeth).Y == 1.584);
+            if (frame >= 15 && frame <= 17)
+            {
+                CHECK(point(LeftUpperLid) == point(LeftLowerLid));
+                CHECK(point(RightUpperLid) == point(RightLowerLid));
+            }
+            if (frame >= 26 && frame <= 34)
+            {
+                CHECK(point(UpperLip) == point(LowerLip));
+                CHECK(point(LowerTeeth).Y < 1.577);
+            }
+            if (frame == 8)
+            {
+                CHECK(pose.LeftIris.Y < point(LeftGlobe).Y);
+                CHECK(pose.RightIris.Y < point(RightGlobe).Y);
+                CHECK(pose.LeftBrow.Y > pose.RightBrow.Y);
+                CHECK(Abs(pose.Measurements.LipGap - 0.0043519) <= MEASUREMENT_METRES);
+                CHECK(Abs(pose.Measurements.MouthWidth - 0.0432) < 0.0005);
+            }
+            if (frame == 46)
+            {
+                CHECK(Abs(point(LeftMouthCorner).Y - 1.584125) <= MEASUREMENT_METRES);
+                CHECK(Abs(point(RightMouthCorner).Y - 1.5819) <= MEASUREMENT_METRES);
+            }
+        }
+        REQUIRE(pose.Points.GetSize() == first.Points.GetSize());
+        for (usize i = 0; i < first.Points.GetSize(); ++i)
+        {
+            CHECK(pose.Points[i] == first.Points[i]);
+        }
+        for (usize i = 0; i < HUMAN_FACE_FEATURE_COUNT; ++i)
+        {
+            CHECK(first.Features[i] == saved.Features[i]);
+            CHECK(pose.Features[i] == saved.Features[i]);
+        }
+        CHECK(pose.LeftIris == first.LeftIris);
+        CHECK(pose.RightIris == first.RightIris);
+        CHECK(pose.LeftBrow == first.LeftBrow);
+        CHECK(pose.RightBrow == first.RightBrow);
+        CHECK(Session.Coordinator.GetAccepted().Digest == accepted);
+    }
+}
+
+TEST_CASE_METHOD(NeutralFace,
+                 "A head turn composes once with local dialogue and failed edits preserve the sample",
+                 "[dialogue]")
+{
+    const Bytes recipe = ReadRecipe("a");
+    REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
+    const HumanFaceInputs inputs = GetInputs(View(recipe));
+    HumanDialoguePose pose;
+    const auto sample = [&](std::string_view clip) {
+        return TrySampleHumanDialogue(inputs, Session.Face, Borrow(clip), 0.5, pose, Session.Report);
+    };
+    // Halfway to a wink and a 4 mm rise, with no turn.
+    REQUIRE(
+        sample(R"({"mapping":1,"lastFrame":1,"curves":{"left-lid":[[0,0],[1,1]],"left-corner":[[0,0],[1,0.8]]}})") ==
+        GenerationStatus::Success);
+    CHECK(Abs(pose.Measurements.LeftLidGap - 0.00581) <= MEASUREMENT_METRES);
+    CHECK(pose.Measurements.RightLidGap == Session.Face.Measurements.RightLidGap);
+    const usize corner = static_cast<usize>(HumanFaceFeature::LeftMouthCorner);
+    CHECK(Abs(pose.Features[corner].Y - 1.582) <= MEASUREMENT_METRES);
+    const Vector3d local = pose.Features[corner];
+    const Vector3d nose = pose.Points[130];
+    REQUIRE(sample(R"({"mapping":1,"lastFrame":1,"curves":{"yaw-degrees":[[0,8]]}})") == GenerationStatus::Success);
+    const Vector3d turned = pose.Points[130];
+    CHECK(turned.X > nose.X);
+    CHECK(pose.Measurements.LeftLidGap == Session.Face.Measurements.LeftLidGap);
+    REQUIRE(
+        sample(
+            R"({"mapping":1,"lastFrame":1,"curves":{"yaw-degrees":[[0,8]],"left-lid":[[0,0.5]],"left-corner":[[0,0.4]]}})") ==
+        GenerationStatus::Success);
+    CHECK(pose.Points[130] == turned);
+    // Independent 8-degree rotation about the neck loop centre (0, 1.54, 0.002).
+    constexpr float64 COSINE = 0.9902680687415704;
+    constexpr float64 SINE = 0.13917310096006544;
+    const Vector3d expected{COSINE * local.X + SINE * (local.Z - 0.002),
+                            local.Y,
+                            0.002 + COSINE * (local.Z - 0.002) - SINE * local.X};
+    CHECK(ludus::foundation::math::Distance(pose.Features[corner], expected) <= MEASUREMENT_METRES);
+    const Vector3d accepted = pose.Features[corner];
+    REQUIRE(sample(R"({"mapping":1,"lastFrame":1,"curves":{"sneer":[[0,1]]}})") == GenerationStatus::InvalidInput);
+    CHECK(Session.Report.Issue == HumanFaceIssue::UnknownExpression);
+    CHECK(Session.Report.FirstControl.View() == "sneer");
+    REQUIRE(sample(R"({"mapping":1,"lastFrame":1,"curves":{"jaw-open":[[0,0],[1,1.1]]}})") ==
+            GenerationStatus::InvalidInput);
+    CHECK(Session.Report.Issue == HumanFaceIssue::ExpressionOutOfRange);
+    CHECK(Session.Report.Element == 1);
+    for (std::string_view bad : {R"({"mapping":2,"lastFrame":1,"curves":{}})",
+                                 R"({"mapping":1,"lastFrame":1,"curves":{"aim-y":[[0,0],[0,1]]}})",
+                                 R"({"mapping":1,"lastFrame":1,"curves":{"lip-fullness":[[0,1]]}})",
+                                 R"({"mapping":1,"lastFrame":1,"curves":{"left-brow":[[2,1]]}})"})
+    {
+        CHECK(sample(bad) == GenerationStatus::InvalidInput);
+        CHECK(pose.Features[corner] == accepted);
+        CHECK(pose.Points[130] == turned);
+    }
+    const Bytes edited = Replace(View(recipe), R"("eye-opening": 0.3)", R"("eye-opening": 0.5)");
+    REQUIRE(TrySampleHumanDialogue(GetInputs(View(edited)),
+                                   Session.Face,
+                                   Borrow(View(ReadPose("hesitation"))),
+                                   0,
+                                   pose,
+                                   Session.Report) == GenerationStatus::ConstraintFailed);
+    CHECK(Session.Report.Issue == HumanFaceIssue::IdentityMismatch);
+    CHECK(pose.Features[corner] == accepted);
 }
 } // namespace

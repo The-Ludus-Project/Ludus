@@ -413,6 +413,9 @@ extern slang "scene_analytic.slang"
     {
         float32x4 BoundariesLocal;
         uint32 BoundaryCount;
+        uint32 FirstSegmentWord;
+        uint32 SegmentCount;
+        bool IsOccupiedAtInfinity;
         bool IsOpenBelow;
     };
     struct SceneAnalyticSurface
@@ -439,7 +442,7 @@ extern slang "scene_analytic.slang"
     SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint32 index);
     uint32x4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface);
     bool IsSceneTieKeyBefore(uint32x4 candidate, uint32x4 chosen);
-    bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float32 x);
+    bool IsSceneScreenOpen(ScenePlanarMask mask, float32x2 pointLocal);
     SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float32 maximumDistanceWorld, bool isVisibility, uint32x2 excluded);
 };
 
@@ -1361,7 +1364,7 @@ bool IsSceneAnalyticHitValid(SceneContext scene, ScenePrimitive primitive, float
         // A stored hit lies on the opaque part of its screen; a plane has no boundary and is opaque everywhere.
         ScenePlanarMask mask = GetAnalyticSurface(scene, primitive.PrimitiveIndex).Mask;
         return all(payload.zw == uint32x2(0)) == true && IsFiniteBits(positionLocal.xy) == true &&
-            (mask.BoundaryCount == 0 || IsScenePlanarMaskOpen(mask, positionLocal.x) == false);
+            IsSceneScreenOpen(mask, positionLocal.xy) == false;
     }
     return payload.w == 0 && IsFiniteBits(positionLocal) == true &&
         abs(dot(positionLocal, positionLocal) - 1) <= SCENE_ANALYTIC_UNIT_TOLERANCE;

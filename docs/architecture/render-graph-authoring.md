@@ -206,9 +206,13 @@ rasterizer nor the graph scheduler.
 instead of evaluating quads. [CPU5](https://github.com/The-Ludus-Project/Ludus/issues/4174) adds
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
-installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
-and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
-exercise that same operation.
+installed SDK. [CPU8](https://github.com/The-Ludus-Project/Ludus/issues/4177) compares unchanged
+raster, starter, UTD, history and binary64 graphs with Metal, Vulkan and Direct3D 12 devices.
+The guide holds the [bounds](../modules/graphics/render-graph-cpu.md#bounds-and-edge-rules),
+[results](../modules/graphics/render-graph-cpu.md#results) and
+[reproducibility limits](../modules/graphics/render-graph-cpu.md#reproducibility).
+[Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176) exercises
+that same operation.
 
 Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
 depth, ray results, history and final outputs. Specify edge masks and error bounds before
@@ -268,6 +272,9 @@ Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
 with the CPU first when allowed, then devices in request order. A value of
 `GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
 retains all rows so the caller can identify a missing stage, feature or limit.
+`GraphExclusion::Operation` includes a GPU without the clustered deferred profile,
+RGBA16Float rendering, the target's sample count or the optional denoiser when
+the pass needs one. The renderer refuses the same graphs on that GPU.
 `Ready` establishes candidates only. It says nothing about transfer feasibility,
 simultaneous storage, shader pipeline readiness or launch success. Two sessions
 can have the same physical identity. `CompareGraphAdapters` reports unknown
