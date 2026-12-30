@@ -97,7 +97,8 @@ public:
     // control channel each frame, dispatches validated commands at the boundary,
     // advances the active instance, and emits events. Returns the terminal
     // RunResult.
-    [[nodiscard]] RunResult RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull = nullptr) noexcept;
+    [[nodiscard]] RunResult
+    RunLoop(uint64 maxFrames, FramePresenter* presenterOrNull = nullptr, WorldCommit commit = {}) noexcept;
 
     [[nodiscard]] PlayState State() const noexcept
     {
@@ -199,6 +200,7 @@ private:
     // Drop the frame-clock baseline and pacing schedule after session replacement.
     void resetFrameTiming() noexcept;
 
+    WorldCommit mCommit;
     FramePresenter* mPresenterOrNull = nullptr;
     uint64 ProjectId_ = 0;
     uint64 GameId_ = 0;

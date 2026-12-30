@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "host_target": "ludus_world_traversal",
+  "module_target": "traversal_game",
+  "watch_roots": ["game.cpp", "products.h", "products.cpp", "replay.cpp"]
+}

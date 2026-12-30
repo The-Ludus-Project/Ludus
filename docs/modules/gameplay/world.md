@@ -56,6 +56,19 @@ that directory with `-DCMAKE_PREFIX_PATH=<installed-sdk>`, build it, then run
 `ctest --test-dir <build-dir> -R ludus_sdk_fixed_tick --no-tests=error`.
 The fixture checks the [frame trace and partial-failure contract](../../architecture/frame-update.md#required-verification).
 
+## Stream a partitioned World
+
+The [signed seam replay](../../architecture/world-partition.md#replay-the-signed-seam)
+links `Ludus::GameplayPlayableWorld` and publishes `WorldTraversal` in
+[Commit](../../architecture/frame-update.md). Its installed SDK loop advances
+`TickDriver::Step` at a fixed simulation interval of 1/60 s. In Editor Play the
+project host calls the same step through `HostConfig::Commit` after each
+successful 60 Hz gameplay update, before presentation. Pause skips publication
+and a single step advances it once. Keep loading state on the host across
+module changes. A pending ticket leaves the previous generation available.
+The traversal uses ticket readiness for admission and the monotonic clock only
+for measurement.
+
 ## Realtime light flicker
 
 The [World inspector](../../development/editor-workspace.md#realtime-light-flicker)

@@ -335,6 +335,14 @@ struct AuthoredBytes final
 ludus::foundation::int32
 ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* const* argv, StaticEntryFn entry) noexcept
 {
+    return RunWorldMain(argc, argv, {}, entry);
+}
+
+ludus::foundation::int32 ludus::runtime::game_host::RunWorldMain(ludus::foundation::int32 argc,
+                                                                 const char* const* argv,
+                                                                 WorldCommit commit,
+                                                                 StaticEntryFn entryOrNull) noexcept
+{
     ludus::foundation::logging::LogConfig logConfig;
     logConfig.EnableConsole = true;
     logConfig.EnableFile = false;
@@ -349,7 +357,8 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
     } shutdown;
 
     ludus::runtime::game_host::HostConfig config;
-    config.Source = entry == nullptr ? GameplaySource::DynamicModule : GameplaySource::Static;
+    config.Commit = commit;
+    config.Source = entryOrNull == nullptr ? GameplaySource::DynamicModule : GameplaySource::Static;
     config.Mode = ludus::runtime::game_host::Presentation::Windowed;
 
     std::string modulePath;
@@ -499,7 +508,7 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
         }
     }
 
-    if (entry == nullptr && modulePath.empty())
+    if (entryOrNull == nullptr && modulePath.empty())
     {
         return static_cast<int>(ludus::runtime::game_host::RunResult::BadArguments);
     }
@@ -598,6 +607,6 @@ ludus::runtime::game_host::RunMain(ludus::foundation::int32 argc, const char* co
         }
         config.PreparedWorld = {preparedWorld.Data, preparedWorld.Size};
     }
-    const RunResult result = entry == nullptr ? Run(config) : RunStatic(config, entry);
+    const RunResult result = entryOrNull == nullptr ? Run(config) : RunStatic(config, entryOrNull);
     return static_cast<int>(result);
 }

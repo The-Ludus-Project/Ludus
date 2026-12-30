@@ -1,5 +1,7 @@
 #pragma once
 
+#include "foliage_contact.h"
+
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/gameplay/playable_world/foliage_stream.h>
@@ -14,9 +16,6 @@ struct Tile final
 };
 
 using TerrainPages = foundation::BorrowedView<const content::terrain::TerrainPage* const>;
-
-[[nodiscard]] bool HasContact(const content::terrain::TerrainTile& tile,
-                              const content::foliage_pages::FoliagePageSetView& plants) noexcept;
 
 enum class Preparation : foundation::uint8
 {

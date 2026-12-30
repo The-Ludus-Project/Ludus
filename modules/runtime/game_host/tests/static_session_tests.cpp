@@ -99,3 +99,33 @@ TEST_CASE("A static GameHost rejects an editor control channel", "[game-host]")
     CHECK(gGame.Updates == 0);
     CHECK(gGame.IsDestroyed == false);
 }
+
+TEST_CASE("GameHost publishes the project World after each successful tick and retires on failure", "[game-host]")
+{
+    host::HostConfig config;
+    config.Source = host::GameplaySource::Static;
+    config.Mode = host::Presentation::Headless;
+    config.MaxFrames = FRAME_COUNT;
+    uint64 published = 0;
+    config.Commit.ContextOrNull = &published;
+    SECTION("Accepted")
+    {
+        config.Commit.RunOrNull = [](void* context) noexcept {
+            return ++*static_cast<uint64*>(context) == gGame.Updates;
+        };
+        REQUIRE(host::RunStatic(config, GetApi) == host::RunResult::Ok);
+        CHECK(published == FRAME_COUNT);
+    }
+    SECTION("Rejected")
+    {
+        config.Commit.RunOrNull = [](void* context) noexcept {
+            ++*static_cast<uint64*>(context);
+            return false;
+        };
+        REQUIRE(host::RunStatic(config, GetApi) == host::RunResult::Internal);
+        CHECK(published == 1);
+    }
+    CHECK(gGame.Updates == published);
+    CHECK(gGame.IsQuiesced == true);
+    CHECK(gGame.IsDestroyed == true);
+}
