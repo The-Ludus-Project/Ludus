@@ -91,6 +91,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QWindow>
 
 using namespace ludus::editor;
 using ludus::foundation::int32;
@@ -2118,6 +2119,88 @@ TEST_CASE("General options apply keyboard shortcuts only on acceptance", "[edito
     SaveThemePreferences(saved);
     UpdateWorkspaceStyle(&window);
     CodeKeymap().SetActiveProfile(previous);
+}
+
+TEST_CASE("Render Graph Cancel button shows only when available and receives its own clicks",
+          "[editor][layout][shell][render-graph]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    QAction* live = Action(window, QStringLiteral("renderGraph.livePreview"));
+    QAction* cancel = Action(window, QStringLiteral("renderGraph.cancel"));
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    REQUIRE(renderer != nullptr);
+    REQUIRE(renderer->GetDocument().IsLoaded() == true);
+    constexpr int32 WINDOW_WIDTH = 1470;
+    constexpr int32 WINDOW_HEIGHT = 850;
+    window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    REQUIRE(Well(window).OpenDocument(renderer) == true);
+    Settle();
+    QToolBar* toolbarOrNull = window.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"));
+    REQUIRE(toolbarOrNull != nullptr);
+    QToolButton* cancelButtonOrNull = window.findChild<QToolButton*>(QStringLiteral("renderGraphCancelButton"));
+    REQUIRE(cancelButtonOrNull != nullptr);
+    QToolButton* liveButtonOrNull = qobject_cast<QToolButton*>(toolbarOrNull->widgetForAction(live));
+    REQUIRE(liveButtonOrNull != nullptr);
+    QWindow* handleOrNull = window.windowHandle();
+    REQUIRE(handleOrNull != nullptr);
+
+    bool isInMenu = false;
+    for (const QMenu* menu : window.findChildren<QMenu*>())
+    {
+        if (menu->actions().contains(cancel) == true)
+        {
+            isInMenu = true;
+        }
+    }
+    CHECK(isInMenu == true);
+    CHECK(cancelButtonOrNull->defaultAction() == cancel);
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
+    CHECK(cancel->shortcut().isEmpty() == false);
+
+    renderer->SetLivePreview(true);
+    REQUIRE(renderer->IsLivePreviewEnabled() == true);
+    cancel->setEnabled(true);
+    Settle();
+    CHECK(cancel->isEnabled() == true);
+    CHECK(toolbarOrNull->isVisible() == true);
+    REQUIRE(cancelButtonOrNull->isVisible() == true);
+    CHECK(cancelButtonOrNull->accessibleName() == QStringLiteral("Cancel Render Graph Job"));
+    CHECK(cancelButtonOrNull->toolTip().startsWith(QStringLiteral("Cancel Render Graph Job")) == true);
+
+    // Click through the window so that the widget under the pointer receives the click.
+    const QPoint cancelCentre = cancelButtonOrNull->mapTo(&window, cancelButtonOrNull->rect().center());
+    const QPoint liveCentre = liveButtonOrNull->mapTo(&window, liveButtonOrNull->rect().center());
+    REQUIRE(window.childAt(cancelCentre) == cancelButtonOrNull);
+    REQUIRE(window.childAt(liveCentre) == liveButtonOrNull);
+    const QSignalSpy cancelled(cancel, &QAction::triggered);
+    const QSignalSpy liveTriggered(live, &QAction::triggered);
+    QTest::mouseClick(handleOrNull, Qt::LeftButton, Qt::NoModifier, cancelCentre);
+    Settle();
+    CHECK(cancelled.size() == 1);
+    CHECK(liveTriggered.isEmpty() == true);
+    // The Cancel command itself stops Live Preview, and the idle command hides its button.
+    CHECK(renderer->IsLivePreviewEnabled() == false);
+    CHECK(live->isChecked() == false);
+    CHECK(cancel->isEnabled() == false);
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
+
+    // Live Preview still receives its own click after Cancel hides.
+    const QPoint remainingCentre = liveButtonOrNull->mapTo(&window, liveButtonOrNull->rect().center());
+    REQUIRE(window.childAt(remainingCentre) == liveButtonOrNull);
+    QTest::mouseClick(handleOrNull, Qt::LeftButton, Qt::NoModifier, remainingCentre);
+    Settle();
+    CHECK(liveTriggered.size() == 1);
+    CHECK(cancelled.size() == 1);
+    CHECK(renderer->IsLivePreviewEnabled() == true);
+    CHECK(live->isChecked() == true);
 }
 
 TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor][layout][shell][render-graph]")

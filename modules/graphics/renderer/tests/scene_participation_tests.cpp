@@ -260,6 +260,26 @@ TEST_CASE("Role rules separate served, excluded, missing and unproved classes", 
     CHECK(partial.Classify(SceneRole::Blocker, SceneClass::Transparent).Pass == 1);
 }
 
+TEST_CASE("Scene collections keep per-role exclusions on a shared ray scene", "[scene-participation]")
+{
+    const uint32 mask = format::GetSceneCollectionBit(SceneRole::Blocker);
+    CHECK(format::IsSceneIntentAdmitted(mask) == false);
+    CHECK(format::IsSceneIntentAdmitted(mask | Declare(SceneRole::Blocker, 0)) == true);
+    const renderer::internal::SceneRoleRules filtered =
+        MakeHybridRules(mask | Declare(SceneRole::Blocker, OPAQUE_MASK));
+    CHECK(filtered.IsRaySceneExcluded(SceneClass::Field) == false);
+    CHECK(filtered.Classify(SceneRole::Blocker, SceneClass::Field).Status == SceneParticipation::IntentionallyExcluded);
+
+    format::Pass empty;
+    empty.Program = format::Technique::RayTracing;
+    empty.SceneService = format::GetSceneUnprovedBit(SceneRole::Boundary);
+    empty.SceneIntent = mask | Declare(SceneRole::Blocker, 0);
+    renderer::internal::SceneRoleRules rules;
+    rules.Resolve({&empty, 1}, {}, false);
+    CHECK(rules.IsRaySceneExcluded(SceneClass::Analytic) == true);
+    CHECK(rules.IsRaySceneExcluded(SceneClass::Opaque) == true);
+}
+
 TEST_CASE("Plans without cooked service derive it from their techniques", "[scene-participation]")
 {
     StaticArray<format::Pass, 2> passes{};

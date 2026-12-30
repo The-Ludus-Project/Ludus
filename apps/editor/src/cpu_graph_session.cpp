@@ -1,5 +1,7 @@
 #include "internal/cpu_graph_session.h"
 
+#include <QJsonDocument>
+
 #include <ludus/content/render_graph_format/cpu_artifact.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/render_graph_cpu/kernel.hpp>
@@ -274,6 +276,33 @@ CpuGraphSession::Prepare(const QJsonObject& frame, const RenderGraphExtraction& 
     return status == CpuGraphStatus::Success ? QString{} : DescribeFailure(status);
 }
 
+QString CpuGraphSession::Plan(const QJsonObject& request, QJsonObject& outReport)
+{
+    const QByteArray bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    const char* repairOrNull =
+        mPlacement.Prepare({reinterpret_cast<const uint8*>(bytes.constData()), static_cast<usize>(bytes.size())});
+    if (repairOrNull != nullptr)
+    {
+        const BorrowedView<const char> subject = mPlacement.GetSubject();
+        const QString prefix =
+            subject.IsEmpty() == true
+                ? QString{}
+                : QString::fromUtf8(subject.GetDataOrNull(), static_cast<qsizetype>(subject.GetSize())) +
+                      QStringLiteral(" · ");
+        return prefix + QString::fromUtf8(repairOrNull);
+    }
+    const BorrowedView<const uint8> report = mPlacement.GetReport();
+    outReport = QJsonDocument::fromJson(QByteArray::fromRawData(reinterpret_cast<const char*>(report.GetDataOrNull()),
+                                                                static_cast<qsizetype>(report.GetSize())))
+                    .object();
+    if (outReport.isEmpty() == true)
+    {
+        return QStringLiteral("Cannot inspect the assignment. Check the execution tools.");
+    }
+    outReport.insert(QStringLiteral("allowed"), request.value(QStringLiteral("allowed")));
+    return {};
+}
+
 QString CpuGraphSession::Execute(const CpuGraphFrame& frame,
                                  const TextureConversionCancellation& cancellation,
                                  CpuGraphImage& outImage)
@@ -295,6 +324,10 @@ QString CpuGraphSession::Execute(const CpuGraphFrame& frame,
                 .arg(failures.TotalPixels);
         }
     }
+    if (mPlacement.FinishExports(mGraph, frame.Cancellation) == false)
+    {
+        return QStringLiteral("Export failed. Check the selected device or move the export to cpu.");
+    }
     CpuGraphImage image;
     image.Frame = mGraph.GetFrameCount();
     image.Samples = image.Frame < mSamples ? static_cast<uint32>(image.Frame) : mSamples;
@@ -307,7 +340,8 @@ QString CpuGraphSession::Execute(const CpuGraphFrame& frame,
         CpuGraphTexture target = mTargets.at(index);
         InspectedTexture& texture = target.Texture;
         texture.Bytes.resize(static_cast<qsizetype>(texture.Width) * texture.Height * GetTexelBytes(texture.Encoding));
-        const CpuGraphStatus copied = mGraph.ReadOutput(
+        const CpuGraphStatus copied = mPlacement.ReadOutput(
+            mGraph,
             static_cast<uint32>(index),
             {reinterpret_cast<uint8*>(texture.Bytes.data()), static_cast<usize>(texture.Bytes.size())});
         if (copied != CpuGraphStatus::Success)
