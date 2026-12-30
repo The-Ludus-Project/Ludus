@@ -160,6 +160,8 @@ struct PlayableSnapshot final
     foundation::Array<PlayerBehaviorBinding> Behaviors;   ///< Cooked interactions.
     foundation::Array<PlayerSwitchBinding> Switches;      ///< Typed On Interact rules.
     foundation::Array<foundation::uint8> BehaviorPackage; ///< Cooked behavior package bytes, or empty.
+    /// Per scene object, the one-based owning entity for static voxel sections, zero for ordinary meshes.
+    foundation::Array<foundation::uint32> VoxelGrids;
     foundation::Array<foundation::usize> ColliderObjects; ///< Scene object indices that collide with the player.
     /// Analytic sources whose authored light component disables raster shadow casting.
     foundation::Array<foundation::uint64> RasterUnshadowedLightIds;

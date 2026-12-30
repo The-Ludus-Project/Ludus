@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter SpriteAtlas SpriteAtlasWriter GraphicsSprites FoliagePages FoliageCook TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience GameplayWildlife ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
+find_package(Ludus CONFIG REQUIRED COMPONENTS WorldRestore Resources NetworkReplication GameplayCamera GameplayTraversal GameplayCameraPhysics PhysicalCameraSource GameplaySequencer Animation AnimationCook FoundationReflection FoundationSerialization GamePropertyBinding Ui UiAuthoring FoundationParsing FoundationParsingJson FoundationConfig FoundationConfigJson RuntimeConfiguration RuntimeConfigurationSchemas AudioConfiguration Localization StringDictionary StringDictionaryWriter SpriteAtlas SpriteAtlasWriter GraphicsSprites FoliagePages FoliageCook TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather VoxelFormat ContentVoxel ProceduralCore ProceduralEnvironment ProceduralBiome EnvironmentPack ProceduralClimate ContentAmbience GameplayAmbience GameplayWildlife ProceduralAmbience OPTIONAL_COMPONENTS MissingUiTestComponent)
 # Direct CMake exports and CLI/editor project admission must agree. A target can
 # be installed successfully while missing from the identity manifest (#196), so
 # every exported Ludus module must be listed. Bundled third-party libraries are
@@ -114,6 +114,8 @@ if(NOT EMSCRIPTEN)
     target_sources(ludus_sdk_consumer PRIVATE world_elements.cpp)
     target_sources(ludus_sdk_consumer PRIVATE audio/midi.cpp)
     target_link_libraries(ludus_sdk_consumer PRIVATE Ludus::Midi)
+    target_sources(ludus_sdk_consumer PRIVATE voxel_play.cpp)
+    target_link_libraries(ludus_sdk_consumer PRIVATE Ludus::GameplayTraversal)
     target_link_libraries(ludus_sdk_consumer PRIVATE Ludus::PhysicalCameraSource)
     # Exercise the actual installed document, including when the SDK has been relocated.
     get_filename_component(settings_share "${Ludus_SDK_MANIFEST}" DIRECTORY)

@@ -242,6 +242,7 @@ void WorldVoxelPanel::Accept(VoxelEditSession&& candidate,
                              uint64 projectEpoch,
                              uint64 worldGeneration)
 {
+    mPreview.clear();
     mAssetRevision = candidate.GetRequestedRevision();
     mSession = foundation::Move(candidate);
     mProjectEpoch = projectEpoch;
@@ -260,6 +261,7 @@ void WorldVoxelPanel::Accept(VoxelEditSession&& candidate,
 
 void WorldVoxelPanel::Reset() noexcept
 {
+    mPreview.clear();
     mAssetRevision = GetNextAssetRevision();
     mSession.Clear();
     mObjectToWorld = math::Affine3{};
@@ -289,7 +291,20 @@ bool WorldVoxelPanel::ApplyEdit(const voxel::VoxelEditRequest& request,
                                 uint64* outRequestedRevisionOrNull)
 {
     uint64 revision = 0;
-    if (mSession.RequestEdit(request, outError, false, &revision) == false)
+    // During an active walk, admit the candidate before recording the user's command. A rejected
+    // addition must not enter the saveable grid, the undo stack or the visible revision.
+    const bool isLive = shouldPublishImmediately == true && hasLiveCollider() == true;
+    if (isLive == true)
+    {
+        VoxelEditSession candidate = mSession;
+        if (candidate.RequestEdit(request, outError, true, &revision) == false ||
+            acceptLiveEdit(foundation::Move(candidate), outError) == false)
+        {
+            ShowError(outError);
+            return false;
+        }
+    }
+    else if (mSession.RequestEdit(request, outError, false, &revision) == false)
     {
         ShowError(outError);
         return false;
@@ -302,12 +317,50 @@ bool WorldVoxelPanel::ApplyEdit(const voxel::VoxelEditRequest& request,
     Q_EMIT EditAccepted(revision);
     mHasLastError = false;
     refreshControls();
-    if (shouldPublishImmediately == true && TryPublishRebuild(revision, outError) == false)
+    if (isLive == false && shouldPublishImmediately == true && TryPublishRebuild(revision, outError) == false)
     {
         return false;
     }
     refreshInspection(request.Box.Minimum);
     return true;
+}
+
+bool WorldVoxelPanel::hasLiveCollider() const noexcept
+{
+    return mPreview.isNull() == false && mPreview->IsExploringFirstPerson() == true &&
+           mPreview->Scene().StaticColliderEntityIds.contains(mSession.GetEntityKey()) == true;
+}
+
+bool WorldVoxelPanel::acceptLiveEdit(VoxelEditSession&& candidate, QString& outError)
+{
+    RenderScene updated = mPreview->Scene();
+    if (candidate.ApplyToRenderScene(mObjectToWorld, updated, outError) == false)
+    {
+        return false;
+    }
+    if (mPreview->SetScene(updated, true) == false)
+    {
+        outError = mPreview->Status();
+        return false;
+    }
+    mSession = foundation::Move(candidate);
+    mHasLastError = false;
+    mStatusOrNull->setText(mSession.FormatStatusSummary());
+    refreshInspection(readRequestFromControls().Box.Minimum);
+    refreshControls();
+    return true;
+}
+
+bool WorldVoxelPanel::ReplayEdits(const QVector<uint64>& revisions, bool isUndo, QString& outError)
+{
+    if (hasLiveCollider() == false)
+    {
+        return mSession.Replay(revisions, isUndo, outError);
+    }
+    VoxelEditSession candidate = mSession;
+    return candidate.Replay(revisions, isUndo, outError) == true &&
+           candidate.TryPublishPendingRebuild(candidate.GetRequestedRevision(), outError) == true &&
+           acceptLiveEdit(foundation::Move(candidate), outError) == true;
 }
 
 bool WorldVoxelPanel::TryPublishRebuild(uint64 candidateRevision, QString& outError, bool shouldSimulateFailure)
@@ -317,6 +370,17 @@ bool WorldVoxelPanel::TryPublishRebuild(uint64 candidateRevision, QString& outEr
         // A late completion cannot replace even the current panel's diagnostic.
         outError = QStringLiteral("Ignored a stale rebuild from a previous voxel asset.");
         return false;
+    }
+    if (hasLiveCollider() == true)
+    {
+        VoxelEditSession candidate = mSession;
+        if (candidate.TryPublishPendingRebuild(candidateRevision, outError, shouldSimulateFailure) == false ||
+            acceptLiveEdit(foundation::Move(candidate), outError) == false)
+        {
+            ShowError(outError);
+            return false;
+        }
+        return true;
     }
     if (mSession.TryPublishPendingRebuild(candidateRevision, outError, shouldSimulateFailure) == false)
     {
@@ -424,15 +488,16 @@ void WorldVoxelPanel::InspectPickedCell(const voxel::VoxelCellCoordinate& cell)
 
 bool WorldVoxelPanel::SyncToPreview(RenderPreview& inoutPreview, QString& outError)
 {
+    mPreview = &inoutPreview;
     RenderScene updated = inoutPreview.Scene();
     if (mSession.ApplyToRenderScene(mObjectToWorld, updated, outError) == false)
     {
         ShowError(outError);
         return false;
     }
-    if (inoutPreview.SetScene(updated) == false)
+    if (inoutPreview.SetScene(updated, true) == false)
     {
-        outError = QStringLiteral("Viewport rejected the updated voxel chunk scene; previous revision kept.");
+        outError = inoutPreview.Status();
         ShowError(outError);
         return false;
     }
