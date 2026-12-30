@@ -85,7 +85,7 @@ target_link_libraries(character_demo_scene
 character_demo_configure(character_demo_scene)
 ludus_compile_renderer_shaders(TARGET character_demo_scene SHADERS renderer_flat renderer_composite renderer_output
     renderer_shadow renderer_lit renderer_lit_shadow renderer_lit_skinned renderer_lit_skinned_shadow renderer_motion
-    renderer_motion_skinned)
+    renderer_motion_skinned renderer_motion_computed renderer_compute_skinning)
 ludus_compile_shader(TARGET character_demo_scene NAME motion_view
     SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/shaders/motion_view.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
 

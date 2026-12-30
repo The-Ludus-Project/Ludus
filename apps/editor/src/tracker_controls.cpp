@@ -5,18 +5,20 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/gameplay/camera/tracking.hpp>
 
+#include <QClipboard>
+#include <QFont>
+#include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QHostAddress>
 #include <QLabel>
-#include <QNetworkInterface>
+#include <QPixmap>
 #include <QPushButton>
-#include <QStringList>
 #include <QVBoxLayout>
 
 namespace ludus::editor
 {
 using foundation::float32;
 using foundation::float64;
+using foundation::int32;
 using foundation::uint16;
 using foundation::uint64;
 
@@ -25,8 +27,11 @@ namespace
 struct Snapshot final
 {
     QString Message;
+    QString Prompt;
+    bool CanSetMark = false;
     LiveMeasurement Latest;
     uint64 Discarded = 0;
+    uint64 SecondsRemaining = 0;
     uint16 Port = 0;
     bool CanApprove = false;
     bool HasEnded = false;
@@ -39,16 +44,22 @@ void ReadStatus(void* context,
                 bool canApprove,
                 bool hasEnded,
                 uint64 holds,
-                uint64 discarded)
+                uint64 discarded,
+                uint64 secondsRemaining,
+                const char* prompt,
+                bool canSetMark)
 {
-    LUDUS_ASSERT(context != nullptr && text != nullptr);
+    LUDUS_ASSERT(context != nullptr && text != nullptr && prompt != nullptr);
     Snapshot& snapshot = *static_cast<Snapshot*>(context);
     snapshot.Message = QString::fromUtf8(text);
+    snapshot.Prompt = QString::fromUtf8(prompt);
+    snapshot.CanSetMark = canSetMark;
     snapshot.Port = port;
     snapshot.CanApprove = canApprove;
     snapshot.HasEnded = hasEnded;
     snapshot.Latest.Holds = holds;
     snapshot.Discarded = discarded;
+    snapshot.SecondsRemaining = secondsRemaining;
 }
 
 void ReadPose(void* context,
@@ -83,10 +94,35 @@ void ReadPose(void* context,
     };
 }
 
+struct PairingCode final
+{
+    QString Text;
+    QPixmap Image;
+};
+
+void ReadOffer(void* context, const char* text, const void* bytesOrNull, int32 size)
+{
+    LUDUS_ASSERT(context != nullptr && text != nullptr);
+    PairingCode& code = *static_cast<PairingCode*>(context);
+    code.Text = QString::fromUtf8(text);
+    // Scale whole modules with nearest-neighbour sampling, including the white margin.
+    constexpr int32 MODULE_PIXELS = 6;
+    if (bytesOrNull != nullptr && size > 0 &&
+        code.Image.loadFromData(static_cast<const uchar*>(bytesOrNull), static_cast<uint>(size), "PNG") == true)
+    {
+        code.Image = code.Image.scaled(code.Image.size() * MODULE_PIXELS, Qt::KeepAspectRatio, Qt::FastTransformation);
+    }
+}
+
+extern "C" void LudusMakePoseOffer(const char* payload, void* context, decltype(&ReadOffer) receive);
 extern "C" void* LudusOpenPoseHost(uint64 maximumAgeUs);
+extern "C" void LudusArmPoseHost(void* handle, void* context, void (*wake)(void*));
 extern "C" void LudusClosePoseHost(void* handle);
 extern "C" void LudusApprovePoseHost(void* handle);
 extern "C" void LudusMarkPoseHost(void* handle);
+extern "C" void LudusBeginPoseCheck(void* handle, bool shouldMeasure);
+extern "C" void LudusSetPoseMark(void* handle);
+extern "C" void LudusEndPoseCheck(void* handle);
 extern "C" void LudusReadPoseHost(void* handle,
                                   void* context,
                                   bool isExtraction,
@@ -99,6 +135,43 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    mPairing = new QWidget(this);
+    QHBoxLayout* pairing = new QHBoxLayout(mPairing);
+    pairing->setContentsMargins(0, 0, 0, 0);
+    mCode = new QLabel(mPairing);
+    mCode->setObjectName(QStringLiteral("trackerCode"));
+    pairing->addWidget(mCode);
+    QVBoxLayout* instructions = new QVBoxLayout();
+    pairing->addLayout(instructions, 1);
+    QLabel* heading = new QLabel(tr("1 of 4 · Connect your iPad"), mPairing);
+    QFont headingFont = heading->font();
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    instructions->addWidget(heading);
+    QLabel* help = new QLabel(tr("Open Ludus Tracker and tap Scan Mac code. Keep Wi-Fi and Bluetooth on."), mPairing);
+    help->setWordWrap(true);
+    instructions->addWidget(help);
+    mRecipient = new QLabel(mPairing);
+    instructions->addWidget(mRecipient);
+    mCountdown = new QLabel(mPairing);
+    instructions->addWidget(mCountdown);
+    mCopy = new QPushButton(tr("Copy code"), mPairing);
+    mCopy->setToolTip(tr("Copy the one-use code to paste in Ludus Tracker. Keep it private."));
+    instructions->addWidget(mCopy, 0, Qt::AlignLeft);
+    connect(mCopy, &QPushButton::clicked, this, [this]() {
+        if (mOffer.isEmpty() == false)
+        {
+            QGuiApplication::clipboard()->setText(mOffer);
+            mCopy->setText(tr("Copied · Tap Paste on iPad"));
+        }
+    });
+    layout->addWidget(mPairing);
+    mInstruction = new QLabel(this);
+    mInstruction->setObjectName(QStringLiteral("trackerInstruction"));
+    mInstruction->setFont(headingFont);
+    mInstruction->setTextFormat(Qt::PlainText);
+    mInstruction->setWordWrap(true);
+    layout->addWidget(mInstruction);
     mInformation = new QLabel(this);
     mInformation->setObjectName(QStringLiteral("trackerInformation"));
     mInformation->setWordWrap(true);
@@ -121,7 +194,42 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
     mResume->setObjectName(QStringLiteral("trackerResume"));
     buttons->addWidget(mResume);
     mRevoke->setObjectName(QStringLiteral("trackerRevoke"));
+    mMovement = new QPushButton(tr("Check motion"), this);
+    mMovement->setObjectName(QStringLiteral("trackerMovement"));
+    mTravel = new QPushButton(tr("Measure travel"), this);
+    mTravel->setObjectName(QStringLiteral("trackerTravel"));
+    mSetMark = new QPushButton(tr("Set mark A"), this);
+    mSetMark->setObjectName(QStringLiteral("trackerSetMark"));
+    mEndCheck = new QPushButton(tr("End check"), this);
+    mEndCheck->setObjectName(QStringLiteral("trackerEndCheck"));
+    mDetails = new QPushButton(tr("Details"), this);
+    mDetails->setObjectName(QStringLiteral("trackerDetails"));
+    mDetails->setCheckable(true);
+    buttons->addWidget(mMovement);
+    buttons->addWidget(mTravel);
+    buttons->addWidget(mSetMark);
+    buttons->addWidget(mEndCheck);
+    buttons->addWidget(mDetails);
     buttons->addWidget(mRevoke);
+    connect(mMovement, &QPushButton::clicked, this, [this]() { beginCheck(false); });
+    connect(mTravel, &QPushButton::clicked, this, [this]() { beginCheck(true); });
+    connect(mSetMark, &QPushButton::clicked, this, [this]() {
+        Refresh();
+        if (mHostOrNull != nullptr && mCamera.IsTracking() == true)
+        {
+            LudusSetPoseMark(mHostOrNull);
+            Refresh();
+        }
+    });
+    connect(mEndCheck, &QPushButton::clicked, this, [this]() {
+        if (mHostOrNull != nullptr)
+        {
+            LudusEndPoseCheck(mHostOrNull);
+            Refresh();
+        }
+    });
+    connect(mDetails, &QPushButton::clicked, this, [this]() { Refresh(); });
+    connect(this, &TrackerControls::PoseReady, this, &TrackerControls::armNotification);
     connect(mPair, &QPushButton::clicked, this, &TrackerControls::pair);
     connect(mApprove, &QPushButton::clicked, this, [this]() {
         if (mHostOrNull != nullptr)
@@ -141,6 +249,21 @@ TrackerControls::~TrackerControls()
     revoke();
 }
 
+void TrackerControls::armNotification()
+{
+    if (mHostOrNull != nullptr && mCamera.IsTracking() == true)
+    {
+        // Never touch the widget on the network queue. Qt discards queued
+        // calls on destruction. revoke() synchronously retires the callback.
+        LudusArmPoseHost(mHostOrNull, this, [](void* context) {
+            LUDUS_ASSERT(context != nullptr);
+            QMetaObject::invokeMethod(static_cast<TrackerControls*>(context),
+                                      &TrackerControls::PoseReady,
+                                      Qt::QueuedConnection);
+        });
+    }
+}
+
 void TrackerControls::hold()
 {
     if (mCamera.IsTracking() == true)
@@ -150,8 +273,37 @@ void TrackerControls::hold()
     }
 }
 
+void TrackerControls::clearOffer()
+{
+    mPairing->hide();
+    mInformation->hide();
+    mRevoke->setText(tr("Revoke"));
+    mCode->clear();
+    mRecipient->clear();
+    mOffer.clear();
+    mPort = 0;
+}
+
+void TrackerControls::showOffer()
+{
+    PairingCode code;
+    LudusMakePoseOffer(mOffer.toUtf8().constData(), &code, ReadOffer);
+    mRecipient->setText(tr("%1 · Session Camera").arg(code.Text));
+    mCopy->setText(tr("Copy code"));
+    mCopy->setEnabled(mOffer.isEmpty() == false);
+    if (code.Image.isNull() == true)
+    {
+        mCode->setText(tr("Use Copy code."));
+    }
+    else
+    {
+        mCode->setPixmap(code.Image);
+    }
+}
+
 void TrackerControls::revoke()
 {
+    clearOffer();
     hold();
     if (mHostOrNull != nullptr)
     {
@@ -159,7 +311,16 @@ void TrackerControls::revoke()
         mHostOrNull = nullptr;
     }
     mLatest = {};
-    mInformation->setText(tr("Sharing revoked. Pair iPad again to resume."));
+    mCalibrationFailure.clear();
+    mInstruction->show();
+    mInstruction->setText(tr("Sharing revoked. Pair iPad again to resume."));
+    mInformation->clear();
+    mMovement->hide();
+    mTravel->hide();
+    mSetMark->hide();
+    mEndCheck->hide();
+    mDetails->setChecked(false);
+    mDetails->hide();
     mPair->show();
     mRevoke->hide();
     mApprove->hide();
@@ -170,7 +331,7 @@ void TrackerControls::revoke()
 void TrackerControls::Stop()
 {
     revoke();
-    mInformation->clear();
+    mInstruction->hide();
     mHasShot = false;
     mIsSelected = false;
     ++mEpoch;
@@ -182,21 +343,6 @@ void TrackerControls::pair()
     {
         return;
     }
-    QStringList addresses;
-    const QList<QHostAddress> local = QNetworkInterface::allAddresses();
-    for (const QHostAddress& address : local)
-    {
-        if (address.protocol() == QAbstractSocket::IPv4Protocol && address.isLoopback() == false)
-        {
-            addresses.append(address.toString());
-        }
-    }
-    if (addresses.isEmpty() == true)
-    {
-        mInformation->setText(tr("Join the iPad’s local IPv4 network and choose Pair iPad again."));
-        return;
-    }
-    mAddresses = addresses.join(QStringLiteral(", "));
     if (mIsSelected == false)
     {
         mPublished = mPreview->GetVisibleCameraSample();
@@ -206,13 +352,14 @@ void TrackerControls::pair()
     mHostOrNull = LudusOpenPoseHost(gameplay::camera::MAX_TRACKING_AGE_US);
     mPair->hide();
     mRevoke->show();
+    mInstruction->show();
     Refresh();
 }
 
 void TrackerControls::calibrate(bool shouldResume)
 {
     Refresh();
-    if (mPreview.isNull() == true || mLatest.Sample.Sequence == 0)
+    if (mHostOrNull == nullptr || mPreview.isNull() == true || mLatest.Sample.Sequence == 0)
     {
         return;
     }
@@ -221,12 +368,69 @@ void TrackerControls::calibrate(bool shouldResume)
                                   : mCamera.Calibrate(mPreview->GetVisibleCameraSample(), mWorldId, mLatest);
     if (isCalibrated == false)
     {
-        mInformation->setText(tr("Check the World camera and tracking quality, then calibrate again."));
+        mCalibrationFailure = tr("Check the World camera and tracking quality, then retry.");
+        mInstruction->setText(mCalibrationFailure);
         return;
     }
+    mCalibrationFailure.clear();
     LudusMarkPoseHost(mHostOrNull);
+    armNotification();
     ++mEpoch;
     Refresh();
+}
+
+void TrackerControls::beginCheck(bool shouldMeasure)
+{
+    Refresh();
+    if (mHostOrNull != nullptr && mCamera.IsTracking() == true)
+    {
+        LudusBeginPoseCheck(mHostOrNull, shouldMeasure);
+        Refresh();
+    }
+}
+
+void TrackerControls::showGuidance(const QString& message, const QString& prompt, bool canSetMark)
+{
+    const bool hasPose = mLatest.Sample.Sequence != 0;
+    const bool isLive = mCamera.IsTracking();
+    const bool isChecking = prompt.isEmpty() == false;
+    const bool canResume = hasPose == true && mHasShot == true && isLive == false;
+    const bool shouldShowDetails = hasPose == true && mDetails->isChecked() == true;
+    mInstruction->show();
+    mDetails->setVisible(hasPose);
+    mInformation->setVisible(shouldShowDetails);
+    mCalibrate->setVisible(hasPose == true && isChecking == false &&
+                           ((isLive == false && canResume == false) || shouldShowDetails == true));
+    mCalibrate->setText(mHasShot == true ? tr("Reframe from World view") : tr("Calibrate from current view"));
+    mResume->setVisible(canResume);
+    mMovement->setVisible(isLive == true && isChecking == false);
+    mTravel->setVisible(isLive == true && isChecking == false);
+    mEndCheck->setVisible(isChecking);
+    mSetMark->setVisible(isLive == true && canSetMark == true);
+
+    if (hasPose == false)
+    {
+        mInstruction->setText(message);
+    }
+    else if (mCalibrationFailure.isEmpty() == false)
+    {
+        mInstruction->setText(mCalibrationFailure);
+    }
+    else if (canResume == true)
+    {
+        mInstruction->setText(
+            tr("Shot paused · Tracking is back. Hold the iPad still and choose Resume here to keep this framing."));
+    }
+    else if (isLive == false)
+    {
+        mInstruction->setText(tr("4 of 4 · Frame your subject in the World view. Hold the iPad where you want to "
+                                 "start, then calibrate once."));
+    }
+    else
+    {
+        mInstruction->setText(
+            isChecking == true ? prompt : tr("Live · Starting position set. Move the iPad to frame your shot."));
+    }
 }
 
 void TrackerControls::Refresh(bool isExtraction)
@@ -240,7 +444,7 @@ void TrackerControls::Refresh(bool isExtraction)
     if (snapshot.HasEnded == true)
     {
         revoke();
-        mInformation->setText(snapshot.Message);
+        mInstruction->setText(snapshot.Message);
         return;
     }
     const bool hasMeasurement = snapshot.Latest.Sample.Sequence != 0;
@@ -250,16 +454,26 @@ void TrackerControls::Refresh(bool isExtraction)
     }
     mLatest = snapshot.Latest;
     mApprove->setVisible(snapshot.CanApprove);
-    mCalibrate->setVisible(hasMeasurement);
-    mResume->setVisible(hasMeasurement == true && mHasShot == true && mCamera.IsTracking() == false);
+
     if (snapshot.Port != 0)
     {
-        mInformation->setText(tr("Mac IP %1 · Port %2 · Enter IP:port on iPad\nOne-use key (2 min)  %3")
-                                  .arg(mAddresses)
-                                  .arg(snapshot.Port)
-                                  .arg(snapshot.Message));
+        if (mPort != snapshot.Port)
+        {
+            mPort = snapshot.Port;
+            mOffer = snapshot.Message;
+            showOffer();
+            mInstruction->hide();
+            mPairing->show();
+            mRevoke->setText(tr("Cancel pairing"));
+        }
+        mCountdown->setText(tr("Code expires in %1 s").arg(snapshot.SecondsRemaining));
         return;
     }
+    if (mPort != 0)
+    {
+        clearOffer();
+    }
+    showGuidance(snapshot.Message, snapshot.Prompt, snapshot.CanSetMark);
     if (hasMeasurement == true)
     {
         snapshot.Message += tr(" · age %1 µs ± %2 · discarded %3 · holds %4")
@@ -267,10 +481,6 @@ void TrackerControls::Refresh(bool isExtraction)
                                 .arg(mLatest.UncertaintyUs)
                                 .arg(snapshot.Discarded)
                                 .arg(mLatest.Holds);
-        if (mCamera.IsTracking() == false)
-        {
-            snapshot.Message += mHasShot == true ? tr(" · Held. Resume here.") : tr(" · Calibrate to begin.");
-        }
     }
     mInformation->setText(snapshot.Message);
 }

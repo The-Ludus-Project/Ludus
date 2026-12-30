@@ -139,6 +139,8 @@ def lower_plan(package, configuration):
     resources = lowered_resources(plan)
     rasters = [p for p in plan['passes'] if p['kind'] in ('Raster', 'RayTracing')]
     operations = runtime_operations(plan)
+    collection_roles = {role for item in operations if build.collections.FIELD in item
+                        for role in item['scene_service'] if role != 'boundary'}
     cameras = sorted({p['view'] for p in rasters if 'view' in p})
     build.require(sum(p['kind'] == 'RayTracing' for p in rasters) <= MAX_RAY_PASSES, 'Capacity', configuration,
                   f'at most {MAX_RAY_PASSES} triangle ray passes are admitted per configuration')
@@ -389,7 +391,7 @@ def lower_plan(package, configuration):
         if 'scene_domains' in plan and 'scene' in operation:
             build.require('scene_service' in operation, 'Package', operation['id'],
                           'the generation predates scene domains; build the graph again')
-            record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'])
+            record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'], collection_roles)
             record['SceneService'] = domains.service_word(operation['scene_service'])
         # Last: a generated header initializes Pass members in declaration order.
         if operation.get('external_inputs'):
@@ -1661,6 +1663,9 @@ def encode_resource_names(contents, *, runtime_identity=""):
     # What each pass serves per scene role, and the Scene that supplies it, for tools that explain participation.
     services = [{'operation': operation['id'], 'roles': operation['scene_service']}
                 for operation in plan['passes'] if 'scene_service' in operation]
+    collections = build.collections.for_execution(contents, build)
+    if collections:
+        document[build.collections.FIELD] = collections
     inventory = operation_plan.for_execution(contents, build)
     if inventory:
         document['operation_inventory'] = inventory
@@ -1710,6 +1715,7 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
                   'Configuration', configuration, 'A browser raster fallback cannot contain a compute or ray pass.')
     if available_capabilities is not None:
         operation_plan.for_execution(contents, build, available_capabilities)
+        build.collections.for_execution(contents, build, available_capabilities)
     data = encode_runtime_package(contents)
     destination = Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)

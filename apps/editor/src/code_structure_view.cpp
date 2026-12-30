@@ -804,7 +804,8 @@ void CodeStructureView::UpdateHeader()
     if (hasOutline == true)
     {
         QStringList labels;
-        for (int32 index : findScopes(mEditor->textCursor().position()))
+        const QList<int32> caretScopes = findScopes(mEditor->textCursor().position());
+        for (int32 index : caretScopes)
         {
             labels.append(resultOrNull->GetLabel(resultOrNull->Nodes.at(index)));
         }
@@ -828,7 +829,37 @@ void CodeStructureView::UpdateHeader()
                 mSticky->setToolTip(tr("Go to %1").arg(resultOrNull->GetLabel(node)));
             }
         }
-        mSticky->setVisible(mStickyPosition >= 0);
+        // Show a scope only once. A single scope keeps the pinned button's direct jump; a path of
+        // several scopes keeps the breadcrumb menu, which also jumps to every scope it lists.
+        const bool isDuplicate = mStickyPosition >= 0 && caretScopes.isEmpty() == false &&
+                                 resultOrNull->Nodes.at(caretScopes.last()).Range.Start == mStickyPosition;
+        const bool isInlineSticky = isDuplicate == true && caretScopes.size() == 1;
+        QLayout* outer = mHeader->layout();
+        QBoxLayout* navigation = static_cast<QBoxLayout*>(outer->itemAt(0)->layout());
+        const bool wasInlineSticky = navigation->indexOf(mSticky) >= 0;
+        if (isInlineSticky != wasInlineSticky)
+        {
+            // A pinned scope that is also the caret's scope takes the breadcrumb's place beside Outline.
+            if (isInlineSticky == true)
+            {
+                outer->removeWidget(mSticky);
+                navigation->insertWidget(navigation->indexOf(mFoldStatus), mSticky, 1, Qt::AlignLeft);
+            }
+            else
+            {
+                navigation->removeWidget(mSticky);
+                static_cast<QBoxLayout*>(outer)->addWidget(mSticky, 0, Qt::AlignLeft);
+            }
+        }
+        if (isInlineSticky == true)
+        {
+            mBreadcrumbs->hide();
+            mSticky->show();
+        }
+        else
+        {
+            mSticky->setVisible(mStickyPosition >= 0 && isDuplicate == false);
+        }
     }
     else
     {

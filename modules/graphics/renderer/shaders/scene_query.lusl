@@ -675,6 +675,7 @@ struct SceneProviderExclusions
 #if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
 extern slang "scene_stable_order.slang"
 {
+    uint32 GetSceneCollectionRepresentations(uint32 admitted, bool isVisibility);
     struct SceneStableTieOrder;
     BvhHit TraceBvhInTieOrder(BvhRay bvhRay, bool isVisibility, uint32x2 excludedTriangles, SceneStableTieOrder order);
     bool IntersectBvhTriangle(uint32 triangle, BvhRay ray, float32 limitWorld, out float32 distanceWorld, out float32x2 barycentric);
@@ -973,6 +974,16 @@ bool IsSceneInteractionCloser(SceneInteraction candidate, SceneInteraction chose
     }
     return candidate.DistanceWorld == chosen.DistanceWorld &&
         IsSceneTieKeyBefore(GetSceneInteractionTieKey(candidate), GetSceneInteractionTieKey(chosen)) == true;
+}
+// Narrow the caller's view only for traversal. Exclusions, hit records and interaction replay
+// still validate against the caller's generation and the full shared representation inventory.
+SceneContext SelectSceneQueryCollection(SceneContext scene, bool isVisibility)
+{
+    SceneContext view = scene;
+#if defined(LUDUS_SCENE_QUERY_BVH_PROVIDER)
+    view.Representations = GetSceneCollectionRepresentations(scene.Representations, isVisibility);
+#endif
+    return view;
 }
 // Visit only non-triangle (procedural) providers: analytic spheres/planes, cooked voxel grids and
 // bounded fields.
@@ -1500,7 +1511,8 @@ SceneQuery TraceClosestInteraction(SceneContext scene,
         return SceneQuery::Failure;
     }
     queries.SurfaceQueries += 1;
-    SceneProviderHit hit = TraceSceneProviders(scene, ray, false, excluded);
+    SceneContext collection = SelectSceneQueryCollection(scene, false);
+    SceneProviderHit hit = TraceSceneProviders(collection, ray, false, excluded);
     if (IsSceneClosestUndecided(hit) == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
@@ -1574,7 +1586,8 @@ SceneQuery TraceClosestProceduralInteraction(SceneContext scene,
         return SceneQuery::Failure;
     }
     queries.SurfaceQueries += 1;
-    SceneProviderHit hit = TraceSceneProceduralProviders(scene, ray, false, excluded);
+    SceneContext collection = SelectSceneQueryCollection(scene, false);
+    SceneProviderHit hit = TraceSceneProceduralProviders(collection, ray, false, excluded);
     if (IsSceneClosestUndecided(hit) == true)
     {
         FailSceneQuery(inoutQueries <=> queries, reason = LUDUS_SCENE_FAILURE_TRAVERSAL);
@@ -1642,7 +1655,8 @@ SceneQuery
         return SceneQuery::Failure;
     }
     queries.VisibilityQueries += 1;
-    SceneProviderHit hit = TraceSceneProviders(scene, segment, true, excluded);
+    SceneContext collection = SelectSceneQueryCollection(scene, true);
+    SceneProviderHit hit = TraceSceneProviders(collection, segment, true, excluded);
     // One certified blocker decides the segment, whichever provider found it; a clear answer needs every provider.
     if (hit.Kind != ScenePrimitiveKind::None)
     {

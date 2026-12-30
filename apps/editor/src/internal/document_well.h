@@ -112,7 +112,8 @@ public:
     /// True for a registered view whose tab close is decided by its owner.
     [[nodiscard]] bool IsDocumentOwnerClosed(const QWidget* document) const;
     /// Change a view's tab title, usually its file name.
-    void SetDocumentTitle(QWidget* document, const QString& title);
+    /// An optional tooltip gives the full path when the title is shortened.
+    void SetDocumentTitle(QWidget* document, const QString& title, const QString& toolTip = {});
     [[nodiscard]] QString GetDocumentTitle(const QWidget* document) const;
     /// Mark a view as holding unsaved changes: its tab shows a dot in place of the close cross, and its tooltip says
     /// so. The mark is kept while the view is closed and returns with its tab.
@@ -230,6 +231,7 @@ private:
     {
         QWidget* Document;
         QString Title;
+        QString ToolTip{};
         bool IsAvailable;
         DocumentCloseMode CloseMode;
         bool IsModified = false;

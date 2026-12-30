@@ -1001,6 +1001,44 @@ every level, so a level switch finds its previous pose. Reset it on a seek or
 teleport. No engine pass reads the result yet; temporal filters are separate
 work.
 
+**Opt-in Vulkan compute.** The [A5 comparison](../examples/character-demo.md#compare-computed-vertices)
+uses the same bind meshes, normalized influences, conservative posed bounds and
+mesh-local palettes as the default vertex path. To request it on a fresh renderer,
+
+1. Compile `renderer_compute_skinning` and `renderer_motion_computed` with
+   `ludus_compile_renderer_shaders`. After renderer initialization, call
+   `InitializeComputeSkinning` with the compute stage, then poll
+   `PollComputeSkinning` to Ready before creating skinned meshes or motion
+   pipelines. On Unsupported, continue with the original raster recipes.
+2. For computed meshes use the ordinary lit vertex, shadow and depth recipes.
+   Pass the vertex stage of `renderer_motion_computed` to `InitializeMotion`.
+   Keep the pose on the item so culling, level selection and caster identity
+   still follow its geometry. Instances with identical mesh-local poses may
+   share a pose and apply independent object transforms.
+3. Pass the last **presented** level's owned handle as `PreviousPose` to
+   `CreateSkinPose`, leaving `PreviousPalette` empty. Omit the handle at spawn
+   or after a seek or teleport. A different mesh incarnation resets history.
+   A stale or foreign handle is an error. The motion binding retains only the
+   previous vertex buffer, so the caller can release the old handle after
+   successful creation. Without history, current positions supply both inputs
+   and the motion target's validity channel is zero.
+4. Poll each pose to Ready between frames. After acquiring the frame, call
+   `EncodeSkinning(pose, surface)` once before any draws that read that pose.
+   Encode every level that will serve as history. A second dispatch for the
+   same version returns `InvalidState`. Each pending dispatch occupies one
+   `StorageLimits::Graphs` slot until encoding or release.
+
+The ordered graph reads the bind vertices, influences and current palette. A
+64-lane group checks the vertex count before loading. Every surviving lane
+writes the complete 80-byte vertex, including the posed position, cofactor
+normal, transformed tangent and orientation, and unchanged material attributes.
+The final Vulkan barrier publishes the storage writes to vertex input and
+vertex shader storage reads. Motion fetches the previous position by vertex
+index. Snapshots retain the current pose and submission tracking retains both
+buffers through the last GPU read. For background on the reuse and memory
+tradeoff see János Turánszki, [*Skinning in a Compute Shader*](https://turanszkij.wordpress.com/2017/09/09/skinning-in-a-compute-shader/),
+opening discussion and closing notes.
+
 **Limits.** Skinning needs three vertex-stage storage buffers
 (`rhi::RasterStorageCapabilities`), and creation returns `Unsupported` without
 them. Skinned items are opaque and use the lit programs. Baked charts,
