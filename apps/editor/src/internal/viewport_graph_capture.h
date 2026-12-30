@@ -62,6 +62,7 @@ public:
     /// @param samples Target samples per pixel, at most MAX_RENDER_GRAPH_CAPTURE_SAMPLES.
     /// @param outExtent Receives the captured output's extent, which differs from requestedSize when the graph
     /// renders at a scaled resolution. Describe the camera at this extent and pass it to Begin.
+    /// @param outIsRasterOrNull Receives true only for a raster route, allowing Automatic to use a display frame.
     /// @param frozenPackage Optional package snapshot held fixed through an offline run.
     /// @param generation Optional runtime generation that the snapshot must match, as raw bytes.
     /// @param sceneIdentity SHA-256 of the frozen scene to pass to Begin. Empty leaves the identity unknown.
@@ -76,7 +77,8 @@ public:
                             QString& outError,
                             const QByteArray& sceneIdentity = {},
                             const QByteArray& frozenPackage = {},
-                            const QByteArray& generation = {});
+                            const QByteArray& generation = {},
+                            bool* outIsRasterOrNull = nullptr);
     /// Snapshot one admitted package for a series of independent captures.
     [[nodiscard]] static bool ReadPackage(const QString& path, QByteArray& outBytes);
     /// Copy the last completed linear capture into the caller's publication transaction.

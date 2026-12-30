@@ -1908,6 +1908,17 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
     if (mIsComparing == true)
     {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        const RenderGraphPreviewSource& active = mProjectGraph->GetActiveSource();
+        RenderGraphCaptureTarget selected;
+        if (getLibraryTarget(selected) == false)
+        {
+            selected = {active.RootFile, active.Configuration, mProjectGraph->GetOutputTarget(), true};
+        }
+        if (active.ModelDirectory.isEmpty() == false)
+        {
+            selected.ProjectFolder = QDir(active.ModelDirectory).dirName();
+        }
+        mComparisonLabel = selected.Library.isEmpty() == true ? GetGraphText() : selected.GetLabel();
         QString graphError;
         mIsGraphComparison = startGraphCapture(requestedExtent, settings.Samples, extent, graphError);
         mGraphFallbackReason = mIsGraphComparison == true ? QString{} : graphError;
@@ -2050,6 +2061,7 @@ bool ReferenceCaptureWindow::saveComparison(const QString& hdrPath, QString& out
 {
     QJsonObject raster;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    raster.insert(QStringLiteral("label"), mComparisonLabel);
     raster.insert(QStringLiteral("package"), mRasterSource.PackagePath);
     raster.insert(QStringLiteral("rasterFallback"), mRasterSource.FallbackPath);
     raster.insert(QStringLiteral("outputTarget"), mRasterSource.OutputTarget);

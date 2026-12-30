@@ -198,6 +198,10 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
         if (active.RootFile.isEmpty() == false)
         {
             viewportTarget.Library = active.RootFile;
+            if (active.ModelDirectory.isEmpty() == false)
+            {
+                viewportTarget.ProjectFolder = QDir(active.ModelDirectory).dirName();
+            }
         }
         if (active.Configuration.isEmpty() == false)
         {
@@ -210,6 +214,14 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
         {
             candidate.Target = viewportTarget;
         }
+        else if (candidate.Target.IsRootConfiguration == false)
+        {
+            candidate.Target.ProjectFolder = viewportTarget.ProjectFolder;
+        }
+        candidate.SourceIdentity = candidate.HasSavedTarget == true && candidate.Target.IsRootConfiguration == true &&
+                                           candidate.Target.ProjectFolder.isEmpty() == false
+                                       ? inoutWorkspace.GetSavedCaptureIdentity(candidate.Target)
+                                       : identity;
     }
     mBaselineKind = baseline.Kind;
     mDisplayBaseline = hasDisplayBaseline == true ? baseline.DisplayImage : QImage{};
@@ -357,15 +369,15 @@ void GraphComparisonRun::prepareCandidate()
                             QStringLiteral("Build the project graph before capturing libraries."));
             return;
         }
-        const bool isRequested = libraryOrNull->GetGenerationIdentity() == mGenerationIdentity &&
+        const bool isRequested = libraryOrNull->GetGenerationIdentity() == candidate.SourceIdentity &&
                                  libraryOrNull->GetTarget() == candidate.Target;
         if (mHasRequestedCandidate == false &&
-            libraryOrNull->IsReadyFor(mGenerationIdentity, candidate.Target) == false)
+            libraryOrNull->IsReadyFor(candidate.SourceIdentity, candidate.Target) == false)
         {
             if (mWorkspace->IsJobActive() == false)
             {
                 mHasRequestedCandidate = true;
-                libraryOrNull->Request(mGenerationIdentity, candidate.Target);
+                libraryOrNull->Request(candidate.SourceIdentity, candidate.Target);
             }
             return;
         }
@@ -379,7 +391,7 @@ void GraphComparisonRun::prepareCandidate()
                           "The capture build request was replaced. Start a new run after other graph jobs finish."));
             return;
         }
-        if (libraryOrNull->IsReadyFor(mGenerationIdentity, candidate.Target) == false)
+        if (libraryOrNull->IsReadyFor(candidate.SourceIdentity, candidate.Target) == false)
         {
             return;
         }
@@ -388,10 +400,12 @@ void GraphComparisonRun::prepareCandidate()
         source.OutputTarget = candidate.Target.IsRootConfiguration == true
                                   ? candidate.Target.Output
                                   : QString::fromLatin1(LIBRARY_CAPTURE_EXPORT);
-        if (source.OutputTarget.isEmpty() == false && ViewportGraphCapture::FindExportResource(source.PackagePath,
-                                                                                               source.OutputTarget,
-                                                                                               source.OutputResource,
-                                                                                               error) == false)
+        if (source.OutputTarget.isEmpty() == false &&
+            ViewportGraphCapture::FindExportResource(source.PackagePath,
+                                                     source.OutputTarget,
+                                                     source.OutputResource,
+                                                     error,
+                                                     &source.OutputTarget) == false)
         {
             finishCandidate(QStringLiteral("failed"), error);
             return;
@@ -451,13 +465,36 @@ void GraphComparisonRun::prepareCandidate()
 
 void GraphComparisonRun::startCandidate(const ViewportRasterSource& source, const QString& profile)
 {
-    const GraphComparisonCandidate& candidate = mCandidates.at(mCandidateIndex);
+    GraphComparisonCandidate& candidate = mCandidates[mCandidateIndex];
     QString error;
     QSize extent;
-    const bool isLoaded =
-        candidate.IsDisplayFrame == true
-            ? mRaster.Load(mDevice, mSurface, source, mExtent, extent, error)
-            : mGraph.Load(mDevice, mSurface, source, profile, mExtent, candidate.Samples, extent, error);
+    bool isLoaded = false;
+    if (candidate.IsDisplayFrame == false)
+    {
+        bool isRaster = false;
+        isLoaded = mGraph.Load(mDevice,
+                               mSurface,
+                               source,
+                               profile,
+                               mExtent,
+                               candidate.Samples,
+                               extent,
+                               error,
+                               {},
+                               {},
+                               {},
+                               candidate.IsAutomatic == true ? &isRaster : nullptr);
+        if (isRaster == true)
+        {
+            candidate.IsDisplayFrame = true;
+            candidate.Samples = 0;
+            candidate.ExpectedBounces = 0;
+        }
+    }
+    if (candidate.IsDisplayFrame == true)
+    {
+        isLoaded = mRaster.Load(mDevice, mSurface, source, mExtent, extent, error);
+    }
     if (isLoaded == false)
     {
         finishCandidate(QStringLiteral("failed"), error);
@@ -496,6 +533,8 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
     const QString imageName = stem + QStringLiteral(".png");
     QJsonObject result{
         {QStringLiteral("label"), target.GetLabel()},
+        {QStringLiteral("graphFolder"), target.ProjectFolder},
+        {QStringLiteral("sourceIdentity"), QString::fromLatin1(candidate.SourceIdentity.toHex())},
         {QStringLiteral("state"), state},
         {QStringLiteral("message"), message},
         {QStringLiteral("requestedSamples"), static_cast<qint64>(candidate.Samples)},

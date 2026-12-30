@@ -65,6 +65,53 @@ QLabel* AddText(QVBoxLayout& inoutLayout, const QString& text, QLatin1StringView
     return label;
 }
 
+// Paired captures predate the multi-output manifest. Keep their original metrics and
+// use only sibling PNGs derived from the chosen report, never paths supplied by JSON.
+QJsonObject ReadPairedComparison(const QString& path, const QJsonObject& report)
+{
+    const QJsonObject reference = report.value(QStringLiteral("reference")).toObject();
+    const QJsonObject raster = report.value(QStringLiteral("raster")).toObject();
+    const QJsonObject metrics = report.value(QStringLiteral("metrics")).toObject();
+    QString stem = QFileInfo(path).fileName();
+    const QString suffix = QStringLiteral(".comparison.json");
+    if (stem.endsWith(suffix) == false || reference.isEmpty() == true || raster.isEmpty() == true ||
+        metrics.value(QStringLiteral("comparedPixels")).isDouble() == false)
+    {
+        return {};
+    }
+    stem.chop(suffix.size());
+    const QString state =
+        reference.value(QStringLiteral("failed")).toBool() == true
+            ? QStringLiteral("Failed")
+            : (reference.value(QStringLiteral("complete")).toBool() == true ? QStringLiteral("Complete")
+                                                                            : QStringLiteral("Partial"));
+    QString label = raster.value(QStringLiteral("label")).toString();
+    if (label.isEmpty() == true)
+    {
+        const QFileInfo package(raster.value(QStringLiteral("package")).toString());
+        label = package.fileName().isEmpty() == true ? stem
+                                                     : package.dir().dirName() + QLatin1Char('/') + package.fileName();
+    }
+    QJsonObject baseline = reference;
+    baseline.insert(QStringLiteral("state"), state);
+    baseline.insert(QStringLiteral("image"), stem + QStringLiteral(".png"));
+    const QJsonObject row{
+        {QStringLiteral("label"), label},
+        {QStringLiteral("state"), state},
+        {QStringLiteral("metrics"), metrics},
+        {QStringLiteral("image"), stem + QStringLiteral(".raster.png")},
+        {QStringLiteral("difference"), stem + QStringLiteral(".difference.png")},
+    };
+    return {
+        {QStringLiteral("state"), state},
+        {QStringLiteral("width"), metrics.value(QStringLiteral("width"))},
+        {QStringLiteral("height"), metrics.value(QStringLiteral("height"))},
+        {QStringLiteral("baseline"), baseline},
+        {QStringLiteral("candidates"), QJsonArray{row}},
+        {QStringLiteral("results"), QJsonArray{row}},
+    };
+}
+
 QJsonObject ReadManifest(const QString& path, QString& outError)
 {
     QFile file(path);
@@ -76,16 +123,20 @@ QJsonObject ReadManifest(const QString& path, QString& outError)
     const QByteArray bytes = file.read(MAXIMUM_MANIFEST_BYTES + 1);
     if (bytes.size() > MAXIMUM_MANIFEST_BYTES)
     {
-        outError = QStringLiteral("Choose the comparison.json file from a Compare graphs results folder.");
+        outError = QStringLiteral("Choose comparison.json or a saved *.comparison.json report.");
         return {};
     }
     QJsonParseError parseError;
     QJsonObject run = QJsonDocument::fromJson(bytes, &parseError).object();
     if (parseError.error != QJsonParseError::NoError)
     {
-        outError = QStringLiteral("The comparison file could not be read. %1. Choose an intact comparison.json.")
+        outError = QStringLiteral("The comparison file could not be read. %1. Choose an intact comparison report.")
                        .arg(parseError.errorString());
         return {};
+    }
+    if (run.contains(QStringLiteral("baseline")) == false)
+    {
+        run = ReadPairedComparison(path, run);
     }
     const int32 schemaVersion = run.value(QStringLiteral("schemaVersion")).toInt(1);
     const int32 maxRows = schemaVersion >= EXPERIMENT_RESULT_SCHEMA_VERSION ? MAXIMUM_EXPERIMENT_ROWS
@@ -99,7 +150,7 @@ QJsonObject ReadManifest(const QString& path, QString& outError)
         extent.width() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE) ||
         extent.height() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE))
     {
-        outError = QStringLiteral("Choose the comparison.json file from a Compare graphs results folder.");
+        outError = QStringLiteral("Choose comparison.json or a saved *.comparison.json report.");
         return {};
     }
     return run;
@@ -578,7 +629,11 @@ SavedGraphComparisonView* CreateSavedGraphComparisonView(const QString& manifest
     }
     else
     {
-        AddImage(*baselineLayout, directory, QStringLiteral("baseline.png"), QStringLiteral("Shared baseline"), extent);
+        AddImage(*baselineLayout,
+                 directory,
+                 baseline.value(QStringLiteral("image")).toString(QStringLiteral("baseline.png")),
+                 QStringLiteral("Shared baseline"),
+                 extent);
         AddText(*baselineLayout,
                 QStringLiteral("%1 · %2").arg(baselineName, baseline.value(QStringLiteral("state")).toString()));
     }

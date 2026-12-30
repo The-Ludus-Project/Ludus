@@ -924,7 +924,9 @@ def cmd_render_graph(args) -> int:
             toolchain = None
             is_generation_rebuild = args.graph_action in ("ray-path-capture", "capture-profile", "capture-library")
             manifest = None if is_generation_rebuild else args.manifest
-            if is_generation_rebuild:
+            if getattr(args, 'from_manifest', False):
+                manifest = Path(args.generation)
+            elif is_generation_rebuild:
                 from . import render_graph_reload
                 manifest = render_graph_reload.ray_path_capture_sources(args.generation)[2]
             if args.project:
@@ -949,7 +951,7 @@ def cmd_render_graph(args) -> int:
                 payload = render_graph_library_capture.rebuild_library_capture(
                     args.generation, args.output, args.destination, library=args.library,
                     library_configuration=args.library_configuration, library_output=args.library_output,
-                    is_root_configuration=args.root_configuration, **options)
+                    is_root_configuration=args.root_configuration, from_manifest=args.from_manifest, **options)
             elif args.runtime_package:
                 from . import render_graph_reload
                 payload = render_graph_reload.rebuild(args.manifest, args.output, args.runtime_package,
@@ -1546,6 +1548,8 @@ def build_parser() -> argparse.ArgumentParser:
                                "PointLineMis.lurender.json")
     library_graph.add_argument("--library-configuration", required=True, help="configuration of that library")
     library_graph.add_argument("--library-output", required=True, help="ColorTexture output of that configuration")
+    library_graph.add_argument("--from-manifest", action="store_true",
+                               help="build the supplied saved manifest in an isolated tree before capturing its root")
     library_graph.add_argument("--root-configuration", action="store_true",
                                help="cook the saved root configuration and use its existing Export")
     library_graph.add_argument("--helper", help="installed SDK shader helper override")

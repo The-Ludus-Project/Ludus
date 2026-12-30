@@ -127,7 +127,7 @@ def write_capture_sources(sources, manifest, library, configuration, output):
 
 
 def rebuild_library_capture(generation, output, destination, *, library, library_configuration, library_output,
-                            is_root_configuration=False, **options):
+                            is_root_configuration=False, from_manifest=False, **options):
     """Compile and cook the library capture of one library output of a published generation.
 
     generation is a generation or a build tree with current.json, as for rebuild_capture_profile.
@@ -135,6 +135,13 @@ def rebuild_library_capture(generation, output, destination, *, library, library
     when the saved build declares a larger capture budget, the capture profile is written beside it
     with the `.lurgcp` suffix. A failure preserves both previous files.
     """
+    if from_manifest:
+        # Another project graph need not have a viewport generation. Publish only into
+        # the comparison's build tree, then use the same verified generation path.
+        build.require(is_root_configuration, 'Capture', library, 'a saved manifest needs a root configuration')
+        report = build.build_package(Path(generation), Path(output) / 'saved', **options)
+        generation = report['package']
+        output = Path(output) / 'profile'
     generation, sources, manifest, saved_buffer_layouts = reload.ray_path_capture_sources(generation)
     library_path = (sources / library).resolve()
     build.require(library_path.is_relative_to(sources.resolve()) and library_path.is_file(), 'Capture', library,

@@ -166,6 +166,7 @@ struct ExperimentPlannedRow final
     foundation::uint32 EffectiveSamples = 0;
     foundation::uint64 EstimatedStorageBytes = 0;
     QString BaselineRowId;
+    QByteArray SourceIdentity{};
 };
 
 /// Result of pre-dispatch recipe validation and row expansion.

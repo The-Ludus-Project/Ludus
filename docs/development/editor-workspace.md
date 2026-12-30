@@ -6699,13 +6699,17 @@ claim that Monte Carlo noise has converged.
 #### Compare several render graphs
 
 In **Capture images**, expand **Compare with…** and choose **Add graph output**
-for every additional output. Use the viewport output, saved root configurations
-and their colour exports, or saved library configuration outputs. Build and preview
-the saved graph first so its published generation contains those variants.
-The viewport row uses its current output and renderer choice at the start of
-the run. **Automatic** chooses the capture mode for the viewport output.
-Open **Graph settings** to choose **Display frame** for a raster output that
-supports it or **Accumulate** for a ray output. **Accumulate** records the
+for every additional output. To measure a lighting edit, save the original and
+edited graphs in separate project folders, such as `graphs/Main` and
+`graphs/MyLighting`. Choose each folder's **Default · Final output** on its own
+row and leave **RT1 reference** selected. The Editor builds saved configurations
+and colour exports separately without switching the viewport. Save edits before
+starting. If a source changes before its build, restart the comparison.
+
+The viewport row uses its current output and renderer choice. Library outputs
+use the viewport's published generation, so build and preview that graph first.
+**Automatic** uses a display frame for raster outputs. Open **Graph settings**
+to choose **Display frame** or **Accumulate** explicitly. **Accumulate** records the
 linear mean and exact counts. Set graph defaults and use a row override where
 needed. The capture applies
 the sample target to each accumulating graph and records any graph-authored
@@ -6879,8 +6883,9 @@ re-tracing the scene or changing random samples.
 
 #### Reopen a saved graph comparison
 
-Choose **Tools → Open saved comparison…** and select the `comparison.json` from
-a saved comparison results folder. Keep the manifest and its PNGs together.
+Choose **Tools → Open saved comparison…** and select `comparison.json` from
+a results folder or `<name>.comparison.json` from a single-output capture.
+Keep the report and its PNGs together with their original names.
 The viewer keeps the shared baseline beside the scrollable series, with every
 candidate's render, saved difference, error metrics and status in run order. A
 graph output baseline is the first row of the series, and a run without a

@@ -784,6 +784,10 @@ public:
     /// Library configuration outputs of the loaded package that a frame capture can render, read from its
     /// saved graphs, since library captures are built from a generation's saved sources. Empty without a package.
     [[nodiscard]] QVector<RenderGraphCaptureTarget> GetCaptureTargets() const;
+    /// Saved project roots and exports plus the viewport generation's library outputs.
+    [[nodiscard]] QVector<RenderGraphCaptureTarget> GetComparisonTargets() const;
+    /// Pin the saved package inputs before rendering a comparison.
+    [[nodiscard]] QByteArray GetSavedCaptureIdentity(const RenderGraphCaptureTarget& target) const;
     /// Capture the rays a canvas node traces: a RayTracingPipeline or scene ComputePipeline node of
     /// the canvas document, or every ray pass of the drawing configuration for an empty node. The
     /// next click on the World viewport's graph output picks the pixel; the capture variant of the
@@ -840,7 +844,8 @@ private:
                                 const QStringList& arguments,
                                 bool shouldCaptureSnapshot,
                                 bool shouldPreview = false,
-                                RenderGraphSource source = RenderGraphSource::Draft);
+                                RenderGraphSource source = RenderGraphSource::Draft,
+                                const RenderGraphDocument* snapshotOrNull = nullptr);
     [[nodiscard]] bool startBuild(bool shouldPreview, RenderGraphSource source = RenderGraphSource::Draft);
     [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;

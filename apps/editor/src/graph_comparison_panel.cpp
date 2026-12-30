@@ -76,33 +76,6 @@ constexpr int32 PREVIEW_COLUMN_SEED = 4;
 constexpr int32 PREVIEW_COLUMN_SAMPLES = 5;
 constexpr int32 PREVIEW_COLUMN_SPACE = 6;
 
-QVector<RenderGraphCaptureTarget> GetComparisonTargets(RendererWorkspace& inoutWorkspace)
-{
-    RenderGraphDocument& document = inoutWorkspace.GetDocument();
-    const QString root = document.GetRootGraph();
-    const QJsonObject graph = QJsonDocument::fromJson(document.GetSaved(root)).object();
-    const QString graphId = graph.value(QStringLiteral("id")).toString();
-    QVector<RenderGraphCaptureTarget> targets;
-    for (const QJsonValueConstRef value : graph.value(QStringLiteral("configurations")).toArray())
-    {
-        const QJsonObject configuration = value.toObject();
-        const QString name = configuration.value(QStringLiteral("id")).toString();
-        targets.append({root, name, {}, true});
-        for (const QJsonValueConstRef nodeValue : configuration.value(QStringLiteral("nodes")).toArray())
-        {
-            const QJsonObject node = nodeValue.toObject();
-            if (node.value(QStringLiteral("kind")).toString() == QStringLiteral("Export") &&
-                node.value(QStringLiteral("type")).toString() == QStringLiteral("ColorTexture"))
-            {
-                targets.append(
-                    {root, name, graphId + QLatin1Char('/') + node.value(QStringLiteral("id")).toString(), true});
-            }
-        }
-    }
-    targets.append(inoutWorkspace.GetCaptureTargets());
-    return targets;
-}
-
 QImage ReadDisplayBaseline(const QString& path, QString& outError)
 {
     QImageReader reader(path);
@@ -603,7 +576,17 @@ void GraphComparisonPanel::Expand(RendererWorkspace& inoutWorkspace,
     {
         return;
     }
-    mTargets = GetComparisonTargets(inoutWorkspace);
+    mTargets = inoutWorkspace.GetComparisonTargets();
+    mViewportFolder.clear();
+    const RenderGraphPreview* previewOrNull = inoutWorkspace.GetPreviewOrNull();
+    if (previewOrNull != nullptr)
+    {
+        const QString folder = previewOrNull->GetActiveSource().ModelDirectory;
+        if (folder.isEmpty() == false)
+        {
+            mViewportFolder = QDir(folder).dirName();
+        }
+    }
     int32 targetIndex = 0;
     if (initialTargetOrNull != nullptr)
     {
@@ -974,10 +957,13 @@ void GraphComparisonPanel::addCandidate(int32 targetIndex)
     QComboBox* target = new QComboBox(row);
     ConfigureChooser(*target, QStringLiteral("Graph output"));
     target->setObjectName(QStringLiteral("graphComparisonTarget"));
-    target->addItem(QStringLiteral("Viewport output"));
+    target->addItem(mViewportFolder.isEmpty() == true ? QStringLiteral("Viewport output")
+                                                      : QStringLiteral("Viewport output · %1").arg(mViewportFolder));
     for (const RenderGraphCaptureTarget& output : mTargets)
     {
-        target->addItem(output.GetLabel());
+        target->addItem(output.IsRootConfiguration == false && mViewportFolder.isEmpty() == false
+                            ? mViewportFolder + QLatin1Char('/') + output.GetLabel()
+                            : output.GetLabel());
     }
     target->setCurrentIndex(targetIndex);
     actions->addWidget(target, 1);
@@ -1004,8 +990,7 @@ void GraphComparisonPanel::addCandidate(int32 targetIndex)
     connect(remove, &QPushButton::clicked, this, [this, row]() { removeCandidate(row); });
     const auto updateMode = [this, target, mode, samples, bounces]() {
         const int32 index = target->currentIndex();
-        const bool canUseDisplayFrame = index == 0 || (mTargets.at(index - 1).IsRootConfiguration == true &&
-                                                       mTargets.at(index - 1).Output.isEmpty());
+        const bool canUseDisplayFrame = index == 0 || mTargets.at(index - 1).IsRootConfiguration == true;
         QStandardItemModel* modelOrNull = qobject_cast<QStandardItemModel*>(mode->model());
         if (modelOrNull != nullptr)
         {
@@ -1311,6 +1296,7 @@ QVector<GraphComparisonCandidate> GraphComparisonPanel::readCandidates(const Ren
         {
             candidate.Target = mTargets.at(index - 1);
         }
+        candidate.IsAutomatic = mode == AUTOMATIC_MODE_INDEX;
         candidate.IsDisplayFrame =
             mode == DISPLAY_FRAME_INDEX || (mode == AUTOMATIC_MODE_INDEX && index == 0 && graphOrNull != nullptr &&
                                             FindViewportGraphCaptureProblem(*graphOrNull).isEmpty() == false);

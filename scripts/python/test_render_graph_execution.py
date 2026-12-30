@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import runpy
+import shutil
 import struct
 import unittest
 
@@ -60,6 +61,29 @@ class ExecutionTests(unittest.TestCase):
 
     def package(self):
         return build.verify_package(Path(self.run_build()['package']))
+
+    def test_compare_saved_graphs_without_switching_the_viewport_generation(self):
+        self.run_build()
+        viewport = (self.output / 'current.json').read_bytes()
+        edited = self.root / 'MyLighting'
+        shutil.copytree(self.manifest.parent, edited)
+        shader = edited / 'main_shaders/color.slang'
+        shader.write_text(shader.read_text() + '// edited lighting\n')
+        captures = []
+        for folder in (self.manifest.parent, edited, self.manifest.parent):
+            destination = self.root / (folder.name + '.lurgrt')
+            output = io.StringIO()
+            with redirect_stdout(output):
+                status = cli.main(['--json', 'render-graph', 'capture-library', str(folder / self.manifest.name),
+                               str(self.root / 'comparison'), str(destination), '--from-manifest',
+                               '--root-configuration', '--library', self.graph.name,
+                               '--library-configuration', 'Default', '--library-output', '',
+                               '--compiler', str(self.compiler), '--helper', str(self.helper)])
+            self.assertEqual(status, 0, output.getvalue())
+            captures.append(destination.read_bytes())
+            self.assertEqual((self.output / 'current.json').read_bytes(), viewport)
+        self.assertNotEqual(captures[0], captures[1])
+        self.assertEqual(captures[0], captures[2])
 
     def test_executor_profiles_require_a_verified_complete_gpu_generation(self):
         path = Path(self.run_build()['package'])
