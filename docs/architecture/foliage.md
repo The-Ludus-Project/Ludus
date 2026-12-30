@@ -36,8 +36,8 @@ retains its own renderer contract.
 
 The cooker is headless. Page addresses are independent of terrain renderer
 tiles. Begin with a finite World containing the entire admitted drawable set.
-Streaming can later schedule the same placement products from terrain residency
-events after Terrain T5. The bounded slice can use the canonical surface already
+The [streamed profile](#stream-a-native-world-view) schedules aligned placement
+tiles with terrain demand. The bounded slice can use the canonical surface already
 available in the World editor.
 
 ## Authored inputs and deterministic placement
@@ -475,12 +475,116 @@ candidate is Ready. Failed, cancelled and stale results leave the last
 drawable version available. The renderer/RHI retires submitted assets after
 completion. Device recovery rebuilds GPU state from the committed CPU product.
 
-A later streamed profile can pin a visual bootstrap set and schedule other
-pages under independent render and collision budgets. Simulation admission
-waits for required collision even off camera. Diagnose missing visual coverage.
-Preserve root contact with the selected terrain cut within a fixture-defined
-tolerance. Refine the cut within budget or explicitly narrow cosmetic draw
-range when the tolerance cannot be met.
+### Stream a native World view
+
+Use `ludus::gameplay::foliage::FoliageStream` from
+`<ludus/gameplay/playable_world/foliage_stream.h>` in
+`Ludus::GameplayPlayableWorld`. This profile draws a conventional-depth
+World view with full-detail terrain triangles and instanced species parts.
+It uses the [terrain stream](../modules/graphics/terrain.md#stream-a-finest-detail-region)
+for range reads, eviction, physical demand and collision pins. The caller
+chooses the region and supplies the bytes. The finite player and Editor
+keep their existing whole-set path.
+
+1. Encode each placement tile as a one-page LUFOL set. Use the same signed
+   page grid as the terrain, one edge of `CellsPerPage * 256` lattice units,
+   lattice origin at sample (0, 0) and World origin at zero elevation.
+   Keep the domain, species table and layer definitions stable. Bind every
+   tile to the manifest revision, including unchanged terrain pages whose
+   content revision is older. Encode a page with zero placements for an
+   authored empty tile.
+2. Initialize one stream per World session with a `FoliageStreamConfiguration`
+   naming the domain, terrain slots, maximum page edge in cells and payload
+   budgets. Connect a ready flat renderer
+   and device. Size renderer mesh slots for the species assets and every
+   simultaneous terrain cut. Each terrain page needs one mesh. Give
+   `TryBegin` the visual indices in priority order and an independent
+   physical list covering the simulation. Keep the returned generation
+   with every request. Reissue demand to teleport or reprioritize.
+3. Service `GetNext` and `TrySupply` from the terrain pack. Deliver LUFOL
+   bytes through `TrySupplyFoliage` with a `FoliageTileRequest` containing
+   the generation and **visual ordinal**. Deliver the tiles in either order
+   relative to terrain. Missing required tiles keep the replacement pending.
+   Pass an empty byte view to waive a tile in the optional suffix explicitly.
+   Inspect `GetCandidate` and `GetActive` for requested, resident and omitted
+   counts. Retry rejected reads or cancel the ticket.
+4. At the structural commit of a World tick, resolve a saved
+   [interactive tree](#harvest-one-tree-in-a-finite-world) against
+   `GetPreparedTileOrNull` before extraction. Pass its committed frame,
+   camera and all species parts to `TryPublish`. The stream checks every
+   root against the decoded triangles within one root unit (1/1024 m).
+   Keep presentation inputs fixed while polling, and supply the current
+   tree version on every poll. A changed version invalidates prepared work.
+   Only Ready installs terrain, physical coverage and the new World view.
+   Camera eviction never releases a simulation-owned trunk.
+5. Set the frame target and call `Submit` on the owner thread. The previous
+   view remains available during preparation and after rejection. Poll
+   `Retire` between frames. A queued frame retains its exact prepared view
+   until its last ordered RHI submission completes. On device loss call
+   `Disconnect` before destroying the renderer, recreate the device and
+   species resources, reconnect and publish the active generation again.
+   Recovery uses the accepted CPU products without reading either pack.
+
+Set `ActiveBytes` and `CandidateBytes` for encoded tile bytes, extracted
+stand arrays, rigid terrain buffers and instance rows. `UploadBytes` caps
+the terrain and instance buffer payload before creation, assuming every
+root and terrain page is visible. Coverage reports the actual upload.
+`RetiredBytes` bounds one submitted previous cut. If it cannot fit, poll
+retirement before retrying publication. To reduce placement pressure, narrow
+the visual region or explicitly omit optional tiles. Terrain slots, renderer
+pools, shared species assets, scratch space, allocator overhead and driver
+memory have separate costs. Each accepted request rebuilds its visual cut.
+There is no distant canopy representation in this profile.
+
+#### Native SDK player
+
+The native `ludus_sdk_terrain_static_consumer` runs `TryPlayBorder` in
+`tests/sdk_consumer/foliage_player.cpp`. Its replay clock advances one
+1/60-second simulation tick per explicit `TickDriver::Step`. Each step
+receives one tile. During [Commit](frame-update.md#simulation-phase-contract),
+`FoliagePlayer::Commit` applies any tree action, takes the resulting frame
+and polls joint publication once. A pending view leaves gameplay running.
+Presentation submits the accepted view after the step, skipping the first
+tick when no view exists. The four ticks draw revisions 1, 1 and 2.
+The monotonic clock only bounds the final wait for GPU retirement.
+
+The native GPU suite runs this same loop and uses its callback to replay
+tree harvest, eviction and restoration. Run the installed player with
+`ctest -R ludus_sdk_terrain_static_consumer` in the raster consumer build.
+
+#### Streamed seam evidence
+
+Run `ludus_graphics_terrain_gpu_tests "[f5]"` on a native portable raster
+device. The signed seam rises by one metre. Each green marker sits a quarter
+sample from the seam and rises 0.75 m with the blue terrain. The first image
+also covers the pending replacement. Both completion orders produced the
+same RGBA bytes in every corresponding frame and the same placement keys.
+The four presented terrain and foliage revision pairs were (1, 1), (1, 1),
+(3, 3), (3, 3). A late result for 2 could not replace 3.
+
+| Original and pending | Replacement |
+| --- | --- |
+| ![Two roots on the flat seam](../assets/foliage/stream-before.png) | ![Both roots rise with the ridge](../assets/foliage/stream-after.png) |
+
+On 29 December 2026, an Intel UHD Graphics 620 (Mesa 26.2.4, Vulkan,
+Ubuntu 26.04, Clang 23 Development with `-O2`) ran 200 alternating
+teleports. Each cut used two 2 × 2-cell tiles with one root each, a
+160 × 120 target and 16 KiB per budget. Payload was 3,040 bytes per
+visible cut, including 2,400 uploaded bytes. Run the case with
+`"Stream teleports*" -s` to print the nearest-rank samples in nanoseconds.
+
+| Operation | p95 | p99 |
+| --- | ---: | ---: |
+| Prepare and publish after range delivery | 0.276 ms | 0.316 ms |
+| Drain the previous submission, including polling and yielding | 3.030 ms | 5.652 ms |
+
+The run measures the small replacement transaction. It excludes I/O and
+terrain decoding. A game can poll retirement once per frame. The test drains
+it after each switch to measure the full delay. The suite also injects
+device loss, compares the restored readback, tests each byte ceiling and
+replays a harvested tree after eviction. See the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger)
+for platform limits. The distant coverage comparison remains conditional on
+the [OV1 traversal](https://github.com/The-Ludus-Project/Ludus/issues/3476).
 
 ## Raster visibility and wind
 
@@ -695,8 +799,7 @@ In a second run, a four-page burst changed yaw around the central seam.
 F1 retained the old snapshot and rebuilt both species, keeping every
 root and rank fixed. The full rebuild and validation took 279 ms on
 the loaded host, including encoding, decoding, negative budget tests
-and identity checks. This is an end-to-end test duration. Incremental
-page streaming belongs to [F5](https://github.com/The-Ludus-Project/Ludus/issues/1701).
+and identity checks. This is an end-to-end test duration. See the [streamed seam](#streamed-seam-evidence) for tile replacement costs.
 
 ### Grass transitions and rank decision
 
@@ -946,8 +1049,7 @@ Painted plants stay decorative until the game binds one.
    key, species or state tag is invalid, retain the save and restore matching
    content before retrying. Passing no save explicitly starts a new tree.
 
-This exercise covers one fixed placement in a finite World. Streaming and
-eviction across tiles are tracked in [#1701](https://github.com/The-Ludus-Project/Ludus/issues/1701).
+For eviction and reload, restore the delta from the [prepared tile](#stream-a-native-world-view) before publishing the returning view.
 
 ## Qualification and backlog
 
@@ -970,6 +1072,7 @@ declared hardware.
 | [F2 — World authoring and SDK](https://github.com/The-Ludus-Project/Ludus/issues/1696) | [Paint Foliage](#paint-foliage-in-world) paints, erases, inspects, undoes, saves and reopens with Properties hidden, and keeps the last view while a draft is pending or refused. The [installed SDK](#check-a-cooked-scene-against-its-world) mounts the Editor's cooked scene natively and in a browser with the same placement digest. Physical Vulkan and D3D12 adapters remain open in the [GPU coverage ledger](../development/gpu-coverage-ledger.md#ledger). |
 | [F3 — Wind](https://github.com/The-Ludus-Project/Ludus/issues/1697) | Verify exact calm, bounded gusts, roots, pass agreement, rebases, long clocks and measured deformation cost. |
 | [F4 — Interactive trees](https://github.com/The-Ludus-Project/Ludus/issues/1698) | Qualify one harvestable tree, matching collision, persistent promotion, failure rollback and independent collision residency. |
+| [F5 — Streamed foliage](https://github.com/The-Ludus-Project/Ludus/issues/1701) | [Joint publication and retirement](#streamed-seam-evidence) under reordered completion, device loss, memory pressure and tree eviction. |
 | [Conditional GPU visibility](https://github.com/The-Ludus-Project/Ludus/issues/1699) | Prototype only if CPU visibility or submission misses the budget. Compare same-scene visibility and LOD with bounded compaction, explicit overflow and direct fallback. Qualify compute-to-draw hazards and avoid synchronous count readback. Review indirect capabilities under [#1237](https://github.com/The-Ludus-Project/Ludus/issues/1237). |
 | [RT1 instanced reference](https://github.com/The-Ludus-Project/Ludus/issues/3027) | Traverse shared species-variant BLASes through per-placement `LUFOL` transforms in both the CPU oracle and `ReferenceTraversal::GpuCompute`. Verify parity against expanded triangles on a small control and memory/trace budgets on the 250,000-placement fixture in World and the installed SDK. |
 
