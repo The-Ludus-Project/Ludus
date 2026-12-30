@@ -2136,6 +2136,11 @@ TEST_CASE("Render Graph Cancel button shows only when available and receives its
     RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
     REQUIRE(renderer != nullptr);
     REQUIRE(renderer->GetDocument().IsLoaded() == true);
+    constexpr int32 WINDOW_WIDTH = 1470;
+    constexpr int32 WINDOW_HEIGHT = 850;
+    window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    REQUIRE(Well(window).OpenDocument(renderer) == true);
+    Settle();
     QToolBar* toolbarOrNull = window.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"));
     REQUIRE(toolbarOrNull != nullptr);
     QToolButton* cancelButtonOrNull = window.findChild<QToolButton*>(QStringLiteral("renderGraphCancelButton"));
@@ -2163,6 +2168,8 @@ TEST_CASE("Render Graph Cancel button shows only when available and receives its
     REQUIRE(renderer->IsLivePreviewEnabled() == true);
     cancel->setEnabled(true);
     Settle();
+    CHECK(cancel->isEnabled() == true);
+    CHECK(toolbarOrNull->isVisible() == true);
     REQUIRE(cancelButtonOrNull->isVisible() == true);
     CHECK(cancelButtonOrNull->accessibleName() == QStringLiteral("Cancel Render Graph Job"));
     CHECK(cancelButtonOrNull->toolTip().startsWith(QStringLiteral("Cancel Render Graph Job")) == true);
