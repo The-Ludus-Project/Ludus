@@ -641,8 +641,7 @@ void RenderReferenceImages(const Device& device,
 }
 } // namespace
 
-TEST_CASE("Raster shadows and RT1 keep an offscreen blocker's shadow",
-          "[render-graph][gpu][hybrid-shadows][reference-compute]")
+TEST_CASE("RT1 keeps an offscreen blocker's shadow", "[render-graph][gpu][hybrid-shadows][reference-compute]")
 {
     Device device(false);
     const float32 litRadiance = ComputeLitRadiance();
@@ -677,7 +676,14 @@ TEST_CASE("Raster shadows and RT1 keep an offscreen blocker's shadow",
         // Float32 RT1 transport against the float64 BSDF evaluation of the same profile.
         RequireNoMisclassification(Compare(*image, offsetWorld, litRadiance), 1e-4F * litRadiance + 1e-6F, 0);
     }
+}
 
+TEST_CASE("Camera traversal preserves a moving offscreen blocker and its raster shadow",
+          "[render-graph][gpu][hybrid-shadows][camera-candidates][reference-compute]")
+{
+    Device device(false);
+    const float32 litRadiance = ComputeLitRadiance();
+    INFO("expected lit radiance=" << litRadiance);
     // Raster baseline: the default clustered deferred graph's cached directional shadow map.
     LinearImage rasterVisible{};
     LinearImage rasterOffscreen{};

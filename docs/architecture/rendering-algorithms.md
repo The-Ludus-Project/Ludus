@@ -495,6 +495,11 @@ everything. The expected triangle covers exactly 384 pixels when present.
 Every pixel must match the background or the expected color within one
 RGBA8 code after blending. The Editor repeats with object inspection off.
 
+Run `ludus_renderer_render_tests "[camera-candidates]"` to compare
+clustered raster shadows against the analytic projection independently
+of the RT1 reference captures. On Linux with llvmpipe, use the CI setting
+`GALLIVM_PERF=nopt` for this correctness check.
+
 Set `ShouldMeasurePreparation` to record snapshot and receiver times.
 Camera zero also requests CPU submission timing from preparation for
 encoding through the single-call `Render` submission, excluding readback.
@@ -533,10 +538,13 @@ survive fallback. The timed replay uses the built-in selector.
 A separate focused replay of the clustered raster shadow fixture compared
 the three methods with a visible blocker, then an offscreen blocker, then
 the same offscreen blocker translated 0.4 m vertically. The images matched
-across methods at each pose and the shadow moved. The cold software run
-exceeded the 180-second submission deadline. A warmed rerun passed all
-108 assertions. The native reflection comparison skipped because this
-adapter lacks inline ray queries.
+across methods at each pose and the shadow moved. The initial cold run
+with default Mesa settings exceeded the 180-second submission deadline.
+The standalone raster case passed all 121 assertions both on a warm cache
+and with an empty Mesa shader cache under `GALLIVM_PERF=nopt`. It
+misclassified none of the 5,456 visible-pose or 5,932 offscreen-pose
+interior pixels. The separate RT1 capture exceeded its deadline. Native
+reflection testing skipped because this adapter lacks inline ray queries.
 
 **Keep SharedGroups.** Compact increased median CPU traversal on both
 hosts. Its GPU median improved in the preview and regressed in the app.
