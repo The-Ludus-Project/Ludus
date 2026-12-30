@@ -201,8 +201,11 @@ Status SkinPoseTable::GetMotionLayout(rhi::DeviceHandle device, rhi::BindingLayo
             bindings[i].Visibility = rhi::RasterVisibility::Vertex;
             bindings[i].MinSize = sizeof(math::Vector4);
         }
-        const Status created =
-            rhi::CreateBindingLayout(device, {bindings.GetData(), bindings.GetSize()}, mMotionLayout);
+        const Status created = rhi::CreateBindingLayout(
+            device,
+            HasCompute() == true ? BorrowedView<const rhi::RasterBinding>{&bindings[2], 1}
+                                 : BorrowedView<const rhi::RasterBinding>{bindings.GetData(), bindings.GetSize()},
+            mMotionLayout);
         if (created != Status::Ready)
         {
             return created;
@@ -259,7 +262,11 @@ Status SkinPoseTable::Create(rhi::DeviceHandle device,
     record.InfluenceBytes = mesh.InfluenceBytes;
     record.PaletteBytes = description.Palette.GetSize() * PALETTE_ENTRY_BYTES;
     record.Bounds = bounds;
-    if (record.HasHistory == true)
+    if (HasCompute() == true)
+    {
+        status = prepareOutput(device, mesh, record);
+    }
+    else if (record.HasHistory == true)
     {
         status = uploadPalette(device, description.PreviousPalette, record.PreviousPalette);
     }
@@ -288,6 +295,11 @@ Status SkinPoseTable::GetStatus(rhi::DeviceHandle device, usize slot, uint64 gen
         return record.Setup;
     }
     Status status = rhi::GetStatus(device, record.Palette);
+    if (status == Status::Ready && HasCompute() == true)
+    {
+        record.Setup = pollOutput(device, record);
+        return record.Setup;
+    }
     if (status == Status::Ready && record.HasHistory == true)
     {
         status = rhi::GetStatus(device, record.PreviousPalette);
@@ -374,6 +386,11 @@ void SkinPoseTable::Clear(rhi::DeviceHandle device) noexcept
             dropIfUnused(device, slot);
         }
     }
+    static_cast<void>(rhi::Destroy(device, mPipeline));
+    static_cast<void>(rhi::Destroy(device, mComputeLayout));
+    static_cast<void>(rhi::Destroy(device, mKernel));
+    mComputeStatus = Status::NotReady;
+    mHasPipeline = false;
     if (mHasMotionLayout == true)
     {
         static_cast<void>(rhi::Destroy(device, mMotionLayout));
@@ -387,6 +404,15 @@ void SkinPoseTable::dropIfUnused(rhi::DeviceHandle device, usize slot) noexcept
     if (record.IsOwned == true || record.References != 0)
     {
         return;
+    }
+    if (record.VertexBytes != 0)
+    {
+        if (record.IsEncoded == false)
+        {
+            static_cast<void>(rhi::DiscardOrderedGraph(device, record.Graph));
+        }
+        static_cast<void>(rhi::Destroy(device, record.ComputeBindings));
+        static_cast<void>(rhi::Destroy(device, record.Output));
     }
     static_cast<void>(rhi::Destroy(device, record.MotionBindings));
     static_cast<void>(rhi::Destroy(device, record.PreviousPalette));

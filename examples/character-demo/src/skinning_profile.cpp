@@ -26,6 +26,11 @@ void WriteSample(JsonWriter& inoutWriter, const SkinningSample& sample, bool has
 {
     inoutWriter.Raw(R"({"frameNs":)");
     inoutWriter.Number(sample.Frame);
+    if (sample.Deformation > 0)
+    {
+        inoutWriter.Raw(R"(,"deformationNs":)");
+        inoutWriter.Number(sample.Deformation);
+    }
     inoutWriter.Raw(R"(,"litNs":)");
     inoutWriter.Number(sample.Lit);
     inoutWriter.Raw(R"(,"presentationNs":)");
@@ -50,15 +55,16 @@ void WriteSample(JsonWriter& inoutWriter, const SkinningSample& sample, bool has
 
 void WritePairs(JsonWriter& inoutWriter,
                 const foundation::StaticArray<SkinningPair, PROFILE_PAIRS>& pairs,
-                bool hasShadow) noexcept
+                bool hasShadow,
+                bool hasCompute) noexcept
 {
     inoutWriter.Raw("[");
     for (usize i = 0; i < pairs.GetSize(); ++i)
     {
         inoutWriter.Raw(i == 0 ? R"({"raster":)" : R"(,{"raster":)");
         WriteSample(inoutWriter, pairs[i].Raster, hasShadow);
-        inoutWriter.Raw(R"(,"baked":)");
-        WriteSample(inoutWriter, pairs[i].Baked, hasShadow);
+        inoutWriter.Raw(hasCompute == true ? R"(,"compute":)" : R"(,"baked":)");
+        WriteSample(inoutWriter, pairs[i].Control, hasShadow);
         inoutWriter.Raw("}");
     }
     inoutWriter.Raw("]");
@@ -68,9 +74,11 @@ void WritePairs(JsonWriter& inoutWriter,
 bool TryReadSample(const rhi::GpuTiming& frame,
                    const rhi::GpuPassTimings& passes,
                    bool hasShadow,
+                   usize dispatches,
                    SkinningSample& outSample) noexcept
 {
-    const usize lit = hasShadow == true ? 1 : 0;
+    const usize lit = dispatches + (hasShadow == true ? 1 : 0);
+    float64 deformation = 0;
     if (IsUsable(frame) == false || frame.DurationNanoseconds == 0 || passes.State != rhi::GpuTimingState::Available ||
         passes.Count != LIT_AND_PRESENTATION + lit || passes.DroppedPasses != 0)
     {
@@ -79,17 +87,23 @@ bool TryReadSample(const rhi::GpuTiming& frame,
     for (usize i = 0; i < passes.Count; ++i)
     {
         const rhi::GpuPassTiming& pass = passes.Passes[i];
-        if (pass.Scope.Identity != PROFILE_SCOPE || pass.ScopePassIndex != i || pass.Kind != rhi::GpuPassKind::Raster ||
+        if (pass.Scope.Identity != PROFILE_SCOPE || pass.ScopePassIndex != i ||
+            pass.Kind != (i < dispatches ? rhi::GpuPassKind::Compute : rhi::GpuPassKind::Raster) ||
             IsUsable(pass.Timing) == false)
         {
             return false;
         }
+        if (i < dispatches)
+        {
+            deformation += pass.Timing.DurationNanoseconds;
+        }
     }
-    const rhi::GpuPassTiming& first = passes.Passes[0];
+    const rhi::GpuPassTiming& first = passes.Passes[dispatches];
     const rhi::GpuPassTiming& color = passes.Passes[lit];
     outSample =
     {
         .Frame = frame.DurationNanoseconds,
+        .Deformation = deformation,
         .Shadow = hasShadow == true ? first.Timing.DurationNanoseconds : 0,
         .Lit = color.Timing.DurationNanoseconds,
         .Presentation = passes.Passes[lit + 1].Timing.DurationNanoseconds,
@@ -133,12 +147,26 @@ bool TryPublishProfile(const foundation::filesystem::WriteDirectory& directory,
     writer.Integer(PROFILE_TICK);
     writer.Raw(R"(,"characterVertices":)");
     writer.Integer(vertices);
+    writer.Raw(R"(,"formation":)");
+    writer.Boolean(profile.HasFormation);
+    if (profile.HasCompute == true)
+    {
+        // Presented plus its predecessor. The candidate overlaps both up to publication.
+        constexpr usize RESIDENT_OUTPUTS = 2;
+        constexpr usize PEAK_OUTPUTS = RESIDENT_OUTPUTS + 1;
+        writer.Raw(R"(,"posedBytes":)");
+        writer.Integer(profile.OutputBytes);
+        writer.Raw(R"(,"residentVertexHistoryBytes":)");
+        writer.Integer(RESIDENT_OUTPUTS * profile.OutputBytes);
+        writer.Raw(R"(,"peakVertexHistoryBytes":)");
+        writer.Integer(PEAK_OUTPUTS * profile.OutputBytes);
+    }
     writer.Raw(R"(,"warmupPairs":)");
     writer.Integer(PROFILE_WARMUP_PAIRS);
     writer.Raw(R"(,"single":)");
-    WritePairs(writer, profile.Single, false);
+    WritePairs(writer, profile.Single, false, profile.HasCompute);
     writer.Raw(R"(,"multiple":)");
-    WritePairs(writer, profile.Multiple, true);
+    WritePairs(writer, profile.Multiple, true, profile.HasCompute);
     writer.Raw("}");
     std::span<const uint8> bytes;
     return writer.Finish(bytes) == foundation::parsing::ParseStatus::Ok &&

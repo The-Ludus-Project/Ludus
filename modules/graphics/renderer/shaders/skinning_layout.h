@@ -12,3 +12,6 @@
 #define LUDUS_SKIN_INFLUENCE_WEIGHT_WORD 1
 // A palette entry is the three rows of an affine bind-mesh to posed-mesh transform.
 #define LUDUS_SKIN_PALETTE_ROWS 3
+// Vertex in terrain_normals.h, viewed as consecutive four-float records.
+#define LUDUS_SKIN_VERTEX_WORDS 5
+#define LUDUS_SKIN_GROUP_WIDTH 64

@@ -1,3 +1,6 @@
+#include "../shaders/skinning_layout.h"
+#include "internal/skin_pose_table.h"
+#include "internal/terrain_normals.h"
 #include "motion_probe.h"
 #include "renderer_clustered_authored.h"
 #include "renderer_clustered_authored_depth.h"
@@ -6,8 +9,10 @@
 #include "renderer_clustered_authored_skinned_depth.h"
 #include "renderer_clustered_authored_skinned_shadow.h"
 #include "renderer_composite.h"
+#include "renderer_compute_skinning.h"
 #include "renderer_flat.h"
 #include "renderer_motion.h"
+#include "renderer_motion_computed.h"
 #include "renderer_motion_skinned.h"
 #include "renderer_output.h"
 #include "renderer_shadow.h"
@@ -83,7 +88,9 @@ struct Stage final
     rhi::BufferHandle ProbeIndices;
     rr::LightClusterDescription Clusters;
 
-    Stage()
+    bool HasCompute = false;
+
+    explicit Stage(bool shouldCompute = false) : HasCompute(shouldCompute)
     {
         rhi::Shutdown();
         rhi::DeviceDescription description;
@@ -117,7 +124,18 @@ struct Stage final
                                          shaders::renderer_output::Fragment(),
                                          shaders::renderer_shadow::Fragment()),
              [&] { return Renderer.PollLighting(); });
-        const rhi::RasterShaderDescription skinnedMotion = shaders::renderer_motion_skinned::Vertex();
+        if (HasCompute == true)
+        {
+            const Status created = Renderer.InitializeComputeSkinning(shaders::renderer_compute_skinning::Compute());
+            if (created == Status::Unsupported)
+            {
+                SKIP("[capability-unavailable:compute-storage] Computed skinning requires Vulkan compute storage");
+            }
+            Wait(Device, created, [&] { return Renderer.PollComputeSkinning(); });
+        }
+        const rhi::RasterShaderDescription skinnedMotion = HasCompute == true
+                                                               ? shaders::renderer_motion_computed::Vertex()
+                                                               : shaders::renderer_motion_skinned::Vertex();
         Wait(Device,
              Renderer.InitializeMotion(shaders::renderer_motion::Vertex(),
                                        shaders::renderer_motion::Fragment(),
@@ -140,6 +158,10 @@ struct Stage final
                                         Skinned,
                                         &skinnedDepth),
              [&] { return Renderer.GetStatus(Skinned); });
+        if (HasCompute == true)
+        {
+            Skinned = Rigid;
+        }
         createTarget(rhi::RasterFormat::Rgba8Unorm, Color);
         createTarget(rhi::RasterFormat::Rgba16Float, Motion);
         createTarget(rhi::RasterFormat::Rgba8Unorm, Packed);
@@ -180,12 +202,27 @@ struct Stage final
     rr::SkinPose CreatePose(rr::Mesh mesh, const BarPalette& palette, const BarPalette* previousOrNull = nullptr)
     {
         rr::SkinPoseDescription description{{palette.GetData(), palette.GetSize()}};
-        if (previousOrNull != nullptr)
+        if (previousOrNull != nullptr && HasCompute == true)
+        {
+            description.PreviousPose = CreatePose(mesh, *previousOrNull);
+        }
+        else if (previousOrNull != nullptr)
         {
             description.PreviousPalette = {previousOrNull->GetData(), previousOrNull->GetSize()};
         }
         rr::SkinPose pose;
         Wait(Device, Renderer.CreateSkinPose(mesh, description, pose), [&] { return Renderer.GetStatus(pose); });
+        if (HasCompute == true)
+        {
+            if (previousOrNull != nullptr)
+            {
+                REQUIRE(Renderer.Release(description.PreviousPose) == Status::Ready);
+            }
+            SubmitFrame([&] {
+                REQUIRE(Renderer.EncodeSkinning(pose, Surface) == Status::Ready);
+                CHECK(Renderer.EncodeSkinning(pose, Surface) == Status::InvalidState);
+            });
+        }
         return pose;
     }
     static rr::DirectLight MakeSun()
@@ -256,9 +293,10 @@ struct Stage final
         });
         return Read(Color);
     }
-    Image DrawMotion(rr::PreparedView prepared)
+    Image DrawMotion(rr::PreparedView prepared, bool shouldRelease = false)
     {
-        SubmitFrame([&] {
+        REQUIRE(rhi::BeginFrame(Device, Surface) == rhi::DeviceStatus::Ready);
+        {
             rhi::RasterPassDescription pass;
             pass.Color = Motion;
             // Background: marked in z, with no history.
@@ -273,7 +311,15 @@ struct Stage final
             draw.IndexCount = 3;
             draw.VertexCount = 3;
             REQUIRE(rhi::DrawIndexed(Device, draw) == Status::Ready);
-        });
+        }
+        rhi::SubmissionToken token;
+        REQUIRE(rhi::EndFrame(Device, token) == Status::Ready);
+        if (shouldRelease == true)
+        {
+            // The final GPU reader must own both streams after all public owners are gone.
+            REQUIRE(Renderer.Release(prepared) == Status::Ready);
+        }
+        Wait(Device, rhi::GetStatus(Device, token), [&] { return rhi::GetStatus(Device, token); });
         return Read(Packed);
     }
     Image Read(rhi::TextureHandle texture)
@@ -475,7 +521,7 @@ Array<OracleTexel> ComputeExpectedMotion(const SkinnedBar& current,
 
 TEST_CASE("Skinned lighting matches the CPU-posed mesh", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const bool isReverse = GENERATE(false, true);
     const SkinnedBar bar = MakeSkinnedBar();
     const rr::Mesh skinnedMesh = stage.CreateBar(bar, true);
@@ -523,7 +569,7 @@ TEST_CASE("Skinned lighting matches the CPU-posed mesh", "[renderer][gpu][skinni
 }
 TEST_CASE("Skinned casters shadow like the CPU-posed mesh", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const rr::MaterialAlpha alpha = GENERATE(rr::MaterialAlpha::Opaque, rr::MaterialAlpha::Masked);
     const SkinnedBar bar = MakeSkinnedBar();
     const BarPalette palette = MakeBarPalette({ .BendRadians = 1.2F });
@@ -584,7 +630,7 @@ TEST_CASE("Skinned casters shadow like the CPU-posed mesh", "[renderer][gpu][ski
 }
 TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const bool isReverse = GENERATE(false, true);
     const bool isSkinned = GENERATE(false, true);
     CAPTURE(isReverse, isSkinned);
@@ -611,7 +657,14 @@ TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[
     camera.HasPreviousCamera = true;
     camera.PreviousWorldToClip = MakeCamera(isReverse, 0.45F).WorldToClip;
     rr::ViewReport report;
-    const Image packed = stage.DrawMotion(stage.PrepareView(stage.CreateSnapshot(&item, 1), camera, report));
+    rr::Snapshot snapshot = stage.CreateSnapshot(&item, 1);
+    const rr::PreparedView view = stage.PrepareView(snapshot, camera, report);
+    REQUIRE(stage.Renderer.Release(snapshot) == Status::Ready);
+    if (isSkinned == true)
+    {
+        REQUIRE(stage.Renderer.Release(item.Skin) == Status::Ready);
+    }
+    const Image packed = stage.DrawMotion(view, true);
     const rr::ViewDescription conventional = MakeCamera(false);
     const Array<OracleTexel> expected =
         ComputeExpectedMotion(posed,
@@ -655,7 +708,7 @@ TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[
 }
 TEST_CASE("Motion history ends when the camera, transform or palette has none", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const SkinnedBar bar = MakeSkinnedBar();
     const BarPalette palette = MakeBarPalette({ .BendRadians = 1.0F });
     const BarPalette previousPalette = MakeBarPalette({ .BendRadians = 0.7F });
@@ -690,7 +743,7 @@ TEST_CASE("Motion history ends when the camera, transform or palette has none", 
 }
 TEST_CASE("Skinned items follow their pose's bounds and reject mismatched poses", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const SkinnedBar bar = MakeSkinnedBar();
     const rr::Mesh mesh = stage.CreateBar(bar, true);
     const rr::Mesh other = stage.CreateBar(bar, true);
@@ -732,8 +785,11 @@ TEST_CASE("Skinned items follow their pose's bounds and reject mismatched poses"
     wrong.Skin = stage.CreatePose(other, BarPalette{});
     CHECK(snapshot(wrong) == Status::InvalidDescription);
     wrong = item;
-    wrong.Surface = rigidMaterial;
-    CHECK(snapshot(wrong) == Status::InvalidDescription);
+    if (stage.HasCompute == false)
+    {
+        wrong.Surface = rigidMaterial;
+        CHECK(snapshot(wrong) == Status::InvalidDescription);
+    }
     wrong = item;
     wrong.Geometry = rigidMesh;
     CHECK(snapshot(wrong) == Status::InvalidDescription);
@@ -763,7 +819,7 @@ TEST_CASE("Skinned items follow their pose's bounds and reject mismatched poses"
 }
 TEST_CASE("A skinned level switch keeps the pose, the motion and the bounds", "[renderer][gpu][skinning]")
 {
-    Stage stage;
+    Stage stage(GENERATE(false, true));
     const SkinnedBar bar = MakeSkinnedBar();
     // The coarse level numbers its palette in reverse, as a separately cooked level may.
     SkinnedBar coarse = bar;
@@ -808,4 +864,91 @@ TEST_CASE("A skinned level switch keeps the pose, the motion and the bounds", "[
     }
     CHECK(CompareImages(colors[0], colors[1]).Pixels == 0);
     CHECK(CompareImages(motions[0], motions[1]).Pixels == 0);
+}
+
+TEST_CASE("Computed vertex frames match the CPU through the partial group and survive detachment",
+          "[renderer][gpu][skinning]")
+{
+    namespace detail = ludus::graphics::renderer::internal;
+    static_assert(BAR_VERTICES % LUDUS_SKIN_GROUP_WIDTH != 0);
+    constexpr float32 POSITION_METRES = 2e-6F;
+    constexpr float32 DIRECTION_ERROR = 3e-6F;
+    Stage stage(true);
+    const rhi::DeviceHandle device = stage.Device;
+    const SkinnedBar bar = MakeSkinnedBar();
+    // Rest bends about an elbow whose bind coordinates are on the straight bar.
+    const BarPalette rest = MakeBarPalette({ .BendRadians = 0.6F, .Squash = 0.75F });
+    const SkinnedBar expected = PoseBar(bar, rest);
+    Array<detail::SkinInfluenceRecord> influences;
+    Array<math::Aabb3> bounds;
+    REQUIRE(detail::EncodeSkinInfluences(bar.Influences.AsView(),
+                                         bar.Positions.AsView(),
+                                         BAR_PALETTE_SIZE,
+                                         influences,
+                                         bounds) == Status::Ready);
+    Array<detail::Vertex> vertices;
+    REQUIRE(vertices.TryResize(BAR_VERTICES) == true);
+    for (usize i = 0; i < BAR_VERTICES; ++i)
+    {
+        vertices[i] = {bar.Positions[i], bar.Uvs[i], bar.Normals[i], {}, bar.Tangents[i], {}, {}};
+    }
+    detail::SkinPoseMesh mesh;
+    mesh.Generation = 1;
+    mesh.EntryBounds = bounds.AsView();
+    mesh.InfluenceBytes = influences.GetSize() * sizeof(detail::SkinInfluenceRecord);
+    mesh.VertexBytes = vertices.GetSize() * sizeof(detail::Vertex);
+    Wait(device,
+         rhi::CreateBuffer(device,
+                           {rhi::BufferRole::Storage, mesh.InfluenceBytes},
+                           {reinterpret_cast<const uint8*>(influences.GetData()), mesh.InfluenceBytes},
+                           mesh.Influences),
+         [&] { return rhi::GetStatus(device, mesh.Influences); });
+    Wait(device,
+         rhi::CreateBuffer(device,
+                           {rhi::BufferRole::StorageVertex, mesh.VertexBytes},
+                           {reinterpret_cast<const uint8*>(vertices.GetData()), mesh.VertexBytes},
+                           mesh.Vertices),
+         [&] { return rhi::GetStatus(device, mesh.Vertices); });
+    detail::SkinPoseTable table;
+    REQUIRE(table.Reserve(2) == true);
+    Wait(device, table.InitializeCompute(device, shaders::renderer_compute_skinning::Compute()), [&] {
+        return table.PollCompute(device);
+    });
+    detail::SkinPoseIdentity identity;
+    const rr::SkinPoseDescription description{{rest.GetData(), rest.GetSize()}};
+    Wait(device, table.Create(device, mesh, description, identity), [&] {
+        return table.GetStatus(device, identity.Slot, identity.Generation);
+    });
+    REQUIRE(rhi::BeginFrame(device, stage.Surface) == rhi::DeviceStatus::Ready);
+    REQUIRE(table.Encode(device, stage.Surface, identity) == Status::Ready);
+    rhi::SubmissionToken token;
+    REQUIRE(rhi::EndFrame(device, token) == Status::Ready);
+    rhi::ReadbackTicket ticket;
+    REQUIRE(rhi::RequestBufferReadback(device, table.GetVertices(identity.Slot), 0, mesh.VertexBytes, ticket) ==
+            Status::Pending);
+    // A replacement incarnation cannot inherit these vertices, even with the same palette size.
+    mesh.Previous = identity;
+    mesh.HasPrevious = true;
+    ++mesh.Generation;
+    detail::SkinPoseIdentity replacement;
+    Wait(device, table.Create(device, mesh, description, replacement), [&] {
+        return table.GetStatus(device, replacement.Slot, replacement.Generation);
+    });
+    CHECK(table.HasHistory(replacement.Slot) == false);
+    table.Clear(device);
+    REQUIRE(rhi::Destroy(device, mesh.Vertices) == Status::Ready);
+    REQUIRE(rhi::Destroy(device, mesh.Influences) == Status::Ready);
+    Wait(device, rhi::GetStatus(device, ticket), [&] { return rhi::GetStatus(device, ticket); });
+    REQUIRE(rhi::CopyReadback(device, ticket, reinterpret_cast<uint8*>(vertices.GetData()), mesh.VertexBytes) ==
+            Status::Ready);
+    REQUIRE(rhi::Release(device, ticket) == Status::Ready);
+    for (usize i = 0; i < BAR_VERTICES; ++i)
+    {
+        CAPTURE(i);
+        CHECK(math::Length(vertices[i].Position - expected.Positions[i]) <= POSITION_METRES);
+        CHECK(math::Length(vertices[i].Normal - expected.Normals[i]) <= DIRECTION_ERROR);
+        CHECK(math::Length(vertices[i].Tangent - expected.Tangents[i]) <= DIRECTION_ERROR);
+        CHECK(vertices[i].Tangent.W == expected.Tangents[i].W);
+        CHECK(vertices[i].Uv == bar.Uvs[i]);
+    }
 }

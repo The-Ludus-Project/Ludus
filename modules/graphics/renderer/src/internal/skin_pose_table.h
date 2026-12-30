@@ -8,6 +8,7 @@
 #include <ludus/foundation/math/geometry.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/graphics/renderer/skinning.hpp>
+#include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::renderer::internal
@@ -51,19 +52,31 @@ struct SkinPoseMesh final
     rhi::BufferHandle Influences{};
     usize InfluenceBytes = 0;
     BorrowedView<const math::Aabb3> EntryBounds;
+    rhi::BufferHandle Vertices{};
+    usize VertexBytes = 0;
+    SkinPoseIdentity Previous{};
+    bool HasPrevious = false;
 };
 /// Private bounded registry of immutable skin poses for one Renderer, following UniformSetTable: owned poses are
 /// detached by the Renderer, snapshot references keep a detached pose alive, and RHI retains submitted GPU uses
-/// through completion. Owner-thread only. Creation allocates only while the staging buffer grows to the largest
-/// palette seen.
+/// through completion. Owner-thread only. Upload scratch grows to the largest palette or computed vertex stream.
 class SkinPoseTable final
 {
 public:
+    /// Select computed vertices before admitting the first mesh or motion program.
+    [[nodiscard]] rhi::RasterStatus InitializeCompute(rhi::DeviceHandle device,
+                                                      const rhi::RasterShaderDescription& kernel) noexcept;
+    [[nodiscard]] rhi::RasterStatus PollCompute(rhi::DeviceHandle device) noexcept;
+    [[nodiscard]] bool HasCompute() const noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    Encode(rhi::DeviceHandle device, rhi::SurfaceHandle surface, SkinPoseIdentity identity) noexcept;
+    /// An unencoded pose deliberately returns an invalid buffer, never the bind geometry.
+    [[nodiscard]] rhi::BufferHandle GetVertices(usize slot) const noexcept;
     /// Reserve records once; failure preserves an empty table.
     [[nodiscard]] bool Reserve(usize capacity) noexcept;
     /// Host bytes requested by Reserve.
     [[nodiscard]] static usize GetHostBytes(usize capacity) noexcept;
-    /// Upload both palettes and bind them with the mesh's influences for the motion pass.
+    /// Prepare raster palettes or a computed output and motion history for the given mesh.
     /// Ready/Pending publishes outIdentity.
     [[nodiscard]] rhi::RasterStatus Create(rhi::DeviceHandle device,
                                            const SkinPoseMesh& mesh,
@@ -114,11 +127,28 @@ private:
         rhi::BufferHandle PreviousPalette{};
         rhi::BindingSetHandle MotionBindings{};
         math::Aabb3 Bounds;
+        rhi::BufferHandle BindVertices{};
+        rhi::BufferHandle Output{};
+        usize VertexBytes = 0;
+        rhi::BindingSetHandle ComputeBindings{};
+        rhi::OrderedGraph Graph{};
+        bool HasComputeBindings = false;
+        bool IsEncoded = false;
     };
     [[nodiscard]] rhi::RasterStatus uploadPalette(rhi::DeviceHandle device,
                                                   BorrowedView<const math::Affine3> palette,
                                                   rhi::BufferHandle& outBuffer) noexcept;
     void dropIfUnused(rhi::DeviceHandle device, usize slot) noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    prepareOutput(rhi::DeviceHandle device, const SkinPoseMesh& mesh, Record& inoutRecord) noexcept;
+    [[nodiscard]] rhi::RasterStatus
+    bindHistory(rhi::DeviceHandle device, rhi::BufferHandle previous, Record& inoutRecord) noexcept;
+    [[nodiscard]] rhi::RasterStatus pollOutput(rhi::DeviceHandle device, Record& inoutRecord) noexcept;
+    rhi::RasterShaderHandle mKernel{};
+    rhi::BindingLayoutHandle mComputeLayout{};
+    rhi::ComputePipelineHandle mPipeline{};
+    rhi::RasterStatus mComputeStatus = rhi::RasterStatus::NotReady;
+    bool mHasPipeline = false;
     Array<Record> mRecords;
     Array<math::Vector4> mStaging;
     rhi::BindingLayoutHandle mMotionLayout{};

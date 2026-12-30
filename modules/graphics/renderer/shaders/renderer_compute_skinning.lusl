@@ -1,0 +1,30 @@
+// Thanks to János Turánszki, Skinning in a Compute Shader, Wicked Engine (2017), opening discussion
+// and closing notes, https://turanszkij.wordpress.com/2017/09/09/skinning-in-a-compute-shader/
+// for reusing posed vertices across passes and retaining the previous output for motion.
+#include "renderer_skinning.luslh"
+
+StructuredBuffer<float32x4> bindVertices;
+RWStructuredBuffer<float32x4> posedVertices;
+
+[stage(compute), threads(LUDUS_SKIN_GROUP_WIDTH, 1, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    uint32 vertexIndex = dispatchThreadId.x;
+    if (vertexIndex >= bindVertices.GetDimensions() / LUDUS_SKIN_VERTEX_WORDS)
+    {
+        return;
+    }
+    SkinTransform skin = BlendSkin(LoadSkinInfluence(vertexIndex));
+    uint32 first = vertexIndex * LUDUS_SKIN_VERTEX_WORDS;
+    // Preserve the rigid vertex layout, including both UV sets, bake coordinates and colour.
+    float32x4 positionUv = bindVertices[first];
+    float32x4 uvNormal = bindVertices[first + 1];
+    float32x4 bakeTangent = bindVertices[first + 2];
+    float32x4 tangentColor = bindVertices[first + 3];
+    float32x3 tangentMesh = TransformSkinVector(skin, float32x3(bakeTangent.zw, tangentColor.x));
+    posedVertices[first] = float32x4(TransformSkinPoint(skin, positionUv.xyz), positionUv.w);
+    posedVertices[first + 1] = float32x4(uvNormal.x, TransformSkinNormal(skin, uvNormal.yzw));
+    posedVertices[first + 2] = float32x4(bakeTangent.xy, tangentMesh.xy);
+    posedVertices[first + 3] = float32x4(tangentMesh.z, tangentColor.y * ComputeSkinOrientation(skin), tangentColor.zw);
+    posedVertices[first + 4] = bindVertices[first + 4];
+}

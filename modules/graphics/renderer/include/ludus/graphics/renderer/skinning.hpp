@@ -78,6 +78,10 @@ struct SkinPoseDescription final
     // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
     // NOLINTNEXTLINE(readability-redundant-member-init)
     foundation::BorrowedView<const foundation::math::Affine3> PreviousPalette{};
+    /// Compute mode only. Owned, encoded pose of this level from the last presented frame.
+    /// Leave PreviousPalette empty. Omit this handle after a seek or teleport. A different mesh
+    /// incarnation resets history automatically. Creation retains the buffer independently.
+    SkinPose PreviousPose{};
 };
 
 /// The palettes and object transform one character had in the previously presented frame, for motion views.

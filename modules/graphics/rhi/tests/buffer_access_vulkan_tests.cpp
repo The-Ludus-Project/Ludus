@@ -45,6 +45,10 @@ TEST_CASE("Vulkan graph buffer uses resolve to legacy synchronization scopes", "
         {GraphAccessMode::AccelerationStructureRead, true, {}},
         {GraphAccessMode::AccelerationStructureBuild, true, {}},
     }};
+    const VulkanBufferAccess published = GetVulkanBufferAccess(GraphAccessMode::Vertex, true, true);
+    CHECK(published.Stages == (VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT));
+    CHECK(published.ReadAccess == (VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT));
+    CHECK(published.WriteAccess == 0);
     for (const ExpectedAccess& expected : CASES)
     {
         CAPTURE(static_cast<uint32>(expected.Use), expected.HasComputeQueue);

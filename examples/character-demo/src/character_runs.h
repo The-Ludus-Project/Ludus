@@ -12,8 +12,10 @@ struct RunOptions final
 {
     /// Existing directory for captured images, or empty to open a window.
     std::string_view CaptureDirectory;
-    /// Time the fixed A5 pose and its CPU-baked control instead of writing the capture sequence.
+    /// Time the fixed A5 pose against CPU-baked geometry or computed vertices.
     bool ShouldProfileSkinning = false;
+    bool ShouldComputeSkinning = false;
+    bool HasFormation = false;
     /// Replay CHARACTER_SCRIPT in the window instead of reading the keyboard.
     bool IsScripted = false;
     /// Presented window frames before a clean exit; zero runs until the window closes.

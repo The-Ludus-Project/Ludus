@@ -31,7 +31,8 @@ public:
                                                const rhi::RasterShaderDescription& rigidVertex,
                                                const rhi::RasterShaderDescription* skinnedVertexOrNull,
                                                const rhi::RasterShaderDescription& fragment,
-                                               rhi::BindingLayoutHandle skinLayout) noexcept;
+                                               rhi::BindingLayoutHandle skinLayout,
+                                               bool hasCompute) noexcept;
     /// Advance pipeline creation. NotReady before Initialize.
     [[nodiscard]] rhi::RasterStatus Poll(rhi::DeviceHandle device) noexcept;
     /// Whether Initialize accepted a skinned vertex stage.

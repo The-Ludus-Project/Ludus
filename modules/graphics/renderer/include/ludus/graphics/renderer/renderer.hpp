@@ -1039,6 +1039,18 @@ public:
     [[nodiscard]] rhi::RasterStatus GetStatus(Mesh handle) const noexcept;
     /// Detach mesh ownership and clear handle. Existing snapshots/views retain the old geometry.
     [[nodiscard]] rhi::RasterStatus Release(Mesh& handle) noexcept;
+    /// Opt into Vulkan compute deformation before creating skinned meshes or initializing motion.
+    /// Use ordinary lit programs for these meshes and renderer_motion_computed for their motion.
+    /// @param kernel Compute stage of renderer_compute_skinning. Borrowed for the call.
+    /// @return Ready or Pending on acceptance. Unsupported leaves vertex skinning available.
+    [[nodiscard]] rhi::RasterStatus InitializeComputeSkinning(const rhi::RasterShaderDescription& kernel) noexcept;
+    /// Advance asynchronous setup between frames. Wait for Ready before creating meshes.
+    [[nodiscard]] rhi::RasterStatus PollComputeSkinning() noexcept;
+    /// Encode a Ready computed pose once in the acquired frame before any pass reads it.
+    /// @param pose Owned pose. Each level used now or as history needs its own dispatch.
+    /// @param surface Acquired surface. End the frame even after an encoding error.
+    /// @return Ready publishes immutable vertex data to subsequent draws. A repeat returns InvalidState.
+    [[nodiscard]] rhi::RasterStatus EncodeSkinning(SkinPose pose, rhi::SurfaceHandle surface) noexcept;
     /// Upload one pose of a skinned mesh, between frames.
     /// @param mesh Ready owned skinned mesh. The pose belongs to this incarnation and draws no other mesh.
     /// @param description Palettes, borrowed for the call.
@@ -1106,7 +1118,8 @@ public:
     /// Ready/Pending owns setup resources; a failure before that leaves the renderer unchanged.
     /// @param rigidVertex Vertex stage of renderer_motion.
     /// @param fragment Fragment stage of renderer_motion.
-    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned; null when no skinned item needs motion.
+    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned or renderer_motion_computed. Pass null when
+    /// no skinned item needs motion.
     /// @return Unsupported without HdrColor or, with a skinned stage, three vertex-stage storage buffers, and for a
     /// renderer initialized with a visibility or transparent program.
     [[nodiscard]] rhi::RasterStatus
@@ -1119,7 +1132,7 @@ public:
     ///
     /// XY is the offset in top-left UV units to add to a pixel's UV to reach the same surface point in the previous
     /// frame, Z is zero, and W is one where the object has a usable history. Without one (SceneItem's
-    /// HasPreviousTransform, a skinned item's SkinPoseDescription::PreviousPalette or the view's HasPreviousCamera is
+    /// HasPreviousTransform, a skinned item's previous palette or computed pose or the view's HasPreviousCamera is
     /// missing) W is zero and XY keeps the motion that is known. Pixels of the pass's clear value belong to no drawn
     /// object. Masked materials, foliage and overlays draw nothing.
     /// @pre Owner thread inside an acquired frame; view, attachment and PollMotion are Ready.

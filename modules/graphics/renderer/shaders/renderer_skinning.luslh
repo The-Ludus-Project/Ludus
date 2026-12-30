@@ -14,11 +14,16 @@
 #include "foundation_math.luslh"
 #include "skinning_layout.luslh"
 
+#if LUDUS_SKINNED == 2
+StructuredBuffer<uint32x4> skinInfluences;
+StructuredBuffer<float32x4> skinPalette;
+#else
 extern slang "renderer_skinning_bindings.slang"
 {
     StructuredBuffer<uint32x4> skinInfluences;
     StructuredBuffer<float32x4> skinPalette;
 };
+#endif
 
 // Rows of the blended bind-mesh to posed-mesh transform.
 struct SkinTransform

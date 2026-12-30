@@ -19,13 +19,22 @@ struct VulkanBufferAccess final
 // https://github.com/Tobski/simple_vulkan_synchronization/blob/a4c7ede63d29e2612d5ae1545d3b507c506fc5ed/thsvs_simpler_vulkan_synchronization.h#L866-L899
 // Translate Ludus graph uses to Vulkan stage and access masks. The encoder owns prior uses,
 // writer history and barrier recording. Texture-only uses have no buffer scope.
-LUDUS_INLINE constexpr VulkanBufferAccess GetVulkanBufferAccess(GraphAccessMode use, bool hasComputeQueue) noexcept
+LUDUS_INLINE constexpr VulkanBufferAccess
+GetVulkanBufferAccess(GraphAccessMode use, bool hasComputeQueue, bool isFinal = false) noexcept
 {
     constexpr VkPipelineStageFlags RASTER_SHADER_STAGES =
         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     switch (use)
     {
         case GraphAccessMode::Vertex:
+            // A final StorageVertex transition publishes both direct vertex fetch and the same
+            // records read through vertex-stage storage bindings (previous positions for motion).
+            if (isFinal == true)
+            {
+                return {VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+                        VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT,
+                        0};
+            }
             return {VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, 0};
         case GraphAccessMode::Index:
             return {VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_INDEX_READ_BIT, 0};

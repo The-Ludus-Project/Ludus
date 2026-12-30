@@ -1366,7 +1366,10 @@ void SetVulkanBufferRangeTrial(bool isEnabled) noexcept
 // the whole-buffer state remains a conservative superset for transfers and later submissions.
 void ComputeBufferBarrier(usize slot, GraphAccessMode use) noexcept
 {
-    const VulkanBufferAccess access = GetVulkanBufferAccess(use, GetVulkan().HasQueueCompute);
+    const VulkanBufferAccess access =
+        GetVulkanBufferAccess(use,
+                              GetVulkan().HasQueueCompute,
+                              internal::gGraphLoweringSite.Boundary == internal::GraphLoweringBoundary::Final);
     if (access.Stages == 0)
     {
         return;

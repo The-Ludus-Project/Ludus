@@ -4,10 +4,16 @@
 // (spawned, teleported or replaced) carries the camera's motion alone and w is zero. The clear value supplies the
 // background.
 //
-// LUDUS_SKINNED selects the skinned vertex stage, which deforms the vertex by the current and the previous palette
-// before the current and previous mesh-to-clip rows.
+// LUDUS_SKINNED selects rigid (0), current and previous palettes (1) or computed vertices (2).
+// Computed motion reads previous positions through the existing history slot.
 #include "foundation_math.luslh"
-#if LUDUS_SKINNED != 0
+#if LUDUS_SKINNED == 2
+#    include "skinning_layout.luslh"
+extern slang "renderer_skinning_motion_bindings.slang"
+{
+    StructuredBuffer<float32x4> skinPreviousPalette;
+};
+#elif LUDUS_SKINNED != 0
 #    include "renderer_skinning.luslh"
 
 extern slang "renderer_skinning_motion_bindings.slang"
@@ -56,7 +62,10 @@ Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
     Varying VertexMain(in Input input)
 #endif
 {
-#if LUDUS_SKINNED != 0
+#if LUDUS_SKINNED == 2
+    float32x4 positionMesh = float32x4(input.PositionMesh, 1);
+    float32x4 previousPositionMesh = float32x4(skinPreviousPalette[vertexIndex * LUDUS_SKIN_VERTEX_WORDS].xyz, 1);
+#elif LUDUS_SKINNED != 0
     SkinInfluence influence = LoadSkinInfluence(vertexIndex);
     SkinTransform current = BlendSkin(influence);
     SkinTransform previous = 0;

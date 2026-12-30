@@ -35,6 +35,9 @@ out/build/linux-clang-development/examples/character-demo/character_demo
 | --- | --- |
 | `--build builds/tall.json` | Use another body: `neutral`, `short` or `tall` |
 | `--assets DIRECTORY` | Read the character from another directory |
+| `--raster-skinning` | Force the default A5 vertex path |
+| `--compute-skinning` | Request Vulkan compute skinning, including motion history |
+| `--formation` | Profile 128 synchronized characters with `--profile-skinning DIRECTORY` |
 | `--script` | Play the scripted input instead of the keyboard |
 | `--frames COUNT` | Exit after presenting that many frames |
 | `--capture DIRECTORY` | Write eight lit and eight motion images without a window |
@@ -165,7 +168,47 @@ Each delta is the median paired raster minus baked time.
 Only run 1 cleared both thresholds. Background compilation was active on
 this shared host. The shadow pass delta stayed between 15 and 22 µs while the
 whole-frame estimate varied widely. Keep A5 vertex skinning for this workload.
-Revisit compute if a workload shows repeatable cost across all three runs.
+### Compare computed vertices
+
+For a higher draw count, the synchronized drill uses 16 columns and eight
+rows at 1.5 m spacing. Each character has a separate world transform and tool.
+The 128 bodies share the neutral mesh and one mesh-local pose. The scene also
+includes the floor. Alternating equivalent material instances prevent the
+frozen control from merging draws. The profile checks 257 visible draws, the
+full level and zero shadow fallbacks. This measures repeated work on one pose.
+Independent animation clocks would need separate outputs.
+
+The [three-run formation trial](https://github.com/The-Ludus-Project/Ludus/issues/1715#issuecomment-8226299555)
+recorded 79,236 invocations in each geometry pass. Additional shadow-path
+estimates were 2,752, 1,274 and 1,112 µs, or 13.95%, 6.70% and 5.71% of the
+raster frame. All three passed the investigation threshold.
+
+Run the original frozen control first, then the [compute path](../architecture/renderer-systems.md#skinned-meshes-and-motion-vectors)
+on the same device and build.
+
+```bash
+python3 -O profile_skinning.py out/build/linux-clang-release/character_demo \
+    --formation --trial "$SDK_REVISION" --output formation.json
+python3 -O profile_skinning.py out/build/linux-clang-release/character_demo \
+    --formation --compute --trial "$SDK_REVISION" --output compute.json
+```
+
+The second command pairs forced vertex skinning with compute. Both paths
+draw a fresh unshadowed lit view in the one-pass control. The normal multipass
+frame draws the new pose's shadow while shading the last published pose, both
+at tick 300. Each compute output thus serves shadow and lighting in successive
+frames. The deformation query includes the dispatch and GPU stalls. Raster
+deformation runs inside each pass and has no separate timestamp. The frame
+probe includes presentation. Check the median of paired savings as well as
+the two frame medians and nearest-rank compute p95 in each run.
+
+The report counts additional logical GPU vertex bytes. It counts one complete
+stream per active level and pose, two resident versions for current and history
+and three at peak while the replacement is prepared. Timed submissions retire
+before the next pair. Extra in-flight versions in a window add one stream each
+until the last reader retires. Bind geometry, influence buffers, palettes, CPU
+upload scratch and driver allocation padding are outside this counter.
+The raster path has zero additional posed vertex streams.
 
 ## Check the Linux Release package
 
@@ -199,6 +242,10 @@ and extract `game.zip` into an empty directory. From its root, run
 shaders. For a matched comparison, create a `captures` directory and run
 `bin/character_demo --capture captures`. Compare all 16 files with the installed
 sample's `out/build/linux-clang-release/capture/` from CTest on the same GPU.
+Repeat with `--compute-skinning` and `--raster-skinning` in separate directories.
+Use the same `--animation PROJECT` on both runs to compare a saved editor take.
+A forced compute run reports unsupported setup explicitly. Omit the switch to
+use the default raster path.
 
 ## Follow one frame
 

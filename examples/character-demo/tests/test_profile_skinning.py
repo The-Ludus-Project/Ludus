@@ -79,6 +79,22 @@ class SkinningTrialTests(unittest.TestCase):
                 runs[1] = make_trial_run(**change)
                 self.assertFalse(evaluate_trial(runs)["investigateCompute"])
 
+    def test_compute_needs_dispatch_history_headroom_and_repeatable_savings(self):
+        runs = [make_trial_run() for _ in range(3)]
+        for report in runs:
+            report.update(posedBytes=100, residentVertexHistoryBytes=200, peakVertexHistoryBytes=300)
+            for pair in report["multiple"] + report["single"]:
+                pair["compute"] = dict(pair.pop("baked"), deformationNs=20_000)
+        self.assertTrue(evaluate_trial(runs, "compute")["meetsComputeBudgets"])
+        runs[1]["multiple"][0]["compute"]["frameNs"] = 20_000_000
+        runs[1]["multiple"][1]["compute"]["frameNs"] = 20_000_000
+        self.assertFalse(evaluate_trial(runs, "compute")["meetsComputeBudgets"])
+        with self.assertRaises(ValueError):
+            evaluate_trial([runs[0], runs[0], dict(runs[0], peakVertexHistoryBytes=100)], "compute")
+        runs[1]["single"][0]["compute"]["deformationNs"] = 0
+        with self.assertRaises(ValueError):
+            evaluate_trial(runs, "compute")
+
     def test_rejects_diagnostic_and_mismatched_runs(self):
         runs = [make_trial_run(), make_trial_run()]
         with self.assertRaises(ValueError):
