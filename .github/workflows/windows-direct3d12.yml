@@ -186,9 +186,23 @@ jobs:
           $preset = 'windows-msvc-runtime'
           if ($env:LUDUS_WINDOWS_GENERATOR -eq 'MSVC ASan') { $preset = 'windows-msvc-asan' }
           $options = @()
-          if ($env:LUDUS_WINDOWS_GENERATOR -eq 'Reference') { $options += '--reference-only' }
+          if ($env:LUDUS_WINDOWS_GENERATOR -eq 'Reference') {
+            $options += '--reference-only'
+            $monitor = Start-Job {
+              while ($true) {
+                Get-Process | Where-Object ProcessName -eq 'ludus_render_graph_dxil_tests' |
+                  Select-Object @{Name='Time';Expression={Get-Date -Format o}}, Id, CPU, WorkingSet64, PrivateMemorySize64 | ConvertTo-Json -Compress
+                Start-Sleep -Seconds 60
+              }
+            }
+          }
           python tests/build_contract/windows_qualification.py @options --candidate $env:LUDUS_CI_COMMIT_SHA --preset $preset --adapter warp --output out/windows-qualification/runtime-warp
-          if ($LASTEXITCODE -ne 0) { throw 'Windows runtime qualification failed' }
+          $qualificationExit = $LASTEXITCODE
+          if ($monitor) {
+            Stop-Job $monitor
+            Receive-Job $monitor
+          }
+          if ($qualificationExit -ne 0) { throw 'Windows runtime qualification failed' }
       - name: Validate Windows editor process and lease ownership
         if: (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan')
         run: |

@@ -221,7 +221,7 @@ def qualify_reference(args, environment, identity, evidence):
                                '--show-only=json-v1', capture=True, environment=environment))
     expected, grouped = reference_inventory(inventory['tests'])
     report = args.output / 'reference.xml'
-    run(*ctest, '--tests-regex', test_inventory(expected), '--verbose', '--no-tests=error',
+    run(*ctest, '--tests-regex', test_inventory(expected), '--verbose', '--stop-on-failure', '--no-tests=error',
         '--output-junit', str(report), environment=environment, timeout=REFERENCE_TEST_TIMEOUT_SECONDS)
     results = check_results(report, expected)
     # Catch prints each executed test name with --durations yes. A filter that accidentally

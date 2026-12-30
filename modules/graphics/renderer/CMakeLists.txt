@@ -1814,10 +1814,9 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_add_traversal_parity(ludus_render_graph_dxil_tests)
     ludus_add_hybrid_shadows(ludus_render_graph_dxil_tests)
     target_sources(ludus_render_graph_dxil_tests PRIVATE tests/hybrid_shadow_tests.cpp tests/reference_compute_tests.cpp)
-    # On WARP the initial dispatch of the monolithic RT1 trace kernel still had no committed
-    # samples at 300 seconds (52791311329). Only the cold deadline changes. Later samples
+    # Allow WARP to prepare the trace kernel on its first dispatch. Later samples
     # keep the renderer's warm limit. Leave the short raster cases on their own budget.
-    set(renderer_test_warp_reference_cold_seconds 1800)
+    set(renderer_test_warp_reference_cold_seconds 600)
     math(EXPR renderer_test_warp_reference_case_seconds "2 * ${renderer_test_warp_reference_cold_seconds} + 300")
     set_source_files_properties(tests/hybrid_shadow_tests.cpp PROPERTIES
         COMPILE_DEFINITIONS "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
