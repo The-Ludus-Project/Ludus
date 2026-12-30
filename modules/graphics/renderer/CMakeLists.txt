@@ -1699,6 +1699,13 @@ function(ludus_add_cpu_parity_tests)
             ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${captures}")
     endforeach()
     set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Mesa 25.2.8's llvmpipe loses the fraction of a large float64 at its 256-bit width on processors without
+        # AVX-512: x - float64(int32(x)) is 0 for the graph's 116 million wavelengths. On 20 hosted machines every run
+        # failed without AVX-512 and passed with it, and every run passed at 128 bits (run 52736232375). Other Vulkan
+        # drivers ignore the variable.
+        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128")
+    endif()
 endfunction()
 
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into

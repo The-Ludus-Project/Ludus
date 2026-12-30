@@ -272,6 +272,11 @@ buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Wi
 their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
 The bounds below were chosen from the arithmetic before the comparison.
 
+On Linux, CTest runs the binary64 comparison with `LP_NATIVE_VECTOR_WIDTH=128`. Without it,
+Mesa 25.2.8's software driver (llvmpipe) returns 0 for `x - float64(int32(x))` with this
+graph's 116 million wavelengths on a processor without AVX-512. Set the variable when you run
+your own binary64 graph on that driver. Hardware drivers ignore it.
+
 ### Bounds and edge rules
 
 The raster scene has shared edges on a grid and on spheres, a ground plane that the far
