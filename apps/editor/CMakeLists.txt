@@ -316,6 +316,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
         src/internal/render_target_reader.h src/render_target_reader.cpp
         src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
+        src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
+        src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
@@ -1443,7 +1445,7 @@ target_link_libraries(ludus_editor_application
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
-    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
     target_sources(ludus_editor_application PRIVATE
         src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
@@ -1496,6 +1498,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
@@ -2466,7 +2469,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -2484,12 +2487,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
-            tests/large_world_sky_tests.cpp
+            tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
             tests/shadow_completion_viewport_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RENDER_GRAPH_FIXTURE=\"${editor_renderer_static_RUNTIME_PACKAGE}\"")
+        # Keep real native shader compilation outside the shared widget shard deadline.
+        add_test(NAME ludus_editor_cpu_graph COMMAND ludus_editor_tests "[cpu-graph-editor]")
+        set_tests_properties(ludus_editor_cpu_graph PROPERTIES LABELS "editor;render-graph;cpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 RESOURCE_LOCK ludus_editor)
         if(TARGET ludus_light_transformer_preview_fixture)
             add_dependencies(ludus_editor_tests ludus_light_transformer_preview_fixture)
             set_property(SOURCE tests/render_graph_preview_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -2878,7 +2885,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
+    set(editor_shard_filter "~[cpu-graph-editor]~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
     string(APPEND editor_shard_filter "~[scene-publication]")
     add_test(NAME ludus_editor_scene_publication COMMAND ludus_editor_tests "[scene-publication]")
     set_tests_properties(ludus_editor_scene_publication PROPERTIES LABELS "unit;editor"

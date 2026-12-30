@@ -1,6 +1,6 @@
 # Virtual Camera
 
-**Proposed design** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
+**VC0 replay and proposed live tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
 · [Delivery roadmap](#delivery-roadmap)
 
 An operator crouches behind a wall in the open World, rises to frame a
@@ -15,7 +15,68 @@ This is a single camera view. Headset stereo and late updates belong to the
 [XR design boundary](camera-systems.md#renderer-views-projection-and-history).
 Compositing the room into the shot is outside this proposal.
 
+## Replay a tracked shot
+
+Open the World you want to film in the native Editor. Wait for the project
+graph to draw, frame the subject, then choose **View → Virtual Camera replay…**
+in the World viewport. In the separate window the camera travels 1.5 metres
+right, returns through centre, moves left and returns home in eight seconds.
+It pans towards the subject by up to 0.25 radians. At one World unit per
+metre, a subject six units ahead should stay near the middle of the shot.
+
+Orbit the main view to see the moving frustum. Its edges correspond to
+the last image displayed in the monitor. Changes applied to the World
+appear in the shot without saving. **Restart from current view** copies the
+current framing and lens. Closing the monitor removes the overlay. No camera
+entity, undo entry, player movement or recording is created.
+
+The monitor requests a 640 × 360 raster output on the World device and fits
+the resolved extent inside its window. It owns a private graph and camera
+history. The GUI timer services one outstanding frame at a time. On each new
+submission it samples elapsed monotonic time immediately before view
+extraction. Slow readback skips intermediate poses. Playback speed stays
+constant. A failed replacement keeps the last image and reports the failure.
+Changing Worlds or stopping the device retires the session.
+
+![World frustum and camera view at zero and two seconds](../assets/editor/virtual-camera-replay.png)
+
+The software renderer shows the same replay at the start and two seconds
+later. The left column shows the frustum in a fixed overview. The right
+column shows the shot extracted from that pose. The Editor monitor uses
+the project’s GPU raster graph.
+
+### Use the installed camera library
+
+Link `Ludus::GameplayCamera` and include
+`<ludus/gameplay/camera/tracking.hpp>`. Copy the starting `CameraSample` into
+`TrackingBinding::Start`, choose a separate nonzero output and identify the
+World. Call `TrackedCamera::Start` with the calibration sample, then
+`Submit` each later sample in order. Call `Present` after simulation
+interpolation with a `TrackingPresentation` containing the selected World ID and monotonic
+time in microseconds.
+Use the returned sample for the dedicated view only. The
+[installed consumer](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/tracking.cpp)
+uses the same `MakeTrackingReplaySample` source as the Editor.
+
+- Submit from one owner thread. The queue holds 16 unread poses plus the
+  most recent past pose. Overflow rejects the newest input. Keep sequence
+  numbers and capture times strictly increasing within a generation.
+- Use metres, +Y up and −Z forward. Keep each mount and relative translation
+  component within 10,000 metres. Only local offsets narrow to float32.
+  Subtract the render origin from the float64 World position at extraction.
+- Positions interpolate linearly and orientations take the shortest arc.
+  The age bound is 100 ms. Call `LoseTracking` on a quality loss. A stale
+  presentation also freezes the shot. Use `GetView` while held, then
+  `Resume` with a fresh sample to rebase at that shot. Use a new generation
+  and `Start` for a replacement session.
+- The camera tests allow 0.00001 World units of position error and 0.00001
+  absolute quaternion dot-product error for calibrated motion. The synthetic
+  trace must match exactly at shared timestamps at 25 and 100 Hz, including
+  the return to the start.
+
 ## Operate a shot
+
+The following workflow describes the planned live-device phases.
 
 1. Open a World and frame the starting shot. Choose **Virtual Camera**, create
    a session camera from the current view or bind an existing camera, and

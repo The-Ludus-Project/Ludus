@@ -7,6 +7,7 @@
 #include "native_files.h"
 #include "python_compat.h"
 #include "python_json.h"
+#include "scene_import_cache.h"
 #include "source_reconciliation.h"
 #include "uuid.h"
 
@@ -4180,6 +4181,7 @@ struct PreparedImport final
     Document Plan;
     bool HasPublishedCatalog = false;
     Digest PublishedCatalog;
+    SceneImportCacheReport CacheReport;
 };
 
 /// The catalog scene record of a previous import with the same source origin: its resource ID and
@@ -5055,18 +5057,7 @@ constexpr std::string_view UNNAMED_AUTHOR = "See retained LICENSE.txt";
 }
 
 /// Cooked outputs of one import and the profile that produced them.
-struct RoutedCook final
-{
-    CookResult Cooked;
-    /// Importer profile: pbrt-reference-v1 or a best-effort profile (pbrt, glTF or OBJ).
-    std::string_view Profile = IMPORTER_NAME;
-    /// Best-effort import report; empty for the reference profile.
-    Array<uint8> Report;
-    /// Why the reference profile rejected scene-v4.pbrt before the fallback; empty otherwise.
-    String ReferenceRejection;
-    /// Source identities of the bundle's objects; empty unless the source is glTF.
-    Array<ImportedObject> Objects;
-};
+using RoutedCook = CachedSceneCook;
 
 /// Add "CODE: message" for every warning diagnostic of a best-effort report.
 [[nodiscard]] JsonIndex AddReportApproximations(JsonTree& inoutTree, const Document& report) noexcept
@@ -5199,6 +5190,7 @@ struct RoutedCook final
     }
     inoutCook.Report = std::move(imported.Report);
     inoutCook.Objects = std::move(imported.Objects);
+    inoutCook.MissingInputs = std::move(imported.MissingInputs);
     return true;
 }
 
@@ -5227,10 +5219,9 @@ struct RoutedCook final
                                   : Cook(source, outCook.Cooked, cookError, options.CancelOrNull);
         if (isCooked == true)
         {
-            if (options.CookOrNull == nullptr && options.ShouldPreserveReferenceMaterials == true)
-            {
-                outCook.Profile = MATERIAL_PROFILE;
-            }
+            outCook.Profile = (options.CookOrNull == nullptr && options.ShouldPreserveReferenceMaterials == true)
+                                  ? MATERIAL_PROFILE
+                                  : IMPORTER_NAME;
             return true;
         }
         // Only a profile rejection of scene-v4.pbrt falls back; cancellation, I/O
@@ -5328,7 +5319,9 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     Array<std::string_view> separateNodeKeys;
     bool hasNamespace = false;
     Uuid previousSpace;
+    String resolvedOrigin;
     RoutedCook routed;
+    routed.Profile = IMPORTER_NAME;
     if (FindSourceNamespace(root,
                             source,
                             entities,
@@ -5337,6 +5330,24 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
                             previousSpace,
                             separateNodeKeys,
                             inoutFailure) == false ||
+        ResolveOrigin(source, options, resolvedOrigin, inoutFailure) == false)
+    {
+        return false;
+    }
+    SceneImportCacheRequest cacheRequest;
+    cacheRequest.ProjectRoot = root;
+    cacheRequest.SourceDirectory = source;
+    cacheRequest.SourceOrigin = resolvedOrigin.GetView();
+    cacheRequest.OptionsOrNull = &options;
+    cacheRequest.SeparateNodeKeys = {separateNodeKeys.GetData(), separateNodeKeys.GetSize()};
+    cacheRequest.TargetProfile = SURFACE_MAP_BUILD_TARGET;
+    const bool isCacheHit =
+        LookupSceneImportCache(cacheRequest, &AreSourceInputsUnchanged, routed, outPrepared.CacheReport);
+    if (IsCancelled(options) == true)
+    {
+        return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene import cancelled");
+    }
+    if (isCacheHit == false &&
         CookRoutedSource(source, options, false, separateNodeKeys, routed, inoutFailure) == false)
     {
         return false;
@@ -5362,13 +5373,14 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
                                      "Source changed since the import preview; preview it again");
         }
     }
-    // Source read consistency is checked before the catalog commit point.
-    if (AreSourceInputsUnchanged(source,
-                                 manifest.Tree,
-                                 manifest.Tree.GetMember(manifest.Root, "inputs"),
-                                 "Source changed during conversion",
-                                 options.JobsOrNull,
-                                 inoutFailure) == false)
+    // Source read consistency is checked before the catalog commit point. A cache hit already hashed
+    // every recorded source input during lookup and re-verifies them again below before publication.
+    if (isCacheHit == false && AreSourceInputsUnchanged(source,
+                                                        manifest.Tree,
+                                                        manifest.Tree.GetMember(manifest.Root, "inputs"),
+                                                        "Source changed during conversion",
+                                                        options.JobsOrNull,
+                                                        inoutFailure) == false)
     {
         return false;
     }
@@ -5515,6 +5527,15 @@ ComputeSourceDigest(const JsonTree& manifest, JsonIndex root, HexDigest& outHex,
     if (IsCancelled(options) == true)
     {
         return inoutFailure.Fail(AssetErrorCode::InstallCancelled, "Scene import cancelled");
+    }
+    if (isCacheHit == false)
+    {
+        cacheRequest.ManifestOrNull = &manifest;
+        StoreSceneImportCache(cacheRequest, routed, outPrepared.CacheReport);
+    }
+    if (options.CacheReportOrNull != nullptr)
+    {
+        *options.CacheReportOrNull = outPrepared.CacheReport;
     }
     return true;
 }
@@ -6830,6 +6851,7 @@ ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden,
                                          const Digest* expectedCatalogOrNull,
                                          const Document& importPlan,
                                          const Array<uint8>& disk,
+                                         const SceneImportCacheReport* cacheReportOrNull,
                                          EditorSceneResult& outResult,
                                          Failure& inoutFailure) noexcept
 {
@@ -6894,6 +6916,14 @@ ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden,
     if (importPlan.Root != NO_JSON_NODE)
     {
         tree.SetMember(response, IMPORT_PLAN_KEY, tree.CopyFrom(importPlan.Tree, importPlan.Root));
+    }
+    // Keep the frozen reference profile's Phase 0 golden response byte-identical.
+    if (operation == EditorSceneOperation::Import && cacheReportOrNull != nullptr &&
+        cacheReportOrNull->Outcome != SceneImportCacheOutcome::Disabled &&
+        options.ShouldPreserveReferenceMaterials == true &&
+        AddSceneImportCacheReportJson(tree, response, "import_cache", *cacheReportOrNull) == false)
+    {
+        return inoutFailure.FailOutOfMemory();
     }
     if (operation == EditorSceneOperation::Open)
     {
@@ -6984,6 +7014,7 @@ ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden,
     Document level;
     Document current;
     Document importPlan;
+    SceneImportCacheReport cacheReport;
     const Document* currentOrNull = nullptr;
     const bool isCommit = operation == EditorSceneOperation::CommitImport;
     const bool isSave = operation == EditorSceneOperation::Save;
@@ -7035,6 +7066,7 @@ ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden,
             level = std::move(prepared.Level);
             current = std::move(prepared.Catalog);
             importPlan = std::move(prepared.Plan);
+            cacheReport = prepared.CacheReport;
             currentOrNull = &current;
             hasExpectedCatalog = prepared.HasPublishedCatalog;
             expectedCatalog = prepared.PublishedCatalog;
@@ -7090,6 +7122,7 @@ ReadRequestHiddenObjects(const EditorSceneRequest& request, Document& outHidden,
                               hasExpectedCatalog == true ? &expectedCatalog : nullptr,
                               importPlan,
                               disk,
+                              operation == EditorSceneOperation::Import ? &cacheReport : nullptr,
                               outResult,
                               inoutFailure) == false)
     {

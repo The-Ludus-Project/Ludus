@@ -636,7 +636,9 @@ the graph's measurement limits.
 
 ## Send a rectangular aperture from CSG to LUSL
 
-**Proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).**
+The Editor and installed analytic provider support the opening and
+[direct visibility](scene-source-format.md#rectangular-aperture-controls).
+The two World Data projections below are proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
 Use a plane minus a rectangle for a zero-thickness screen with one closed
 opening. The screen answers visibility queries. Two World Data nodes
 project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
@@ -648,16 +650,13 @@ and binding before choosing a finite diffraction model.
 1. [Set up the bench](#set-up-the-bench-once) with the isotropic source,
    passive plane and inspection camera. Start with a fresh screen at the
    origin facing +Z. Remove any old slit blockers from this World.
-2. Select the plane **Screen**. Choose **Add Modifier → Boolean →
-   Difference → Create Operand → Rectangle**. In **Edit operands**, draw
-   the opening on the screen. Drag the centre and side handles, then set
-   **Centre** to (0, 0), **Width** to 100 mm, **Height** to 60 mm and
-   the in-plane rotation to zero. The rectangle stays in screen coordinates.
-3. Choose **Project → Components → New Tag Component** and create or reuse
-   `DiffractionGeometry`. Apply it only to **Screen**. Switch to
-   **Evaluated Geometry → Inspect Boundaries**. Expect one loop with
-   four sides and four selectable corners. Pick A to highlight its two
-   incident sides. The cutter itself must never block the opening.
+2. [Cut a rectangle](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+   with **Cut rectangle in plane**. Keep the centred 100 × 60 mm opening
+   and both angles at zero. The rectangle stays in screen coordinates.
+3. Choose **Inspect boundaries**. Expect one loop with four sides and
+   four selectable corners. Pick A to identify its incident sides.
+   Only the evaluated screen blocks light. For the proposed projections,
+   apply the `DiffractionGeometry` tag only to **Screen**.
 
 ```text
               +Y

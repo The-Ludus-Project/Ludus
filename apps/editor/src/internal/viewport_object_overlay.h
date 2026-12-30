@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
@@ -52,8 +53,12 @@ struct ViewportObjectOverlay final
         AXIS_COUNT + AXIS_COUNT * FILLS_PER_CASED_HANDLE + 1;
     static constexpr foundation::usize TERRAIN_EXTENT_HANDLES = 2;
     static constexpr foundation::int32 PROBE_FACE_HANDLES = 2 * AXIS_COUNT;
-    static constexpr foundation::usize MAX_HANDLE_FILLS =
+    static constexpr foundation::usize MAX_OBJECT_FILLS =
         MAX_TRANSFORM_HANDLE_FILLS + TERRAIN_EXTENT_HANDLES + (PROBE_FACE_HANDLES + 1) * FILLS_PER_CASED_HANDLE;
+    static constexpr foundation::usize MAX_CORNER_FILLS =
+        content::scene_format::MAX_PLANAR_SEGMENTS * FILLS_PER_CASED_HANDLE;
+    static constexpr foundation::usize MAX_HANDLE_FILLS =
+        MAX_OBJECT_FILLS > MAX_CORNER_FILLS ? MAX_OBJECT_FILLS : MAX_CORNER_FILLS;
     /// The selection amber of the design tokens, shared with the graph canvas.
     static constexpr QRgb SELECTION_COLOR = design::GetThemeArgb(design::ThemeColour::SelectionAmber, true);
     /// Opacity, of 255, of the casing under the outline.

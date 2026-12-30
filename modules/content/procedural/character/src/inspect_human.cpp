@@ -5,6 +5,7 @@
 #endif
 
 #include <ludus/content/procedural/character/human_body.h>
+#include <ludus/content/procedural/character/human_dialogue.h>
 #include <ludus/content/procedural/character/human_face.h>
 #include <ludus/content/procedural/character/human_family.h>
 
@@ -37,6 +38,9 @@ constexpr int FACE_ARGUMENT_COUNT = 4;
 constexpr int POSE_ARGUMENT_COUNT = 5;
 constexpr int RECIPE_ARGUMENT = 3;
 constexpr int POSE_ARGUMENT = 4;
+constexpr int DIALOGUE_ARGUMENT_COUNT = 6;
+constexpr int OUTPUT_ARGUMENT = 5;
+constexpr std::string_view DIALOGUE_OPTION = "--dialogue";
 // Program name, directory, --rig and a body recipe, optionally followed by a motion.
 constexpr int RIG_ARGUMENT_COUNT = 4;
 constexpr int MOTION_ARGUMENT_COUNT = 5;
@@ -548,6 +552,7 @@ void LogFaceMeasurements(const HumanFaceMeasurements& m, const HumanFaceQuality&
 
 struct FaceOptions final
 {
+    const char* OutputPathOrNull = nullptr;
     const char* PosePathOrNull = nullptr;
     const char* BodyPathOrNull = nullptr;
 };
@@ -560,6 +565,7 @@ int InspectFace(const char* directory, const char* recipePath, const FaceOptions
     Bytes targets;
     Bytes recipe;
     Bytes pose;
+    const usize poseLimit = options.OutputPathOrNull == nullptr ? MAX_HUMAN_FACE_POSE_BYTES : MAX_HUMAN_DIALOGUE_BYTES;
     Bytes body;
     Bytes bodyTargets;
     Bytes bodyRecipe;
@@ -581,16 +587,16 @@ int InspectFace(const char* directory, const char* recipePath, const FaceOptions
         ReadFile(directory, "face-targets.json", MAX_HUMAN_FACE_TARGETS_BYTES, targets) != Status::Ok ||
         ReadFile(directory, recipePath, MAX_HUMAN_FACE_RECIPE_BYTES, recipe) != Status::Ok ||
         (options.PosePathOrNull != nullptr &&
-         ReadFile(directory, options.PosePathOrNull, MAX_HUMAN_FACE_POSE_BYTES, pose) != Status::Ok))
+         ReadFile(directory, options.PosePathOrNull, poseLimit, pose) != Status::Ok))
     {
         LUDUS_LOG_ERROR(HUMAN_LOG,
                         "Check {} holds family.json, mesh.json, face.json (up to {} bytes), face-targets.json (up "
-                        "to {} bytes), the recipe {} and any pose (relative paths, up to {} bytes each).",
+                        "to {} bytes), the recipe {} and any pose or clip (relative path, up to {} bytes).",
                         directory,
                         MAX_HUMAN_FACE_BYTES,
                         MAX_HUMAN_FACE_TARGETS_BYTES,
                         recipePath,
-                        MAX_HUMAN_FACE_RECIPE_BYTES);
+                        poseLimit);
         return 1;
     }
     MemoryGenerationCacheStore store(CACHE_LIMITS);
@@ -637,6 +643,13 @@ int InspectFace(const char* directory, const char* recipePath, const FaceOptions
     {
         return 0;
     }
+    if (options.OutputPathOrNull != nullptr)
+    {
+        return human::InspectDialogue(inputs,
+                                      identity,
+                                      {pose.Data().data(), pose.Data().size()},
+                                      options.OutputPathOrNull);
+    }
     HumanFacePose posed;
     status = TryPoseHumanFace(inputs, {pose.Data().data(), pose.Data().size()}, identity, posed, report);
     if (status != GenerationStatus::Success)
@@ -669,6 +682,15 @@ int main(int argumentCount, char** arguments)
     {
         result = InspectBody(arguments[1], arguments[2]);
     }
+    else if (argumentCount == DIALOGUE_ARGUMENT_COUNT && std::string_view(arguments[2]) == DIALOGUE_OPTION)
+    {
+        const FaceOptions options
+        {
+            .OutputPathOrNull = arguments[OUTPUT_ARGUMENT],
+            .PosePathOrNull = arguments[POSE_ARGUMENT],
+        };
+        result = InspectFace(arguments[1], arguments[RECIPE_ARGUMENT], options);
+    }
     else if ((faceArguments == FACE_ARGUMENT_COUNT || faceArguments == POSE_ARGUMENT_COUNT) &&
              std::string_view(arguments[2]) == FACE_OPTION)
     {
@@ -691,8 +713,9 @@ int main(int argumentCount, char** arguments)
                         "Run ludus_inspect_human <directory containing family.json and mesh.json> [recipe relative to "
                         "the directory, with body.json and targets.json beside the family], or ludus_inspect_human "
                         "<directory> --face <face recipe> [pose] [--body <body recipe>], with face.json and "
-                        "face-targets.json beside the "
-                        "family, or ludus_inspect_human <directory> --rig <body recipe> [motion], with rig.json and "
+                        "face-targets.json beside the family, --dialogue <face recipe> <clip> <new output.json> "
+                        "for a sampled performance, or ludus_inspect_human <directory> --rig <body recipe> [motion], "
+                        "with rig.json and "
                         "rig-skin.json beside the body documents.");
     }
     (void)LogSystem::Shutdown();

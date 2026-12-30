@@ -231,6 +231,9 @@ struct BestEffortResult final
     foundation::Array<foundation::String> Inputs;
     /// SHA-256 of the exact bytes the import consumed from each Inputs entry (parallel array).
     foundation::Array<Digest> InputDigests;
+    /// Root-relative paths of referenced texture files that were not found on disk during import,
+    /// without duplicates, in first-use order. Callers invalidate cached outputs if any appears.
+    foundation::Array<foundation::String> MissingInputs;
     /// One entry per cooked object in bundle order, also after a dry run. Only the glTF importer fills it.
     foundation::Array<ImportedObject> Objects;
 };

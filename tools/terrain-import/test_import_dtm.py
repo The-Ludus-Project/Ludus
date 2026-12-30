@@ -178,6 +178,13 @@ class TestRegion(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "licence"):
             import_region(self.source, self.cooker, self.output)
         self.assertFalse(self.output.exists())
+        write_crop(self.fine, 201, 1)
+        self.recipe["fine"]["licence"] = "CC0"
+        self.recipe["fine"]["redistribution"] = "unknown"
+        self.source.write_text(json.dumps(self.recipe), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "redistribution"):
+            import_region(self.source, self.cooker, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_no_extrapolation_and_no_incomplete_revision(self):
         write_crop(self.coarse, 41, 10, easting=723000)

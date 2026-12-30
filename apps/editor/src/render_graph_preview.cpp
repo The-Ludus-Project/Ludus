@@ -1,4 +1,5 @@
 #include "internal/render_graph_preview.h"
+#include "internal/cpu_graph_session.h"
 #include "internal/gpu_fault_message.h"
 #include "internal/graph_buffer_reader.h"
 #include "internal/graph_pixel_reader.h"
@@ -964,6 +965,7 @@ struct RenderGraphPreview::State final
     GraphBufferReader DetectorCells;
     RenderGraphCompletedRender Completed;
     RenderGraphCompletedRender Presented;
+    CpuGraphImage CpuImage;
     GraphPixelReader Pixels;
     QString PixelProblem;
     bool IsPaused = false;
@@ -2401,6 +2403,42 @@ bool RenderGraphPreview::Step()
     Q_EMIT DebugChanged();
     return state.HasStepRequest;
 }
+bool RenderGraphPreview::HasCpuStep() const noexcept
+{
+    return mState->CpuImage.Frame != 0;
+}
+
+void RenderGraphPreview::PresentCpuStep(const CpuGraphImage& image,
+                                        const GraphFrameOrigin& origin,
+                                        const renderer::ViewDescription& view)
+{
+    State& state = *mState;
+    if (state.IsPaused == false || IsStepping() == true || image.Image.isNull() == true)
+    {
+        return;
+    }
+    state.Pixels.Reset();
+    state.PixelProblem.clear();
+    state.CpuImage = image;
+    state.HasGpuFrame = false;
+    state.Presented = {image.Frame, origin.Generation, origin.WorldRevision, image.Samples, false};
+    mImage = image.Image;
+    mPublishedOrigin = origin;
+    mPublishedOrigin.Output = image.Output;
+    mImageOrigin = mPublishedOrigin;
+    mPresentedView = view;
+    mHasPresentedView = true;
+    mPresentedGeneration = origin.Generation;
+    mPresentedRevision = origin.WorldRevision;
+    mPresentedSession = 0;
+    Q_EMIT FramePresented();
+    if (state.ShouldPresentDirectly == true)
+    {
+        Q_EMIT state.Display.FrameReady();
+    }
+    Q_EMIT Changed();
+}
+
 RenderGraphCompletedRender RenderGraphPreview::GetPresentedRender() const noexcept
 {
     return mState->Presented;
@@ -2408,7 +2446,7 @@ RenderGraphCompletedRender RenderGraphPreview::GetPresentedRender() const noexce
 const renderer::RenderGraph* RenderGraphPreview::GetPresentedGraphOrNull() const noexcept
 {
     const State& state = *mState;
-    if (state.Presented.Serial == 0 || state.Completed.Serial != state.Presented.Serial ||
+    if (HasCpuStep() == true || state.Presented.Serial == 0 || state.Completed.Serial != state.Presented.Serial ||
         state.Activation.GetReport().ActiveGeneration != state.Presented.Generation)
     {
         return nullptr;
@@ -2424,6 +2462,12 @@ void RenderGraphPreview::InspectPixel(QPointF position)
     }
     state.Pixels.Reset();
     state.PixelProblem.clear();
+    if (HasCpuStep() == true)
+    {
+        state.PixelProblem = state.CpuImage.DescribePixel(position);
+        Q_EMIT DebugChanged();
+        return;
+    }
     if (IsStepping() == true || HasPresentedCatalogue() == false || state.Completed.Serial == 0 ||
         state.Completed.Serial != state.Presented.Serial)
     {
@@ -2856,6 +2900,7 @@ const GraphFrameOrigin& RenderGraphPreview::GetImageOrigin() const noexcept
 void RenderGraphPreview::publishFrame(bool isGpuFrame)
 {
     State& state = *mState;
+    state.CpuImage = {};
     state.Presented = state.Completed;
     state.HasGpuFrame = isGpuFrame;
     state.PublishedLighting = state.DescribeOutputLighting();
@@ -3448,8 +3493,8 @@ const RenderGraphPreviewSource& RenderGraphPreview::GetActiveSource() const noex
 }
 bool RenderGraphPreview::HasPresentedCatalogue() const noexcept
 {
-    return mState->IsAttached == true && mPresentedSession == mState->Session && mPresentedGeneration != 0 &&
-           mState->Activation.GetReport().ActiveGeneration == mPresentedGeneration;
+    return HasCpuStep() == false && mState->IsAttached == true && mPresentedSession == mState->Session &&
+           mPresentedGeneration != 0 && mState->Activation.GetReport().ActiveGeneration == mPresentedGeneration;
 }
 const RenderGraphTargetCatalogue& RenderGraphPreview::GetTargetCatalogue() const noexcept
 {
@@ -3922,6 +3967,10 @@ QString RenderGraphPreview::GetPresentedIndirectDiffuseStatus() const
 
 QString RenderGraphPreview::GetDisplayStatus() const
 {
+    if (HasCpuStep() == true && IsPaused() == true && IsStepping() == false)
+    {
+        return QStringLiteral("CPU · Paused");
+    }
     if (mState->LoadProblem.isEmpty() == false)
     {
         return mState->LoadProblem;

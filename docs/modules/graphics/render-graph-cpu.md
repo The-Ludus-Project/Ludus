@@ -12,6 +12,8 @@ The module executes kernels that the
 compiled from the same shader sources as the GPU packages. The CLI and installed SDK use
 `Ludus::GraphicsRenderer` to bind a frozen World and camera for a whole configuration
 ([#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)).
+The native Editor uses the same executor for [one capture](../../development/editor-workspace.md#capture-the-render-graph)
+and [paused steps with raw pixel inspection](../../development/editor-workspace.md#pause-the-world-graph-and-inspect-a-pixel).
 See [Run scene compute passes](#run-scene-compute-passes) for the lower-level scene API.
 
 ## Capture a configuration on the CPU
