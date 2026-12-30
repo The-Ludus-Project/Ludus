@@ -117,13 +117,13 @@ and command path.
   **Shift+F1** convention to return focus and release the pointer, with the hint
   visible when capture begins. Focus loss and Stop both release capture and
   clear held inputs.
-- Play starts from the saved World. When the open World has unsaved edits,
-  **Save World Before Play** offers **Save and Play**; **Cancel** keeps the file
-  and starts nothing. Playing applied but unsaved edits, with **Playing unsaved
-  edits** beside the session status, is planned and not yet available. If the
-  World has never been saved, prompt for its path before persisting it as the
-  project start. Export uses the saved project and Worlds and offers **Save and
-  Continue** for valid unsaved documents.
+- Play starts from the latest applied World snapshot, including applied edits
+  that are still unsaved, and shows **Playing unsaved edits** beside the
+  session status while that session runs. An incomplete inspector edit must be
+  applied or corrected before launch. If the World has never been saved, prompt
+  for its path before persisting it as the project start. Export uses the saved
+  project and Worlds and offers **Save and Continue** for valid unsaved
+  documents.
 - **Restart** starts from the same accepted launch snapshot. An explicit
   **Play With Latest Edits** prepares a replacement. If preparation fails, show
   the failure and keep the accepted session available. **Stop** returns to the
@@ -214,8 +214,15 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
-World and start digests, and the exact runtime snapshot digest.
+project source tree. Its application menu shows the project's name. From the
+first controllable frame, its window title names the movement, jump and mouse
+look keys. The player also logs them, but Release SDKs compile those Info lines
+out by default. macOS keeps an app's preferences under its bundle identifier,
+which Release derives from the project's name (`org.ludus.game.courtyard` for a
+project named `courtyard`), so two games stay separate. Renaming the project
+makes the next package a new app to macOS. `build-info.json` records the SDK
+and target identities, World and start digests, and the exact runtime snapshot
+digest.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
@@ -254,11 +261,13 @@ The Cocoa Editor journey uses the actual **Package Release** dialog. It first
 uses **Play From Selected Spawn** on a second First Person Player, Lookout,
 and checks that the launched session starts there while `ludus.start.json`
 keeps Entrance. Every package then starts at Entrance. The journey packages
-Lamp A, applies an unsaved retarget to Lamp B and cancels both the
-Play and Release save prompts. The World file must stay at revision A, the A
-archive must keep its digest and no package may appear. **Save and Continue**
-then writes revision B and packages it beside the unchanged A package. Each
-package is replayed from a moved extraction.
+Lamp A, applies an unsaved retarget to Lamp B and starts **Play**: the session
+shows **Playing unsaved edits** and toggles Lamp B once while Lamp A stays in
+its initial state, leaving revision A on disk and the World dirty. It then
+cancels the **Release** save prompt so the A archive keeps its digest and no
+package appears. **Save and Continue** then writes revision B and packages it
+beside the unchanged A package. Each package is replayed from a moved
+extraction.
 
 ```sh
 QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
@@ -1065,6 +1074,8 @@ When the game shows its first frame, the notice says how to control it and its
   the Editor.
 - In its own window, click the game window, then **WASD** moves, **Space**
   jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+  The window title names these keys until an action such as **E: Pick up** is in
+  reach.
 
 **Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
 in the viewport, the Editor sees the first frame arrive itself. A game in its own
@@ -1816,7 +1827,7 @@ Write the route as steps, in World metres:
 ]}
 ```
 
-`walkTo` is an X and Z destination with an arrival distance. `interact` presses E
+A plan has at most 128 steps. `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
 that many times, released between presses. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
@@ -2240,6 +2251,26 @@ out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py
   --editor <ludus_editor> --sdk <SDK with Behavior> \
   --native-sdk <SDK without Behavior> --workspace <new directory>
 ```
+
+To run just the [repeat edit from #1609](https://github.com/The-Ludus-Project/Ludus/issues/1609),
+build the macOS Development Editor and Release SDK with
+`-DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_BUILD_SHADER_WORKER=ON` so both include
+the script-capable player. Also set `-DLUDUS_COMPILED_LOG_LEVEL=2` on Release
+to retain door events.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --only door --editor <ludus_editor> --sdk <SDK with Behavior> --workspace <new directory>
+```
+
+The fixture keeps the original two-press control, then saves three and four
+presses in the same project. For each edit it starts separate walks with one
+press too few and with exactly the required count. The first must stop at the
+door. The second must open it once and reach the marker. Play and the moved
+app must agree on the tick count and final eye position within 1 mm.
+Check `report.json` in the workspace for the walks and the World, script package
+and archive hashes. Each edit must change the script package and archive.
+The creator trial still measures whether someone can repeat the edit unaided.
 
 These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
 Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not

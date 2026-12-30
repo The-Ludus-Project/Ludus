@@ -116,6 +116,13 @@ float32 TransformPointComponent(float32 rowX,
                                 static_cast<float64>(rowTranslation));
 }
 } // namespace
+bool HasDeferredProfile(const rhi::DeviceProfile& profile, const rhi::FormatCapabilities& rgba16Float) noexcept
+{
+    return profile.Interface.MaxColorAttachments >= DEFERRED_TARGET_COUNT &&
+           profile.Interface.MaxBindings >= DEFERRED_BINDING_COUNT && profile.Compute.MaxStorageBindings >= 2 &&
+           profile.Compute.MaxStorageRange >= sizeof(LTC_TABLE) && rgba16Float.DepthSampled == true &&
+           rgba16Float.AttachmentViews == true && rgba16Float.Uses.ColorAttachment == true;
+}
 
 // Inverts the view about the camera rather than the world origin. A camera hundreds of metres from the origin with a
 // centimetre near plane makes WorldToClip itself ill-conditioned (Bistro's reciprocal condition is about 6e-8), so

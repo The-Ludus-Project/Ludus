@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from ludus_tools import render_graph_build as build
 from ludus_tools import render_graph_cpu as cpu
+from ludus_tools import render_graph_executors as executors
 from ludus_tools.cli import main
 from ludus_tools.errors import ToolingError
 import test_render_graph_ray as ray_fixtures
@@ -404,6 +405,27 @@ class CpuReflectionTests(unittest.TestCase):
                 self.assertEqual(requirements['storage_atomics'], has_storage_atomics)
                 self.assertEqual(requirements['group_atomics'], has_group_atomics)
 
+    def test_scene_callbacks_are_scanned_through_the_generated_wrapper(self):
+        # Only the wrapper, which is not a captured source, calls an authored scene callback.
+        callback = ('float3 Measure(uint index)\n{\n    return float3(float(double(index) * 0.5));\n}\n'
+                    'float3 Unused(uint index)\n{\n    InterlockedAdd(counters[0], 1);\n    return 0;\n}\n')
+        wrapper = 'switch (program) { case 0: return GraphSource0::Measure(index); }'
+        entries = cpu._program_entry_names({'ray_wrapper': wrapper, 'function': 'rgEntry'})
+        self.assertIn('Measure', entries)
+        self.assertNotIn('Unused', entries)
+        files = {
+            'main_shaders/measure.lusl.slang':
+                f'uint LudusHelper()\n{{\n    return 0;\n}}\n#line 41 "main_shaders/measure.lusl"\n{callback}',
+            # The kernel file names the wrapper's own function, so its tokens still count.
+            '_ludus_ray/renderer.slang': 'RWStructuredBuffer<uint> counters;\n// EvaluateGraphRay\n',
+        }
+        snapshot = type('Snapshot', (), {'files': {name: text.encode() for name, text in files.items()}})()
+        requirements = cpu._scan_reachable_requirements(entries, list(files), snapshot, stage='compute')
+        self.assertTrue(requirements['float64'])
+        self.assertFalse(requirements['storage_atomics'])
+        self.assertEqual({'source': 'main_shaders/measure.lusl', 'line': 43, 'symbol': 'double'},
+                         requirements['evidence']['float64'])
+
 
 class CpuArtifactBuildTests(unittest.TestCase):
     def setUp(self):
@@ -465,6 +487,77 @@ class CpuArtifactBuildTests(unittest.TestCase):
         options.update(kwargs)
         with patch.object(cpu, '_compile_cpu_stage', side_effect=self._fake_compile):
             return cpu.build_cpu_package(self.manifest, self.output, **options)
+
+    def test_executor_plan_accepts_only_current_authenticated_host_stages_without_gpu_artifacts(self):
+        options = dict(helper=self.helper, host=self.host, view=(96, 64))
+        before = executors.describe_executor_plan(self.manifest, **options)
+        raster, present = before['passes']
+        self.assertEqual(raster['programs'], ['Geometry', 'Color'])
+        self.assertFalse(raster['cpu_artifact'])
+        self.assertEqual(present['operation'], 'Present')
+        self.assertFalse(present['requirements']['CanRunOnCpu'])
+        generation = Path(self._run_build()['package'])
+        with self.assertRaisesRegex(ToolingError, 'denied by default'):
+            executors.describe_executor_plan(self.manifest, **options, cpu_package=generation)
+        cpu.sign_cpu_package(generation, key_id='release', signing_key=TEST_SIGNING_KEY)
+        options.update(cpu_package=generation, trust_policy={'mode': 'authenticated',
+                                                            'trusted_keys': {'release': TEST_SIGNING_KEY}})
+        result = executors.describe_executor_plan(self.manifest, **options)
+        self.assertNotEqual(before['identity'], result['identity'])
+        self.assertEqual(result, executors.describe_executor_plan(self.manifest, **options))
+        self.assertTrue(result['passes'][0]['cpu_artifact'])
+        self.assertEqual(result['passes'][0]['artifact_mask'], 0)
+        self.assertIn('GraphOperation::Present', executors.executor_header(result))
+        result['passes'][0]['artifact_mask'] = 1
+        with self.assertRaisesRegex(ToolingError, 'requirements changed'):
+            executors.executor_header(result)
+        source = self.package_root / 'main_shaders/color.slang'
+        source.write_text(source.read_text() + '\n// new revision\n')
+        with self.assertRaisesRegex(ToolingError, 'stale'):
+            executors.describe_executor_plan(self.manifest, **options)
+
+    def test_executor_stage_set_preserves_the_whole_cpu_generation(self):
+        complete = self._run_build()
+        raster = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(96, 64))['passes'][0]
+        for nodes in ([], ['missing'], [raster['node']] * 2):
+            with self.subTest(nodes=nodes), self.assertRaisesRegex(ToolingError, 'unique live shader'):
+                self._run_build(stage_nodes=nodes)
+        subset = self._run_build(stage_nodes=[raster['node']])
+        self.assertNotEqual(complete['generation'], subset['generation'])
+        self.assertEqual(cpu.resolve_cpu_generation(self.output).name, complete['generation'])
+        self.assertEqual(cpu.verify_cpu_package(subset['package'])['target'], cpu.CPU_STAGE_TARGET)
+        with self.assertRaisesRegex(ToolingError, 'stage packages'):
+            cpu.admit_cpu_package(subset['package'], host=self.host)
+
+    def test_executor_precision_and_limits_are_local_to_each_pass(self):
+        source = self.package_root / 'main_shaders/color.slang'
+        source.write_text(source.read_text().replace('return ', 'double phase = 1.0; return float(phase) * '))
+        host = cpu.host_profile(float64=False, max_texture_extent=32)
+        description = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(1, 1), host=host)
+        raster, present = description['passes']
+        self.assertTrue(raster['requirements']['IsFloat64Required'])
+        self.assertFalse(raster['requirements']['CanRunOnCpu'])
+        self.assertEqual(raster['requirements']['TextureExtent'], 96)
+        self.assertFalse(present['requirements']['IsFloat64Required'])
+        self.assertEqual(self.compile_calls, [])
+
+    def test_executor_raster_targets_keep_their_format_and_samples(self):
+        prepare = build.prepare_sources
+        for changes, is_hdr, samples in (({}, False, 1), ({'format': 'RGBA16Float'}, True, 1),
+                                         ({'samples': 4}, False, 4)):
+            def prepare_target(*arguments, **options):
+                prepared = prepare(*arguments, **options)
+                resources = prepared[7][0]['resources'].values()
+                next(item for item in resources if item['type'] == 'ColorTexture').update(changes)
+                return prepared
+
+            with self.subTest(changes=changes), patch.object(build, 'prepare_sources', side_effect=prepare_target):
+                description = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(96, 64))
+                requirements = description['passes'][0]['requirements']
+                self.assertEqual((requirements['IsHdrTargetRequired'], requirements['SampleCount']), (is_hdr, samples))
+                self.assertEqual(requirements['CanRunOnCpu'], samples == 1)
+                self.assertFalse(requirements['IsDeferredRequired'])
+                self.assertFalse(requirements['IsDenoisingRequired'])
 
     def test_build_separates_portable_plan_and_caches_deterministically(self):
         first = self._run_build()
@@ -1338,6 +1431,58 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         generation = Path(report['package'])
         return generation, json.loads((generation / 'plan.json').read_text(encoding='utf-8'))
 
+    def test_executor_requires_the_deferred_profile_of_the_default_graph(self):
+        if self.luslc is None:
+            self.skipTest('luslc is not available locally')
+        source = ROOT / 'modules/graphics/renderer/render_graphs/default'
+        package = self.root / 'default'
+        shutil.copytree(source, package)
+        manifest = package / 'main.lushader.json'
+        manifest.write_text((package / 'main.lushader.json.in').read_text(encoding='utf-8').replace(
+            '@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal"]'), encoding='utf-8')
+        description = executors.describe_executor_plan(manifest, helper=self.helper, compiler=self.slangc,
+                                                       luslc=self.luslc, view=(64, 48))
+        rows = {row['node']: row for row in description['passes']}
+        # Tone mapping and the filter run inside the draw, so they need the same device.
+        for node in ('Main/raster/draw', 'Main/tonemap', 'Main/antialias'):
+            self.assertTrue(rows[node]['requirements']['IsDeferredRequired'])
+        self.assertFalse(rows['Main/output']['requirements']['IsDeferredRequired'])
+        self.assertIn('.IsDeferredRequired = true', executors.executor_header(description))
+
+    def test_executor_inventory_keeps_native_queries_local_to_the_visibility_consumer(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        root = self.root / 'visibility'
+        shutil.copytree(SDK_FIXTURES / 'visibility', root)
+        manifest = root / 'main.lushader.json'
+        manifest.write_text((root / 'main.lushader.json.in').read_text().replace('@RG2_TEST_PROFILES@', '["metal"]'))
+        description = executors.describe_executor_plan(manifest, helper=self.helper, compiler=self.slangc,
+                                                        luslc=self.luslc, view=(1, 1))
+        raster, trace, tone, export = description['passes']
+        self.assertTrue(raster['requirements']['CanRunOnCpu'])
+        self.assertFalse(raster['requirements']['IsInlineQueryRequired'])
+        self.assertEqual(trace['operation'], 'Compute')
+        self.assertEqual(trace['requirements']['StorageBytes'], 96 * 64 * 16)
+        self.assertTrue(trace['requirements']['IsInlineQueryRequired'])
+        self.assertFalse(trace['requirements']['CanRunOnCpu'])
+        self.assertEqual(tone['fused_with'], trace['node'])
+        self.assertEqual(tone['requirements'], trace['requirements'])
+        self.assertEqual(export['operation'], 'BuiltIn')
+        self.assertIn(raster['node'], description['plan']['passes'][1]['dependencies'])
+
+        options = dict(helper=self.helper, compiler=self.slangc, luslc=self.luslc)
+        with self.assertRaisesRegex(ToolingError, 'hardware_ray_queries'):
+            cpu.build_cpu_package(manifest, self.root / 'host', **options)
+        subset = cpu.build_cpu_package(manifest, self.root / 'host', stage_nodes=[raster['node']], **options)
+        with self.assertRaisesRegex(ToolingError, 'denied by default'):
+            executors.describe_executor_plan(manifest, view=(96, 64), cpu_package=subset['package'], **options)
+        cpu.sign_cpu_package(subset['package'], key_id='release', signing_key=TEST_SIGNING_KEY)
+        partial = executors.describe_executor_plan(
+            manifest, view=(96, 64), cpu_package=subset['package'], **options,
+            trust_policy={'mode': 'authenticated', 'trusted_keys': {'release': TEST_SIGNING_KEY}})
+        self.assertTrue(partial['passes'][0]['cpu_artifact'])
+        self.assertFalse(partial['passes'][1]['cpu_artifact'])
+
     def test_scene_compute_passes_name_their_kernel_launch_and_traversal(self):
         for configuration, traversal in (('Bvh', 'ComputeBvh'), ('Loop', 'TriangleLoop')):
             with self.subTest(configuration=configuration):
@@ -1361,6 +1506,27 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
                 (written,), (read,) = rays['cases']['buffers'], rays['resolve']['buffers']
                 self.assertEqual(written['resource'], read['resource'])
                 self.assertEqual(written['output_version'], read['input_version'])
+
+    def test_binary64_scene_graph_is_rejected_by_a_host_without_it(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        source = self.root / 'optical_path'
+        shutil.copytree(SDK_FIXTURES / 'optical_path', source)
+        manifest = source / 'main.lushader.json'
+        # The WGSL profile has no binary64 either. The CPU build must not depend on it.
+        manifest.write_text((source / 'main.lushader.json.in').read_text(encoding='utf-8')
+                            .replace('@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+        with patch.object(cpu, '_compile_cpu_stage') as compile_stage, self.assertRaises(ToolingError) as caught:
+            cpu.build_cpu_package(manifest, self.root / 'optical_path-out', helper=self.helper, compiler=self.slangc,
+                                  luslc=self.luslc, host=cpu.host_profile(float64=False))
+        compile_stage.assert_not_called()
+        self.assertEqual('RenderGraphCpuAdmission', caught.exception.code)
+        for diagnostic in caught.exception.diagnostics:
+            self.assertEqual('float64', diagnostic['missing_requirement'])
+            self.assertEqual('main_shaders/optical_path.lusl', diagnostic['source'])
+            self.assertIn('binary64', diagnostic['repair'])
+        self.assertEqual(['OpticalPath/measure', 'OpticalPath/display'],
+                         [diagnostic['node'] for diagnostic in caught.exception.diagnostics])
 
     def test_scene_record_accessors_come_from_reflection(self):
         # The editor's placeholder accessors load zeros and store nothing, so a kernel that kept them would build and
@@ -1459,6 +1625,22 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         cpu.sign_cpu_package(generation, key_id='ci', signing_key=TEST_SIGNING_KEY)
         admitted = cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy)
         self.assertTrue(admitted['requirements']['float64'])
+
+
+class DownstreamCommandTests(unittest.TestCase):
+    def test_prelude_comes_before_the_generated_code_without_compiler_options(self):
+        prelude = Path(tempfile.gettempdir()) / 'a directory' / cpu.KERNEL_PRELUDE_NAME
+        include = f'#include "{prelude.resolve().as_posix()}"\n'
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=False), include + 'int kernel;\n')
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=True),
+                         '#define LUDUS_CPU_PHASED\n' + include + 'int kernel;\n')
+
+    def test_windows_enables_coroutines_through_the_compiler_environment(self):
+        # slangc fixes /std:c++17 and gives cl.exe no other option before /link.
+        with patch.dict(cpu.os.environ, {'CL': '/W3'}):
+            self.assertEqual(cpu._downstream_environment({'os': 'windows'}, phased=True)['CL'], '/await:strict /W3')
+        self.assertIsNone(cpu._downstream_environment({'os': 'windows'}, phased=False))
+        self.assertIsNone(cpu._downstream_environment({'os': 'linux'}, phased=True))
 
 
 if __name__ == '__main__':

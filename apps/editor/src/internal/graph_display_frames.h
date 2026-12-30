@@ -6,6 +6,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/graphics/renderer/selection_outline.hpp>
+#include <ludus/graphics/rhi/frame_producer.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/lifetime.h>
 
@@ -66,6 +67,13 @@ public:
     [[nodiscard]] graphics::rhi::RasterStatus RequestShownReadback(graphics::rhi::ReadbackTicket& outTicket) noexcept;
     /// Pixel size of the shown image, or an empty size when none is shown.
     [[nodiscard]] QSize GetShownSize() const noexcept;
+    /// Whether a composition's frame is still open because its submission could not be reserved. Only PollCopy, while
+    /// a graph copy is being composed, or PollSelectionOutline otherwise may then use the device; each retries the
+    /// close.
+    [[nodiscard]] LUDUS_INLINE bool HasOpenFrame() const noexcept
+    {
+        return mComposeFrame.IsOpen();
+    }
     /// Whether PollSelectionOutline has work: a request the shown image does not yet reflect, or composition in flight.
     [[nodiscard]] bool HasPendingSelectionOutline() const noexcept;
     [[nodiscard]] bool HasPendingFrame() const noexcept override;
@@ -125,7 +133,12 @@ private:
     /// outline.
     [[nodiscard]] graphics::rhi::RasterStatus beginCompose(foundation::int32 cleanIndex,
                                                            foundation::int32 targetIndex) noexcept;
-    /// Completion of the submitted composition: Pending, Ready, or Failed.
+    /// Close the composition's frame, or retry a close that left it open. Pending while it is open or once it is
+    /// submitted; otherwise the first failure, with the frame closed and nothing in flight.
+    [[nodiscard]] graphics::rhi::RasterStatus closeCompose() noexcept;
+    /// Release what beginCompose bound for the composition. Its frame must be closed.
+    void releaseComposeInputs() noexcept;
+    /// Completion of the composition: Pending, Ready, NotReady to compose it again, or Failed.
     [[nodiscard]] graphics::rhi::RasterStatus pollCompose() noexcept;
     /// Compose a copy that just completed, when an outline is wanted. Ready means PublishCopy may run now.
     [[nodiscard]] graphics::rhi::RasterStatus startCopyCompose() noexcept;
@@ -178,6 +191,12 @@ private:
     /// Slot being composed into, or -1.
     foundation::int32 mComposing = -1;
     foundation::uint64 mComposingRevision = 0;
+    /// The composition's frame and the inputs its recording borrows until that frame closes.
+    graphics::rhi::FrameRecording mComposeFrame;
+    foundation::int32 mComposeClean = -1;
+    graphics::renderer::PreparedSelectionOutline mComposeOutline{};
+    graphics::rhi::TextureViewHandle mComposeSource{};
+    graphics::rhi::BindingSetHandle mComposeBinding{};
     /// Whether the composition in flight belongs to a graph copy (published by PublishCopy) or to a recomposition.
     bool mIsComposingCopy = false;
     /// Composed slot of a finished graph copy, or -1 when the copy is published clean.

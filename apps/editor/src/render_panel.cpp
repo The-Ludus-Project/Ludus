@@ -717,6 +717,7 @@ void RenderPanel::PreviewDraft(const WorldDocument& draft, bool shouldStart)
     {
         PreviewWorld_ = draft;
         Preview_.SetProbeGrid(grid);
+        Preview_.SetSourceWorld(QSharedPointer<const WorldDocument>::create(draft));
         mPresentedWorldDraft = draft.Draft();
         return;
     }

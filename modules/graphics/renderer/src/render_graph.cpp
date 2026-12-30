@@ -3389,12 +3389,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         {
             return formatStatus;
         }
-        if (information.Profile.Interface.MaxColorAttachments < DEFERRED_TARGET_COUNT ||
-            information.Profile.Interface.MaxBindings < DEFERRED_BINDING_COUNT ||
-            information.Profile.Compute.MaxStorageBindings < 2 ||
-            information.Profile.Compute.MaxStorageRange < sizeof(internal::LTC_TABLE) ||
-            formatCapabilities.DepthSampled == false || formatCapabilities.AttachmentViews == false ||
-            formatCapabilities.Uses.ColorAttachment == false)
+        if (internal::HasDeferredProfile(information.Profile, formatCapabilities) == false)
         {
             return Status::Unsupported;
         }
@@ -5055,13 +5050,16 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
-        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false) &&
+        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false ||
+             state.Programs.HasContourQueries == false) &&
             isAnalyticExcluded == false)
         {
             for (const AnalyticSurface& surface : sceneInputsOrNull->AnalyticSurfaces)
             {
                 if ((surface.Kind == AnalyticSurfaceKind::HalfPlane && state.Programs.HasHalfPlaneQueries == false) ||
-                    (surface.Kind == AnalyticSurfaceKind::PlanarMask && state.Programs.HasPlanarMaskQueries == false))
+                    (surface.Kind == AnalyticSurfaceKind::PlanarMask &&
+                     (state.Programs.HasPlanarMaskQueries == false ||
+                      (surface.Mask.SegmentCount != 0 && state.Programs.HasContourQueries == false))))
                 {
                     state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
                     state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::StaleProvider;
@@ -5931,6 +5929,10 @@ bool RenderGraph::HasDrawableDynamicDiffuse() const noexcept
 uint64 RenderGraph::GetDrawableSceneRevision() const noexcept
 {
     return mState.Get() == nullptr || mState->Current.Get() == nullptr ? 0 : mState->Current->Revision;
+}
+bool RenderGraph::HasOpenFrame() const noexcept
+{
+    return mState.Get() != nullptr && mState->Recording.IsOpen() == true;
 }
 bool RenderGraph::HasPendingSamples() const noexcept
 {

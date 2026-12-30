@@ -1,6 +1,8 @@
 // Standalone CPU benchmark for U4 virtualized lists, selective caching, wheel conversion,
 // kinetic slowdown, and repeated-vs-unique memory accounting.
 // Real device GPU/trackpad/player observations remain separate from these host timings.
+#include "representative_menu.hpp"
+
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/ui/context.h>
 #include <ludus/ui/virtual_list.hpp>
@@ -14,14 +16,9 @@ using namespace ludus::ui;
 
 namespace
 {
-constexpr usize TOTAL_ROWS = 1024;
-constexpr usize MAX_SLOTS = 32;
-constexpr usize SECTION_COUNT = 8;
-constexpr usize ROWS_PER_SECTION = TOTAL_ROWS / SECTION_COUNT;
+using namespace ludus::ui::fixture;
 constexpr usize WARMUP_ITERATIONS = 100;
 constexpr usize SAMPLE_COUNT = 2000;
-constexpr float32 VIEWPORT_WIDTH = 480.0f;
-constexpr float32 VIEWPORT_HEIGHT = 360.0f;
 
 float64 ElapsedMicroseconds(timing::Timestamp start) noexcept
 {
@@ -35,51 +32,13 @@ void PrintPercentiles(const char* label, float64* samples, usize count) noexcept
     std::printf("%s: median %.2f us, p95 %.2f us\n", label, samples[count / 2], samples[(count * 95) / 100]);
 }
 
-void FillRepresentativeMenu(ListRow* rows, ListSection* sections, bool isRepeatedTemplate) noexcept
-{
-    static const char* const labels[SECTION_COUNT] = {
-        "Audio",
-        "Controls",
-        "Display",
-        "Graphics",
-        "HUD",
-        "Network",
-        "Privacy",
-        "System",
-    };
-    for (usize index = 0; index < TOTAL_ROWS; ++index)
-    {
-        rows[index] = {};
-        rows[index].Id = static_cast<WidgetId>(1000 + index);
-        rows[index].Height = 28.0f + static_cast<float32>((index % 5) * 10);
-        rows[index].TemplateKey = 1;
-        rows[index].ContentRevision = isRepeatedTemplate == true ? 1 + (index % 4) : 1 + index;
-        rows[index].IsEnabled = true;
-        rows[index].IsFocusable = true;
-    }
-    for (usize index = 0; index < SECTION_COUNT; ++index)
-    {
-        usize length = 0;
-        while (labels[index][length] != '\0')
-        {
-            ++length;
-        }
-        sections[index] =
-        {
-            .Id = static_cast<WidgetId>(5000 + index),
-            .FirstRow = index * ROWS_PER_SECTION,
-            .RowCount = ROWS_PER_SECTION,
-            .Label = {labels[index], length},
-        };
-    }
-}
 } // namespace
 
 int main()
 {
-    ListRow repeatedRows[TOTAL_ROWS];
-    ListRow uniqueRows[TOTAL_ROWS];
-    ListSection sections[SECTION_COUNT];
+    MenuRows repeatedRows;
+    MenuRows uniqueRows;
+    MenuSections sections;
     FillRepresentativeMenu(repeatedRows, sections, true);
     FillRepresentativeMenu(uniqueRows, sections, false);
 
@@ -125,7 +84,7 @@ int main()
     // 2. Virtualized 1024-row list + Context (only visible slots).
     VirtualList virtualList;
     Context virtualContext;
-    if (virtualList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, 32}) != Status::Ok ||
+    if (virtualList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, CACHE_ENTRIES}) != Status::Ok ||
         virtualContext.TryInitialize(MAX_SLOTS + 1) != Status::Ok)
     {
         return 3;
@@ -133,7 +92,7 @@ int main()
     VirtualListOptions options;
     options.ViewportWidth = VIEWPORT_WIDTH;
     options.ViewportHeight = VIEWPORT_HEIGHT;
-    options.RowGap = 4.0f;
+    options.RowGap = ROW_GAP;
     options.IsSelectiveCacheEnabled = true;
     if (virtualList.TrySetOptions(options) != Status::Ok ||
         virtualList.TrySetItems(repeatedRows, sections) != Status::Ok)
@@ -203,7 +162,7 @@ int main()
 
     // 4. Repeated vs unique workload (cold + 2 long scroll passes + return to start).
     VirtualList uniqueList;
-    if (uniqueList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, 32}) != Status::Ok ||
+    if (uniqueList.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, CACHE_ENTRIES}) != Status::Ok ||
         uniqueList.TrySetOptions(options) != Status::Ok || uniqueList.TrySetItems(uniqueRows, sections) != Status::Ok)
     {
         return 7;
@@ -250,22 +209,22 @@ int main()
     std::printf("  Wheel pixel: raw=%.1f css=%.1f %.1f->%.1f clamped=%d\n",
                 trace.RawDelta,
                 trace.CssPixels,
-                trace.PreviousOffset,
-                trace.NextOffset,
+                static_cast<float64>(trace.PreviousOffset),
+                static_cast<float64>(trace.NextOffset),
                 trace.WasClamped ? 1 : 0);
     static_cast<void>(virtualList.ApplyWheelScroll(16000000, 7.5, WheelDeltaMode::Lines, 2, &trace));
     std::printf("  Wheel line:  raw=%.1f css=%.1f %.1f->%.1f clamped=%d\n",
                 trace.RawDelta,
                 trace.CssPixels,
-                trace.PreviousOffset,
-                trace.NextOffset,
+                static_cast<float64>(trace.PreviousOffset),
+                static_cast<float64>(trace.NextOffset),
                 trace.WasClamped ? 1 : 0);
     static_cast<void>(virtualList.ApplyWheelScroll(32000000, 1.0, WheelDeltaMode::Pages, 3, &trace));
     std::printf("  Wheel page:  raw=%.1f css=%.1f %.1f->%.1f clamped=%d\n",
                 trace.RawDelta,
                 trace.CssPixels,
-                trace.PreviousOffset,
-                trace.NextOffset,
+                static_cast<float64>(trace.PreviousOffset),
+                static_cast<float64>(trace.NextOffset),
                 trace.WasClamped ? 1 : 0);
     return 0;
 }

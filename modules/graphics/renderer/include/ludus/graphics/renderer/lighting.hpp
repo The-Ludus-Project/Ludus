@@ -156,7 +156,8 @@ struct LightClusters final
     ludus::foundation::uint32 Count = 0;
     /// Cell counts, capped at 32; x varies fastest, then y, then z.
     ludus::foundation::uint8 Counts[512]{};
-    /// Cells with more than 32 intersections evaluate the full list in the shader.
+    /// Cells with more than 32 intersections. The renderer's own texture gives such a cell an exact light mask;
+    /// a shader reading Texels evaluates the full list.
     bool Overflow[512]{};
     /// Fixed-stride indices plus one; zero terminates. Overflow starts with 255.
     /// Uploaded as a nearest-sampled 64x64 RGBA8 texture (32 bytes per cell).
@@ -170,9 +171,9 @@ struct LightClusters final
 /// Directional lights intersect every cell; spot cones use their enclosing range sphere.
 /// No occupied-depth or normal rejection. Failure preserves output; no allocation.
 [[nodiscard]] rhi::RasterStatus BuildLightClusters(const LightClusterDescription& description,
-                                                   const DirectLight* lights,
+                                                   const DirectLight* lightsOrNull,
                                                    ludus::foundation::usize count,
-                                                   LightClusters& output) noexcept;
+                                                   LightClusters& outClusters) noexcept;
 /// Metadata accompanying one baked irradiance chart; no runtime bake or chart packing.
 struct BakedLighting final
 {

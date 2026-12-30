@@ -38,6 +38,8 @@
 // A planar mask uses the lanes that are zero above, so kernels that predate it still read every other kind: the first
 // three ascending boundaries in W of the world-to-shape rows, the fourth in the material word, and beside the kind in
 // the identity word the boundary count and whether the mask is open below the first one.
+// A planar mask with zero interval boundaries requires the contour query capability. The three inverse W lanes
+// carry first word and count as bits, then occupancy at infinity. Each appended word holds begin.xy and end.xy.
 #define LUDUS_GPU_PREVIEW_ANALYTIC_WORDS 8
 #define LUDUS_GPU_PREVIEW_ANALYTIC_KIND_MASK 0xffU
 #define LUDUS_GPU_PREVIEW_ANALYTIC_BOUNDARY_SHIFT 8U
@@ -47,6 +49,19 @@
 #define LUDUS_GPU_PREVIEW_ANALYTIC_IDENTITY_WORD 3
 #define LUDUS_GPU_PREVIEW_ANALYTIC_SHAPE_TO_WORLD_WORD 4
 #define LUDUS_GPU_PREVIEW_ANALYTIC_MATERIAL_WORD 7
+// An environment map starts with a header word: width, height and sampling row count as bits in X, Y and Z. One word
+// per texel follows in latitude/longitude order, linear RGB with a cumulative probability in W. The map's owner picks
+// what W holds, and the row count names the choice:
+// - Zero rows: W is one cumulative distribution over the whole map in [0, 1], for the native preview and RT1 kernels.
+//   A graph's map without luminance also has no rows, and keeps the uniform proposal.
+// - ENVIRONMENT_ROW_WORDS words per latitude row after the texels (a material graph's scene): a texel's W is the
+//   exclusive end of its tickets within its row, and a row's W the exclusive end of its tickets within the map. A row's
+//   X is the solid angle of each of its texels in steradians. A level holds ENVIRONMENT_TICKET_COUNT tickets, the grid
+//   of SampleUniformFloat01, stored as exact binary32 integers.
+// Kernels that predate the rows read neither them nor a graph's W, so the kernel version is unchanged.
+#define LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS 1
+#define LUDUS_GPU_PREVIEW_ENVIRONMENT_ROW_WORDS 1
+#define LUDUS_GPU_PREVIEW_ENVIRONMENT_TICKET_COUNT 16777216
 // Closure programs (material_program.h) follow the environment. Each has a header word (instruction, lobe and
 // constant counts in X, Y and Z bits), its constants, one word per instruction (opcode, destination and operand A
 // bits, then operands B | C << PROGRAM_OPERAND_SHIFT), then PROGRAM_LOBE_WORDS per lobe: (operation, weight and

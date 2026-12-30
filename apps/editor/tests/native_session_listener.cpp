@@ -1,5 +1,4 @@
-// Native-platform (Cocoa, Windows, xcb) editor tests run unattended, so no
-// first-use modal may wait for a person. Offscreen runs already skip them.
+// Native journeys model a returning author. Offscreen tests also cover a fresh install.
 #include "internal/code_keymap.h"
 
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
@@ -10,10 +9,7 @@
 
 namespace
 {
-/// Before each native test case, store the default Ludus keymap when no profile
-/// is stored, as a returning user's choice would. Otherwise showing a MainWindow
-/// opens the modal first-use keymap chooser, which blocks the test forever
-/// (batch 42087632706 hung the macOS release journey for six hours).
+/// Use the default profile on native platforms unless a test has selected another.
 class NativeSessionListener final : public Catch::EventListenerBase
 {
 public:

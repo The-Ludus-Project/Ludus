@@ -224,6 +224,13 @@ TEST_CASE("Texture viewer reads texels and describes them in their format", "[ed
     CHECK(value.Bits[0] == HALF_TWO);
     CHECK(DescribeTexel(half, 0, 0).startsWith(QStringLiteral("(0, 0)  R 2 (0x4000)  G 1 (0x3c00)")) == true);
 
+    InspectedTexture linear = MakeDepth(1, 1, {2.0F, 1.0F, -0.5F, 0.0F});
+    linear.Encoding = TexelEncoding::Rgba32Float;
+    REQUIRE(ReadTexel(linear, 0, 0, value) == true);
+    CHECK(IsHighDynamicRange(linear.Encoding) == true);
+    CHECK(DescribeTexel(linear, 0, 0) ==
+          QStringLiteral("(0, 0)  R 2 (0x40000000)  G 1 (0x3f800000)  B -0.5 (0xbf000000)  A 0 (0x00000000)"));
+
     InspectedTexture truncated = color;
     truncated.Bytes.chop(1);
     CHECK(truncated.IsValid() == false);

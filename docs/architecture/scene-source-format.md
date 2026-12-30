@@ -451,7 +451,8 @@ input revision, model, tolerances and units with the detector plot.
 
 ##### Rectangular aperture controls
 
-**Proposed World fixture for the [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).**
+[Cut a rectangle in the World editor](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+to reproduce this visibility control.
 Keep the point source, detector and axes from the
 [analytic controls](#analytic-diffraction-controls). Subtract a centred
 100 × 60 mm rectangle from the z = 0 plane. Retain a zero-thickness screen.

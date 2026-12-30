@@ -27,6 +27,7 @@
         "ludus_rhi_ray_tests",
         "ludus_renderer_render_tests",
         "ludus_render_graph_ray_tests",
+        "ludus_render_graph_cpu_parity_tests",
         "ludus_point_neighbors_render_tests",
         "ludus_light_transformer_render_tests"
       ],

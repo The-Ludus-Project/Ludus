@@ -54,6 +54,87 @@ camera. Closing the comparison with a flat result leaves those tasks
 deferred. None blocks ordinary [landscape delivery](open-world.md#delivery-order)
 or the [64 km planar stress trial](https://github.com/The-Ludus-Project/Ludus/issues/3477).
 
+### PC0 reference measurements
+
+Reproduce the [PC0](https://github.com/The-Ludus-Project/Ludus/issues/3497)
+comparison from the repository root using the pinned atmosphere radius
+(`6,360,000 m`), terrain format limits and [OW1 workloads](world-budgets.md#reference-workloads):
+
+```bash
+python3 scripts/python/planetary_curvature_study.py
+python3 scripts/python/planetary_curvature_study.py --json --output out/pc0-study.json
+python3 -m unittest discover -s scripts/python -p 'test_planetary_curvature_study.py' -v
+```
+
+Pass `--config <project.json>` to evaluate a named project with its own route,
+anchor, body radius, viewpoints, sight lines and pre-declared thresholds.
+
+The defaults evaluate five named scenarios at `1920×1080`, `60 Hz`, `60°`
+vertical FOV, comparing equal-height center, side midpoint, corner and far-route
+samples against an independent binary64 body-fixed sphere (`+X` east, `+Y` up,
+`−Z` north). Notice the small difference at `64 × 64 km` between the
+horizontal-radius formula `d² / (R + sqrt(R² − d²))` (`161.01 m` at
+`d = 45,255 m`, used in the table above) and radial tangent-plane projection
+`d = R tan θ` (`161.00 m`). The OW1 stress workload uses `65,536 × 65,536 m`
+(`168.82 m` corner drop).
+
+Pre-declared thresholds fixed before measurement:
+
+- **Walking / contact control** (`dolomites-control-600m`, `ow1-resident-1024m`):
+  `0.10 m` drop, `0.05°` up tilt, `0.50 m` horizon occlusion, `2.0 px` screen
+  shift, `0.05 m` shoreline height, `0.10 m` landmark displacement.
+- **Backdrop / ride** (`lagazuoi-backdrop-18km`, `ow1-traversal-16km`):
+  `15.0 m` drop / shoreline / landmark, `0.25°` up tilt, `10.0 m` horizon
+  occlusion, `5.0 px` screen shift.
+- **Planetary-accuracy stress check** (`ow1-stress-ov2-64km`):
+  `1.0 m` drop / shoreline / landmark, `0.25°` up tilt, `10.0 m` horizon
+  occlusion, `5.0 px` screen shift.
+
+Measured geometric errors against the independent sphere:
+
+| Scenario | Side drop | Corner drop | Corner up tilt | Horizon hidden | Screen shift | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `dolomites-control-600m` | 0.0071 m | 0.0142 m | 0.0038° | 0.000 m | 0.03 px | `retain-flat` |
+| `ow1-resident-1024m` | 0.0206 m | 0.0412 m | 0.0065° | 0.000 m | 0.05 px | `retain-flat` |
+| `lagazuoi-backdrop-18km` | 6.3679 m | 12.7358 m | 0.1147° | 0.000 m | 0.94 px | `retain-flat` |
+| `ow1-traversal-16km` | 5.2758 m | 10.5517 m | 0.1044° | 0.000 m | 0.85 px | `retain-flat` |
+| `ow1-stress-ov2-64km` | 84.4120 m | 168.8206 m | 0.4175° | 0.068 m | 3.41 px | `bounded-curvature` |
+
+Non-curvature errors reported separately (survey datum uncertainty remains
+`unknown` until a project supplies a datum):
+
+| Scenario | Projection horiz / vert | `Unsigned16` step | Patch / page chord | Binary32 origin (0.5 ULP) | Rebased binary32 (100 m) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `dolomites-control-600m` | 0.0000 m / 0.0000 m | 0.00305 m | 0.00008 m / 0.0052 m | 0.000022 m | 0.000004 m |
+| `ow1-resident-1024m` | 0.0000 m / 0.0000 m | 0.00183 m | 0.00002 m / 0.0013 m | 0.000043 m | 0.000004 m |
+| `lagazuoi-backdrop-18km` | 0.0085 m / 0.0000 m | 0.02289 m | 0.00201 m / 0.1288 m | 0.000691 m | 0.000004 m |
+| `ow1-traversal-16km` | 0.0064 m / 0.0000 m | 0.00610 m | 0.00008 m / 0.0052 m | 0.000691 m | 0.000004 m |
+| `ow1-stress-ov2-64km` | 0.4100 m / 0.0060 m | 0.00381 m | 0.00032 m / 0.0206 m | 0.002762 m | 0.000004 m |
+
+Performance headroom (`native-desktop-1080p60`, preserving provenance from
+[world-budgets.md](world-budgets.md#resident-baseline)):
+
+- `ow1-resident-1024m`: GPU `124.2 MB / 384 MiB` (`69.2%` headroom, **measured**),
+  CPU `42.2 MB / 1 GiB` (**measured**). Terrain CPU p99 is over its `0.75 ms`
+  target due to 1,024 per-patch draws (#3597); detail selection itself takes
+  `0.12–0.14 ms`.
+- `ow1-traversal-16km` and `ow1-stress-ov2-64km`: GPU `402 MB / 768 MiB`
+  (`50.1%` headroom, **lower bound** estimate); CPU peak and frame tails are
+  **unknown** until OV1 and OV2 (#3477) measure them.
+
+**PC0 decision: retain flat terrain by default; defer PC1–PC9.**
+All four ordinary and backdrop workloads pass `retain-flat`. Only the
+`65,536 × 65,536 m` stress check fails the tight `1.0 m` planetary-accuracy
+thresholds (`vertical_drop_metres=168.8206`, `up_tilt_degrees=0.4175`,
+`shoreline_height_error_metres=168.8206`, `landmark_displacement_metres=168.8251`,
+horizon hidden `0.068 m` at `40 km` from `120 m` flight altitude, where
+`is_falsely_visible_on_flat` is true). Because the extent is only `1.03%` of
+`R` (`0.59°` span), that profile maps to `bounded-curvature` rather than
+`global`—but no active Ludus World declares that planetary-accuracy requirement
+today. Keep the default planar terrain path unchanged and leave
+[PC1](#world-geometry-and-coordinates) deferred until a named project runs
+this tool with failing declared tolerances.
+
 ## World geometry and coordinates
 
 The proposed World geometry binding [PC1](https://github.com/The-Ludus-Project/Ludus/issues/3498) owns a versioned model, reference

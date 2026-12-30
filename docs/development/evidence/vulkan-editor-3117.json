@@ -1,0 +1,650 @@
+{
+  "exposure": {
+    "captureResults": {
+      "center-high": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10182447,
+        "captureId": "b1c758c448830ac4d294fa798d8ec7a950a8b25f44b8b2649c9652eeb8f09263",
+        "captureMilliseconds": 225,
+        "depthExport": "ResourceId::157",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 385",
+        "depthResource": "ResourceId::385",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::156",
+        "displaySample": [
+          0,
+          188,
+          0
+        ],
+        "displaySha256": "baf390514fd87666ae28725215aa0b2a7d3c79b856b3f2068d286f640d92b09f",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 394",
+        "emissionResource": "ResourceId::394",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "4e576aaad24fb7bccbaa98d4894d63bbc363d1cfe3f8724c51aa1cbd14491626",
+        "graphSha256": "56d0993f5a50f2afb581e02d2b889108f83bc9599f87d33db4121aaeb3535e50",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425604,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::447",
+          "exposure": 2.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "d5e58cf65533a223622417456cadfd988deb7f37c5bf8788c86cfdde9d9b4a7d",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "center-low": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10182319,
+        "captureId": "1a6c7f8c6e6db2934d2902c30b40e90123f02f295a963f8420736065d55ab7bc",
+        "captureMilliseconds": 200,
+        "depthExport": "ResourceId::157",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 385",
+        "depthResource": "ResourceId::385",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::156",
+        "displaySample": [
+          0,
+          156,
+          0
+        ],
+        "displaySha256": "c101e5906d7db83f04db11cef778ddee80d94f6cb269f067b4236189ca28dd3d",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 394",
+        "emissionResource": "ResourceId::394",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "1d9c330891c2e8e6a035a54834908ac2410781f8979b53db23f799fb00d656c8",
+        "graphSha256": "06f3764345a17c806701b90cada9658e2a0df41c1ba8f35abd2a3c01655acb15",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425556,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::447",
+          "exposure": 1.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "818984d241e0d1a6d78d0a7a7a72a71305639cc9d8a937536abc87a8f70014b7",
+        "surface": 1,
+        "world": "patch.world.json"
+      }
+    },
+    "sourceStepping": "requires direct viewer inspection",
+    "viewer": "1.47"
+  },
+  "material": {
+    "captureResults": {
+      "baseline": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10182111,
+        "captureId": "d7c77a2e10bf21e7c902d8699ba29166d992708bea94ce7ecbade6cafdaac9f5",
+        "captureMilliseconds": 240,
+        "depthExport": "ResourceId::162",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::161",
+        "displaySample": [
+          0,
+          156,
+          0
+        ],
+        "displaySha256": "c101e5906d7db83f04db11cef778ddee80d94f6cb269f067b4236189ca28dd3d",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "1d9c330891c2e8e6a035a54834908ac2410781f8979b53db23f799fb00d656c8",
+        "graphSha256": "06f3764345a17c806701b90cada9658e2a0df41c1ba8f35abd2a3c01655acb15",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425633,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 1.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "56cb0371cd0e5ca36836f97433a3a86a6eba158ad35d780df6dec0472b86d083",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "capture-a": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10180142,
+        "captureId": "37ae6cf63889faddbb1b2ff7fb74ec9fea20f44625ed3f5d53dd840a20757357",
+        "captureMilliseconds": 270,
+        "depthExport": "ResourceId::159",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::158",
+        "displaySample": [
+          0,
+          188,
+          0
+        ],
+        "displaySha256": "baf390514fd87666ae28725215aa0b2a7d3c79b856b3f2068d286f640d92b09f",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "4e576aaad24fb7bccbaa98d4894d63bbc363d1cfe3f8724c51aa1cbd14491626",
+        "graphSha256": "56d0993f5a50f2afb581e02d2b889108f83bc9599f87d33db4121aaeb3535e50",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425762,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 2.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "078e16347faa4021def1c63d4a974670d5cfc9e53ad5af6f7ac15abb8121afa5",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "capture-b": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10179776,
+        "captureId": "a3774b4a74a8ec2eeb12b4e5b3cd166dc7953a20b567598fb9d39057ad275169",
+        "captureMilliseconds": 222,
+        "depthExport": "ResourceId::159",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::158",
+        "displaySample": [
+          0,
+          175,
+          0
+        ],
+        "displaySha256": "96d5d3ea2303bfc2c50993e0c74ae3661d1c5ac1fca5d9b8a4d104ca2dd42769",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "1d9c330891c2e8e6a035a54834908ac2410781f8979b53db23f799fb00d656c8",
+        "graphSha256": "06f3764345a17c806701b90cada9658e2a0df41c1ba8f35abd2a3c01655acb15",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.75,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425790,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 1.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "b821b136c4c8e53ce315ab0c283960d4755538d1c803d8ef6a34bb3790dba24d",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "restore-1": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10178505,
+        "captureId": "eb4e000f0aeab79bdf5b6a5b795225a0ebfe88a7da23fe6d115cef02c2ef73c8",
+        "captureMilliseconds": 443,
+        "depthExport": "ResourceId::169",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 394",
+        "depthResource": "ResourceId::394",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::168",
+        "displaySample": [
+          0,
+          156,
+          0
+        ],
+        "displaySha256": "c101e5906d7db83f04db11cef778ddee80d94f6cb269f067b4236189ca28dd3d",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 403",
+        "emissionResource": "ResourceId::403",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "1d9c330891c2e8e6a035a54834908ac2410781f8979b53db23f799fb00d656c8",
+        "graphSha256": "06f3764345a17c806701b90cada9658e2a0df41c1ba8f35abd2a3c01655acb15",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425818,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::456",
+          "exposure": 1.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "6c8afa353184cdfa9021ab9c5d6883accfe94713fcea9a1652cca3bb690a4fea",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "restore-2": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10178921,
+        "captureId": "be2e30efeaeda86988407f4911084d56ef3067b0b79390e422052805198f37f7",
+        "captureMilliseconds": 216,
+        "depthExport": "ResourceId::159",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::158",
+        "displaySample": [
+          0,
+          156,
+          0
+        ],
+        "displaySha256": "c101e5906d7db83f04db11cef778ddee80d94f6cb269f067b4236189ca28dd3d",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "1d9c330891c2e8e6a035a54834908ac2410781f8979b53db23f799fb00d656c8",
+        "graphSha256": "06f3764345a17c806701b90cada9658e2a0df41c1ba8f35abd2a3c01655acb15",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425930,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 1.0,
+          "shaderSha256": "658e08a784a8b9f4be75c67c017cf5668e4b69aea1983dddc39e5524742b6732",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "29a2866af6239552ceabf4cfd7587da00c3291be066c14fc9a9c191a009f8f17",
+        "surface": 1,
+        "world": "patch.world.json"
+      }
+    },
+    "sourceStepping": "requires direct viewer inspection",
+    "viewer": "1.47"
+  },
+  "revisions": {
+    "captureResults": {
+      "first": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10181386,
+        "captureId": "ad04f0eab1bb34efde949486b8d4be90474d9a17ec2569cbd449672949ebf4dc",
+        "captureMilliseconds": 243,
+        "depthExport": "ResourceId::159",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::158",
+        "displaySample": [
+          156,
+          0,
+          0
+        ],
+        "displaySha256": "8f25fefbd6eba5bef56b09810877ae504549a8979b19eb3ca04657d48180f73e",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "3687f80ef15572028ed8ae5c84199d10d300a0525e39247c05343e1805f3557d",
+        "graphSha256": "c0bced606f07b717ee9441df87099fbad1f5eb877768c54a6b6bfce1a5fabd26",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1425959,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 1.0,
+          "shaderSha256": "209765dcd172be5fc41b52f668eb3e3fe924e6d5474bdf7794822ea9e9ee288f",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "3924fbde93ab064266405cdeea4f42fd81ddf12b22377964f2c53b842259ebf9",
+        "surface": 1,
+        "world": "patch.world.json"
+      },
+      "second": {
+        "adapter": "Intel(R) UHD Graphics 620 (WHL GT2)",
+        "backgroundSample": [
+          0,
+          0,
+          0
+        ],
+        "bundleBytes": 10180563,
+        "captureId": "f7c738e9b4948a8c6a9889ed17754038f1a01d975e92becb6d11418563895afb",
+        "captureMilliseconds": 229,
+        "depthExport": "ResourceId::159",
+        "depthExportName": "RenderGraph/Resource/0/Depth",
+        "depthName": "2D Depth Attachment 387",
+        "depthResource": "ResourceId::387",
+        "depthSamples": [
+          [
+            5.884951679036021e-05
+          ],
+          [
+            0.0
+          ]
+        ],
+        "displayName": "RenderGraph/Resource/0",
+        "displayResource": "ResourceId::158",
+        "displaySample": [
+          0,
+          0,
+          156
+        ],
+        "displaySha256": "d319bb54a20b691af1bdf7d4e3fb1a314e48d85c02bb93ddaf3f3b9144948bd2",
+        "driver": "Mesa 26.2.4-1ubuntu1~26.04.1",
+        "emissionName": "2D Color Attachment 396",
+        "emissionResource": "ResourceId::396",
+        "executableSha256": "a29b995186e6f935a77e13066177ebe7bc2960d83ac3f3435a9679698e93c557",
+        "extent": [
+          450,
+          608
+        ],
+        "frame": 2,
+        "generation": "491b1833045499c4a992abc0348f9c08370abc7164e796e1f3b9cd2cbc28cb73",
+        "graphSha256": "493501a78b61ac7fbddabaaec91a95a7414257296d8548eee873607fce5bb2de",
+        "materialEvent": 31,
+        "materialSamples": [
+          [
+            0.0,
+            0.5,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            0.0
+          ]
+        ],
+        "producer": 1426056,
+        "resolveEvent": 53,
+        "resolveParameters": {
+          "buffer": "ResourceId::449",
+          "exposure": 1.0,
+          "shaderSha256": "03951803deed106c0eb07e6f0e559906cd8726351f50f5f111793c3895c421e6",
+          "sourceFiles": 0
+        },
+        "sample": [
+          225,
+          304
+        ],
+        "sdkCapture": "8f97dcc762cc6e43cf04eb49f66f212c682b8a7a9591ba06b1bf4cffb38c4fe5",
+        "surface": 1,
+        "world": "patch.world.json"
+      }
+    },
+    "sourceStepping": "requires direct viewer inspection",
+    "viewer": "1.47"
+  }
+}

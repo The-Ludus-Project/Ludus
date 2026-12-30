@@ -6,13 +6,13 @@
 # this C target; third-party warnings are not treated as errors.
 
 set(LUDUS_MINIAUDIO_EXPECTED_SHA256
-    "7e4f3f13c8fe66df2080ac3dd12a89193e3c2463cb7f067c798abd7331cd8ee6")
+    "6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e")
 set(LUDUS_MINIAUDIO_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/miniaudio.h")
 
 if(NOT EXISTS "${LUDUS_MINIAUDIO_SOURCE}")
     message(FATAL_ERROR
         "miniaudio source cache is missing: ${LUDUS_MINIAUDIO_SOURCE}\n"
-        "Restore the locked source (0.11.23, sha256 ${LUDUS_MINIAUDIO_EXPECTED_SHA256}). "
+        "Restore the locked source (0.11.26, sha256 ${LUDUS_MINIAUDIO_EXPECTED_SHA256}). "
         "No download occurs during build/configure; see third_party/miniaudio/SOURCE-LOCK.json.")
 endif()
 
@@ -22,10 +22,10 @@ if(NOT LUDUS_MINIAUDIO_ACTUAL_SHA256 STREQUAL LUDUS_MINIAUDIO_EXPECTED_SHA256)
         "miniaudio source hash mismatch.\n"
         "  expected ${LUDUS_MINIAUDIO_EXPECTED_SHA256}\n"
         "  actual   ${LUDUS_MINIAUDIO_ACTUAL_SHA256}\n"
-        "The vendored miniaudio.h does not match the pinned 0.11.23 lock. "
+        "The vendored miniaudio.h does not match the pinned 0.11.26 lock. "
         "Restore the exact locked bytes (see SOURCE-LOCK.json).")
 endif()
-message(STATUS "miniaudio 0.11.23 source verified (sha256 ${LUDUS_MINIAUDIO_ACTUAL_SHA256})")
+message(STATUS "miniaudio 0.11.26 source verified (sha256 ${LUDUS_MINIAUDIO_ACTUAL_SHA256})")
 
 # Enable the C language only for this directory's targets. The root project
 # declares CXX only; integrating a pinned C dependency is a deliberate, scoped

@@ -65,6 +65,17 @@ LoadSavedProjectWorld(const QString& root, const QString& relativeWorld, WorldDo
                                              QStringList* warningsOrNull = nullptr,
                                              const QByteArray& cookedBehaviorPackage = {});
 
+/// Headless equivalent for an applied project World draft stored at draftPath. All paths except relativeWorld are
+/// native. Refuses a symlink or oversized draft file.
+[[nodiscard]] bool PrepareDraftPlayableWorld(const QString& root,
+                                             const QString& relativeWorld,
+                                             const QString& draftPath,
+                                             const QString& renderer,
+                                             const QString& destination,
+                                             QString& outError,
+                                             QStringList* warningsOrNull = nullptr,
+                                             const QByteArray& cookedBehaviorPackage = {});
+
 /// Compose a World's cooked render scene in memory, as ExportCookedWorldScene writes it: World extraction without
 /// lighting composition, SceneCook import assembly and RenderScene::Merge. Reads only trusted local project inputs.
 /// @param cameraOrNull When nonnull, a level `camera` object ({eye, target, up, fov}) that replaces the World's start

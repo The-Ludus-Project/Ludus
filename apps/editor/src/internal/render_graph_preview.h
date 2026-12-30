@@ -40,6 +40,7 @@
 
 namespace ludus::editor
 {
+struct CpuGraphImage;
 /// Work admitted by a graph preview tick. In-flight frames are always serviced.
 enum class RenderGraphPreviewWork : foundation::uint8
 {
@@ -265,6 +266,10 @@ public:
     /// Replace the World Data of every external input. The shown frame keeps the records it was drawn with until a
     /// newer version is uploaded and compatible; WorldDataReady then asks for a new extraction or camera revision. An
     /// input that is left out reads an empty set. The records survive a device change.
+    /// Call it before SetExtraction when both describe a changed World: an extraction with another ContentRevision is
+    /// drawn only together with these records. A freeze or step keeps the records it started with.
+    /// @param hasFailedReplacement Whether an input has no valid records for the changed World, so that its set still
+    /// describes the previous one. The last complete image then stays until the next call.
     void SetWorldData(const QVector<WorldDataRecordSet>& records, bool hasFailedReplacement = false);
     /// What the shown frame read for one input, and why it does not read the newest version.
     [[nodiscard]] WorldDataRenderState GetWorldDataState(const QString& input) const;
@@ -293,6 +298,11 @@ public:
     [[nodiscard]] QSize GetTargetSize() const noexcept;
     /// Stop new submissions at a frame boundary. Work already submitted still drains.
     void SetPaused(bool isPaused);
+    /// Publish the paused CPU image and its raw attachments without changing the live GPU generation.
+    void PresentCpuStep(const CpuGraphImage& image,
+                        const GraphFrameOrigin& origin,
+                        const graphics::renderer::ViewDescription& view);
+    [[nodiscard]] bool HasCpuStep() const noexcept;
     [[nodiscard]] bool IsPaused() const noexcept;
     /// Request one submission, waiting for the selected generation and World revision to become drawable.
     /// Returns false outside pause, while a frame is in flight or if the request cannot run.

@@ -98,20 +98,40 @@ using foundation::usize;
         .arg(place);
 }
 
-[[nodiscard]] QString DescribeRule(const procedural::HabitatPlan& plan, const procedural::HabitatRuleSummary& rule)
+/// The recipe's source of a planned rule.
+[[nodiscard]] const procedural::HabitatSiteRule& FindRuleSource(const HabitatPlanningResult& result,
+                                                                const procedural::HabitatRuleSummary& rule)
 {
+    const foundation::Array<procedural::HabitatSiteRule>& sources =
+        result.Planner.GetRecipe().Species[rule.Species].Sites;
+    usize index = 0;
+    while (index + 1 < sources.GetSize() && sources[index].Id.GetView() != rule.Id.GetView())
+    {
+        ++index;
+    }
+    return sources[index];
+}
+
+[[nodiscard]] QString DescribeRule(const HabitatPlanningResult& result, const procedural::HabitatRuleSummary& rule)
+{
+    const procedural::HabitatPlan& plan = result.Plan;
     const QString name = QStringLiteral("%1 (%2)").arg(ToQString(rule.Id.GetView()),
                                                        ToQString(procedural::GetHabitatSiteKindName(rule.Kind)));
     if (rule.AuthoredSites + rule.ProposedSites > 0)
     {
-        return QStringLiteral("%1: %2 authored and %3 proposed sites; %4 removed, %5 too close to a better site, %6 "
-                              "over the maximum.%7")
+        // Spacing also rejects ground that scores as well as the site it is near, or better than an authored one, so
+        // name the authored limits rather than rank the two.
+        const procedural::HabitatSiteRule& source = FindRuleSource(result, rule);
+        return QStringLiteral("%1: %2 authored and %3 proposed sites; %4 removed, %5 closer than spacing_metres (%6 m) "
+                              "to a site already placed, %7 over maximum_sites (%8).%9")
             .arg(name)
             .arg(rule.AuthoredSites)
             .arg(rule.ProposedSites)
             .arg(rule.RemovedSites)
             .arg(rule.TooCloseCandidates)
+            .arg(source.SpacingMetres)
             .arg(rule.OverLimitCandidates)
+            .arg(source.MaximumSites)
             .arg(DescribeLimits(rule.Ground));
     }
     if (rule.Ground.SuitableNodes > 0)
@@ -292,7 +312,7 @@ QList<HabitatReportLine> DescribeHabitat(const HabitatPlanningResult& result, us
         {
             continue;
         }
-        add(HabitatReportSubject::Summary, 0, DescribeRule(plan, plan.GetRules()[rule]));
+        add(HabitatReportSubject::Summary, 0, DescribeRule(result, plan.GetRules()[rule]));
         for (usize site = 0; site < plan.GetSites().GetSize(); ++site)
         {
             if (plan.GetSites()[site].Rule == rule)

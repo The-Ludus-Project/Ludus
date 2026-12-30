@@ -289,7 +289,11 @@ Status PackGpuScene(const ReferenceJob& job,
     const uint64 environmentWide = luminairesWide + LUDUS_GPU_PREVIEW_LUMINAIRE_HEADER_WORDS +
                                    uint64(job.LuminaireCount) * LUDUS_GPU_PREVIEW_LUMINAIRE_WORDS;
     const uint64 programsWide =
-        environmentWide + (job.EnvironmentOrNull != nullptr ? 1 + job.EnvironmentOrNull->Pixels.GetSize() : 0);
+        environmentWide +
+        (job.EnvironmentOrNull != nullptr
+             ? LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS + job.EnvironmentOrNull->Pixels.GetSize() +
+                   uint64(job.EnvironmentOrNull->SamplingRows.GetSize()) * LUDUS_GPU_PREVIEW_ENVIRONMENT_ROW_WORDS
+             : 0);
     uint64 programWords = 0;
     for (usize i = 0; i < scene.InstanceCount; ++i)
     {
@@ -304,7 +308,16 @@ Status PackGpuScene(const ReferenceJob& job,
     // A Voxel kernel can also render a scene with no grids. It reads a zero-count descriptor there. The same word leads
     // to the bounded fields, and holds zero for a scene without them.
     const usize voxelWords = math::Max(job.VoxelWords.GetSize(), usize{1});
-    const uint64 sizeWide = voxelsWide + voxelWords + job.FieldWords.GetSize();
+    // Append finite sides after the existing directories. No offsets in older scenes change.
+    const uint64 contoursWide = voxelsWide + voxelWords + job.FieldWords.GetSize();
+    uint64 sizeWide = contoursWide;
+    for (const internal::ReferenceAnalyticSurface& analytic : job.AnalyticSurfaces)
+    {
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            sizeWide += analytic.Surface.Mask.SegmentCount;
+        }
+    }
     if (sizeWide > ~uint32{0})
     {
         return Status::CapacityExceeded;
@@ -634,11 +647,24 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         data[static_cast<usize>(voxelsWide) + voxelWords + i] = job.FieldWords[i];
     }
+    uint32 segmentWord = static_cast<uint32>(contoursWide);
     for (usize i = 0; i < job.AnalyticSurfaces.GetSize(); ++i)
     {
-        PackGpuAnalyticSurface(job.AnalyticSurfaces[i],
-                               data.GetData() + static_cast<usize>(analyticsWide) +
-                                   i * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS);
+        math::Vector4* words =
+            data.GetData() + static_cast<usize>(analyticsWide) + i * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
+        PackGpuAnalyticSurface(job.AnalyticSurfaces[i], words);
+        const AnalyticSurface& surface = job.AnalyticSurfaces[i].Surface;
+        if (surface.Kind == AnalyticSurfaceKind::PlanarMask && surface.Mask.SegmentCount != 0)
+        {
+            words[0].W = GpuBits(segmentWord);
+            words[1].W = GpuBits(surface.Mask.SegmentCount);
+            words[2].W = surface.Mask.IsOccupiedAtInfinity == true ? 1.0F : 0.0F;
+            for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+            {
+                const content::scene_format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                data[segmentWord++] = {edge.BeginU, edge.BeginV, edge.EndU, edge.EndV};
+            }
+        }
     }
     for (usize i = 0; i < job.LuminaireCount; ++i)
     {
@@ -667,14 +693,31 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         const internal::EnvironmentData& environment = *job.EnvironmentOrNull;
         const usize start = static_cast<usize>(environmentWide);
-        data[start] = {GpuBits(environment.Width), GpuBits(environment.Height), 0, 0};
+        const usize rowCount = environment.SamplingRows.GetSize();
+        data[start] = {GpuBits(environment.Width),
+                       GpuBits(environment.Height),
+                       GpuBits(static_cast<uint32>(rowCount)),
+                       0};
+        const usize firstTexel = start + LUDUS_GPU_PREVIEW_ENVIRONMENT_HEADER_WORDS;
         for (usize pixel = 0; pixel < environment.Pixels.GetSize(); ++pixel)
         {
-            data[start + 1 + pixel] = environment.Pixels[pixel];
-            data[start + 1 + pixel].W =
-                environment.Weight > 0
-                    ? static_cast<float32>(environment.Distribution[pixel] / environment.Weight)
-                    : static_cast<float32>(pixel + 1) / static_cast<float32>(environment.Pixels.GetSize());
+            data[firstTexel + pixel] = environment.Pixels[pixel];
+            if (rowCount == 0)
+            {
+                data[firstTexel + pixel].W =
+                    environment.Weight > 0
+                        ? static_cast<float32>(environment.Distribution[pixel] / environment.Weight)
+                        : static_cast<float32>(pixel + 1) / static_cast<float32>(environment.Pixels.GetSize());
+            }
+        }
+        const usize firstRow = firstTexel + environment.Pixels.GetSize();
+        for (usize row = 0; row < rowCount; ++row)
+        {
+            const internal::EnvironmentSamplingRow& source = environment.SamplingRows[row];
+            data[firstRow + row * LUDUS_GPU_PREVIEW_ENVIRONMENT_ROW_WORDS] = {source.TexelSolidAngle,
+                                                                              0,
+                                                                              0,
+                                                                              static_cast<float32>(source.EndTicket)};
         }
         outUniform.SurfaceLayout[FOURTH_COMPONENT] =
             static_cast<uint32>(environmentWide) + 1; // Zero denotes absent; offset zero remains representable.
@@ -1199,7 +1242,7 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
     }
     if (inoutJob.Info.Pending)
     {
-        const Status status = rhi::GetStatus(device, inoutJob.Frames[inoutJob.PendingFrame].Producer);
+        const Status status = inoutJob.Output.PollSubmission();
         if (status == Status::Pending)
         {
             return status;
@@ -1211,9 +1254,6 @@ Status PollGpuJob(rhi::DeviceHandle device, GpuPreviewState& inoutState, GpuPrev
         }
         inoutJob.Info.Pending = false;
         ++inoutJob.Info.CompletedSamples;
-        inoutJob.LatestFrame = inoutJob.PendingFrame;
-        inoutJob.HasImage = true;
-        inoutJob.Frames[inoutJob.LatestFrame].Samples = inoutJob.Info.CompletedSamples;
         inoutJob.Info.Complete = inoutJob.Info.CompletedSamples == inoutJob.Info.TargetSamples;
     }
     return Status::Ready;
@@ -1443,13 +1483,8 @@ void Renderer::State::DropGpuPreview(usize slot) noexcept
     for (internal::GpuFrameRecord& frame : job.Frames)
     {
         static_cast<void>(rhi::Destroy(Device, frame.Texture));
-        frame.Owned = false;
-        frame.Producer = {};
-        if (frame.Generation != LAST_ID)
-        {
-            ++frame.Generation;
-        }
     }
+    job.Output.WithdrawImages();
     GpuPreview->GpuBytes -= job.GpuBytes;
     job.GpuBytes = 0;
     job.ComputeBindingsCreated = job.ImageBindingsCreated = false;
@@ -1464,7 +1499,7 @@ void Renderer::State::RetireGpuPreviews() noexcept
     for (usize i = 0; i < internal::GPU_PREVIEW_JOB_COUNT; ++i)
     {
         GpuPreviewRecord& job = GpuPreview->Jobs[i];
-        if (job.Used && job.Owned == false && job.Frames[0].Owned == false && job.Frames[1].Owned == false)
+        if (job.Used == true && job.Owned == false && job.Output.HasLease() == false)
         {
             const Status status = PollGpuJob(Device, *GpuPreview, job);
             if (status != Status::Pending && status != Status::NotReady)
@@ -1795,6 +1830,10 @@ Status Renderer::EnableGpuPreview(const rhi::RasterShaderDescription& compute,
     core::UniquePtr<GpuPreviewState> state(allocation);
     state->Options = options;
     state->HasPersistentBuffers = hasPersistentBuffers;
+    for (GpuPreviewRecord& job : state->Jobs)
+    {
+        job.Output = rhi::FrameProducer(mState->Device);
+    }
     state->ExternalInputCount = externalInputCount;
     state->NativeRecordBytes = nativeRecordBytes;
     state->HasNativeRayQueries = hasNativeRayQueries;
@@ -2723,7 +2762,6 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
     job.Used = job.Owned = true;
     job.Setup = Status::Pending;
     job.Info = {};
-    job.HasImage = false;
     if (isSceneShared == true)
     {
         state.Scenes[sharedScene].References += 1;
@@ -2975,7 +3013,6 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         return Status::OutOfMemory;
     }
     job.Info = {};
-    job.HasImage = false;
     job.GpuBytes = gpuBytes - sceneUploadBytes;
     state.GpuBytes += gpuBytes;
     job.DataBytes = dataBytes;
@@ -3439,18 +3476,11 @@ Status Renderer::AdvanceGpuPreview(renderer::GpuPreview handle,
     {
         return Status::InvalidState;
     }
-    uint32 frame = job->HasImage ? 1 - job->LatestFrame : 0;
-    if (job->Frames[frame].Owned || job->Frames[frame].Generation == LAST_ID)
+    uint32 frame = 0;
+    status = job->Output.SelectSlot(frame);
+    if (status != Status::Ready)
     {
-        frame = 1 - frame;
-    }
-    if (job->Frames[frame].Owned)
-    {
-        return Status::NotReady;
-    }
-    if (job->Frames[frame].Generation == LAST_ID)
-    {
-        return Status::IdentityExhausted;
+        return status;
     }
     rhi::OrderedGraph graph;
     status = internal::BuildGpuGraph(mState->Device, state, *job, frame, graph);
@@ -3463,14 +3493,11 @@ Status Renderer::AdvanceGpuPreview(renderer::GpuPreview handle,
     {
         return status;
     }
-    job->PendingFrame = frame;
-    job->Frames[frame].Producer = outCompletion;
+    status = job->Output.RecordSubmission(frame, outCompletion);
+    LUDUS_ASSERT(status == Status::Ready, "The job selected this slot for the submission");
+    job->Frames[frame].Samples = job->Info.CompletedSamples + 1;
     job->Info.Pending = true;
-    if (job->HasImage && job->LatestFrame == frame)
-    {
-        job->HasImage = false;
-    }
-    return Status::Ready;
+    return status;
 }
 Status Renderer::GetGpuPreviewInfo(renderer::GpuPreview handle, GpuPreviewInfo& output) noexcept
 {
@@ -3524,19 +3551,17 @@ Renderer::AcquireGpuPreviewFrame(renderer::GpuPreview handle, GpuPreviewFrame& f
     {
         return status;
     }
-    if (job->HasImage == false || job->Frames[job->LatestFrame].Owned)
+    rhi::FrameLease lease;
+    rhi::SubmissionToken producer;
+    const Status acquired = job->Output.Acquire(lease, producer);
+    if (acquired != Status::Ready)
     {
-        return Status::NotReady;
+        return acquired;
     }
-    internal::GpuFrameRecord& image = job->Frames[job->LatestFrame];
-    if (image.Generation == LAST_ID)
-    {
-        return Status::IdentityExhausted;
-    }
-    image.Owned = true;
-    frame =
-        Access::Make<GpuPreviewFrame>({mState->Owner, image.Generation, Access::Slot(handle) * 2 + job->LatestFrame});
-    output = {image.Texture, image.Producer, job->Width, job->Height, image.Samples};
+    const internal::GpuFrameRecord& image = job->Frames[lease.Slot];
+    frame = Access::Make<GpuPreviewFrame>(
+        {mState->Owner, lease.Generation, Access::Slot(handle) * rhi::FrameProducer::SLOT_COUNT + lease.Slot});
+    output = {image.Texture, producer, job->Width, job->Height, image.Samples};
     return Status::Ready;
 }
 Status Renderer::Release(renderer::GpuPreview& handle) noexcept
@@ -3573,18 +3598,21 @@ Status Renderer::Release(GpuPreviewFrame& handle) noexcept
         return admission;
     }
     const usize slot = Access::Slot(handle);
-    if (Access::Owner(handle) != mState->Owner || slot >= internal::GPU_PREVIEW_JOB_COUNT * 2)
+    if (Access::Owner(handle) != mState->Owner ||
+        slot >= internal::GPU_PREVIEW_JOB_COUNT * rhi::FrameProducer::SLOT_COUNT)
     {
         return Status::InvalidHandle;
     }
-    GpuPreviewRecord& job = mState->GpuPreview->Jobs[slot / 2];
-    internal::GpuFrameRecord& frame = job.Frames[slot % 2];
-    if (job.Used == false || frame.Owned == false || frame.Generation != Access::Generation(handle))
+    GpuPreviewRecord& job = mState->GpuPreview->Jobs[slot / rhi::FrameProducer::SLOT_COUNT];
+    const Status released = job.Output.Release(
     {
-        return Status::InvalidHandle;
+        .Slot = static_cast<uint32>(slot % rhi::FrameProducer::SLOT_COUNT),
+        .Generation = Access::Generation(handle),
+    });
+    if (released != Status::Ready)
+    {
+        return released;
     }
-    frame.Owned = false;
-    ++frame.Generation;
     handle = {};
     mState->RetireGpuPreviews();
     return Status::Ready;
