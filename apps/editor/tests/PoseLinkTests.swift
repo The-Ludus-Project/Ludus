@@ -1,5 +1,6 @@
 import Foundation
 import Network
+@testable import LudusPoseHost
 
 @main
 struct PoseTests {
@@ -24,7 +25,7 @@ struct PoseTests {
             let now = PosePolicy.now()
             let seconds = Double(now - start) / Double(PosePolicy.microseconds)
             let x = Float(sin(seconds * .pi / 2))
-            return Measurement(origin: 1, captureUs: now, position: [x, 0, 0], rotation: [0, 0, 0, 1])
+            return PoseMeasurement(origin: 1, captureUs: now, position: [x, 0, 0], rotation: [0, 0, 0, 1])
         }
         sender.pair(address: "127.0.0.1:" + port, key: key)
         wait("Editor approval") { sender.phase == .approved }
@@ -41,7 +42,7 @@ struct PoseTests {
         }
         let age: UInt64 = 100_000
         var gate = PoseAdmission()
-        let sample = Measurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])
+        let sample = PoseMeasurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])
         var request = PoseRequest(generation: 1, sequence: 1, sentUs: 200_000)
         var reply = PoseReply(request: request, deviceUs: 100_000, measurement: sample)
         func evaluate() -> PoseAdmission.Result {

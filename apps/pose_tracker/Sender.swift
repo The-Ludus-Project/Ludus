@@ -1,5 +1,8 @@
 import Foundation
 import Network
+#if LUDUS_POSE_LINK_TESTS
+@testable import LudusPoseHost
+#endif
 
 // No background queue of frames. Only a new local Start can arm the current
 // authenticated connection. Camera permission and host approval alone cannot.
@@ -12,7 +15,7 @@ final class PoseSender {
     private(set) var recipient = ""
     private(set) var message = "Sharing stopped"
     var changed: () -> Void = {}
-    var sample: () -> Measurement? = { nil }
+    var sample: () -> PoseMeasurement? = { nil }
     private var link: PoseLink?
     private var grant: PoseRequest?
     private var lastPoll: UInt64 = 0

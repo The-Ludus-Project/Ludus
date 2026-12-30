@@ -10,7 +10,7 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
     private let sender = PoseSender()
     private var session: ARSession?
     private var origin: UInt64 = 0
-    private var latest: Measurement?
+    private var latest: PoseMeasurement?
     private var permissionRequest: UUID?
     @Published private(set) var phase = PoseSender.Phase.stopped
     @Published private(set) var recipient = ""
@@ -94,10 +94,10 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
         let transform = frame.camera.transform
         let position = transform.columns.3
         if latest == nil { guidance = "Tracking ready · Calibrate or resume on the Mac." }
-        latest = Measurement(origin: origin,
-                             captureUs: UInt64(frame.timestamp * Double(PosePolicy.microseconds)),
-                             position: [position.x, position.y, position.z],
-                             rotation: simd_quatf(transform).vector)
+        latest = PoseMeasurement(origin: origin,
+                                 captureUs: UInt64(frame.timestamp * Double(PosePolicy.microseconds)),
+                                 position: [position.x, position.y, position.z],
+                                 rotation: simd_quatf(transform).vector)
     }
 
     func sessionWasInterrupted(_ session: ARSession) {

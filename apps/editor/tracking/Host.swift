@@ -3,7 +3,7 @@ import Network
 import simd
 
 struct TimedPose {
-    let measurement: Measurement
+    let measurement: PoseMeasurement
     let sequence: UInt64
     let captureUs: UInt64
     let uncertaintyUs: UInt64
@@ -60,8 +60,8 @@ final class PoseHost {
     let generation = UInt64.random(in: 1...UInt64.max)
     private let queue: DispatchQueue
     private let maximumAge: UInt64
-    private var lastRead: Measurement?
-    private var mark: Measurement?
+    private var lastRead: PoseMeasurement?
+    private var mark: PoseMeasurement?
     private var ages: [UInt64] = []
     private var nextAge = 0
     private static let capacity = 300

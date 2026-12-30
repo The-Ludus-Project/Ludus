@@ -46,7 +46,7 @@ struct PoseRequest: Codable, Equatable {
     var sentUs: UInt64
 }
 
-struct Measurement: Codable {
+struct PoseMeasurement: Codable {
     var origin: UInt64
     var captureUs: UInt64
     var position: SIMD3<Float>
@@ -63,7 +63,7 @@ struct PoseReply: Codable {
     var request: PoseRequest
     var deviceUs: UInt64
     // Absence reports loss or limited tracking, never a synthetic identity pose.
-    var measurement: Measurement?
+    var measurement: PoseMeasurement?
 }
 
 final class PoseLink {
