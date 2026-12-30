@@ -61,7 +61,8 @@ to find the surfaces that use each slot.
 
 The interactive viewport uses raster rendering so the shadow responds as you
 edit. The [raster capture](images/light-court-raster.png) shows the same start
-view at 1440 × 960 with the default editor graph on Metal and the grid hidden.
+view at 1440 × 960 with the default graph on Vulkan (Mesa llvmpipe) and the
+grid hidden.
 To capture bounce light and material reflections at the same camera, open
 **Reference…** in the viewport toolbar and select **RT1 reference** as the **Source**.
 
