@@ -2721,6 +2721,13 @@ constexpr usize EMISSION_MEAN_SAMPLE_BUDGET = usize{8} * 1024;
 constexpr float64 SEQUENCE_STEP_AB = 0.7548776662466927;
 constexpr float64 SEQUENCE_STEP_AC = 0.5698402909980532;
 
+/// One image axis: its texel count and how the renderer's sampler addresses it.
+struct TexelAxis final
+{
+    int32 Extent = 0;
+    bool ShouldRepeat = false;
+};
+
 /// The two texels that linear filtering blends along one image axis.
 struct TexelSpan final
 {
@@ -2735,15 +2742,24 @@ struct TexelSpan final
 }
 
 /// Texels around a finite texture coordinate, repeated or clamped at the borders like the renderer's linear sampler.
-[[nodiscard]] TexelSpan GetTexelSpan(float64 coordinate, int32 extent, bool shouldRepeat) noexcept
+[[nodiscard]] TexelSpan GetTexelSpan(float64 coordinate, const TexelAxis& axis) noexcept
 {
-    const float64 wrapped = shouldRepeat == true ? ComputeFraction(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
-    const float64 position = wrapped * static_cast<float64>(extent) - 0.5; // Texel centres are whole numbers.
+    const float64 wrapped = axis.ShouldRepeat == true ? ComputeFraction(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
+    const float64 position = wrapped * static_cast<float64>(axis.Extent) - 0.5; // Texel centres are whole numbers.
     const int32 first = static_cast<int32>(math::Floor(position));
+    const int32 last = axis.Extent - 1;
     TexelSpan span;
     span.SecondWeight = position - static_cast<float64>(first);
-    span.First = first >= 0 ? first : (shouldRepeat == true ? extent - 1 : 0);
-    span.Second = first + 1 < extent ? first + 1 : (shouldRepeat == true ? 0 : extent - 1);
+    span.First = first;
+    span.Second = first + 1;
+    if (first < 0)
+    {
+        span.First = axis.ShouldRepeat == true ? last : 0;
+    }
+    if (first >= last)
+    {
+        span.Second = axis.ShouldRepeat == true ? 0 : last;
+    }
     return span;
 }
 } // namespace
@@ -2776,10 +2792,11 @@ math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObje
         const float32 value = static_cast<float32>(code) / MAX_CHANNEL_CODE;
         decoded[code] = static_cast<float64>(texture.IsLinear == true ? value : math::DecodeSrgb(value));
     }
-    const int32 width = texture.Pixels.width();
-    const int32 height = texture.Pixels.height();
-    const float64 divisionLimit =
-        math::Max(1.0, math::Floor(math::Sqrt(static_cast<float64>(EMISSION_MEAN_SAMPLE_BUDGET / triangleCount))));
+    const TexelAxis widthAxis{ .Extent = texture.Pixels.width(), .ShouldRepeat = surface.Repeat };
+    const TexelAxis heightAxis{ .Extent = texture.Pixels.height(), .ShouldRepeat = surface.Repeat };
+    const float64 samplesPerTriangle =
+        static_cast<float64>(EMISSION_MEAN_SAMPLE_BUDGET) / static_cast<float64>(triangleCount);
+    const float64 divisionLimit = math::Max(1.0, math::Floor(math::Sqrt(samplesPerTriangle)));
     math::Vector3d weighted{};
     float64 totalAreaWorld = 0;
     usize sequenceIndex = 0;
@@ -2806,9 +2823,9 @@ math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObje
         const math::Vector2 uvAc = uvs[c] - uvA;
         const float64 extentTexels =
             math::Max(math::Max(math::Abs(static_cast<float64>(uvAb.X)), math::Abs(static_cast<float64>(uvAc.X))) *
-                          static_cast<float64>(width),
+                          static_cast<float64>(widthAxis.Extent),
                       math::Max(math::Abs(static_cast<float64>(uvAb.Y)), math::Abs(static_cast<float64>(uvAc.Y))) *
-                          static_cast<float64>(height));
+                          static_cast<float64>(heightAxis.Extent));
         if (math::IsFinite(uvA) == false || math::IsFinite(uvAb) == false || math::IsFinite(uvAc) == false)
         {
             continue; // A non-finite coordinate names no texel.
@@ -2819,12 +2836,10 @@ math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObje
         const auto addSample = [&](float64 alongAb, float64 alongAc) {
             const TexelSpan x = GetTexelSpan(static_cast<float64>(uvA.X) + static_cast<float64>(uvAb.X) * alongAb +
                                                  static_cast<float64>(uvAc.X) * alongAc,
-                                             width,
-                                             surface.Repeat);
+                                             widthAxis);
             const TexelSpan y = GetTexelSpan(static_cast<float64>(uvA.Y) + static_cast<float64>(uvAb.Y) * alongAb +
                                                  static_cast<float64>(uvAc.Y) * alongAc,
-                                             height,
-                                             surface.Repeat);
+                                             heightAxis);
             const auto blendRow = [&](int32 row) -> math::Vector3d {
                 const uint8* line = texture.Pixels.constScanLine(row);
                 const uint8* first = line + static_cast<usize>(x.First) * format::TEXEL_BYTES;
