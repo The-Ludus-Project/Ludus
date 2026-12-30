@@ -1183,6 +1183,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
+    src/world_play_voxel.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_transform_parent.cpp

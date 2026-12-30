@@ -206,6 +206,7 @@ public:
         SpawnOutOfRange,
         InvalidDimensions,   ///< Dimensions are nonfinite, outside the collision limits, or violate stance constraints.
         InvalidJumpSettings, ///< Jump settings are nonfinite or outside their documented ranges.
+        BodyObstructed,      ///< Replacement geometry of ReplaceGroups would overlap the placed body.
     };
 
     /// Compute the upright collision box in world metres for an eye position and valid dimensions.
@@ -266,6 +267,25 @@ public:
     /// @return False, with collision unchanged, for an unknown group, invalid pose, or when the posed group would
     /// overlap the placed body.
     [[nodiscard]] bool SetGroupPose(foundation::uint32 group, const ColliderGroupPose& pose) noexcept;
+    /// Replace the geometry of several collider groups at once, for example the chunks of an edited voxel grid.
+    ///
+    /// Every listed group receives the instances that name it; a listed group without instances loses its geometry.
+    /// Unknown groups are added, also after every group has lost its geometry. Other groups, group poses, enabled
+    /// states, the body's pose, velocity and pending input stay. The height below which a fall returns to the spawn
+    /// never rises, so removing low geometry lets the body fall instead of moving it.
+    /// @param groups Nonzero groups to replace, each listed once.
+    /// @param instances Geometry of those groups, borrowed for this call.
+    /// @return Ready; BodyObstructed when a new surface would overlap the placed body; NoGeometry before a successful
+    /// cook; or GeometryUnavailable, GeometryTooLarge or GeometryOutOfRange as for Cook, with GeometryUnavailable also
+    /// for a zero group or an instance of a group that is not listed. Collision is unchanged on failure.
+    [[nodiscard]] StartStatus ReplaceGroups(foundation::BorrowedView<const foundation::uint32> groups,
+                                            foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    /// Report the placed body's collision box.
+    /// @param outCenterWorld Receives the box centre in world metres. Unchanged on false.
+    /// @param outHalfExtentsMetres Receives half the box size along each world axis. Unchanged on false.
+    /// @return False if the player is unplaced.
+    [[nodiscard]] bool GetBodyBox(foundation::math::Vector3d& outCenterWorld,
+                                  foundation::math::Vector3d& outHalfExtentsMetres) const noexcept;
     /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
     void Reset() noexcept;
     /// Preview the assisted step from the accepted pose with the supplied current game eligibility.

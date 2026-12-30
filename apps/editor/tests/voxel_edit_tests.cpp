@@ -263,7 +263,8 @@ TEST_CASE("A live voxel walk rejects occupied cells before history and falls wit
     RenderScene scene;
     scene.StaticColliderEntityIds.insert(key);
     REQUIRE(session.ApplyToRenderScene({}, scene, error) == true);
-    REQUIRE(scene.Objects.size() == 4);
+    // One mesh per palette material, over four chunks.
+    REQUIRE(scene.Objects.size() == 1);
     RenderPreview preview;
     REQUIRE(preview.SetScene(scene) == true);
     WorldVoxelPanel panel;
