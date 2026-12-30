@@ -2274,6 +2274,12 @@ record the departures.
 
 ### Typed shader extension points (proposed)
 
+Today the [triangle query binding](../development/render-graph-authoring.md#bind-triangle-query-providers)
+implements the exclusive traversal case. The [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
+extend this design to project sampling policies and per-representation
+collections. Keep graph dependencies visible to the planner even when the
+compiler inlines a provider.
+
 A graph connection supplies a resource or orders invocations. A shader
 extension point substitutes code **inside** an authored program. Keep these
 two operations separate in the manifest and the editor. Ludus already has
