@@ -1737,7 +1737,9 @@ extern slang
     /// World position of one sample of a cell. Sample 0 is the cell's centre.
     float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
     bool HasOmittedDetectorEdges(in uint32 header);
-    /// Add one unique, previously unselected half-plane to a mask initially zero. Failure keeps the mask.
+    /// Select one unique unbounded half-plane or planar mask edge in this scene by its three World vectors.
+    /// Allow 1 micrometre in origin and 0.00001 in each unit axis. Start with zero for each scene.
+    /// Missing, ambiguous or repeated edges fail without changing the mask.
     bool TrySelectDetectorKnife(in SceneContext scene, in float32x3 originWorld, in float32x3 directionWorld,
                                 in float32x3 coveredDirectionWorld, inout uint32 inoutEdgeMask);
     /// As MeasureSceneDetectorPoint with a diffraction bit per boundary in surface then local boundary order.
