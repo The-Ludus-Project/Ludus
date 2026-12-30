@@ -1694,6 +1694,7 @@ TEST_CASE("A failed change of an identified mesh keeps the drawable scene", "[re
         CHECK(rhi::reference::BufferWrites == 0);
         fixture.HasIndexStorage = true;
         fixture.HasPositionStorage = true;
+        ++fixture.Revisions.Geometry;
         REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
         CHECK(fixture.HasCurrentCopy() == true);
     }

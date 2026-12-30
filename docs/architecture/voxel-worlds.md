@@ -329,21 +329,29 @@ compute the bounds of all vertices and upload each changed mesh whole. Now the g
 each draw mesh an identity and reports the runs of vertices and indices that changed. The
 renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-authoring.md#change-part-of-a-mesh).
 
-The time of `Renderer.Update` for each edit, as median / 95th percentile in ms:
+The time of `Renderer.Update` for each edit, in ms:
 
-| Grid and edits | Before | After |
-| --- | --- | --- |
-| Courtyard, repeating | 20.0 / 23.7 | 5.8 / 12.1 |
-| Courtyard, never repeating | 16.9 / 21.3 | 8.5 / 11.5 |
-| Tiled 2 × 2, repeating | 57.9 / 81.5 | 14.3 / 20.3 |
-| Tiled 2 × 2, never repeating | 55.5 / 89.7 | 13.9 / 17.8 |
+| Grid and edits | Median, before | Median, after | 95th percentile, before | 95th percentile, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 8.1 to 9.3 | 2.4 to 3.5 | 9.1 to 12.6 | **3.1 to 4.8** |
+| Courtyard, never repeating | 7.4 to 8.1 | 2.4 to 2.5 | 9.3 to 11.6 | **3.2 to 3.4** |
+| Tiled 2 × 2, repeating | 27.4 to 32.9 | 4.3 to 5.7 | 37.9 to 49.3 | **7.3 to 11.0** |
+| Tiled 2 × 2, never repeating | 28.7 to 32.7 | 4.4 to 6.1 | 40.4 to 49.8 | **7.0 to 8.4** |
 
-**These times are provisional.** They come from one alternating run on 2026-12-30 while
-other builds used the same Apple M5 (load average about 9), with an earlier build of the
-change. They are not comparable with the table above. On the larger grid, an edit can
-therefore still delay a frame. The mesh update itself is about 0.5 ms of each edit in a
-profile. Most of the rest prepares the scene again, such as its materials, and does not
-depend on the size of the meshes.
+Measured on 2026-12-30 on the same Apple M5, in Release builds of the player at `4410a0f7f`
+(before) and `6e2174f8c` (after). The builds alternated for three runs of 96 edits each,
+and every run started and ended with at least 65 % of the processor idle. The repeating
+edits are those of the first table and return to earlier states. The others never do.
+
+The processor runs slower when it has less to do. On the larger grid, the whole edit of
+the first table takes 7.1 to 10.8 ms at the 95th percentile after this change, and 4.0 to
+5.3 ms before it, for the repeating edits. The rebuild runs the same code: when the main
+thread was kept busy after each update, its 95th percentile returned from 5.4 to 5.5 ms to
+3.0 to 3.1 ms. The whole edit and the renderer together still fall from 39 to 53 ms to 13
+to 22 ms, so an edit there can still miss one 60 Hz tick.
+
+In a profile, the mesh update itself is about 0.5 ms of each edit. Most of the rest prepares
+the scene again, such as its materials, and does not depend on the size of the meshes.
 
 [Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
 the table's measurement.
