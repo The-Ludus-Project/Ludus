@@ -1,3 +1,4 @@
+#include "internal/adapter.h"
 #include "internal/backend.h"
 #include "internal/lifecycle.h"
 #include "internal/measurement.h"

@@ -5944,6 +5944,10 @@ uint64 RenderGraph::GetDrawableSceneRevision() const noexcept
 {
     return mState.Get() == nullptr || mState->Current.Get() == nullptr ? 0 : mState->Current->Revision;
 }
+bool RenderGraph::HasOpenFrame() const noexcept
+{
+    return mState.Get() != nullptr && mState->Recording.IsOpen() == true;
+}
 bool RenderGraph::HasPendingSamples() const noexcept
 {
     if (mState.Get() == nullptr || mState->Current.Get() == nullptr || mState->HasRaySetup == false)

@@ -3581,7 +3581,7 @@ The incident sampler owns the draws within its assigned address range.
 | Chosen kind | Draws within the incident proposal |
 | --- | --- |
 | Directional, point or spot | Zero. Direction and falloff follow from the source and receiver. |
-| Environment | Two for the baseline sphere-direction proposal. |
+| Environment | Two: a uniform direction for a constant environment, or row and texel of an HDR map. |
 | Emissive mesh | Three for the baseline proposal: one for triangle selection and two for the surface point. |
 
 Use only the coordinates required by the selected proposal. Skipping a draw

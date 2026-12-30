@@ -3,23 +3,22 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
+#include <ludus/foundation/base/borrowed_view.hpp>
+
 #include <atomic>
-#include <span>
 #include <string_view>
 
 /// @file
-/// Private lifecycle runner of the smoke application.
+/// Shared owner-thread lifecycle runner for engine hosts.
 ///
 /// The runner validates an authored startup plan, starts its nodes in array order,
 /// journals every attempted start, and stops attempted nodes in reverse order on
 /// completion, cancellation, startup failure or runtime failure. It reports the
 /// primary outcome and the cleanup outcome as separate structured results.
 /// The contract and its migration plan are owned by
-/// `docs/architecture/module-lifecycle.md`. The runner stays private to this
-/// application until a second host adopts it (engine-loop.md, finding 9); the
-/// composition root and module adapters live in application.cpp.
+/// `docs/architecture/module-lifecycle.md`. Each host owns its plan, adapters and resources.
 
-namespace ludus::smoke::lifecycle
+namespace ludus::runtime::lifecycle
 {
 /// Sentinel for an absent node ID, plan position or provider ID.
 inline constexpr foundation::usize INVALID_NODE = ~foundation::usize{0};
@@ -94,7 +93,9 @@ using StopCallback = StopResult (*)(void* contextOrNull, foundation::uint64 gene
 /// The callback returns promptly and can dispatch completions or request stop.
 struct ProgressPump
 {
+    /// Optional pump on the owner thread.
     void (*RunOrNull)(void* contextOrNull) noexcept = nullptr;
+    /// Borrowed pump state, valid for the duration of Advance.
     void* ContextOrNull = nullptr;
 };
 
@@ -114,7 +115,7 @@ struct Node
     void* ContextOrNull = nullptr;
     /// IDs of required providers. Each must precede this node in the plan, appear
     /// once, and differ from Id. Storage must outlive the runner.
-    std::span<const foundation::usize> Providers;
+    foundation::BorrowedView<const foundation::usize> Providers;
     /// Called once per attempt before any other callback of this node.
     StartCallback BeginStart{};
     /// Called only while the node is Starting after BeginStart returned Pending.
@@ -207,7 +208,7 @@ enum class PlanError : foundation::uint8
 {
     /// The plan is valid.
     None,
-    /// The records or journal span is smaller than the plan.
+    /// A storage view is invalid or too small for the plan.
     Capacity,
     /// A node ID is outside [0, plan size).
     InvalidId,
@@ -331,9 +332,11 @@ class Runner final
 public:
     /// Binds the runner to caller-owned storage; performs no validation or callback.
     /// @param plan Authored nodes in execution order.
-    /// @param records One record per node ID; at least plan.size() entries.
-    /// @param journal Attempted-start journal; at least plan.size() entries.
-    Runner(std::span<const Node> plan, std::span<NodeRecord> records, std::span<foundation::usize> journal) noexcept;
+    /// @param records One record per node ID; at least plan.GetSize() entries.
+    /// @param journal Attempted-start journal; at least plan.GetSize() entries.
+    Runner(foundation::BorrowedView<const Node> plan,
+           foundation::BorrowedView<NodeRecord> records,
+           foundation::BorrowedView<foundation::usize> journal) noexcept;
     Runner(const Runner&) = delete;
     Runner& operator=(const Runner&) = delete;
     Runner(Runner&&) = delete;
@@ -422,18 +425,18 @@ public:
         return mGeneration;
     }
     /// @return The authored plan.
-    [[nodiscard]] LUDUS_INLINE std::span<const Node> GetPlan() const noexcept
+    [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const Node> GetPlan() const noexcept
     {
         return mPlan;
     }
     /// Plan positions still journaled for cleanup, oldest first. The last entry is
     /// the next node to stop; every entry and its providers remain live.
     /// @return A view into the runner's journal storage, valid until the next mutation.
-    [[nodiscard]] std::span<const foundation::usize> GetRemainingCleanup() const noexcept;
+    [[nodiscard]] foundation::BorrowedView<const foundation::usize> GetRemainingCleanup() const noexcept;
     /// Per-node records indexed by node ID. Remains safe to inspect after
     /// rejecting undersized storage.
     /// @return A view into the caller's record storage.
-    [[nodiscard]] std::span<const NodeRecord> GetRecords() const noexcept;
+    [[nodiscard]] foundation::BorrowedView<const NodeRecord> GetRecords() const noexcept;
     /// @return The structured primary and cleanup results of the current or last attempt.
     [[nodiscard]] Report GetReport() const noexcept;
 
@@ -454,9 +457,9 @@ private:
     void stopOne() noexcept;
     void blockCleanup(FailureSource source, ErrorCode error) noexcept;
 
-    std::span<const Node> mPlan;
-    std::span<NodeRecord> mRecords;
-    std::span<foundation::usize> mJournal;
+    foundation::BorrowedView<const Node> mPlan;
+    foundation::BorrowedView<NodeRecord> mRecords;
+    foundation::BorrowedView<foundation::usize> mJournal;
     std::atomic<StopLatch> mStopLatch{StopLatch::Open};
     State mState = State::Idle;
     Outcome mOutcome = Outcome::None;
@@ -469,4 +472,4 @@ private:
     foundation::usize mAttemptedCount = 0;
     bool mIsAdvancing = false;
 };
-} // namespace ludus::smoke::lifecycle
+} // namespace ludus::runtime::lifecycle

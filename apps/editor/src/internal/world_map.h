@@ -94,6 +94,9 @@ struct WorldMapFeature final
     QRectF FootprintPlan;
     /// Landform guides of a terrain as plan polylines in metres; an outline ends at its first point.
     QList<QList<QPointF>> GuidesPlan;
+    /// Unit plan direction a First Person Player looks in when Play starts, from ReadWorldFirstPersonPlayer; null for
+    /// every other feature.
+    QPointF FacingPlan;
     /// Whether the entity's own or a parent's Hide setting leaves it out of the World.
     bool IsHidden = false;
 };

@@ -220,11 +220,58 @@ An executor running the same shader cannot replace the independent CPU reference
 ## Heterogeneous multi-device execution
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
-starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
-runs a whole configuration on one CPU through the CLI and installed SDK.
-The design below is proposed. A caller can eventually select a CPU, multiple
-GPUs or a mixture on one host. Placement and scheduling belong to the execution
-request. The graph, configuration, settings and shader sources stay unchanged.
+builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
+The SDK can now report eligible executors for each live pass. Placement, transfers,
+scheduling and multi-device frame execution below remain proposed. Existing runs
+still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+
+### Inspect eligible executors
+
+Use the installed host tools to describe one configuration at the intended view
+size. For example, a trusted CPU deployment can inspect which passes have
+admitted host stages without installing a GPU package.
+
+```python
+from pathlib import Path
+from ludus_tools import render_graph_executors as executors
+
+description = executors.describe_executor_plan(
+    manifest, configuration="Default", view=(1280, 720),
+    helper=sdk / "lib/cmake/Ludus/shaders", compiler=slangc, luslc=sdk / "bin/luslc",
+    cpu_package=cpu_generation, trust_policy=policy, expected_project_id=project_id)
+Path("selected_graph.hpp").write_text(executors.executor_header(description), encoding="utf-8")
+```
+
+If another pass requires hardware queries, first describe the graph without
+packages. Pick the live shader node IDs for which `CanRunOnCpu` is true.
+Pass those IDs as `stage_nodes` to `render_graph_cpu.build_cpu_package`.
+This builds only those stages under `output/stages` and preserves the current
+whole-frame package. Sign the returned generation and supply it as
+`cpu_package` above. A stage package cannot run as a single-device CPU frame.
+
+Supply the [CPU trust policy](#admission-and-native-boundary) for the deployment
+and the same sources used to build the package. To include GPU artifacts, supply
+`gpu_package` and an independently trusted `expected_gpu_generation` digest.
+Omit a package to leave its stage sets unavailable. The tool checks the selected
+configuration, source hashes and package integrity. It never loads executable
+code. Keep the returned plan with the header for node names and dependencies.
+
+Link `Ludus::GraphicsRenderer`, include the generated header and call
+`DescribeGraphExecutors(selected_graph::PLAN, request, result)` in
+`ludus::graphics::renderer` between frames on the RHI owner thread. Set
+`request.IsCpuAllowed` to include the host and pass only the RHI sessions
+the caller permits in `request.Devices`. For presentation, also supply
+`request.Presentation`. The snapshot borrows these handles. Keep them alive
+and call `IsGraphInventoryCurrent` with the current plan identity before reuse.
+
+Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
+with the CPU first when allowed, then devices in request order. A value of
+`GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
+retains all rows so the caller can identify a missing stage, feature or limit.
+`Ready` establishes candidates only. It says nothing about transfer feasibility,
+simultaneous storage, shader pipeline readiness or launch success. Two sessions
+can have the same physical identity. `CompareGraphAdapters` reports unknown
+when identities are unavailable or incomparable.
 
 ### Keep the first CPU delivery small
 
@@ -686,9 +733,9 @@ Compile these six operations into one plan. They describe data dependencies
 and need no separate GPU pass or intermediate buffer per step.
 
 `WorldDataSession` runs all six for host records. Providers implement
-`WorldElementProvider`. The evaluated screen adapter is
-[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217). The Editor controls
-below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
+`WorldElementProvider`. `WorldBoundaryProvider` in `Ludus::WorldBoundaries`
+enumerates the [boundaries of evaluated screens](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen).
+The Editor controls below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
 
 1. **Select** entities by component predicate, collection or explicit list.
    Resolve stable IDs and deduplicate instances. A zero-field tag tests
@@ -757,6 +804,23 @@ nothing to undo.
 
 A row is identified by its entity and element key. Rows of an unaffected source
 are copied from the published version, even when they shift.
+
+#### Identify a boundary of an evaluated screen
+
+One evaluation of a screen yields both its visibility mask and its boundary list.
+Each boundary carries three identities with different lifetimes:
+
+| Identity | Made from | Lifetime |
+| --- | --- | --- |
+| Element key | The generating operand's node ID, its side and the enclosing array copies | Survives motion, spacing, width, another root and an added Boolean operation |
+| Boundary index | Position in the evaluated mask | One evaluation. It matches the edge that a visibility query excludes |
+| Row | Position after filtering and compaction | One published version |
+
+Operand sides that end at the same line share one boundary, whose key combines
+theirs. A saved key of a single side then resolves to **Ambiguous** instead of
+picking the merged line. A seam covered by another operand has no boundary, so
+it is never listed. A resolved owner also names the evaluation it was read from,
+and a lookup after the next evaluation reports it as stale.
 
 Show **Matched entities → Extracted elements → Active records → Capacity**
 and explain any reduction. Keep a **Locate** path from a packed row to the
@@ -940,6 +1004,14 @@ record buffers. See the [usage guide](../development/render-graph-authoring.md#p
 Accumulation resets and scene input preparation stay with the host. The RHI
 remains the only lifetime ledger.
 
+The Editor viewport applies the same rule to a scene and its records. Each
+extracted scene names the World state that it came from, and World Data packs
+that state. The next graph update binds both. While records upload, the
+viewport keeps the previous image with its own records. It also keeps that
+image while a mapping fails for the changed World, or until a graph that
+refuses the new records is built again, because the old records describe
+another World.
+
 | State | Held | Ends when |
 | --- | --- | --- |
 | Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
@@ -994,7 +1066,7 @@ The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
 prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
 expansion without requiring a custom script. It works on host records with any
 provider. The [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
-is the first planned one.
+is the first one.
 
 | Issue | Review boundary |
 | --- | --- |
@@ -1374,6 +1446,15 @@ A changed sampling domain requires fresh inputs.
 
 #### Save an accepted reference
 
+[Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+for the desktop Editor and the command line. One comparator,
+`ludus_tools/render_results.py`, owns the `ludus.render-result` version 1 record,
+its checks and the verdict. The Editor only freezes the live values and shows the
+report. Scene, unit, fixed input and fixed view changes reject a comparison;
+graph, shader, event and free input changes need consent; samples and machine
+are evidence. The host exposes no seed of its own, so a seed is compared as the
+Graph setting or variable that holds it.
+
 Use **Save as baseline** on a completed result. Reuse the
 [render comparison workflow](../development/editor-workspace.md#capture-the-render-graph)
 and its frozen capture identity. Add a versioned project result record
@@ -1568,7 +1649,7 @@ a blocking wait in a percentile. Use the
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-graph-authoring.md#author-variables-and-events) for Luau events in the desktop Editor |
 | [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
-| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |

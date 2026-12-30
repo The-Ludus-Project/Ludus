@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "motion": "ludus/neutral-adult/seated",
+  "revision": 1,
+  "clipId": 207,
+  "rig": "ludus/neutral-adult/rig",
+  "rigRevision": 1,
+  "attribution": "Original Ludus mannequin pose, Copyright (c) 2026 Alegruz",
+  "license": "MIT (retain copyright and permission notice from LICENSE)",
+  "wrap": "clamp",
+  "durationSeconds": 1,
+  "sampleRateHertz": 1,
+  "travel": [0, 0],
+  "contacts": [],
+  "trackOrder": ["left-hip", "right-hip", "left-knee", "right-knee", "spine"],
+  "rootOffsets": [[0, 0, 0], [0, -0.49, 0]],
+  "tracks": {
+    "left-hip": [[0, 0, 0, 1], [0.70710678, 0, 0, 0.70710678]],
+    "right-hip": [[0, 0, 0, 1], [0.70710678, 0, 0, 0.70710678]],
+    "left-knee": [[0, 0, 0, 1], [-0.70710678, 0, 0, 0.70710678]],
+    "right-knee": [[0, 0, 0, 1], [-0.70710678, 0, 0, 0.70710678]],
+    "spine": [[0, 0, 0, 1], [0.08715574, 0, 0, 0.99619470]]
+  }
+}

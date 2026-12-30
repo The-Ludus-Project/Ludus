@@ -1766,18 +1766,18 @@ It tries the authored lens first and can try the authored wider limit. A zero
 lens limit locks magnification. The trace reports conservative projected bounds
 and residual in normalized top-left coordinates from the stable view. Clip
 planes participate in fit. Collision still owns physical safety, so a valid
-sample can report `FramingLimited`. The fit uses bounds, with screen ordering
-and scene occlusion left to game-owned policies.
+sample can report `FramingLimited`. The trace then names the cause in `Limit`
+(authored dolly and lens limits, the far plane, or a collision correction) and
+holds the projected bounds of each target in `TargetBounds`, so a tool can say
+which target crosses which edge. The fit uses bounds only. It does not consider
+screen order or occlusion; see
+[choosing between framed views](#choosing-between-framed-views).
 
 Call `TryEditBaseRig` with a higher definition revision for a compatible live
 edit. The selected request, damping history and clip planes are preserved. Use
 the returned field group to explain rejected edits at their controls. The
-Editor World viewport has a temporary **Camera composition…** panel in the View
-menu. Choose one or two objects from the current World. The panel fits their
-bounding spheres at the current drawable aspect and reports the safe
-rectangle, projected bounds and residual. **Apply** validates a complete edit
-and keeps the last accepted preview through a rejected edit. **Close** restores
-the underlying camera.
+Editor World viewport has a temporary **Camera composition…** window in the View
+menu; see [the Editor window](#compose-a-shot-in-the-editor).
 
 Issue impulses from the successful simulation tick's presentation outbox. Pass a
 monotonically increasing event ID within each world revision to `AddImpulse`.
@@ -1785,15 +1785,191 @@ An admitted event is idempotent. The fixed slot capacity rejects excess events
 without consuming their IDs. Effects decay from absolute presentation age
 using a smooth envelope with an addressed cosmetic phase. Translation, camera
 pitch/yaw and roll have independent comfort multipliers in `TrySetComfort`.
-The Editor panel provides a roll-only trial and a zero-strength control.
 Rejected updates and zero-delta updates advance no effect age. If collision is
 enabled, a translated effect gets a separate guard sweep and endpoint overlap.
 A blocked or unavailable effect query suppresses the effect and keeps the
 validated stable view. Rotation alone is covered by the same spherical guard.
 
-The Editor composition panel advances from its preview timer and physical viewport
-extent. The installed camera consumer advances at the presentation delta and
-projects the two subjects through the installed renderer at both extents.
+### Choosing between framed views
+
+`TryFitCameraFraming` in `framing_candidates.hpp` runs the director's framing
+step on one nominal view. `TrySelectCameraFraming` runs it on up to
+`MAX_CAMERA_FRAMING_CANDIDATES` nominal views, checks two optional requirements
+and picks one view:
+
+- **Screen order.** `CameraScreenOrder` asks for the first target left or right
+  of the second. The line joining two targets divides the level views around
+  them into two sides with opposite orders. `TryTurnFramingView` turns a view
+  about the group; half a turn gives one representative of the other side.
+- **Visibility.** `MinimumVisibleWeight` asks for a fraction of the
+  [visibility regions](#target-visibility-and-scored-recovery) to be seen from
+  the framed eye. Zero only measures it. Projected fit cannot supply this: a
+  target behind a wall has the same bounds as one in the open.
+
+An accepted incumbent stays, so small target motion does not change the side.
+`OrderTolerance` lets the incumbent alone reverse the order slightly, which
+keeps two targets that waver about a shared column from alternating sides. If
+the incumbent fails, the first accepted view in list order wins and
+`HasSwitched` asks for a cut. If no view is accepted, the incumbent remains as
+a drawable fallback and its `Outcome` gives the reason: `FramingLimited`,
+`OrderReversed`, `Occluded` or `VisibilityUnknown`.
+
+Give the chosen nominal view to the director's base rig with `TryEditBaseRig`,
+and call `RequestCut` after a switch. The director still owns transitions,
+collision and effects. Selection casts rays for every view, so run it when a
+shot starts or at a low rate, not for every frame. The game owns the list of
+views. There is no search between them, and no view is preferred for being
+centered or on a third.
+
+### Comfort and follow trial
+
+`CameraComfortTrial` in `comfort_trial.hpp` runs one fixed route for comparing
+presentation settings. A target travels straight, turns a quarter turn at once
+with no look input, receives a recorded quarter-turn look, performs one action
+and then receives one camera-only impulse. Aim, action and target path depend
+only on the completed 60 Hz tick. The settings under comparison are the comfort
+multipliers, the follow lag (`Damping.PivotSmoothTimeSeconds`) and whether the
+impulse plays.
+
+The report contains the authoritative results, the largest displacement of the
+target from its starting image position after the turn, the time after the turn
+at which it was last outside the declared band, and any camera cut with its
+cause. `Stop` ends a run and keeps the event that was in progress.
+
+These values were measured with a five-unit arm, 0.9 rad vertical field of view,
+three units per second, level pitch and a band of 0.05 image heights:
+
+| Follow lag | Largest displacement (image heights) | Last outside the band |
+|---|---|---|
+| 0 s | 0.000 | never |
+| 0.1 s | 0.057 | 1.63 s |
+| 0.25 s | 0.150 | 1.87 s |
+| 0.4 s | 0.242 | 1.92 s |
+
+The recorded look starts 1.5 s after the turn. Until then the lagging camera
+views the new travel direction from the side, so the target stays off its
+framing point. The numbers describe this route and are not comfort limits.
+
+#### Run a paired trial with a person
+
+Nobody has run this trial yet, so no comfort benefit is claimed.
+[Ludus#4520](https://github.com/The-Ludus-Project/Ludus/issues/4520)
+tracks it. To run it:
+
+1. Write down the display, its size and refresh rate, and the viewport size.
+   Keep them for every run. Tell the participant that they can stop at any time,
+   for any reason, with **Stop route**, **Close** or Escape.
+2. Before every run, ask how they feel now and write down the answer. Ask the
+   same question after the run. Compare each answer with the one before that
+   run, not with a general threshold.
+3. Include control runs: clear **Include the roll impulse** and keep the follow
+   lag at 0.
+4. Play the authored setting and the reduced setting in alternating order, for
+   example A, B, B, A. Start the next participant with B. Change only roll
+   strength in a comfort comparison, or only follow lag in a follow comparison.
+5. After each run, also ask when and where the movement felt comfortable,
+   disorienting or harder to follow. Record their words with the part of the
+   route and the settings that the readout names.
+6. If discomfort remains before the next run, wait or end the session. Mark a
+   comparison without both runs as incomplete. Record a stop as a result, with
+   the event in the readout. Do not average it away.
+7. At the end, ask the participant to reduce the roll themselves. Record whether
+   they find **Roll strength** without help.
+
+#### Compare first adjustments with and without the named edge
+
+Nobody has run this comparison yet either. It tests whether naming the subject,
+the edge and one change leads an author to the right first adjustment.
+
+1. Choose two subjects and set **Maximum dolly** to 0. Prepare a left case by
+   lowering **Composition X** until the readout names the left edge, and a right
+   case by raising it equally far from 0.5. Write down the settings of both.
+   Both must have a change that makes them fit.
+2. Prepare one more case that no single change can fit, for example
+   **Composition X** at 0.101 in a tall viewport. It checks that the author
+   understands the named limit.
+3. In the runs without the cue, cover the readout. Keep the view and the other
+   controls the same. Alternate which edge and which condition comes first.
+4. Record the first field the author changes and whether it moves the shot
+   toward fitting, how often they undo a change, the help they ask for, and
+   whether the readout reports a fit at the end.
+5. If authors already make the right first adjustment without the cue, record
+   that result. It is a reason to simplify the readout.
+
+### Compose a shot in the Editor
+
+**View → Camera composition…** in a World viewport frames one or two objects of
+the current World by their bounding spheres, at the current drawable aspect.
+**Apply** validates the whole edit. A refused edit names the field and a usable
+value, moves the keyboard focus there and keeps the last accepted camera.
+**Close** restores the viewport's own camera; the World is never changed.
+
+The readout states whether the group fits, and for a limited group which subject
+crosses which edge, the limit that stopped the fit and the change that is known
+to work: one field where that is enough, otherwise the fields to set together. It lists the projected bounds of each subject's sphere by name; a long
+or flat subject draws smaller than its sphere. It reports
+separately how much of each subject other meshes leave visible. Those rays test
+mesh triangles; analytic surfaces, voxels and distance fields do not block them.
+
+**Screen order** and **Minimum visible** compare the original view with views
+turned to either side and the opposite side. Clear **Allow other sides of the
+group** to keep the original view and see why it does not meet the shot.
+
+![Four viewport images beside the composition window. A blue wall hides the green subject, a view from the side reveals it, the opposite side reverses the order, and a limited shot has the red subject across the left edge of the safe rectangle.](../development/images/camera-composition.png)
+
+From top to bottom: the wall hides "Rival" although both subjects fit; screen
+order and **Minimum visible** choose a side view that reveals it; the opposite
+order; and a shot limited by a dolly of 0. The windows show the readouts of the
+first and last.
+
+**Play roll impulse** plays one effect at the chosen **Roll strength**.
+**Run route** moves the first subject along the
+[trial route](#comfort-and-follow-trial) in the viewport. A Sequencer preview
+must be closed first, because both draw temporary transforms.
+
+### C3 evidence
+
+| Fixture | Checks |
+|---|---|
+| `composition_tests.cpp`, `framing_candidates_tests.cpp`, `comfort_trial_tests.cpp` in `modules/gameplay/camera/tests` | Projection from pose and lens alone, ray-traced coverage of each target, one side change for a half turn of wavering targets, drift after repeated impulses, and equal aim and action at 30, 60, 90 and 144 Hz |
+| `apps/editor/tests/camera_composition_tests.cpp` | Window edits in wide and tall viewports, refused and limited edits, the route, and silhouettes in rendered images against the readout |
+| `tests/sdk_consumer/camera_composition.cpp` | The same shots and route through the installed SDK, projected by the installed renderer and cast against an installed collision world |
+
+The rendered-image test ran on Mesa lavapipe. The
+[paired trial](#run-a-paired-trial-with-a-person) and the
+[first-adjustment comparison](#compare-first-adjustments-with-and-without-the-named-edge)
+need people and are not done;
+[Ludus#4520](https://github.com/The-Ludus-Project/Ludus/issues/4520)
+tracks them.
+
+C3 credits these sources for the ideas adapted here:
+
+- Michael Gleicher and Andrew Witkin, ["Through-the-Lens Camera
+  Control"](https://graphics.cs.wisc.edu/Papers/1992/GW92/camera.pdf), SIGGRAPH
+  1992: state the shot as image-space goals. Ludus fits with bounded
+  steps, without a constraint solver.
+- Marc Christie and Jean-Marie Normand, "A Semantic Space Partitioning Approach
+  to Virtual Camera Composition", *Computer Graphics Forum* 24(3), 2005,
+  <https://doi.org/10.1111/j.1467-8659.2005.00849.x>: one representative view
+  for each part of space with the same screen order.
+- Shao-Kui Zhang et al., ["SceneViewer: Automating Residential Photography in
+  Virtual Environments"](https://cg.cs.tsinghua.edu.cn/course/vis/Shao-Kui/SceneViewer.pdf),
+  *IEEE TVCG* 29(12), Algorithm 3: measure what a
+  candidate view sees separately from where targets project.
+- Evan Todd, ["The Poor Man's 3D
+  Camera"](https://etodd.io/2017/11/28/poor-mans-3d-camera/#ux): leave the
+  player's look alone when travel changes suddenly.
+- Marynel Vázquez and Aaron Steinfeld, "An Assisted Photography Framework to Help
+  Visually Impaired Users Properly Aim a Camera", *ACM TOCHI* 21(5), 2014,
+  <https://doi.org/10.1145/2651380>: name the subject, the edge and one
+  adjustment.
+- Tim Weissker, ["This Lecture Makes Me
+  Sick"](https://www.tim-weissker.de/preprints/2026-ssq-lecture.pdf), *IEEE
+  TVCG* 32(5): compare with a personal baseline and define the stop procedure
+  before the trial.
+- Hoh, Zhang and Dodgson, ["Rule-of-Thirds or Centered? A Study in Preference in
+  Photo Composition"](https://fanglue.github.io/papers/AsiaPoster.pdf): compare one subject at both positions, with neither as a
+  default.
 
 ## Decisions changed by the article review
 

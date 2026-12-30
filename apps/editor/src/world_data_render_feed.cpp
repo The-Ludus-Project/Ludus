@@ -153,6 +153,7 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
                               candidate == renderer::RenderGraphCandidateState::NeedsUpdate;
     inoutInput.Problem.clear();
     inoutInput.ShouldBuild = false;
+    inoutInput.IsRefused = false;
     if (activeOrNull != nullptr)
     {
         uint32 index = 0;
@@ -175,6 +176,7 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
             if (bound != rhi::RasterStatus::Ready)
             {
                 // Offering it to the activation would refuse every later scene of the drawn graph.
+                inoutInput.IsRefused = true;
                 const renderer::RenderGraphExternalInputError error =
                     activeOrNull->GetLastExternalInputRejection().Error;
                 inoutInput.ShouldBuild = true;
@@ -208,20 +210,25 @@ bool WorldDataRenderFeed::offer(Input& inoutInput, renderer::RenderGraphActivati
 
 bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGraphActivation& inoutActivation)
 {
+    // Stage all inputs before changing any bindings. A slow upload holds the whole extraction.
+    bool isPending = false;
     for (Input& input : mInputs)
     {
         if (input.IsPublished == false)
         {
             publish(input, device);
         }
-    }
-    // Stage all inputs before changing any bindings. A slow upload holds the whole extraction.
-    for (const Input& input : mInputs)
-    {
-        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
+        const rhi::RasterStatus status = input.Publication.GetStatus();
+        isPending = isPending == true || status == rhi::RasterStatus::Pending;
+        if (status != rhi::RasterStatus::Ready && status != rhi::RasterStatus::Pending &&
+            input.Problem.isEmpty() == true)
         {
-            return false;
+            input.Problem = DescribePublishFailure(status, input.Records);
         }
+    }
+    if (isPending == true)
+    {
+        return false;
     }
     bool hasOffered = false;
     if (mHasRemovedInput == true)
@@ -239,6 +246,10 @@ bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGrap
     mGeneration = generation;
     for (Input& input : mInputs)
     {
+        if (input.Publication.GetStatus() != rhi::RasterStatus::Ready)
+        {
+            continue;
+        }
         // A new drawing generation can read, or refuse, what the previous one did not.
         if (input.IsOffered == false || hasNewGeneration == true)
         {
@@ -247,6 +258,32 @@ bool WorldDataRenderFeed::Advance(rhi::DeviceHandle device, renderer::RenderGrap
         }
     }
     return hasOffered;
+}
+
+bool WorldDataRenderFeed::HasPendingWork() const noexcept
+{
+    for (const Input& input : mInputs)
+    {
+        if (input.IsPublished == false || input.Publication.GetStatus() == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool WorldDataRenderFeed::IsAwaitingOffer() const noexcept
+{
+    for (const Input& input : mInputs)
+    {
+        const bool isReady = input.Publication.GetStatus() == rhi::RasterStatus::Ready;
+        if (input.IsPublished == false || input.Publication.GetStatus() == rhi::RasterStatus::Pending ||
+            (isReady == true && input.IsOffered == false && input.Problem.isEmpty() == true))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool WorldDataRenderFeed::CanUpdate() const noexcept
@@ -261,11 +298,11 @@ bool WorldDataRenderFeed::CanUpdate() const noexcept
     return mHasRemovedInput == false;
 }
 
-bool WorldDataRenderFeed::HasPendingWork() const noexcept
+bool WorldDataRenderFeed::IsRefusedByDrawnGraph() const noexcept
 {
     for (const Input& input : mInputs)
     {
-        if (input.IsPublished == false || input.Publication.GetStatus() == rhi::RasterStatus::Pending)
+        if (input.IsRefused == true)
         {
             return true;
         }

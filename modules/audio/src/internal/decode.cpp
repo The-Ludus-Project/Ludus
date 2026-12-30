@@ -1,4 +1,4 @@
-// Resident clip decode via the pinned private miniaudio 0.11.23 decoder
+// Resident clip decode via the pinned private miniaudio 0.11.26 decoder
 // (WAV/FLAC), per .kiro/specs/audio/design.md sections 2 and 9. This is a cold
 // operation off rendering. It decodes/converts to float32 PCM at the session
 // rate using miniaudio's data converter (which uses the audited linear

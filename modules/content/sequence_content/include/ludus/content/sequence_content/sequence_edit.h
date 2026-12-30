@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/content/sequence_content/sequence_content.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 
 /// @file
 /// Authoring commands over a SequenceDocument, shared by every editing surface.
@@ -60,6 +61,54 @@ struct SequenceTimebaseConflict final
     /// The nearest current tick that lands on a whole tick of the requested timebase; ties choose the earlier.
     uint64 NearestTick = 0;
 };
+
+/// Replace one track with ordered editable keys of its channel, preserving its id and row.
+/// Keys are borrowed for the call. Invalid keys, missing tracks and allocation failures leave the document intact.
+[[nodiscard]] SequenceContentStatus TryReplaceSequenceKeys(uint64 trackId,
+                                                           foundation::BorrowedView<const SequenceKey> keys,
+                                                           SequenceDocument& inoutDocument,
+                                                           SequenceContentError& outError) noexcept;
+
+/// Timing of a generated path through position keys.
+enum class TravelTiming : foundation::uint8
+{
+    Authored,      ///< Visit each point at its authored fraction of the requested duration, including holds.
+    ConstantSpeed, ///< Traverse the prepared distance map uniformly between the first and last moving keys.
+};
+
+/// Settings for a Catmull-Rom traversal. Source ticks pin the authored time-to-distance channel.
+struct SequenceTravel final
+{
+    uint64 TrackId = 0;                           ///< Existing camera position or local translation track.
+    uint64 Duration = 0;                          ///< Positive ticks from the first key to the last, including holds.
+    TravelTiming Timing = TravelTiming::Authored; ///< How to distribute distance over time.
+    foundation::float64 PositionError = 0;        ///< Positive maximum deviation in track units.
+    usize MaxKeys = 0;                            ///< Hard output budget including endpoints.
+    uint64 Revision = 0;               ///< Caller-assigned identity of the control geometry, independent of duration.
+    bool ShouldCheckClearance = false; ///< Check the continuous baked path over the closed X interval below.
+    foundation::float64 StartX = 0;    ///< First obstacle coordinate in track space.
+    foundation::float64 EndX = 0;      ///< Last obstacle coordinate in track space.
+    foundation::float64 MinimumY = 0;  ///< Minimum center height including lower extent and desired clearance.
+};
+
+/// Generated key summary. Orientation remains on the original channel, with zero additional angular error.
+struct SequenceTravelReport final
+{
+    foundation::float64 Length = 0;       ///< Prepared arc length estimate in track units.
+    foundation::float64 MaximumError = 0; ///< Upper bound across all accepted chords in track units.
+    usize KeyCount = 0;                   ///< Number of editable output keys.
+    uint64 Revision = 0;                  ///< Prepared path revision.
+    uint64 FirstTick = 0;                 ///< Start of a failed clearance interval.
+    uint64 LastTick = 0;                  ///< End of that interval.
+    usize Control = 0;                    ///< Source waypoint preceding the interval.
+};
+
+/// Bake one position track into a private document. On success only, replace that track with linear keys.
+/// A failed bound, clearance check or budget preserves all source keys and reports the repair in outError.
+[[nodiscard]] SequenceContentStatus TryBakeSequenceTravel(const SequenceTravel& travel,
+                                                          SequenceDocument& inoutDocument,
+                                                          SequenceTravelReport& outReport,
+                                                          SequenceContentError& outError) noexcept;
 
 /// Index of a track by identity, or gameplay::sequencer::SEQUENCE_NO_INDEX.
 [[nodiscard]] usize FindSequenceTrack(const SequenceDocument& document, uint64 trackId) noexcept;
