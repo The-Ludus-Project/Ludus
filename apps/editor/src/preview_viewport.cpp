@@ -3458,7 +3458,7 @@ void PreviewViewport::applyPresentedView()
     if (isShowingBuiltInView() == false && mState->ProjectGraph.isNull() == false &&
         mState->ProjectGraph->TryGetPresentedView(view) == true)
     {
-        mObjectInteraction->SetPresentedView(view.WorldToClip);
+        mObjectInteraction->SetPresentedView(view.WorldToClip, view.CameraPosition);
     }
     else
     {

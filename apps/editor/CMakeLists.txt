@@ -248,6 +248,8 @@ set(editor_viewport_sources
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
+    src/internal/view_unprojection.h
+    src/view_unprojection.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
     src/terrain_probe_overlay.cpp
@@ -474,6 +476,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/generated_human.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
@@ -1200,6 +1203,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
     src/world_terrain_probe.cpp
+    src/internal/world_human.h
+    src/world_human.cpp
+    src/internal/world_human_cook.h
+    src/world_human_cook.cpp
+    src/internal/world_human_panel.h
+    src/world_human_panel.cpp
+    src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1442,6 +1452,8 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayPlayableWorld
         Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
+        # Generated Human components cook in the preview, and Properties lists what their hair library offers.
+        Ludus::ProceduralCharacter
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
         Ludus::GameplayAmbience
@@ -1912,10 +1924,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # (88% of 180 s) in batch 45442382423.
         set(graph_configuration_timeout 300)
     endif()
-    if(APPLE AND LUDUS_ENABLE_ASAN)
+    if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND LUDUS_ENABLE_ASAN)
         # With four Editor shards the slowest took 428 s on hosted macOS (batch 51922793372) and passed
-        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. Halve the
-        # cases per shard and keep declaration order.
+        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. On Linux it
+        # took 542 s and 572 s (batches 52566244722 and 52637780392). Halve the cases per shard and
+        # keep declaration order.
         set(editor_shard_count 8)
     endif()
     if(WIN32 AND LUDUS_ENABLE_ASAN)
@@ -2222,6 +2235,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
@@ -2267,6 +2281,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp
+        tests/viewport_far_camera_tests.cpp
         tests/mesh_silhouette_tests.cpp
         tests/orientation_widget_tests.cpp
         tests/design_token_tests.cpp
@@ -3055,10 +3070,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_world_graph_filter}" --durations yes)
         set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        set(editor_measurement_timeout 600)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
+            set(editor_measurement_timeout 900)
+        endif()
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         # Pull requests run the window's layout case too: twice a pull request added a tab and only a batch saw
         # this case expect the old ones (last in batch 51999880000). It takes well under a second, so the
         # measurements keep it as well.

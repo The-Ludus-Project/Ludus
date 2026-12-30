@@ -28,9 +28,9 @@ math::Vector3d Widen(math::Vector3 value) noexcept
 }
 
 /// The camera position of a perspective view: clip (0, 0, 1, 0) is the one point every pixel's ray passes through.
-bool TryGetCameraPosition(const math::Matrix4& clipToWorld, math::Vector3d& outPositionWorld) noexcept
+bool TryGetCameraPosition(const ViewUnprojection& unprojection, math::Vector3d& outPositionWorld) noexcept
 {
-    const math::Vector4 position = clipToWorld * math::Vector4{0, 0, 1, 0};
+    const math::Vector4 position = unprojection.ClipToCameraOffset * math::Vector4{0, 0, 1, 0};
     const float32 magnitude = math::Length(math::Vector3{position.X, position.Y, position.Z});
     constexpr float32 PARALLEL_VIEW_TOLERANCE = 1e-6F;
     if (math::IsFinite(position) == false || math::Abs(position.W) <= PARALLEL_VIEW_TOLERANCE * magnitude ||
@@ -38,7 +38,8 @@ bool TryGetCameraPosition(const math::Matrix4& clipToWorld, math::Vector3d& outP
     {
         return false;
     }
-    outPositionWorld = Widen({position.X, position.Y, position.Z}) * (1.0 / static_cast<float64>(position.W));
+    outPositionWorld = Widen(unprojection.CameraWorld) +
+                       Widen({position.X, position.Y, position.Z}) * (1.0 / static_cast<float64>(position.W));
     return true;
 }
 
@@ -53,7 +54,7 @@ QString FormatComponent(float64 value)
 bool TryPickAnalyticSurface(const RenderScene& scene,
                             const math::Ray3& rayWorld,
                             float64 maximumParameter,
-                            const math::Matrix4& clipToWorld,
+                            const ViewUnprojection& unprojection,
                             AnalyticSurfacePick& outPick,
                             bool areAnalyticsShown,
                             bool areVoxelsShown,
@@ -157,7 +158,7 @@ bool TryPickAnalyticSurface(const RenderScene& scene,
     pick.NormalWorld = hit.NormalWorld;
     pick.DistanceWorld = hit.DistanceWorld;
     math::Vector3d cameraWorld;
-    if (TryGetCameraPosition(clipToWorld, cameraWorld) == true)
+    if (TryGetCameraPosition(unprojection, cameraWorld) == true)
     {
         pick.DistanceWorld = math::Distance(hit.PositionWorld, cameraWorld);
     }

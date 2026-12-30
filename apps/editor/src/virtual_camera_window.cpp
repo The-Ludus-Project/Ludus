@@ -183,7 +183,7 @@ private:
                 }
                 mPresented = QPixmap::fromImage(mCapture.GetImage());
                 fitImage();
-                mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView.WorldToClip));
+                mOverlay->SetCameraFrustum(MakeCameraFrustum(mPendingView));
                 mStatus->setText(QStringLiteral("Synthetic replay · Orbit the World view to see the camera frustum."));
             }
             return;

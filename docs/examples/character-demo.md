@@ -91,14 +91,25 @@ Linux and macOS. The macOS presets also read `LUDUS_OSX_SYSROOT` and
 
 Use the installed sample's Release build on Linux x64 with a physical Vulkan
 adapter. From the copied sample directory, with the SDK variables set as above,
-run the following commands. The Python 3.10+ driver uses a fresh temporary
-directory for each run.
+set `SDK_REVISION` to the commit used to build the SDK. Run the trial with
+Python 3.10 or later. Leave validation layers and GPU capture tools off for
+timing.
 
 ```bash
 cmake --preset linux-clang-release
 cmake --build --preset linux-clang-release --target character_demo
-python3 profile_skinning.py out/build/linux-clang-release/character_demo --output run-1.json
+python3 profile_skinning.py out/build/linux-clang-release/character_demo \
+    --trial "$SDK_REVISION" --output trial.json
 ```
+
+The driver launches the demo three times with fresh output directories.
+`trial.json` keeps the revision, host OS, raw samples, per-run estimates and
+the `investigateCompute` decision. It requires the same physical Vulkan adapter,
+driver version and character vertex count across runs. A valid trial exits
+successfully for either decision. It never switches renderers.
+
+Omit `--trial "$SDK_REVISION"` to collect one diagnostic run on any supported
+adapter. Use a different output file for that run.
 
 The executable also accepts `--profile-skinning DIRECTORY` directly. A successful
 run writes `skinning.json` there. Exit 77 means the adapter or timestamp queries
@@ -134,6 +145,60 @@ budget 16.67 ms per GPU frame at p95 and 16 MiB of additional peak vertex and
 history storage including overlapping frames. Require a repeatable 5% median
 multipass frame improvement before changing the default. The frozen control
 measures neither that storage nor moving-pose history.
+
+### A5 results on Intel UHD Graphics 620
+
+The installed Linux x64 Release demo on Ubuntu 26.04.1 LTS, Intel UHD Graphics
+620 (WHL GT2) and Mesa 26.2.4 used SDK `4d850d0e9` and driver script
+`fe6d23d13`. Both passes drew the same 468 character vertices at tick 300.
+Vulkan reported 623 vertex invocations per pass across the full draw list.
+
+All times below are GPU microseconds. The two frame columns are raster medians.
+Each delta is the median paired raster minus baked time.
+
+| Run | Single frame | Multipass frame | Single delta | Multipass delta | Shadow pass delta | Extra cost | Frame share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 7,868.75 | 10,022.58 | −38.50 | 748.00 | 15.13 | 786.50 | 7.85% |
+| 2 | 7,611.42 | 8,160.13 | −142.58 | 50.96 | 20.13 | 193.54 | 2.37% |
+| 3 | 7,542.83 | 9,006.46 | 107.58 | 200.38 | 21.29 | 92.79 | 1.03% |
+
+Only run 1 cleared both thresholds. Background compilation was active on
+this shared host. The shadow pass delta stayed between 15 and 22 µs while the
+whole-frame estimate varied widely. Keep A5 vertex skinning for this workload.
+Revisit compute if a workload shows repeatable cost across all three runs.
+
+## Check the Linux Release package
+
+To test relocation, [create a Release project](../development/game-packaging-publishing.md#create-a-project-with-release-files)
+named `character_demo` with the same Linux Release SDK. In this new project,
+copy `src/`, `shaders/`, `assets/`, `profile_skinning.py` and `CMakeLists.txt`
+from the installed sample. Keep the generated project presets, release
+descriptor and `cmake/GameRelease.cmake`. Include the neutral human's MIT
+license in the asset inventory in `NOTICE.txt`.
+
+In the copied CMake file, remove the `target_compile_definitions` line for
+`character_demo`. The executable defaults to
+`assets/neutral-human` relative to the working directory. Keep the qualification
+target's definition. Append these rules so the tests run from the same layout
+as the extracted game.
+
+```cmake
+include(cmake/GameRelease.cmake)
+install(DIRECTORY assets DESTINATION . COMPONENT GameRelease)
+if(BUILD_TESTING)
+    set_tests_properties(character_demo_capture character_demo_skinning_profile PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+```
+
+Run `ludus project repair` on the new project with the prepared tools and
+Release SDK so it detects the shader requirements and runs all three tests.
+[Build and verify the package](../development/game-packaging-publishing.md#build-and-inspect-the-package)
+and extract `game.zip` into an empty directory. From its root, run
+`bin/character_demo --script --frames 400`. The executable contains the compiled
+shaders. For a matched comparison, create a `captures` directory and run
+`bin/character_demo --capture captures`. Compare all 16 files with the installed
+sample's `out/build/linux-clang-release/capture/` from CTest on the same GPU.
 
 ## Follow one frame
 

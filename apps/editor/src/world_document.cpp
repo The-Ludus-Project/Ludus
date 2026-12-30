@@ -870,6 +870,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(voxelComponent);
+            QByteArray humanBytes;
+            QJsonObject humanComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("generated_human.component.json"), humanBytes, error) == false ||
+                Decode(humanBytes, MAX_SCHEMA_BYTES, humanComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(humanComponent);
             QByteArray fieldBytes;
             QJsonObject fieldComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("distance_field.component.json"), fieldBytes, error) == false ||

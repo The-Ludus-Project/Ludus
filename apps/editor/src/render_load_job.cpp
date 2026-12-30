@@ -12,11 +12,13 @@ RenderLoadJob::RenderLoadJob(const QString& root,
                              bool launch,
                              QObject* parent,
                              const TerrainMaterialCache& previousMaterials,
-                             const WorldFoliageCache& previousFoliage)
+                             const WorldFoliageCache& previousFoliage,
+                             const WorldHumanCache& previousHumans)
     : QObject(parent), Root_(root), World_(world), Generation_(generation), Launch_(launch)
 {
-    const auto load = [this, previousMaterials, previousFoliage]() {
-        Success_ = RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials, previousFoliage);
+    const auto load = [this, previousMaterials, previousFoliage, previousHumans]() {
+        Success_ =
+            RenderScene::Load(Root_, World_, Scene_, Error_, true, previousMaterials, previousFoliage, previousHumans);
         if (Success_ == true)
         {
             Scene_.SourceWorld = QSharedPointer<const WorldDocument>::create(World_);

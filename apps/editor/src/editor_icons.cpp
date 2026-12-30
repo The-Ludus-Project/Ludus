@@ -115,6 +115,7 @@ constexpr IconDescriptor ICON_DESCRIPTORS[EDITOR_ICON_COUNT] = {
     {"binary", false},
     {"list-tree", false},
     {"library", false},
+    {"lock-open", false},
 };
 
 /// Cursor over SVG path data.

@@ -2493,7 +2493,8 @@ such a key then asks for a rebind that names the merge.
 
 ### Enumerate the boundaries of a screen
 
-**Enumerate Boundaries** lists the straight edges that remain after a planar
+For [finite contours](#publish-finite-segments-and-corners), choose **Planar Contours**.
+The default **Enumerate Boundaries** operation lists the infinite lines that remain after a planar
 screen is evaluated, one element per edge. Use it to give a diffraction graph
 its edges without placing or tagging each one. The visibility of the scene comes
 from the same evaluation, so both describe the same openings.
@@ -2513,7 +2514,7 @@ Each element has these fields. Origins and directions are in the requested space
 | `Origin` | 3 `Float32`, metres | Point of the edge at local y = 0 |
 | `Direction` | 3 `Float32` | Unit vector along the edge, local +Y |
 | `CoveredDirection` | 3 `Float32` | Unit vector in the screen, from the edge into its opaque side |
-| `Domain` | 1 `UInt32` | 1 for an infinite line, the only kind so far |
+| `Domain` | 1 `UInt32` | 1 for an infinite line. The separate finite provider returns 2 |
 | `Surface` | 2 `UInt32` | Source ID of the scene's surface, low word first |
 | `BoundaryId` | 1 `UInt32` | Edge of that surface for `GetSceneScreenEdge`. Do not save it |
 
@@ -2646,10 +2647,24 @@ the topology and transforms both projections.
    both inputs in one graph update. Keep the previous snapshot during a
    pending or failed replacement. A frozen view holds its own snapshot.
 
-The installed `world_boundaries` consumer compares raw LUSL loads with
-packed host records and checks both sides of the segments in two views.
-This checks geometry and visibility. It supplies no finite diffraction
-estimator. See [paired publication](../architecture/render-graph-authoring.md#publish-related-projections-together)
+The [canvas example](../architecture/rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
+uses the same layouts as the installed `world_boundaries` consumer. The
+Editor registers one `planarContours` provider for the two nodes. Select
+**Partial** explicitly for filters that leave out features. This changes
+only the selected records. A line projection still refuses a version 3
+rectangle construction.
+
+After [installing the SDK](project-sdk-workflow.md#install-an-sdk), configure
+`tests/sdk_consumer/world_boundaries` as a separate CMake project with
+`CMAKE_PREFIX_PATH` set to the installed prefix and the native SDK compiler
+settings. Build it and run `ctest --test-dir <consumer-build> -V -R ludus_sdk_ray_storage_world_boundaries`.
+The consumer compares every active GPU word bit for bit with the packed
+host value. It also checks signed positions against independent rectangle
+coordinates within 2 × 10⁻⁶ m per component, and directions within
+2 × 10⁻⁶. Counts, spare zeros and visibility results must agree exactly.
+The two views exercise a detector move, frozen replay, a transformed
+opening, the finite plate and independent filters. This checks geometry
+and visibility. It supplies no finite diffraction estimator. See [paired publication](../architecture/render-graph-authoring.md#publish-related-projections-together)
 for the revision rules.
 
 ### Publish World Data across frames in flight
@@ -12085,7 +12100,8 @@ clustered lighting resolve. Its three single-sample RGBA16F targets store world
 normal/roughness, linear base color/metallic, and emission/coverage. The resolve
 reconstructs world position from sampled depth and the inverse camera transform,
 then shares the forward renderer's GGX and environment evaluation. The host inverts
-the camera transform about the camera position rather than the world origin: with a
+the camera transform about the camera position rather than the world origin
+(FoundationMath's `TryInverseAboutPoint`, which editor picking also uses): with a
 1 cm near plane, a camera about 100 m or more from the origin makes the world-to-clip
 matrix itself too ill-conditioned for the checked inverse, which used to reject
 preparation (the Sample project's Bistro camera), while the camera-relative matrix
