@@ -19,6 +19,7 @@
 #include "internal/error_list.h"
 #include "internal/graph_bindings_document.h"
 #include "internal/item_selection.h"
+#include "internal/new_render_graph_dialog.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
 #include "internal/render_graph_canvas.h"
@@ -1478,7 +1479,12 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         }
     }
     mQuickAdd->SetNodePorts(quickAddPorts);
-    mQuickAdd->SetUnavailableRequirements({{QStringLiteral("denoiser"), GetDenoiseUnavailableMessage()}});
+    const auto refreshRequirements = [this]() {
+        mQuickAdd->SetUnavailableRequirements(
+            GetUnavailableTemplateRequirements(mCanvas->GetDeviceProfile(), GetDenoiseUnavailableMessage()));
+    };
+    connect(mCanvas, &RenderGraphCanvas::DeviceProfileChanged, this, refreshRequirements);
+    refreshRequirements();
     mQuickAdd->SetRecent(settings.value(QStringLiteral("renderGraph/quickAddRecent")).toStringList());
     mQuickAdd->SetPinned(settings.value(QStringLiteral("renderGraph/quickAddPinned")).toStringList());
     connect(mQuickAdd, &RenderGraphQuickAdd::HistoryChanged, this, [this]() {
@@ -2215,47 +2221,16 @@ bool RendererWorkspace::PromptNewGraph(const QString& templateIdentity)
         return false;
     }
     const uint64 epoch = mEpoch;
-    QDialog dialog(this);
-    dialog.setObjectName(QStringLiteral("newRenderGraphDialog"));
-    dialog.setWindowTitle(QStringLiteral("New Render Graph"));
-    QFormLayout* fields = new QFormLayout(&dialog);
-    QLabel* destination = new QLabel(QStringLiteral("Creates editable graph and shader sources in:\n%1/<name>/")
-                                         .arg(QDir(mProjectRoot).filePath(QStringLiteral("graphs"))),
-                                     &dialog);
-    destination->setObjectName(QStringLiteral("newRenderGraphDestination"));
-    fields->addRow(destination);
-    QLineEdit* name = new QLineEdit(QStringLiteral("Main"), &dialog);
-    name->setObjectName(QStringLiteral("newRenderGraphName"));
-    fields->addRow(QStringLiteral("Name"), name);
-    QComboBox* graphTemplate = new QComboBox(&dialog);
-    graphTemplate->setObjectName(QStringLiteral("newRenderGraphTemplate"));
-    for (const RenderGraphTemplate& entry :
-         RenderGraphTemplateRegistry::GetBuiltIn().GetTemplates(RenderGraphTemplateKind::Graph))
-    {
-        graphTemplate->addItem(entry.Label, entry.Identity);
-        graphTemplate->setItemData(graphTemplate->count() - 1, entry.Description, Qt::ToolTipRole);
-    }
-    if (templateIdentity.isEmpty() == false && graphTemplate->findData(templateIdentity) >= 0)
-    {
-        graphTemplate->setCurrentIndex(graphTemplate->findData(templateIdentity));
-    }
-    fields->addRow(QStringLiteral("Template"), graphTemplate);
-    QLabel* description = new QLabel(&dialog);
-    description->setWordWrap(true);
-    fields->addRow(description);
-    const auto describe = [description, graphTemplate, &dialog]() {
-        description->setText(graphTemplate->currentData(Qt::ToolTipRole).toString());
-        dialog.adjustSize();
+    NewRenderGraphDialog dialog(mProjectRoot, this);
+    dialog.SelectTemplate(templateIdentity);
+    const auto refreshRequirements = [this, &dialog]() {
+        dialog.SetUnavailableRequirements(
+            GetUnavailableTemplateRequirements(mCanvas->GetDeviceProfile(), GetDenoiseUnavailableMessage()));
     };
-    describe();
-    connect(graphTemplate, &QComboBox::currentIndexChanged, &dialog, describe);
-    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Create"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    fields->addRow(buttons);
+    connect(mCanvas, &RenderGraphCanvas::DeviceProfileChanged, &dialog, refreshRequirements);
+    refreshRequirements();
     return dialog.exec() == QDialog::Accepted && epoch == mEpoch &&
-           CreateGraph(name->text().trimmed(), graphTemplate->currentData().toString()) == true;
+           CreateGraph(dialog.GetGraphName(), dialog.GetTemplateIdentity()) == true;
 }
 
 bool RendererWorkspace::CreateGraph(const QString& name, const QString& templateIdentity)

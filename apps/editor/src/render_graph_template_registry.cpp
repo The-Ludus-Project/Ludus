@@ -5,6 +5,7 @@
 #include <ludus/foundation/logging/log.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
 
+#include "internal/render_graph_availability.h"
 #include "internal/render_graph_upscale_node.h"
 
 #include <QFile>
@@ -304,6 +305,49 @@ QString GetRenderGraphTemplateRequirementLabel(const QString& requirement)
     if (requirement == QStringLiteral("metalfx"))
     {
         return QStringLiteral("MetalFX");
+    }
+    return {};
+}
+
+QHash<QString, QString> GetUnavailableTemplateRequirements(const RenderGraphDeviceProfile& profile,
+                                                           const QString& denoiserWarning)
+{
+    QHash<QString, QString> messages;
+    if (denoiserWarning.isEmpty() == false)
+    {
+        messages.insert(QStringLiteral("denoiser"), denoiserWarning);
+    }
+    if (profile.Kind == RenderGraphDeviceKind::Unknown)
+    {
+        return messages;
+    }
+    if (profile.HasNativeRayQueries == false)
+    {
+        messages.insert(
+            QStringLiteral("native-ray-tracing"),
+            QStringLiteral("Native ray queries are unavailable here. Preview on a GPU with hardware ray tracing."));
+    }
+    // The browser profile is known before the adapter and its compute limits are available.
+    if (profile.HasCompute == false &&
+        (profile.Kind != RenderGraphDeviceKind::Browser || profile.DeviceName.isEmpty() == false))
+    {
+        messages.insert(
+            QStringLiteral("compute-ray-tracing"),
+            QStringLiteral(
+                "GPU compute with storage buffers is unavailable here. Preview on a GPU with compute support."));
+    }
+    return messages;
+}
+
+QString GetTemplateRequirementWarning(const RenderGraphTemplate& entry, const QHash<QString, QString>& messages)
+{
+    for (const QString& requirement : entry.Requirements)
+    {
+        const QString message = messages.value(requirement);
+        if (message.isEmpty() == false)
+        {
+            return message;
+        }
     }
     return {};
 }
