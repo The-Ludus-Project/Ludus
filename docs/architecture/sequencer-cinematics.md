@@ -718,11 +718,14 @@ Ease inserts linear keys that follow `u²(3 − 2u)` between each pair of poses.
 The motion never passes a pose or leaves the line or arc between them. **Bake
 error** bounds how far playback may differ from that curve: metres for position,
 degrees for rotation and a factor for scale. The key times and values you
-entered stay unchanged. Repeated poses remain holds.
+entered stay unchanged. Repeated poses remain holds, and a pose with a **Step**
+blend still jumps to the next one.
 
 To retune the move, open the generator again and choose **Ease between poses**.
-It offers the original poses instead of the inserted keys. A track with too many
-poses to record lists every key, so delete the inserted lines first. To ease a
+It offers the original poses instead of the inserted keys, including a pose whose
+value you changed on the timeline. If you moved, added or removed a key, or edited
+an inserted one, it lists every key so that no edit is lost. It also does this for
+a track with too many poses to record. Delete the inserted lines first. To ease a
 camera's position and rotation, ease both tracks from the same key times.
 
 ### Bake a timed path

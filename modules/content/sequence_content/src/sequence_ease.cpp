@@ -71,6 +71,7 @@ SequenceKey BlendKeys(const SequenceKey& left, const SequenceKey& right, float64
 }
 
 /// Largest distance between the ease and linear playback of keys at equal whole-tick pieces of a span.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 float64 BoundError(float64 change, uint64 ticks, usize pieces) noexcept
 {
     const uint64 longest = ticks / pieces + (ticks % pieces == 0 ? 0 : 1);
