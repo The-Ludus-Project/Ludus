@@ -262,6 +262,27 @@ For a documentation-only correction:
 Explain the resulting behavior, why it helps, what was validated and any remaining
 acceptance limits. Keep secrets and machine-specific settings out of commits.
 
+### Show how the interaction works
+
+When an interaction changes, give reviewers one task they can repeat. Say
+what the user wants to accomplish, where they start, what they do and what
+you observed. If the task involves a handoff or a cancellation, say what
+changed and what stayed intact. Link to an existing test or issue if it
+already tells that story. Mark any step you haven’t checked.
+
+For example, a level designer wants to test a lookout without moving the
+player’s starting point for everyone else. In the
+[macOS World Release test](../../architecture/playable-world-workflow.md#hand-the-app-to-someone),
+the saved start is Entrance. Select Lookout and choose **Play From Selected
+Spawn**. Check that Play starts at Lookout. Stop, package the game and launch
+the exported app. It should still start at Entrance. A screenshot of the
+selection leaves both launches unverified.
+
+Thanks to Paul Adams for the four layers and Jobs sections of
+[The dribbblisation of design](https://www.intercom.com/blog/the-dribbblisation-of-design)
+(Intercom, 2013). Here the task connects the author’s choice to what the
+player experiences.
+
 ### Show visual results
 
 If reviewers need to see the result, post a representative render or screenshot
