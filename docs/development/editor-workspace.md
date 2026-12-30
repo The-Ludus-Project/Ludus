@@ -1768,6 +1768,53 @@ blocks it, and choosing it asks first:
 
 ![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
 
+#### Compare hairstyles in pictures
+
+Select **Choose Hair from Pictures…** in the **Generated Human** section. A
+window shows every style of one hair region on this human, with the same camera
+and dye. The pictures appear one after another while you keep working. You can
+already choose a style whose picture is not finished.
+
+![The hair picker for a generated human. Three pictures of the same head show no hair, a cropped cut and a bob, which is in use. Below them are the dye list, the closed lock, Reroll Unlocked Hair and the keyboard commands.](../assets/editor/generated-human-pictures.png)
+
+Click a picture to use its style. As in Properties, it applies as one undo step,
+and a style that another part blocks asks first. The line under the pictures
+explains the marked style. For example, it names the part that was left out to
+show a blocked style, or the file to restore if a style cannot be drawn. After
+you restore the file, open the region again to draw the picture.
+
+![The Facial hair pictures of a human with a locked bob. The full beard is drawn on the bald head and marked “blocked by Bob”. The line below says that it grows on the same skin as the locked bob and is shown without it.](../assets/editor/generated-human-blocked-picture.png)
+
+You can do everything in the window without a mouse:
+
+| Action | Keyboard | Controller |
+| --- | --- | --- |
+| Move between styles | Arrow keys | Direction pad or left stick |
+| Use the marked style | Return or Space | A (Cross) |
+| Previous or next region | Page Up, Page Down | LB, RB (L1, R1) |
+| Previous or next dye | Shift+D, D | LT, RT (L2, R2) |
+| Lock or unlock the region | L | Y (Triangle) |
+| Reroll unlocked hair | R | X (Square) |
+| Undo, redo | The Editor's shortcuts | View, Menu (Create, Options) |
+| Close, or cancel a question | Escape | B (Circle) |
+
+The keys work while the pictures have the keyboard focus. A controller works on
+macOS while the window or its question is in front. The Editor does not read
+controllers on Windows, Linux or in a browser yet.
+
+#### Reroll hair
+
+Select **Reroll Unlocked Hair** in Properties or in the picker. The Editor draws
+a style for every region that has one and no lock, and one dye for all of them.
+Locked regions, regions set to **None** and the hairline stay as they are.
+The result always fits together and is one undo step.
+
+Rerolls are repeatable. Undo a reroll and select the button again to get the
+same result. Select it once more for the next one. If no other combination fits,
+or everything is locked, nothing changes and the message says what to unlock.
+
+#### Solve problems with a generated human
+
 If the human cannot be cooked, the view keeps the last one and Properties names
 the cause, such as a missing file. Play leaves generated humans out. See
 [Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)

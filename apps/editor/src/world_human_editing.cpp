@@ -3,6 +3,7 @@
 #include "internal/builtin_world.h"
 #include "internal/render_panel.h"
 #include "internal/world_human_panel.h"
+#include "internal/world_human_picker.h"
 #include "internal/world_workspace.h"
 
 #include <QApplication>
@@ -15,7 +16,52 @@ void WorldWorkspace::bindHumanPanel(WorldHumanPanel& inoutPanel)
     connect(&inoutPanel, &WorldHumanPanel::HumanRequested, this, [this, key = Selected_](const QJsonObject& human) {
         commitHuman(key, human);
     });
+    connect(&inoutPanel, &WorldHumanPanel::PicturesRequested, this, &WorldWorkspace::openHumanPicker);
+    if (mHumanPickerOrNull != nullptr)
+    {
+        mHumanPickerOrNull->SetHuman(inoutPanel.GetHuman());
+    }
     showHumanCookError(Render_->GetLoadError());
+}
+
+void WorldWorkspace::openHumanPicker()
+{
+    if (mHumanPanelOrNull == nullptr)
+    {
+        return;
+    }
+    if (mHumanPickerOrNull == nullptr)
+    {
+        WorldHumanPicker* picker = new WorldHumanPicker(*this, Root_, Selected_);
+        mHumanPickerOrNull = picker;
+        const QString name = Document_.Entity(Selected_).value(QStringLiteral("name")).toString();
+        picker->setWindowTitle(tr("Hair of %1").arg(name));
+        connect(picker, &WorldHumanPicker::HumanRequested, this, [this, key = Selected_](const QJsonObject& human) {
+            commitHuman(key, human);
+        });
+        connect(picker, &WorldHumanPicker::UndoRequested, this, &WorldWorkspace::Undo);
+        connect(picker, &WorldHumanPicker::RedoRequested, this, &WorldWorkspace::Redo);
+        picker->SetHuman(mHumanPanelOrNull->GetHuman());
+    }
+    mHumanPickerOrNull->show();
+    mHumanPickerOrNull->raise();
+    mHumanPickerOrNull->activateWindow();
+}
+
+void WorldWorkspace::closeStaleHumanPicker()
+{
+    if (mHumanPickerOrNull == nullptr)
+    {
+        return;
+    }
+    const QJsonObject components =
+        Document_.Entity(mHumanPickerOrNull->GetPerson()).value(QStringLiteral("components")).toObject();
+    if (mSelectedEntities.size() != 1 || mHumanPickerOrNull->GetPerson() != Selected_ ||
+        components.contains(GetGeneratedHumanComponentId()) == false)
+    {
+        mHumanPickerOrNull->close();
+        mHumanPickerOrNull.clear();
+    }
 }
 
 void WorldWorkspace::showHumanCookError(const QString& error)
@@ -29,6 +75,16 @@ void WorldWorkspace::showHumanCookError(const QString& error)
     mHumanPanelOrNull->ShowCookError(error.startsWith(prefix) == true ? error.mid(prefix.size()) : QString());
 }
 
+void WorldWorkspace::showHumanError(const QString& error)
+{
+    // Both may show the choice that was refused.
+    mHumanPanelOrNull->ShowError(error);
+    if (mHumanPickerOrNull != nullptr)
+    {
+        mHumanPickerOrNull->ShowError(error);
+    }
+}
+
 void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
 {
     if (mHumanPanelOrNull == nullptr || id != Selected_ || mSelectedEntities.size() != 1)
@@ -37,8 +93,8 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
     }
     if (Pending_ == true || SceneBusy() == true || IsPlayingInViewport() == true)
     {
-        mHumanPanelOrNull->ShowError(tr("Apply or reset pending Properties, stop Play and wait for scene preparation, "
-                                        "then choose again."));
+        showHumanError(tr("Apply or reset pending Properties, stop Play and wait for scene preparation, then choose "
+                          "again."));
         return;
     }
     const QString component = GetGeneratedHumanComponentId();
@@ -57,7 +113,7 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
                        nullptr,
                        "Edit Generated Human") == false)
     {
-        mHumanPanelOrNull->ShowError(error);
+        showHumanError(error);
         Changed(error);
         return;
     }

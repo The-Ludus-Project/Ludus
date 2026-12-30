@@ -57,6 +57,7 @@ namespace ludus::editor
 class WorldPropertyEditor;
 class WorldStripPanel;
 class WorldHumanPanel;
+class WorldHumanPicker;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -730,7 +731,14 @@ private:
     void commitHuman(const QString& id, const QJsonObject& human);
     /// Show why the viewport could not cook the selected human beside its choices; empty clears it.
     void showHumanCookError(const QString& error);
+    /// Show why a choice was not applied, wherever it was made.
+    void showHumanError(const QString& error);
+    /// Open the pictures of the selected human's hair styles, or bring them to the front.
+    void openHumanPicker();
+    /// Close the pictures unless they belong to the only selected entity, which is still a Generated Human.
+    void closeStaleHumanPicker();
     QPointer<WorldHumanPanel> mHumanPanelOrNull;
+    QPointer<WorldHumanPicker> mHumanPickerOrNull;
     StripSelection mStripSelection;
     QString mStripEntity;
     void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);

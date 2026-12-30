@@ -1213,6 +1213,15 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_human_cook.cpp
     src/internal/world_human_panel.h
     src/world_human_panel.cpp
+    src/world_human_reroll.cpp
+    src/internal/human_picture.h
+    src/human_picture.cpp
+    src/internal/human_pictures.h
+    src/human_pictures.cpp
+    src/internal/world_human_picker.h
+    src/world_human_picker.cpp
+    src/internal/game_controller.h
+    src/game_controller.cpp
     src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
@@ -1469,6 +1478,11 @@ target_link_libraries(ludus_editor_application
         Ludus::WorldBoundaries
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
+if(APPLE)
+    target_sources(ludus_editor_application PRIVATE
+        src/internal/game_controller_macos.h src/game_controller_macos.mm)
+    target_link_libraries(ludus_editor_application PRIVATE "-framework GameController")
+endif()
 if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
@@ -2918,7 +2932,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${native_mis_saved_profiles}")
     endif()
     if(APPLE)
-        target_sources(ludus_editor_tests PRIVATE tests/viewport_relative_mouse_tests.mm)
+        target_sources(ludus_editor_tests PRIVATE
+            tests/viewport_relative_mouse_tests.mm tests/game_controller_macos_tests.mm)
         target_link_libraries(ludus_editor_tests PRIVATE "-framework AppKit" "-framework CoreGraphics")
         if(LUDUS_EDITOR_RENDER_PREVIEW AND TARGET ludus_rhi_hosted_producer)
             add_test(NAME ludus_editor_cocoa_pointer_journey COMMAND ludus_editor_tests "[relative-pointer]")

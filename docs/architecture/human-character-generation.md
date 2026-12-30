@@ -850,7 +850,9 @@ the old `fitRevision` is refused until someone checks the style.
 
 The cook measures each region of the accepted face at rest and in every H2
 pose test. Distances are signed distances to the posed skin, taken at the
-edges and centre of each row and midway to the next one:
+edges and centre of each row and midway to the next one. The sign comes from
+every skin face that touches the closest point. Closed lips are two sheets that
+touch, and the faces of one sheet alone can point the wrong way there.
 
 - **Root gap** and **root depth**: how far the root row floats above or
   sinks under the skin.
@@ -1238,10 +1240,10 @@ visible. Discard late completions. Publish only a complete ready replacement.
 Cancel restores the accepted draft. Safe repairs may run automatically.
 Changes to authored choices require confirmation and an undoable transaction.
 
-The Editor implements the first part, [choosing hair in World](#choose-hair-in-world).
+The Editor implements the first two parts: [choosing hair in World](#choose-hair-in-world),
+then [its pictures](#choose-hair-from-pictures) and [rerolls](#reroll-hair-in-world).
 [Issue 3517](https://github.com/The-Ludus-Project/Ludus/issues/3517) lists what
-follows: pictures, rerolls and controller input, then body and face controls,
-outfits, skinned motion in Play, and packaging.
+follows: body and face controls, outfits, skinned motion in Play, and packaging.
 
 #### Choose hair in World
 
@@ -1275,6 +1277,55 @@ person. Each part keeps its own mesh ID for render graphs. The skin, eyes and
 hair use the material models of the [renderer profile](#renderer-profile) and
 hair-card scattering at 90°. The human stands in its rest pose. Play and
 packaged games leave it out and list it among the omitted components.
+
+#### Choose hair from pictures
+
+The picker shows every style of a region on the selected human. A picture cooks
+the human's own recipe with that one style replaced, so the face, the other
+regions and the region's dye are the person's. All pictures of a region share a
+camera, which is placed from the eyes alone. No style can move it.
+
+| Case | Picture |
+| --- | --- |
+| A style that another part blocks | The blocking part is left out, and the picker says so: **Shown without Bob.** Choosing the style asks the same question as Properties. |
+| A style that the hairline leaves without skin | The picture uses a hairline that fits, and the picker names it. |
+| A style that cannot be cooked | There is no picture. The picker gives the cook's reason, such as the missing file. The style stays in the list. |
+
+One background worker cooks the pictures in turn with caches of its own. The
+Editor and the viewport's cook do not wait for it. It cooks the face and skin
+once. A new choice replaces the pictures that have not started, and the last
+picture of a style stays until its replacement is ready. A browser has no such
+worker, so there each picture is made between two events of the Editor.
+
+The pictures are drawn on the CPU with one key light and a sky light, so they
+need no render graph and look the same on every graphics backend. They show
+shape and colour. They are not the renderer's hair scattering, so judge the
+material in the viewport.
+
+The keyboard and the controller give the picker the same commands. Controller
+buttons are read by position on macOS through Apple's Game Controller framework.
+The Editor has no controller reader on Windows, Linux or in a browser yet.
+
+#### Reroll hair in World
+
+A reroll draws a style for every region that has one and no lock, and one dye
+for all of them. If a region is locked, its dye is used where possible, so that
+the brows match hair that is kept. Locked regions, bare regions and the hairline
+never change.
+
+The component stores a reroll counter. The entity's identity is the random
+scope, `HWHR` is the domain and the counter is the event. The same person,
+choices and library therefore give the same next reroll on every machine.
+Undo restores the counter with the hair, so a reroll after an undo repeats the
+one that was undone. The counter wraps to 0 after 2,147,483,647.
+
+Styles are tried in the drawn order and checked with
+`TryCheckHumanHairRecipe`. The search steps back from a style that leaves a
+later region without one, for at most 1,024 checks. It accepts only a recipe
+that passes the check and differs from the current hair. If there is none, or
+nothing is unlocked, the World does not change and the Editor says why.
+The check covers names, revisions, hairlines and conflicts. As with a direct
+choice, the fit against the face is measured when the human is cooked.
 
 #### Finish H8
 
