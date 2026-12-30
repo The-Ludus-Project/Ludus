@@ -156,6 +156,9 @@ jobs:
           $env:PATH = "$PWD/out/host-tools/venv/Scripts;$env:PATH"
           python scripts/script-provider bootstrap
           if ($LASTEXITCODE -ne 0) { throw 'Luau host tool bootstrap failed' }
+          # Configuring the Behavior targets reads the cooked fixtures.
+          python scripts/script-provider cook
+          if ($LASTEXITCODE -ne 0) { throw 'Behavior fixture cook failed' }
           python -m pip install --disable-pip-version-check aqtinstall==3.3.0
           if ($LASTEXITCODE -ne 0) { throw 'Qt installer setup failed' }
           python -m aqt install-qt windows desktop 6.8.3 win64_msvc2022_64 --outputdir "$PWD/out/qt" --archives qtbase qtdeclarative

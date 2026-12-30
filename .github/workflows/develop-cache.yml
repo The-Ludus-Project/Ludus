@@ -74,6 +74,9 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # An init process reaps orphans, as on the batch's machine. Without one a worker whose owner a
+      # test killed stays a zombie and looks alive.
+      options: --init
     defaults:
       run:
         shell: bash
@@ -132,13 +135,17 @@ jobs:
         run: |
           echo "::error title=Develop does not compile::See the build step. The cache was saved from the partial build."
           exit 1
-      # CTest runs the Editor shards that share a resource lock one at a time.
+      # CTest runs the Editor shards that share a resource lock one at a time. The container's user is
+      # root, which may write to read-only folders; dropping that right lets the tests that expect a
+      # failed write pass, as they do for the batch's ordinary user. HOME belongs to the runner's user.
       - name: Run unit and Editor tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest --stage develop --output out/develop-tests.txt
-          out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/out/develop-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --output-on-failure --no-tests=error
+          chown "$(id -u)" "$HOME"
+          setpriv --bounding-set=-dac_override,-dac_read_search --inh-caps=-dac_override,-dac_read_search \
+            out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/out/develop-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --output-on-failure --no-tests=error
 
   prune:
     # Each run saves a new commit-keyed compiler cache. Keep only the newest of

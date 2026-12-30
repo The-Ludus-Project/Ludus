@@ -1816,7 +1816,10 @@ documentation:
 
 - **Develop cache and tests** (`develop-cache.yml`) runs the `pull-request` and `develop`
   [stages](#quick-pull-request-tests) on the Linux Editor build it makes for the
-  [compiler cache](#develop-compiler-cache). It needs no other runner or build.
+  [compiler cache](#develop-compiler-cache). It needs no other runner or build. The tests take
+  about 20 minutes, because the Editor suites share a CTest resource lock and run one after
+  another. They start after the caches are saved. The container gets an init process, and the
+  tests give up root's right to write to read-only folders, so they behave as on the batch's machine.
 - **Develop Windows compile** (`develop-windows.yml`) compiles the runtime, the Editor and
   their tests with MSVC and runs nothing. It calls the
   [Windows workflow](#windows-direct3d-12-lane) with `compile_only`, and

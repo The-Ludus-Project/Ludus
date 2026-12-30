@@ -1193,6 +1193,9 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         self.assertIn("pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest "
                       "--stage develop --output out/develop-tests.txt", cache)
         self.assertIn('--tests-from-file "$PWD/out/develop-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" ', cache)
+        # The batch tests on a machine with an init process, as an ordinary user; the container has neither.
+        self.assertIn("      options: --init\n", cache)
+        self.assertRegex(cache, r"setpriv --bounding-set=-dac_override,-dac_read_search [^\n]*\\\n *out/host-tools/venv/bin/ctest ")
         # Each save uses the path and key of the setup step that restored it.
         for name, restored in (("compiler-cache", "Restore compiler outputs without saving"),
                                ("shader-stages", "Restore shader stages without saving"),
@@ -1212,6 +1215,10 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         self.assertIn("      compile_only: true\n", caller)
         lanes = (self.ROOT / ".github/workflows/windows-direct3d12.yml").read_text()
         self.assertIn("""fromJSON(inputs.compile_only && '[{"generator":"Compile"}]' ||""", lanes)
+        # Configuring the Behavior targets fails without the cooked fixtures.
+        step = lanes.split("- name: Compile the Windows runtime, Editor and their tests\n", 1)[1].split("\n      - ", 1)[0]
+        order = [step.index(command) for command in ("script-provider bootstrap", "script-provider cook", "windows_compile.py")]
+        self.assertEqual(order, sorted(order))
         step = lanes.split("- name: Compile the Windows runtime, Editor and their tests\n", 1)[1].split("- name:", 1)[0]
         self.assertIn("if: matrix.generator == 'Compile'\n", step)
         self.assertIn("python tests/build_contract/windows_compile.py\n", step)
