@@ -20,13 +20,13 @@
 // World documents, edits and CPU measurements shared by the virtual detector's Editor tests.
 namespace ludus::editor::tests
 {
-inline WorldDocument MakeDefaultWorld()
+inline WorldDocument MakeDefaultWorld(const QString& projectRoot = {})
 {
     QByteArray schema;
     QString error;
     REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
     WorldDocument world;
-    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.LoadSchema(schema, error, projectRoot) == true);
     REQUIRE(world.New(error) == true);
     return world;
 }

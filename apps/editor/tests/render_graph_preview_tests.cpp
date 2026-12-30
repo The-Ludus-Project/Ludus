@@ -84,6 +84,7 @@
 #endif
 
 #include <ludus/foundation/base/byte_order.hpp>
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
@@ -8443,6 +8444,35 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     world.GetRenderPreview().SetOrthographic(false);
     world.GetRenderPreview().Zoom(-5);
     REQUIRE(waitForFrame(beforePerspective) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    const bool shouldTrack = qEnvironmentVariableIsSet("LUDUS_EDITOR_TRACKER_LOOPBACK");
+    if (shouldTrack == true)
+    {
+        const QByteArray identity = world.GetRenderPreview().Scene().Identity;
+        QTreeWidget* entitiesOrNull = world.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+        REQUIRE(entitiesOrNull != nullptr);
+        const QString player = world.Document().FindEntityKey(QStringLiteral("player-start"));
+        for (int32 row = 0; row < entitiesOrNull->topLevelItemCount(); ++row)
+        {
+            if (entitiesOrNull->topLevelItem(row)->data(0, Qt::UserRole).toString() == player)
+            {
+                entitiesOrNull->setCurrentItem(entitiesOrNull->topLevelItem(row));
+            }
+        }
+        QLineEdit* positionOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+        REQUIRE(positionOrNull != nullptr);
+        positionOrNull->setFocus();
+        positionOrNull->selectAll();
+        QTest::keyClicks(positionOrNull, QStringLiteral("-3"));
+        REQUIRE(world.Apply() == true);
+        REQUIRE(QTest::qWaitFor([&]() { return world.GetRenderPreview().Scene().Identity != identity; },
+                                TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(world.CanUndo() == true);
+        REQUIRE(world.Dirty() == true);
+        entitiesOrNull->clearSelection();
+        entitiesOrNull->setCurrentItem(nullptr);
+    }
+#    endif
     const QJsonObject navigation = world.GetRenderPreview().Navigation();
     const bool isInitiallyDirty = world.Dirty();
     const uint64 revision = world.GetRenderPreview().GetWorldRevision();
@@ -8455,9 +8485,49 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     REQUIRE(imageOrNull != nullptr);
     REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->pixmap().isNull() == false; },
                             TIMEOUT_MILLISECONDS) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    QProcess tracker;
+    if (shouldTrack == true)
+    {
+        QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
+        QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
+        QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
+        REQUIRE(pairOrNull != nullptr);
+        REQUIRE(informationOrNull != nullptr);
+        REQUIRE(approveOrNull != nullptr);
+        REQUIRE(calibrateOrNull != nullptr);
+        pairOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("One-use key")); },
+                                TIMEOUT_MILLISECONDS) == true);
+        const QString offer = informationOrNull->text();
+        const QByteArray port = offer.section(QStringLiteral("Port "), 1).section(QLatin1Char(' '), 0, 0).toUtf8();
+        const QByteArray key = offer.section(QLatin1Char(' '), -1).toUtf8();
+        tracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
+                      {QStringLiteral("--simulate-tracker")});
+        REQUIRE(tracker.waitForStarted() == true);
+        tracker.write(port + '\n' + key + '\n');
+        tracker.closeWriteChannel();
+        REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        approveOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        calibrateOrNull->click();
+        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("age p50/p95")); },
+                                TIMEOUT_MILLISECONDS) == true);
+    }
+#    endif
     const QImage first = imageOrNull->pixmap().toImage();
-    REQUIRE(QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
-                            TIMEOUT_MILLISECONDS) == true);
+    const bool hasMoved = QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
+                                          TIMEOUT_MILLISECONDS);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == true && hasMoved == false)
+    {
+        QLabel* statusOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        REQUIRE(statusOrNull != nullptr);
+        FAIL_CHECK(statusOrNull->text().toUtf8().constData());
+    }
+#    endif
+    REQUIRE(hasMoved == true);
     CHECK(world.GetRenderPreview().Navigation() == navigation);
     CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
     CHECK(world.Dirty() == isInitiallyDirty);
@@ -8497,6 +8567,21 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
         REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
     }
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+    if (shouldTrack == true)
+    {
+        REQUIRE(world.CanUndo() == true);
+        REQUIRE(world.Dirty() == true);
+        world.Undo();
+        REQUIRE(world.CanUndo() == false);
+        world.SetProject(project.path(), 2);
+        REQUIRE(QTest::qWaitFor([&]() { return tracker.state() == QProcess::NotRunning; }, TIMEOUT_MILLISECONDS) ==
+                true);
+        CHECK(tracker.exitCode() == 0);
+        CHECK(world.findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
+        return;
+    }
+#    endif
     monitorOrNull->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(countOutlineLines() == 0);

@@ -91,7 +91,8 @@ struct Session final
     void Connect(FoliageStream& inoutStream, FoliageStreamBudget budget = BUDGET)
     {
         REQUIRE(inoutStream.TryInitialize(
-                    { .Domain = DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = budget }) == Status::Success);
+                    { .Domain = TREE_DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = budget }) ==
+                Status::Success);
         REQUIRE(inoutStream.TryConnect(Renderer, Owner.Device) == true);
     }
 
@@ -139,7 +140,7 @@ Observation Observe(const Session& session, FoliageStream& inoutStream)
         REQUIRE(tile.GetDescription().Revision == frame.Terrain);
         pages::FoliagePlacement placement;
         REQUIRE(plantsOrNull->TryGetPlacement(0, placement) == pages::FoliagePageStatus::Ok);
-        frame.Keys[i] = pages::GetFoliageKey(DOMAIN, placement);
+        frame.Keys[i] = pages::GetFoliageKey(TREE_DOMAIN, placement);
         frame.Heights[i] = placement.Height;
         surface::TerrainSurfaceSample sample;
         REQUIRE(surface::TrySampleTerrainTile(tile, i == 0 ? 1.75 : 0.25, 1, sample) ==
@@ -453,7 +454,7 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     REQUIRE(collisionWorld.TryInitialize(geometry, {1}) == collision::Status::Success);
     const TreeRecipe recipe
     {
-        .Key = {DOMAIN, -1, 1, 1, 0},
+        .Key = {TREE_DOMAIN, -1, 1, 1, 0},
         .SpeciesKey = SPECIES,
         .HeightMetres = 0.75F,
         .RadiusMetres = 0.125F,

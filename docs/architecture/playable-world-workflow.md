@@ -43,6 +43,12 @@ These are design hypotheses. Observe real creators doing their work before
 treating the labels or task order as settled. One person may occupy several roles
 in a small team.
 
+On 2026-12-30 the maintainer chose people who develop and test rendering methods
+as the first audience for Ludus. When two rows need different things, start with
+the renderer developer. The choice sets an order. It is not evidence that they
+want Ludus; the trial in
+[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656) asks them.
+
 | Persona | What they are trying to finish | Workflow |
 | --- | --- | --- |
 | Scene artist or renderer developer | Feel scale and shadow motion, then share a walkthrough for feedback | Open or import Sponza → Play → confirm the spawn → walk → test a 60-second day → use the same named lighting setup in a standalone build. |

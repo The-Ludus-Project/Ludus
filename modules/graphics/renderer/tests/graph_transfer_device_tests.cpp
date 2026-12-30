@@ -42,7 +42,9 @@ struct Owners final
             rhi::StartupInfo failure;
             const rhi::DeviceStatus status =
                 rhi::CreateDevice({}, { .Width = EXTENT, .Height = EXTENT }, description, device, surface, &failure);
-            if (status != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+            // A host without a Vulkan driver fails instance creation before any adapter is enumerated.
+            if (status != rhi::DeviceStatus::Ready && (failure.Error == rhi::StartupError::AdapterUnavailable ||
+                                                       failure.Error == rhi::StartupError::InstanceUnavailable))
             {
                 SKIP("[capability-unavailable:graph-transfers] No native adapter");
             }

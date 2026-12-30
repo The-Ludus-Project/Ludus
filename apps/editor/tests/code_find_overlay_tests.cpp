@@ -11,8 +11,10 @@
 #include "internal/code_find_overlay.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAbstractButton>
+#include <QApplication>
 #include <QByteArray>
 #include <QCheckBox>
 #include <QDir>
@@ -21,8 +23,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
+#include <QPoint>
+#include <QRect>
+#include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
+
+#include <string>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -235,6 +243,132 @@ TEST_CASE("An invalid regular expression is reported and nothing changes", "[cod
     bound.ReplaceAllOrNull->click();
     CHECK(DraftOf(host) == QByteArray("abc\n"));
     CHECK(bound.StatusOrNull->text().startsWith(QStringLiteral("Invalid pattern")) == true);
+}
+
+TEST_CASE("Search results stay whole and move no control of the overlay", "[code-editor][find-overlay]")
+{
+    constexpr qsizetype LINES = 1234;
+    constexpr QSize WIDE_PANEL(1100, 500);
+    constexpr QSize NARROW_PANEL(420, 500);
+    const bool isNarrow = GENERATE(false, true);
+    const bool shouldReplace = GENERATE(false, true);
+    CAPTURE(isNarrow, shouldReplace);
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    CodeFileDocument host = OpenHost(directory, RepeatLine(QByteArray("needle\n"), LINES));
+    BoundOverlay bound(host);
+    // Fixed, because the toolbar's growing line and column label would widen a narrow panel.
+    bound.Panel->setFixedSize(isNarrow == true ? NARROW_PANEL : WIDE_PANEL);
+    bound.Panel->show();
+    QApplication::processEvents();
+    if (shouldReplace == true)
+    {
+        Q_EMIT bound.Editor->ReplaceRequested();
+    }
+    else
+    {
+        Q_EMIT bound.Editor->FindRequested();
+    }
+    QApplication::processEvents();
+    const QList<QWidget*> controls = {bound.FindOrNull,
+                                      bound.FindPreviousOrNull,
+                                      bound.FindNextOrNull,
+                                      bound.MatchCaseOrNull,
+                                      bound.WholeWordOrNull,
+                                      bound.RegexOrNull,
+                                      bound.InSelectionOrNull,
+                                      bound.ReplacementOrNull,
+                                      bound.PreserveCaseOrNull,
+                                      bound.ReplaceAllOrNull};
+    const auto getPlaces = [&bound, &controls]() {
+        QStringList places;
+        for (const QWidget* control : controls)
+        {
+            const QPoint place = control->mapTo(bound.Panel, QPoint(0, 0));
+            places.append(control->isVisible() == false ? QStringLiteral("hidden")
+                                                        : QStringLiteral("%1,%2 %3x%4")
+                                                              .arg(place.x())
+                                                              .arg(place.y())
+                                                              .arg(control->width())
+                                                              .arg(control->height()));
+        }
+        return places.join(QStringLiteral(" | ")).toStdString();
+    };
+    const std::string opened = getPlaces();
+    CHECK(bound.StatusOrNull->isVisible() == false);
+    if (isNarrow == false)
+    {
+        for (const QCheckBox* option :
+             {bound.MatchCaseOrNull, bound.WholeWordOrNull, bound.RegexOrNull, bound.InSelectionOrNull})
+        {
+            INFO(option->text().toStdString());
+            CHECK(option->width() >= option->sizeHint().width());
+        }
+    }
+    // The first letter shows the find field's clear button, which takes room from the buttons only in an editor too
+    // narrow for the row.
+    bound.FindOrNull->setText(QStringLiteral("absent"));
+    QApplication::processEvents();
+    const std::string typed = getPlaces();
+    CHECK((isNarrow == true || typed == opened) == true);
+    const auto checkResult = [&bound, &typed, &getPlaces](const QString& expected) {
+        QApplication::processEvents();
+        const QLabel& status = *bound.StatusOrNull;
+        INFO(status.text().toStdString());
+        CHECK(status.text().startsWith(expected) == true);
+        CHECK(status.isVisible() == true);
+        // Wrapped at its width, the text needs no more room than the label has inside the overlay.
+        CHECK(status.height() >= status.heightForWidth(status.width()));
+        CHECK(status.parentWidget()->rect().contains(status.geometry()) == true);
+        CHECK(status.window()->rect().contains(QRect(status.mapTo(status.window(), QPoint(0, 0)), status.size())) ==
+              true);
+        CHECK(getPlaces() == typed);
+    };
+    checkResult(QStringLiteral("No matches"));
+    bound.FindOrNull->setText(QStringLiteral("needle"));
+    checkResult(QStringLiteral("1234 matches"));
+    bound.FindNextOrNull->click();
+    checkResult(QStringLiteral("1 of 1234"));
+    bound.FindPreviousOrNull->click();
+    checkResult(QStringLiteral("1234 of 1234"));
+    bound.RegexOrNull->setChecked(true);
+    bound.FindOrNull->setText(QStringLiteral("(needle"));
+    checkResult(QStringLiteral("Invalid pattern: "));
+    bound.FindOrNull->clear();
+    QApplication::processEvents();
+    CHECK(bound.StatusOrNull->isVisible() == false);
+    CHECK((isNarrow == true || getPlaces() == opened) == true);
+}
+
+TEST_CASE("The overlay stays inside the editor when the editor changes width", "[code-editor][find-overlay]")
+{
+    constexpr int32 PANEL_HEIGHT = 500;
+    constexpr int32 WIDE_WIDTH = 1100;
+    constexpr int32 MEDIUM_WIDTH = 800;
+    constexpr int32 NARROW_WIDTH = 600;
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    CodeFileDocument host = OpenHost(directory, QByteArray("needle\n"));
+    BoundOverlay bound(host);
+    bound.Panel->setFixedSize(WIDE_WIDTH, PANEL_HEIGHT);
+    bound.Panel->show();
+    QApplication::processEvents();
+    Q_EMIT bound.Editor->FindRequested();
+    bound.FindOrNull->setText(QStringLiteral("needle"));
+    const QWidget* overlayOrNull = bound.Panel->findChild<QWidget*>(QStringLiteral("codeFindOverlay"));
+    REQUIRE(overlayOrNull != nullptr);
+    for (const int32 width : {MEDIUM_WIDTH, NARROW_WIDTH, WIDE_WIDTH})
+    {
+        CAPTURE(width);
+        bound.Panel->setFixedSize(width, PANEL_HEIGHT);
+        QApplication::processEvents();
+        const QWidget* viewport = bound.Editor->viewport();
+        const int32 viewportRight = viewport->mapTo(bound.Editor, QPoint(viewport->width(), 0)).x();
+        CHECK(overlayOrNull->x() + overlayOrNull->width() <= viewportRight);
+        CHECK(overlayOrNull->x() >= viewport->x());
+        // Still against the right edge, not left behind when the editor widens again.
+        CHECK(viewportRight - (overlayOrNull->x() + overlayOrNull->width()) < overlayOrNull->width());
+    }
 }
 
 TEST_CASE("Find next wraps at the end of the document", "[code-editor][find-overlay]")

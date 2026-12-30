@@ -1860,13 +1860,21 @@ TEST_CASE("Scene wave graph's light subpaths estimate the camera-subpath integra
     CheckLightSubpathAgreement(CornerLight::MirroredLamp);
 }
 
-TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral",
+// The chained operator's light segments under both strategies. Each light is its own process: the Metal compiler
+// service failed all four attempts at the second light's pipelines, in two processes (batch 52673266554).
+TEST_CASE("Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral: a lamp",
           "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
 {
-    // The chained operator's light segments under both strategies, with the lamp and with a directional light.
-    const CornerLight light = GENERATE(CornerLight::Lamp, CornerLight::Directional);
-    CAPTURE(static_cast<uint32>(light));
-    CheckCornerAgreement(light,
+    CheckCornerAgreement(CornerLight::Lamp,
+                         WaveConnection::UtdMultipleEdgeDiffraction,
+                         WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
+}
+
+TEST_CASE(
+    "Scene wave graph's bidirectional multiple-edge UTD estimates the camera-subpath integral: a directional light",
+    "[renderer][gpu][wave-tracing][wave-bidirectional][wave-utd-multiple][graph][reference-compute]")
+{
+    CheckCornerAgreement(CornerLight::Directional,
                          WaveConnection::UtdMultipleEdgeDiffraction,
                          WaveConnection::BidirectionalUtdMultipleEdgeDiffraction);
 }

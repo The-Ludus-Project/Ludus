@@ -2,6 +2,7 @@
 #include "internal/measurement.h"
 #include "internal/raster.h"
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/graph.h>
 #include <ludus/graphics/rhi/native_interop.h>
@@ -89,6 +90,14 @@ inline foundation::usize PendingCount = 0;
 inline foundation::uint32 LossOnCompletion = 0;
 inline foundation::uint64 Submitted = 0;
 inline foundation::uint64 Completed = 0;
+/// Optional per-owner progress for multi-session submission and loss tests.
+struct OwnerProgress final
+{
+    foundation::uint64 Submitted = 0;
+    foundation::uint64 Completed = 0;
+};
+inline foundation::usize OwnerLimit = 1;
+inline foundation::StaticArray<OwnerProgress, MAX_DEVICE_OWNERS> Owners{};
 inline foundation::usize CompletionPolls = 0;
 // The next poll reports the current progress, then the GPU finishes all submitted work.
 inline bool ShouldCompleteAfterPoll = false;
