@@ -127,13 +127,15 @@ constexpr std::string_view ANISOTROPY_EXTENSION = "KHR_materials_anisotropy";
 // Reject required Draco and use ordinary accessors when Draco is optional.
 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_draco_mesh_compression#conformance
 constexpr std::string_view DRACO_EXTENSION = "KHR_draco_mesh_compression";
+constexpr std::string_view TEXTURE_TRANSFORM_EXTENSION = "KHR_texture_transform";
 
 /// Extensions whose semantics the profile implements; others may only be optional.
-constexpr usize SUPPORTED_EXTENSION_COUNT = 3;
+constexpr usize SUPPORTED_EXTENSION_COUNT = 4;
 constexpr foundation::StaticArray<std::string_view, SUPPORTED_EXTENSION_COUNT> SUPPORTED_EXTENSIONS{
     "KHR_lights_punctual",
     "KHR_materials_emissive_strength",
     "KHR_mesh_quantization",
+    TEXTURE_TRANSFORM_EXTENSION,
 };
 
 /// Outcome of reading one optional JSON member.
@@ -224,6 +226,97 @@ enum class Field : uint8
         outValues[i] = number;
     }
     return Field::Ok;
+}
+
+/// Affine map from a mesh's authored texture coordinates to the ones its material samples.
+struct TextureTransform final
+{
+    /// Sampled coordinates per unit of authored u and v, and at the authored origin.
+    math::Vector2d AxisU{1.0, 0.0};
+    math::Vector2d AxisV{0.0, 1.0};
+    math::Vector2d Offset{};
+
+    [[nodiscard]] friend constexpr bool operator==(const TextureTransform&, const TextureTransform&) = default;
+};
+
+/// Texture coordinates that a glTF textureInfo selects.
+struct TextureCoordinates final
+{
+    uint64 Set = 0;
+    TextureTransform Transform;
+    /// The transform wants a set that is not imported, so the untransformed core mapping is used.
+    bool IsCoreFallback = false;
+};
+
+/// Read a textureInfo's coordinate set and KHR_texture_transform.
+//
+// Thanks to the Khronos 3D Formats Working Group, KHR_texture_transform, for the translation * rotation * scale
+// order, the texCoord override and its core fallback set.
+// https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
+// Its GLSL listing turns clockwise, against its own description and lower-left quadrant example. Thanks to scurest
+// for reporting that; the counter-clockwise rotation of the description is used here, as three.js does.
+// https://github.com/KhronosGroup/glTF/issues/1563
+[[nodiscard]] Field ReadTextureCoordinates(JsonValue textureInfo, TextureCoordinates& outCoordinates) noexcept
+{
+    outCoordinates = {};
+    if (GetUnsigned(textureInfo, "texCoord", outCoordinates.Set) == Field::Invalid)
+    {
+        return Field::Invalid;
+    }
+    const JsonValue transform = textureInfo.Get("extensions").Get(TEXTURE_TRANSFORM_EXTENSION);
+    if (transform.Valid() == false)
+    {
+        return Field::Missing;
+    }
+    uint64 set = outCoordinates.Set;
+    float64 offset[UV_COMPONENTS] = {0.0, 0.0};
+    float64 scale[UV_COMPONENTS] = {1.0, 1.0};
+    float64 rotation = 0.0;
+    if (transform.Object() == false || GetUnsigned(transform, "texCoord", set) == Field::Invalid ||
+        GetNumbers(transform, "offset", offset) == Field::Invalid ||
+        GetNumbers(transform, "scale", scale) == Field::Invalid ||
+        GetNumber(transform, "rotation", rotation) == Field::Invalid)
+    {
+        return Field::Invalid;
+    }
+    if (set != 0 && outCoordinates.Set == 0)
+    {
+        outCoordinates.IsCoreFallback = true;
+        return Field::Ok;
+    }
+    const float64 cosine = math::Cos(rotation);
+    const float64 sine = math::Sin(rotation);
+    outCoordinates.Set = set;
+    outCoordinates.Transform.AxisU = math::Vector2d{cosine, -sine} * scale[0];
+    outCoordinates.Transform.AxisV = math::Vector2d{sine, cosine} * scale[1];
+    outCoordinates.Transform.Offset = {offset[0], offset[1]};
+    return Field::Ok;
+}
+
+/// Whether the direction of increasing u, or the handedness of (u, v), differs after the transform.
+[[nodiscard]] bool IsTangentFrameTurned(const TextureTransform& transform) noexcept
+{
+    const bool isDegenerate = math::Cross(transform.AxisU, transform.AxisV) == 0.0;
+    const bool isAligned =
+        transform.AxisU.X > 0.0 && transform.AxisU.Y == 0.0 && transform.AxisV.X == 0.0 && transform.AxisV.Y > 0.0;
+    return isDegenerate == false && isAligned == false;
+}
+
+/// Replace the mesh's coordinates; false when one leaves the float32 range.
+[[nodiscard]] bool ApplyTextureTransform(const TextureTransform& transform, IrMesh& inoutMesh) noexcept
+{
+    for (usize i = 0; i + 1 < inoutMesh.Uvs.GetSize(); i += UV_COMPONENTS)
+    {
+        const math::Vector2d uv = transform.AxisU * static_cast<float64>(inoutMesh.Uvs[i]) +
+                                  transform.AxisV * static_cast<float64>(inoutMesh.Uvs[i + 1]) + transform.Offset;
+        inoutMesh.Uvs[i] = static_cast<float32>(uv.X);
+        inoutMesh.Uvs[i + 1] = static_cast<float32>(uv.Y);
+        if (math::IsFinite(inoutMesh.Uvs[i]) == false || math::IsFinite(inoutMesh.Uvs[i + 1]) == false)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 /// Number of elements of an optional top-level array (zero when absent).
@@ -600,6 +693,16 @@ struct MeshPlacement final
 /// Textures of one IR material that the cook can store.
 constexpr usize COOKED_TEXTURE_SLOT_COUNT = 5;
 
+/// A glTF textureInfo whose texture the cook stores.
+struct CookedTextureInfo final
+{
+    JsonValue Info;
+    std::string_view Role;
+    uint32 Texture = IR_NONE;
+};
+/// The metallic-roughness texture fills two of COOKED_TEXTURE_SLOT_COUNT.
+constexpr usize COOKED_TEXTURE_INFO_COUNT = COOKED_TEXTURE_SLOT_COUNT - 1;
+
 /// One flag for each texture coordinate axis, u then v.
 using TextureAxes = foundation::StaticArray<bool, IR_TEXTURE_AXIS_COUNT>;
 
@@ -677,6 +780,7 @@ private:
     [[nodiscard]] Status getImage(usize index, IrTexture& inoutTexture, bool& outIsUsable) noexcept;
     [[nodiscard]] Status getMaterial(JsonValue materialIndex, uint32& outMaterial) noexcept;
     [[nodiscard]] Status loadMaterial(usize index, uint32& outMaterial) noexcept;
+    void readTextureTransform(JsonValue object, const IrMaterial& material, TextureTransform& outTransform) noexcept;
     void applyAnisotropy(usize index, JsonValue extensions, float64 metallic, IrMaterial& inoutMaterial) noexcept;
     [[nodiscard]] Status loadMesh(usize index) noexcept;
     [[nodiscard]] Status loadPrimitive(JsonValue primitive) noexcept;
@@ -708,6 +812,8 @@ private:
     /// IR material per glTF material (IR_NONE until first use) and the default material.
     Array<uint32> mMaterials;
     uint32 mDefaultMaterial = IR_NONE;
+    /// Coordinate transform per IR material, baked into the meshes that use it.
+    Array<TextureTransform> mTextureTransforms;
     /// IR texture per glTF texture for sRGB and linear use.
     Array<uint32> mSrgbTextures;
     Array<uint32> mLinearTextures;
@@ -1326,27 +1432,28 @@ Status GltfReader::getTexture(JsonValue textureInfo,
         return Status::Ok;
     }
     uint64 index = 0;
-    uint64 texCoord = 0;
-    if (GetUnsigned(textureInfo, "index", index) != Field::Ok ||
-        GetUnsigned(textureInfo, "texCoord", texCoord) == Field::Invalid || index >= mSrgbTextures.GetSize())
+    TextureCoordinates coordinates;
+    if (GetUnsigned(textureInfo, "index", index) != Field::Ok || index >= mSrgbTextures.GetSize())
     {
         fail(codes::MALFORMED_INPUT, "textureInfo.index is missing or out of range");
         return Status::Ok;
     }
-    if (texCoord != 0)
+    if (ReadTextureCoordinates(textureInfo, coordinates) == Field::Invalid)
+    {
+        MessageBuilder message;
+        (void)message.Append(role).Append(" texture has an invalid texCoord or KHR_texture_transform");
+        fail(codes::MALFORMED_INPUT, message.GetView());
+        return Status::Ok;
+    }
+    if (coordinates.Set != 0)
     {
         MessageBuilder message;
         (void)message.Append(role)
             .Append(" texture uses TEXCOORD_")
-            .AppendUnsigned(texCoord)
+            .AppendUnsigned(coordinates.Set)
             .Append("; only TEXCOORD_0 is imported, so the texture is dropped");
         warn(codes::TEXTURE_DROPPED, message.GetView());
         return Status::Ok;
-    }
-    const JsonValue extensions = textureInfo.Get("extensions");
-    if (extensions.Valid() == true && extensions.Get("KHR_texture_transform").Valid() == true)
-    {
-        warn(codes::TEXTURE_APPROXIMATED, "KHR_texture_transform offset/rotation/scale ignored");
     }
     Array<uint32>& cache = encoding == TextureEncoding::Srgb ? mSrgbTextures : mLinearTextures;
     if (cache[static_cast<usize>(index)] != IR_NONE)
@@ -1583,8 +1690,63 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     {
         inform(codes::EMISSION_APPROXIMATED, "glTF emissive colour read as linear RGB luminance in nits");
     }
+    TextureTransform transform;
+    readTextureTransform(object, material, transform);
     outMaterial = static_cast<uint32>(mScene.Materials.GetSize());
-    return mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true ? Status::Ok : Status::OutOfMemory;
+    return mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true &&
+                   mTextureTransforms.TryAdd(transform) == true
+               ? Status::Ok
+               : Status::OutOfMemory;
+}
+
+// The maps of a cooked material share one set of coordinates, so they share the transform of the first map.
+void GltfReader::readTextureTransform(JsonValue object,
+                                      const IrMaterial& material,
+                                      TextureTransform& outTransform) noexcept
+{
+    outTransform = {};
+    const JsonValue pbr = object.Get("pbrMetallicRoughness");
+    const foundation::StaticArray<CookedTextureInfo, COOKED_TEXTURE_INFO_COUNT> textures{
+        {{pbr.Get("baseColorTexture"), "base color", material.BaseColourTexture},
+         {pbr.Get("metallicRoughnessTexture"), "metallic-roughness", material.MetallicTexture},
+         {object.Get("normalTexture"), "normal", material.NormalTexture},
+         {object.Get("emissiveTexture"), "emissive", material.EmissionTexture}}};
+    std::string_view sharedRole;
+    bool isShared = true;
+    for (const CookedTextureInfo& texture : textures)
+    {
+        TextureCoordinates coordinates;
+        // getTexture reported invalid coordinates and left the texture out.
+        if (texture.Texture == IR_NONE || ReadTextureCoordinates(texture.Info, coordinates) == Field::Invalid)
+        {
+            continue;
+        }
+        if (coordinates.IsCoreFallback == true)
+        {
+            MessageBuilder message;
+            (void)message.Append("KHR_texture_transform needs a second UV set, so the ")
+                .Append(texture.Role)
+                .Append(" texture uses TEXCOORD_0 untransformed. If it looks wrong, re-export with the transform on "
+                        "TEXCOORD_0. Material: ")
+                .Append(material.Name.GetView());
+            warn(codes::TEXTURE_APPROXIMATED, message.GetView());
+        }
+        if (sharedRole.empty() == true)
+        {
+            sharedRole = texture.Role;
+            outTransform = coordinates.Transform;
+        }
+        isShared = isShared == true && coordinates.Transform == outTransform;
+    }
+    if (isShared == false)
+    {
+        MessageBuilder message;
+        (void)message.Append("Textures of one material use different KHR_texture_transform values. All follow the ")
+            .Append(sharedRole)
+            .Append(" texture. Re-export with one transform for every texture. Material: ")
+            .Append(material.Name.GetView());
+        warn(codes::TEXTURE_APPROXIMATED, message.GetView());
+    }
 }
 
 void GltfReader::applyAnisotropy(usize index,
@@ -1657,7 +1819,8 @@ Status GltfReader::getMaterial(JsonValue materialIndex, uint32& outMaterial) noe
                 return Status::OutOfMemory;
             }
             mDefaultMaterial = static_cast<uint32>(mScene.Materials.GetSize());
-            if (mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == false)
+            if (mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == false ||
+                mTextureTransforms.TryAdd({}) == false)
             {
                 return Status::OutOfMemory;
             }
@@ -1900,6 +2063,25 @@ Status GltfReader::loadPrimitive(JsonValue primitive) noexcept
         warn(codes::MATERIAL_APPROXIMATED, message.GetView());
         material.Scattering = {};
         material.IsApproximated = true;
+    }
+    const TextureTransform& transform = mTextureTransforms[loaded.Material];
+    if (mesh.Uvs.IsEmpty() == false && transform != TextureTransform{})
+    {
+        if (ApplyTextureTransform(transform, mesh) == false)
+        {
+            fail(codes::MALFORMED_INPUT, "KHR_texture_transform moves a texture coordinate out of range");
+            return Status::Ok;
+        }
+        // Authored tangents follow the untransformed coordinates, so a turned normal map would be lit from the wrong
+        // side. Without them the cook generates MikkTSpace tangents from the baked coordinates.
+        //
+        // Thanks to the Khronos glTF Sample Renderer contributors, getTangentFrame in material_info.glsl, which turns
+        // authored tangents to the transformed coordinates per pixel; this regenerates them per vertex instead.
+        // https://github.com/KhronosGroup/glTF-Sample-Renderer/blob/main/source/Renderer/shaders/material_info.glsl
+        if (material.NormalTexture != IR_NONE && IsTangentFrameTurned(transform) == true)
+        {
+            mesh.Tangents.Clear();
+        }
     }
     loaded.Mesh = static_cast<uint32>(mScene.Meshes.GetSize());
     if (mScene.Meshes.TryAdd(static_cast<IrMesh&&>(mesh)) == false || mPrimitives.TryAdd(loaded) == false)
