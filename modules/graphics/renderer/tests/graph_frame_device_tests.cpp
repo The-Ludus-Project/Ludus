@@ -125,6 +125,100 @@ TEST_CASE("Serial GPU visibility, binary64 host history and GPU export match a s
     }
 }
 
+TEST_CASE("Measured host work and GPU queue envelopes guide automatic placement", "[graph-frame][graph-placement][gpu]")
+{
+    const DeviceSession session;
+    const rhi::RasterShaderDescription visibility = shaders::graph_visibility::Compute();
+    const rhi::RasterShaderDescription output = shaders::graph_output::Compute();
+    Frame host;
+    Frame mixed;
+    Frame selected;
+    GraphFrameRunner cpu;
+    GraphFrameRunner gpu;
+    GraphFrameRunner automatic;
+    host.Prepare(cpu, 1, true);
+    mixed.Prepare(gpu, 1, true, WIDTH, session.Device);
+    mixed.Programs[VISIBILITY] =
+    {
+        .ComputeOrNull = &visibility,
+        .Groups = {WIDTH, 1, 1},
+        .Surface = session.Surface,
+        .Target = { .Width = WIDTH, .Height = 1, .ShouldPresentToSurface = false },
+    };
+    mixed.Programs[OUTPUT] = mixed.Programs[VISIBILITY];
+    mixed.Programs[OUTPUT].ComputeOrNull = &output;
+    RunFrame(host, cpu);
+    RunFrame(mixed, gpu);
+    const BorrowedView<const GraphFrameInterval> local = cpu.GetIntervals();
+    const BorrowedView<const GraphFrameInterval> remote = gpu.GetIntervals();
+    REQUIRE(local.GetSize() == PASS_COUNT);
+    REQUIRE(remote.GetSize() == PASS_COUNT);
+    StaticArray<GraphPassCosts, PASS_COUNT> observations{};
+    for (usize pass = 0; pass < EXPORT; ++pass)
+    {
+        REQUIRE(local[pass].Activity == GraphFrameActivity::Host);
+        observations[pass][HOST] = {local[pass].EndNanoseconds - local[pass].StartNanoseconds,
+                                    GraphCostSource::Measured};
+        if (remote[pass].Activity == GraphFrameActivity::Queue)
+        {
+            observations[pass][GPU] = {remote[pass].EndNanoseconds - remote[pass].StartNanoseconds,
+                                       GraphCostSource::Estimated};
+        }
+    }
+    observations[EXPORT][HOST] = {0, GraphCostSource::Estimated};
+    PlacementProbe probe;
+    probe.Costs.Identity = mixed.Plan.Inventory.Identity;
+    probe.Costs.Passes = observations;
+    // Between-kernel gaps include owner polling and synchronization as well as transfer time.
+    constexpr uint64 BYTES = WIDTH * sizeof(uint32);
+    REQUIRE(remote[RESOLVE].StartNanoseconds >= remote[VISIBILITY].EndNanoseconds);
+    REQUIRE(remote[OUTPUT].StartNanoseconds >= remote[RESOLVE].EndNanoseconds);
+    probe.Costs.Links[GPU][HOST] = {0,
+                                    BYTES,
+                                    remote[RESOLVE].StartNanoseconds - remote[VISIBILITY].EndNanoseconds,
+                                    0,
+                                    GraphCostSource::Estimated};
+    probe.Costs.Links[HOST][GPU] = {0,
+                                    BYTES,
+                                    remote[OUTPUT].StartNanoseconds - remote[RESOLVE].EndNanoseconds,
+                                    0,
+                                    GraphCostSource::Estimated};
+    selected.Prepare(automatic, 1, true, WIDTH, session.Device, 0, &probe);
+    REQUIRE(probe.Report.Trials.GetSize() == 4);
+    CHECK(probe.Report.Trials[0].SingleOwner == HOST);
+    for (usize pass = 0; pass < PASS_COUNT; ++pass)
+    {
+        if (selected.Plan.Passes[pass].Owner == GPU)
+        {
+            selected.Programs[pass] = mixed.Programs[pass];
+        }
+    }
+    const uint64 start = time::NowTicks();
+    RunFrame(selected, automatic);
+    const uint64 wallNanoseconds = time::NowTicks() - start;
+    const GraphPlacementTrial& trial = probe.Report.Trials[probe.Report.Selected];
+    const BorrowedView<const GraphFrameInterval> observed = automatic.GetIntervals();
+    const uint64 kernelSpan = observed[OUTPUT].EndNanoseconds - observed[VISIBILITY].StartNanoseconds;
+    uint64 activeNanoseconds = 0;
+    for (const GraphFrameInterval& interval : observed)
+    {
+        activeNanoseconds += interval.EndNanoseconds - interval.StartNanoseconds;
+    }
+    CAPTURE(probe.Report.Selected, trial.CriticalPath, activeNanoseconds, kernelSpan, wallNanoseconds, trial.Estimated);
+    CHECK(trial.Missing == 0);
+    CHECK(kernelSpan <= wallNanoseconds);
+    CHECK(trial.CriticalPath <= probe.Report.Trials[0].CriticalPath);
+    CheckResult(automatic, {1, 1});
+    for (const GraphPublishedCopy& expected : cpu.GetPublished())
+    {
+        const GraphPublishedCopy& actual = GetVersion(automatic, expected.Version.Resource);
+        REQUIRE(actual.Binding.Host.GetSize() == expected.Binding.Host.GetSize());
+        CHECK(std::memcmp(actual.Binding.Host.GetDataOrNull(),
+                          expected.Binding.Host.GetDataOrNull(),
+                          expected.Binding.Host.GetSize()) == 0);
+    }
+}
+
 void CompareFork(bool hasPair, bool shouldMeasure)
 {
     const DeviceSession session(shouldMeasure, true);

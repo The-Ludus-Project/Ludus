@@ -25,14 +25,21 @@ GitHub's **Blocked by** relationship for actual prerequisites.
 
 ### Current outcomes
 
-Two outcomes come first, chosen on 2026-12-29 from the
+Two outcomes come first. The maintainer chose the first on 2026-12-30, when
+rendering developers became the
+[first audience](../../architecture/playable-world-workflow.md#personas-and-workflows).
+The second came on 2026-12-29 from the
 [production and research readiness review](../../architecture/production-research-readiness.md#what-remains).
 They are the next committed milestone that the rules below refer to.
 
 | Outcome | Why it matters | First step | What proves it |
 | --- | --- | --- | --- |
-| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
+| **A rendering developer new to Ludus changes how a World is lit and shows whether it helped** | Ludus is built first for these people, and none of them has been watched using it. | A contributor completes the task in a clean project with only the published guides. | Four of five people finish without help ([#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743)). |
 | **Another engineer can trust or reject a rendering comparison** | Earlier opacity timings disagreed. | Both layouts passed the quality checks on an Apple M5. | [Independent runs and offline replay](../../architecture/renderer-systems.md#opacity-layout-decision) ruled out claiming a speedup and settled the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
+
+Until 2026-12-30 the first outcome was a new author getting from **New Project**
+to a standalone app. That trial stays open as
+[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656) at P2.
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that
@@ -95,7 +102,7 @@ own card with its question, who it needs and how many, and link the two. Rank it
 by the decision it informs. Close the feature when its other acceptance is met,
 and say there that the trial has not run, so nobody reads the closed card as proof
 that people can use it. When the trial is the result, as in
-[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656), it is already
+[#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743), it is already
 its own card.
 
 This adapts "Scope projects down" in the

@@ -113,7 +113,7 @@ existing item that covers the work.
 - Integration pull requests run source/tooling, installed host-tooling and public
   documentation checks. Changes that require native validation also run the Linux
   Editor and shader-worker build, its quick unit and Editor tests
-  (`config/pull_request_tests.txt`) and Clang static analysis. The batch coordinator
+  (selected from CTest labels; `config/test_stages.txt` delays slow ones) and Clang static analysis. The batch coordinator
   captures one `develop` commit at a time and runs the full native,
   sanitizer, editor, browser and SDK suites once for the combined changes. Only
   the promotion workflow advances `main`, to exactly the validated commit, with

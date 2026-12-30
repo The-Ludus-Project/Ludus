@@ -3,7 +3,7 @@
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
 
-#include <ludus/content/voxel/voxel_surface.h>
+#include <ludus/content/voxel/voxel_material_mesh_cache.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/math/vector.hpp>
@@ -23,8 +23,10 @@ struct PlayerVoxelEdit final
     foundation::usize Grid = 0;              ///< Grid index in snapshot order.
     gameplay::voxel::VoxelEditOutcome Edit;  ///< Status, revision and rebuilt chunk counts.
     foundation::float64 RebuildSeconds = 0;  ///< Cell edit, chunk meshes and body colliders, up to the staged edit.
-    foundation::float64 ColliderSeconds = 0; ///< Request to published colliders of both the bodies and the player.
-    foundation::float64 DrawSeconds = 0;     ///< Draw geometry built after the colliders were published.
+    foundation::float64 ColliderSeconds = 0; ///< Request to published colliders of both the bodies and the player,
+                                             ///< including the draw faces staged between them.
+    foundation::float64 DrawSeconds = 0;     ///< Draw geometry published after the colliders. The whole edit takes
+                                             ///< ColliderSeconds + DrawSeconds.
 };
 
 /// Collidable voxel grids of one mounted Play World: cells, colliders, draw geometry and dropped boxes.
@@ -51,7 +53,8 @@ public:
     /// Free the surfaces that TryAppendColliders lent once the walking controller has cooked them.
     void ReleaseColliders() noexcept;
     /// Reserve draw items and materials for palette entries that no cell uses yet and for dropped boxes, so an edit
-    /// never changes the size of the scene's tables. Call after the scene is built and before its first frame.
+    /// never changes the size of the scene's tables. The scene then borrows the meshes of colliding grids from this
+    /// object. Call after the scene is built and before its first frame.
     [[nodiscard]] bool Open(foundation::BorrowedView<const PlayerVoxelGrid> grids,
                             cooked_scene::CookedSceneInputs& inoutScene) noexcept;
 
@@ -117,7 +120,8 @@ private:
         foundation::uint32 FirstGroup = 0;
         foundation::math::Affine3 CellToWorld{};
         foundation::Array<PaletteItem> Items;
-        foundation::Array<content::voxel::VoxelMaterialMesh> Meshes; ///< Storage the scene borrows after an edit.
+        content::voxel::VoxelMaterialMeshCache
+            Meshes; ///< Draw meshes of the published revision. The scene borrows them.
     };
 
     [[nodiscard]] bool addItem(foundation::usize mesh,
@@ -127,8 +131,8 @@ private:
     [[nodiscard]] bool addPaletteItems(const PlayerVoxelGrid& source,
                                        Grid& inoutGrid,
                                        cooked_scene::CookedSceneInputs& inoutScene) noexcept;
-    /// Give the scene the grid's current meshes and hide the items of materials without a face.
-    [[nodiscard]] bool publishGeometry(Grid& inoutGrid, cooked_scene::CookedSceneInputs& inoutScene) noexcept;
+    /// Point the scene's meshes at the grid's current ones, which move when their storage grows.
+    static void bindMeshes(const Grid& grid, cooked_scene::CookedSceneInputs& inoutScene) noexcept;
 
     foundation::Array<foundation::UniquePtr<Grid>> mGrids;
     foundation::Array<gameplay::voxel::VoxelChunkSurface> mLentSurfaces;

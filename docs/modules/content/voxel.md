@@ -195,6 +195,23 @@ mesh per palette entry, and `ResolveVoxelSurface` converts an entry to linear ba
 color, roughness, metallic and emission. The Editor viewport and Play both draw
 through them.
 
+### Update draw meshes after an edit
+
+`TryBuildVoxelMaterialMeshes` reads every chunk, so its cost grows with the grid.
+`VoxelMaterialMeshCache` (`voxel_material_mesh_cache.h`) holds the same meshes and
+replaces only the faces of the chunks that an edit rebuilt:
+
+1. Call `TryBuild` once with the grid's `VoxelChunkMeshCache`.
+2. For each edit, pass the `VoxelChunkMeshUpdate` to `TryStageUpdate`. It reserves
+   the storage and changes no face. It returns false without memory.
+3. Call `PublishUpdate`, which cannot fail, or `DiscardUpdate`.
+
+Read `GetMeshes` again after each of these calls, because storage can move. After an
+update, triangles and corners are in a different order from a fresh gather, and
+corners of removed faces stay in the vertex arrays without a triangle until a later
+face reuses them. Those corners lie inside the grid, so bounds taken from all
+vertices are never too small. A material without faces keeps an entry with no indices.
+
 The tests check the triangles against the cells face by face, and cast rays at
 both the mesh and the CPU oracle: they must report the same face and palette
 index.
@@ -234,6 +251,8 @@ reversible undo/redo patches, incremental chunk caching and cell inspection:
   operation (`Add`, `Remove`, `Paint`), mutates `VoxelGrid` atomically and emits
   a `VoxelEditPatch` holding only changed cells. Rejected edits leave the grid
   and patch unchanged, and `DescribeVoxelEditFailure` returns both cause and fix.
+  It checks the cells of the box, not the whole grid, so call `ValidateVoxelGrid`
+  once for cells that do not come from a cooked asset.
 - `TryUndoVoxelEdit` and `TryRedoVoxelEdit` restore previous or new cell values
   from the compact patch.
 - `GetTouchedVoxelChunks` returns the unique, sorted chunks owning the changed
@@ -320,7 +339,9 @@ if (outcome.Status != voxel::VoxelSimulationStatus::Success)
 If the game also has its own collision, such as a walking controller, publish both
 together. `TryStageEdit` prepares an edit and `GetStagedSurfaces` gives the changed
 chunk surfaces in World metres. Give them to `WalkingController::ReplaceGroups`,
-then call `PublishEdit`, or `DiscardEdit` if the controller refused. Pass the
+then call `PublishEdit`, or `DiscardEdit` if the controller refused. To draw the same
+revision, give `GetStagedMeshesOrNull` to a
+[`VoxelMaterialMeshCache`](#update-draw-meshes-after-an-edit). Pass the
 player's box to `TryStageEdit` so that an edit cannot fill the cells it stands in.
 [`PlayerVoxels`](../../../apps/first_person_player/player_voxels.cpp) in the
 first-person player is a complete example.
@@ -348,7 +369,8 @@ The script deletes the projects, then runs each app with an empty environment. O
 course, a box slides over a chunk seam and stops at a one-cell step, another box falls
 when its floor is removed, an edit into the player's feet is refused, and the player
 climbs the step and is stopped by the wall. On the courtyards, 96 edits give the times
-in `results.json`. Use a new output folder for each run.
+in `results.json`; `wholeEditMilliseconds` covers collision and draw geometry together.
+Use a new output folder for each run.
 
 ![Voxel Courtyard in the packaged app after edits: a box on a new brick block, two boxes in a dug hole and one on the grass](../../assets/voxel/collide-edited.png)
 

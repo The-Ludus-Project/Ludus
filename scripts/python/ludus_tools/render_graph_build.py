@@ -39,6 +39,7 @@ from . import render_graph_language as language
 from . import render_graph_buffers as buffers
 from . import render_graph_query_slots as query_slots
 from . import render_graph_operations as operations
+from . import render_graph_operation_plan as operation_plan
 
 VERSION = 1
 # DXIL (Direct3D 12) stages compile only on a Windows host with the pinned DXC (--dxc-path).
@@ -63,7 +64,7 @@ AUTHORED_BUDGETS = ('configurations', 'programs')
 DERIVED_BUDGETS = ('artifacts', 'pipelines')
 # Optional authored budgets. budgets.specializations bounds the LUSL template specializations
 # of the whole package; luslc owns its upper limit (MAX_SPECIALIZATIONS).
-OPTIONAL_BUDGETS = ('specializations', sampled_resources.BUDGET)
+OPTIONAL_BUDGETS = ('specializations', sampled_resources.BUDGET, operation_plan.BUDGET)
 # One authored source; the Editor mirrors it as MAX_BUILD_SOURCE_FILE_BYTES.
 MAX_FILE = 128 * 1024
 # One SDK helper staged from the engine (captured with `external`). The engine's shared
@@ -366,6 +367,8 @@ def _validate_manifest(value, check_ray_targets):
     # Manifests written before the derived counts accepted their own budgets; those
     # legacy values are validated for type and otherwise ignored.
     keys(value['budgets'], AUTHORED_BUDGETS, 'budgets', DERIVED_BUDGETS + OPTIONAL_BUDGETS)
+    if operation_plan.BUDGET in value['budgets']:
+        integer(value['budgets'][operation_plan.BUDGET], 1, operation_plan.MAX_SPECIALIZATIONS, operation_plan.BUDGET)
     sampled_limits = value['budgets'].get(sampled_resources.BUDGET, {})
     require(type(sampled_limits) is dict, 'Schema', f'budgets.{sampled_resources.BUDGET}',
             'expected an object mapping selected target profiles to nonnegative integer counts')
@@ -791,6 +794,7 @@ def tool_identity(helper, compiler, validator, cross, *, worker_socket=None, has
         # LUSL programs and buffer layouts record the compiler that lowered them.
         paths['generator/render_graph_language.py'] = Path(language.__file__)
         paths['generator/render_graph_operations.py'] = Path(operations.__file__)
+        paths['generator/render_graph_operation_plan.py'] = Path(operation_plan.__file__)
         paths['tool/luslc'] = Path(luslc).resolve()
     if validator:
         paths['tool/spirv-val'] = Path(validator).resolve()
@@ -1357,7 +1361,8 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
                                                   package=library.assets[graph_path]['id'], luslc=luslc, style=lusl_style)
     snapshot.operation_bindings = operations.resolve(
         bindings, programs, library.assets[graph_path]['id'], snapshot, Path(helper).resolve(),
-        sys.modules[__name__], profiles=value['profiles'], luslc=luslc, style=lusl_style)
+        sys.modules[__name__], plans=plans, budgets=value['budgets'], profiles=value['profiles'],
+        luslc=luslc, style=lusl_style)
     # Lowering checks every LUSL program, including one whose pass no selected route schedules.
     language_programs = {identity for identity, program in programs.items()
                          if language.is_language_source(program['source'])}
@@ -2074,6 +2079,9 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
                                      'programs': {pid: {'source': p['source'], 'function': p['function'],
                                                         'input_schema': p['input'], 'output_schema': p['output']}
                                                   for pid, p in sorted(programs.items())}}
+            if snapshot.operation_specializations:
+                payload['operation_inventory'] = operation_plan.inventory(snapshot, payload)
+                operation_plan.verify(payload, sys.modules[__name__])
             (package / 'package.json').write_bytes(encoded(payload))
             integrity = {p.relative_to(package).as_posix(): digest(read(p, 2 * 1024 * 1024))
                          for p in sorted(package.rglob('*')) if p.is_file()}
@@ -2106,6 +2114,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             if snapshot.language_reports:
                 report['lusl'] = snapshot.language_reports
             # Resolved query slot bindings, their generated entries and the passes that use them.
+            if 'operation_inventory' in payload:
+                report['operation_inventory'] = payload['operation_inventory']
             if snapshot.operation_bindings:
                 report['operation_bindings'] = snapshot.operation_bindings
             if snapshot.query_bindings:
@@ -2144,7 +2154,9 @@ def verify_package(path):
         require(not p.is_absolute() and '..' not in p.parts and not (path / p).is_symlink() and (path / p).resolve().is_relative_to(path), 'Package', relative, 'invalid artifact path')
         require(digest(read(path / p, 2 * 1024 * 1024)) == hash_value, 'Package', relative, 'artifact digest mismatch')
     require(identity(inventory) == path.name, 'Package', str(path), 'generation identity mismatch')
-    return document(read(path / 'package.json', 2 * 1024 * 1024), 'package descriptor')
+    payload = document(read(path / 'package.json', 2 * 1024 * 1024), 'package descriptor')
+    operation_plan.verify(payload, sys.modules[__name__])
+    return payload
 
 
 def new_build_sources(path, *, profiles=('metal',), root=None, renderer_static=False):

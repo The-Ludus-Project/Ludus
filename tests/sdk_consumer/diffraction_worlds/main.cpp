@@ -25,6 +25,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
+#include <ludus/graphics/renderer/measurement.hpp>
 #include <ludus/graphics/renderer/optical_slice.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
@@ -671,6 +672,58 @@ struct InputFile final
     std::string_view Directory;
     std::string_view Name;
 };
+// Replay a calibrated two-band control, then try replacing it with the actual uncalibrated slice.
+bool CheckMeasurement(const renderer::OpticalConnection& selected, const renderer::OpticalPower& slice) noexcept
+{
+    using Result = renderer::MeasurementStatus;
+    using Units = renderer::MeasurementUnits;
+    using Route = renderer::MeasurementRoute;
+    constexpr uint32 SHORT_BAND_NANOMETERS = 450;
+    constexpr uint32 LONG_BAND_NANOMETERS = 650;
+    constexpr float64 SHORT_RESPONSE = 0.25;
+    constexpr float64 LONG_RESPONSE = 1 - SHORT_RESPONSE;
+    constexpr float64 EXPECTED_CHANNEL = 2 * SHORT_RESPONSE + 2 * 2 * LONG_RESPONSE;
+    constexpr usize TERM_COUNT = 4;
+    constexpr StaticArray<renderer::SensorBand, 2> BANDS{{
+        {SHORT_BAND_NANOMETERS, 1, SHORT_RESPONSE},
+        {LONG_BAND_NANOMETERS, 1, LONG_RESPONSE},
+    }};
+    constexpr StaticArray<renderer::SensorField, TERM_COUNT> TERMS{{
+        {SHORT_BAND_NANOMETERS, 1, {1, 0}},
+        {SHORT_BAND_NANOMETERS, 2, {-1, 0}},
+        {LONG_BAND_NANOMETERS, 1, {1, 0}},
+        {LONG_BAND_NANOMETERS, 1, {1, 0}},
+    }};
+    constexpr renderer::MeasurementDomain CAMERA{1, 1, 1, 1, Units::LinearChannel};
+    constexpr renderer::MeasurementDomain DETECTOR{1, 1, 2, 2, Units::RelativePower};
+    const renderer::MeasurementEvent event{selected.Receiver, selected.Emitter, 1, 0};
+    const renderer::MeasurementAssignment original{event};
+    const renderer::MeasurementAssignment replacement{event, renderer::MeasurementOwner::Replacement, 0};
+    const StaticArray<renderer::MeasurementContribution, 2> routes{{
+        {CAMERA, event, Route::NextEvent, 2, SHORT_RESPONSE},
+        {CAMERA, event, Route::Continuation, 2 * 2, LONG_RESPONSE},
+    }};
+    renderer::MeasurementContribution calibrated;
+    const renderer::MeasurementContribution optical{DETECTOR, event, Route::Independent, slice.Mean};
+    float64 camera = 0;
+    float64 sensor = 0;
+    float64 detector = 0;
+    if (ComposeMeasurement(CAMERA, {&original, 1}, routes, camera) != Result::Ready ||
+        IntegrateSensorChannel(CAMERA, event, BANDS, TERMS, calibrated) != Result::Ready ||
+        ComposeMeasurement(CAMERA, {&replacement, 1}, {&calibrated, 1}, sensor) != Result::Ready ||
+        ComposeMeasurement(DETECTOR, {&replacement, 1}, {&optical, 1}, detector) != Result::Ready ||
+        ComposeMeasurement(CAMERA, {&replacement, 1}, {&optical, 1}, camera) != Result::IncompatibleUnits)
+    {
+        return Refuse("Check the paired routes, channel calibration and independent detector output.");
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                   "Linear camera {} calibrated sensor {} separate relative power {}",
+                   camera,
+                   sensor,
+                   detector);
+    return camera == EXPECTED_CHANNEL && sensor == EXPECTED_CHANNEL && detector == slice.Mean;
+}
+
 bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
 {
     inoutExperiment.Blocker.Geometry = {BLOCKER_WORLD.GetData(), QUAD_VERTICES, INDICES.GetData(), QUAD_INDICES};
@@ -726,7 +779,8 @@ bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
                                                true,
                                                true};
     return renderer::CheckOpticalOwnership(scene.Inputs, selected, {false, false, true}) ==
-           renderer::OpticalOwnership::IncompatibleUnits;
+               renderer::OpticalOwnership::IncompatibleUnits &&
+           CheckMeasurement(selected, outPowers[0]) == true;
 }
 
 bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& powers) noexcept

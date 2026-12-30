@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -94,6 +95,19 @@ class WindowsQualificationTests(unittest.TestCase):
             self.assertNotRegex(f"{configuration}_0", selection)
             for test in sanitized:
                 self.assertRegex(test["name"], selection)
+
+    def test_the_develop_compile_builds_the_runtime_and_editor_targets(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        try:
+            import windows_compile
+        finally:
+            sys.path.remove(str(RUNNER.parent))
+        targets = windows_compile.targets()
+        self.assertEqual(len(targets), len(set(targets)))
+        self.assertEqual(targets[-2:], ("ludus_editor", "ludus_editor_tests"))
+        self.assertLessEqual(set(qualification.TARGET_TESTS + qualification.OTHER_TARGETS + qualification.CPU_GRAPH_TARGETS), set(targets))
+        self.assertNotIn("ludus_asan_control_child", targets)
+        self.assertIn("ludus_asan_control_child", qualification.runtime_targets(is_sanitized=True))
 
     def test_both_lanes_require_the_dxil_frame_and_shader_suites(self):
         self.assertIn("ludus_render_graph_dxil_tests", qualification.SHARDED_TARGET_TESTS)

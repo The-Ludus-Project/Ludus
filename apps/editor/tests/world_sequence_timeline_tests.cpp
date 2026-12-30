@@ -459,6 +459,57 @@ QList<uint64> KeyTicks(const sequence::SequenceDocument& document, uint64 trackI
     }
     return ticks;
 }
+/// What the generator dialog offered and reported while easing one track.
+struct EaseOutcome final
+{
+    QString Offered;
+    QString Report;
+};
+
+/// Ease a track through the generator dialog and apply it. Empty poses keep the offered text.
+EaseOutcome EaseTrack(TimelineFixture& inoutFixture, const QString& row, const QString& poses = {})
+{
+    inoutFixture.SelectRow(SequenceItemKind::Track, row);
+    QToolButton& edit = inoutFixture.Find<QToolButton>("worldSequenceEditMenu");
+    Q_EMIT edit.menu()->aboutToShow();
+    EaseOutcome outcome;
+    bool isApplied = false;
+    QTimer::singleShot(0, &inoutFixture.Timeline, [&]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QComboBox& mode = inoutFixture.Find<QComboBox>("sequenceGeneratorMode");
+        mode.setCurrentIndex(mode.findText(QStringLiteral("Ease between poses"), Qt::MatchStartsWith));
+        QPlainTextEdit& controls = inoutFixture.Find<QPlainTextEdit>("sequenceControls");
+        outcome.Offered = controls.toPlainText();
+        if (poses.isEmpty() == false)
+        {
+            controls.setPlainText(poses);
+        }
+        inoutFixture.Find<QPushButton>("sequenceGeneratePreview").click();
+        const QLabel& report = inoutFixture.Find<QLabel>("sequenceGeneratorReport");
+        outcome.Report = report.text();
+        // The dialog grows with its report instead of clipping it.
+        QCoreApplication::sendPostedEvents(dialogOrNull, QEvent::LayoutRequest);
+        CHECK(report.height() >= report.heightForWidth(report.width()));
+        QPushButton& apply = inoutFixture.Find<QPushButton>("sequenceGenerateApply");
+        isApplied = apply.isEnabled();
+        if (isApplied == true)
+        {
+            apply.click();
+        }
+        else
+        {
+            dialogOrNull->close();
+        }
+    });
+    inoutFixture.Trigger("worldSequenceGenerate");
+    INFO(outcome.Report.toStdString());
+    REQUIRE(isApplied == true);
+    return outcome;
+}
 } // namespace
 
 /// Answer the next confirmation: click its action, or press Return on the default button, which must be Cancel.
@@ -611,6 +662,101 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     fixture.Seek(QStringLiteral("2 s"));
     CHECK(fixture.Sampled(cube).Translation.X == 4);
     CheckCaptureSamples(fixture, cube);
+}
+
+TEST_CASE("An eased hinge starts and stops gently and can be eased again from its poses",
+          "[editor][world][sequence-timeline][generator]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("rotation"), {0, 80, 0});
+    const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Rotation).TrackId;
+    const auto turned = [&](const QString& time) {
+        fixture.Seek(time);
+        const math::Vector3 side = fixture.Sampled(cube).Columns[0];
+        return math::RadiansToDegrees(math::Atan2(-side.Z, side.X));
+    };
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(20).margin(0.01));
+    const EaseOutcome first = EaseTrack(fixture, QStringLiteral("Rotation"));
+    CHECK(first.Report.contains(QStringLiteral("Rests at 2 poses")) == true);
+    const sequence::SequenceDocument eased = fixture.Save();
+    const QList<uint64> ticks = KeyTicks(eased, track);
+    CHECK(ticks.size() > 4);
+    CHECK(ticks.first() == 0);
+    CHECK(ticks.last() == 2 * SECOND);
+    CHECK(TrackOf(eased, sequencer::SequenceChannel::Rotation).Generation.View().starts_with("v1 ease") == true);
+    // u²(3 - 2u) reaches 5/32 of the turn after a quarter of the time, where a linear swing is at 1/4.
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(12.5).margin(0.12));
+    CHECK(turned(QStringLiteral("1 s")) == Catch::Approx(40).margin(0.12));
+    CHECK(turned(QStringLiteral("2 s")) == Catch::Approx(80).margin(0.01));
+    fixture.OpenClip("clip.luseq.json");
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(12.5).margin(0.12));
+    // Easing again offers the two poses, not the inserted keys, so changing the open pose keeps one smooth swing.
+    const EaseOutcome second =
+        EaseTrack(fixture, QStringLiteral("Rotation"), QStringLiteral("0 s: 0, 0, 0\n2 s: 0, 64, 0"));
+    CHECK(second.Offered.count('\n'_L1) == 1);
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(10).margin(0.12));
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(KeyTicks(fixture.Save(), track) == ticks);
+    CHECK(turned(QStringLiteral("2 s")) == Catch::Approx(80).margin(0.01));
+    CheckCaptureSamples(fixture, cube);
+}
+
+TEST_CASE("Easing keeps a Step jump and never drops a pose edited on the timeline",
+          "[editor][world][sequence-timeline][generator]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("position"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("0.5 s"), QStringLiteral("position"), {1, 0, 0});
+    fixture.PoseKey(QStringLiteral("1 s"), QStringLiteral("position"), {5, 0, 0});
+    fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("position"), {8, 0, 0});
+    const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Translation).TrackId;
+    // Selecting the row, as a click does, also enables the key fields.
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("0.5 s"));
+    QComboBox& blend = fixture.Find<QComboBox>("worldSequenceKeyBlend");
+    blend.setCurrentIndex(blend.findText(QStringLiteral("Step")));
+    Q_EMIT blend.activated(blend.currentIndex());
+
+    // Editing the values in the dialog keeps the blend of the pose at that time.
+    const EaseOutcome first = EaseTrack(fixture,
+                                        QStringLiteral("Position"),
+                                        QStringLiteral("0 s: 0, 0, 0\n0.5 s: 2, 0, 0\n1 s: 5, 0, 0\n2 s: 8, 0, 0"));
+    CHECK(first.Report.contains(QStringLiteral("linear and step")) == true);
+    const QList<uint64> ticks = KeyTicks(fixture.Save(), track);
+    CHECK(ticks.indexOf(SECOND) == ticks.indexOf(SECOND / 2) + 1);
+    fixture.Seek(QStringLiteral("0.75 s"));
+    CHECK(fixture.Sampled(cube).Translation.X == 2);
+    fixture.Seek(QStringLiteral("1.25 s"));
+    CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(5 + 3 * 5.0 / 32).margin(0.011));
+
+    // A pose whose value changed on the timeline is still one of the offered poses.
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("2 s"));
+    QLineEdit& value = fixture.Find<QLineEdit>("worldSequenceKeyValue");
+    value.setText(QStringLiteral("9, 0, 0"));
+    QTest::keyClick(&value, Qt::Key_Return);
+    const EaseOutcome second = EaseTrack(fixture, QStringLiteral("Position"));
+    CHECK(second.Offered.count('\n'_L1) == 3);
+    CHECK(second.Offered.contains(QStringLiteral("9, 0, 0")) == true);
+    fixture.Seek(QStringLiteral("1.25 s"));
+    CHECK(fixture.Sampled(cube).Translation.X == Catch::Approx(5 + 4 * 5.0 / 32).margin(0.011));
+
+    // Moving a pose leaves its recorded time stale. Offering only the others would delete the moved pose.
+    fixture.SelectRow(SequenceItemKind::Key, QStringLiteral("0.5 s"));
+    QLineEdit& time = fixture.Find<QLineEdit>("worldSequenceKeyTime");
+    time.setText(QStringLiteral("0.6 s"));
+    QTest::keyClick(&time, Qt::Key_Return);
+    const QList<uint64> moved = KeyTicks(fixture.Save(), track);
+    REQUIRE(moved.contains(SECOND * 3 / 5) == true);
+    const EaseOutcome third = EaseTrack(fixture, QStringLiteral("Position"));
+    CHECK(third.Offered.count('\n'_L1) == moved.size() - 1);
+    CHECK(KeyTicks(fixture.Save(), track).contains(SECOND * 3 / 5) == true);
 }
 
 TEST_CASE("Anticipation stays within its lead and pins the main motion",

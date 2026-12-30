@@ -225,9 +225,9 @@ An executor running the same shader cannot replace the independent CPU reference
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
-The SDK can report eligible executors, preflight explicit placement and track
-versioned copies and execute serial or concurrent frames across independent
-owners. Automatic placement remains proposed. Existing single-device entry
+The SDK reports eligible executors, preflights explicit or automatic placement,
+tracks versioned copies and executes serial or concurrent frames across
+independent owners. Existing single-device entry
 points still select one executor. The graph, configuration, settings and
 shader sources stay unchanged.
 
@@ -485,6 +485,74 @@ with both submission and observed retirement inside the independent host
 kernel's interval. This establishes GPU execution during that invocation
 without comparing clock origins. It does not measure simultaneous busy
 cycles, prove a speedup or qualify two physical GPUs.
+
+### Choose and replay a placement
+
+Include `<ludus/graphics/renderer/graph_placement.hpp>` to opt in. Supply the
+same topology, eligibility inventory, limits, inputs and hard pins as for
+explicit planning. The search ignores `DefaultOwner`. Keep `CanOverlap` fixed
+when comparing layouts. Only admit owners for which you can bind the selected
+programs and storage.
+
+```cpp
+GraphPlacementCosts costs{};
+costs.Identity = result.Identity;
+costs.Passes = observations; // One GraphPassCosts row per original pass.
+costs.Links[host][gpu] = upload;
+costs.Links[gpu][host] = readback;
+GraphPlacementReport report;
+GraphSchedule schedule;
+if (PlanAutomaticGraphSchedule(topology, result, request, costs, schedule, report) == false)
+{
+    return GetGraphPlanRepair(report.Failure.Error);
+}
+const GraphPlacementTrial& choice = report.Trials[report.Selected];
+```
+
+Use measurements for the same graph digest, workload, owner order and
+sessions. Each pass row uses the executor ordinal as its column. For an
+[identified GPU scope](graphics-debugging.md#scope-placement-and-pairing),
+match the capture, plan, frame, generation and qualified pass first. For one
+physical operation use `GetGraphPassCost(sample, scopeIdentity)`. Leave
+unavailable observations missing. Never split a merged duration among
+members. Host callback intervals measure execution. Mark GPU queue envelopes
+and between-kernel transfer gaps as estimates because they include polling.
+
+For each directed link provide a sample size in padded bytes and its time in
+nanoseconds. The model scales that duration to each replica, rounds up to
+whole nanoseconds and adds fixed latency and synchronization once. For GPU
+pairs include both staged legs. Count any given overhead once. Supply
+`QueueDelays` for initial owner backlogs. With no profile, pass an empty
+`GraphPlacementCosts` and inspect `Missing` before relying on the selection.
+
+The search intersects eligibility and pins across named groups and users of
+owner-local storage. It prefers each owner in turn, then tries the fastest
+groups, a spread across owners and stable permutations, up to 64 distinct
+assignments. Every feasible single-owner control is included. Inspect
+`SingleOwner`, the per-pass `Owners` and each trial's `Failure`. A truncated
+search can miss a cheaper or feasible combination. If no trial succeeds,
+check the rejection details, adjust the limits or pin a known layout and
+preflight again. Failure preserves the previous schedule.
+
+For concurrent execution the model advances one queue per owner in stable
+topological order. Dependencies and queues gate start times. A transfer
+reserves both endpoints at its first consumer and subsequent readers reuse
+that copy. Serial execution also waits for the previous pass. The model
+prefers fewer missing terms, then earlier completion, smaller summed owner
+and staging peaks, fewer transferred bytes and finally the first trial.
+Shared heaps remain hard admission limits. `Estimated` counts approximate
+terms. `CriticalPath` excludes missing durations and unmodeled host work.
+Compare the prediction with observations using
+`ludus_graph_transfer_device_tests "[graph-placement]" -s`. The test reports
+the selected estimate, observed kernel span and total wall time separately.
+Timing varies with load and polling. No speedup is assumed.
+
+After the frame retires, call
+`ReplayGraphSchedule(topology, result, nextRequest, schedule, failure)`
+with current imports and budgets. It rebuilds the fixed owners and checks
+the order before replacing the schedule. A stale session or incompatible
+pin requires a new selection. Replan explicitly between frames, then
+rebind programs and copies for the accepted schedule.
 
 ### Keep the first CPU delivery small
 
