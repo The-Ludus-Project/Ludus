@@ -98,6 +98,11 @@ public:
     /// @param entity Stable key.
     /// @return False when memory is exhausted. Stop then.
     [[nodiscard]] virtual bool TryAddDependency(std::string_view entity) noexcept = 0;
+    /// Report the key of a possible element that now coincides with another one, so that both share an element with a
+    /// key of its own. A saved subset that names a merged key fails as ambiguous instead of missing.
+    /// @param key Key that the element has while it is separate. Never add an element with the same key.
+    /// @return False when memory is exhausted. Stop then.
+    [[nodiscard]] virtual bool TryAddMerged(const content::Digest& key) noexcept = 0;
     /// Report one part of the source's domain that the operation cannot represent, such as a curved side.
     virtual void AddOmission() noexcept = 0;
 

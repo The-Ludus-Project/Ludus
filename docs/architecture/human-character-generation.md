@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0–H5 implemented, H6–H8 proposed.** Start with one full-body human family. An artist should
+**H0–H7 implemented, H8 proposed.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -1089,17 +1089,82 @@ held-out evidence for the rig.
 
 ### H6 Wardrobe
 
-Consume the [wardrobe rules](procedural-content-generation.md#clothing-and-garment-construction).
-Pass the measured surface, anchors, rig revision and coverage regions to
-the fitter. Choose a validated size and layer combination, bind the garment
-and attach an accessory to a named socket. Use the unmasked body to test
-clearance before applying visibility masks.
+Use `<ludus/content/procedural/character/human_wardrobe.h>` from
+`Ludus::ProceduralCharacter`. The [shared assembly](procedural-content-generation.md#clothing-and-garment-construction)
+resolves part, slot, socket and material IDs. The human fitter adds a
+shell for each garment and one rigid accessory. It qualifies the supplied
+static poses. Live cloth and interpolation between poses are outside this check.
 
-Fit two outfits on both builds in neutral, reach and seated poses. Record
-penetration depth, seam error and accessory drift. Exercise the
-[failed jacket edit](#worked-edit), undo it and compare saved IDs and
-assignments with a native consumer. A successful static fit makes no claim
-about cloth dynamics.
+1. Cook an H5 rig and evaluate the poses with Animation. Use the full mesh.
+   Pin the library to the rig name, revision and family triangle digest.
+   Rebuild P3 socket placements with `TryGetHumanSocketFrame` after a body edit.
+2. Give each garment part a unique layer in its outfit. List its panels by
+   canonical body triangle ID. An anchor shared across panels defines a seam.
+   Each size sets a shoulder breadth ceiling and outward ease in metres.
+   The smallest fitting ceiling wins unless the slot has a size lock.
+   A shell uses its source vertex's skin influences and the full mesh palette.
+   Leave its P3 local offset at identity. The rigid part instead composes its
+   offset with the named H5 socket in joint space.
+3. Call `TryFitHumanWardrobe` with a P3 cache, the last accepted outfit and
+   one to 32 evaluated component poses. On success, use `HiddenFaces` for
+   visibility. On failure, keep the accepted body and outfit together.
+   Inspect `HumanFitReport` for the part, slot, failed measurement and limit.
+   Size alternatives are breadth-compatible IDs. Qualify the chosen repair
+   against all poses before accepting it.
+4. Keep the original recipe, locks and dyes together for undo. For a dye
+   change, pass the accepted fit back in. A matching `FitKey` preserves the
+   geometry buffers and measurements. Save the build and library identities,
+   selections and P3 bindings. Refit on reopen and compare the IDs.
+
+#### Two outfits across two builds
+
+The native consumer in `tests/sdk_consumer/human_wardrobe` runs in the
+source tree and against the installed SDK. Run the two phases locally
+from the source root after configuring a native test build.
+
+```sh
+cmake --build out/build/macos-clang-development --target ludus_human_wardrobe_replay
+ctest --test-dir out/build/macos-clang-development -R ludus_human_wardrobe --output-on-failure -V
+```
+
+The fixture uses revision 1 of the neutral-adult family, rig, reach and
+seated clips and the wardrobe library. The choices are explicit and use
+no random seed. Trail (31) uses a vest (11). Winter (32) adds the jacket
+(12). Both put part 13 on `left-grip` (104). The Small and Large ceilings
+are 395 and 460 mm. Vest ease is 6 or 7 mm and jacket ease is 15 or 17 mm.
+The panels cover 50 body faces for Trail and 98 for Winter.
+
+![Twelve unmasked fits with the vest in teal, the outer jacket in red and the left grip accessory origin in gold.](../assets/characters/human-wardrobe-fit.png)
+
+Compare the arm openings at full reach and the jacket hem above the bent
+hips. This CPU projection uses the posed triangles with the entire body
+visible. The dot marks the attachment origin. The rows show rest, reach
+at one second and seated at one second.
+
+The fitter samples signed distance to the unmasked skin at each garment
+vertex, edge midpoint and face centre. It checks the outward separation
+at shared layer anchors and tests triangle crossings between samples.
+The minimum gap is 1 mm for both checks. The seam limit is 0.5 mm.
+Drift measures the joint anchor against the skinned centroid after removing
+the authored offsets. The H5 limit is 20 mm.
+
+| Build and shoulder breadth | Size | Minimum body gap, both outfits | Minimum Winter layer gap | Largest drift |
+| --- | --- | ---: | ---: | ---: |
+| Held-out, 391.0225 mm | Small (21) | 5.573 mm | 8.774 mm | 0.000134 mm |
+| Neutral, 400 mm | Large (22) | 6.253 mm | 9.744 mm | 0.000067 mm |
+
+These macOS arm64 Development measurements use Clang 23.1.3. All twelve
+cases had zero sampled penetration and seam separation. Extending the
+jacket to the hip fails seated clearance. Closing an arm opening introduces
+penetration. Separating the panels by 2 mm fails the seam check.
+
+For the [locked jacket edit](#worked-edit), the consumer starts with Small
+locked on slot 2. Changing to the neutral build exceeds that size by 5 mm.
+The diagnostic offers Large. The consumer unlocks the slot, refits, undoes
+both changes together, replays the repair and dyes the jacket teal (41).
+A second process reorders the catalog and size rows, reconstructs the outfit
+and compares the size IDs, fit key and entire P3 binary. The consumer also
+checks rejection of a corrupted record.
 
 ### H7 Populations and aging
 

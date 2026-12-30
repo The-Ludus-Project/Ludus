@@ -32,6 +32,7 @@
 #include <QString>
 #include <QStringList>
 #include <QStringView>
+#include <QTemporaryDir>
 #include <QTimer>
 
 QT_BEGIN_NAMESPACE
@@ -89,6 +90,7 @@ class RenderCallbackPanel;
 class GraphBindingsDocument;
 class WorldDataDocument;
 class WorldDocumentData;
+class WorldDocumentScreens;
 class GraphBindingsSettings;
 struct GraphBindingScope;
 enum class WorldGraphBindingCommand : foundation::uint8;
@@ -174,6 +176,21 @@ private:
                             const ToolLaunch& worldLaunch = {});
     /// Stop: a game playing in the viewport first gets a window close, then the supervisor's stop.
     void stopRun();
+    /// Send the viewport close / supervisor stop request for the currently active Play session without touching
+    /// pending Restart or Play With Latest Edits transitions.
+    void stopActivePlaySession();
+    /// Restart the active built-in Play session from the exact accepted snapshot.
+    void restartBuiltInPlay();
+    /// Prepare a replacement snapshot from the latest applied World edits without stopping the active session.
+    void playWithLatestEdits();
+    /// Cancel any in-flight Play With Latest Edits replacement preparation and discard its candidate snapshot.
+    void cancelPlayReplacement();
+    /// Wait for the active Play session to finish stopping, then launch mAcceptedPlay with reuse_snapshot.
+    void transitionToAcceptedPlay(foundation::uint64 generation);
+    /// Launch the already-prepared mAcceptedPlay snapshot with reuse_snapshot.
+    void launchAcceptedPlaySnapshot();
+    /// Prompt for a save path for a never-saved World, then save and start built-in Play.
+    void promptSavePathAndPlay(PlayMode mode, const QString& spawn, bool shouldWaitForViewport);
     /// True when the project has a custom GameHost game (`ludus.play.json`); its Live Play keeps the Play action.
     [[nodiscard]] bool hasCustomGamePlay() const;
     /// True when this editor can start the built-in first-person player for the open project now.
@@ -234,9 +251,6 @@ private:
     /// code-editor action (CE07/CE17). Called after BuildUi creates the actions
     /// and whenever the profile or an override changes.
     void applyKeymap();
-    /// On the first run with no stored keymap profile, offer the Ludus / VS Code
-    /// choice and persist it; a no-op once a profile has been chosen.
-    void chooseKeymapOnFirstUse();
     /// Give each tool window tab its dock's icon. Qt names the tabs but does not set their icons.
     void syncDockTabIcons();
     /// Size the default arrangement for this window: the Properties width and the bottom resources group (collapsed
@@ -355,7 +369,7 @@ private:
     void renderActiveDocument();
     /// The Project Explorer and Properties states for no project and for nothing selected.
     void renderEmptyStates();
-    /// Show the context strip while a render graph is current in any group and Focus Viewport is off.
+    /// Keep pinned, visible graph and pending build controls available outside Focus Viewport.
     void updateContextStrip();
     /// Refresh the status bar's activity chip and problem counts from the current work.
     void renderActivity();
@@ -457,6 +471,9 @@ private:
     WorldDataDocument* mWorldDataOrNull = nullptr;
     /// The World document as those declarations read it.
     foundation::UniquePtr<WorldDocumentData> mWorldDocumentData;
+    /// Reads mWorldDocumentData. The renderer's World Data host borrows its provider.
+    foundation::UniquePtr<WorldDocumentScreens> mWorldScreens;
+    QString mWorldDataPath;
     QWidget* ProjectSettings_ = nullptr;
     AudioWorkspace* Audio_ = nullptr;
     ContentWorkspace* Content_ = nullptr;
@@ -556,6 +573,7 @@ private:
     QAction* mCaptureFrameAction;
     QToolBar* mStandardToolbar;
     QToolBar* mRenderGraphToolbar;
+    QAction* mPinGraphToolbarAction;
     /// The Live Play session's Pause, Step, Resume, Fast-forward and Reload Code; shown only while a session runs.
     QToolBar* mSessionToolbar;
     QAction* mNewGraphAction;
@@ -607,6 +625,8 @@ private:
     QString mParsedBuildOutput;
     // Set when no saved layout was restored, so the first show sizes the default docks.
     bool mShouldSizeDefaultDocks = true;
+    // Distinguish a temporarily hidden panel on the Start Page from one the author closed.
+    bool mShouldRestoreWorldLists = false;
 
     /// What the setup notice is showing. It walks Needs repair, Working, Ready as a repair runs and succeeds.
     enum class SetupNoticeStage : foundation::uint8
@@ -679,6 +699,7 @@ private:
     QPushButton* mRecentRemoveMissingButtonOrNull = nullptr;
     /// Whether the Start Page lists the missing recent projects; closed until the person opens the group.
     bool mIsMissingRecentProjectsOpen = false;
+    QPushButton* mSampleButtonOrNull = nullptr;
     QPushButton* BrowseProjectButton_ = nullptr;
     QMenu* RecentMenu_ = nullptr;
     QAction* ClearRecentAction_ = nullptr;
@@ -725,9 +746,44 @@ private:
     QAction* const mPlaySettingsAction;
     /// Play > Play From Selected Spawn: play the open World from its selected spawn once, leaving the saved start.
     QAction* const mPlaySelectedSpawnAction;
+    /// A prepared built-in Play snapshot retained so Restart replays the accepted state unchanged.
+    struct AcceptedPlaySnapshot final
+    {
+        foundation::UniquePtr<QTemporaryDir> Directory;
+        QString SnapshotPath;
+        QString WorldPath;
+        QString SpawnEntity;
+        PlayMode Mode{};
+        QString WorldName;
+        QString SpawnName;
+        QString RasterNote;
+        QString WorldGraph;
+        bool IsUnsaved = false;
+        bool HasSkyControls = false;
+        bool HasClimateControls = false;
+        bool HasHostedAmbienceControls = false;
+    };
     /// Identifies the newest project Play waiting before its job starts (World save, World viewport, spawn check,
     /// audio shutdown); a newer request, Stop or Cancel retires older ones.
     uint64 mPlayWaitGeneration = 0;
+    /// Snapshot accepted by the current (or starting) built-in Play session.
+    AcceptedPlaySnapshot mAcceptedPlay;
+    /// Candidate replacement snapshot being prepared by Play With Latest Edits.
+    AcceptedPlaySnapshot mCandidatePlay;
+    /// Prepared replacement promoted once the previous session reaches Idle.
+    AcceptedPlaySnapshot mPromotedPlay;
+    /// Separate tool process preparing a replacement snapshot while the accepted Play session stays live.
+    ToolProcess* mCandidatePlayToolOrNull = nullptr;
+    uint64 mCandidatePlayGeneration = 0;
+    bool mHasCandidatePlayResult = false;
+    bool mIsCandidatePlaySucceeded = false;
+    QString mCandidatePlayMessage;
+    /// Whether the active built-in Play session started from applied unsaved edits.
+    bool mIsPlayUnsaved = false;
+    /// True while Restart or Play With Latest Edits waits for the old session to stop before relaunching.
+    bool mIsPlayTransitioning = false;
+    /// Failure or guidance from the latest Play With Latest Edits attempt, shown until cleared or Stop.
+    QString mPlayReplacementNote;
     /// A standalone capture's request directory, carried by the next built-in Play launch.
     QString mStandaloneCaptureDirectory;
     /// The PlayWorld job that carries a standalone capture; zero without one.

@@ -25,6 +25,7 @@
 #include "internal/preview_lighting.h"
 #include "internal/preview_shader_set.h"
 #include "internal/preview_shading.h"
+#include "internal/preview_shadow_frame.h"
 #include "internal/preview_sprites.h"
 #include "internal/render_scene.h"
 #include "internal/render_scene_limits.h"
@@ -104,6 +105,12 @@ public:
     {
         return mStage == PreparationStage::Ready && mHasFailed == false;
     }
+    /// Close the shadow frame that Prepare left open because its submission could not be reserved. Call this,
+    /// not Prepare, until ShadowFrame.IsOpen() is false; Prepare then continues.
+    /// @return Pending while the frame stays open and once it is closed. Failed when closing it failed, which is
+    /// terminal for this generation.
+    /// @pre ShadowFrame.IsOpen() is true.
+    [[nodiscard]] PreviewPreparationStatus RetryShadowFrame() noexcept;
     /// Whether this generation draws the scene's sprites and omits the objects they replace: in the Albedo view of
     /// an unlit scene, on a native device whose raster profile admits sprites. A sequence sample poses and hides
     /// objects that the game's extraction placed, so while one is shown every object draws as its mesh.
@@ -179,10 +186,10 @@ public:
     graphics::renderer::ShadowAtlas Shadows;
     graphics::renderer::Snapshot Casters;
     foundation::StaticArray<graphics::renderer::MaterialVersion, MAX_PREVIEW_OBJECTS> CasterMaterials{};
-    graphics::rhi::SubmissionToken ShadowProducer;
+    /// Owns the shadow submission; IsOpen means only RetryShadowFrame may use the device.
+    PreviewShadowFrame ShadowFrame;
     PreviewLightingStage LightingStage = PreviewLightingStage::Inputs;
     foundation::usize MaterialCursor = 0;
-    bool IsShadowFrameOpen = false;
 
 private:
     enum class PreparationStage : foundation::uint8
@@ -252,6 +259,8 @@ private:
     [[nodiscard]] bool prepareSnapshot(graphics::rhi::SurfaceHandle surface, QString& outError) noexcept;
     [[nodiscard]] bool prepareResources(graphics::rhi::SurfaceHandle surface, QString& outError) noexcept;
     [[nodiscard]] bool prepareLighting(graphics::rhi::SurfaceHandle surface, QString& outError) noexcept;
+    /// Move past a shadow submission step, or back to preparing the atlas when its frame was discarded.
+    [[nodiscard]] bool advanceShadowStage(PreviewShadowSubmission submission) noexcept;
     [[nodiscard]] bool shouldBakeLighting() const noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus prepareBake() noexcept;
     [[nodiscard]] graphics::rhi::RasterStatus prepareBakedSnapshot() noexcept;
@@ -303,8 +312,10 @@ private:
     graphics::renderer::MaterialProgram mProgram{};
     graphics::renderer::Snapshot mSnapshot{};
     graphics::renderer::Snapshot mPosedSnapshot{};
+#if defined(LUDUS_EDITOR_GPU_PREVIEW)
     foundation::uint64 mPoseRevision = 0;
     foundation::uint64 mPoseBakePublication = 0;
+#endif
     PreviewReferenceSetup mReference{};
 
     PreparationStage mStage = PreparationStage::Renderer;

@@ -13,7 +13,7 @@ authoritative, machine-readable inventory (names, versions, kinds) is the
 | Component | Version | License | Linked by |
 | --- | --- | --- | --- |
 | yyjson | 0.10.0 | MIT | `Ludus::Content` (PRIVATE JSON parser) |
-| miniaudio | 0.11.23 | MIT-0 | `Ludus::Audio` (PRIVATE decoder/device backend) |
+| miniaudio | 0.11.26 | MIT-0 | `Ludus::Audio` (PRIVATE decoder/device backend) |
 | stb_image | 2.30 | MIT **or** public domain (Unlicense) — `stb-LICENSE.txt` | `Ludus::SceneCook` (PRIVATE PNG/JPEG/Radiance decoder) |
 | MikkTSpace | `3e895b49d05ea07e4c2133156cfa94369e19e409` | zlib — `mikktspace-LICENSE.txt` | `Ludus::SceneCook` (PRIVATE tangent generator) |
 | Animation Compression Library (ACL) | 2.1.0 | MIT — `acl-LICENSE.txt` | `Ludus::Animation` (PRIVATE decoder) and `Ludus::AnimationCook` (PRIVATE compressor), header-only |

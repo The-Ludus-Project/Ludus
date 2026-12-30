@@ -350,6 +350,8 @@ private:
     void startNextImport();
     void applyRows();
     void applyFilter();
+    /// Clear the search and turn off every type chip, so the list shows every row.
+    void clearFilters();
     void renderChips();
     void renderProgress();
     void clearImports();
@@ -365,6 +367,7 @@ private:
     QLineEdit* Search_ = nullptr;
     QVector<QToolButton*> mChips;
     QLabel* mNoMatchesOrNull = nullptr;
+    QPushButton* mShowAllOrNull = nullptr;
     QWidget* mProgressRowOrNull = nullptr;
     QLabel* mProgressLabelOrNull = nullptr;
     QProgressBar* mProgressBarOrNull = nullptr;

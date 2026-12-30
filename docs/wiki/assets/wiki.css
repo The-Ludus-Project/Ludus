@@ -2,22 +2,61 @@
    Thanks to Martin Donath, Material for MkDocs, "Customization": keep the
    maintained layout and override a small set of documented theme variables.
    https://squidfunk.github.io/mkdocs-material/customization/ */
+/* BEGIN generated design tokens (scripts/python/design_tokens.py --write) */
+[data-md-color-scheme="default"] {
+  --ludus-accent-primary: #127066;
+  --ludus-accent-primary-active: #0f5f58;
+  --ludus-accent-on-primary: #ffffff;
+}
+[data-md-color-scheme="slate"] {
+  --ludus-accent-primary: #40c9bc;
+  --ludus-accent-primary-active: #6fd8cd;
+  --ludus-accent-on-primary: #15191e;
+}
+@media (prefers-contrast: more) {
+  [data-md-color-scheme="default"] {
+    --ludus-accent-primary: #00524b;
+    --ludus-accent-primary-active: #003b36;
+    --ludus-accent-on-primary: #ffffff;
+  }
+  [data-md-color-scheme="slate"] {
+    --ludus-accent-primary: #7ff0e0;
+    --ludus-accent-primary-active: #b0f7ee;
+    --ludus-accent-on-primary: #000000;
+  }
+}
+/* END generated design tokens */
 :root {
   --md-text-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --md-code-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  /* Header: the Ludus Block's charcoal in both appearances. */
   --md-primary-fg-color: #22313d;
   --md-primary-fg-color--light: #354b5b;
   --md-primary-fg-color--dark: #18232c;
 }
 
-[data-md-color-scheme="default"] {
-  --md-accent-fg-color: #006b62;
-  --md-typeset-a-color: #006b62;
+[data-md-color-scheme] {
+  --md-accent-fg-color: var(--ludus-accent-primary);
+  --md-accent-bg-color: var(--ludus-accent-on-primary);
+  --md-typeset-a-color: var(--ludus-accent-primary);
 }
 
-[data-md-color-scheme="slate"] {
-  --md-accent-fg-color: #57d2c1;
-  --md-typeset-a-color: #57d2c1;
+/* Material colours buttons with the header colour, which disappears on the dark page. */
+.md-typeset .md-button {
+  color: var(--ludus-accent-primary);
+}
+
+.md-typeset .md-button--primary {
+  border-color: var(--ludus-accent-primary);
+  background-color: var(--ludus-accent-primary);
+  color: var(--ludus-accent-on-primary);
+}
+
+.md-typeset .md-button:focus,
+.md-typeset .md-button:hover {
+  border-color: var(--ludus-accent-primary-active);
+  background-color: var(--ludus-accent-primary-active);
+  color: var(--ludus-accent-on-primary);
 }
 
 .md-typeset {
@@ -95,6 +134,11 @@
 .md-sidebar :focus-visible {
   outline: 2px solid var(--md-accent-fg-color);
   outline-offset: 3px;
+}
+
+/* The header is dark in both schemes, so its ring uses the header's text colour. */
+.md-header :focus-visible {
+  outline-color: var(--md-primary-bg-color);
 }
 
 @media (prefers-reduced-motion: reduce) {

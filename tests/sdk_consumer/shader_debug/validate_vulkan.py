@@ -17,7 +17,35 @@ LAYER = 'VK_LAYER_KHRONOS_validation'
 SCOPE = 'ShaderDebug/TwoInvocations'
 WRITE = '    words[invocation.x] = result;'
 FAULT = '    if (invocation.x == 0)\n    {\n        words[invocation.x + 2] = result;\n    }\n'
-OUT_OF_RANGE = re.compile(r'(?:out[ -]of[ -]bounds|storageBuffers-06936)', re.I)
+# Thanks to Mark Young, LunarG, Vulkan Debug Utilities (May 2018), pp. 5–7 and 20–21.
+# Read the message ID from the layer's text callback instead of installing a messenger in the app.
+# https://www.lunarg.com/wp-content/uploads/2018/05/Vulkan-Debug-Utils_05_18_v1.pdf#page=6
+VALIDATION_ERROR = re.compile(rb'Validation Error:(?:[ \t]*\[[ \t]*([^\]\s]+)[ \t]*\])?')
+# The original storage-buffer rule and the combined uniform/storage descriptor-range rule.
+# https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDispatch.html#VUID-vkCmdDispatch-None-06935
+DISPATCH_RANGE_ERRORS = {'VUID-vkCmdDispatch-storageBuffers-06936', 'VUID-vkCmdDispatch-None-06935'}
+
+
+def validation_error_ids(log):
+    return sorted({name.decode('utf-8', errors='replace') or 'unidentified' for name in VALIDATION_ERROR.findall(log)})
+
+
+def validation_result(control_exit, control_log, misuse_exit, misuse_log):
+    control_ids = validation_error_ids(control_log)
+    misuse_ids = validation_error_ids(misuse_log)
+    if control_exit != 0 or misuse_exit != 0:
+        status = 'producer failed'
+    elif (control_ids or re.search(rb'out[ -]of[ -]bounds', control_log, re.I)
+          or any(name.encode() in control_log for name in DISPATCH_RANGE_ERRORS)):
+        status = 'control diagnostic unexpected'
+    elif not misuse_ids:
+        status = 'expected diagnostic unavailable'
+    elif not DISPATCH_RANGE_ERRORS.issuperset(misuse_ids):
+        status = 'unexpected validation error'
+    else:
+        status = 'verified'
+    return dict(status=status, controlExit=control_exit, misuseExit=misuse_exit,
+                controlErrorIds=control_ids, misuseErrorIds=misuse_ids)
 
 
 def run_instrumented(executable, root, artifact, environment):
@@ -113,10 +141,7 @@ def main():
         control_exit, control_log = run_instrumented(executable, stage, 'valid.spv', environment)
         fault_exit, fault_log = run_instrumented(executable, stage, 'misuse.spv', environment)
     logs.update({'validation/valid.log': control_log, 'validation/misuse.log': fault_log})
-    report['controlExit'], report['misuseExit'] = control_exit, fault_exit
-    found = bool(OUT_OF_RANGE.search(fault_log.decode('utf-8', errors='replace')))
-    control_clean = not OUT_OF_RANGE.search(control_log.decode('utf-8', errors='replace')) and control_exit == 0
-    report['status'] = 'verified' if found and control_clean else 'expected diagnostic unavailable'
+    report.update(validation_result(control_exit, control_log, fault_exit, fault_log))
     attach(ordinary, manifest, root, report, logs)
     return 0 if report['status'] == 'verified' else 1
 

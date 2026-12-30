@@ -645,8 +645,33 @@ def _render_callbacks(args) -> int:
     return EXIT_OK
 
 
+def _render_results(args) -> int:
+    from . import render_results as results
+    if args.graph_action == "list-results":
+        payload = results.list_records(args.project)
+        print(_json.dumps({"schema": 1, "results": payload} if args.json else payload, indent=None if args.json else 2))
+        return EXIT_OK
+    if args.graph_action == "compare-results":
+        report = results.compare_files(args.baseline, args.result, allows_method_change=args.allow_method_change,
+                                       project=args.project)
+    else:
+        data = sys.stdin.buffer.read(results.MAX_CAPTURE_BYTES + 1)
+        if args.graph_action == "save-result":
+            saved = results.save(args.project, args.graph, data, root=args.root, replace=args.replace)
+            print(_json.dumps({"schema": 1, "result": saved}) if args.json else f"Saved {saved['path']}")
+            return EXIT_OK
+        report = results.compare_capture(args.project, args.baseline, args.graph, data, root=args.root,
+                                         allows_method_change=args.allow_method_change)
+    text = results.describe(report)
+    print(_json.dumps({"schema": 1, "comparison": {**report, "text": text}}) if args.json else text)
+    return EXIT_FAILED if args.check and report["verdict"] != "Passed" else EXIT_OK
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
+
+    if args.graph_action in ("list-results", "save-result", "compare-result", "compare-results"):
+        return _render_results(args)
 
     if args.graph_action == "save-scripts":
         from . import render_graph_scripts as scripts
@@ -1250,6 +1275,29 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--project", required=True, help="project root directory")
     session.add_argument("--configuration", help="explicit root configuration ID")
     session.set_defaults(func=cmd_render_graph)
+    listed = graphs.add_parser("list-results", help="list the saved render result baselines of a project")
+    listed.add_argument("--project", required=True, help="project root directory")
+    listed.set_defaults(func=cmd_render_graph)
+    captured = argparse.ArgumentParser(add_help=False)
+    captured.add_argument("graph", help="root .lurender.json that was drawn, saved or staged")
+    captured.add_argument("--root", help="package directory for imports (default: the graph's directory)")
+    captured.add_argument("--project", required=True, help="project root directory")
+    result = graphs.add_parser("save-result", parents=[captured],
+                               help="save a captured render result from JSON on stdin as a named project baseline")
+    result.add_argument("--replace", metavar="SHA256", help="replace the baseline that has exactly these bytes")
+    result.set_defaults(func=cmd_render_graph)
+    result = graphs.add_parser("compare-result", parents=[captured],
+                               help="compare a captured render result from JSON on stdin with a project baseline")
+    result.add_argument("--baseline", required=True, help="project-relative baseline path")
+    files = graphs.add_parser("compare-results", help="compare two saved render results without a project or a device")
+    files.add_argument("baseline", help="saved baseline file")
+    files.add_argument("result", help="saved result file")
+    files.add_argument("--project", help="also check the capture record that the baseline links in this project")
+    for parser_ in (result, files):
+        parser_.add_argument("--allow-method-change", action="store_true",
+                             help="accept another graph, shader, event or method setting for the same quantity")
+        parser_.add_argument("--check", action="store_true", help="exit with 1 unless every value passed")
+        parser_.set_defaults(func=cmd_render_graph)
     callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
                                   help="write typed C++ views and the static registry of the selected render callbacks")
     callbacks.add_argument("--output", required=True, help="directory that receives only generated files")

@@ -93,7 +93,8 @@ inline constexpr std::string_view EMISSION_DROPPED = "EMISSION_DROPPED";
 inline constexpr std::string_view EMISSION_APPROXIMATED = "EMISSION_APPROXIMATED";
 /// MikkTSpace tangents were generated for normal-mapped meshes, or could not be.
 inline constexpr std::string_view TANGENTS_GENERATED = "TANGENTS_GENERATED";
-/// A Ludus property of glTF metadata is unknown, or sits where the importer does not apply it.
+/// A Ludus property of glTF metadata is unknown, or sits where the importer does not apply it. Also reports an
+/// asset.copyright too long to keep.
 inline constexpr std::string_view METADATA_IGNORED = "METADATA_IGNORED";
 /// A Ludus property of a glTF node has an unusable value.
 inline constexpr std::string_view METADATA_INVALID = "METADATA_INVALID";

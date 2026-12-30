@@ -16,6 +16,7 @@ ROOT = fixtures.ROOT
 from ludus_tools import cli, render_graph as graph
 from ludus_tools import render_graph_build as build
 from ludus_tools import render_graph_execution as execution
+from ludus_tools import render_graph_executors as executors
 from ludus_tools.errors import ToolingError
 
 
@@ -59,6 +60,22 @@ class ExecutionTests(unittest.TestCase):
 
     def package(self):
         return build.verify_package(Path(self.run_build()['package']))
+
+    def test_executor_profiles_require_a_verified_complete_gpu_generation(self):
+        path = Path(self.run_build()['package'])
+        options = dict(helper=self.helper, view=(640, 480), gpu_package=path)
+        with self.assertRaisesRegex(ToolingError, 'trusted GPU generation'):
+            executors.describe_executor_plan(self.manifest, **options)
+        result = executors.describe_executor_plan(self.manifest, **options, expected_gpu_generation=path.name)
+        raster, present = result['passes']
+        self.assertEqual(raster['artifact_mask'], (1 << execution.TARGET_CODES['wgsl']) |
+                         (1 << execution.TARGET_CODES['metal']))
+        self.assertFalse(raster['cpu_artifact'])
+        self.assertEqual(present['artifact_mask'], 0)
+        self.assertEqual(present['operation'], 'Present')
+        (path / 'package.json').write_text('{}')
+        with self.assertRaisesRegex(ToolingError, 'digest mismatch'):
+            executors.describe_executor_plan(self.manifest, **options, expected_gpu_generation=path.name)
 
     def test_draw_selection_cooks_the_same_order_into_header_and_runtime(self):
         source = ROOT / 'tests/sdk_consumer/rg2/transparent'
@@ -510,6 +527,24 @@ class ExecutionTests(unittest.TestCase):
         identities = 3 * 32
         records = 40 + identities + execution.RESOURCE_RECORD_BYTES * 2 + 4 + execution.PASS_RECORD_BYTES
         self.assertEqual(struct.unpack('<5I', data[records:records + 20]), (0, 0, 2, 0, 4))
+
+    def test_player_profile_selects_uniform_layouts_before_computing_identity(self):
+        self.edit(self.bind_material)
+        self.run_build()
+        destination = self.root / 'player.lurgrt'
+        player = execution.cook_runtime(self.output, destination, runtime_profile='metal')
+        payload = destination.read_bytes()
+        with self.assertRaisesRegex(ToolingError, 'Add "spirv"'):
+            execution.cook_runtime(self.output, destination, runtime_profile='spirv')
+        self.assertEqual(payload, destination.read_bytes())
+        portable = execution.cook_runtime(self.output, self.root / 'portable.lurgrt')
+        self.assertEqual(portable['profiles'], ['metal', 'wgsl'])
+        self.assertNotEqual(portable['interface_identity'], player['interface_identity'])
+        self.edit(lambda manifest: manifest.update(profiles=['metal']))
+        self.run_build()
+        control = execution.cook_runtime(self.output, self.root / 'control.lurgrt')
+        self.assertEqual(player['interface_identity'], control['interface_identity'])
+        self.assertEqual(player['bytes'], control['bytes'])
 
     def test_runtime_package_names_its_resources_in_record_order(self):
         self.run_build()

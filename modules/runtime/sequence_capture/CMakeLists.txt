@@ -13,7 +13,7 @@ target_sources(ludus_runtime_sequence_capture PUBLIC FILE_SET public_headers TYP
 target_link_libraries(ludus_runtime_sequence_capture
     PUBLIC Ludus::FoundationBase Ludus::FoundationContainers Ludus::Content Ludus::GameplayCamera
         Ludus::GameplaySequencer Ludus::GraphicsRenderer Ludus::GraphicsRhi
-    PRIVATE Ludus::FoundationMath Ludus::FoundationParsingJson)
+    PRIVATE Ludus::RenderGraphFormat Ludus::FoundationMath Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_runtime_sequence_capture)
 install(TARGETS ludus_runtime_sequence_capture EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
@@ -24,7 +24,7 @@ if(LUDUS_BUILD_TESTS)
     target_include_directories(ludus_runtime_sequence_capture_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${PROJECT_SOURCE_DIR}/modules/content/png/src")
     target_link_libraries(ludus_runtime_sequence_capture_tests PRIVATE Ludus::RuntimeSequenceCapture
-        Ludus::SequenceContent Ludus::FoundationParsingJson ludus_test_files Catch2::Catch2WithMain)
+        Ludus::SequenceContent Ludus::RenderGraphFormat Ludus::FoundationParsingJson ludus_test_files Catch2::Catch2WithMain)
     target_compile_definitions(ludus_runtime_sequence_capture_tests PRIVATE
         LUDUS_SEQUENCE_CAPTURE_FIXTURES="${PROJECT_SOURCE_DIR}/tools/sequence-capture/fixtures")
     ludus_apply_project_defaults(ludus_runtime_sequence_capture_tests)

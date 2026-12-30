@@ -4,6 +4,8 @@
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_area.h"
+#include "internal/code_keymap.h"
+#include "internal/command_palette.h"
 #include "internal/content_world_usages.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
@@ -26,6 +28,8 @@
 #include "internal/renderer_workspace.h"
 #include "internal/rendering_layouts.h"
 #include "internal/status_readiness.h"
+#include "internal/theme_preferences.h"
+#include "internal/workspace_style.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -53,10 +57,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLatin1StringView>
 #include <QLineEdit>
 #include <QList>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -352,7 +358,7 @@ void ClickNode(RenderGraphCanvas& inoutCanvas, const QString& node)
     Settle();
 }
 
-void Capture(MainWindow& inoutWindow, const QString& name)
+void Capture(QWidget& inoutWindow, const QString& name)
 {
     // Optional captures are for human review, never a golden-image assertion.
     const QString prefix = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
@@ -384,10 +390,27 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
     MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
     window.show();
     Settle();
-    CheckDefaultToolWindows(window);
     DocumentWell& well = Well(window);
     QWidget* welcome = Document(window, QStringLiteral("projectWelcome"));
     CHECK(well.GetActiveDocumentOrNull() == welcome);
+    QPushButton* samples = window.findChild<QPushButton*>(QStringLiteral("welcomeOpenSample"));
+    REQUIRE(samples != nullptr);
+    CHECK(samples->isVisible() == true);
+    REQUIRE(samples->menu() != nullptr);
+    CHECK(samples->menu() == window.findChild<QMenu*>(QStringLiteral("openSampleMenu")));
+    CHECK(window.findChild<QPushButton*>(QStringLiteral("openRecentProjectButton"))->isHidden() == true);
+    CHECK(window.findChild<QPushButton*>(QStringLiteral("removeRecentProjectButton"))->isHidden() == true);
+    QDockWidget* lists = Dock(window, QStringLiteral("worldListsDock"));
+    CHECK(lists->isHidden() == true);
+    Capture(window, QStringLiteral("start"));
+    if (qEnvironmentVariableIsSet("LUDUS_EDITOR_LAYOUT_CAPTURE") == true)
+    {
+        REQUIRE(well.OpenDocument(Document(window, QStringLiteral("configurationWorkspace"))) == true);
+        Settle();
+        Capture(window, QStringLiteral("configuration"));
+        REQUIRE(well.OpenDocument(welcome) == true);
+    }
+    CheckDefaultToolWindows(window);
     CHECK(well.IsDocumentAvailable(Document(window, QStringLiteral("configurationWorkspace"))) == true);
     CHECK(well.IsDocumentAvailable(window.findChild<WorldWorkspace*>()) == false);
 
@@ -397,6 +420,7 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
     WorldWorkspace* world = window.findChild<WorldWorkspace*>();
     REQUIRE(world != nullptr);
     CHECK(well.GetActiveDocumentOrNull() == world);
+    CHECK(lists->isHidden() == false);
     CHECK(well.IsDocumentAvailable(welcome) == false);
     CHECK(well.GetGroupIndex(world) == 0);
     // The World's entity inspector is hosted by Properties, not inside the document.
@@ -463,6 +487,35 @@ TEST_CASE("Shell puts documents in the centre and tool windows around them", "[e
         CheckButtonsUnclipped(*preview);
         Capture(window, QStringLiteral("render-preview-%1").arg(size.width()));
     }
+}
+
+TEST_CASE("World Lists returns after an empty launch and remembers an explicit close", "[editor][layout][shell]")
+{
+    QTemporaryDir settings;
+    QTemporaryDir directory;
+    const QString preferences = settings.filePath(QStringLiteral("workspace.json"));
+    const QString descriptor = WriteCleanProject(directory);
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    {
+        MainWindow window(&controller, nullptr, preferences);
+        window.show();
+        Settle();
+        CloseWindow(window);
+    }
+    MainWindow reopened(&controller, nullptr, preferences);
+    reopened.show();
+    Settle();
+    QDockWidget* lists = Dock(reopened, QStringLiteral("worldListsDock"));
+    CHECK(lists->isHidden() == true);
+    controller.OpenProject(descriptor);
+    Settle();
+    CHECK(lists->isVisible() == true);
+    lists->toggleViewAction()->trigger();
+    REQUIRE(lists->isHidden() == true);
+    REQUIRE(controller.CloseProject() == true);
+    controller.OpenProject(descriptor);
+    Settle();
+    CHECK(lists->isHidden() == true);
 }
 
 TEST_CASE("A saved layout does not bring back the Ray Paths window while no capture is under way",
@@ -631,8 +684,8 @@ TEST_CASE("Window menu shows hides and resets every tool window", "[editor][layo
         REQUIRE(toolbar != nullptr);
         CHECK(toolbar->isHidden() == false);
     }
-    // The render-graph group stays in the row whatever document is active; the session group waits for a session.
-    CHECK(window.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"))->isHidden() == false);
+    // Reset leaves the Start page free of graph and session commands.
+    CHECK(window.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"))->isHidden() == true);
     CHECK(window.findChild<QToolBar*>(QStringLiteral("sessionToolbar"))->isHidden() == true);
 }
 
@@ -2017,6 +2070,56 @@ TEST_CASE("Live Preview and Cancel are shell commands over the Renderer document
     CHECK(live->isChecked() == false);
 }
 
+TEST_CASE("General options apply keyboard shortcuts only on acceptance", "[editor][shell][options]")
+{
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    window.show();
+    Settle();
+    QAction* command = Action(window, QStringLiteral("tools.commandPalette"));
+    const QKeySequence original = command->shortcut();
+    const CodeKeymapProfile previous = CodeKeymap().GetActiveProfile();
+    const CodeKeymapProfile next =
+        previous == CodeKeymapProfile::Ludus ? CodeKeymapProfile::VsCode : CodeKeymapProfile::Ludus;
+    const ThemePreferences saved = GetSavedThemePreferences();
+    const auto changeProfile = [&window, next, saved]() {
+        Action(window, QStringLiteral("tools.options"))->trigger();
+        Settle();
+        OptionsDialog* dialog = window.findChild<OptionsDialog*>();
+        REQUIRE(dialog != nullptr);
+        QComboBox* profiles = dialog->findChild<QComboBox*>(QStringLiteral("optionsKeymap"));
+        REQUIRE(profiles != nullptr);
+        profiles->setCurrentIndex(profiles->findData(static_cast<int>(next)));
+        QCheckBox* contrast = dialog->findChild<QCheckBox*>(QStringLiteral("optionsHighContrast"));
+        QCheckBox* motion = dialog->findChild<QCheckBox*>(QStringLiteral("optionsReduceMotion"));
+        REQUIRE(contrast != nullptr);
+        REQUIRE(motion != nullptr);
+        CHECK(contrast->isChecked() == saved.IsHighContrast);
+        CHECK(motion->isChecked() == saved.IsReducedMotion);
+        contrast->click();
+        motion->click();
+        return dialog;
+    };
+    changeProfile()->reject();
+    Settle();
+    CHECK(GetSavedThemePreferences().IsHighContrast == saved.IsHighContrast);
+    CHECK(GetSavedThemePreferences().IsReducedMotion == saved.IsReducedMotion);
+    CHECK(command->shortcut() == original);
+    CHECK(CodeKeymap().GetActiveProfile() == previous);
+    changeProfile()->accept();
+    Settle();
+    CHECK(command->shortcut() != original);
+    CHECK(CodeKeymap().GetActiveProfile() == next);
+    CHECK(command->toolTip().contains(command->shortcut().toString(QKeySequence::NativeText)) == true);
+    CHECK(GetSavedThemePreferences().IsHighContrast != saved.IsHighContrast);
+    CHECK(GetSavedThemePreferences().IsReducedMotion != saved.IsReducedMotion);
+    Capture(window, QStringLiteral("appearance"));
+    SaveThemePreferences(saved);
+    UpdateWorkspaceStyle(&window);
+    CodeKeymap().SetActiveProfile(previous);
+}
+
 TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor][layout][shell][render-graph]")
 {
     QTemporaryDir directory;
@@ -2054,6 +2157,12 @@ TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor]
     };
     OptionsDialog* dialog = openOptions();
     CHECK(dialog->GetBuildSettings() == initial);
+    QListWidget* pages = dialog->findChild<QListWidget*>(QStringLiteral("optionsPages"));
+    REQUIRE(pages != nullptr);
+    CHECK(pages->currentItem()->text() == QStringLiteral("General"));
+    Capture(*dialog, QStringLiteral("general"));
+    pages->setCurrentRow(1);
+    Capture(*dialog, QStringLiteral("shader-tools"));
     QLineEdit* compiler = dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphCompiler"));
     REQUIRE(compiler != nullptr);
     CHECK(compiler->text() == QStringLiteral("/tools/slangc"));
@@ -2073,6 +2182,8 @@ TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor]
     QLabel* problem = dialog->findChild<QLabel*>(QStringLiteral("optionsProblem"));
     REQUIRE(problem != nullptr);
     CHECK(problem->text().isEmpty() == false);
+    CHECK(problem->isVisible() == true);
+    CHECK(dialog->focusWidget() == dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphCompiler")));
     dialog->reject();
     Settle();
     CHECK(renderer->GetBuildSettings() == expected);
@@ -2081,8 +2192,18 @@ TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor]
     dialog = openOptions();
     QCheckBox* overrideTools = dialog->findChild<QCheckBox*>(QStringLiteral("renderGraphOverrideTools"));
     REQUIRE(overrideTools != nullptr);
+    dialog->findChild<QListWidget*>(QStringLiteral("optionsPages"))->setCurrentRow(1);
     overrideTools->setChecked(false);
-    CHECK(dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphCompiler"))->isEnabled() == false);
+    compiler = dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphCompiler"));
+    CHECK(compiler->isEnabled() == false);
+    CHECK(compiler->isVisible() == false);
+    CHECK(dialog->findChild<QLineEdit*>(QStringLiteral("renderGraphWorkerSocket"))->isVisible() == true);
+    Settle();
+    Capture(*dialog, QStringLiteral("automatic-tools"));
+    overrideTools->setChecked(true);
+    CHECK(compiler->isVisible() == true);
+    CHECK(compiler->text() == expected.Tools.Compiler);
+    overrideTools->setChecked(false);
     dialog->accept();
     Settle();
     CHECK(renderer->GetBuildSettings().ShouldOverrideTools == false);
@@ -2679,7 +2800,7 @@ TEST_CASE("Every toolbar command has an icon, primary ones beside the label, and
     CHECK(rowCount > 0);
 }
 
-TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, session commands only in a session",
+TEST_CASE("Graph tools follow the document unless pinned and session commands wait for Play",
           "[editor][layout][shell][toolbars]")
 {
     QTemporaryDir directory;
@@ -2720,7 +2841,24 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
                                           QStringLiteral("Save"),
                                           QStringLiteral("|"),
                                           QStringLiteral("Undo"),
-                                          QStringLiteral("Redo")});
+                                          QStringLiteral("Redo"),
+                                          QStringLiteral("|"),
+                                          QStringLiteral("Find Command")});
+    QAction* findCommand = Action(window, QStringLiteral("tools.commandPalette"));
+    QToolButton* search = qobject_cast<QToolButton*>(standard->widgetForAction(findCommand));
+    REQUIRE(search != nullptr);
+    search->click();
+    Settle();
+    CommandPalette* palette = window.findChild<CommandPalette*>();
+    REQUIRE(palette != nullptr);
+    QLineEdit* query = palette->findChild<QLineEdit*>(QStringLiteral("commandPaletteSearch"));
+    REQUIRE(query != nullptr);
+    query->setText(QStringLiteral("shader"));
+    Settle();
+    CHECK(palette->GetShownIndices().isEmpty() == false);
+    Capture(*palette, QStringLiteral("command-search"));
+    palette->reject();
+    Settle();
     // The Play group comes first: Play, then Pause and Resume (one shows at a time) and Stop. The Build group
     // follows as one split button whose arrow lists the other ways to build and start the game. Every verb is
     // distinct: nothing else in the row is called Build or Run, and the render graph's build is Compile Shaders.
@@ -2799,27 +2937,19 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
     const QAction* fastForward = Action(window, QStringLiteral("playFastForward"));
     CHECK(fastForward->isVisible() == false);
     CHECK(fastForward->isEnabled() == false);
-    const QList<QToolBar*> toolbars = window.findChildren<QToolBar*>(Qt::FindDirectChildrenOnly);
-    // The render-graph group is in the row before any graph is opened, and nothing moves as documents change.
-    CHECK(strip->isHidden() == false);
+    CHECK(strip->isHidden() == true);
     RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
     WorldWorkspace* world = window.findChild<WorldWorkspace*>();
     REQUIRE(renderer != nullptr);
     REQUIRE(world != nullptr);
-    const auto geometries = [&toolbars]() {
-        QList<QRect> rectangles;
-        for (const QToolBar* toolbar : toolbars)
-        {
-            rectangles.append(toolbar->isHidden() == true ? QRect() : toolbar->geometry());
-        }
-        return rectangles;
-    };
     REQUIRE(Well(window).OpenDocument(world) == true);
     Settle();
-    const QList<QRect> worldRow = geometries();
+    const QPoint standardPosition = standard->pos();
+    const QPoint gamePosition = game->pos();
     REQUIRE(Well(window).OpenDocument(renderer) == true);
     Settle();
-    CHECK(geometries() == worldRow);
+    CHECK(standard->pos() == standardPosition);
+    CHECK(game->pos() == gamePosition);
     CHECK(strip->isHidden() == false);
     // Every strip command carries an icon beside its label; Compile Shaders and Build & Preview are one split
     // button, and Live Preview is a checkable toggle of its own.
@@ -2846,13 +2976,14 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
           Qt::ToolButtonTextBesideIcon);
     REQUIRE(Well(window).OpenDocument(world) == true);
     Settle();
+    CHECK(strip->isHidden() == true);
+    QAction* pin = Action(window, QStringLiteral("view.pinGraphToolbar"));
+    pin->trigger();
+    Settle();
     CHECK(strip->isHidden() == false);
-    CHECK(geometries() == worldRow);
-    // A restored layout that hid it cannot leave it out of the row.
     strip->hide();
     Settle();
     CHECK(strip->isHidden() == false);
-    // Neither the render-graph group nor the session group is in View > Toolbars.
     for (const QAction* action : window.menuBar()->actions())
     {
         if (action->menu() != nullptr && action->text().remove(QLatin1Char('&')) == QStringLiteral("View"))
@@ -2861,6 +2992,7 @@ TEST_CASE("Toolbars keep one stable row: game and graph groups on every tab, ses
             {
                 if (entry->menu() != nullptr && entry->text().remove(QLatin1Char('&')) == QStringLiteral("Toolbars"))
                 {
+                    CHECK(entry->menu()->actions().contains(pin) == true);
                     CHECK(entry->menu()->actions().contains(strip->toggleViewAction()) == false);
                     CHECK(entry->menu()->actions().contains(session->toggleViewAction()) == false);
                     CHECK(entry->menu()->actions().contains(game->toggleViewAction()) == true);
@@ -2883,6 +3015,7 @@ TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 
     WorldWorkspace* world = window.findChild<WorldWorkspace*>();
     REQUIRE(world != nullptr);
     REQUIRE(Well(window).OpenDocument(world) == true);
+    Action(window, QStringLiteral("view.pinGraphToolbar"))->trigger();
     const QString screenshotDirectory = qEnvironmentVariable("LUDUS_SHELL_TOOLBAR_SCREENSHOT_DIRECTORY");
     for (const QSize& size : {QSize(WINDOW_WIDTH_HD, WINDOW_HEIGHT_HD),
                               QSize(WINDOW_WIDTH_WXGA_PLUS, WINDOW_HEIGHT_WXGA_PLUS),

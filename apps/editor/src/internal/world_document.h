@@ -17,6 +17,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLatin1StringView>
+#include <QList>
 #include <QSharedPointer>
 #include <QString>
 #include <QStringList>
@@ -31,6 +32,14 @@ inline constexpr QLatin1StringView WORLD_RASTER_SHADOWS{"rasterShadows"};
 /// World member that saves a World-demo room's scatter overrides and accepted placements; its layout is the sample
 /// game's, and the registered WorldDemoSupport validates it.
 inline constexpr QLatin1StringView WORLD_SCATTER_GENERATION{"scatter_generation"};
+/// Text for each row of a list the author chooses from: its name, followed by its label in parentheses when another row
+/// has the same name ("Point Light (point-light-2)"). Choosers share this form, so an entity found in one can be
+/// recognized in the next. Thanks to Gustavs Cirulis (Intercom), "Building a foundation of excellence: Intercom's 9
+/// fundamentals of great interaction design" (2021), section 1, for the advice to show an object one way everywhere:
+/// https://www.intercom.com/blog/fundamentals-good-interaction-design
+/// @param labels The unique label of each row, in the order of `names`; see WorldDocument::GetEntityLabel.
+[[nodiscard]] QStringList MakeChoiceNames(const QStringList& names, const QStringList& labels);
+
 // Private, declarative authoring boundary. IDs persist as strings; runtime
 // EntityId handles and component layout remain owned by each game's adapter.
 // Whole candidates validate before publication. No project code is executed.
@@ -166,6 +175,8 @@ public:
     [[nodiscard]] QString GetEntityKey(const QJsonObject& entity) const;
     /// Readable scoped label of `entity`: its version-2 `label` or version-1 `id`.
     [[nodiscard]] QString GetEntityLabel(const QJsonObject& entity) const;
+    /// MakeChoiceNames over the names and labels of `entities`, in the same order. An unnamed entity shows its label.
+    [[nodiscard]] QStringList GetEntityChoiceNames(const QList<QJsonObject>& entities) const;
     /// Key of the entity labelled `label`, or empty when no entity has that label.
     [[nodiscard]] QString FindEntityKey(const QString& label) const;
     [[nodiscard]] QJsonObject Component(const QString& id) const;

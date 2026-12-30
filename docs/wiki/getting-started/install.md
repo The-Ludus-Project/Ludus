@@ -17,6 +17,24 @@ Prepare the desktop editor once, then use it to open, build and run projects.
 
 Qt is a desktop editor dependency. Game projects use the engine SDK.
 
+## Before you start
+
+Linux and macOS setup downloads tools and libraries, then builds the editor on
+your computer. Check that you have:
+
+- **Free disk space:** at least 15 GB on the drive that will hold the checkout.
+  30 GB leaves room for later rebuilds. Setup stops below the first figure and
+  warns below the second.
+- **An internet connection** for the first setup. If you pay for data or your
+  connection is slow, plan for a large download.
+- **Permission to install software:** on Linux, setup may ask for an
+  administrator password when system packages are missing.
+
+Setup [checks the disk, network and operating system](../../development/building.md#one-command-onboarding)
+before it installs anything. If this computer doesn't meet the requirements, try the
+[browser editor](../guides/browser-editor.md) first. It needs no setup, but
+building a project still happens on a desktop.
+
 ## 1. Get the source
 
 ```bash

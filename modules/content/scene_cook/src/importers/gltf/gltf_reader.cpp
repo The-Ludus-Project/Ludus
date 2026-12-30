@@ -781,6 +781,23 @@ Status GltfReader::checkAssetAndExtensions() noexcept
         fail(codes::UNSUPPORTED_FEATURE, "only glTF 2.0 assets are supported");
         return Status::Invalid;
     }
+    // Thanks to the Khronos Group 3D Formats Working Group, glTF 2.0 Specification, section 5.9.1, for
+    // asset.copyright: a message suitable for display to credit the content creator.
+    // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-asset
+    std::string_view copyright;
+    if (GetString(asset, "copyright", copyright) == Field::Ok)
+    {
+        if (copyright.size() > MAX_CREDIT_BYTES)
+        {
+            warn(codes::METADATA_IGNORED,
+                 "asset.copyright is longer than 16 KiB and was not kept; put the full text in LICENSE.txt beside "
+                 "the model and shorten the credit");
+        }
+        else if (mScene.Copyright.TryAssign(copyright) != StringStatus::Ok)
+        {
+            return Status::OutOfMemory;
+        }
+    }
     const auto isSupported = [](std::string_view name) noexcept {
         for (const std::string_view supported : SUPPORTED_EXTENSIONS)
         {
@@ -1478,20 +1495,25 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
             const bool isTransmission = key == "KHR_materials_transmission" || key == "KHR_materials_volume" ||
                                         key == "KHR_materials_diffuse_transmission";
             MessageBuilder message;
+            (void)message.Append("materials[").AppendUnsigned(index).Append("]: ");
             if (key == "KHR_materials_unlit")
             {
                 // Thanks to the Khronos 3D Formats Working Group for defining the lighting-independent
                 // appearance in KHR_materials_unlit. The static cook uses the lit core fallback.
                 // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_unlit
-                (void)message.Append("materials[")
-                    .AppendUnsigned(index)
-                    .Append("]: KHR_materials_unlit was skipped. The metallic-roughness fallback responds to "
-                            "scene lighting. Re-export with a metallic-roughness material.");
+                (void)message.Append("KHR_materials_unlit was skipped. The metallic-roughness fallback responds to "
+                                     "scene lighting. Re-export with a metallic-roughness material.");
             }
             else
             {
-                (void)message.Append(key).Append(
-                    " was skipped. The imported material uses the base metallic-roughness inputs.");
+                // Thanks to the Khronos 3D Formats Working Group, KHR_materials_pbrSpecularGlossiness, "Best
+                // Practices": a reader without the extension uses the core metallic-roughness inputs. The author
+                // must re-export to change that result, so the index and repair precede the source's own name,
+                // which can fill the bounded message.
+                // https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness
+                (void)message.Append("Re-export with core metallic-roughness inputs. ")
+                    .Append(key)
+                    .Append(" was skipped. The imported material uses the base metallic-roughness inputs.");
             }
             warn(isTransmission == true ? codes::TRANSMISSION_DROPPED : codes::MATERIAL_APPROXIMATED,
                  message.GetView());

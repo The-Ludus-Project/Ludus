@@ -3,7 +3,7 @@
  * section 2 and the audio decision log A0 dependency lock.
  *
  * This header is included BEFORE miniaudio.h in the private C implementation
- * translation units. It selects the audited 0.11.23 option macros: keep the WAV
+ * translation units. It selects the audited 0.11.26 option macros: keep the WAV
  * and FLAC decoders and the low-level resampler; disable MP3/Vorbis, encoding,
  * and the high-level engine / resource manager / node graph / waveform+noise
  * generation. Ludus owns voice management, mixing and streaming. The web unit
