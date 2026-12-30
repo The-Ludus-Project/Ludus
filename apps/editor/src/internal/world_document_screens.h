@@ -17,6 +17,7 @@
 namespace ludus::editor
 {
 class WorldDocumentData;
+class WorldDataGraphHost;
 
 /// Reads the World that WorldDocumentData presents, with the rules that build the viewport's analytic surfaces.
 /// GUI thread only.
@@ -32,6 +33,8 @@ public:
     {
         return mProvider;
     }
+    /// Register separate operations for lines and finite contours. Both providers outlive their use by the host.
+    void RegisterProviders(WorldDataGraphHost& inoutHost);
     /// Drop every evaluation when another World opens.
     void Reset();
 
@@ -41,5 +44,6 @@ private:
     QHash<QString, QJsonObject> mEntities;
     QJsonObject mDraft;
     graphics::renderer::WorldBoundaryProvider mProvider;
+    graphics::renderer::WorldBoundaryProvider mContours;
 };
 } // namespace ludus::editor
