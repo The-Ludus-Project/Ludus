@@ -293,9 +293,16 @@ TEST_CASE("A dye change reuses the cooked hair geometry", "[editor][world][human
         {
             meshes.insert(after.Meshes[object.Mesh].Id);
             ++parts;
+            // A drag or a Sequencer pose replaces the transform of every object with this Id at once.
+            CHECK(object.Transform == dyedOrNull->Transform);
         }
     }
     CHECK(meshes.size() == parts);
+    constexpr foundation::float32 SHOULDER_HEIGHT = 1.2F;
+    for (const foundation::math::Vector3& position : after.Meshes[dyedOrNull->Mesh].Positions)
+    {
+        REQUIRE(position.Y > SHOULDER_HEIGHT);
+    }
 }
 
 TEST_CASE("A human that cannot be cooked names the file to restore", "[editor][world][human]")
@@ -325,6 +332,12 @@ TEST_CASE("Play leaves a Generated Human out and says so", "[editor][world][huma
     REQUIRE(
         CreateWorldObject(world, tests::MakeSequentialEntropySource(entropy), QStringLiteral("Cube"), cubeId, error) ==
         true);
+    QString playerId;
+    REQUIRE(CreateWorldObject(world,
+                              tests::MakeSequentialEntropySource(entropy),
+                              QStringLiteral("First Person Player"),
+                              playerId,
+                              error) == true);
     const QList<RasterPlayOmission> omissions = CollectRasterPlayOmissions(world);
     REQUIRE(omissions.size() == 1);
     CHECK(omissions.first().Entity == id);
@@ -463,6 +476,8 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
     constexpr int32 COLD_GRAPH_WAIT_MILLISECONDS = 120000;
     constexpr int32 QUIET_MILLISECONDS = 500;
     constexpr int32 MINIMUM_HAIR_PIXELS = 500;
+    constexpr int32 MINIMUM_REDDENING = 10;
+    constexpr int32 MAXIMUM_HAIR_RED = 160;
     constexpr foundation::float64 SUN_INTENSITY = 4;
     const HumanProject project;
     QString id;
@@ -551,6 +566,7 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
     REQUIRE(panelOrNull != nullptr);
     QComboBox* dyeOrNull = panelOrNull->findChild<QComboBox*>(u"humanDyeHair"_s);
     REQUIRE(dyeOrNull != nullptr);
+    const QByteArray shownIdentity = renderOrNull->Preview().Scene().Identity;
     const int32 index = dyeOrNull->findData(u"auburn"_s);
     REQUIRE(index >= 0);
     dyeOrNull->setCurrentIndex(index);
@@ -559,6 +575,8 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
                 HumanRecipe stored = ReadStored(workspace.Document(), id);
                 return GetPick(stored, HumanHairRegion::Scalp).Dye == u"auburn"_s;
             }) == true);
+    // The human cooks in the background; the previous view stays until then.
+    REQUIRE(wait([&]() { return renderOrNull->Preview().Scene().Identity != shownIdentity; }) == true);
     const QImage after = readFrame();
     REQUIRE(after.size() == before.size());
     int32 changed = 0;
@@ -566,7 +584,11 @@ TEST_CASE("A generated human draws in the World viewport and follows its dye", "
     {
         for (int32 x = 0; x < after.width(); ++x)
         {
-            changed += after.pixel(x, y) != before.pixel(x, y) ? 1 : 0;
+            // Auburn hair is dark red; the bright selection outline does not count.
+            const QRgb old = before.pixel(x, y);
+            const QRgb dyed = after.pixel(x, y);
+            const int32 redder = (qRed(dyed) - qBlue(dyed)) - (qRed(old) - qBlue(old));
+            changed += redder >= MINIMUM_REDDENING && qRed(dyed) <= MAXIMUM_HAIR_RED ? 1 : 0;
         }
     }
     CHECK(changed >= MINIMUM_HAIR_PIXELS);

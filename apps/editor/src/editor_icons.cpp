@@ -110,6 +110,7 @@ constexpr IconDescriptor ICON_DESCRIPTORS[EDITOR_ICON_COUNT] = {
     {"maximize-2", false},
     {"minimize-2", false},
     {"scan-search", false},
+    {"lock-open", false},
 };
 
 /// Cursor over SVG path data.

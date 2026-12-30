@@ -28,7 +28,7 @@ namespace
 constexpr StaticArray<QLatin1StringView, HUMAN_HAIR_REGION_COUNT> REGION_NAMES{
     {QLatin1StringView("Hair"), QLatin1StringView("Brows"), QLatin1StringView("Lashes"), QLatin1StringView("Beard")}};
 /// Characters a choice shows at least; the list itself is as wide as its longest entry.
-constexpr int32 CHOICE_CHARACTERS = 8;
+constexpr int32 CHOICE_CHARACTERS = 4;
 
 QLabel* MakeMessage(QWidget& inoutParent, const QString& name)
 {
@@ -78,7 +78,8 @@ WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent, const QString& projectRoo
     setObjectName(QStringLiteral("worldHumanPanel"));
     QFormLayout* rows = new QFormLayout(this);
     rows->setContentsMargins(0, 0, 0, 0);
-    rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    // Each label stays beside its choices: in a narrow panel the lists shorten instead.
+    rows->setRowWrapPolicy(QFormLayout::DontWrapRows);
     rows->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     addFolderRow(*rows);
     QString error;
@@ -253,7 +254,7 @@ void WorldHumanPanel::addRegionRow(QFormLayout& inoutRows, HumanHairRegion regio
     QToolButton* lock = new QToolButton(field);
     lock->setObjectName(QStringLiteral("humanLock") + REGION_NAMES[index]);
     lock->setAccessibleName(tr("Lock %1").arg(name));
-    lock->setIcon(GetEditorIcon(EditorIcon::Locked));
+    lock->setIcon(GetEditorIcon(pick.IsLocked == true ? EditorIcon::Locked : EditorIcon::Unlocked));
     lock->setCheckable(true);
     lock->setChecked(pick.IsLocked);
     lock->setEnabled(pick.Style.isEmpty() == false);

@@ -2684,12 +2684,19 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     appendPlayerOutline(outOverlay);
     const RenderScene& scene = mPreviewOrNull->Scene();
+    bool hasHumanOutline = false;
     for (const PreviewObject& object : scene.Objects)
     {
         if (mTerrainExtent.X > 0 || object.Id != mSelected || object.Mesh < 0 || object.Mesh >= scene.Meshes.size())
         {
             continue;
         }
+        if (object.IsHumanPart == true && hasHumanOutline == true)
+        {
+            // The skin comes first and spans the body, so it marks the human without tracing every strand of hair.
+            continue;
+        }
+        hasHumanOutline = object.IsHumanPart;
         const math::Affine3 meshToWorld = mDragTarget.IsValid() == true
                                               ? makeTransform(mCandidate)
                                               : mPreviewOrNull->GetObjectPreviewTransform(object);

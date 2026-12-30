@@ -70,7 +70,6 @@ math::Vector4 ToTint(const math::Vector3d& color)
 struct HumanPart final
 {
     QString Name;
-    math::Vector3 OriginHuman;
     PreviewMesh Mesh;
     PreviewSurface Surface;
 };
@@ -164,10 +163,15 @@ QString DescribeAppearanceReport(const HumanAppearanceReport& report)
     return QStringLiteral("The skin does not fit this face. Choose another face or appearance.");
 }
 
+/// Every part keeps its origin in its vertices, so all parts share the entity's Transform while it is dragged or
+/// posed by a Sequencer track.
 PreviewMesh MakeMesh(const QString& id, const HumanSlotMesh& source)
 {
     PreviewMesh mesh;
     mesh.Id = id;
+    const math::Vector3 origin{static_cast<float32>(source.Origin.X),
+                               static_cast<float32>(source.Origin.Y),
+                               static_cast<float32>(source.Origin.Z)};
     const qsizetype count = static_cast<qsizetype>(source.Positions.GetSize() / POSITION_COMPONENTS);
     mesh.Positions.reserve(count);
     mesh.Normals.reserve(count);
@@ -175,7 +179,8 @@ PreviewMesh MakeMesh(const QString& id, const HumanSlotMesh& source)
     for (usize i = 0; i < static_cast<usize>(count); ++i)
     {
         const usize first = i * POSITION_COMPONENTS;
-        mesh.Positions.append({source.Positions[first], source.Positions[first + 1], source.Positions[first + 2]});
+        mesh.Positions.append(
+            origin + math::Vector3{source.Positions[first], source.Positions[first + 1], source.Positions[first + 2]});
         mesh.Normals.append({source.Normals[first], source.Normals[first + 1], source.Normals[first + 2]});
         mesh.Uvs.append({source.TextureCoordinates[i * 2], source.TextureCoordinates[(i * 2) + 1]});
     }
@@ -185,11 +190,6 @@ PreviewMesh MakeMesh(const QString& id, const HumanSlotMesh& source)
         mesh.Indices.append(index);
     }
     return mesh;
-}
-
-math::Vector3 ToOrigin(const math::Vector3d& origin)
-{
-    return {static_cast<float32>(origin.X), static_cast<float32>(origin.Y), static_cast<float32>(origin.Z)};
 }
 
 /// Copy tightly packed texels into an image the scene owns.
@@ -444,7 +444,6 @@ private:
             const HumanSlotAssignment& assignment = mAppearance.Slots[i];
             HumanPart part;
             part.Name = ToText(GetHumanSlotName(slot));
-            part.OriginHuman = ToOrigin(mesh.Origin);
             part.Mesh = MakeMesh(QStringLiteral("human:%1:%2").arg(id, part.Name), mesh);
             part.Surface.Tint = ToTint(assignment.BaseColor);
             part.Surface.Roughness = static_cast<float32>(assignment.Roughness);
@@ -520,7 +519,6 @@ private:
             }
             HumanPart part;
             part.Name = GetHumanRegionName(region);
-            part.OriginHuman = ToOrigin(hair.Mesh.Origin);
             part.Mesh = MakeMesh(QStringLiteral("human:%1:%2").arg(id, part.Name), hair.Mesh);
             part.Surface.Texture = strands;
             part.Surface.Tint = ToTint(assignment.BaseColor);
@@ -592,7 +590,6 @@ bool AppendHumanToScene(const QString& projectRoot,
         object.Texture = surface.Texture;
         object.Surface = static_cast<int32>(inoutScene.Surfaces.size());
         object.Transform = placement.HumanToWorld;
-        object.Transform.Translation = math::TransformPoint(placement.HumanToWorld, part.OriginHuman);
         object.IsHumanPart = true;
         inoutScene.Meshes.append(part.Mesh);
         inoutScene.Surfaces.append(surface);

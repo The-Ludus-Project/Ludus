@@ -1737,6 +1737,8 @@ choose the style and dye of each hair region in Properties.
 5. Save the World. It stores the choices, so keep the human's folder with the
    project.
 
+![The same generated human twice in the World viewport. The bob is dyed black on the left and auburn on the right, with the same strands. A yellow selection outline follows the body on the right.](../assets/editor/generated-human-dye.png)
+
 Some styles grow on the same skin. For example, the bob covers the sideburns
 that the full beard needs. The list marks such a style with the part that
 blocks it, and choosing it asks first:
