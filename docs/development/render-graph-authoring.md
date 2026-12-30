@@ -11973,6 +11973,98 @@ The same steps run inside the Editor window with
 timeouts, late replies, retention and the window itself. No GPU work is
 involved.
 
+### Compare PEC aperture and sensor power
+
+Use this installed-project example to answer two questions. Does slice sampling reproduce
+the exhaustive calculation on this grid? How much of the calculated opening power reaches
+the finite sensor? Even a precise answer to the first question leaves the second open.
+
+From a tooling checkout with a Linux x64 Development SDK, Clang 23 (`clang++-23`),
+Ninja, CMake 3.29.6, Python 3.12, Wayland development files, Vulkan and the pinned
+Slang compiler, run the following in a Python virtual environment. Choose a new output
+directory. The headless check creates a disposable project and explicitly saves its
+reference. It never updates an existing project.
+
+```bash
+python -m pip install numpy==2.6.0 wgpu==0.33.0
+python -O tests/sdk_consumer/utd_power/verify.py \
+  --sdk "$PWD/out/install/linux-clang-development" \
+  --slang "$PWD/out/shader-tools/slang/bin/slangc" --output out/pec-check
+```
+
+The driver takes the centered rectangle, point source and detector from
+`tests/sdk_consumer/world_boundaries/aperture.world.json`. It uses a 128 × 128
+midpoint grid on each plane, independent of the viewport and the detector's display
+resolution. `project/src/oracle.cpp` calls the SDK's binary64 soft-PEC edge operator.
+The driver lowers `project/graphs/main/measure.lusl` with the installed `luslc` and
+dispatches the matching compute kernels via wgpu-native. This diagnostic runs on demand
+outside the viewport graph. The reduction reads back one record after successive
+64-lane sums. The audit also keeps the raw signed current in W/m² and frozen probes
+in `opening.npz` and `sensor.npz`. In each file the first two columns of `cpu` and
+`gpu` hold exhaustive and sampled values, in row-major order. `report.json` records
+the adapter, grids, seed, area per point, power in W, controls and comparison.
+
+**Inspect the project.** Open `project/ludus.project.json` and choose
+`aperture.world.json`, graph `main`, configuration `Default` in **View > Logic**.
+Inspect the Target inputs `aperturePower`, `slitWidth` and `measuredWidth` and
+the Render input `tiles`. The latter holds 16 area-weighted partial sums from the
+frozen sensor. Select the C++ callback `power`, use **Build & Apply** and **Run**.
+The callback adds the partials once and reports both residuals in percent, seed,
+samples per replica, sensor watts and the unresolved balance. **Compare with Player**
+checks the same callback without Luau. Set `slitWidth` to a different value to
+exercise its rejection. Restore the measured value to replay the snapshot.
+
+The check saves `sensorPower` with `isSampled` off as
+`project/render-baselines/pec-exhaustive.json`. It reopens the file with
+`isSampled` on and allows the method change. The fixed World includes the aperture,
+source and detector. The camera is independent. A slit edit rejects the comparison,
+and a result returned after its revision changed is marked **Previous**. The
+check uses the same comparator as [Compare with Baseline](#save-and-compare-a-baseline).
+Logic previews consume frozen inputs. Editing the World does not launch a measurement
+or replace the accepted reference. Recompute both planes for a new physical setup.
+
+**Reproduce the integral.** The fixture has a 0.10 × 0.06 m hole in a thin ideal
+conductor, a 1 W isotropic point source 0.5 m upstream and a 0.8 m square absorbing
+sensor 1 m downstream. The scalar soft (Dirichlet) polarization uses
+`exp(-ikr)/r` with wavelength 0.005 m. This fixes the normalization independently
+of the light's RGB intensity. Sum the visible direct field and the four finite
+first-order UTD edges coherently. Both edge legs are clear in this single-plane
+fixture. Integrate `-Im(conj(u) ∂u/∂n) / (4πk)` toward the sensor with
+`k = 2π/λ`, central offsets of λ/64 and one area weight per point. Evaluate the
+opening independently over its own footprint λ/32 downstream to keep both offsets
+on the transmitted side. The unobstructed solid angle checks only the direct term.
+
+A draw chooses the vertical or horizontal edge pair with equal probability and doubles
+that pair's contribution. The signed mean of the draws is the difference of the two
+counts divided by their sum. Two independent binomial counts per point give means
+`A` and `B` (NumPy seed 3895, two spawned streams). Each replica keeps its draw
+across the derivative stencil. Pair each field with the other replica's derivative
+and average both orders. The resulting current is
+`J₀ + (A+B)L/2 + ABQ`, where `J₀` uses the full field and the other terms use
+one or two factors of the difference between pairs. Its variance for N draws
+per replica is `L²/(2N) + Q²/N²`. Add independent point variances with squared
+area weights. Reusing a single stream adds `Q/N` in expectation.
+
+**Recorded run.** Revision `9289ebcbc`, SDK `8c76e8cfb`, Debian 13,
+SwiftShader Vulkan from Chromium 156.0.8078.79. The CPU measured 1.882306 mW
+at the opening, 1.937409 mW exhaustive and 1.938170 mW sampled at the sensor.
+The largest binary32 versus binary64 differences across all four raw columns
+were 0.000092 and 0.0000078 W/m² against limits of 0.0002 and 0.00003 W/m²
+respectively. Each integrated difference must stay below 0.0000002 W.
+
+![Signed normal flux from the software Vulkan run. Both estimators resolve the same two bright lobes. The right panel shows signed sampling error on its own scale.](../assets/renderer/utd-sensor-power.png)
+
+| Check | Result |
+| --- | --- |
+| Sampling, (sampled − exhaustive) / exhaustive | +0.0392%. Adding two standard errors (2 × 1.616 µW) keeps the absolute residual below 1%. |
+| Independent runs | Across 32 seeds, measured standard deviations fell from 32.32 to 6.55 to 1.60 µW for 1, 16 and 256 draws. Reusing one stream at one draw added 0.808 mW on average. |
+| Sensor footprint | At widths of 0.2, 0.8 and 1.6 m the exhaustive totals were 1.225, 1.937 and 1.972 mW. The clipped result fails comparison. |
+| Refinement | Doubling each grid dimension from 128 to 256 changed each integral by less than 1%. Halving the derivative step changed each by less than 0.5%. |
+| Balance, (exhaustive − opening) / opening | +2.9274%, **inconclusive** against 2%. Neither the omitted flux nor the first-order near-rim model error is bounded. |
+
+See the [measurement contract](../architecture/render-graph-authoring.md#measure-diffraction-without-a-special-editor-panel)
+and [GPU evidence](gpu-coverage-ledger.md#ledger) for scope and hardware gaps.
+
 ### Stage script writes and optional GPU work
 
 RS4 supplies the native pieces that turn committed script values into graph
