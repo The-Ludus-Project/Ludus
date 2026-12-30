@@ -56,6 +56,20 @@ function(ludus_stage_render_graph_fixture source staged)
     configure_file("${source}/main.lushader.json.in" "${staged}/main.lushader.json" @ONLY)
 endfunction()
 
+# Use the same DXIL template creation path as the Editor. Keep configure inputs tracked and stage only
+# changed files so an incremental configure leaves shader cache inputs alone.
+function(ludus_stage_dxil_hybrid_shadows staged)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    file(GLOB_RECURSE inputs CONFIGURE_DEPENDS LIST_DIRECTORIES false
+        "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/hybrid_shadows/*")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs}
+        "${PROJECT_SOURCE_DIR}/scripts/python/ludus_tools/render_graph_templates.py")
+    set(script "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/windows/runtime/stage_hybrid.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${script}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${PROJECT_SOURCE_DIR}/scripts/python"
+        "${Python3_EXECUTABLE}" "${script}" "${staged}" COMMAND_ERROR_IS_FATAL ANY)
+endfunction()
+
 # Private Windows SDK configuration for a target that includes <windows.h>: the
 # Windows 10 API surface (per-monitor DPI), UTF-16 "W" entry points, and no
 # min/max macros or rarely used headers leaking into Ludus code.

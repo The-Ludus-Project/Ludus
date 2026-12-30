@@ -21,6 +21,8 @@
 
 #include "render_graph_gpu_fixture.h"
 #include "render_graph_native_edge_table_check.h"
+#include "render_graph_readback_fixture.h"
+#include "render_graph_traversal_check.h"
 #include "renderer_composite.h"
 #include "rg2_bound.h"
 #include "rg2_surface.h"
@@ -101,6 +103,60 @@ TEST_CASE("Render graphs built for the dxil profile cook signed DXIL stages", "[
     // The compiled headers carry the same plans; their programs need the composite stages.
     CHECK(packages::rg2_surface::MakePlan().Passes.GetSize() != 0);
     CHECK(packages::rg2_bound::MakePlan().Passes.GetSize() != 0);
+}
+
+TEST_CASE("Direct3D 12 compute BVH and triangle loop agree on hits and visibility",
+          "[render-graph][dxil][ray-traversal]")
+{
+    using namespace ludus::graphics::renderer::testing::traversal;
+    namespace format = ludus::content::render_graph_format;
+    static_assert(WIDTH == rooms::ROOM_WIDTH && HEIGHT == rooms::ROOM_HEIGHT);
+    rhi::StorageLimits storage;
+    storage.ResourcesPerGraph = renderer::VISIBILITY_GRAPH_RESOURCE_CAPACITY;
+    GraphGpuFixture fixture(storage, { .Width = WIDTH, .Height = HEIGHT }, false, true);
+    const CornellBox room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    usize itemCount = TRAVERSAL_ITEM_COUNT;
+    SECTION("room with nested blocks") {}
+    SECTION("empty World")
+    {
+        itemCount = 0;
+    }
+    const auto render = [&](const PackageLocation& location, format::RayTraversal traversal) {
+        fixture.Graph.Reset();
+        const core::UniquePtr<renderer::RenderGraphPackage> package = LoadPackage(location);
+        const renderer::RenderGraphPlan plan = package->GetPlan();
+        REQUIRE(plan.Passes[0].Traversal == traversal);
+        REQUIRE(renderer::RequiresHardwareRayTracing(plan) == false);
+        const renderer::RenderGraphPrograms programs =
+            package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        REQUIRE(IsSignedDxil(programs.RayCompute.Artifact.Dxil) == true);
+        const rhi::RasterStatus status =
+            PollAtmosphereGraph(fixture,
+                                fixture.Graph.Initialize(fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT));
+        if (status == rhi::RasterStatus::Unsupported)
+        {
+            SKIP("[capability-unavailable:compute-storage] Scene compute requires storage buffers");
+        }
+        REQUIRE(status == rhi::RasterStatus::Ready);
+        renderer::RenderGraphReport report;
+        REQUIRE(PollAtmosphereGraph(fixture,
+                                    fixture.Graph.Update({room.Meshes.GetData(), room.Meshes.GetSize()},
+                                                         {items.GetData(), itemCount},
+                                                         {room.Cameras.GetData(), room.Cameras.GetSize()},
+                                                         1,
+                                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                         report,
+                                                         &room.Inputs,
+                                                         1)) == rhi::RasterStatus::Ready);
+        ReadGraphColorFrame(fixture, plan.Passes[0].Color);
+    };
+    render({LUDUS_RG3_TRAVERSAL_PARITY_COMPUTEBVH_DIRECTORY, "rg2_traversal_parity_computebvh.lurgrt"},
+           format::RayTraversal::ComputeBvh);
+    const StaticArray<uint8, PIXEL_BYTES> pixels = fixture.Pixels;
+    render({LUDUS_RG3_TRAVERSAL_PARITY_TRIANGLELOOP_DIRECTORY, "rg2_traversal_parity_triangleloop.lurgrt"},
+           format::RayTraversal::TriangleLoop);
+    CheckTraversalPixels(pixels, fixture.Pixels, itemCount);
 }
 
 TEST_CASE("Direct3D 12 ordered scene compute shares an oversized native record through byte-address views",

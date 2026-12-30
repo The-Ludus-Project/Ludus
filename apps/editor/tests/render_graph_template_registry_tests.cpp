@@ -127,11 +127,12 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
         CAPTURE(graph.Identity.toStdString());
         CHECK(graph.Description.isEmpty() == false);
         CHECK(registry.HasTemplate(RenderGraphTemplateKind::Graph, graph.Identity) == true);
+        CHECK(graph.Requirements.contains(QStringLiteral("hybrid-ray-tracing")) ==
+              (graph.Identity == QStringLiteral("hybrid-shadows") ||
+               graph.Identity == QStringLiteral("hybrid-reflections")));
         const bool isRayTraced =
             graph.Identity == QStringLiteral("restir-di") ||
             graph.Identity == QStringLiteral("visibility-secondary-rays") ||
-            graph.Identity == QStringLiteral("hybrid-shadows") ||
-            graph.Identity == QStringLiteral("hybrid-reflections") ||
             graph.Identity == QStringLiteral("hybrid-indirect-diffuse") ||
             graph.Identity == QStringLiteral("tiled-vbuffer-nee") ||
             graph.Identity == QStringLiteral("compute-ray-tracing") ||
@@ -161,6 +162,8 @@ TEST_CASE("the built-in template catalog keeps the editor's existing template li
     }
     CHECK(GetRenderGraphTemplateRequirementLabel(QStringLiteral("compute-ray-tracing")) ==
           QStringLiteral("Metal or Vulkan compute"));
+    CHECK(GetRenderGraphTemplateRequirementLabel(QStringLiteral("hybrid-ray-tracing")) ==
+          QStringLiteral("Direct3D 12 compute or native ray queries"));
     CHECK(GetRenderGraphTemplateRequirementLabel(QStringLiteral("native-ray-tracing")) ==
           QStringLiteral("Native ray tracing"));
 

@@ -194,6 +194,13 @@ class NoinlineTests(unittest.TestCase):
         self.assertIn("\nfloat Light_0(float x_3)\n", restored)
         self.assertEqual(restored.count("noinline"), 3)
 
+    def test_dxil_exclusions_preserve_metal_noinline(self):
+        source = ("LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED float Heavy(float x)\n"
+                  "#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0\n[noinline]\n#endif\nfloat Wave(float x)\n")
+        code = ('#line 1 "@ROOT@/shader.slang"\nfloat Heavy_0(float x)\n{\n    return x;\n}\n'
+                '#line 5\nfloat Wave_0(float x)\n{\n    return x;\n}\n')
+        self.assertEqual(self.restore(source, code).count("__attribute__((noinline))"), 2)
+
     def test_definitions_without_their_own_directive_use_preprocessor_numbering(self):
         source = "float Light(float x) { return x; }\n\n\n[noinline] float Heavy(float x)\n"
         code = ('#line 1 "@ROOT@/shader.slang"\nfloat Light_0(float x_0)\n{\n\n#line 1\n    return x_0;\n}\n\n'

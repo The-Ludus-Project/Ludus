@@ -14,6 +14,7 @@
 #include "recipe_ab_timing.h"
 #include "reference_path_replay.h"
 #include "render_graph_native_edge_table_check.h"
+#include "render_graph_traversal_check.h"
 #include "renderer_composite.h"
 #include "rg2_compute_mixed.h"
 #include "rg2_compute_ray_tracing_template.h"
@@ -3382,6 +3383,7 @@ TEST_CASE("Tiled visibility-buffer NEE matches an area quadrature of two mesh em
 namespace
 {
 using namespace testing::rooms;
+using namespace testing::traversal;
 
 /// Pixel dimensions of an exported color resource.
 struct ExportExtent final
@@ -3449,17 +3451,6 @@ void RenderExport(renderer::RenderGraph& inoutGraph,
 {
     RenderFrame(inoutGraph, fixture);
     ReadExport(inoutGraph, fixture, exportResource, extent, outPixels);
-}
-
-/// Number of RGBA8 pixels showing the renderer's magenta shader-failure color.
-usize CountFailurePixels(const Array<uint8>& pixels)
-{
-    usize count = 0;
-    for (usize address = 0; address + 3 < pixels.GetSize(); address += 4)
-    {
-        count += pixels[address] == 255 && pixels[address + 1] == 0 && pixels[address + 2] == 255 ? 1 : 0;
-    }
-    return count;
 }
 
 /// Linear radiance of one ToneMap channel at exposure 1 (Reinhard x / (1 + x), then sRGB).
@@ -3960,15 +3951,6 @@ TEST_CASE("The compute ray-tracing template matches a single-pass direct-lightin
 namespace
 {
 constexpr uint64 TRAVERSAL_TIMEOUT = 10 * time::NANOSECONDS_PER_SECOND;
-/// The room plus smaller copies of it inside, which add occluders and deepen the BVH.
-constexpr usize TRAVERSAL_ITEM_COUNT = 3;
-/// Uniform scale and World translations of the nested copies.
-constexpr float32 TRAVERSAL_BLOCK_SCALE = .3F;
-constexpr StaticArray<math::Vector3, TRAVERSAL_ITEM_COUNT - 1> TRAVERSAL_BLOCK_OFFSETS_WORLD{{
-    {-.45F, -.65F, -.2F},
-    {.4F, -.55F, .25F},
-}};
-
 /// Poll one graph operation until it is ready.
 void WaitForGraph(renderer::RenderGraph& inoutGraph, rhi::RasterStatus initial)
 {
@@ -4107,40 +4089,6 @@ uint32 PrepareRoomGraph(renderer::RenderGraph& inoutGraph,
     return output;
 }
 
-/// The room's item followed by its nested copies.
-StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> MakeTraversalItems(const CornellBox& room)
-{
-    StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items{};
-    items[0] = room.Items[0];
-    for (usize block = 1; block < TRAVERSAL_ITEM_COUNT; ++block)
-    {
-        items[block] = room.Items[0];
-        items[block].SourceId = block + 1;
-        items[block].MeshToWorld.Columns[0] = {TRAVERSAL_BLOCK_SCALE, 0, 0};
-        items[block].MeshToWorld.Columns[1] = {0, TRAVERSAL_BLOCK_SCALE, 0};
-        items[block].MeshToWorld.Columns[2] = {0, 0, TRAVERSAL_BLOCK_SCALE};
-        items[block].MeshToWorld.Translation = TRAVERSAL_BLOCK_OFFSETS_WORLD[block - 1];
-    }
-    return items;
-}
-
-/// Pixels of two equally sized RGBA8 images with an RGB byte difference above channelTolerance.
-usize CountDifferentPixels(const Array<uint8>& left, const Array<uint8>& right, uint8 channelTolerance)
-{
-    usize count = 0;
-    for (usize address = 0; address + 3 < left.GetSize(); address += 4)
-    {
-        bool isDifferent = false;
-        for (usize channel = 0; channel < 3; ++channel)
-        {
-            const uint8 high = math::Max(left[address + channel], right[address + channel]);
-            const uint8 low = math::Min(left[address + channel], right[address + channel]);
-            isDifferent = isDifferent == true || high - low > channelTolerance;
-        }
-        count += isDifferent == true ? 1 : 0;
-    }
-    return count;
-}
 } // namespace
 
 TEST_CASE("Compute BVH traversal reports the same hits and visibility as the other strategies",
@@ -4186,43 +4134,7 @@ TEST_CASE("Compute BVH traversal reports the same hits and visibility as the oth
     Array<uint8> baselinePixels;
     RenderExport(fixture.Graph, fixture, bvhOutput, {}, pixels);
     RenderExport(baseline, fixture, baselineOutput, {}, baselinePixels);
-    REQUIRE(pixels.GetSize() == baselinePixels.GetSize());
-    // Failed queries, exhausted budgets and traversal stack overflow show magenta.
-    REQUIRE(CountFailurePixels(pixels) == 0);
-    REQUIRE(CountFailurePixels(baselinePixels) == 0);
-    constexpr uint8 VISIBLE_LEVEL = 255;
-    constexpr uint8 OCCLUDED_LEVEL = 128;
-    usize primaryHits = 0;
-    usize secondaryHits = 0;
-    usize visible = 0;
-    usize occluded = 0;
-    for (usize address = 0; address + 3 < pixels.GetSize(); address += 4)
-    {
-        primaryHits += pixels[address] != 0 ? 1 : 0;
-        secondaryHits += pixels[address + 1] != 0 ? 1 : 0;
-        visible += pixels[address] != 0 && pixels[address + 2] == VISIBLE_LEVEL ? 1 : 0;
-        occluded += pixels[address] != 0 && pixels[address + 2] == OCCLUDED_LEVEL ? 1 : 0;
-    }
-    // Query outcomes are encoded exactly, so any byte difference is a different hit or visibility.
-    const usize differences = CountDifferentPixels(pixels, baselinePixels, 0);
-    INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", visible=" << visible
-                         << ", occluded=" << occluded << ", different pixels=" << differences);
-    if (itemCount == 0)
-    {
-        CHECK(primaryHits == 0);
-        CHECK(differences == 0);
-        return;
-    }
-    // The fixture exercises surface hits, occluded and unoccluded shadow rays.
-    const usize pixelCount = pixels.GetSize() / 4;
-    CHECK(primaryHits > pixelCount / 2);
-    CHECK(secondaryHits > 0);
-    CHECK(visible > 0);
-    CHECK(occluded > 0);
-    // Watertight, Moller-Trumbore and hardware intersection can differ only where a query grazes an
-    // edge or ties two triangles; allow one pixel in a thousand for those.
-    constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
-    CHECK(differences <= static_cast<usize>(WIDTH) * HEIGHT / DIFFERING_PIXEL_DIVISOR);
+    CheckTraversalPixels(pixels, baselinePixels, itemCount);
 }
 
 TEST_CASE("LUSL scene-interface callbacks report the same query outcomes as their Slang originals",

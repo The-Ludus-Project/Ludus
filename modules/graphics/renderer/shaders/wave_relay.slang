@@ -137,7 +137,9 @@ enum class WaveConnectionOperator : uint
     UtdMultipleEdgeDiffraction = 3u,
 };
 #line 179 "wave_relay.lusl"
+#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
 [noinline]
+#endif
 WaveQuery EvaluateWaveEdgeBoundaryChain(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, WaveConnectionOperator connectionOperator, bool isRecordingTerms, inout WaveSamplingTerms inoutTerms, bool isConducting, inout WaveJonesAnisotropy inoutAnisotropy, inout float2 inoutField)
 {
 #line 189 "wave_relay.lusl"

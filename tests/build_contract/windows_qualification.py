@@ -320,9 +320,14 @@ def qualify(args):
         "--", "-k", "0", environment=environment, timeout=build_timeout)
     expected = select_tests(len(sanitizer_tests) != 0)
     ctest = ("ctest", "--preset", args.preset, "--tests-regex",
-             test_inventory(expected, shard_inventory(SHARDED_TARGET_TESTS)))
+             test_inventory(expected, [*shard_inventory(SHARDED_TARGET_TESTS), "ludus_dxil_compute: .+"]))
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
     (args.output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
+    compute_cases = tuple(test["name"] for test in inventory["tests"] if test["name"].startswith("ludus_dxil_compute: "))
+    for suite in ("Direct3D 12 compute BVH", "Hybrid shadows keep", "GPU-compute raw AOVs"):
+        if not any(name.startswith("ludus_dxil_compute: " + suite) for name in compute_cases):
+            raise RuntimeError(f"Missing DXIL compute acceptance: {suite}")
+    expected += compute_cases
     for target in SHARDED_TARGET_TESTS:
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])

@@ -414,7 +414,7 @@ def restore_metal_noinline(code, roots):
     bare "Compilation failed" on the macOS 15.7 CI runner. Metal honours clang's
     ``__attribute__((noinline))``. Slang's ``#line`` directives give each
     emitted definition its source line, so a definition is marked when that
-    line (or the line above it) applies ``[noinline]`` to the same name. Specialised copies (``Name_0``, ``Name_1``) share the source line and
+    line or its preceding attribute applies ``[noinline]`` to the same name. Specialised copies (``Name_0``, ``Name_1``) share the source line and
     are all marked. Call this before ``relative_line_directives``, or with the
     roots that resolve its relative names.
     """
@@ -451,7 +451,13 @@ def restore_metal_noinline(code, roots):
         if definition is None or source is None or not 1 <= line_number <= len(source):
             continue
         base = re.sub(r'_\d+$', '', definition[1])
-        declaration = '\n'.join(source[max(line_number - 2, 0):line_number])
+        # The shared LUSL libraries guard the attribute for DXIL, leaving an #endif before the
+        # declaration. Handwritten Slang uses the RHI macro, which expands to [noinline] on Metal.
+        previous = line_number - 2
+        if previous > 0 and source[previous].strip() == '#endif':
+            previous -= 1
+        declaration = '\n'.join(source[max(previous, 0):line_number])
+        declaration = declaration.replace('LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED', '[noinline]')
         if re.search(r'\[noinline\][^;{}()]*\b' + re.escape(base) + r'\s*\(', declaration):
             lines[index] = METAL_NOINLINE + line
     return '\n'.join(lines)

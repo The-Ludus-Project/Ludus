@@ -692,6 +692,18 @@ endif()
 # Share the cold capture and per-case budgets with the editor's reference tests.
 set(renderer_test_reference_cold_gpu_timeout_seconds 180)
 if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
+    if(LUDUS_SLANG_COMPILER AND (NOT WIN32 OR (CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
+        # Catch2's installed discovery helpers also ship with the Conan package, whose
+        # generated Catch2_DIR points at CMakeDeps instead of that installation.
+        set(catch_discovery_hints "${Catch2_DIR}")
+        foreach(directory IN LISTS Catch2_INCLUDE_DIRS)
+            list(APPEND catch_discovery_hints "${directory}/../lib/cmake/Catch2")
+        endforeach()
+        find_file(catch_discovery_module Catch.cmake HINTS ${catch_discovery_hints} NO_DEFAULT_PATH NO_CACHE)
+        ludus_require_file("${catch_discovery_module}" "GPU correctness test discovery"
+            "Restore the pinned Catch2 package with ./init.sh --cli, then rerun CMake.")
+        include("${catch_discovery_module}")
+    endif()
     # Software-adapter shader preparation belongs to correctness qualification.
     # Sanitizer allocation interception also affects the driver's compiler;
     # give that cold work room without changing warm-frame or numerical checks.
@@ -704,7 +716,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(renderer_test_reference_cold_gpu_timeout_seconds 300)
         set(renderer_test_case_timeout_seconds 900)
     endif()
-    set_source_files_properties(tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
+    set_source_files_properties(tests/render_graph_dxil_tests.cpp tests/render_graph_ray_tests.cpp tests/directional_near_render_tests.cpp
         tests/large_world_sky_tests.cpp tests/render_graph_default_render_tests.cpp tests/render_graph_depth_separation_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
@@ -1197,16 +1209,6 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
         "[render-graph][clustered-deferred]${renderer_pixel_exclusions}~[cloud-layer]~[atmosphere]" --durations yes)
     add_test(NAME ludus_renderer_cloud_layer_pixels COMMAND ludus_renderer_render_tests
         "[render-graph][cloud-layer]${renderer_pixel_exclusions}" --durations yes)
-    # Catch2's installed discovery helpers also ship with the Conan package, whose
-    # generated Catch2_DIR points at CMakeDeps instead of that installation.
-    set(catch_discovery_hints "${Catch2_DIR}")
-    foreach(directory IN LISTS Catch2_INCLUDE_DIRS)
-        list(APPEND catch_discovery_hints "${directory}/../lib/cmake/Catch2")
-    endforeach()
-    find_file(catch_discovery_module Catch.cmake HINTS ${catch_discovery_hints} NO_DEFAULT_PATH NO_CACHE)
-    ludus_require_file("${catch_discovery_module}" "GPU correctness test discovery"
-        "Restore the pinned Catch2 package with ./init.sh --cli, then rerun CMake.")
-    include("${catch_discovery_module}")
     catch_discover_tests(ludus_renderer_render_tests TEST_SPEC "[depth-separation]"
         TEST_PREFIX "ludus_renderer_depth_separation: "
         PROPERTIES LABELS "renderer;gpu" TIMEOUT ${renderer_test_case_timeout_seconds}
@@ -1697,6 +1699,39 @@ function(ludus_add_cpu_parity_tests)
     set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
 endfunction()
 
+function(ludus_add_traversal_parity target)
+    # One package per traversal strategy over the same callbacks; the GPU test compares their images.
+    set(traversal_parity_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/traversal_parity")
+    set(traversal_parity_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/traversal_parity")
+    ludus_stage_render_graph_fixture("${traversal_parity_source}" "${traversal_parity_staged}")
+    foreach(configuration IN ITEMS TriangleLoop ComputeBvh ${ARGN})
+        string(TOLOWER "${configuration}" configuration_suffix)
+        ludus_compile_render_graph(TARGET ${target} NAME rg2_traversal_parity_${configuration_suffix}
+            MANIFEST "${traversal_parity_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
+        cmake_path(GET rg2_traversal_parity_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH traversal_parity_package_directory)
+        string(TOUPPER "${configuration}" configuration_definition)
+        target_compile_definitions(${target} PRIVATE
+            "LUDUS_RG3_TRAVERSAL_PARITY_${configuration_definition}_DIRECTORY=\"${traversal_parity_package_directory}\"")
+    endforeach()
+endfunction()
+
+function(ludus_add_hybrid_shadows target)
+    # RT2 hybrid shadows (tests/hybrid_shadow_tests.cpp) compare the built-in template's radiance with the default
+    # graph and the RT1 reference, so this copy disables its ToneMap and exports clamped linear colour.
+    set(hybrid_shadows_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/hybrid_shadows_linear")
+    if(WIN32)
+        ludus_stage_dxil_hybrid_shadows("${hybrid_shadows_staged}")
+    else()
+        ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/hybrid_shadows" "${hybrid_shadows_staged}")
+    endif()
+    ludus_disable_staged_tone_maps("${hybrid_shadows_staged}")
+    ludus_compile_render_graph(TARGET ${target} NAME rg2_hybrid_shadows_linear
+        MANIFEST "${hybrid_shadows_staged}/main.lushader.json" RUNTIME_PACKAGE)
+    cmake_path(GET rg2_hybrid_shadows_linear_RUNTIME_PACKAGE PARENT_PATH hybrid_shadows_package_directory)
+    target_compile_definitions(${target} PRIVATE
+        LUDUS_RG3_HYBRID_SHADOWS_LINEAR_DIRECTORY="${hybrid_shadows_package_directory}")
+endfunction()
+
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into
 # runtime packages whose stages decode to signed DXIL, and draw on Direct3D 12 (D6c). The
 # portable RG2/RG3, RG4 pool and default-graph pixel suites run here on WARP in CI.
@@ -1751,6 +1786,22 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     set(RG2_TEST_PROFILES "[\"dxil\"]")
     ludus_add_render_graph_pixel_fixtures(ludus_render_graph_dxil_tests)
     ludus_add_native_edge_table_fixture(ludus_render_graph_dxil_tests)
+    ludus_add_traversal_parity(ludus_render_graph_dxil_tests)
+    ludus_add_hybrid_shadows(ludus_render_graph_dxil_tests)
+    target_sources(ludus_render_graph_dxil_tests PRIVATE tests/hybrid_shadow_tests.cpp tests/reference_compute_tests.cpp)
+    set_source_files_properties(tests/hybrid_shadow_tests.cpp tests/reference_compute_tests.cpp PROPERTIES
+        COMPILE_DEFINITIONS "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    set(reference_recipes renderer_reference renderer_reference_optical renderer_reference_reduce
+        renderer_reference_repeat_closest renderer_reference_repeat_visibility renderer_reference_permuted)
+    ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_lit renderer_lit_shadow
+        ${reference_recipes})
+    ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests ${reference_recipes})
+    # Each raw comparison gets its own cold compilation deadline. The other reference experiments stay out
+    # of the raster shards, including the opt-in benchmarks.
+    catch_discover_tests(ludus_render_graph_dxil_tests
+        TEST_SPEC "GPU-compute raw AOVs match the CPU oracle*,[hybrid-shadows]~[.],[ray-traversal]"
+        TEST_PREFIX "ludus_dxil_compute: " EXTRA_ARGS --durations yes
+        PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
     # Structured-record edge parity (issue 3960); its CPU answers use the scene query oracle.
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles)
     ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_hit Records)
@@ -1776,7 +1827,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     math(EXPR render_graph_dxil_last_shard "${render_graph_dxil_shard_count} - 1")
     foreach(shard_index RANGE 0 ${render_graph_dxil_last_shard})
         add_test(NAME ludus_render_graph_dxil_tests_${shard_index} COMMAND ludus_render_graph_dxil_tests
-            "~[skin-parity]~[deferred-shadow-parity]~[terrain-layers]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
+            "~[skin-parity]~[deferred-shadow-parity]~[terrain-layers]~[reference-compute]~[ray-traversal]~[hybrid-shadows]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
             --durations yes)
         set_tests_properties(ludus_render_graph_dxil_tests_${shard_index} PROPERTIES
             LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
@@ -1889,16 +1940,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         target_compile_definitions(ludus_renderer_render_tests PRIVATE
             LUDUS_DEPTH_SEPARATION_${configuration_constant}_DIRECTORY="${separation_directory}")
     endforeach()
-    # RT2 hybrid shadows (tests/hybrid_shadow_tests.cpp) compare the built-in template's radiance with the default
-    # graph and the RT1 reference, so this copy disables its ToneMap and exports clamped linear colour.
-    set(hybrid_shadows_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/hybrid_shadows_linear")
-    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/hybrid_shadows" "${hybrid_shadows_staged}")
-    ludus_disable_staged_tone_maps("${hybrid_shadows_staged}")
-    ludus_compile_render_graph(TARGET ludus_renderer_render_tests NAME rg2_hybrid_shadows_linear
-        MANIFEST "${hybrid_shadows_staged}/main.lushader.json" RUNTIME_PACKAGE)
-    cmake_path(GET rg2_hybrid_shadows_linear_RUNTIME_PACKAGE PARENT_PATH hybrid_shadows_package_directory)
-    target_compile_definitions(ludus_renderer_render_tests PRIVATE
-        LUDUS_RG3_HYBRID_SHADOWS_LINEAR_DIRECTORY="${hybrid_shadows_package_directory}")
+    ludus_add_hybrid_shadows(ludus_renderer_render_tests)
     # RT2 area-light shadows (tests/hybrid_area_shadow_tests.cpp) read the tiled vbuffer NEE template's running mean as
     # clamped linear colour, so this copy disables its ToneMap and keeps its Accumulate node.
     set(tiled_nee_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/tiled_vbuffer_nee_linear")
@@ -2471,19 +2513,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
             LUDUS_RG3_TRAVERSAL_PARITY_LUSL_NATIVE_DIRECTORY="${traversal_parity_lusl_native_directory}")
     endif()
-    # One package per traversal strategy over the same callbacks; the GPU test compares their images.
-    set(traversal_parity_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/traversal_parity")
-    set(traversal_parity_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/traversal_parity")
-    ludus_stage_render_graph_fixture("${traversal_parity_source}" "${traversal_parity_staged}")
-    foreach(configuration IN ITEMS TriangleLoop Native ComputeBvh)
-        string(TOLOWER "${configuration}" configuration_suffix)
-        ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_traversal_parity_${configuration_suffix}
-            MANIFEST "${traversal_parity_staged}/main.lushader.json" CONFIGURATION "${configuration}" RUNTIME_PACKAGE)
-        cmake_path(GET rg2_traversal_parity_${configuration_suffix}_RUNTIME_PACKAGE PARENT_PATH traversal_parity_package_directory)
-        string(TOUPPER "${configuration}" configuration_definition)
-        target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
-            "LUDUS_RG3_TRAVERSAL_PARITY_${configuration_definition}_DIRECTORY=\"${traversal_parity_package_directory}\"")
-    endforeach()
+    ludus_add_traversal_parity(ludus_render_graph_ray_tests Native)
     # Two typed LUSL query providers bound through one generated entry (issue 3683), and the engine
     # traversals they wrap as controls; the GPU test compares each provider with its control.
     set(query_providers_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/query_providers")

@@ -5,6 +5,13 @@
 // through renderer_reference_bindings.luslh.
 #pragma once
 
+// DXC must inline vector-valued calls before shader model 6.0 validation.
+#if LUDUS_DXIL == 0
+#    define REFERENCE_NOINLINE [noinline]
+#else
+#    define REFERENCE_NOINLINE
+#endif
+
 #include "ggx_albedo_table_layout.luslh"
 #include "foundation_math.luslh"
 #include "renderer_reference_bindings.luslh"
@@ -270,7 +277,7 @@ int32 AddressTexel(int32 coordinate, bool isRepeated, uint32 extent)
 // Out of line: inlined at every bilinear and image-sampling site, its copies were the reference kernels' largest
 // duplicated code and took the Metal compiler service past its memory limit (see "Metal compute compile memory" in
 // docs/architecture/renderer-systems.md).
-[noinline] float32x4 ReadTexel(ImageLayout image, int32 x, int32 y)
+REFERENCE_NOINLINE float32x4 ReadTexel(ImageLayout image, int32 x, int32 y)
 {
     uint32 column = uint32(AddressTexel(x, (image.Flags & REPEAT_U_FLAG) != 0, image.Width));
     uint32 row = uint32(AddressTexel(y, (image.Flags & REPEAT_V_FLAG) != 0, image.Height));
@@ -1043,7 +1050,7 @@ float32 GetVisibleNormalProbability(Bsdf bsdf, float32 viewCosine)
 // the value (EvaluateReferenceSpecularLobe in reference_bsdf.cpp), which polarimetric captures scatter.
 // Out of line like ReadTexel: its inlined copies at every connection and next-event site were the next-largest
 // duplicated code in the optical kernels.
-[noinline] float32x4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
+REFERENCE_NOINLINE float32x4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
                                                  float32x3 normalWorld,
                                                  float32x3 viewWorld,
                                                  float32x3 lightWorld,
@@ -1952,7 +1959,7 @@ float32 GetWaveLightSamplingWavelengthWorld(PathSample path,
 #endif
     return 0;
 }
-[noinline] LightProposal SampleLight(uint32 pixel,
+REFERENCE_NOINLINE LightProposal SampleLight(uint32 pixel,
                                      uint32 sample,
                                      uint32 depth,
                                      float32x3 positionWorld,
@@ -2043,7 +2050,7 @@ MaterialModel GetTriangleModel(uint32 triangle)
 // transmittance is a thin pane's, one for solid glass, and negative on the far side of a pane's shading normal, where
 // SampleDielectric scatters nothing. next continues behind the triangle; no distance remains once it reaches the light.
 // False reports an invalid segment. Out of line: every light sample's shadow segment reaches it.
-[noinline] bool TryCrossShadowInterface(Hit hit,
+REFERENCE_NOINLINE bool TryCrossShadowInterface(Hit hit,
                                         MaterialModel model,
                                         Ray shadow,
                                         float32x3 lightWorld,
@@ -2369,7 +2376,7 @@ bool EvaluateDirectProposal(inout PathSample path,
 // §§12.3 and 12.6, https://pbr-book.org/4ed/Light_Sources/Distant_Lights and
 // https://pbr-book.org/4ed/Light_Sources/Light_Sampling. The directional estimate uses its
 // own draw and visibility ray, independent of the finite and environment proposals.
-[noinline] bool TraceDirectionalLight(inout PathSample path,
+REFERENCE_NOINLINE bool TraceDirectionalLight(inout PathSample path,
                                       uint32 pixel,
                                       uint32 sample,
                                       uint32 depth,
@@ -2539,7 +2546,7 @@ bool TryApproximateEmitterTarget(ReferenceReceiverFrame frame,
 // Thanks to the Slang authors, core module noinline attribute reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
 // One copy of the two unrolled polygon preparations serves every site.
-[noinline] bool TryEvaluateEmitterTarget(ReferenceReceiverFrame frame, uint32 triangle, out EmitterTarget target)
+REFERENCE_NOINLINE bool TryEvaluateEmitterTarget(ReferenceReceiverFrame frame, uint32 triangle, out EmitterTarget target)
 {
     EmitterTarget empty =
     {
@@ -2592,7 +2599,7 @@ TargetTotal MakeTargetTotal()
 
 // TryEvaluateResamplingTarget: p-hat alone for the reservoir's and Z-hat's candidates, without preparing polygons under
 // sampler version 3.
-[noinline] bool TryEvaluateResamplingTarget(ReferenceReceiverFrame frame, uint32 triangle, out float32 target)
+REFERENCE_NOINLINE bool TryEvaluateResamplingTarget(ReferenceReceiverFrame frame, uint32 triangle, out float32 target)
 {
     target = 0;
     if (HasFormFactorTarget() == false)
@@ -2767,7 +2774,7 @@ struct ResampledLightSample
 // the normalized world direction, as the BSDF-hit density evaluates them. No sample when the technique is disabled or
 // cannot sample the direction, or the direction misses the triangle in FP32. Not inlined, like
 // TryEvaluateEmitterTarget, so both techniques share one copy.
-[noinline] ResampledLightSample SampleTechnique(ReferenceReceiverFrame frame,
+REFERENCE_NOINLINE ResampledLightSample SampleTechnique(ReferenceReceiverFrame frame,
                                                 uint32 triangle,
                                                 EmitterTarget target,
                                                 uint32 technique,
@@ -2843,7 +2850,7 @@ struct ResampledLightSample
 // sample that the BSDF and the receiver's geometric side admit traces its shadow ray at once; nothing else adds
 // transport between this vertex's emission and its continuation, so the sums follow the CPU oracle's order. False
 // after MarkInvalid.
-[noinline] bool SampleResampledEmitter(inout PathSample path,
+REFERENCE_NOINLINE bool SampleResampledEmitter(inout PathSample path,
                                        uint32 pixel,
                                        uint32 sample,
                                        uint32 depth,
@@ -3349,7 +3356,7 @@ struct LightSubpathStart
 };
 // SampleLightSubpathStart: the start of the light subpath of the camera vertex at `depth`, drawn from its light vertex
 // dimensions; HasStart stays false when the light emits nothing along the drawn ray. False marks the path invalid.
-[noinline] bool SampleLightSubpathStart(inout PathSample path,
+REFERENCE_NOINLINE bool SampleLightSubpathStart(inout PathSample path,
                                         uint32 pixel,
                                         uint32 sample,
                                         uint32 depth,
@@ -3910,7 +3917,7 @@ bool ComputeCameraSubpathSum(inout PathSample path,
 }
 // ComputeSubpathNextEventWeight: next-event estimation's weight at the rough camera vertex on `triangle` against every
 // light strategy that splits the same path, which reaches it only when the light ray from the endpoint lands on it.
-[noinline] bool ComputeSubpathNextEventWeight(inout PathSample path,
+REFERENCE_NOINLINE bool ComputeSubpathNextEventWeight(inout PathSample path,
                                               uint32 pixel,
                                               uint32 sample,
                                               uint32 depth,
@@ -4024,7 +4031,7 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
 }
 // ConnectLightSubpathVertex: the weighted contribution of rough light vertex `vertex` connected to the rough camera
 // vertex on `triangle` by a binary visibility segment, without the light segment's optical transmission.
-[noinline] bool ConnectLightSubpathVertex(inout PathSample path,
+REFERENCE_NOINLINE bool ConnectLightSubpathVertex(inout PathSample path,
                                           uint32 pixel,
                                           uint32 sample,
                                           uint32 depth,
@@ -4167,7 +4174,7 @@ float32 ComputeLightSubpathSum(LightSubpathVertex vertex, float32 cameraPdf)
 // TraceMediumLight stay out of TracePath: inlined, they quadrupled the optical Metal pipeline compile and took the
 // compiler service past its 500 MB jetsam limit (see "Metal compute compile memory" in
 // docs/architecture/renderer-systems.md).
-[noinline] bool ConnectLightSubpath(inout PathSample path,
+REFERENCE_NOINLINE bool ConnectLightSubpath(inout PathSample path,
                                     uint32 pixel,
                                     uint32 sample,
                                     uint32 depth,
@@ -4711,7 +4718,7 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
 }
 // Trace one light sample scattered at positionWorld inside the medium (QueueMediumLight and QueueMediumShadow in
 // reference_path.cpp); false reports a failure, already marked.
-[noinline] bool TraceMediumLight(inout PathSample path,
+REFERENCE_NOINLINE bool TraceMediumLight(inout PathSample path,
                                  float32x3 positionWorld,
                                  float32x3 pathDirectionWorld,
                                  uint32 pixel,
@@ -4873,7 +4880,7 @@ uint32 GetMediumDimension(uint32 depth, uint32 slot)
 // reports a failure, already marked. Kept out of TracePath: inlined, its light samples' second traversal and light
 // evaluations quadrupled the Metal pipeline compile and took the compiler service near its 500 MB jetsam limit (see
 // "Metal compute compile memory" in docs/architecture/renderer-systems.md).
-[noinline] bool TraceMediumScattering(inout PathSample path,
+REFERENCE_NOINLINE bool TraceMediumScattering(inout PathSample path,
                                       Ray ray,
                                       float32 lengthWorld,
                                       float32x3 throughput,

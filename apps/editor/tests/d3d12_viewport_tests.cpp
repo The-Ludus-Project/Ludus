@@ -138,8 +138,8 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
     const QStandardItemModel* choicesOrNull = qobject_cast<QStandardItemModel*>(traversal.model());
     REQUIRE(choicesOrNull != nullptr);
     CHECK(choicesOrNull->item(static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute))
-              ->isEnabled() == false);
-    CHECK(traversal.currentIndex() == static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::CpuOracle));
+              ->isEnabled() == true);
+    CHECK(traversal.currentIndex() == static_cast<int32>(ludus::graphics::renderer::ReferenceTraversal::GpuCompute));
     REQUIRE(WaitForPresentation([&viewport]() { return viewport.PresentedFrames() > 0; }) == true);
 
     QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
@@ -208,6 +208,16 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
                        viewport.GetPresentedGraphFrameSerial() > previousSerial;
             }) == true);
     CHECK(viewport.HasRetainedGraphFrame() == true);
+    const QString hybrid = QStringLiteral(LUDUS_EDITOR_HYBRID_FIXTURE);
+    const uint64 rasterGeneration = graphOrNull->GetPresentedGeneration();
+    const uint64 rasterSerial = viewport.GetPresentedGraphFrameSerial();
+    REQUIRE(graphOrNull->Load(hybrid, fixture) == RenderGraphPreviewLoad::Staged);
+    REQUIRE(WaitForPresentation([graphOrNull, &viewport, rasterGeneration, rasterSerial]() {
+                return graphOrNull->GetPresentedGeneration() > rasterGeneration &&
+                       viewport.GetPresentedGraphFrameSerial() > rasterSerial;
+            }) == true);
+    CHECK(graphOrNull->GetActivePackagePath() == hybrid);
+    CHECK(graphOrNull->GetStatus().contains(QStringLiteral("shader traversal")) == true);
     preview.Stop();
     CHECK(FindGpuWindowOrNull() == nullptr);
 }

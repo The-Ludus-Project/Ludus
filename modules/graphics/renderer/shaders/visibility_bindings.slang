@@ -1,5 +1,7 @@
-LUDUS_SHADER_BINDING(LUDUS_GRAPH_VISIBILITY_BINDING) Texture2D<float4> GraphVisibility;
-LUDUS_SHADER_BINDING(LUDUS_GRAPH_VISIBILITY_DEPTH_BINDING) Texture2D<float> GraphVisibilityDepth;
+LUDUS_SHADER_BINDING(LUDUS_GRAPH_VISIBILITY_BINDING)
+Texture2D<float4> GraphVisibility LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_GRAPH_VISIBILITY_BINDING);
+LUDUS_SHADER_BINDING(LUDUS_GRAPH_VISIBILITY_DEPTH_BINDING)
+Texture2D<float> GraphVisibilityDepth LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_GRAPH_VISIBILITY_DEPTH_BINDING);
 /// Load the raster first hit; capture variants record it as a RasterFirstHit event so paths
 /// that start from the visibility buffer still begin at the camera.
 SceneQuery

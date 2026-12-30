@@ -40,18 +40,18 @@
       "identity": "hybrid-shadows",
       "label": "Hybrid shadows — ray-traced analytic light shadows",
       "category": "hybrid",
-      "requirements": ["native-ray-tracing"],
+      "requirements": ["hybrid-ray-tracing"],
       "keywords": ["shadows", "hybrid", "directional", "point", "spot", "ray tracing"],
-      "description": "Rasterize visibility and depth, then light the first surface with the World's directional, point and spot lights, each shadowed by one ray. Blockers outside the view still cast. Up to 16 lights per pixel are shadowed; more add unshadowed. Requires native ray tracing."
+      "description": "Rasterize visibility and depth, then light the first surface with the World's directional, point and spot lights, each shadowed by one ray. Blockers outside the view still cast. Up to 16 lights per pixel are shadowed; more add unshadowed. Uses Compute BVH on Direct3D 12 and native ray queries on Metal and Vulkan."
     },
     {
       "kind": "graph",
       "identity": "hybrid-reflections",
       "label": "Hybrid reflections — roughness-aware ray-traced reflections",
       "category": "hybrid",
-      "requirements": ["native-ray-tracing"],
+      "requirements": ["hybrid-ray-tracing"],
       "keywords": ["reflections", "glossy", "roughness", "hybrid", "ray tracing"],
-      "description": "Rasterize visibility and depth, light the first surface with ray-shadowed directional, point and spot lights, and trace one reflection ray per pixel from the surface's rough specular lobe, then Accumulate. Reflected surfaces outside the view still appear. Requires native ray tracing."
+      "description": "Rasterize visibility and depth, light the first surface with ray-shadowed directional, point and spot lights, and trace one reflection ray per pixel from the surface's rough specular lobe, then Accumulate. Reflected surfaces outside the view still appear. Uses Compute BVH on Direct3D 12 and native ray queries on Metal and Vulkan."
     },
     {
       "kind": "graph",

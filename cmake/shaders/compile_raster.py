@@ -397,10 +397,9 @@ def raster_interface(document, stage, metal=False, native_arrays=False, runtime_
             if len(native) != 1 or (native[0]['index'] != index and not (metal and kind == 'StorageTexture2D')):
                 raise RuntimeError('Native binding remapping is outside this raster profile')
         if dxil:
-            # Direct3D 12 raster stages read a depth aspect as R32_FLOAT and structured buffers as
-            # SRVs; stencil loads and compute depth reads are not in its profile
-            # (docs/architecture/windows-direct3d12.md). R12b fragment writes and storage textures are UAVs.
-            supported = (('UniformBuffer', 'StorageRead', 'StorageReadWrite', 'Texture2D', 'StorageTexture2D') if stage == 'compute'
+            # Both raster and compute read depth through the R32_FLOAT SRV. Stencil loads stay excluded.
+            supported = (('UniformBuffer', 'StorageRead', 'StorageReadWrite', 'Texture2D',
+                          'TextureDepth2D', 'StorageTexture2D') if stage == 'compute'
                          else ('UniformBuffer', 'Sampler', 'Texture2D', 'Texture2DArray', 'TextureCube', 'Texture3D',
                                'TextureDepth2D', 'StorageRead') +
                          (('StorageReadWrite', 'StorageTexture2D') if raster_storage and stage == 'fragment' else ()))

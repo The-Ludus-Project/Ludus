@@ -54,10 +54,14 @@ LUDUS_SHADER_BINDING(LUDUS_REFERENCE_PARAMETERS_BINDING) cbuffer Parameters
     uint4 Band;
     uint4 LensLayout; // one-based start of the thin-lens words, reserved
 };
-LUDUS_SHADER_BINDING(LUDUS_REFERENCE_SCENE_BINDING) StructuredBuffer<uint4> sceneWords;
-LUDUS_SHADER_BINDING(LUDUS_REFERENCE_ACCUMULATION_BINDING) RWStructuredBuffer<float4> accumulation;
-LUDUS_SHADER_BINDING(LUDUS_REFERENCE_STATUS_BINDING) RWStructuredBuffer<uint4> status;
-LUDUS_SHADER_BINDING(LUDUS_REFERENCE_TEXELS_BINDING) StructuredBuffer<uint4> textureWords;
+LUDUS_SHADER_BINDING(LUDUS_REFERENCE_SCENE_BINDING)
+StructuredBuffer<uint4> sceneWords LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_REFERENCE_SCENE_BINDING);
+LUDUS_SHADER_BINDING(LUDUS_REFERENCE_ACCUMULATION_BINDING)
+RWStructuredBuffer<float4> accumulation LUDUS_SHADER_DXIL_STORAGE_REGISTER(LUDUS_REFERENCE_ACCUMULATION_BINDING);
+LUDUS_SHADER_BINDING(LUDUS_REFERENCE_STATUS_BINDING)
+RWStructuredBuffer<uint4> status LUDUS_SHADER_DXIL_STORAGE_REGISTER(LUDUS_REFERENCE_STATUS_BINDING);
+LUDUS_SHADER_BINDING(LUDUS_REFERENCE_TEXELS_BINDING)
+StructuredBuffer<uint4> textureWords LUDUS_SHADER_DXIL_TEXTURE_REGISTER(LUDUS_REFERENCE_TEXELS_BINDING);
 // The renderer's LTC table, read only by the resampled ReferenceLightSampling modes. Declared after every
 // lower binding: Slang numbers Metal buffers in declaration order.
 #define LUDUS_LTC_TABLE_BINDING LUDUS_REFERENCE_LTC_TABLE_BINDING
@@ -293,7 +297,7 @@ int AddressTexel(int coordinate, bool isRepeated, uint extent)
 // Out of line: inlined at every bilinear and image-sampling site, its copies were the reference kernels' largest
 // duplicated code and took the Metal compiler service past its memory limit (see "Metal compute compile memory" in
 // docs/architecture/renderer-systems.md).
-[noinline] float4 ReadTexel(ImageLayout image, int x, int y)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED float4 ReadTexel(ImageLayout image, int x, int y)
 {
     uint column = uint(AddressTexel(x, (image.Flags & REPEAT_U_FLAG) != 0, image.Width));
     uint row = uint(AddressTexel(y, (image.Flags & REPEAT_V_FLAG) != 0, image.Height));
@@ -1014,12 +1018,12 @@ float GetVisibleNormalProbability(Bsdf bsdf, float viewCosine)
 // of the value (EvaluateReferenceSpecularLobe in reference_bsdf.cpp), which polarimetric captures scatter.
 // Out of line like ReadTexel: its inlined copies at every connection and next-event site were the next-largest
 // duplicated code in the optical kernels.
-[noinline] float4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
-                                              float3 normalWorld,
-                                              float3 viewWorld,
-                                              float3 lightWorld,
-                                              CoatingRandomContext random,
-                                              out float3 outSpecularValue)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED float4 EvaluateBsdfAndSpecularLobe(Bsdf bsdf,
+                                                                        float3 normalWorld,
+                                                                        float3 viewWorld,
+                                                                        float3 lightWorld,
+                                                                        CoatingRandomContext random,
+                                                                        out float3 outSpecularValue)
 {
     outSpecularValue = 0;
     if (IsCoatedModel(bsdf.Model) == true)
@@ -1827,7 +1831,7 @@ float GetWaveLightSamplingWavelengthWorld(PathSample path,
 #endif
     return 0;
 }
-[noinline] LightProposal
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED LightProposal
 SampleLight(uint pixel, uint sample, uint depth, float3 positionWorld, float waveWavelengthWorld)
 {
     uint lightCount = GetLightCount();
@@ -1913,13 +1917,13 @@ MaterialModel GetTriangleModel(uint triangle)
 // outTransmittance is a thin pane's, one for solid glass, and negative on the far side of a pane's shading normal,
 // where SampleDielectric scatters nothing. outNext continues behind the triangle; no distance remains once it reaches
 // the light. False reports an invalid segment. Out of line: every light sample's shadow segment reaches it.
-[noinline] bool TryCrossShadowInterface(Hit hit,
-                                        MaterialModel model,
-                                        Ray shadow,
-                                        float3 lightWorld,
-                                        bool hasFiniteEndpoint,
-                                        out Ray outNext,
-                                        out float outTransmittance)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool TryCrossShadowInterface(Hit hit,
+                                                                  MaterialModel model,
+                                                                  Ray shadow,
+                                                                  float3 lightWorld,
+                                                                  bool hasFiniteEndpoint,
+                                                                  out Ray outNext,
+                                                                  out float outTransmittance)
 {
     outNext = shadow;
     outTransmittance = 1;
@@ -2240,17 +2244,17 @@ bool EvaluateDirectProposal(inout PathSample inoutPath,
 // §§12.3 and 12.6, https://pbr-book.org/4ed/Light_Sources/Distant_Lights and
 // https://pbr-book.org/4ed/Light_Sources/Light_Sampling. The directional estimate uses its
 // own draw and visibility ray, independent of the finite and environment proposals.
-[noinline] bool TraceDirectionalLight(inout PathSample inoutPath,
-                                      uint pixel,
-                                      uint sample,
-                                      uint depth,
-                                      uint triangle,
-                                      float3 positionWorld,
-                                      Bsdf bsdf,
-                                      float3 throughput,
-                                      float3 scatteringNormalWorld,
-                                      float3 normalWorld,
-                                      float3 viewWorld)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool TraceDirectionalLight(inout PathSample inoutPath,
+                                                                uint pixel,
+                                                                uint sample,
+                                                                uint depth,
+                                                                uint triangle,
+                                                                float3 positionWorld,
+                                                                Bsdf bsdf,
+                                                                float3 throughput,
+                                                                float3 scatteringNormalWorld,
+                                                                float3 normalWorld,
+                                                                float3 viewWorld)
 {
     uint selected = 0;
     if (Tile.x > 1 &&
@@ -2390,7 +2394,8 @@ bool TryApproximateEmitterTarget(ReferenceReceiverFrame frame,
 // Thanks to the Slang authors, core module noinline attribute reference:
 // https://docs.shader-slang.org/en/latest/external/core-module-reference/attributes/noinline.html
 // One copy of the two unrolled polygon preparations serves every site.
-[noinline] bool TryEvaluateEmitterTarget(ReferenceReceiverFrame frame, uint triangle, out EmitterTarget outTarget)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool
+TryEvaluateEmitterTarget(ReferenceReceiverFrame frame, uint triangle, out EmitterTarget outTarget)
 {
     outTarget.Light = MakeEmptyReferenceTriangleLight(frame);
     outTarget.Coefficients = float2(0);
@@ -2430,7 +2435,8 @@ TargetTotal MakeTargetTotal()
 
 // TryEvaluateResamplingTarget: p-hat alone for the reservoir's and Z-hat's candidates, without preparing polygons under
 // sampler version 3.
-[noinline] bool TryEvaluateResamplingTarget(ReferenceReceiverFrame frame, uint triangle, out float outTarget)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool
+TryEvaluateResamplingTarget(ReferenceReceiverFrame frame, uint triangle, out float outTarget)
 {
     outTarget = 0;
     if (HasFormFactorTarget() == false)
@@ -2572,12 +2578,12 @@ struct ResampledLightSample
 // the normalized world direction, as the BSDF-hit density evaluates them. No sample when the technique is disabled or
 // cannot sample the direction, or the direction misses the triangle in FP32. Not inlined, like
 // TryEvaluateEmitterTarget, so both techniques share one copy.
-[noinline] ResampledLightSample SampleTechnique(ReferenceReceiverFrame frame,
-                                                uint triangle,
-                                                EmitterTarget target,
-                                                uint technique,
-                                                float2 randomNumbers,
-                                                float surrogateProbability)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED ResampledLightSample SampleTechnique(ReferenceReceiverFrame frame,
+                                                                          uint triangle,
+                                                                          EmitterTarget target,
+                                                                          uint technique,
+                                                                          float2 randomNumbers,
+                                                                          float surrogateProbability)
 {
     ResampledLightSample result;
     result.DirectionWorld = 0;
@@ -2634,20 +2640,20 @@ struct ResampledLightSample
 // sample that the BSDF and the receiver's geometric side admit traces its shadow ray at once; nothing else adds
 // transport between this vertex's emission and its continuation, so the sums follow the CPU oracle's order. False
 // after MarkInvalid.
-[noinline] bool SampleResampledEmitter(inout PathSample inoutPath,
-                                       uint pixel,
-                                       uint sample,
-                                       uint depth,
-                                       uint triangle,
-                                       float3 positionWorld,
-                                       float3 geometricNormalWorld,
-                                       float3 normalWorld,
-                                       float3 viewWorld,
-                                       Bsdf bsdf,
-                                       float3 throughput,
-                                       ReferenceReceiverFrame frame,
-                                       float emissiveCategoryProbability,
-                                       inout TargetTotal inoutTotal)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool SampleResampledEmitter(inout PathSample inoutPath,
+                                                                 uint pixel,
+                                                                 uint sample,
+                                                                 uint depth,
+                                                                 uint triangle,
+                                                                 float3 positionWorld,
+                                                                 float3 geometricNormalWorld,
+                                                                 float3 normalWorld,
+                                                                 float3 viewWorld,
+                                                                 Bsdf bsdf,
+                                                                 float3 throughput,
+                                                                 ReferenceReceiverFrame frame,
+                                                                 float emissiveCategoryProbability,
+                                                                 inout TargetTotal inoutTotal)
 {
     uint emitter;
     float contributionWeight;
@@ -3076,12 +3082,12 @@ struct LightSubpathStart
 };
 // SampleLightSubpathStart: the start of the light subpath of the camera vertex at `depth`, drawn from its light vertex
 // dimensions; HasStart stays false when the light emits nothing along the drawn ray. False marks the path invalid.
-[noinline] bool SampleLightSubpathStart(inout PathSample inoutPath,
-                                        uint pixel,
-                                        uint sample,
-                                        uint depth,
-                                        uint lightCount,
-                                        out LightSubpathStart outStart)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool SampleLightSubpathStart(inout PathSample inoutPath,
+                                                                  uint pixel,
+                                                                  uint sample,
+                                                                  uint depth,
+                                                                  uint lightCount,
+                                                                  out LightSubpathStart outStart)
 {
     outStart = (LightSubpathStart)0;
     ReferenceLightChoice choice =
@@ -3576,21 +3582,21 @@ bool ComputeCameraSubpathSum(inout PathSample inoutPath,
 }
 // ComputeSubpathNextEventWeight: next-event estimation's weight at the rough camera vertex on `triangle` against every
 // light strategy that splits the same path, which reaches it only when the light ray from the endpoint lands on it.
-[noinline] bool ComputeSubpathNextEventWeight(inout PathSample inoutPath,
-                                              uint pixel,
-                                              uint sample,
-                                              uint depth,
-                                              SubpathWeights weights,
-                                              LightProposal proposal,
-                                              Bsdf bsdf,
-                                              uint triangle,
-                                              float3 positionWorld,
-                                              float3 scatteringNormalWorld,
-                                              float3 normalWorld,
-                                              float3 viewWorld,
-                                              float3 previousPositionWorld,
-                                              float cameraForwardDensity,
-                                              out float outWeight)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool ComputeSubpathNextEventWeight(inout PathSample inoutPath,
+                                                                        uint pixel,
+                                                                        uint sample,
+                                                                        uint depth,
+                                                                        SubpathWeights weights,
+                                                                        LightProposal proposal,
+                                                                        Bsdf bsdf,
+                                                                        uint triangle,
+                                                                        float3 positionWorld,
+                                                                        float3 scatteringNormalWorld,
+                                                                        float3 normalWorld,
+                                                                        float3 viewWorld,
+                                                                        float3 previousPositionWorld,
+                                                                        float cameraForwardDensity,
+                                                                        out float outWeight)
 {
     outWeight = 1;
     float sum;
@@ -3672,22 +3678,22 @@ float ComputeLightSubpathSum(LightSubpathVertex vertex, float cameraPdf)
 }
 // ConnectLightSubpathVertex: the weighted contribution of rough light vertex `vertex` connected to the rough camera
 // vertex on `triangle` by a binary visibility segment, without the light segment's optical transmission.
-[noinline] bool ConnectLightSubpathVertex(inout PathSample inoutPath,
-                                          uint pixel,
-                                          uint sample,
-                                          uint depth,
-                                          SubpathWeights weights,
-                                          uint triangle,
-                                          float3 positionWorld,
-                                          float3 scatteringNormalWorld,
-                                          float3 normalWorld,
-                                          float3 viewWorld,
-                                          Bsdf bsdf,
-                                          float3 throughput,
-                                          float cameraForwardDensity,
-                                          LightSubpathVertex vertex,
-                                          CoatingRandomContext vertexRandom,
-                                          out float3 outContribution)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool ConnectLightSubpathVertex(inout PathSample inoutPath,
+                                                                    uint pixel,
+                                                                    uint sample,
+                                                                    uint depth,
+                                                                    SubpathWeights weights,
+                                                                    uint triangle,
+                                                                    float3 positionWorld,
+                                                                    float3 scatteringNormalWorld,
+                                                                    float3 normalWorld,
+                                                                    float3 viewWorld,
+                                                                    Bsdf bsdf,
+                                                                    float3 throughput,
+                                                                    float cameraForwardDensity,
+                                                                    LightSubpathVertex vertex,
+                                                                    CoatingRandomContext vertexRandom,
+                                                                    out float3 outContribution)
 {
     outContribution = 0;
     float3 connectionDeltaWorld = vertex.PositionWorld - positionWorld;
@@ -3801,19 +3807,19 @@ float ComputeLightSubpathSum(LightSubpathVertex vertex, float cameraPdf)
 // TraceMediumLight stay out of TracePath: inlined, they quadrupled the optical Metal pipeline compile and took the
 // compiler service past its 500 MB jetsam limit (see "Metal compute compile memory" in
 // docs/architecture/renderer-systems.md).
-[noinline] bool ConnectLightSubpath(inout PathSample inoutPath,
-                                    uint pixel,
-                                    uint sample,
-                                    uint depth,
-                                    SubpathWeights weights,
-                                    uint triangle,
-                                    float3 positionWorld,
-                                    float3 scatteringNormalWorld,
-                                    float3 normalWorld,
-                                    float3 viewWorld,
-                                    Bsdf bsdf,
-                                    float3 throughput,
-                                    float cameraForwardDensity)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool ConnectLightSubpath(inout PathSample inoutPath,
+                                                              uint pixel,
+                                                              uint sample,
+                                                              uint depth,
+                                                              SubpathWeights weights,
+                                                              uint triangle,
+                                                              float3 positionWorld,
+                                                              float3 scatteringNormalWorld,
+                                                              float3 normalWorld,
+                                                              float3 viewWorld,
+                                                              Bsdf bsdf,
+                                                              float3 throughput,
+                                                              float cameraForwardDensity)
 {
     uint lightCount = GetLightCount();
     LightSubpathStart start;
@@ -4205,15 +4211,15 @@ uint GetMediumDimension(uint depth, uint slot)
 }
 // Trace one light sample scattered at positionWorld inside the medium (QueueMediumLight and QueueMediumShadow in
 // reference_path.cpp); false reports a failure, already marked.
-[noinline] bool TraceMediumLight(inout PathSample inoutPath,
-                                 float3 positionWorld,
-                                 float3 pathDirectionWorld,
-                                 uint pixel,
-                                 uint sample,
-                                 float3 weight,
-                                 ReferenceIncidentLight incident,
-                                 float lightProbability,
-                                 uint depth)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool TraceMediumLight(inout PathSample inoutPath,
+                                                           float3 positionWorld,
+                                                           float3 pathDirectionWorld,
+                                                           uint pixel,
+                                                           uint sample,
+                                                           float3 weight,
+                                                           ReferenceIncidentLight incident,
+                                                           float lightProbability,
+                                                           uint depth)
 {
     if (incident.HasFailed == true || IsFiniteBits(lightProbability) == false || lightProbability < 0 ||
         IsValidContribution(incident.Radiance) == false)
@@ -4362,13 +4368,13 @@ uint GetMediumDimension(uint depth, uint slot)
 // reports a failure, already marked. Kept out of TracePath: inlined, its light samples' second traversal and light
 // evaluations quadrupled the Metal pipeline compile and took the compiler service near its 500 MB jetsam limit (see
 // "Metal compute compile memory" in docs/architecture/renderer-systems.md).
-[noinline] bool TraceMediumScattering(inout PathSample inoutPath,
-                                      Ray ray,
-                                      float lengthWorld,
-                                      float3 throughput,
-                                      uint pixel,
-                                      uint sample,
-                                      uint depth)
+LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED bool TraceMediumScattering(inout PathSample inoutPath,
+                                                                Ray ray,
+                                                                float lengthWorld,
+                                                                float3 throughput,
+                                                                uint pixel,
+                                                                uint sample,
+                                                                uint depth)
 {
     float spanStartWorld = 0;
     float spanEndWorld = 0;

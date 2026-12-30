@@ -452,10 +452,12 @@ and resize, and checks that Stop or a game crash restores the authoring viewport
 For mixed-DPI or physical GPU checks, launch the editor on a Windows desktop
 with the normal Qt GPU selection.
 
-Windows GPU-reference capture remains unavailable. Its DXIL kernels fail shader
-validation and are excluded from the Windows editor build. The traversal chooser
-disables that option, and an explicit GPU-reference request reports the missing
-kernel. Windows CPU/GPU reference parity remains unqualified.
+For ray-shadowed lighting, create **Hybrid shadows** with the `dxil` profile.
+The editor selects **Compute BVH** at creation. **Hybrid reflections** uses
+the same default. Existing graphs retain their traversal setting. When a
+loaded package needs **NativeQuery** and the device lacks inline ray queries,
+the viewport names the missing capability and uses the supplied raster fallback.
+The RT1 capture chooser also offers **GPU compute** for reference comparison.
 
 ## Launch
 

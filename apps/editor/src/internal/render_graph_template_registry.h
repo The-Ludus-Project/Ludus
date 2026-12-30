@@ -38,6 +38,7 @@ struct RenderGraphTemplate final
     /// Snippet: proposed configuration name. Quick Add graph: the asset default at palette opening.
     QString DefaultConfiguration;
     /// Capabilities the template needs to preview: native-ray-tracing (hardware ray queries),
+    /// hybrid-ray-tracing (Direct3D 12 compute or native queries on Metal and Vulkan),
     /// compute-ray-tracing (Metal or Vulkan compute running the software triangle loop), denoiser or metalfx.
     QStringList Requirements;
     /// Extra lowercase search terms, such as synonyms people type for this template.

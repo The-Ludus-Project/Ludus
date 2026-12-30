@@ -10693,6 +10693,11 @@ TEST_CASE("Force raster switches the live hardware renderer and restores automat
     INFO(preview.GetStatus().toStdString());
     REQUIRE(hasFirstFrame == true);
     CHECK(preview.GetReport().ActiveRenderer == automatic);
+    if (automatic == renderer::RenderGraphRenderer::Raster)
+    {
+        CHECK(preview.GetActivePackagePath() == GetDefaultRenderGraphRuntime());
+        CHECK(preview.GetStatus().contains(QStringLiteral("NativeQuery requires inline ray queries")) == true);
+    }
     const QImage initial = preview.GetImage();
     preview.SetForceRaster(true);
     CHECK(preview.GetImage().cacheKey() == initial.cacheKey());

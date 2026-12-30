@@ -790,12 +790,11 @@ void CheckReferenceRawAovs(const ReferenceRawAovCase& test)
     description.Required.PortableRaster = true;
     description.Required.Compute = true;
     const rhi::DeviceStatus started = rhi::CreateDevice({}, { .Width = 8, .Height = 8 }, description, device, surface);
-#if defined(LUDUS_TEST_METAL)
-    if (started != rhi::DeviceStatus::Ready && rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable)
+    if (started != rhi::DeviceStatus::Ready && (rhi::GetStartup().Error == rhi::StartupError::AdapterUnavailable ||
+                                                rhi::GetStartup().Error == rhi::StartupError::RequirementsUnsatisfied))
     {
-        SKIP("No Metal adapter");
+        SKIP("[capability-unavailable:compute-storage] Portable raster and compute storage are required");
     }
-#endif
     REQUIRE(started == rhi::DeviceStatus::Ready);
     Session gpu;
     {

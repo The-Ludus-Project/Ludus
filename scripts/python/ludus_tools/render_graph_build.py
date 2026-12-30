@@ -1671,9 +1671,9 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
         if check_gpu_profiles:
             require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
                     'Capability', 'profiles',
-                    'WebGPU and Direct3D 12 scene compute require an ordered native structured Buffer or an external '
-                    'input, and software traversal; Direct3D 12 also excludes shader textures and the visibility buffer. '
-                    'Set every scene pass to ComputeBvh or select a raster configuration.')
+                    'Direct3D 12 needs ComputeBvh or TriangleLoop on every scene pass and no read/write shader textures. '
+                    'NativeQuery requires inline ray queries. WebGPU requires an ordered native structured Buffer '
+                    'or an external input with software traversal. Choose a supported traversal or a raster configuration.')
         programs = linked_programs
         for program_identity in programs:
             if 'ray_wrapper' in programs[program_identity]:

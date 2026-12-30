@@ -1612,7 +1612,8 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
                         ? QStringLiteral("The hardware RT pipeline is unavailable on this GPU/API. "
                                          "Build the authored raster fallback or open the World on a "
                                          "device with native ray stages and function tables.")
-                        : QStringLiteral("A raster runtime package is required for this renderer selection."));
+                        : QStringLiteral("NativeQuery requires inline ray queries, unavailable on this GPU/API. "
+                                         "Open the raster fallback or select Compute BVH."));
             }
             shouldUseFallback = true;
         }
@@ -1652,9 +1653,11 @@ RenderGraphPreviewLoad RenderGraphPreview::Load(const QString& runtimePackagePat
     }
     else if (shouldUseFallback == true)
     {
-        rendererStatus = hasNativeRayPipelineRequirement == true
-                             ? QStringLiteral("Raster renderer (hardware RT pipeline unavailable on this GPU/API).")
-                             : QStringLiteral("Raster renderer (hardware raytracing unavailable on this GPU/API).");
+        rendererStatus =
+            hasNativeRayPipelineRequirement == true
+                ? QStringLiteral("Raster renderer (hardware RT pipeline unavailable on this GPU/API).")
+                : QStringLiteral(
+                      "Raster renderer (NativeQuery requires inline ray queries, unavailable on this GPU/API).");
     }
     else if (rayRendererStatus.isEmpty() == false)
     {

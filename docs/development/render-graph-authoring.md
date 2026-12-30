@@ -1002,6 +1002,16 @@ must be rebuilt; they are rejected rather than reinterpreted as accelerated grap
 
 ### Reuse ray callbacks in compute pipelines
 
+For Direct3D 12, build the `dxil` profile on Windows with the pinned DXC. Set
+**Invocation type** to **Compute** and **Ray traversal** to **Compute BVH**
+or **Triangle loop** on every scene pass in the configuration. The shader
+reads World triangles, BVH nodes and materials and can share persistent
+structured buffers across ordered passes. A native record is optional.
+**Hybrid shadows** and **Hybrid reflections** start with Compute BVH when
+created for `dxil`. Their compute passes read the raster visibility and depth
+outputs. A cook preserves your selections and rejects **NativeQuery** for
+`dxil`. Provide an authored raster fallback for devices without inline queries.
+
 Assign the same `ray_generation`, `miss` and `closest_hit` manifest programs to
 both a **RayTracingPipeline** and a **ComputePipeline** with a Scene input. Keep
 the shader sources, ScenePayload and query budgets shared. Choose the pipeline in
@@ -3210,8 +3220,9 @@ reader. Metal also supports a hardware ray reader.
 
 Direct3D 12 runs the same ordered writer and reader. List the `dxil` profile,
 which builds on a Windows host with the pinned DXC, and set traversal on every
-scene pass in the configuration to **Compute BVH**, as for WebGPU. These passes
-cannot write shader textures or read the visibility buffer on Direct3D 12.
+scene pass in the configuration to **Compute BVH** or **Triangle loop**.
+The DXIL scene profile supports visibility and depth reads. Named shader
+textures and shader texture writes remain outside this profile.
 A record of at most 2,048 bytes binds as a structured buffer there too. DXIL
 limits a structured element to 2,048 bytes, so a larger record, such as the
 9,232-byte `EdgesData` below, is held in byte-address storage: the writer binds
@@ -15135,9 +15146,9 @@ What each fixture establishes:
   stages accept the bindings the Direct3D 12 raster profile allows: one resource
   per binding, uniform buffers, sampled color or depth textures and structured
   buffer reads in raster stages, and storage writes only in compute. Hardware ray
-  traversal is refused for `dxil`; ordered scene compute with a shared native
-  record and **Compute BVH** traversal builds for it, with a record past 2,048
-  bytes in byte-address storage (see "Use **Compute** invocation" above). On the
+  traversal is refused for `dxil`; ordered scene compute supports **Compute BVH**
+  and **Triangle loop**, including visibility and depth inputs. Shared records
+  past 2,048 bytes use byte-address storage (see "Use **Compute** invocation" above). On the
   Windows lane,
   `ludus_render_graph_dxil_tests` builds the rg2 pixel fixtures for `dxil`
   alone, cooks them, and checks that each `surface` and `bound` color stage decodes

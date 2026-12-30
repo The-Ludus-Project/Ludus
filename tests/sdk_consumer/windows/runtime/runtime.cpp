@@ -11,6 +11,12 @@
 #include <ludus/text/font_system.h>
 
 #include "renderer_flat.h"
+#if defined(LUDUS_TEST_HYBRID_SHADOWS)
+#    include "hybrid_shadows.h"
+#    include "renderer_composite.h"
+#    include <ludus/graphics/renderer/render_graph.hpp>
+#    include <ludus/graphics/renderer/scene_shader.hpp>
+#endif
 
 using ludus::foundation::uint32;
 using ludus::foundation::uint64;
@@ -54,6 +60,55 @@ rhi::RasterStatus WaitFor(rhi::DeviceHandle device, Poll poll) noexcept
     }
     return rhi::RasterStatus::Pending;
 }
+#if defined(LUDUS_TEST_HYBRID_SHADOWS)
+void DrawHybridShadows(rhi::DeviceHandle device, rhi::SurfaceHandle surface)
+{
+    namespace hybrid = ludus::render_graph_packages::hybrid_shadows;
+    namespace composite = ludus::shaders::renderer_composite;
+    using Status = rhi::RasterStatus;
+    const renderer::RenderGraphPlan plan = hybrid::MakePlan();
+    const renderer::RenderGraphPrograms programs = hybrid::MakePrograms(composite::Vertex(), composite::Fragment());
+    LUDUS_REQUIRE(plan.Passes.GetSize() >= 2);
+    LUDUS_REQUIRE(plan.Passes[1].Traversal == ludus::content::render_graph_format::RayTraversal::ComputeBvh);
+    renderer::RenderGraph graph;
+    const auto finish = [&](Status status) {
+        return status == Status::Pending ? WaitFor(device, [&] { return graph.Poll(); }) : status;
+    };
+    LUDUS_REQUIRE(finish(graph.Initialize(device, plan, programs, nullptr, WIDTH, HEIGHT)) == Status::Ready);
+    renderer::RenderGraphMesh mesh;
+    mesh.Geometry = {QUAD_POSITIONS, QUAD_VERTEX_COUNT, QUAD_INDICES, QUAD_INDEX_COUNT};
+    constexpr uint32 MATERIAL = 0;
+    mesh.MaterialBindings = {&MATERIAL, 1};
+    renderer::RenderGraphItem item;
+    item.SourceId = 1;
+    renderer::ViewDescription camera;
+    camera.OrthographicCamera = true;
+    camera.CameraPosition = {0, 0, -1};
+    camera.CameraForward = {0, 0, 1};
+    renderer::SceneShaderMaterial material;
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Kind = renderer::LightKind::Directional;
+    light.Direction = {0, 0, 1};
+    light.Intensity = 1;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {&light, 1};
+    renderer::RenderGraphReport report;
+    LUDUS_REQUIRE(finish(graph.Update({&mesh, 1},
+                                      {&item, 1},
+                                      {&camera, 1},
+                                      1,
+                                      renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                      report,
+                                      &inputs,
+                                      1)) == Status::Ready);
+    rhi::SubmissionToken completion;
+    LUDUS_REQUIRE(graph.Render(surface, WIDTH, HEIGHT, completion) == Status::Ready);
+    LUDUS_REQUIRE(WaitFor(device, [&] { return rhi::GetStatus(device, completion); }) == Status::Ready);
+    LUDUS_REQUIRE(graph.GetSubmittedRaySamples() != 0);
+}
+#endif
 } // namespace
 
 int main()
@@ -65,6 +120,10 @@ int main()
 
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+#if defined(LUDUS_TEST_HYBRID_SHADOWS)
+    description.Required.Compute = true;
+    description.Storage.ResourcesPerGraph = renderer::VISIBILITY_GRAPH_RESOURCE_CAPACITY;
+#endif
     rhi::DeviceHandle device;
     rhi::SurfaceHandle surface;
     const rhi::DeviceStatus created =
@@ -97,6 +156,9 @@ int main()
         LUDUS_REQUIRE(WaitFor(device, [&] { return frame.GetStatus(mesh); }) == rhi::RasterStatus::Ready);
         frame.Reset();
     }
+#if defined(LUDUS_TEST_HYBRID_SHADOWS)
+    DrawHybridShadows(device, surface);
+#endif
     LUDUS_REQUIRE(rhi::DestroyDevice(device) == rhi::DeviceStatus::Ready);
     return 0;
 }

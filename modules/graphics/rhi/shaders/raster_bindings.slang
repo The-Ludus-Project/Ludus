@@ -11,7 +11,7 @@
 // parameters, but passes it to HLSL unchanged, so the DXIL build (LUDUS_DXIL, set
 // by ludus_compile_shader) uses SV_VertexID. Both count from the draw's first
 // vertex, which the fullscreen compatibility draw fixes at zero.
-#if defined(LUDUS_DXIL)
+#if defined(LUDUS_DXIL) && LUDUS_DXIL
 #    define LUDUS_SHADER_VERTEX_ID SV_VertexID
 #else
 #    define LUDUS_SHADER_VERTEX_ID SV_VulkanVertexID
@@ -19,7 +19,7 @@
 
 // DXC's SM 6.0 validator rejects vector IR left across noinline call boundaries
 // in an entry-point shader. Let DXC inline and scalarize these helpers.
-#if defined(LUDUS_DXIL)
+#if defined(LUDUS_DXIL) && LUDUS_DXIL
 #    define LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED
 #else
 #    define LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED [noinline]
@@ -37,7 +37,7 @@
 // Direct3D 12 binds each descriptor at its HLSL register, which Slang assigns by declaration order unless the
 // declaration names one. Declarations shared with targets whose native numbering must stay unchanged (a Metal
 // kernel numbered by declaration order) spell their slot as a register only in the DXIL build.
-#if defined(LUDUS_DXIL)
+#if defined(LUDUS_DXIL) && LUDUS_DXIL
 #    define LUDUS_SHADER_DXIL_TEXTURE_REGISTER(slot) LUDUS_SHADER_TEXTURE_REGISTER(slot)
 #    define LUDUS_SHADER_DXIL_STORAGE_REGISTER(slot) LUDUS_SHADER_STORAGE_REGISTER(slot)
 #else

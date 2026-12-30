@@ -451,8 +451,9 @@ Windows hardware or the production MSVC toolchain.
   reads, pixel-shader structured writes (UAVs) and write-only typed UAV storage
   textures in pixel and compute shaders; see the
   [R12b raster-storage profile](../development/fullscreen-rendering.md#raster-stage-storage-buffers-and-textures-r12b).
-  Descriptor arrays, dynamic offsets, sampled depth/stencil in compute and ray
-  bindings are outside the Direct3D 12 compute profile.
+  Compute reads sampled depth through an R32_FLOAT view. Descriptor arrays,
+  dynamic offsets, stencil loads and acceleration structure bindings remain
+  outside the Direct3D 12 compute profile.
 - **Ordering and lifetime.** The shared graph compiler validates versions and
   packet uses before acquiring a frame. The direct command list orders dispatch
   and raster work with UAV barriers between dependent writes and state
@@ -1039,10 +1040,9 @@ with optional tooling absent.
   See [Windows editor setup](../development/editor-workspace.md#windows-authoring-viewport)
   for the build and test commands.
 
-  Windows GPU-reference capture remains a coverage gap. The reference compute
-  kernels fail DXIL validation, so the editor excludes them and disables that
-  traversal explicitly. CPU/GPU reference parity on Direct3D 12 is unqualified.
-  Raster authoring and hosted Play have independent build and runtime paths.
+  The editor builds RT1 GPU compute kernels for DXIL. The raw linear AOV tests
+  compare GPU captures with the CPU oracle independently of raster authoring,
+  hosted Play and the optional native query path.
 
   Hosted Play uses an owner-only local named pipe with a session token and
   authenticated peer process. The game exports committed RGBA8 resources, and
@@ -1321,13 +1321,15 @@ mandatory when an admitted renderer/project profile promises it. Keep unsupporte
 features explicit and do not call the baseline port full feature parity while
 these rows remain pending.
 
-The `dxil` profile currently refuses render-graph ray traversal programs.
-Windows Editor projects and SDK apps need a compatible authored raster
-configuration. The [traversal capabilities](renderer-systems.md#traversal-capability-and-backend-boundary)
+The [traversal capabilities](renderer-systems.md#traversal-capability-and-backend-boundary)
 have separate acceptance criteria.
 
 - **Compute traversal.** [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)
-  covers `ComputeBvh` and `TriangleLoop`. WARP can validate these paths.
+  admits `ComputeBvh` and `TriangleLoop` on the `dxil` profile. Ordered passes
+  read World triangles, BVH nodes, materials, visibility and depth and share
+  persistent structured buffers. WARP coverage includes the nested-blocks room,
+  hybrid shadows and raw RT1 comparisons. Track physical-adapter qualification
+  separately in [#4730](https://github.com/The-Ludus-Project/Ludus/issues/4730).
 - **Inline ray queries.** [#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243)
   builds on compute traversal and requires a physical DXR tier 1.1 adapter.
   The shader controls traversal without a dedicated ray pipeline.
@@ -1370,7 +1372,8 @@ have separate acceptance criteria.
 | SDK / project setup / VS Code / Visual Studio | D0, D6b, D7 | Four runtime SDK flavor checks configured; IDE journeys in CI | Same-candidate SDK matrix results and interactive IDE sessions | [PR #1016](https://github.com/The-Ludus-Project/Ludus/pull/1016) | `29ea91b6`, [Windows lanes](https://github.com/The-Ludus-Project/Ludus/actions/runs/42164873456) |
 | Embedded/external shader/script authoring | D6c | Named-pipe DXIL worker and producer-to-renderer reload verified | Embedded editors with D6d | [PR #1018](https://github.com/The-Ludus-Project/Ludus/pull/1018) | `ludus_shader_compiler_tests`, `ludus_shader_worker_protocol` in the MSVC Ninja lane |
 | Editor / hosted viewport | D6d, D7 | native Direct3D 12 authoring and hosted Play passed on WARP | Complete both broad editor lanes and record physical desktop evidence | [PR #1135](https://github.com/The-Ludus-Project/Ludus/pull/1135), [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136) | `9d78c1745`, [Windows editor run](https://github.com/The-Ludus-Project/Ludus/actions/runs/42946350689) |
-| Optional ray / interop extensions / upscaling | unassigned | unreviewed | Separate profiles and hardware acceptance. See [optional feature parity](#optional-feature-parity) for ray traversal plans. | pending | none |
+| Compute ray traversal / RT1 | [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) | DXIL compute | Physical qualification in [#4730](https://github.com/The-Ludus-Project/Ludus/issues/4730) | #3242 | [GPU coverage ledger](../development/gpu-coverage-ledger.md) |
+| DXR / interop extensions / upscaling | [optional feature parity](#optional-feature-parity) | pending | Separate profiles and hardware acceptance. | pending | none |
 | Qualification / CI / documentation | D7 | Complete hosted matrix passed | Collect the [same-candidate qualification record](#qualification-record) | [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136), [PR #1163](https://github.com/The-Ludus-Project/Ludus/pull/1163) | [Hosted evidence](#hosted-evidence); physical results pending |
 | Packaging / distribution | D8 | Portable Release tooling and candidate CI implemented | D7, clean-machine/Editor journeys and public signing acceptance pending | pending | Archive/PDB regressions; Windows Release distribution workflow |
 

@@ -30,6 +30,7 @@ constexpr int32 CATALOG_VERSION = 1;
 QStringList GetRequirements()
 {
     return {QStringLiteral("native-ray-tracing"),
+            QStringLiteral("hybrid-ray-tracing"),
             QStringLiteral("compute-ray-tracing"),
             QStringLiteral("denoiser"),
             QStringLiteral("metalfx")};
@@ -289,6 +290,10 @@ QString GetRenderGraphTemplateCategoryLabel(const QString& category)
 
 QString GetRenderGraphTemplateRequirementLabel(const QString& requirement)
 {
+    if (requirement == QStringLiteral("hybrid-ray-tracing"))
+    {
+        return QStringLiteral("Direct3D 12 compute or native ray queries");
+    }
     if (requirement == QStringLiteral("native-ray-tracing"))
     {
         return QStringLiteral("Native ray tracing");

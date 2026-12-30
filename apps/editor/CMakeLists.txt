@@ -370,13 +370,9 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
 endif()
 
 # Native RT1 traversal additionally needs the fixed query kernel and pinned SPIR-V Cross translator.
-# Direct3D 12 reference kernels remain unqualified. Ordinary raster and hosted Play
-# do not depend on them, and the reference UI admits only compiled capabilities.
 function(ludus_editor_enable_reference_queries target)
-    if(NOT WIN32)
-        ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
-        target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
-    endif()
+    ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_reference renderer_reference_strand renderer_reference_reduce)
+    target_compile_definitions(${target} PUBLIC LUDUS_EDITOR_REFERENCE_COMPUTE=1)
     if(NOT WIN32 AND LUDUS_SPIRV_CROSS)
         ludus_compile_ray_queries(TARGET ${target} NAME ray_query)
         # Public: the reference capture tests check the same capability as the objects they link.
@@ -3095,7 +3091,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
     endif()
     if(WIN32 AND LUDUS_EDITOR_RENDER_PREVIEW)
-        # The other native graph fixtures require SPIR-V or Metal ray traversal.
+        set(dxil_hybrid "${CMAKE_CURRENT_BINARY_DIR}/dxil-hybrid")
+        ludus_stage_dxil_hybrid_shadows("${dxil_hybrid}")
+        ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_hybrid
+            MANIFEST "${dxil_hybrid}/main.lushader.json" RUNTIME_PACKAGE)
+        target_compile_definitions(ludus_editor_tests PRIVATE
+            LUDUS_EDITOR_HYBRID_FIXTURE="${editor_hybrid_RUNTIME_PACKAGE}")
         target_sources(ludus_editor_tests PRIVATE tests/d3d12_viewport_tests.cpp)
         ludus_attach_d3d12_agility(ludus_editor_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
             "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
