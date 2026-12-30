@@ -30,14 +30,17 @@ Status CompileSkinning(rhi::DeviceHandle device,
                        rhi::OrderedGraph& outGraph) noexcept
 {
     Status status = rhi::CreateOrderedGraph(device, outGraph);
-    StaticArray<rhi::GraphUse, BINDING_COUNT> uses{};
+    constexpr rhi::GraphUse READ
+    {
+        .Access = rhi::GraphAccessMode::StorageRead,
+        .Visibility = rhi::RasterVisibility::Compute,
+    };
+    StaticArray<rhi::GraphUse, BINDING_COUNT> uses{{READ, READ, READ, READ}};
     for (usize i = 0; i < BINDING_COUNT && status == Status::Ready; ++i)
     {
         const rhi::RasterBindingResource& resource = resources[i];
         rhi::GraphUse& use = uses[i];
         use.Size = resource.Size;
-        use.Visibility = rhi::RasterVisibility::Compute;
-        use.Access = rhi::GraphAccessMode::StorageRead;
         status = rhi::ImportGraphBuffer(device, outGraph, resource.Buffer, use.Resource);
         if (status == Status::Ready && i == slots::POSED_VERTICES)
         {
