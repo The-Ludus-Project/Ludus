@@ -218,6 +218,11 @@ struct FlatMaterial final
     /// Straight RGBA in [0,1]; opacity must be one for Opaque. Renderer premultiplies Overlay RGB.
     ludus::foundation::math::Vector4 Color{1, 0, 1, 1};
 };
+/// Logical bytes per ordinary rigid vertex for upload admission, excluding visibility and skin streams.
+[[nodiscard]] foundation::usize GetRigidVertexBytes() noexcept;
+/// Logical bytes per regular camera instance in ViewReport::InstanceBytes.
+[[nodiscard]] foundation::usize GetViewInstanceBytes() noexcept;
+
 /// Borrowed static position/optional-UV triangle-list geometry, copied by CreateMesh.
 /// Authored views must be empty or contain exactly VertexCount elements; creation validates
 /// their extents before reading and copies them without retaining the caller's storage.

@@ -119,16 +119,17 @@ bool TryForget(Storage& inoutStorage, bool isEdited) noexcept
     return true;
 }
 
-void Report(const char* mode, const RegionPlanner& planner) noexcept
+/// Release builds compile information logs out, so nothing reads the reported values there.
+void Report([[maybe_unused]] const char* mode, const RegionPlanner& planner) noexcept
 {
-    const RegionWork& work = planner.GetPreview().Work;
+    [[maybe_unused]] const RegionWork& work = planner.GetPreview().Work;
     LUDUS_LOG_INFO(LOG_REGION,
                    "{}: performed {} stages, reused {}, settled {} states",
                    mode,
                    work.Executed,
                    work.Reused,
                    work.SettledStates);
-    for (const GenerationStageRecord& record : planner.GetTrace().GetRecords())
+    for ([[maybe_unused]] const GenerationStageRecord& record : planner.GetTrace().GetRecords())
     {
         LUDUS_LOG_INFO(LOG_REGION,
                        "{}: scope {} stage {} {}",

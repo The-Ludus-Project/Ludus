@@ -38,4 +38,11 @@ TryEvaluatePlanarScreen(const foundation::geometry::PlanarConstruction& construc
 TryBuildPlanarMask(const foundation::geometry::PlanarConstruction& construction,
                    PlanarMask& outMask,
                    foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
+/// Evaluate a plane/rectangle expression once in local metres, preserving only its directed finite contours.
+/// The caller supplies the node storage and evaluation budgets for the call. Apply the supporting frame at placement.
+/// Empty, constant, over-capacity or unrepresentable results fail without changing outMask.
+[[nodiscard]] foundation::geometry::GeometryStatus
+TryBuildContourMask(const foundation::geometry::PlanarConstruction& construction,
+                    PlanarMask& outMask,
+                    foundation::geometry::GeometryDiagnostic* diagnosticOrNull = nullptr) noexcept;
 } // namespace ludus::graphics::renderer

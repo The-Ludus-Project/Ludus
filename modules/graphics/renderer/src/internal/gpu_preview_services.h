@@ -308,7 +308,16 @@ Status PackGpuScene(const ReferenceJob& job,
     // A Voxel kernel can also render a scene with no grids. It reads a zero-count descriptor there. The same word leads
     // to the bounded fields, and holds zero for a scene without them.
     const usize voxelWords = math::Max(job.VoxelWords.GetSize(), usize{1});
-    const uint64 sizeWide = voxelsWide + voxelWords + job.FieldWords.GetSize();
+    // Append finite sides after the existing directories. No offsets in older scenes change.
+    const uint64 contoursWide = voxelsWide + voxelWords + job.FieldWords.GetSize();
+    uint64 sizeWide = contoursWide;
+    for (const internal::ReferenceAnalyticSurface& analytic : job.AnalyticSurfaces)
+    {
+        if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
+        {
+            sizeWide += analytic.Surface.Mask.SegmentCount;
+        }
+    }
     if (sizeWide > ~uint32{0})
     {
         return Status::CapacityExceeded;
@@ -638,11 +647,24 @@ Status PackGpuScene(const ReferenceJob& job,
     {
         data[static_cast<usize>(voxelsWide) + voxelWords + i] = job.FieldWords[i];
     }
+    uint32 segmentWord = static_cast<uint32>(contoursWide);
     for (usize i = 0; i < job.AnalyticSurfaces.GetSize(); ++i)
     {
-        PackGpuAnalyticSurface(job.AnalyticSurfaces[i],
-                               data.GetData() + static_cast<usize>(analyticsWide) +
-                                   i * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS);
+        math::Vector4* words =
+            data.GetData() + static_cast<usize>(analyticsWide) + i * LUDUS_GPU_PREVIEW_ANALYTIC_WORDS;
+        PackGpuAnalyticSurface(job.AnalyticSurfaces[i], words);
+        const AnalyticSurface& surface = job.AnalyticSurfaces[i].Surface;
+        if (surface.Kind == AnalyticSurfaceKind::PlanarMask && surface.Mask.SegmentCount != 0)
+        {
+            words[0].W = GpuBits(segmentWord);
+            words[1].W = GpuBits(surface.Mask.SegmentCount);
+            words[2].W = surface.Mask.IsOccupiedAtInfinity == true ? 1.0F : 0.0F;
+            for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+            {
+                const content::scene_format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                data[segmentWord++] = {edge.BeginU, edge.BeginV, edge.EndU, edge.EndV};
+            }
+        }
     }
     for (usize i = 0; i < job.LuminaireCount; ++i)
     {

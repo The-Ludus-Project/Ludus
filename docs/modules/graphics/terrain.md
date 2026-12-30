@@ -16,6 +16,12 @@ path selects visible patches, changes the index stride and stitches 2:1
 edges. It also accepts finest-cell openings. Layered and painted materials
 belong to T4 and streamed pages to T5. The adapter uses public RHI entry points.
 
+The [native SDK foliage player](../../architecture/foliage.md#native-sdk-player)
+in `ludus_sdk_terrain_static_consumer` advances a 60 Hz replay clock with
+`TickDriver::Step`. It publishes joint terrain and foliage coverage during
+[Commit](../../architecture/frame-update.md#simulation-phase-contract) and
+submits the accepted view in presentation.
+
 ## Stream a finest-detail region
 
 Link `Ludus::GameplayTerrain` and include
@@ -551,9 +557,18 @@ scene and device before enabling this on large surfaces.
 ### Measure layered terrain
 
 The World raster path blends [layered materials](../../architecture/terrain.md#layered-materials-in-world)
-in the standard lit material, separately from the static adapter above. On
-Linux with a Vulkan desktop session, build the Editor tests and native player
-trial, then choose a fresh output directory:
+in the standard lit material, separately from the static adapter above.
+Start with the pixel tests. On macOS and Linux, build
+`ludus_renderer_render_tests` and run it with `"[terrain-layers]"`. On
+Windows, build `ludus_render_graph_dxil_tests`, which owns the cooked DXIL
+graphs and the same cases. Run `ctest --test-dir <build> -V -R
+'^ludus_renderer_terrain_layer_pixels$'` on each backend. Check that every
+case ran. On Windows set only `LUDUS_TEST_REQUIRE_WARP=1` for the software
+run or only `LUDUS_TEST_REQUIRE_HARDWARE=1` for a physical adapter. Keep
+the device, driver, OS, commit and test log for each run.
+
+On Linux with a Vulkan desktop session, build the Editor tests and native
+player trial, then choose a fresh output directory:
 
 ```bash
 build=out/build/linux-clang-development
@@ -581,16 +596,56 @@ cmake -S tests/sdk_consumer/cliff_world -B out/layers-player -G Ninja \
 cmake --build out/layers-player
 ```
 
+#### Run on Apple M5
+
+Build the Development Editor with tests, render preview and the shader
+worker enabled. Build and install `Cliff.app` against the Release SDK with
+the [Metal comparison commands](#repeat-the-metal-comparison). Keep the
+windows visible on a Retina display at 2× scale and run
+
+```bash
+dev=out/build/macos-clang-development
+cmake --build "$dev" --target ludus_editor_tests ludus_first_person_player
+python3 tests/sdk_consumer/cliff_world/layers_trial.py "$dev" out/layers-metal \
+  --platform cocoa --packaged-player out/cliff-package/Cliff.app
+```
+
+The Cocoa trial measures the live lit project graph, Editor Play at the
+saved spawn and a copy of the same snapshot inside the Release app. It
+checks for **1280 × 960 physical pixels** in each path. The viewport
+pairs GPU frame and pass timestamps by submission. The separate built-in
+inspection views cap their longest render edge at 1024 pixels and supply
+visual checks only.
+
+Compare the [declared limits](../../architecture/terrain.md#declared-limits)
+within each run and path. `results.json` records frame p95, the p95 of
+per-frame raster sums, the difference from baked, and the relative change
+from the default mix to four times the area. Keep misses in the record.
+Check `viewport-*/residency.json` for texture and peak resource bytes.
+After timing a layered World each player submits a replacement without its
+surface atlas. It must reject the replacement, retain the drawable revision
+and render the same pixels. Inspect the snow stroke across the patch edge
+in the saved frames.
+
 #### Layered terrain results
 
 **Keep layered terrain opt-in.** It draws correctly on an Intel UHD Graphics 620
-with Vulkan, WebGPU and WebGL 2, and every World holds the 33.33 ms frame limit
-there. Cliff layers and the default mix add more raster time than the 5 ms declared
+with Vulkan, WebGPU and WebGL 2. On Vulkan every World met the 33.33 ms frame
+limit. Cliff layers and the default mix add more raster time than the 5 ms declared
 before timing. The maintainer accepted that cost as the
 [limit for integrated GPUs](../../architecture/terrain.md#declared-limits).
-The timing runs below used a Wayland desktop session on Ubuntu 26.04.1 with little
-other work running. Metal, Direct3D 12 and browser timing are
-[still to be qualified](https://github.com/The-Ludus-Project/Ludus/issues/4145).
+The Vulkan runs used a Wayland desktop session on Ubuntu 26.04.1
+with little other work running.
+
+The [Apple M5 on macOS 26.6](https://github.com/The-Ludus-Project/Ludus/issues/4145#issuecomment-8181824976) (25G72, Metal, `08c67008a`) and
+[WARP 1.0.23 on Windows Server 2022](https://github.com/The-Ludus-Project/Ludus/actions/runs/52482940805/job/162361815611)
+(10.0.20348.6019, Direct3D 12, `efd990e4f`) each passed 2,391 assertions
+in nine terrain cases without skips. These cover the CPU oracle, forward
+and deferred lighting and incomplete replacements.
+[Physical Direct3D 12](https://github.com/The-Ludus-Project/Ludus/issues/4486)
+remains untested.
+
+#### Intel UHD 620 on Vulkan
 
 Images:
 
@@ -660,6 +715,59 @@ A replacement uploads all layer textures again, so its upload equals their size.
 The Normal view shows surfaces that face an axis washed out, because its colours
 pass through the display tone curve.
 
+#### Apple M5 on Metal
+
+**The frame limit held. Added raster time and area scaling missed their limits.**
+The highest frame p95 was 7.69 ms against 16.67 ms.
+Across planar, cliff and default layers, the difference from baked ranged
+from -0.80 to +10.61 ms. Of 27 comparisons, 26 exceeded the 1 ms limit.
+Eight of nine fourfold area comparisons met the 10% limit. Release run
+two rose 55.8% while Play fell 28.5%. Player timings varied on the
+shared desktop, so these results cannot isolate the cost of area alone.
+[Track the Metal cost](https://github.com/The-Ludus-Project/Ludus/issues/4494)
+before changing the opt-in default.
+
+These [three runs](https://github.com/The-Ludus-Project/Ludus/issues/4145#issuecomment-8181824976)
+used the eight-core GPU on an Apple M5 under macOS 26.6 (Metal driver
+25G72, `e903bd920`). Each cell lists the runs in order at 1280 × 960.
+Times are GPU p95 in milliseconds. Metal raster intervals can overlap,
+so their sum can exceed elapsed frame time. The last column compares
+48 × 48 m with 24 × 24 m at the same camera within each path.
+
+| Path | World | Frame | Raster sum | Added raster | Fourfold area |
+| --- | --- | --- | --- | --- | --- |
+| Viewport | Baked | 4.97 / 4.81 / 4.92 | 13.19 / 12.60 / 13.33 | — | — |
+| Viewport | Planar | 6.80 / 6.93 / 5.77 | 20.43 / 20.32 / 17.41 | 7.24 / 7.73 / 4.07 | — |
+| Viewport | Cliff | 6.13 / 7.69 / 6.38 | 19.39 / 23.21 / 19.85 | 6.20 / 10.61 / 6.52 | — |
+| Viewport | Default | 5.98 / 6.56 / 6.06 | 18.47 / 19.34 / 18.68 | 5.28 / 6.74 / 5.35 | — |
+| Viewport | Default, 4× | 5.88 / 6.21 / 6.02 | 18.15 / 19.07 / 18.35 | 4.96 / 6.48 / 5.01 | -1.8% / -1.4% / -1.8% |
+| Play | Baked | 3.77 / 3.24 / 3.84 | 10.98 / 8.95 / 11.06 | — | — |
+| Play | Planar | 5.48 / 3.91 / 5.81 | 17.33 / 11.69 / 18.06 | 6.35 / 2.75 / 7.00 | — |
+| Play | Cliff | 5.89 / 3.51 / 5.94 | 19.07 / 10.52 / 19.17 | 8.08 / 1.57 / 8.11 | — |
+| Play | Default | 5.62 / 4.19 / 5.64 | 17.87 / 12.59 / 17.97 | 6.89 / 3.64 / 6.91 | — |
+| Play | Default, 4× | 5.90 / 3.01 / 5.93 | 18.64 / 9.00 / 18.64 | 7.65 / 0.05 / 7.58 | 4.3% / -28.5% / 3.7% |
+| Release | Baked | 3.81 / 3.74 / 4.09 | 11.02 / 10.93 / 11.49 | — | — |
+| Release | Planar | 5.67 / 4.06 / 5.51 | 17.62 / 12.56 / 17.36 | 6.60 / 1.63 / 5.87 | — |
+| Release | Cliff | 5.93 / 5.15 / 5.95 | 19.16 / 15.69 / 19.17 | 8.14 / 4.76 / 7.68 | — |
+| Release | Default | 5.83 / 3.45 / 5.93 | 18.20 / 10.13 / 18.48 | 7.18 / -0.80 / 6.99 | — |
+| Release | Default, 4× | 5.76 / 5.33 / 5.75 | 18.41 / 15.78 / 18.41 | 7.39 / 4.85 / 6.92 | 1.2% / 55.8% / -0.4% |
+
+All five Worlds used four raster passes and no compute passes in each
+path. Layer textures with mips occupied 8,784,000 bytes at 24 × 24 m
+and 8,925,696 bytes at 48 × 48 m. Uploading the full set on replacement
+also fits the 10 MiB limit.
+
+Play and installed Release matched pixel for pixel in all 15 comparisons.
+Both players rejected a missing surface atlas in all four layered Worlds
+on each run. All 24 redraws kept the drawable revision and matched the
+frame from before the failed replacement.
+
+![Snow painted across two terrain patches below a rock face](../../assets/terrain/layered-metal-seam.png)
+
+The middle-distance inspection view shows the saved 48 × 48 m World
+with the default mix and seed 7. The snow stroke crosses the patch edge
+at Z = 0 without a break.
+
 #### Layered terrain in a browser
 
 `tests/sdk_consumer/terrain_layers.cpp` builds against the installed SDK and
@@ -683,8 +791,9 @@ LUDUS_BROWSER_DEFAULT_ADAPTER=1 node tests/sdk_consumer/terrain-layers-browser-t
 
 On the Intel UHD Graphics 620 every image stayed within 2 of 255 display codes,
 on WebGPU, on WebGL 2, and on Auto with WebGPU hidden. The allowed difference is
-3 codes, or 6 for normals. No browser player draws a World yet, so its GPU time
-is not measured.
+3 codes, or 6 for normals. The browser players support fixed samples. The
+[GPU timing trial](https://github.com/The-Ludus-Project/Ludus/issues/4487)
+needs a player that loads the saved terrain Worlds.
 
 ## Limits and status
 
