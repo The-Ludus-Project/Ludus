@@ -34,6 +34,7 @@ TEST_MODULES = (
     "test_web_sdk",
     # GPU coverage ledger rows from ctest logs and the uniform capability skip.
     "test_gpu_coverage",
+    "test_terrain_layers_trial",
     "test_reference_targets",
     # The generated brushed surfaces and analytic response that qualify World and SDK anisotropy.
     "test_controlled_surfaces",

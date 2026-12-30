@@ -1,4 +1,5 @@
 #include "player_world.h"
+#include "player_scene.h"
 
 #include <ludus/gameplay/playable_world/playable_rain.h>
 
@@ -195,26 +196,7 @@ bool PlayerWorld::Open(rhi::DeviceHandle device,
     {
         return false;
     }
-    // Near vertical, float32 cancellation can swamp the projected forward axis.
-    // Camera right is horizontal there and still gives the authored heading.
-    constexpr float32 MINIMUM_HORIZONTAL_FORWARD_LENGTH = 1e-6F;
-    const math::Vector3 spawnForwardWorld = math::Rotate(Spawn.Pose.Orientation, {0, 0, -1});
-    const float32 horizontalForwardLength =
-        math::Sqrt(spawnForwardWorld.X * spawnForwardWorld.X + spawnForwardWorld.Z * spawnForwardWorld.Z);
-    float32 yaw;
-    if (horizontalForwardLength > MINIMUM_HORIZONTAL_FORWARD_LENGTH)
-    {
-        yaw = math::Atan2(-spawnForwardWorld.X, -spawnForwardWorld.Z);
-    }
-    else
-    {
-        const math::Vector3 rightWorld = math::Rotate(Spawn.Pose.Orientation, {1, 0, 0});
-        yaw = math::Atan2(-rightWorld.Z, rightWorld.X);
-    }
-    Aim = {yaw,
-           math::Clamp(math::Atan2(spawnForwardWorld.Y, horizontalForwardLength),
-                       LOOK_SETTINGS.Pitch.Minimum,
-                       LOOK_SETTINGS.Pitch.Maximum)};
+    Aim = ComputeSpawnAim(Spawn);
     EyeWorld = Spawn.Pose.Position;
 
     mAtmosphere = Snapshot.Atmosphere;

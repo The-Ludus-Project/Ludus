@@ -24,6 +24,7 @@ enum class TexelEncoding : foundation::uint8
 {
     Rgba8Unorm,   ///< Four normalized bytes per texel in R, G, B, A order.
     Rgba16Float,  ///< Four IEEE binary16 values per texel, little-endian.
+    Rgba32Float,  ///< Four IEEE binary32 channels, little-endian.
     Depth32Float, ///< One IEEE binary32 depth value per texel, little-endian.
 };
 

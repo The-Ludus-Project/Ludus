@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 
 #include <QDir>
 #include <QFile>
@@ -299,6 +300,15 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
                                {QStringLiteral("opening1End"), -0.08}},
                               error) == true);
     }
+    SECTION("Rectangle opening in a finite plate")
+    {
+        REQUIRE(EditComponent(world,
+                              maskId,
+                              GetAnalyticSurfaceComponentId(),
+                              {{WORLD_PLANAR_SCREEN, MakeRectangleScreen(true)}},
+                              error) == true);
+        REQUIRE(LoadScene(world).AnalyticSurfaces.first().Mask.SegmentCount == 8);
+    }
     SECTION("Editable screen")
     {
         REQUIRE(EditComponent(world,
@@ -327,20 +337,22 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
     REQUIRE(extraction.ShaderInputs.AnalyticSurfaces.GetSize() == 1);
     const renderer::AnalyticSurface& surface = extraction.ShaderInputs.AnalyticSurfaces[0];
     CHECK(renderer::IsAnalyticSurfaceValid(surface) == true);
-    REQUIRE(renderer::GetAnalyticEdgeCount(surface) == renderer::MAX_ANALYTIC_EDGES);
-    // Half a turn and the doubled scale put the first boundary, -0.12, at +0.24 with the screen beyond it.
-    const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> positions{{0.24, 0.16, -0.16, -0.24}};
-    const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> sides{{1, -1, 1, -1}};
-    for (foundation::uint32 index = 0; index < renderer::MAX_ANALYTIC_EDGES; ++index)
+    if (surface.Mask.SegmentCount == 0)
     {
-        renderer::AnalyticEdge edge;
-        REQUIRE(renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == true);
-        CAPTURE(index);
-        CHECK(edge.BoundaryId == index);
-        CHECK(edge.PointWorld.X == Catch::Approx(positions[index]));
-        CHECK(edge.OpaqueSideWorld.X == Catch::Approx(sides[index]));
+        REQUIRE(renderer::GetAnalyticEdgeCount(surface) == renderer::MAX_ANALYTIC_EDGES);
+        // Half a turn and the doubled scale put the first boundary, -0.12, at +0.24 with the screen beyond it.
+        const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> positions{{0.24, 0.16, -0.16, -0.24}};
+        const foundation::StaticArray<float64, renderer::MAX_ANALYTIC_EDGES> sides{{1, -1, 1, -1}};
+        for (foundation::uint32 index = 0; index < renderer::MAX_ANALYTIC_EDGES; ++index)
+        {
+            renderer::AnalyticEdge edge;
+            REQUIRE(renderer::TryGetAnalyticEdge({&surface, 1}, 0, index, edge) == true);
+            CAPTURE(index);
+            CHECK(edge.BoundaryId == index);
+            CHECK(edge.PointWorld.X == Catch::Approx(positions[index]));
+            CHECK(edge.OpaqueSideWorld.X == Catch::Approx(sides[index]));
+        }
     }
-
     const QJsonObject level{
         {QStringLiteral("version"), 1},
         {QStringLiteral("id"), QStringLiteral("a8517f65-8127-4bf4-99c2-e53b1a6d9700")},
@@ -367,6 +379,20 @@ TEST_CASE("A planar mask keeps its openings from authoring through the cooked pa
                                                definition) == resources::Status::Ok);
     REQUIRE(definition.AnalyticSurfaces.GetSize() == 1);
     CHECK(definition.AnalyticSurfaces[0].Kind == resources::SceneAnalyticSurfaceKind::PlanarMask);
+    if (surface.Mask.SegmentCount != 0)
+    {
+        const renderer::PlanarMask& decoded = definition.AnalyticSurfaces[0].Mask;
+        REQUIRE(decoded.SegmentCount == 8);
+        CHECK(decoded.IsOccupiedAtInfinity == false);
+        for (foundation::uint32 index = 0; index < decoded.SegmentCount; ++index)
+        {
+            CHECK(decoded.Segments[index].BeginU == surface.Mask.Segments[index].BeginU);
+            CHECK(decoded.Segments[index].BeginV == surface.Mask.Segments[index].BeginV);
+            CHECK(decoded.Segments[index].EndU == surface.Mask.Segments[index].EndU);
+            CHECK(decoded.Segments[index].EndV == surface.Mask.Segments[index].EndV);
+        }
+        return;
+    }
     CHECK(definition.AnalyticSurfaces[0].Mask.OpeningCount == 2);
     CHECK(definition.AnalyticSurfaces[0].Mask.Openings[0].BeginLocal == -0.12F);
     CHECK(definition.AnalyticSurfaces[0].Mask.Openings[1].EndLocal == 0.12F);
@@ -753,8 +779,120 @@ TEST_CASE("Strip handles use the presented camera and commit one edit on release
     CHECK(owner == guides.Lines.at(1).Owners);
 }
 
-TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the viewport",
-          "[editor][world][planar-mask][strip-tools][strip-workflow]")
+TEST_CASE("Rectangle handles, nudges and picks use the presented frame", "[editor][world][planar-mask][rectangle]")
+{
+    using namespace Qt::StringLiterals;
+    WorldDocument world = MakeDefaultWorld();
+    const QString key = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    const QJsonObject screen = MakeRectangleScreen(true);
+    QString error;
+    REQUIRE(EditComponent(world, key, GetAnalyticSurfaceComponentId(), {{WORLD_PLANAR_SCREEN, screen}}, error) == true);
+    RenderPreview preview;
+    ShowScene(preview, LoadScene(world));
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetWorld(world, key, true);
+    StripSelection selection;
+    selection.Id = 2;
+    const ScreenGuides guides = GetScreenGuides(screen, selection.Id);
+    interaction.SetStrip(screen, selection, guides);
+    math::Matrix4 front = math::Matrix4::Identity();
+    front.Columns[0].X = 5;
+    front.Columns[1].Y = 5;
+    front.Columns[3].Z = 0.5F;
+    interaction.SetPresentedView(front);
+    QJsonObject committed;
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::StripCommitted,
+                     &interaction,
+                     [&](const QString& id, const QJsonObject& candidate) {
+                         CHECK(id == key);
+                         committed = GetScreenNode(candidate, selection.Id);
+                     });
+    ViewportObjectOverlay overlay;
+    interaction.BuildOverlay(FRAME_PIXEL, overlay);
+    REQUIRE(overlay.HandleFills.GetSize() == 10);
+    const auto drag = [&](usize handle, QPointF delta) {
+        const ViewportHandleFill& fill = overlay.HandleFills[2 * handle];
+        const QPointF start = (fill.CornersPixel[0] + fill.CornersPixel[2]) * 0.5;
+        REQUIRE(interaction.Press(start, FRAME_PIXEL) == true);
+        REQUIRE(interaction.Move(start + delta, false) == true);
+        REQUIRE(interaction.Release() == true);
+    };
+    drag(0, {20, -15});
+    CHECK(committed.value("centreU"_L1).toDouble() == Catch::Approx(0.01));
+    CHECK(committed.value("centreV"_L1).toDouble() == Catch::Approx(0.01));
+    drag(2, {20, 0});
+    CHECK(committed.value("width"_L1).toDouble() == Catch::Approx(0.12));
+    drag(4, {0, -15});
+    CHECK(committed.value("height"_L1).toDouble() == Catch::Approx(0.08));
+    REQUIRE(interaction.NudgeStrip(Qt::Key_Left) == true);
+    CHECK(committed.value("centreU"_L1).toDouble() == Catch::Approx(-0.001));
+    REQUIRE(interaction.NudgeStrip(Qt::Key_Up) == true);
+    CHECK(committed.value("centreV"_L1).toDouble() == Catch::Approx(0.001));
+    REQUIRE(interaction.NudgeStrip(Qt::Key_Left, true) == true);
+    CHECK(committed.value("width"_L1).toDouble() == Catch::Approx(0.099));
+    REQUIRE(interaction.NudgeStrip(Qt::Key_Up, true) == true);
+    CHECK(committed.value("height"_L1).toDouble() == Catch::Approx(0.061));
+    selection.Mode = StripMode::Result;
+    interaction.SetStrip(screen, selection, guides);
+    QString owner;
+    QObject::connect(&interaction,
+                     &ViewportObjectInteraction::BoundarySelected,
+                     &interaction,
+                     [&](const QString& pick) { owner = pick; });
+    interaction.BuildOverlay(FRAME_PIXEL, overlay);
+    REQUIRE(guides.Sides.size() == 8);
+    REQUIRE(overlay.HandleStrokes.GetSize() == 24);
+    REQUIRE(overlay.HandleFills.GetSize() == 16);
+    QSet<QString> corners;
+    for (usize index = 0; index < 8; ++index)
+    {
+        const QLineF& line = overlay.HandleStrokes[3 * index].LinePixel;
+        const ContourGuide& guide = guides.Sides.at(static_cast<qsizetype>(index));
+        REQUIRE(interaction.Press(line.center(), FRAME_PIXEL) == true);
+        CHECK(owner == guide.Key);
+        REQUIRE(interaction.Press(line.p1(), FRAME_PIXEL) == true);
+        CHECK(owner == guide.CornerKey);
+        corners.insert(owner);
+    }
+    CHECK(corners.size() == 8);
+}
+
+TEST_CASE("A touching cut preserves the previous World until the cutter is moved",
+          "[editor][world][planar-mask][rectangle]")
+{
+    using namespace Qt::StringLiterals;
+    WorldDocument world = MakeDefaultWorld();
+    const QString key = AddPreset(world, QStringLiteral("Analytic Planar Mask"));
+    QJsonObject screen = MakeRectangleScreen(false);
+    QString error;
+    const auto apply = [&]() {
+        return EditComponent(world, key, GetAnalyticSurfaceComponentId(), {{WORLD_PLANAR_SCREEN, screen}}, error);
+    };
+    REQUIRE(apply() == true);
+    REQUIRE(LoadScene(world).AnalyticSurfaces.first().Mask.SegmentCount == 4);
+    const QByteArray accepted = world.Encode();
+    foundation::int32 selected = 2;
+    REQUIRE(EditScreenNodes(screen, selected, StripAction::Duplicate, error) == true);
+    QJsonObject next = GetScreenNode(screen, selected);
+    next.insert("centreU"_L1, 0.1);
+    next.insert("centreV"_L1, 0.06);
+    ReplaceScreenNode(screen, next);
+    REQUIRE(apply() == false);
+    INFO(error.toStdString());
+    CHECK(error.contains("Separate touching corners"_L1) == true);
+    CHECK(world.Encode() == accepted);
+    next.insert("centreU"_L1, 0.05);
+    next.insert("centreV"_L1, 0);
+    next.insert("width"_L1, 0.04);
+    next.insert("height"_L1, 0.02);
+    ReplaceScreenNode(screen, next);
+    REQUIRE(apply() == true);
+    CHECK(LoadScene(world).AnalyticSurfaces.first().Mask.SegmentCount == 8);
+    CHECK(GetScreenGuides(screen, selected).Sides.size() == 8);
+}
+
+static void CheckScreenWorkflow(bool isContour)
 {
     using namespace Qt::StringLiterals;
     QTemporaryDir directory;
@@ -813,7 +951,14 @@ TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the
                 [&]() { return viewport.isVisible() == true && preview.Scene().AnalyticSurfaces.isEmpty() == false; },
                 10000) == true);
         preview.SetAxisView(EditorAxisView::Front);
-        REQUIRE(preview.FrameBounds({{-0.28F, -0.15F, 0}, {0.28F, 0.15F, 0}}) == true);
+        if (isContour == true)
+        {
+            REQUIRE(preview.FrameBounds({{-0.115F, -0.09F, 0}, {0.115F, 0.09F, 0}}) == true);
+        }
+        else
+        {
+            REQUIRE(preview.FrameBounds({{-0.28F, -0.15F, 0}, {0.28F, 0.15F, 0}}) == true);
+        }
         const uint64 frames = viewport.PresentedFrames();
         REQUIRE(QTest::qWaitFor([&]() { return viewport.PresentedFrames() > frames; }, 30000) == true);
         QScrollArea* inspector = workspace.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
@@ -841,7 +986,27 @@ TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the
             painter.setPen(Qt::black);
             painter.drawText(box, Qt::AlignCenter, text);
         };
-        if (getPanel()->GetSelection().Mode == StripMode::Result)
+        if (isContour == true)
+        {
+            REQUIRE(overlay.HandleFills.GetSize() == 16);
+            REQUIRE(overlay.HandleStrokes.GetSize() == 24);
+            usize inner = 0;
+            usize outer = 0;
+            for (usize side = 0; side < 8; ++side)
+            {
+                const ContourGuide& guide = getPanel()->GetGuides().Sides.at(static_cast<qsizetype>(side));
+                const bool isInner = guide.Operand == 2;
+                const QLineF line = overlay.HandleStrokes[side * 3].LinePixel;
+                const QPointF offset = line.unitVector().p2() - line.p1();
+                const QString text =
+                    isInner == true ? QStringLiteral("I%1").arg(++inner) : QStringLiteral("O%1").arg(++outer);
+                const QPointF normal(-offset.y(), offset.x());
+                label(line.p1(), (normal * (isInner == true ? 1 : -1) - offset) * 26, text);
+            }
+            REQUIRE(inner == 4);
+            REQUIRE(outer == 4);
+        }
+        else if (getPanel()->GetSelection().Mode == StripMode::Result)
         {
             REQUIRE(overlay.OutlineLinesPixel.GetSize() == 6);
             const auto edge = [&](usize index) { return overlay.OutlineLinesPixel[index].center(); };
@@ -864,6 +1029,65 @@ TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the
         painter.end();
         REQUIRE(shot.save(captures + name + QStringLiteral(".png")) == true);
     };
+    if (isContour == true)
+    {
+        click(QStringLiteral("rectanglePlate"));
+        REQUIRE(getPanel()->GetGuides().Sides.size() == 8);
+        REQUIRE(getPanel()->GetGuides().Width == Catch::Approx(0.1));
+        REQUIRE(getPanel()->GetGuides().Height == Catch::Approx(0.06));
+        const QByteArray before = workspace.Document().Encode();
+        const auto setMode = [&](foundation::int32 index) {
+            QComboBox* mode = getPanel()->findChild<QComboBox*>(QStringLiteral("stripMode"));
+            REQUIRE(mode != nullptr);
+            mode->setCurrentIndex(index);
+        };
+        setMode(1);
+        capture(QStringLiteral("-plate-before"));
+        setMode(0);
+        setField(QStringLiteral("rectangleHeight"), QStringLiteral("0"));
+        click(QStringLiteral("stripApply"));
+        QLabel* message = getPanel()->findChild<QLabel*>(QStringLiteral("stripMessage"));
+        REQUIRE(message != nullptr);
+        CHECK(message->text().contains("positive height"_L1) == true);
+        CHECK(workspace.Document().Encode() == before);
+        setField(QStringLiteral("stripCentre"), QStringLiteral("12"));
+        setField(QStringLiteral("rectangleCentreV"), QStringLiteral("-6"));
+        setField(QStringLiteral("stripWidth"), QStringLiteral("80"));
+        setField(QStringLiteral("rectangleHeight"), QStringLiteral("50"));
+        setField(QStringLiteral("rectangleRotation"), QStringLiteral("24"));
+        setField(QStringLiteral("stripAngle"), QStringLiteral("-10"));
+        click(QStringLiteral("stripApply"));
+        const QByteArray after = workspace.Document().Encode();
+        REQUIRE(after != before);
+        workspace.Undo();
+        REQUIRE(workspace.Document().Encode() == before);
+        workspace.Redo();
+        REQUIRE(workspace.Document().Encode() == after);
+        CHECK(getPanel()->GetGuides().Centre == Catch::Approx(0.012));
+        CHECK(getPanel()->GetGuides().CentreV == Catch::Approx(-0.006));
+        CHECK(getPanel()->GetGuides().Width == Catch::Approx(0.08));
+        CHECK(getPanel()->GetGuides().Height == Catch::Approx(0.05));
+        CHECK(getPanel()->GetGuides().AngleDegrees == 24);
+        CHECK(getPanel()->GetScreen().value("angleDegrees"_L1).toDouble() == -10);
+        setMode(1);
+        capture(QStringLiteral("-plate-after"));
+        const ScreenGuides guides = getPanel()->GetGuides();
+        for (const ContourGuide& guide : guides.Sides)
+        {
+            getPanel()->SelectBoundary(guide.Key);
+            CHECK(getPanel()->GetSelection().Id == guide.Operand);
+            getPanel()->SelectBoundary(guide.CornerKey);
+            CHECK(getPanel()->GetSelection().Id == guide.Operand);
+        }
+        REQUIRE(workspace.Save() == true);
+        REQUIRE(file.open(QIODevice::ReadOnly) == true);
+        REQUIRE(world.Load(file.readAll(), error) == true);
+        CHECK(world.Encode() == after);
+        REQUIRE(LoadScene(world).AnalyticSurfaces.size() == 1);
+        CHECK(LoadScene(world).AnalyticSurfaces.first().Mask.SegmentCount == 8);
+        workspace.StopPreview();
+        return;
+    }
     click(QStringLiteral("stripSubtract"));
     REQUIRE(getPanel()->GetGuides().Lines.size() == 2);
     CHECK(getPanel()->GetGuides().Width == Catch::Approx(0.05));
@@ -965,6 +1189,18 @@ TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the
     CHECK(LoadScene(world).AnalyticSurfaces.size() == 4);
     file.close();
     workspace.StopPreview();
+}
+
+TEST_CASE("A fresh World edits, repairs and reopens strips in Properties and the viewport",
+          "[editor][world][planar-mask][strip-tools][strip-workflow]")
+{
+    CheckScreenWorkflow(false);
+}
+
+TEST_CASE("The finite plate retains the edited cutter and supporting frame",
+          "[editor][world][planar-mask][rectangle-workflow]")
+{
+    CheckScreenWorkflow(true);
 }
 
 TEST_CASE("A refused planar mask names the opening, its numbers and the repair",
