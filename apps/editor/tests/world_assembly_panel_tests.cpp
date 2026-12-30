@@ -1,6 +1,7 @@
 #include "internal/assembly_preview.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QLabel>
@@ -132,4 +133,36 @@ TEST_CASE(
     CHECK(chassisStatus->text().contains(QStringLiteral("Rejected candidate")) == true);
     CHECK(chassisStatus->text().section(QLatin1Char('\n'), 0, 0) == baseDigestLine);
     MaybeGrab(*preview, QStringLiteral("assembly-chassis.png"));
+}
+
+TEST_CASE("World storm collar replays the same reach across level changes",
+          "[editor][world][world-demo][scatter][collar]")
+{
+    QWidget owner;
+    QDialog* preview = CreateAssemblyPreview(owner);
+    preview->resize(1080, 660);
+    preview->show();
+    Find<QTabWidget>(*preview, QStringLiteral("assemblyTabs"))->setCurrentIndex(3);
+    QLabel* status = Find<QLabel>(*preview, QStringLiteral("collarStatus"));
+    QSlider* tick = Find<QSlider>(*preview, QStringLiteral("collarTick"));
+    QCheckBox* bound = Find<QCheckBox>(*preview, QStringLiteral("collarBound"));
+    const QString bent = status->text();
+    REQUIRE(bent.contains(QStringLiteral("Tick 60 / 120")) == true);
+    REQUIRE(bent.contains(QStringLiteral("Hem gap   3.00 mm")) == true);
+    MaybeGrab(*preview, QStringLiteral("assembly-collar.png"));
+    QCheckBox* pull = Find<QCheckBox>(*preview, QStringLiteral("collarPull"));
+    pull->click();
+    REQUIRE(status->text().contains(QStringLiteral("Over 4%")) == true);
+    MaybeGrab(*preview, QStringLiteral("assembly-collar-load.png"));
+    pull->click();
+    bound->click();
+    CHECK(status->text().contains(QStringLiteral("Hem gap   20.00 mm")) == true);
+    bound->click();
+    CHECK(status->text() == bent);
+    tick->setValue(tick->maximum());
+    CHECK(status->text().contains(QStringLiteral("Tick 120 / 120")) == true);
+    Find<QPushButton>(*preview, QStringLiteral("collarReset"))->click();
+    CHECK(tick->value() == 0);
+    tick->setValue(60);
+    CHECK(status->text() == bent);
 }
