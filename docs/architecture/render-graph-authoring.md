@@ -751,6 +751,74 @@ exercise scheduling without establishing hardware coverage.
 This milestone distributes whole passes and co-located groups. Splitting one
 dispatch, alternating frames and linked-adapter APIs remain separate decisions.
 
+#### Reproduce the optical comparison
+
+Build `ludus_graph_transfer_device_tests` and `ludus_render_graph_cpu_parity_tests`
+in the native test preset. From its build directory, run
+
+```sh
+ctest -V -R '^ludus_(graph_(transfer_device|frame_device|fork_device|qualification)_tests|render_graph_cpu_parity_(host|starter))$'
+modules/graphics/renderer/ludus_graph_transfer_device_tests "[graph-qualification]" --reporter compact -s
+```
+
+The second command prints device identities, feature flags, transfer
+and storage counters and nanosecond intervals. Use the executable in the
+configuration directory on multi-configuration builds. The test uses the
+default device first. For a second owner it prefers a different integrated
+or discrete adapter with the backend baseline. Check both actual identities
+and kinds. Only `GraphAdapterRelation::Distinct` establishes a physical pair.
+Two sessions sharing the Apple M5 exercise host staging on one adapter.
+
+The fixture places 64 receivers 1/4096 m apart, 64 m from two coherent
+apertures at ±1/256 m. The wavelength is 550 nm. Each ray computes the squared transverse offset in integer
+spacing units. The join takes the difference of binary64 path lengths
+and computes the normalized interference power. The independent check
+divides the difference of squared lengths by the sum of lengths to avoid
+cancellation. The absolute power bound is 10⁻⁶. Narrowing the paths to
+binary32 must introduce an error greater than 0.5 somewhere in the row.
+
+| Pass | CPU control | One GPU owner | Two GPU owners |
+| --- | --- | --- | --- |
+| Place apertures and trace the left ray | CPU | A | A |
+| Trace the right ray | CPU | CPU | B |
+| Combine paths and accumulate history | CPU | CPU | CPU |
+| Encode grayscale | CPU | A | A |
+| Export RGBA8 | CPU | CPU | CPU |
+
+With one GPU owner, read back the right aperture, left ray and final
+image and upload the intensity. With two, stage the right aperture from
+A to B through the host, read back both rays and the final image and
+upload the intensity to A. Each row is 256 bytes. The A-to-B route counts
+once in logical bytes and twice in staged bytes. The CPU control has no
+transfers. A GPU pin for the join must fail preflight. Metal lacks shader
+binary64 and this fixture supplies only a host artifact for that pass.
+
+Replay each placement before execution. Require identical ray terms,
+power, binary64 history and final bytes on four frames, then cancel a
+fifth attempt and verify that frame four remains published. For GPU
+placements cancellation starts after the first submission. The CPU control
+cancels before dispatch. These rows have no raster edge exceptions.
+
+For the unchanged starter, use the [single-device raster bounds](../modules/graphics/render-graph-cpu.md#bounds-and-edge-rules)
+and the [offscreen capture](#run-a-trusted-offscreen-capture) above.
+Run two frames at 192 × 128 with `--executor cpu`, serial and concurrent
+output placement and a replay of the concurrent report. Compare all three
+`.raw` files in each frame byte for byte. When a second adapter is present,
+add its catalog index to `allowed` and pin `Main/visibilityOutput` there.
+This capture exercises export placement. The optical fixture runs the
+compute passes on the assigned devices.
+
+Measure from `Begin` through commit with programs and backing prepared.
+Divide committed frames by their total duration for throughput. The
+reported critical path sums the aperture, diffraction and image intervals
+with both rays in serial mode or the longer ray in concurrent mode.
+Transfers, dispatch gaps and publication contribute to wall time.
+The intersection of the ray intervals measures host-observed overlap.
+Use the [separate timing experiment](#overlap-independent-passes) to verify device
+execution during host work. Per-owner budget peaks include staging charges.
+The RHI reports storage-epoch high-water marks for host metadata and
+logical resources. Neither figure measures physical VRAM.
+
 ## Owners and representations
 
 | Owner | Responsibility | Boundary |

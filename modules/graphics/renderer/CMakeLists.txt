@@ -773,15 +773,19 @@ endif()
 if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET luslc AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS) OR
     (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
-    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp)
+    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp
+        tests/graph_qualification_tests.cpp)
     target_compile_definitions(ludus_graph_transfer_device_tests PRIVATE
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
-    foreach(kernel IN ITEMS graph_visibility graph_output)
+    foreach(kernel IN ITEMS graph_visibility graph_output graph_aperture graph_ray)
         ludus_compile_shader(TARGET ludus_graph_transfer_device_tests NAME ${kernel}
             SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/${kernel}.lusl" COMPUTE ComputeMain)
     endforeach()
     add_test(NAME ludus_graph_frame_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-frame]")
     add_test(NAME ludus_graph_fork_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-fork]")
+    add_test(NAME ludus_graph_qualification_tests COMMAND ludus_graph_transfer_device_tests "[graph-qualification]")
+    set_tests_properties(ludus_graph_qualification_tests PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
     set_tests_properties(ludus_graph_frame_device_tests ludus_graph_fork_device_tests PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
