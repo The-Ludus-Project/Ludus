@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
 import editor_tool
@@ -973,6 +974,29 @@ class AutomaticCliRepairTests(unittest.TestCase):
         self.assertNotEqual(0, code)
         code, _, errors = self.setup_command("check", is_json=False)
         self.assertIn(f"'{spaced}'", errors)
+
+
+class WorldPlayerSelectionTests(unittest.TestCase):
+    """Automatic repair keeps a working engine, except a managed one that cannot package Worlds."""
+
+    def kept(self, *, profile="macos-clang-release", features=(), is_editor_owned=True):
+        pin = SimpleNamespace(state="current", installation="/store/engine", is_editor_owned=is_editor_owned, message="")
+        resolution = SimpleNamespace(identity=SimpleNamespace(features=list(features)))
+        with patch("ludus_tools.engine_pin.diagnose_engine_pin", return_value=pin), \
+             patch.object(setup, "resolve_project", return_value=SimpleNamespace(resolution=resolution)):
+            selected, reason = setup._resolve_automatic_selection(Path("game"), tooling_root=Path("tools"),
+                                                                  profile=profile, store=None)
+        self.assertEqual(selected is None, reason != "")
+        return selected is resolution
+
+    def test_a_managed_release_engine_without_the_player_is_replaced(self):
+        self.assertFalse(self.kept())
+        self.assertTrue(self.kept(features=["PlayableWorldRaster"]))
+
+    def test_other_selections_are_kept(self):
+        self.assertTrue(self.kept(is_editor_owned=False))  # The user chose this install.
+        self.assertTrue(self.kept(profile="macos-clang-development"))
+        self.assertTrue(self.kept(profile="linux-clang-release"))
 
 
 class PreparationRunnerTests(unittest.TestCase):

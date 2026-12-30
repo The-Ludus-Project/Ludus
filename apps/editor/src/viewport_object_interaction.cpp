@@ -559,6 +559,14 @@ void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
     mClimateWindLinesWorld = windLinesWorld;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetCameraFrustum(const QList<QList<math::Vector3>>& linesWorld)
+{
+    if (mCameraFrustum != linesWorld)
+    {
+        mCameraFrustum = linesWorld;
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetMapAreaOutlines(const QList<QRectF>& boundsPlan)
 {
     QList<ClimateOutline> outlines;
@@ -2648,13 +2656,16 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     outOverlay.ReadoutText.clear();
     outOverlay.FramePixel = {};
     const QRectF framePixel = resolveFrame(outerFramePixel);
-    if (mSelected.isEmpty() == true && (mClimateOutlines.isEmpty() == false || mMapAreaOutlines.isEmpty() == false) &&
+    if (mSelected.isEmpty() == true &&
+        (mCameraFrustum.isEmpty() == false || mClimateOutlines.isEmpty() == false ||
+         mMapAreaOutlines.isEmpty() == false) &&
         describe(framePixel, mWorldToClip) == true &&
         outOverlay.OutlineLinesPixel.TryEnsureCapacity(MAX_OUTLINE_LINES) == true)
     {
-        // Without a selection only the Environment tool's climate outlines and the map areas are drawn.
+        // World overlays remain visible without a selection.
         mFramePixel = framePixel;
         outOverlay.FramePixel = framePixel;
+        appendLines(mCameraFrustum, math::Affine3::Identity(), outOverlay);
         appendClimateOutlines(outOverlay);
         return;
     }
@@ -2766,6 +2777,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     {
         appendPlaneGeometry(plane, outOverlay);
     }
+    appendLines(mCameraFrustum, math::Affine3::Identity(), outOverlay);
     appendTerrainFootprint(outOverlay);
     appendClimateOutlines(outOverlay);
     appendTerrainProbe(outOverlay);

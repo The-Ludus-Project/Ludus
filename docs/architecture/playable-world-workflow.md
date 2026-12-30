@@ -185,8 +185,23 @@ app from its own window. A fixed camera and additional control schemes can join
 the same start, session, behavior and package contracts as they qualify.
 
 For a built-in Raster World on macOS, use a saved version-2 project and choose
-**Release → Package Release → macos-world-release**. Select a macOS Release SDK
-with `PlayableWorldRaster`. A World with Interact Behavior also needs the SDK's
+**Release → Package Release → macos-world-release**. The package needs a macOS
+Release SDK with `PlayableWorldRaster`. **New Project** selects a Development SDK
+only, so prepare a Release one before the first package. The first run builds
+the engine.
+
+```sh
+ludus project repair /path/to/MyRoom --tools /path/to/Ludus --profile macos-clang-release
+```
+
+This saves the Release SDK in the project's local settings and keeps the
+Development one. Leave **SDK** empty in the dialog to use it, or enter another
+Release SDK's folder. If `ludus` is not installed, see
+[Equivalent CLI creation](../wiki/getting-started/first-project.md#equivalent-cli-creation).
+[#4655](https://github.com/The-Ludus-Project/Ludus/issues/4655) tracks preparing
+it from the dialog.
+
+A World with Interact Behavior also needs the SDK's
 optional Behavior provider. The dialog shows the saved Starting World and
 spawn from Play Settings. **Save and Continue** writes pending edits for that
 World and the open script before preparing the package. **Cancel** keeps the
@@ -199,11 +214,32 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. From the first controllable frame, its window title names
-the movement, jump and mouse look keys. The player also logs them, but Release
-SDKs compile those Info lines out by default. `build-info.json` records the SDK
+project source tree. Its application menu shows the project's name. From the
+first controllable frame, its window title names the movement, jump and mouse
+look keys. The player also logs them, but Release SDKs compile those Info lines
+out by default. macOS keeps an app's preferences under its bundle identifier,
+which Release derives from the project's name (`org.ludus.game.courtyard` for a
+project named `courtyard`), so two games stay separate. Renaming the project
+makes the next package a new app to macOS. `build-info.json` records the SDK
 and target identities, World and start digests, and the exact runtime snapshot
 digest.
+
+**Tell the recipient how to open it.** The app is not notarized by Apple, so
+macOS blocks a downloaded copy the first time it is opened. The archive is
+not damaged. Send these steps with it, for someone who knows and trusts you:
+
+1. Extract `game.zip`, open **Ludus World.app** once and dismiss the warning.
+2. Open **System Settings → Privacy & Security**, scroll to **Security** and
+   click **Open Anyway**. The button stays for about an hour after the attempt.
+3. Confirm with the Mac's login password. Later launches open normally.
+
+From macOS 15, Control-clicking the app no longer skips this check. A Mac managed
+by a company or school may not offer the button. Apple describes the steps in
+[Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)
+and the change in
+[Updates to runtime protection in macOS Sequoia](https://developer.apple.com/news/?id=saqachfa).
+[#4685](https://github.com/The-Ludus-Project/Ludus/issues/4685) tracks signed
+and notarized packages, which open without this.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.

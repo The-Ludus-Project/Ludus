@@ -53,6 +53,8 @@ With a saved version-2 project and a first-person Raster start, choose
 uses the saved Starting World and the SDK's built-in player. A project CMake
 target or `ludus.release.json` is unnecessary for this profile. Select a Release
 SDK with `PlayableWorldRaster` and include `Behavior` if the World binds Luau.
+A new project has no Release SDK until you
+[prepare one](../architecture/playable-world-workflow.md#hand-the-app-to-someone).
 To use the same operation from the command line, supply the absolute path to
 the macOS Editor executable that prepares the World.
 

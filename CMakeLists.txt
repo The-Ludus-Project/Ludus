@@ -915,6 +915,8 @@ foreach(_component
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
+ludus_sdk_register_component(FoliageCook)
+ludus_sdk_register_feature(FoliageCook)
 # Audio configuration and the engine schema catalog (configuration C4), kept
 # apart from the shared list above.
 foreach(_component AudioConfiguration RuntimeConfigurationSchemas)

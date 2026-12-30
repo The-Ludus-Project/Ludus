@@ -43,6 +43,7 @@ enum class PlantMaterial : foundation::uint8
     Leaves,
     Needles,
     Blades,
+    Stone,
 };
 
 /// Card and trunk builder. Every card is written once per side, so it shows from both. The two sides share normals
@@ -82,6 +83,30 @@ public:
     {
         appendCardSide(centre, right, up, normalOrigin);
         appendCardSide(centre, right * -1.0F, up, normalOrigin);
+    }
+    /// An asymmetric ring with two caps. The lower cap sinks into the support triangle.
+    void AppendStone(float32 radius, uint32 sides)
+    {
+        constexpr float32 HEIGHT = 0.72F;
+        constexpr float32 DEPTH = 0.42F;
+        constexpr float32 FLATTEN = 0.76F;
+        constexpr float32 OFFSET = 0.18F;
+        const float32 peakX = OFFSET * radius;
+        const math::Vector3 peak{peakX, HEIGHT * radius, 0};
+        append(peak, {0, 1, 0}, {0.5F, 0.5F});
+        append({0, -DEPTH * radius, 0}, {0, -1, 0}, {0.5F, 0.5F});
+        for (uint32 side = 0; side < sides; ++side)
+        {
+            const float32 angle = 2 * math::kPiF * static_cast<float32>(side) / static_cast<float32>(sides);
+            const math::Vector3 direction{math::Cos(angle), 0, math::Sin(angle)};
+            const float32 width = (side % 2 == 0 ? 1.0F : 1.0F - OFFSET) * radius;
+            append({direction.X * width, 0, direction.Z * width * FLATTEN},
+                   direction,
+                   {0.5F + direction.X * 0.5F, 0.5F + direction.Z * 0.5F});
+            const uint32 next = (side + 1) % sides + 2;
+            appendTriangle(0, next, side + 2);
+            appendTriangle(1, side + 2, next);
+        }
     }
     [[nodiscard]] PreviewMesh Take()
     {
@@ -405,6 +430,25 @@ struct CrownShape final
             MakeCrossedCards(QStringLiteral("foliage-grass-lod"), 1, GRASS_HALF_WIDTH_METRES, GRASS_HEIGHT_METRES),
         .LodPixels = GRASS_LOD_PIXELS,
     });
+    constexpr int32 STONE_GREY = 132;
+    constexpr float32 STONE_ROUGHNESS = 0.88F;
+    QImage stone(1, 1, QImage::Format_RGBA8888);
+    stone.fill(QColor(STONE_GREY, STONE_GREY, STONE_GREY));
+    assets.Materials.append({QStringLiteral("foliage-stone"), stone, false, 0, STONE_ROUGHNESS});
+    const auto appendStone = [&](uint64 key, const QString& id, float32 radius) {
+        constexpr uint32 SIDES = 9;
+        constexpr uint32 COARSE_SIDES = 4;
+        PlantMesh fine(id);
+        PlantMesh coarse(id + QStringLiteral("-lod"));
+        fine.AppendStone(radius, SIDES);
+        coarse.AppendStone(radius, COARSE_SIDES);
+        assets.Parts.append(
+            {key, static_cast<int32>(PlantMaterial::Stone), fine.Take(), coarse.Take(), SHRUB_LOD_PIXELS});
+    };
+    constexpr float32 ROCK_RADIUS_METRES = 0.65F;
+    constexpr float32 SCREE_RADIUS_METRES = 0.16F;
+    appendStone(foliage_species::ROCK, QStringLiteral("foliage-rock"), ROCK_RADIUS_METRES);
+    appendStone(foliage_species::SCREE, QStringLiteral("foliage-scree"), SCREE_RADIUS_METRES);
     return assets;
 }
 } // namespace
@@ -472,6 +516,36 @@ const QList<WorldFoliageSpecies>& GetWorldFoliageSpecies()
             .SlotsPerCell = 16,
             .DefaultDensity = 6,
             .DefaultMaximumRise = 0.8F,
+        },
+        {
+            .Key = foliage_species::ROCK,
+            .Name = QStringLiteral("Outcrop rock"),
+            .ExclusionClass = TREE_CLASS,
+            .ExclusionRadiusMetres = 0.65F,
+            .BoundsRadiusMetres = 0.7F,
+            .MinimumScale = 0.7F,
+            .MaximumScale = 1.4F,
+            .IsAlignedToTerrain = true,
+            .CellMetres = 2,
+            .SlotsPerCell = 2,
+            .DefaultDensity = 0.18F,
+            .DefaultMaximumRise = 4,
+        },
+        {
+            .Key = foliage_species::SCREE,
+            .Name = QStringLiteral("Scree"),
+            .Stratum = 2,
+            .ExclusionClass = TREE_CLASS,
+            .ExclusionRadiusMetres = 0.16F,
+            .BoundsRadiusMetres = 0.2F,
+            .MinimumScale = 0.5F,
+            .MaximumScale = 1.4F,
+            .IsAlignedToTerrain = true,
+            .IsCosmetic = true,
+            .CellMetres = 1,
+            .SlotsPerCell = 4,
+            .DefaultDensity = 2,
+            .DefaultMaximumRise = 2,
         },
     };
     return SPECIES;

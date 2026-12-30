@@ -241,10 +241,39 @@ LUDUS_STAIRCASE2_CLEAR_GLASS_EXPORT="$PWD/out/staircase2-clear-glass" \
   out/build/linux-clang-development/apps/editor/ludus_editor_tests '[.staircase2-clear-glass]'
 ```
 
-Configure this example against an installed SDK with
-`-DLUDUS_SCENE_CLEAR_GLASS_TRIAL=ON`, using the same preset and shader inputs as
-the reference capture below. Build target `clear_glass_scene` and install that
-build into a clean package destination. Copy the Editor-exported `scene.luscn`
+Use an HDR-capable Vulkan or Metal adapter. The installed renderer must contain
+the glass shaders. If the Default graph draws the baseline and then rejects
+glass, check the SDK build first. Minimal builds and older Linux archives omit
+the pass. Compiling the example's graph alone cannot add it.
+
+For a local Linux SDK, after the [native setup](../development/building.md),
+run these commands at the repository root. On macOS use
+`macos-clang-development` and omit the validator argument.
+
+```bash
+./scripts/shader-probe bootstrap
+./scripts/bootstrap-spirv-cross
+preset=linux-clang-development
+out/host-tools/venv/bin/cmake --preset "$preset" \
+  -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+  -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross" \
+  -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val"
+./scripts/install-sdk "$preset"
+```
+
+Set the [consumer environment](#prepare-the-sdk-and-tools) for the installed
+SDK. From `examples/reference-scene`, select the matching preset and build the
+opt-in target. The test installs the package in a temporary directory, runs the
+overlap fixture and checks the transmitted edge and attachment bytes.
+
+```bash
+cmake --fresh --preset "$preset" -DLUDUS_SCENE_CLEAR_GLASS_TRIAL=ON
+cmake --build --preset "$preset" --target clear_glass_scene
+ctest --preset "$preset" -R '^scene_clear_glass_overlap$' -V
+cmake --install "out/build/$preset" --prefix "$PWD/out/glass-package"
+```
+
+Use a fresh package directory for each capture. Copy the Editor-exported `scene.luscn`
 beside the executable and packaged `default.lurgrt`, then launch
 `./clear_glass_scene` from that directory on Metal or Vulkan. The app renders the
 saved World camera twice at 640 × 360, saves `baseline.rgba` and `glass.rgba`
@@ -254,7 +283,39 @@ paired pane test `[clear-glass]` disables tone mapping and compares the linear
 pixels separately from those display captures. To measure the same overlapping panes
 from the packaged executable, run `./clear_glass_scene --overlap-pane` in a
 separate copy of the package. This uses the pane test's oblique view and needs
-only the packaged graph.
+only the packaged graph. Both modes write `measurements.json` alongside the
+images, including in Release builds with informational logging disabled.
+Each configuration runs three warm frames. A median requires eleven timed
+frames. A `null` median means the sample is incomplete. Subtract the baseline
+from the trial for GPU nanoseconds and logical attachment bytes. The
+`hasPassTimestamps` flag records whether the first warm frame admitted
+per-pass queries. Frame timing uses a separate probe.
+
+### Check the packaged overlap
+
+The fixture views two 0.45 m panes at 60° against a green step. The back pane
+covers only part of the front one. The opaque baseline hides the step. With
+glass enabled the first bright column is 283, about 0.10 pixels from the
+single-slab prediction of 283.10. Both draws sample the same pre-glass image,
+so the rear pane contributes no further displacement. The
+[linear reference comparison](../architecture/renderer-systems.md#clear-glass-raster-trial)
+shows why that matters.
+
+| Opaque baseline | Glass trial |
+| --- | --- |
+| ![Opaque red pane hides the backplate](images/clear-glass-baseline.png) | ![Green backplate edge shifted left of centre](images/clear-glass-trial.png) |
+
+The Linux Development SDK built from `fadbb3364` with offline shaders ran on
+Intel UHD Graphics 620 Vulkan at 640 × 360. The captures above come from the
+standalone run. The machine was also compiling code during both runs.
+
+| Run | Opaque median | Glass median | Difference | Added attachment bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Temporary CTest install | 25.106 ms | 28.506 ms | +3.400 ms | 2,764,800 |
+| Standalone install | 25.197 ms | 27.694 ms | +2.497 ms | 2,764,800 |
+
+Keep the trial opt-in. The [physical Metal run](https://github.com/The-Ludus-Project/Ludus/issues/4668)
+and an authored tolerance for overlap and offscreen fallback remain open.
 
 ## Prepare the SDK and tools
 

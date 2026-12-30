@@ -132,8 +132,14 @@ QTableWidget* MakeRegionGrid(QWidget& inoutParent)
     {
         grid->setVerticalHeaderItem(row, new QTableWidgetItem(QString::number(row)));
     }
-    grid->verticalHeader()->setMinimumSectionSize(grid->fontMetrics().height() + ROW_PADDING);
+    const int rowHeight = grid->fontMetrics().height() + ROW_PADDING;
+    grid->verticalHeader()->setMinimumSectionSize(rowHeight);
     grid->verticalHeader()->show();
+    // The window grows for a taller or wider font, so no row needs scrolling and no scroll bar covers one.
+    const QHeaderView& columns = *grid->horizontalHeader();
+    const int frame = 2 * grid->frameWidth();
+    grid->setMinimumSize(COLUMNS * columns.minimumSectionSize() + grid->verticalHeader()->sizeHint().width() + frame,
+                         TILE_EDGE * rowHeight + columns.sizeHint().height() + frame);
     return grid;
 }
 

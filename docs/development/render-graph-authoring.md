@@ -13191,6 +13191,19 @@ submitted triangles per frame; a single larger face is drawn alone. Undrawn face
 as unoccluded, and `RenderGraphReport::PendingMeshLightShadowFaces` counts the faces
 still to draw. A face draws every triangle of each mesh its frustum and its caster's
 range reach, so a scene of large meshes completes its faces over many frames.
+
+A host that shows or captures a still scene must keep calling `Render` while
+`RenderGraph::HasPendingShadowMaps()` is true. Otherwise some lights stay unshadowed.
+The query covers the directional and sky visibility maps as well as the cube faces. It
+turns false when every map is drawn, and also after a frame that draws no missing map:
+a map with more draws than one frame allows never fits, so more frames would not help.
+`PendingMeshLightShadowFaces` then stays above zero. The World viewport, its raster
+captures and the browser viewport follow this rule and stop drawing afterwards, so a
+still viewport can show shadows filling in over its first frames. A graph paused for
+debugging draws one frame per step. The player renders continuously and needs no check.
+
+![A cube under 48 lights in a still viewport and a one-frame capture. Without the rule both miss part of the shadow; with it both show the same complete shadow.](../assets/renderer/shadow-completion.png)
+
 Camera-only updates reuse the atlas, and masked materials cast through their
 alpha-tested shadow pipeline. The atlas takes the resolve's material base-colour
 slot, which the resolve never samples; the caster table follows the culling grid,

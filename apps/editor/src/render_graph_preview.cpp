@@ -833,6 +833,8 @@ struct RenderGraphPreview::State final
     bool IsCopyingDisplay = false;
     bool HasGpuFrame = false;
     bool HasPendingPreparation = false;
+    /// The latest Tick may draw: the output is visible and no capture owns the device.
+    bool CanSubmitFrames = false;
     GraphViewportStatistics Statistics;
     /// Submission-to-presentation time of the active generation's frames; see SlowFramesDetected.
     ViewportSlowFrameMonitor SlowFrames;
@@ -850,6 +852,10 @@ struct RenderGraphPreview::State final
     uint64 ReadingOutputRevision = 0;
     uint64 FailedOutputGeneration = 0;
     uint64 FailedOutputRevision = 0;
+    [[nodiscard]] LUDUS_INLINE bool HasFailedOutput(uint64 generation, uint64 revision) const noexcept
+    {
+        return FailedOutputGeneration == generation && FailedOutputRevision == revision;
+    }
     rhi::DeviceHandle Device{};
     rhi::SurfaceHandle Surface{};
     bool IsAttached = false;
@@ -2495,8 +2501,18 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
             (state.HasPendingPreparation == true ||
              (state.IsAttached == true && state.IsFrozen == false && state.HasFailedWorldData == false &&
               (state.WorldData.HasPendingWork() == true || state.IsAwaitingWorldData() == true)) ||
+             (state.CanSubmitFrames == true && state.IsFrozen == false && state.IsResizeRejected == false &&
+              state.HasMismatchedWorldData == false && HasPendingShadowMaps() == true) ||
              candidate == renderer::RenderGraphCandidateState::Preparing ||
              (candidate == renderer::RenderGraphCandidateState::NeedsUpdate && state.HasExtraction == true)));
+}
+bool RenderGraphPreview::HasPendingShadowMaps() const noexcept
+{
+    const State& state = *mState;
+    const renderer::RenderGraph* activeOrNull = mState->Activation.GetActiveOrNull();
+    return activeOrNull != nullptr && activeOrNull->HasPendingShadowMaps() == true &&
+           state.HasFailedOutput(state.Activation.GetReport().ActiveGeneration,
+                                 activeOrNull->GetDrawableSceneRevision()) == false;
 }
 bool RenderGraphPreview::HasGpuFrame() const noexcept
 {
@@ -2525,6 +2541,7 @@ void RenderGraphPreview::Tick(float64 preparationMilliseconds, RenderGraphPrevie
           (state.Extraction.Revision != mPresentedRevision || state.Session != mPresentedSession)));
     QElapsedTimer timer;
     timer.start();
+    state.CanSubmitFrames = work == RenderGraphPreviewWork::Render;
     state.HasCompletedStatisticsFrame = false;
     // An open graph frame belongs to the graph, which closes it in tick() before other device work.
     if (state.IsAttached == true && state.HasOpenSubmission == false)
@@ -2686,7 +2703,8 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
                 .Generation = state.RenderedGeneration,
                 .Revision = state.RenderedRevision,
                 .Samples = activeOrNull->GetSubmittedRaySamples(),
-                .IsAccumulationComplete = activeOrNull->HasPendingSamples() == false,
+                .IsAccumulationComplete =
+                    activeOrNull->HasPendingSamples() == false && activeOrNull->HasPendingShadowMaps() == false,
             };
         }
         format::Resource description;
@@ -3377,12 +3395,10 @@ void RenderGraphPreview::advance(bool shouldSubmitFrame)
     {
         return;
     }
-    if (state.IsFrozen == true ||
-        (state.FailedOutputGeneration == report.ActiveGeneration && state.FailedOutputRevision == drawable) ||
-        drawable == 0 ||
+    if (state.IsFrozen == true || state.HasFailedOutput(report.ActiveGeneration, drawable) == true || drawable == 0 ||
         (state.HasStepRequest == false && mPresentedSession == state.Session &&
          report.ActiveGeneration == mPresentedGeneration && drawable == mPresentedRevision &&
-         activeOrNull->HasPendingSamples() == false))
+         activeOrNull->HasPendingSamples() == false && HasPendingShadowMaps() == false))
     {
         return;
     }
@@ -3417,6 +3433,13 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     state.FinishStep();
     if (IsAccepted(rendered) == false)
     {
+        if (generation == mPresentedGeneration && drawableRevision == mPresentedRevision &&
+            inoutGraph.HasPendingSamples() == false)
+        {
+            // Only missing shadow maps asked for this frame, so the shown one stays rather than retry it every tick.
+            state.FailedOutputGeneration = generation;
+            state.FailedOutputRevision = drawableRevision;
+        }
         state.Trace.Cancel("render submission rejected");
         const renderer::RenderGraphExecutionReport rejected = inoutGraph.GetExecutionReport();
         if (state.Execution != renderer::RenderGraphExecution::Direct && rejected.Execution == state.Execution &&

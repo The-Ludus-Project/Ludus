@@ -73,6 +73,24 @@
       ]
     },
     {
+      "pattern": "^ludus_render_graph_cpu_parity_float64$",
+      "capabilities": [
+        "shader-float64"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_cpu_parity_raster$",
+      "capabilities": [
+        "portable-raster"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_cpu_parity_(starter|virtual-detector|history)$",
+      "capabilities": [
+        "compute-storage"
+      ]
+    },
+    {
       "pattern": "^ludus_rhi_vulkan_dual_driver_selection$",
       "capabilities": [
         "dual-driver-selection"
