@@ -446,6 +446,100 @@ LLVM contributors, [MSF](https://llvm.org/docs/PDB/MsfFile.html) and
 Their loader, identity and deployment contracts inform these checks; no
 third-party parser or deployment implementation is copied into the packager.
 
+### Record a clean Windows run
+
+Start [D8 acceptance](https://github.com/The-Ludus-Project/Ludus/issues/1274)
+after [D7](https://github.com/The-Ludus-Project/Ludus/issues/1273) qualifies the
+physical adapter and profiles. Keep the D7 report and full SDK commit. Use
+`create` and `verify` above on the Windows release workstation for each public
+SDK, game and Editor archive and the previous game release. Authenticate the
+expected digests through the release channel. Keep each `distribution.json`,
+the signature verification log and the signed archives beside the review records.
+
+Prepare a resettable Windows x64 image with Python 3.10+ for observation.
+Record the image ID and installed runtime versions. Check installed programs,
+environment and disks for Visual Studio, Windows SDK, Qt, Ludus, shader tools
+and previous installs. Disconnect build shares. Transfer only the standalone
+[recorder](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/windows/record_clean_release.py),
+trusted archives and fixtures to local storage. The recorder checks PATH and
+asks the operator to confirm isolation. It uses standard Python without SignTool.
+
+Use a fresh clone for each payload. The example uses PowerShell variables for
+the snapshot ID, runtime versions and authenticated digests. Run the recorder
+before extraction. At its prompt use a second window to extract the ZIP into
+the **new** directory it names. The recorder compares the extracted tree,
+including symbols and notices, with the original inventory before launch.
+
+```powershell
+python record_clean_release.py --archive game.zip --sha256 $gameHash --root C:\D8 --snapshot $image --clone game-fresh --runtime $runtime --output fresh.json
+```
+
+Install any bundled prerequisite and record the actual version. Select the SDK
+prefix and inspect the installed components and offline docs. For the game,
+check the authored raster pass below. For the Editor, reopen an authored project,
+edit a shader and observe the worker rebuild. Exercise a missing asset in a
+disposable copy and record the diagnostic and repair. Enter a short launch
+result with a log reference or the reason the launch remains pending.
+
+Use a separate clone of that same image for the game upgrade. Supply a dedicated
+fixture outside both version directories. At the first extraction prompt,
+extract the previous ZIP and press Enter for verification. Then populate
+`C:\Fixture\projects`, `saves` and `settings` with nonempty, stable authored
+files used by the game. Exclude caches and logs. Close the app before each
+measurement. Follow the prompts to extract the candidate beside the old
+version, check that it reads the same data, roll back and remove only the
+candidate. The recorder never performs those operations itself.
+
+```powershell
+python record_clean_release.py --archive game.zip --sha256 $gameHash --root C:\D8 --snapshot $image --clone game-upgrade --runtime $runtime --output upgrade.json --previous previous.zip --previous-sha256 $oldHash --fixture C:\Fixture
+```
+
+### Review one release pair
+
+On the release workstation use a separate output file per payload. Supply
+`--fresh` from the corresponding clone and the full D7 SDK revision. For the
+game, supply both upgrade inputs. For the Editor use its Qt trace. The SDK
+needs only the common arguments.
+
+```powershell
+python scripts/package-windows review game.zip --signtool $signTool --d7-revision $commit --fresh fresh.json --previous previous.zip --upgrade upgrade.json --trace raster.json --output game-review.json
+python scripts/package-windows review editor.zip --signtool $signTool --d7-revision $commit --fresh editor-fresh.json --trace qt.json --output editor-review.json
+python scripts/package-windows review sdk.zip --signtool $signTool --d7-revision $commit --fresh sdk-fresh.json --output sdk-review.json
+```
+
+Use UTF-8 JSON objects with these string fields. Use lowercase SHA-256 digests
+and paths relative to `payload/`. Take the expected values from independently
+reviewed staging inputs before inspecting the candidate.
+
+- **raster.json** records `pass`, `expectedOutput`, `stagingInput` (reference to
+  the signed DXIL cook and reflection record), `dxil`, `dxilSha256`,
+  `reflection` and `reflectionSha256`. For embedded artifacts identify the
+  final containing file and its digest in both pairs and retain the build
+  mapping. Review checks carrier bytes. The
+  [cook](../architecture/windows-direct3d12.md#dxil-artifacts) checks the
+  container. Game packaging rejects known Slang, DXC, validator and worker
+  binaries. Inspect the inventory for renamed or additional development tools.
+- **qt.json** records `version`, `stagingInput` (reference to the exact Qt
+  deployment inventory), `pluginSha256` for the staged `platforms/qwindows.dll`,
+  `notice` and `noticeSha256` from that version. In a disposable spec substitute
+  a different existing license for this dependency. Ordinary packaging checks
+  that the file exists. Review must reject the mapping. Restore the correct
+  spec and repeat with the corrected archive and its own fresh extraction.
+
+Review rechecks signatures, loader dependencies, inventory and PDBs. Retain the
+issue link, D7 revision, image and symbol hashes, GUIDs and ages, archive pair,
+clone observations and per-directory hashes together. Try the earlier passing
+upgrade record with a rebuilt game bearing the same version label and a new
+hash. Review must reject it even with a new fresh launch. Repeat the upgrade
+for the exact pair. An unchanged fixture proves byte preservation only.
+
+Keep graphics launch pending in guests without hardware. Run the identical
+archive on the qualified clean physical host. Attach the archive SHA-256,
+Windows build, PCI ID, driver, pass name, expected and observed pixels or
+captioned capture, and separate Editor worker evidence to the issue. Review
+cannot verify the operator's observations, staging provenance, publisher or
+timestamp policy, or certify D7. It leaves qualification pending.
+
 ### Qualify delivery of an imported glTF scene
 
 The native macOS qualification uses the CC0 glTF maps fixture. The independent

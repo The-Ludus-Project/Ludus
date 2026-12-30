@@ -1,6 +1,8 @@
 """Windows Release archive, loader, symbol and portable upgrade regressions."""
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -13,13 +15,18 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from ludus_tools import windows_distribution as distribution
+from ludus_tools import windows_distribution as distribution, windows_evidence
 from ludus_tools.errors import ToolingError
 from ludus_tools.windows_binary import inspect_image, inspect_pdb, MSF_MAGIC
 from test_ludus_tools import _manifest_json
 
 GUID = bytes(range(16))
 ROOT = Path(__file__).resolve().parents[2]
+
+
+SPEC = importlib.util.spec_from_file_location("record_clean_release", ROOT / "tests/sdk_consumer/windows/record_clean_release.py")
+guest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(guest)
 
 
 def make_image(path, imports=(), *, age=1, is_dll=False, delay=False):
@@ -262,6 +269,175 @@ class WindowsDistributionTests(unittest.TestCase):
         self.assertTrue(old.is_dir())
         with self.assertRaisesRegex(ToolingError, "destination exists"):
             self.create("v1")
+
+    def test_game_omits_shader_toolchain_even_when_dependency_has_a_license(self):
+        for name in ("Slang-compiler.dll", "slang-glslang.dll", "slang.dll", "slangc.exe",
+                     "DxCompiler.dll", "DXIL.dll", "dxc.exe", "ludus-shader-worker.exe"):
+            with self.subTest(name=name):
+                path = "extras/" + name
+                make_image(self.payload / path, is_dll=name.lower().endswith(".dll"))
+                self.spec["dependencies"] = [{"name": "tool", "version": "1",
+                                              "license": "LICENSE.txt", "files": [path]}]
+                with self.assertRaisesRegex(ToolingError, "Ship cooked DXIL"):
+                    self.create()
+                (self.payload / path).unlink()
+
+    def test_guest_rejects_missing_data_and_untrusted_archive(self):
+        for name in ("projects", "saves", "settings"):
+            (self.root / name).mkdir()
+            (self.root / name / "fixture").write_bytes(b"user")
+        before = guest.fixture_digests(self.root)
+        save = self.root / "saves/fixture"
+        save.write_bytes(b"edit")
+        self.assertNotEqual(before["saves"], guest.fixture_digests(self.root)["saves"])
+        save.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "nonempty saves"):
+            guest.fixture_digests(self.root)
+        archive = self.create() / "windows.zip"
+        with self.assertRaisesRegex(ValueError, "Wrong archive"):
+            guest.check_install(archive, "a" * 64, self.root)
+        with self.assertRaisesRegex(ValueError, "public archive"):
+            guest.check_install(archive, distribution.file_digest(archive), self.root)
+
+    def prepare_review(self):
+        identity = json.loads(self.manifest.read_text())
+        identity["source_revision"] = "a" * 40
+        self.manifest.write_text(json.dumps(identity))
+        self.spec["channel"] = "public"
+        return argparse.Namespace(d7_revision=identity["source_revision"], signtool="test-only",
+                                  fresh=self.root / "fresh.json", previous=None, upgrade=None, trace=None)
+
+    def capture(self, args, *, upgrade=False):
+        root = self.root / ("second" if upgrade else "first")
+        fixture = self.root / "fixture"
+        previous = args.previous if upgrade else None
+        control = argparse.Namespace(root=root, archive=args.archive, sha256=distribution.file_digest(args.archive),
+                                     snapshot="pristine", clone=root.name, runtime="14.44", fixture=fixture,
+                                     previous=previous, previous_sha256=distribution.file_digest(previous) if previous else None)
+
+        def operator(prompt):
+            if prompt.startswith("Confirm"):
+                return "clean"
+            if prompt.startswith("Extract the previous"):
+                with zipfile.ZipFile(previous) as package:
+                    package.extractall(root / "previous")
+            if prompt.startswith("Seed the external"):
+                for name in ("projects", "saves", "settings"):
+                    (fixture / name).mkdir(parents=True)
+                    (fixture / name / "authored").write_bytes(b"authored bytes")
+            if prompt.startswith("Extract the exact"):
+                with zipfile.ZipFile(args.archive) as package:
+                    package.extractall(root / "candidate")
+            if prompt.startswith("Remove only"):
+                shutil.rmtree(root / "candidate")
+            return "pending physical launch"
+
+        with patch.object(guest.sys, "platform", "win32"), patch.object(guest.platform, "machine", return_value="AMD64"), \
+                patch.object(guest.shutil, "which", return_value=None):
+            run = guest.record(control, operator)
+        (args.upgrade if upgrade else args.fresh).write_text(json.dumps(run))
+        return run
+
+    @patch.object(distribution, "_verify_signature")
+    def test_upgrade_binds_exact_pair_and_all_data_phases(self, verify_signature):
+        args = self.prepare_review()
+        args.previous = self.create("old") / "windows.zip"
+        (self.payload / "pass.dxil").write_bytes(b"fixture cook")
+        (self.payload / "pass.json").write_text("fixture reflection")
+        args.trace = self.root / "cook.json"
+        trace = {"pass": "tint", "stagingInput": "test build record", "expectedOutput": "red",
+                 "dxil": "pass.dxil", "reflection": "pass.json"}
+        for key in ("dxil", "reflection"):
+            trace[key + "Sha256"] = distribution.file_digest(self.payload / trace[key])
+        args.trace.write_text(json.dumps(trace))
+        args.archive = self.create("new") / "windows.zip"
+        args.upgrade = self.root / "upgrade.json"
+        fresh = self.capture(args)
+        run = self.capture(args, upgrade=True)
+        result = windows_evidence.review(args)
+        self.assertTrue(verify_signature.called)
+        self.assertEqual(result["candidate"]["symbols"][0]["guid"], GUID.hex())
+        self.assertEqual(result["candidate"]["version"], result["upgrade"]["previous"]["version"])
+        self.assertEqual(result["qualification"], "pending-clean-machine-and-D7-acceptance")
+        self.assertEqual(result["upgrade"]["run"]["launch"], "pending physical launch")
+
+        for key in ("afterUpgrade", "afterRollback", "afterRemoval"):
+            changed = {**run, key: {**run[key], "saves": "b" * 64}}
+            args.upgrade.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ToolingError, "saves"):
+                windows_evidence.review(args)
+        for key, value in (("clone", fresh["clone"]), ("snapshot", "different"), ("previousSha256", "c" * 64)):
+            args.upgrade.write_text(json.dumps({**run, key: value}))
+            with self.assertRaises(ToolingError):
+                windows_evidence.review(args)
+        args.upgrade.write_text(json.dumps(fresh))
+        with self.assertRaisesRegex(ToolingError, "upgrade run"):
+            windows_evidence.review(args)
+        args.upgrade.write_text(json.dumps(run))
+        args.trace.write_text(json.dumps({**trace, "reflectionSha256": "d" * 64}))
+        with self.assertRaisesRegex(ToolingError, "pass.json"):
+            windows_evidence.review(args)
+        args.trace.write_text(json.dumps(trace))
+        # Same human label and same image/PDB, only the rebuilt archive differs.
+        (self.payload / "NOTICE.txt").write_text("corrected notice")
+        args.archive = self.create("rebuilt") / "windows.zip"
+        with self.assertRaisesRegex(ToolingError, "SHA-256 differs"):
+            windows_evidence.review(args)
+        args.fresh.write_text(json.dumps({**fresh, "archiveSha256": distribution.file_digest(args.archive)}))
+        with self.assertRaisesRegex(ToolingError, "archive pair"):
+            windows_evidence.review(args)
+
+    @patch.object(distribution, "_verify_signature")
+    def test_qt_notice_is_independent_of_existing_file_and_owner(self, verify_signature):
+        args = self.prepare_review()
+        plugin = "bin/platforms/qwindows.dll"
+        make_image(self.payload / plugin, is_dll=True)
+        (self.payload / "bin/qt.conf").write_text("[Paths]\nPrefix=.\nPlugins=.\n")
+        (self.payload / "qt.txt").write_text("version-specific notice")
+        owner = {"name": "Qt", "version": "6.9", "license": "LICENSE.txt", "files": [plugin]}
+        self.spec.update(kind="editor", dependencies=[owner])
+        trace = {"stagingInput": "Qt staging inventory", "version": "6.9", "notice": "qt.txt",
+                 "noticeSha256": distribution.file_digest(self.payload / "qt.txt"),
+                 "pluginSha256": distribution.file_digest(self.payload / plugin)}
+        args.trace = self.root / "qt.json"
+        args.trace.write_text(json.dumps(trace))
+        # A real, unrelated license passes the original path and ownership checks.
+        args.archive = self.create("unrelated") / "windows.zip"
+        fresh = self.capture(args)
+        with self.assertRaisesRegex(ToolingError, "notice differs"):
+            windows_evidence.review(args)
+        owner["license"] = "qt.txt"
+        args.archive = self.create("corrected") / "windows.zip"
+        args.fresh.write_text(json.dumps({**fresh, "archiveSha256": distribution.file_digest(args.archive)}))
+        self.assertEqual(windows_evidence.review(args)["trace"]["plugin"], plugin)
+        for key, value in (("version", "6.8"), ("pluginSha256", "e" * 64), ("noticeSha256", "e" * 64)):
+            args.trace.write_text(json.dumps({**trace, key: value}))
+            with self.assertRaises(ToolingError):
+                windows_evidence.review(args)
+
+    @patch.object(distribution, "_verify_signature")
+    def test_public_sdk_review_and_extracted_bytes(self, verify_signature):
+        args = self.prepare_review()
+        (self.payload / "bin/game.exe").unlink()
+        installed = self.payload / "share/Ludus/LudusSdkManifest.json"
+        installed.parent.mkdir(parents=True)
+        shutil.copyfile(self.manifest, installed)
+        self.spec.update(kind="sdk", symbols={})
+        del self.spec["entryPoint"]
+        args.archive = self.create() / "windows.zip"
+        fresh = self.capture(args)
+        output = self.root / "report.json"
+        self.assertEqual(distribution.main(["review", str(args.archive), "--fresh", str(args.fresh),
+                                            "--d7-revision", args.d7_revision, "--signtool", "test-only",
+                                            "--output", str(output)]), 0)
+        self.assertEqual(json.loads(output.read_text())["candidate"]["kind"], "sdk")
+        args.d7_revision = "b" * 40
+        with self.assertRaisesRegex(ToolingError, "D7 revision"):
+            windows_evidence.review(args)
+        extracted = self.root / "first/candidate"
+        (extracted / "payload/NOTICE.txt").write_text("tampered")
+        with self.assertRaisesRegex(ValueError, "NOTICE"):
+            guest.check_install(args.archive, fresh["archiveSha256"], extracted)
 
     def test_output_inside_payload_is_rejected_before_copying(self):
         with self.assertRaisesRegex(ToolingError, "outside the installed payload"):

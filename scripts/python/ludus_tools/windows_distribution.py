@@ -24,6 +24,7 @@ from .release_model import canonical, fail, fields, payload_path, read_json, str
 from .windows_binary import inspect_image, inspect_pdb
 
 POLICY = "windows-x64-portable-release-1"
+PENDING_QUALIFICATION = "pending-clean-machine-and-D7-acceptance"
 # An explicit OS closure, never the producer's PATH or System32 inventory.
 SYSTEM_DLLS = frozenset((
     "advapi32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll",
@@ -144,6 +145,13 @@ def _validate_payload(root: Path, spec: dict, *, signtool=None) -> dict:
         fail("payload contains intermediate/debug files; keep PDBs in the symbol input", "InvalidPackage")
     if spec["kind"] != "sdk" and any(Path(path).suffix.lower() in (".h", ".hpp", ".lib") for path in paths):
         fail("player/editor payload contains SDK authoring files; install a runtime component", "InvalidPackage")
+    if spec["kind"] == "game":
+        for relative in sorted(paths):
+            name = Path(relative).name.casefold()
+            if (name in {"dxc.exe", "dxcompiler.dll", "dxil.dll", "ludus-shader-worker.exe"}
+                    or re.fullmatch(r"slang(?:c|[-_](?:compiler|glslang|llvm|rt|gfx))?\.(?:dll|exe)", name)):
+                fail(f"Remove shader development tool {relative} from the game. Ship cooked DXIL and reflection.",
+                     "InvalidPackage")
     _require_file(root, spec["license"])
     for relative in spec["requiredFiles"]:
         _require_file(root, relative)
@@ -326,7 +334,7 @@ def create_distribution(payload: Path, destination: Path, spec_path: Path, *, sd
                     "license": spec["license"], "requiredFiles": spec["requiredFiles"],
                     "sdk": asdict(sdk), "dependencies": spec["dependencies"], "symbols": symbols,
                     "systemLibraries": checked["systemLibraries"], "images": checked["images"],
-                    "qualification": "pending-clean-machine-and-D7-acceptance", "files": inventory_tree(root)}
+                    "qualification": PENDING_QUALIFICATION, "files": inventory_tree(root)}
         if "redistributable" in spec:
             manifest["redistributable"] = {key: spec["redistributable"][key] for key in ("sha256", "version", "license")}
         if spec["kind"] == "sdk":
@@ -440,12 +448,27 @@ def main(argv=None) -> int:
     verify = subparsers.add_parser("verify")
     verify.add_argument("archive", type=Path)
     verify.add_argument("--signtool")
+    review_parser = subparsers.add_parser("review", help="check clean-host observations against signed D8 archives")
+    review_parser.add_argument("archive", type=Path)
+    review_parser.add_argument("--signtool", required=True)
+    review_parser.add_argument("--d7-revision", required=True)
+    review_parser.add_argument("--fresh", type=Path, required=True)
+    review_parser.add_argument("--trace", type=Path)
+    review_parser.add_argument("--previous", type=Path)
+    review_parser.add_argument("--upgrade", type=Path)
+    review_parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     from .errors import ToolingError
     try:
         if args.operation == "create":
             print(create_distribution(args.payload, args.output, args.spec, sdk_manifest=args.sdk_manifest,
                                       docs=args.docs, signtool=args.signtool))
+        elif args.operation == "review":
+            from .windows_evidence import review
+            record = canonical(review(args))
+            with args.output.open("xb") as handle:
+                handle.write(record)
+            print("Archive and observation checks passed. Review D7, signing and physical launch evidence separately.")
         else:
             manifest = verify_distribution(args.archive, signtool=args.signtool)
             print(f"Verified {manifest['kind']} {manifest['version']}: {file_digest(args.archive)}")
