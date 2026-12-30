@@ -5172,6 +5172,7 @@ using RoutedCook = CachedSceneCook;
     }
     inoutCook.Report = std::move(imported.Report);
     inoutCook.Objects = std::move(imported.Objects);
+    inoutCook.MissingInputs = std::move(imported.MissingInputs);
     return true;
 }
 

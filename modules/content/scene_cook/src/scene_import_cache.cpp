@@ -7,8 +7,8 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/strings/static_string.hpp>
 
-#include <algorithm>
 #include <cstring>
+#include <ludus/foundation/containers/sort.hpp>
 
 namespace ludus::content::scene_cook
 {
@@ -47,7 +47,8 @@ constexpr std::string_view MANIFEST_FILE_NAME = "manifest.json";
 constexpr std::string_view LICENSE_FILE_NAME = "license.bin";
 constexpr std::string_view REPORT_FILE_NAME = "report.json";
 constexpr std::string_view OBJECTS_FILE_NAME = "objects.json";
-constexpr std::string_view OPTIONAL_LICENSE_FILES[] = {"LICENSE.txt", "LICENSE.md"};
+constexpr std::string_view PRIMARY_LICENSE_FILE = "LICENSE.txt";
+constexpr std::string_view SECONDARY_LICENSE_FILE = "LICENSE.md";
 constexpr usize LISTED_ITEM_SLACK_FACTOR = 4;
 constexpr usize MAX_LISTED_CACHE_ITEMS = DEFAULT_IMPORT_CACHE_MAX_ENTRIES * LISTED_ITEM_SLACK_FACTOR;
 constexpr usize MAX_LISTED_ORIGIN_ITEMS = DEFAULT_IMPORT_CACHE_MAX_ORIGINS * LISTED_ITEM_SLACK_FACTOR;
@@ -113,16 +114,26 @@ ResolveCacheRoot(const SceneImportCacheRequest& request, String& outRoot, Failur
     return ResolveNative(joined.GetView(), outRoot, inoutFailure);
 }
 
-[[nodiscard]] bool CopySortedUniqueStrings(std::span<const std::string_view> input,
+template <typename ElementType>
+[[nodiscard]] foundation::BorrowedView<const ElementType> MakeBorrowedView(const Array<ElementType>& values) noexcept
+{
+    return {values.GetData(), values.GetSize()};
+}
+
+[[nodiscard]] bool CopySortedUniqueStrings(foundation::BorrowedView<const std::string_view> input,
                                            Array<std::string_view>& outSorted,
                                            Failure& inoutFailure) noexcept
 {
     outSorted.Clear();
-    if (input.empty() == true)
+    if (input.IsValid() == false)
+    {
+        return inoutFailure.FailInvalid("Invalid string view extent");
+    }
+    if (input.IsEmpty() == true)
     {
         return true;
     }
-    if (outSorted.TryEnsureCapacity(input.size()) == false)
+    if (outSorted.TryEnsureCapacity(input.GetSize()) == false)
     {
         return inoutFailure.FailOutOfMemory();
     }
@@ -133,7 +144,9 @@ ResolveCacheRoot(const SceneImportCacheRequest& request, String& outRoot, Failur
             return inoutFailure.FailOutOfMemory();
         }
     }
-    std::sort(outSorted.GetData(), outSorted.GetData() + outSorted.GetSize());
+    foundation::Sort(outSorted.GetData(),
+                     outSorted.GetSize(),
+                     [](std::string_view left, std::string_view right) noexcept { return left < right; });
     usize writeIndex = 0;
     for (usize readIndex = 0; readIndex < outSorted.GetSize(); ++readIndex)
     {
@@ -243,19 +256,71 @@ struct EntryKeyContext final
     return true;
 }
 
-[[nodiscard]] bool CollectAbsentOptionalInputs(const JsonTree& manifestTree,
+[[nodiscard]] bool IsAbsentOnDisk(std::string_view sourceDirectory, std::string_view relativePath) noexcept
+{
+    if (IsEscapingPath(relativePath) == true)
+    {
+        return false;
+    }
+    String joined;
+    return Concatenate(joined, {sourceDirectory, "/", relativePath}) == true &&
+           DoesPathExist(joined.GetView()) == false;
+}
+
+[[nodiscard]] bool CollectAbsentOptionalInputs(std::string_view sourceDirectory,
+                                               const JsonTree& manifestTree,
                                                JsonIndex inputsNode,
+                                               foundation::BorrowedView<const String> missingInputs,
                                                JsonTree& inoutTargetTree,
                                                JsonIndex& outArrayNode,
                                                Failure& inoutFailure) noexcept
 {
-    const JsonIndex absent = inoutTargetTree.AddArray();
-    for (const std::string_view candidate : OPTIONAL_LICENSE_FILES)
+    if (missingInputs.IsValid() == false)
     {
-        if (manifestTree.GetMember(inputsNode, candidate) == NO_JSON_NODE)
+        return inoutFailure.FailInvalid("Invalid missing-input extent");
+    }
+    Array<std::string_view> candidates;
+    const bool hasPrimaryLicense = manifestTree.GetMember(inputsNode, PRIMARY_LICENSE_FILE) != NO_JSON_NODE;
+    const bool hasSecondaryLicense = manifestTree.GetMember(inputsNode, SECONDARY_LICENSE_FILE) != NO_JSON_NODE;
+    // Both routes prefer LICENSE.txt over LICENSE.md: when LICENSE.txt is selected, an unselected LICENSE.md
+    // must not invalidate cache hits. When LICENSE.md is selected, adding LICENSE.txt overrides it and must miss.
+    if (hasPrimaryLicense == false && IsAbsentOnDisk(sourceDirectory, PRIMARY_LICENSE_FILE) == true)
+    {
+        if (candidates.TryAdd(PRIMARY_LICENSE_FILE) == false)
         {
-            inoutTargetTree.Append(absent, inoutTargetTree.AddString(candidate));
+            return inoutFailure.FailOutOfMemory();
         }
+    }
+    if (hasPrimaryLicense == false && hasSecondaryLicense == false &&
+        IsAbsentOnDisk(sourceDirectory, SECONDARY_LICENSE_FILE) == true)
+    {
+        if (candidates.TryAdd(SECONDARY_LICENSE_FILE) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    for (const String& missing : missingInputs)
+    {
+        const std::string_view relative = missing.GetView();
+        if (relative.empty() == true || IsEscapingPath(relative) == true ||
+            manifestTree.GetMember(inputsNode, relative) != NO_JSON_NODE)
+        {
+            continue;
+        }
+        if (candidates.TryAdd(relative) == false)
+        {
+            return inoutFailure.FailOutOfMemory();
+        }
+    }
+    Array<std::string_view> sorted;
+    if (CopySortedUniqueStrings(MakeBorrowedView(candidates), sorted, inoutFailure) == false)
+    {
+        return false;
+    }
+    const JsonIndex absent = inoutTargetTree.AddArray();
+    for (const std::string_view item : sorted)
+    {
+        inoutTargetTree.Append(absent, inoutTargetTree.AddString(item));
     }
     if (inoutTargetTree.IsOk() == false)
     {
@@ -299,15 +364,19 @@ AreAbsentOptionalInputsMissing(std::string_view sourceDirectory, const JsonTree&
 
 [[nodiscard]] bool AreCanonicalJsonEqual(const JsonTree& tree,
                                          JsonIndex node,
-                                         std::span<const uint8> expectedCanonical,
+                                         foundation::BorrowedView<const uint8> expectedCanonical,
                                          Failure& inoutFailure) noexcept
 {
+    if (expectedCanonical.IsValid() == false)
+    {
+        return false;
+    }
     Array<uint8> actual;
     if (WriteCanonical(tree, node, actual, inoutFailure) == false)
     {
         return false;
     }
-    return AreBytesEqual(GetSpan(actual), expectedCanonical);
+    return AreBytesEqual(GetSpan(actual), {expectedCanonical.GetDataOrNull(), expectedCanonical.GetSize()});
 }
 
 [[nodiscard]] bool
@@ -349,11 +418,17 @@ SerializeObjects(const Array<ImportedObject>& objects, Array<uint8>& outBytes, F
     return WriteCanonical(tree, array, outBytes, inoutFailure);
 }
 
-[[nodiscard]] bool
-ParseObjects(std::span<const uint8> bytes, Array<ImportedObject>& outObjects, Failure& inoutFailure) noexcept
+[[nodiscard]] bool ParseObjects(foundation::BorrowedView<const uint8> bytes,
+                                Array<ImportedObject>& outObjects,
+                                Failure& inoutFailure) noexcept
 {
+    if (bytes.IsValid() == false)
+    {
+        return false;
+    }
     Document document;
-    if (ParseDocument(bytes, AssetErrorCode::AssetCorrupt, document, inoutFailure) == false)
+    if (ParseDocument({bytes.GetDataOrNull(), bytes.GetSize()}, AssetErrorCode::AssetCorrupt, document, inoutFailure) ==
+        false)
     {
         return false;
     }
@@ -476,16 +551,17 @@ ParseObjects(std::span<const uint8> bytes, Array<ImportedObject>& outObjects, Fa
 void AddFileDescriptor(JsonTree& inoutTree,
                        JsonIndex filesNode,
                        std::string_view fileName,
-                       std::span<const uint8> bytes,
+                       foundation::BorrowedView<const uint8> bytes,
                        uint64& inoutTotalBytes) noexcept
 {
+    LUDUS_ASSERT(bytes.IsValid() == true);
     HexDigest digest;
-    ComputeHexDigest(bytes, digest);
+    ComputeHexDigest({bytes.GetDataOrNull(), bytes.GetSize()}, digest);
     const JsonIndex descriptor = inoutTree.AddObject();
-    inoutTree.SetMember(descriptor, "bytes", inoutTree.AddInteger(static_cast<int64>(bytes.size())));
+    inoutTree.SetMember(descriptor, "bytes", inoutTree.AddInteger(static_cast<int64>(bytes.GetSize())));
     inoutTree.SetMember(descriptor, "sha256", inoutTree.AddString(digest.View()));
     inoutTree.SetMember(filesNode, fileName, descriptor);
-    inoutTotalBytes += bytes.size();
+    inoutTotalBytes += bytes.GetSize();
 }
 
 [[nodiscard]] bool ReadLruClock(std::string_view cacheRoot, uint64& outClock) noexcept
@@ -662,15 +738,15 @@ void EnforceCacheBudget(std::string_view cacheRoot,
         summaryOrNull->LastUsed = lastUsed;
         totalBytes += entryBytes;
     }
-    std::sort(entries.GetData(),
-              entries.GetData() + entries.GetSize(),
-              [](const CacheEntrySummary& left, const CacheEntrySummary& right) {
-                  if (left.LastUsed != right.LastUsed)
-                  {
-                      return left.LastUsed < right.LastUsed;
-                  }
-                  return left.Key.View() < right.Key.View();
-              });
+    foundation::Sort(entries.GetData(),
+                     entries.GetSize(),
+                     [](const CacheEntrySummary& left, const CacheEntrySummary& right) noexcept {
+                         if (left.LastUsed != right.LastUsed)
+                         {
+                             return left.LastUsed < right.LastUsed;
+                         }
+                         return left.Key.View() < right.Key.View();
+                     });
     usize remainingEntries = entries.GetSize();
     uint32 evicted = 0;
     for (const CacheEntrySummary& entry : entries)
@@ -927,7 +1003,7 @@ bool LookupSceneImportCache(const SceneImportCacheRequest& request,
         originTree.IsString(originTree.GetMember(originRoot, "publisher_code_sha256"), publisherDigest) == false ||
         IsNumberEqual(originTree, originTree.GetMember(originRoot, "output_schema"), IMPORT_CACHE_OUTPUT_SCHEMA) ==
             false ||
-        AreCanonicalJsonEqual(originTree, originOptions, GetSpan(canonicalOptions), failure) == false)
+        AreCanonicalJsonEqual(originTree, originOptions, MakeBorrowedView(canonicalOptions), failure) == false)
     {
         return false;
     }
@@ -1118,7 +1194,7 @@ bool LookupSceneImportCache(const SceneImportCacheRequest& request,
     {
         return markCorrupt();
     }
-    if (ParseObjects(GetSpan(objectsBytes), loaded.Objects, failure) == false)
+    if (ParseObjects(MakeBorrowedView(objectsBytes), loaded.Objects, failure) == false)
     {
         return markCorrupt();
     }
@@ -1194,7 +1270,13 @@ void StoreSceneImportCache(const SceneImportCacheRequest& request,
     JsonIndex metaOptions = NO_JSON_NODE;
     JsonIndex metaAbsent = NO_JSON_NODE;
     if (AddCanonicalOptions(metaTree, request, metaOptions, failure) == false ||
-        CollectAbsentOptionalInputs(request.ManifestOrNull->Tree, inputsNode, metaTree, metaAbsent, failure) == false)
+        CollectAbsentOptionalInputs(request.SourceDirectory,
+                                    request.ManifestOrNull->Tree,
+                                    inputsNode,
+                                    MakeBorrowedView(cooked.MissingInputs),
+                                    metaTree,
+                                    metaAbsent,
+                                    failure) == false)
     {
         inoutReport.Outcome = SceneImportCacheOutcome::SkippedStorageFailure;
         return;
@@ -1259,11 +1341,11 @@ void StoreSceneImportCache(const SceneImportCacheRequest& request,
     const JsonIndex metaRoot = metaTree.AddObject();
     const JsonIndex filesNode = metaTree.AddObject();
     uint64 computedTotal = 0;
-    AddFileDescriptor(metaTree, filesNode, BUNDLE_FILE_NAME, GetSpan(cooked.Cooked.Bundle), computedTotal);
-    AddFileDescriptor(metaTree, filesNode, MANIFEST_FILE_NAME, GetSpan(cooked.Cooked.Manifest), computedTotal);
-    AddFileDescriptor(metaTree, filesNode, LICENSE_FILE_NAME, GetSpan(cooked.Cooked.License), computedTotal);
-    AddFileDescriptor(metaTree, filesNode, REPORT_FILE_NAME, GetSpan(cooked.Report), computedTotal);
-    AddFileDescriptor(metaTree, filesNode, OBJECTS_FILE_NAME, GetSpan(objectsBytes), computedTotal);
+    AddFileDescriptor(metaTree, filesNode, BUNDLE_FILE_NAME, MakeBorrowedView(cooked.Cooked.Bundle), computedTotal);
+    AddFileDescriptor(metaTree, filesNode, MANIFEST_FILE_NAME, MakeBorrowedView(cooked.Cooked.Manifest), computedTotal);
+    AddFileDescriptor(metaTree, filesNode, LICENSE_FILE_NAME, MakeBorrowedView(cooked.Cooked.License), computedTotal);
+    AddFileDescriptor(metaTree, filesNode, REPORT_FILE_NAME, MakeBorrowedView(cooked.Report), computedTotal);
+    AddFileDescriptor(metaTree, filesNode, OBJECTS_FILE_NAME, MakeBorrowedView(objectsBytes), computedTotal);
     metaTree.SetMember(metaRoot, "absent_optional_inputs", metaAbsent);
     metaTree.SetMember(metaRoot, "files", filesNode);
     metaTree.SetMember(metaRoot, "importer_code_sha256", metaTree.AddString(importerDigest));

@@ -2089,6 +2089,7 @@ void CountDiagnostics(const DiagnosticLog& log, ImportSummary& inoutSummary) noe
 {
     inoutResult.Inputs.Clear();
     inoutResult.InputDigests.Clear();
+    inoutResult.MissingInputs.Clear();
     for (usize i = 0; i < scene.SourceFiles.GetSize(); ++i)
     {
         if (AddInput(scene.SourceFiles[i].GetView(), scene.SourceDigests[i], inoutResult) == false)
@@ -2132,6 +2133,24 @@ void CountDiagnostics(const DiagnosticLog& log, ImportSummary& inoutSummary) noe
             const Status hashed = detail::HashFile(native.GetView(), digest);
             if (hashed == Status::NotFound)
             {
+                bool isAlreadyRecorded = false;
+                for (const String& existing : inoutResult.MissingInputs)
+                {
+                    if (existing.GetView() == texture.File.GetView())
+                    {
+                        isAlreadyRecorded = true;
+                        break;
+                    }
+                }
+                if (isAlreadyRecorded == false)
+                {
+                    String* missingOrNull = inoutResult.MissingInputs.TryAddInPlace();
+                    if (missingOrNull == nullptr ||
+                        missingOrNull->TryAssign(texture.File.GetView()) != StringStatus::Ok)
+                    {
+                        return Status::OutOfMemory;
+                    }
+                }
                 continue;
             }
             if (hashed != Status::Ok)
@@ -2190,6 +2209,7 @@ void ResetResult(BestEffortResult& outResult) noexcept
     outResult.License.Clear();
     outResult.Inputs.Clear();
     outResult.InputDigests.Clear();
+    outResult.MissingInputs.Clear();
     outResult.Objects.Clear();
     outResult.Summary = ImportSummary{};
     outResult.Format = SceneSourceFormat::Unknown;

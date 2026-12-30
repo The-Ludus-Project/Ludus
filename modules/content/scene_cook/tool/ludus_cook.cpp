@@ -87,7 +87,6 @@
 
 #include <ludus/foundation/base/config.h>
 
-#include <cstdio>
 #include <initializer_list>
 #include <string_view>
 
@@ -534,24 +533,34 @@ int RunScene(int argc, char** argv) noexcept
             options.CacheReportOrNull = nullptr;
             if (isOk == true && cacheReport.Outcome != SceneImportCacheOutcome::Disabled)
             {
+                const auto writeUnsigned = [](uint64 value) noexcept {
+                    constexpr usize MAX_DIGITS = 20;
+                    constexpr uint64 DECIMAL_BASE = 10;
+                    char digits[MAX_DIGITS]{};
+                    usize count = 0;
+                    do
+                    {
+                        digits[MAX_DIGITS - 1 - count] = static_cast<char>('0' + (value % DECIMAL_BASE));
+                        value /= DECIMAL_BASE;
+                        ++count;
+                    } while (value != 0 && count < MAX_DIGITS);
+                    WriteAll(2, std::string_view(digits + MAX_DIGITS - count, count));
+                };
                 WriteAll(2, "import cache: ");
                 WriteAll(2, GetSceneImportCacheOutcomeName(cacheReport.Outcome));
                 WriteAll(2, " (hits=");
-                constexpr usize IMPORT_CACHE_SUMMARY_BUFFER_BYTES = 192;
-                char numbers[IMPORT_CACHE_SUMMARY_BUFFER_BYTES]{};
-                const int length = std::snprintf(numbers,
-                                                 sizeof(numbers),
-                                                 "%u, misses=%u, corrupt=%u, evicted=%u, stored=%llu, budget=%llu)\n",
-                                                 static_cast<unsigned>(cacheReport.Hits),
-                                                 static_cast<unsigned>(cacheReport.Misses),
-                                                 static_cast<unsigned>(cacheReport.CorruptEntries),
-                                                 static_cast<unsigned>(cacheReport.EvictedEntries),
-                                                 static_cast<unsigned long long>(cacheReport.StoredBytes),
-                                                 static_cast<unsigned long long>(cacheReport.BudgetBytes));
-                if (length > 0)
-                {
-                    WriteAll(2, std::string_view(numbers, static_cast<usize>(length)));
-                }
+                writeUnsigned(cacheReport.Hits);
+                WriteAll(2, ", misses=");
+                writeUnsigned(cacheReport.Misses);
+                WriteAll(2, ", corrupt=");
+                writeUnsigned(cacheReport.CorruptEntries);
+                WriteAll(2, ", evicted=");
+                writeUnsigned(cacheReport.EvictedEntries);
+                WriteAll(2, ", stored=");
+                writeUnsigned(cacheReport.StoredBytes);
+                WriteAll(2, ", budget=");
+                writeUnsigned(cacheReport.BudgetBytes);
+                WriteAll(2, ")\n");
             }
         }
         else if (isOk == true && command.Action == "assemble")

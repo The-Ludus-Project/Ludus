@@ -13,10 +13,10 @@
 #include <ludus/content/scene_cook/best_effort_import.h>
 #include <ludus/content/scene_cook/scene_assets.h>
 #include <ludus/content/scene_cook/scene_cook.h>
+#include <ludus/foundation/base/borrowed_view.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/strings/string.hpp>
 
-#include <span>
 #include <string_view>
 
 namespace ludus::content::scene_cook::detail
@@ -38,6 +38,8 @@ struct CachedSceneCook final
     Array<uint8> Report;
     /// Per-object reconciliation metadata for glTF imports; empty otherwise.
     Array<ImportedObject> Objects;
+    /// Root-relative optional texture paths absent when this cook ran; if any appears, cached output is stale.
+    Array<String> MissingInputs;
     /// Reference rejection message when `scene-v4.pbrt` fell back to the best-effort importer.
     String ReferenceRejection;
 };
@@ -54,7 +56,7 @@ struct SceneImportCacheRequest final
     /// Import options (including cache overrides, digest overrides and worker pool).
     const AssetOptions* OptionsOrNull = nullptr;
     /// Canonical glTF node keys kept as separate World entities; borrowed.
-    std::span<const std::string_view> SeparateNodeKeys;
+    foundation::BorrowedView<const std::string_view> SeparateNodeKeys;
     /// Target profile string describing the highest bundle version this build targets.
     std::string_view TargetProfile;
     /// Canonical manifest document of the cooked scene (populated on Store).
