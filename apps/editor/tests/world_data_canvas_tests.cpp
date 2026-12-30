@@ -335,6 +335,13 @@ void SetBuildTools(RendererWorkspace& inoutWorkspace, const QString& root)
     settings.WorkerSocket.clear();
     settings.Tools.Helper = QDir(root).filePath(QStringLiteral("shader-helper"));
     settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(LUDUS_EDITOR_TEST_LUSLC)
+    // CTest names this tree's luslc. The macOS sanitizer job runs the native cases directly, without it.
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        qputenv("LUDUS_LUSLC", QByteArrayLiteral(LUDUS_EDITOR_TEST_LUSLC));
+    }
+#    endif
 #    if defined(Q_OS_MACOS)
     settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
 #    else

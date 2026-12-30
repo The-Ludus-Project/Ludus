@@ -6,13 +6,14 @@ ludus_add_region_world()
 set(options -fno-exceptions -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sASSERTIONS=1 -sSTACK_SIZE=1048576
     -sSTACK_OVERFLOW_CHECK=2)
 
-add_executable(ludus_web_region_tests "${PROJECT_SOURCE_DIR}/apps/world_demo/tests/region_tests.cpp")
-target_link_libraries(ludus_web_region_tests PRIVATE ludus_web_catch2 ludus_region_crossing)
-ludus_apply_project_defaults(ludus_web_region_tests)
-target_link_options(ludus_web_region_tests PRIVATE ${options} -sENVIRONMENT=node)
-set_target_properties(ludus_web_region_tests PROPERTIES OUTPUT_NAME tests SUFFIX ".js")
+# Without exceptions this is not a Catch2 suite, so the target name must not end in _tests (ludus_compile_policy).
+add_executable(ludus_web_region_probe "${PROJECT_SOURCE_DIR}/apps/world_demo/tests/region_tests.cpp")
+target_link_libraries(ludus_web_region_probe PRIVATE ludus_web_catch2 ludus_region_crossing)
+ludus_apply_project_defaults(ludus_web_region_probe)
+target_link_options(ludus_web_region_probe PRIVATE ${options} -sENVIRONMENT=node)
+set_target_properties(ludus_web_region_probe PROPERTIES OUTPUT_NAME tests SUFFIX ".js")
 add_test(NAME ludus_web_region_tests
-    COMMAND "${CMAKE_CROSSCOMPILING_EMULATOR}" "$<TARGET_FILE:ludus_web_region_tests>")
+    COMMAND "${CMAKE_CROSSCOMPILING_EMULATOR}" "$<TARGET_FILE:ludus_web_region_probe>")
 
 add_executable(ludus_web_region_page main.cpp)
 target_link_libraries(ludus_web_region_page PRIVATE ludus_region_crossing Ludus::FoundationLogging Ludus::FoundationTime)
