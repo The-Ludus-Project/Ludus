@@ -47,7 +47,7 @@ On 2026-12-30 the maintainer chose people who develop and test rendering methods
 as the first audience for Ludus. When two rows need different things, start with
 the renderer developer. The choice sets an order. It is not evidence that they
 want Ludus; the trial in
-[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656) asks them.
+[#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743) asks them.
 
 | Persona | What they are trying to finish | Workflow |
 | --- | --- | --- |
