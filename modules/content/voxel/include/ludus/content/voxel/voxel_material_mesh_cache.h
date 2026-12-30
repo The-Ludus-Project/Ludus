@@ -56,6 +56,7 @@ public:
     [[nodiscard]] const VoxelMaterialMesh* FindMeshOrNull(uint16 material) const noexcept;
 
 private:
+    /// @cond INTERNAL
     /// Corners and faces of one mesh that belong to one chunk. A face is two triangles, or six indices.
     struct ChunkSection final
     {
@@ -96,6 +97,7 @@ private:
         usize RemovedFaces = 0;
         usize AddedFaces = 0;
     };
+    /// @endcond
 
     [[nodiscard]] bool findOrAddMesh(uint16 material, uint32& outMesh) noexcept;
     [[nodiscard]] bool stageChunk(usize chunk, const VoxelChunkMesh& mesh, StagedChunk& outStaged) noexcept;
