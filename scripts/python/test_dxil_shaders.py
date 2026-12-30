@@ -158,7 +158,7 @@ class DxilDriverTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(RuntimeError):
                 raster_interface(changed, "fragment", dxil=True)
 
-    def test_raster_native_reflection_admits_depth_but_not_stencil_or_compute_depth(self):
+    def test_native_reflection_admits_depth_but_not_stencil_in_fragment_and_compute(self):
         from compile_raster import raster_interface
 
         def document(stage, scalar):
@@ -166,11 +166,16 @@ class DxilDriverTests(unittest.TestCase):
                     "type": {"kind": "resource", "baseShape": "texture2D", "resultType": {
                         "kind": "scalar", "scalarType": scalar}}}],
                     "entryPoints": [{"stage": stage, "bindings": [{"name": "depth", "binding": {"used": 1}}]}]}
-        self.assertEqual(raster_interface(document("fragment", "float32"), "fragment", dxil=True)["entries"][0]["kind"],
-                         "TextureDepth2D")
-        for stage, scalar in (("fragment", "uint32"), ("compute", "float32")):
-            with self.subTest(stage=stage, scalar=scalar), self.assertRaises(RuntimeError):
-                raster_interface(document(stage, scalar), stage, dxil=True)
+        for stage in ("fragment", "compute"):
+            with self.subTest(stage=stage):
+                depth = document(stage, "float32")
+                stencil = document(stage, "uint32")
+                if stage == "compute":
+                    depth["entryPoints"][0]["threadGroupSize"] = [8, 8, 1]
+                    stencil["entryPoints"][0]["threadGroupSize"] = [8, 8, 1]
+                self.assertEqual(raster_interface(depth, stage, dxil=True)["entries"][0]["kind"], "TextureDepth2D")
+                with self.assertRaises(RuntimeError):
+                    raster_interface(stencil, stage, dxil=True)
 
     def test_compute_header_carries_scalar_storage_and_workgroup(self):
         with tempfile.TemporaryDirectory() as temporary:

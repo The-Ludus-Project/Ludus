@@ -1669,11 +1669,16 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
                     True, ray_path_capture, native_slots=profile['native_slots'], workgroup=profile['workgroup'],
                     named_resources=named_resources, luslc=luslc, lusl_style=lusl_style))
         if check_gpu_profiles:
+            repairs = []
+            if 'dxil' in value['profiles']:
+                repairs.append('Direct3D 12 needs ComputeBvh or TriangleLoop on every scene pass and no named '
+                               'shader textures or storage textures. NativeQuery requires inline ray queries.')
+            if 'wgsl' in value['profiles']:
+                repairs.append('WebGPU requires an ordered native structured Buffer or an external input '
+                               'with software traversal.')
             require(any(ray.supports_records(target, profile) for target in value['profiles'] for profile in ray_profiles),
                     'Capability', 'profiles',
-                    'Direct3D 12 needs ComputeBvh or TriangleLoop on every scene pass and no read/write shader textures. '
-                    'NativeQuery requires inline ray queries. WebGPU requires an ordered native structured Buffer '
-                    'or an external input with software traversal. Choose a supported traversal or a raster configuration.')
+                    ' '.join([*repairs, 'Choose a supported traversal or a raster configuration.']))
         programs = linked_programs
         for program_identity in programs:
             if 'ray_wrapper' in programs[program_identity]:

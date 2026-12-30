@@ -546,6 +546,16 @@ class RayPipelineTests(unittest.TestCase):
         self.assertTrue(groups[0]['persistent'])
         self.assertEqual([original], groups[1]['variants'])
         self.assertTrue(groups[1]['native_ray_queries'])
+        self.assertTrue(ray.supports_records('dxil', groups[0]))
+        self.assertFalse(ray.supports_records('dxil', groups[1]))
+        # An ordered sequence needs the capability of every scene pass.
+        sequence = deepcopy(bvh_plan)
+        sequence['passes'].extend(loop_plan['passes'])
+        software, = ray.group_profiles([sequence], {}, build)
+        self.assertTrue(ray.supports_records('dxil', software))
+        sequence['passes'].extend(native_plan['passes'])
+        mixed, = ray.group_profiles([sequence], {}, build)
+        self.assertFalse(ray.supports_records('dxil', mixed))
         self.assertEqual(('NativeQuery', 'TriangleLoop', 'Custom', 'HardwarePipeline', 'ComputeBvh'),
                          ray.TRAVERSAL_CODES)
 

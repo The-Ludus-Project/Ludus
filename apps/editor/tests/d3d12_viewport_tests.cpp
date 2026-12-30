@@ -67,6 +67,20 @@ template <typename Predicate>
     return isReady();
 }
 
+void SaveViewportImage(const QString& fileName)
+{
+    const QString directory = qEnvironmentVariable("LUDUS_VIEWPORT_DEBUG_SHOTS");
+    if (directory.isEmpty() == true)
+    {
+        return;
+    }
+    QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
+    REQUIRE(surfaceOrNull != nullptr);
+    const QImage frame = surfaceOrNull->grabWindow();
+    REQUIRE(frame.isNull() == false);
+    REQUIRE(frame.save(QDir(directory).filePath(fileName)) == true);
+}
+
 void MoveCube(WorldDocument& inoutWorld)
 {
     QJsonObject draft = inoutWorld.Draft();
@@ -209,15 +223,24 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
             }) == true);
     CHECK(viewport.HasRetainedGraphFrame() == true);
     const QString hybrid = QStringLiteral(LUDUS_EDITOR_HYBRID_FIXTURE);
-    const uint64 rasterGeneration = graphOrNull->GetPresentedGeneration();
-    const uint64 rasterSerial = viewport.GetPresentedGraphFrameSerial();
-    REQUIRE(graphOrNull->Load(hybrid, fixture) == RenderGraphPreviewLoad::Staged);
-    REQUIRE(WaitForPresentation([graphOrNull, &viewport, rasterGeneration, rasterSerial]() {
-                return graphOrNull->GetPresentedGeneration() > rasterGeneration &&
-                       viewport.GetPresentedGraphFrameSerial() > rasterSerial;
-            }) == true);
+    const auto loadAndPresent = [graphOrNull, &fixture, &viewport](const QString& path) {
+        const uint64 generationBeforeLoad = graphOrNull->GetPresentedGeneration();
+        const uint64 serialBeforeLoad = viewport.GetPresentedGraphFrameSerial();
+        REQUIRE(graphOrNull->Load(path, fixture) == RenderGraphPreviewLoad::Staged);
+        REQUIRE(WaitForPresentation([graphOrNull, &viewport, generationBeforeLoad, serialBeforeLoad]() {
+                    return graphOrNull->GetPresentedGeneration() > generationBeforeLoad &&
+                           viewport.GetPresentedGraphFrameSerial() > serialBeforeLoad;
+                }) == true);
+    };
+    loadAndPresent(hybrid);
     CHECK(graphOrNull->GetActivePackagePath() == hybrid);
     CHECK(graphOrNull->GetStatus().contains(QStringLiteral("shader traversal")) == true);
+    SaveViewportImage(QStringLiteral("hybrid-compute-bvh.png"));
+
+    loadAndPresent(QStringLiteral(LUDUS_EDITOR_NATIVE_SELECTION_FIXTURE));
+    CHECK(graphOrNull->GetActivePackagePath() == fixture);
+    CHECK(graphOrNull->GetStatus().contains(QStringLiteral("NativeQuery requires inline ray queries")) == true);
+    SaveViewportImage(QStringLiteral("native-query-raster-fallback.png"));
     preview.Stop();
     CHECK(FindGpuWindowOrNull() == nullptr);
 }

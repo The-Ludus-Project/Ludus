@@ -977,8 +977,9 @@ float32x3 ShadeRecordedHit(in SceneContext scene, in RayLaunch launch,
                 accepted = (root / 'build/current.json').read_bytes()
                 nodes['shade']['invocation']['traversal'] = 'NativeQuery'
                 graph_path.write_bytes(graph.canonical_asset(document))
-                with self.assertRaisesRegex(ToolingError, 'WebGPU and Direct3D 12 scene compute.*software traversal'):
+                with self.assertRaisesRegex(ToolingError, 'WebGPU requires.*software traversal') as rejected:
                     build.build_package(manifest_path, root / 'build', **options)
+                self.assertNotIn('Direct3D 12', str(rejected.exception))
                 self.assertEqual(accepted, (root / 'build/current.json').read_bytes())
             if target == 'spirv':
                 self.assertIn(('RecordReadCompute', 'compute', 'metal'), contents['artifacts'])
