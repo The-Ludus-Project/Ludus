@@ -480,6 +480,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/generated_human.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
@@ -1206,6 +1207,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
     src/world_terrain_probe.cpp
+    src/internal/world_human.h
+    src/world_human.cpp
+    src/internal/world_human_cook.h
+    src/world_human_cook.cpp
+    src/internal/world_human_panel.h
+    src/world_human_panel.cpp
+    src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1448,6 +1456,8 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayPlayableWorld
         Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
+        # Generated Human components cook in the preview, and Properties lists what their hair library offers.
+        Ludus::ProceduralCharacter
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
         Ludus::GameplayAmbience
@@ -2228,6 +2238,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp

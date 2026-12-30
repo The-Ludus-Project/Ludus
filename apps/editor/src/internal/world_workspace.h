@@ -56,6 +56,7 @@ namespace ludus::editor
 {
 class WorldPropertyEditor;
 class WorldStripPanel;
+class WorldHumanPanel;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -724,6 +725,12 @@ private:
     void refreshStripGuides();
     void commitStrip(const QString& id, const QJsonObject& screen, foundation::int32 selected);
     QPointer<WorldStripPanel> mStripPanelOrNull;
+    void bindHumanPanel(WorldHumanPanel& inoutPanel);
+    /// Apply a choice of the Generated Human panel as one undo step.
+    void commitHuman(const QString& id, const QJsonObject& human);
+    /// Show why the viewport could not cook the selected human beside its choices; empty clears it.
+    void showHumanCookError(const QString& error);
+    QPointer<WorldHumanPanel> mHumanPanelOrNull;
     StripSelection mStripSelection;
     QString mStripEntity;
     void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
