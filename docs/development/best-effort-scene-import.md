@@ -179,6 +179,15 @@ map. Check the cooked appearance under the project's lighting before packaging.
 Storing the map, and an optional direct-light micro-shadow derived from it,
 is tracked in [#3738](https://github.com/The-Ludus-Project/Ludus/issues/3738).
 
+A model can name its creator in
+[`asset.copyright`](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-asset).
+Import keeps that text as the `author` in the scene manifest. If no `LICENSE.txt`
+or `LICENSE.md` sits beside the file, the cooked licence record also contains the
+credit and says that no licence file was found. A credit names the creator but
+does not grant permission to use the model. Before you ship it, check its licence,
+put the licence file beside the source and reimport. A licence file you supply is
+kept word for word.
+
 For a file without a `scenes` array, Ludus imports every root node. A cyclic
 group of nodes cannot reach a root, so the import fails with `MALFORMED_INPUT`
 even if another root has drawable geometry. If the report says a node is

@@ -651,6 +651,34 @@ TEST_CASE("glTF JSON with external files and the equivalent GLB cook identical b
     CHECK(jpegReport.find("\"texture_width\": 8") != std::string_view::npos);
 }
 
+TEST_CASE("glTF keeps a bounded creator credit and explains one that is too long", "[scene_cook][gltf]")
+{
+    constexpr std::string_view VERSION = R"("version":"2.0")";
+    const auto makeCredited = [&](const std::string& credit) {
+        std::string text = MakeTriangle();
+        text.insert(text.find(VERSION), R"("copyright":")" + credit + R"(",)");
+        return text;
+    };
+    SceneIr kept;
+    DiagnosticLog keptLog;
+    REQUIRE(ReadGltf(makeCredited(R"(\u00a9 Ada \"A\" Example)"), kept, keptLog) == Status::Ok);
+    CHECK(kept.Copyright.GetView() == "\xc2\xa9 Ada \"A\" Example");
+    CHECK(HasCode(keptLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr longest;
+    DiagnosticLog longestLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES, 'a')), longest, longestLog) == Status::Ok);
+    CHECK(longest.Copyright.GetView().size() == gltf::MAX_CREDIT_BYTES);
+    CHECK(HasCode(longestLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr dropped;
+    DiagnosticLog droppedLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES + 1, 'a')), dropped, droppedLog) == Status::Ok);
+    CHECK(dropped.Copyright.IsEmpty() == true);
+    CHECK(dropped.Meshes.GetSize() == 1);
+    CHECK(droppedLog.CountOccurrences(codes::METADATA_IGNORED) == 1);
+}
+
 TEST_CASE("glTF attribute reports distinguish unsupported data from mismatched counts", "[scene_cook][gltf]")
 {
     // The first two primitives repeat the same optional metadata. Only the last has a malformed UV count.

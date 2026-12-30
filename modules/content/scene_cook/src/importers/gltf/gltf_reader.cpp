@@ -781,6 +781,23 @@ Status GltfReader::checkAssetAndExtensions() noexcept
         fail(codes::UNSUPPORTED_FEATURE, "only glTF 2.0 assets are supported");
         return Status::Invalid;
     }
+    // Thanks to the Khronos Group 3D Formats Working Group, glTF 2.0 Specification, section 5.9.1, for
+    // asset.copyright: a message suitable for display to credit the content creator.
+    // https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-asset
+    std::string_view copyright;
+    if (GetString(asset, "copyright", copyright) == Field::Ok)
+    {
+        if (copyright.size() > MAX_CREDIT_BYTES)
+        {
+            warn(codes::METADATA_IGNORED,
+                 "asset.copyright is longer than 16 KiB and was not kept; put the full text in LICENSE.txt beside "
+                 "the model and shorten the credit");
+        }
+        else if (mScene.Copyright.TryAssign(copyright) != StringStatus::Ok)
+        {
+            return Status::OutOfMemory;
+        }
+    }
     const auto isSupported = [](std::string_view name) noexcept {
         for (const std::string_view supported : SUPPORTED_EXTENSIONS)
         {
