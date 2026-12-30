@@ -91,7 +91,9 @@ constexpr usize ALPHA_COMPONENT = 3;
 constexpr usize QUATERNION_COMPONENTS = 4;
 constexpr usize QUATERNION_W = 3;
 /// UV pairs per vertex in IrMesh::Uvs.
-constexpr usize UV_COMPONENTS = 2;
+constexpr usize UV_COMPONENTS = IR_TEXTURE_AXIS_COUNT;
+/// Distance past the [0, 1] tile, in tiles, still treated as exporter rounding at its border.
+constexpr float32 UV_TILE_TOLERANCE = 1.0F / 1024.0F;
 /// Column-major 4x4 matrix layout of math::Matrix4d (Elements[4 * column + row]).
 constexpr usize MATRIX_DIMENSION = 4;
 constexpr usize TRANSLATION_COLUMN = 3;
@@ -595,6 +597,27 @@ struct MeshPlacement final
     math::Matrix4d Transform = math::Matrix4d::Identity();
 };
 
+/// Textures of one IR material that the cook can store.
+constexpr usize COOKED_TEXTURE_SLOT_COUNT = 5;
+
+/// One flag for each texture coordinate axis, u then v.
+using TextureAxes = foundation::StaticArray<bool, IR_TEXTURE_AXIS_COUNT>;
+
+/// How the primitives of one IR material use its textures.
+struct MaterialUvUse final
+{
+    /// Some coordinate leaves [0, 1], so the wrap mode shows.
+    TextureAxes IsOutsideTile{};
+};
+
+/// Baked layout of one IR texture, assigned by the first material that uses it.
+struct TextureCopies final
+{
+    /// Texture this one was copied from, or its own index.
+    uint32 Original = IR_NONE;
+    bool IsAssigned = false;
+};
+
 class GltfReader final
 {
 public:
@@ -663,6 +686,13 @@ private:
     void readCamera(JsonValue cameraIndex, const math::Matrix4d& world) noexcept;
     [[nodiscard]] Status readLight(JsonValue lightIndex, const math::Matrix4d& world) noexcept;
     [[nodiscard]] Status placeMeshes() noexcept;
+    [[nodiscard]] Status bakeMirroredTextures() noexcept;
+    [[nodiscard]] Status bakeMirroredMaterial(usize index,
+                                              const MaterialUvUse& uvUse,
+                                              Array<TextureCopies>& inoutCopies,
+                                              TextureAxes& outIsDoubled) noexcept;
+    [[nodiscard]] Status
+    assignTextureCopies(uint32& inoutTexture, const TextureAxes& isDoubled, Array<TextureCopies>& inoutCopies) noexcept;
 
     SourceResolver& mResolver;
     SceneIr& mScene;
@@ -1346,15 +1376,16 @@ Status GltfReader::getTexture(JsonValue textureInfo,
         uint64 wrapT = WRAP_REPEAT;
         (void)GetUnsigned(samplers.At(static_cast<usize>(sampler)), "wrapS", wrapS);
         (void)GetUnsigned(samplers.At(static_cast<usize>(sampler)), "wrapT", wrapT);
-        if (wrapS == WRAP_MIRRORED_REPEAT || wrapT == WRAP_MIRRORED_REPEAT)
+        irTexture.IsRepeated = wrapS != WRAP_CLAMP_TO_EDGE && wrapT != WRAP_CLAMP_TO_EDGE;
+        if (irTexture.IsRepeated == true)
         {
-            warn(codes::TEXTURE_APPROXIMATED, "mirrored-repeat wrapping cooked as repeat");
+            irTexture.IsMirrored[0] = wrapS == WRAP_MIRRORED_REPEAT;
+            irTexture.IsMirrored[1] = wrapT == WRAP_MIRRORED_REPEAT;
         }
         else if (wrapS != wrapT)
         {
             warn(codes::TEXTURE_APPROXIMATED, "different wrap modes per axis cooked as one mode");
         }
-        irTexture.IsRepeated = wrapS != WRAP_CLAMP_TO_EDGE && wrapT != WRAP_CLAMP_TO_EDGE;
     }
     uint64 source = 0;
     if (GetUnsigned(texture, "source", source) != Field::Ok)
@@ -2373,6 +2404,169 @@ Status GltfReader::placeMeshes() noexcept
     return Status::Ok;
 }
 
+Status GltfReader::assignTextureCopies(uint32& inoutTexture,
+                                       const TextureAxes& isDoubled,
+                                       Array<TextureCopies>& inoutCopies) noexcept
+{
+    const uint32 original = inoutTexture;
+    for (usize candidate = original; candidate < mScene.Textures.GetSize(); ++candidate)
+    {
+        if (inoutCopies[candidate].Original != original)
+        {
+            continue;
+        }
+        IrTexture& texture = mScene.Textures[candidate];
+        if (inoutCopies[candidate].IsAssigned == false)
+        {
+            inoutCopies[candidate].IsAssigned = true;
+            for (usize axis = 0; axis < IR_TEXTURE_AXIS_COUNT; ++axis)
+            {
+                texture.CopyCount[axis] = isDoubled[axis] == true ? 2 : 1;
+            }
+        }
+        if ((texture.CopyCount[0] == 2) == isDoubled[0] && (texture.CopyCount[1] == 2) == isDoubled[1])
+        {
+            inoutTexture = static_cast<uint32>(candidate);
+            return Status::Ok;
+        }
+    }
+    // Another material samples the same texture with a different layout.
+    IrTexture copy;
+    const IrTexture& source = mScene.Textures[original];
+    if (copy.Name.TryAssign(source.Name.GetView()) != StringStatus::Ok ||
+        copy.File.TryAssign(source.File.GetView()) != StringStatus::Ok)
+    {
+        return Status::OutOfMemory;
+    }
+    copy.EmbeddedImage = source.EmbeddedImage;
+    copy.Encoding = source.Encoding;
+    copy.IsRepeated = source.IsRepeated;
+    copy.SourceFile = source.SourceFile;
+    for (usize axis = 0; axis < IR_TEXTURE_AXIS_COUNT; ++axis)
+    {
+        copy.IsMirrored[axis] = source.IsMirrored[axis];
+        copy.CopyCount[axis] = isDoubled[axis] == true ? 2 : 1;
+    }
+    inoutTexture = static_cast<uint32>(mScene.Textures.GetSize());
+    return mScene.Textures.TryAdd(static_cast<IrTexture&&>(copy)) == true &&
+                   inoutCopies.TryAdd({ .Original = original, .IsAssigned = true }) == true
+               ? Status::Ok
+               : Status::OutOfMemory;
+}
+
+Status GltfReader::bakeMirroredMaterial(usize index,
+                                        const MaterialUvUse& uvUse,
+                                        Array<TextureCopies>& inoutCopies,
+                                        TextureAxes& outIsDoubled) noexcept
+{
+    outIsDoubled = {};
+    IrMaterial& material = mScene.Materials[index];
+    const foundation::StaticArray<uint32*, COOKED_TEXTURE_SLOT_COUNT> textures{{&material.BaseColourTexture,
+                                                                                &material.MetallicTexture,
+                                                                                &material.RoughnessTexture,
+                                                                                &material.NormalTexture,
+                                                                                &material.EmissionTexture}};
+    bool isEveryTextureRepeated = true;
+    bool isMirrorVisible = false;
+    for (const uint32* texture : textures)
+    {
+        if (*texture == IR_NONE)
+        {
+            continue;
+        }
+        const IrTexture& source = mScene.Textures[*texture];
+        isEveryTextureRepeated = isEveryTextureRepeated == true && source.IsRepeated == true;
+        for (usize axis = 0; axis < IR_TEXTURE_AXIS_COUNT; ++axis)
+        {
+            if (source.IsMirrored[axis] == true && uvUse.IsOutsideTile[axis] == true)
+            {
+                outIsDoubled[axis] = true;
+                isMirrorVisible = true;
+            }
+        }
+    }
+    if (isMirrorVisible == true && isEveryTextureRepeated == false)
+    {
+        // The maps of a cooked material share one address mode and one set of coordinates.
+        outIsDoubled = {};
+        MessageBuilder message;
+        (void)message
+            .Append("Mirrored repeat lost its reflection because another texture of the material clamps. "
+                    "Re-export with repeating wrap modes. Material: ")
+            .Append(material.Name.GetView());
+        warn(codes::TEXTURE_APPROXIMATED, message.GetView());
+    }
+    for (uint32* texture : textures)
+    {
+        if (*texture == IR_NONE)
+        {
+            continue;
+        }
+        const Status assigned = assignTextureCopies(*texture, outIsDoubled, inoutCopies);
+        if (assigned != Status::Ok)
+        {
+            return assigned;
+        }
+    }
+    return Status::Ok;
+}
+
+// Cooked materials clamp or repeat. A mirrored sampler (glTF 2.0 section 3.8.4.5) is a plain repeat of
+// the cell and its reflection, so bake that doubled cell and halve the coordinates of its meshes.
+//
+// Thanks to David Wade for the archive Pattern in Islamic Art, https://patterninislamicart.com/. Its plate
+// HAN 015, catalogued there as Ernest Hanbury Hankin, Methods of Design, 1905, Fig. 3, constructs one
+// quadrant of a square repeat with a quarter star at the outer corner. Such a cell continues by reflection,
+// and a plain repeat breaks the star. The plate motivated this case; no image or drawing is copied.
+Status GltfReader::bakeMirroredTextures() noexcept
+{
+    Array<MaterialUvUse> uses;
+    Array<TextureAxes> isDoubled;
+    Array<TextureCopies> copies;
+    if (uses.TryResize(mScene.Materials.GetSize()) == false ||
+        isDoubled.TryResize(mScene.Materials.GetSize()) == false ||
+        copies.TryResize(mScene.Textures.GetSize()) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    for (usize i = 0; i < copies.GetSize(); ++i)
+    {
+        copies[i].Original = static_cast<uint32>(i);
+    }
+    for (const LoadedPrimitive& primitive : mPrimitives)
+    {
+        const Array<float32>& uvs = mScene.Meshes[primitive.Mesh].Uvs;
+        for (usize i = 0; i < uvs.GetSize(); ++i)
+        {
+            if (uvs[i] < -UV_TILE_TOLERANCE || uvs[i] > 1.0F + UV_TILE_TOLERANCE)
+            {
+                uses[primitive.Material].IsOutsideTile[i % UV_COMPONENTS] = true;
+            }
+        }
+    }
+    for (usize i = 0; i < uses.GetSize(); ++i)
+    {
+        const Status baked = bakeMirroredMaterial(i, uses[i], copies, isDoubled[i]);
+        if (baked != Status::Ok)
+        {
+            return baked;
+        }
+    }
+    // Every primitive owns its mesh, so each coordinate is halved once.
+    for (const LoadedPrimitive& primitive : mPrimitives)
+    {
+        Array<float32>& uvs = mScene.Meshes[primitive.Mesh].Uvs;
+        for (usize i = 0; i < uvs.GetSize(); ++i)
+        {
+            if (isDoubled[primitive.Material][i % UV_COMPONENTS] == true)
+            {
+                uvs[i] *= 0.5F;
+            }
+        }
+    }
+    return Status::Ok;
+}
+
 Status GltfReader::Read(std::span<const uint8> entryBytes,
                         foundation::BorrowedView<const std::string_view> separateNodeKeys) noexcept
 {
@@ -2439,6 +2633,10 @@ Status GltfReader::Read(std::span<const uint8> entryBytes,
     if (status == Status::Ok)
     {
         status = placeMeshes();
+    }
+    if (status == Status::Ok)
+    {
+        status = bakeMirroredTextures();
     }
     if (status == Status::Ok)
     {
