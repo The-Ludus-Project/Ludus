@@ -4174,7 +4174,9 @@ TEST_CASE("Compare two saved graph folders against one RT1 image and reopen each
     QString error;
     REQUIRE(panel.Start(preview, workspace, settings, error) == true);
     constexpr int32 BUILD_TIMEOUT_MILLISECONDS = 180000;
-    REQUIRE(QTest::qWaitFor([&]() { return panel.IsRunning() == false; }, BUILD_TIMEOUT_MILLISECONDS) == true);
+    constexpr int32 CAPTURE_TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+    REQUIRE(QTest::qWaitFor([&]() { return panel.IsRunning() == false; },
+                            BUILD_TIMEOUT_MILLISECONDS + CAPTURE_TIMEOUT_MILLISECONDS) == true);
     QString saved;
     REQUIRE(panel.Save(project.path(), saved, error) == true);
     const QDir directory(saved);
@@ -4191,6 +4193,7 @@ TEST_CASE("Compare two saved graph folders against one RT1 image and reopen each
     const QList<QGroupBox*> cards =
         reopenedOrNull->findChildren<QGroupBox*>(QStringLiteral("savedComparisonCandidate"));
     REQUIRE(cards.size() == folders.size());
+    QVector<float64> luminanceBiases;
     for (qsizetype index = 0; index < folders.size(); ++index)
     {
         const QJsonObject row = rows.at(index).toObject();
@@ -4200,9 +4203,12 @@ TEST_CASE("Compare two saved graph folders against one RT1 image and reopen each
         const QImage image(directory.filePath(row.value(QStringLiteral("image")).toString()));
         REQUIRE(image.size() == QSize(SIDE, SIDE));
         CHECK(CountEmissionSamples(image, index == 1) > CountEmissionSamples(image, index == 0));
-        const QJsonValue rmse =
-            row.value(QStringLiteral("metrics")).toObject().value(QStringLiteral("rootMeanSquareError"));
+        const QJsonObject metrics = row.value(QStringLiteral("metrics")).toObject();
+        const QJsonValue rmse = metrics.value(QStringLiteral("rootMeanSquareError"));
+        const QJsonValue bias = metrics.value(QStringLiteral("meanSignedLuminanceError"));
         REQUIRE(rmse.isDouble() == true);
+        REQUIRE(bias.isDouble() == true);
+        luminanceBiases.append(bias.toDouble());
         QStringList text;
         for (const QLabel* label : cards.at(index)->findChildren<QLabel*>())
         {
@@ -4210,7 +4216,11 @@ TEST_CASE("Compare two saved graph folders against one RT1 image and reopen each
         }
         CHECK(text.join(QLatin1Char(' ')).contains(folders.at(index)) == true);
         CHECK(text.contains(QStringLiteral("RMSE  %1").arg(QString::number(rmse.toDouble(), 'g', 6))) == true);
+        CHECK(text.contains(QStringLiteral("Luminance bias  %1").arg(QString::number(bias.toDouble(), 'g', 6))) ==
+              true);
     }
+    // Green and blue can have identical RGB error. Green contributes more luminance against the same reference.
+    CHECK(luminanceBiases.front() > luminanceBiases.back());
     CHECK(graphOrNull->GetRequestedPackagePath() == GetDefaultRenderGraphRuntime());
 }
 
