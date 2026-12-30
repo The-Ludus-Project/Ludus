@@ -1705,6 +1705,10 @@ TEST_CASE("World preview records the RG4b pair serially and merged with the dire
     const renderer::RenderGraphExecutionReport merged = present(renderer::RenderGraphExecution::MergedOrderedGraph);
     CHECK(merged.RasterPasses == 1);
     CHECK(merged.MergedPasses == 1);
+    CHECK(GetMergedGpuScopes(serial).isEmpty() == true);
+    const QJsonArray groups = GetMergedGpuScopes(merged);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups.first().toArray() == QJsonArray{1, 2});
     CHECK(preview.GetImage() == direct);
     const QString summary = preview.GetStatistics().GetExecution();
     CHECK(summary.contains(QStringLiteral("Merged ordered graph: 2 passes, 1 physical")) == true);
@@ -3526,6 +3530,18 @@ TEST_CASE("Texture viewer names every generation texture and resolves canvas nod
     const RenderGraphTargetCatalogue exact =
         MakeTargetCatalogue(package.GetPlan(), package.GetGenerationIdentity(), names, runtimeIdentity);
     CHECK(exact.HasExactRuntimeNames == true);
+    CHECK(catalogue.TimingPlan.isEmpty() == true);
+    REQUIRE(exact.TimingPlan.value(QStringLiteral("gpu_scopes")).toArray().isEmpty() == false);
+    QJsonObject wrongPass = QJsonDocument::fromJson(names).object();
+    const QJsonObject incorrect{{QStringLiteral("scope_identity"), 1},
+                                {QStringLiteral("operations"), QJsonArray{QStringLiteral("Main/other/draw")}}};
+    wrongPass.insert(QStringLiteral("gpu_scopes"), QJsonArray{incorrect});
+    const RenderGraphTargetCatalogue stalePass = MakeTargetCatalogue(package.GetPlan(),
+                                                                     package.GetGenerationIdentity(),
+                                                                     QJsonDocument(wrongPass).toJson(),
+                                                                     runtimeIdentity);
+    CHECK(stalePass.TimingPlan.isEmpty() == true);
+    CHECK(stalePass.HasNames == true);
     QJsonObject otherConfiguration = QJsonDocument::fromJson(names).object();
     otherConfiguration.insert(QStringLiteral("runtime_sha256"), QStringLiteral("another-runtime"));
     const RenderGraphTargetCatalogue mismatched = MakeTargetCatalogue(package.GetPlan(),
@@ -3541,6 +3557,7 @@ TEST_CASE("Texture viewer names every generation texture and resolves canvas nod
                                                                   runtimeIdentity);
     CHECK(legacy.HasNames == true);
     CHECK(legacy.HasExactRuntimeNames == false);
+    CHECK(legacy.TimingPlan.isEmpty() == true);
 
     // Every texture, not only the export: the transient depth target is listed too.
     REQUIRE(catalogue.Targets.size() == 2);

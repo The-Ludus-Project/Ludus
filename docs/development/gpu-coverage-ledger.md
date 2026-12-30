@@ -202,6 +202,8 @@ unproven for this comparison. The fixture used whole-submission GPU times
 
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Vulkan | `portable-raster` | Passed | software | llvmpipe (LLVM 19.1.7, 256 bits), near directional shadows and Light Court ground at 512 × 402 and 1440 × 960 | Mesa 25.0.7 | Debian 13.7 | manual | `b07e917be` | 2026-12-30 | [Raster capture](../examples/light-court.md#rotate-the-sun) and [#4771](https://github.com/The-Ludus-Project/Ludus/issues/4771) | — |
+| Metal | `portable-raster` | Gap | physical | Light Court ground needs an Apple M5 Editor rerun with and without the Atmosphere | — | — | manual | `b07e917be` | 2026-12-30 | [Original captures](https://github.com/The-Ludus-Project/Ludus/issues/4771) | [#4771](https://github.com/The-Ludus-Project/Ludus/issues/4771) |
 | Metal | `compute-storage` | Passed | physical | Apple M5, in-focus camera aperture diffraction (`32×32` and `64×64` circular `f/16` and rotated hexagonal `f/16` `30°`, PSF cache reuse, 5-blade retention, 256-realization ensemble and equal-phase control, cooked `wave_tracing` package) | Metal 25G72 | macOS 26.6 | manual | `7d17de5e7` | 2026-12-30 | [In-focus camera aperture diffraction](render-graph-authoring.md#in-focus-camera-aperture-diffraction) and [#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803) | — |
 | Vulkan | `compute-storage` | Gap | physical | In-focus camera aperture diffraction needs a physical Vulkan run | — | — | manual | `7d17de5e7` | 2026-12-30 | [#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803) | [#4699](https://github.com/The-Ludus-Project/Ludus/issues/4699) |
 | D3D12 | `compute-storage` | Gap | physical | In-focus camera aperture diffraction needs a Windows adapter | — | — | manual | `7d17de5e7` | 2026-12-30 | [#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803) | [#4699](https://github.com/The-Ludus-Project/Ludus/issues/4699) |
@@ -865,6 +867,36 @@ unproven for this comparison. The fixture used whole-submission GPU times
 | WebGPU | `compute-storage` | Gap | physical | HDR environment importance sampling needs a browser ray-graph recipe and a physical adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
 | Vulkan | `portable-raster` | Passed | software | lavapipe, project lighting with and without Atmosphere | Mesa 25.0.7-2+deb13u1, GALLIVM_PERF=nopt | Debian 13 | manual | `02ba72fbe` | 2026-12-30 | [Surface readbacks](#project-lighting-with-atmosphere) · [#4799](https://github.com/The-Ludus-Project/Ludus/pull/4799) | — |
 | Metal | `portable-raster` | Gap | physical | Light Court lighting edit on a Mac | — | macOS | manual | `02ba72fbe` | 2026-12-30 | [Original reproduction](https://github.com/The-Ludus-Project/Ludus/issues/4766) | [#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743) |
+| Metal | `timestamp-queries` | Gap | physical | RW7 merged World recording and capture handoff need a physical adapter | — | macOS | manual | `0f7af57a8` + #3755 branch | 2026-12-30 | [Recorded GPU costs](editor-workspace.md#find-the-authored-operation-for-a-gpu-timing-sample) | [#1815](https://github.com/The-Ludus-Project/Ludus/issues/1815) |
+| Vulkan | `timestamp-queries` | Gap | physical | RW7 merged World recording and capture handoff need a physical adapter | — | Linux | manual | `0f7af57a8` + #3755 branch | 2026-12-30 | [Recorded GPU costs](editor-workspace.md#find-the-authored-operation-for-a-gpu-timing-sample) | [#1815](https://github.com/The-Ludus-Project/Ludus/issues/1815) |
+| D3D12 | `timestamp-queries` | Gap | physical | RW7 merged World recording and capture handoff need a physical adapter | — | Windows | manual | `0f7af57a8` + #3755 branch | 2026-12-30 | [Recorded GPU costs](editor-workspace.md#find-the-authored-operation-for-a-gpu-timing-sample) | [#1815](https://github.com/The-Ludus-Project/Ludus/issues/1815) |
+
+### GPU annotation capture routes
+
+`gpu-annotations` requires manual capture/viewer evidence. Generic raster tests
+and successful builds do not prove it, so no CTest pattern automatically awards
+this capability. Record the inspected resource kinds and capture route as well as the backend
+and adapter:
+headless capture does not qualify a window-system route. These rows supplement
+the runtime-capability rows above without replacing newer raster evidence.
+
+The Linux G0 row records the historical 2026-11-22 run posted on 2026-12-10;
+its original local capture/log/screenshot files are no longer at their recorded
+worktree path. The linked comment preserves the observed checks and this
+retention limit; it does not supply downloadable artifacts or a rerun of current
+`develop`. Later headless G3 evidence has its own source revision and scope in
+the linked completion comment and canonical
+[measured replay record](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
+
+The [Wayland result](https://github.com/The-Ludus-Project/Ludus/issues/3100)
+requires the experimental capture-only build. The [original failure](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324)
+still applies to the official 1.47 capture layer. WebGPU inspection remains
+available-hardware validation work.
+WebGL 2 retains the G0 name bookkeeping contract without native resource labels;
+[#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) owns browser-tool
+qualification and its explicit naming limits. The G0 program-label follow-up
+records pipeline and shader inspection separately from the resource and scope
+evidence above. See [qualification with the G3 fixture](../architecture/graphics-debugging.md#g0-pipeline-name-qualification-with-the-g3-fixture).
 
 ### Project lighting with Atmosphere
 
@@ -893,33 +925,6 @@ The caption below the cube explains why the graph lighting is hidden. Selecting
 **Final output** restored **Presented** and cleared the warning.
 
 ![Direct lights selected in the viewport with the graph lighting warning below the cube](../assets/renderer/project-lighting-view.png)
-
-### GPU annotation capture routes
-
-`gpu-annotations` requires manual capture/viewer evidence. Generic raster tests
-and successful builds do not prove it, so no CTest pattern automatically awards
-this capability. Record the inspected resource kinds and capture route as well as the backend
-and adapter:
-headless capture does not qualify a window-system route. These rows supplement
-the runtime-capability rows above without replacing newer raster evidence.
-
-The Linux G0 row records the historical 2026-11-22 run posted on 2026-12-10;
-its original local capture/log/screenshot files are no longer at their recorded
-worktree path. The linked comment preserves the observed checks and this
-retention limit; it does not supply downloadable artifacts or a rerun of current
-`develop`. Later headless G3 evidence has its own source revision and scope in
-the linked completion comment and canonical
-[measured replay record](../architecture/graphics-debugging.md#g3-measured-headless-replay-evidence).
-
-The [Wayland result](https://github.com/The-Ludus-Project/Ludus/issues/3100)
-requires the experimental capture-only build. The [original failure](https://github.com/The-Ludus-Project/Ludus/issues/1255#issuecomment-7586598324)
-still applies to the official 1.47 capture layer. WebGPU inspection remains
-available-hardware validation work.
-WebGL 2 retains the G0 name bookkeeping contract without native resource labels;
-[#2194](https://github.com/The-Ludus-Project/Ludus/issues/2194) owns browser-tool
-qualification and its explicit naming limits. The G0 program-label follow-up
-records pipeline and shader inspection separately from the resource and scope
-evidence above. See [qualification with the G3 fixture](../architecture/graphics-debugging.md#g0-pipeline-name-qualification-with-the-g3-fixture).
 
 ### Detached GPU replay
 
