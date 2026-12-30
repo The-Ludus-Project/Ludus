@@ -1593,6 +1593,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         tests/render_graph_hair_card_render_tests.cpp tests/render_graph_skin_render_tests.cpp
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_dxil_warp_tests.cpp tests/render_graph_edge_record_tests.cpp
+        tests/terrain_layers_render_tests.cpp tests/terrain_layers_oracle.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>")
     # The D3D12 backend loads any WARP folder beside the running executable, so each WARP choice has its own
     # directory, apart from the default one, where an incremental build may still hold a staged WARP.
@@ -1605,7 +1606,9 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_enable_test_exceptions(ludus_render_graph_dxil_tests)
     ludus_configure_win32_target(ludus_render_graph_dxil_tests)
     ludus_attach_d3d12_warp(ludus_render_graph_dxil_tests)
-    ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_composite)
+    ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_composite
+        renderer_flat renderer_output renderer_shadow renderer_clustered_authored_debug
+        renderer_clustered_authored_debug_shadow)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_skin_blur renderer_skin_composite)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_atmosphere_display)
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests renderer_skin_blur renderer_skin_composite
@@ -1640,11 +1643,18 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     math(EXPR render_graph_dxil_last_shard "${render_graph_dxil_shard_count} - 1")
     foreach(shard_index RANGE 0 ${render_graph_dxil_last_shard})
         add_test(NAME ludus_render_graph_dxil_tests_${shard_index} COMMAND ludus_render_graph_dxil_tests
-            "~[skin-parity]~[deferred-shadow-parity]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
+            "~[skin-parity]~[deferred-shadow-parity]~[terrain-layers]" --shard-count ${render_graph_dxil_shard_count} --shard-index ${shard_index}
             --durations yes)
         set_tests_properties(ludus_render_graph_dxil_tests_${shard_index} PROPERTIES
             LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds})
     endforeach()
+    # Keep the terrain oracle with the forward/deferred case and its cooked graphs. Catch2 can
+    # return success for a partial skip, which would leave the adapter unqualified.
+    add_test(NAME ludus_renderer_terrain_layer_pixels COMMAND ludus_render_graph_dxil_tests
+        "[terrain-layers]" --durations yes)
+    set_tests_properties(ludus_renderer_terrain_layer_pixels PROPERTIES
+        LABELS "unit;render-graph;dxil;gpu" TIMEOUT ${render_graph_dxil_timeout_seconds}
+        FAIL_REGULAR_EXPRESSION "SKIPPED;skipped;capability-unavailable")
     # The LUSL skin parity case draws 13 skin scenes, each on its own device, and the deferred shadow case draws its
     # ten sections' scenes from both the LUSL and the Slang-original default graph. On the system WARP they took
     # 294 s and 478 s; each runs alone with its own deadline. Sanitized builds skip the deferred shadow's Slang half.
