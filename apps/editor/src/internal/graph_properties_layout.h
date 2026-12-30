@@ -15,7 +15,6 @@ class DisclosureButton;
 DisclosureButton& AddGraphDisclosureSection(QFormLayout& inoutForm,
                                             QWidget& inoutParent,
                                             const QString& title,
-                                            const QString& objectName,
                                             QWidget& inoutContent,
                                             bool isExpanded);
 

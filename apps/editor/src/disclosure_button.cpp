@@ -116,9 +116,10 @@ void DisclosureButton::paintEvent(QPaintEvent* event)
         const QRect visualText = QStyle::visualRect(layoutDirection(), rect(), textRect);
         const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, textRect.width());
         painter.setPen(colour);
-        painter.drawText(visualText,
-                         QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter),
-                         shown);
+        painter.drawText(
+            visualText,
+            static_cast<int32>(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter).toInt()),
+            shown);
     }
 
     if (hasFocus() == true && isEnabled() == true)

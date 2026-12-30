@@ -121,12 +121,10 @@ GraphPropertiesGrid* FindGridOrNull(const QWidget& root)
 DisclosureButton& AddGraphDisclosureSection(QFormLayout& inoutForm,
                                             QWidget& inoutParent,
                                             const QString& title,
-                                            const QString& objectName,
                                             QWidget& inoutContent,
                                             bool isExpanded)
 {
     DisclosureButton* section = new DisclosureButton(title, &inoutParent);
-    section->setObjectName(objectName);
     section->SetExpanded(isExpanded);
     inoutContent.setVisible(isExpanded);
     QObject::connect(section, &QToolButton::toggled, &inoutContent, [&inoutContent](bool isNowExpanded) {

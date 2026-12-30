@@ -147,9 +147,9 @@ void RendererWorkspace::populateLightTransport(QFormLayout& outFields, QWidget& 
     DisclosureButton& section = AddGraphDisclosureSection(outFields,
                                                           inoutParent,
                                                           QStringLiteral("Render modes"),
-                                                          QStringLiteral("renderGraphToggleRenderModes"),
                                                           *editor,
                                                           mIsRenderModesSectionExpanded);
+    section.setObjectName(QStringLiteral("renderGraphToggleRenderModes"));
     section.setToolTip(QStringLiteral("Choose the configurations the World viewport's Render mode menu builds "
                                       "for RGB and Wave."));
     connect(&section, &QToolButton::toggled, this, [this](bool isExpanded) {

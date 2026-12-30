@@ -4990,9 +4990,9 @@ void RendererWorkspace::populateGraphSettings(QFormLayout& outFields, QWidget& i
     DisclosureButton& section = AddGraphDisclosureSection(outFields,
                                                           inoutParent,
                                                           QStringLiteral("Graph settings"),
-                                                          QStringLiteral("renderGraphToggleSettings"),
                                                           *editor,
                                                           mIsGraphSettingsSectionExpanded);
+    section.setObjectName(QStringLiteral("renderGraphToggleSettings"));
     connect(&section, &QToolButton::toggled, this, [this](bool isExpanded) {
         mIsGraphSettingsSectionExpanded = isExpanded;
     });
