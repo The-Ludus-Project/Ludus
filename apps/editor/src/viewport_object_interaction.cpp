@@ -260,7 +260,10 @@ ViewportHandleFill::Corners GrowQuad(const ViewportHandleFill::Corners& cornersP
     return grown;
 }
 } // namespace
-bool TryGetScreenU(const math::Matrix4& clipToScreen, const QRectF& framePixel, QPointF positionPixel, float64& outU)
+bool TryGetScreenPoint(const math::Matrix4& clipToScreen,
+                       const QRectF& framePixel,
+                       QPointF positionPixel,
+                       QPointF& outPoint)
 {
     math::Ray3 ray;
     math::Vector3 hit;
@@ -269,7 +272,17 @@ bool TryGetScreenU(const math::Matrix4& clipToScreen, const QRectF& framePixel, 
     {
         return false;
     }
-    outU = static_cast<float64>(hit.X);
+    outPoint = QPointF(static_cast<float64>(hit.X), static_cast<float64>(hit.Y));
+    return true;
+}
+bool TryGetScreenU(const math::Matrix4& clipToScreen, const QRectF& framePixel, QPointF positionPixel, float64& outU)
+{
+    QPointF local;
+    if (TryGetScreenPoint(clipToScreen, framePixel, positionPixel, local) == false)
+    {
+        return false;
+    }
+    outU = local.x();
     return true;
 }
 float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept
@@ -622,10 +635,10 @@ void ViewportObjectInteraction::SetStrip(const QJsonObject& screen,
     mStrip.Set(screen, selection, guides);
     Q_EMIT Changed();
 }
-bool ViewportObjectInteraction::NudgeStrip(int32 key)
+bool ViewportObjectInteraction::NudgeStrip(int32 key, bool shouldResize)
 {
     QJsonObject candidate;
-    if (mIsActive == false || mCanEdit == false || mStrip.Nudge(key, candidate) == false)
+    if (mIsActive == false || mCanEdit == false || mStrip.Nudge(key, candidate, shouldResize) == false)
     {
         return false;
     }
@@ -974,6 +987,13 @@ QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
             const content::scene_format::PlanarMaskBoundaries boundaries =
                 content::scene_format::GetPlanarMaskBoundaries(surface.Mask);
             const math::Matrix4 screenToClip = mWorldToClip * math::ToMatrix4(surface.ShapeToWorld);
+            for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+            {
+                const content::scene_format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                consider(surface.Id,
+                         {screenToClip * math::Vector4{edge.BeginU, edge.BeginV, 0, 1},
+                          screenToClip * math::Vector4{edge.EndU, edge.EndV, 0, 1}});
+            }
             for (uint32 index = 0; index < boundaries.Count; ++index)
             {
                 const float32 u = boundaries.ValuesLocal[index];

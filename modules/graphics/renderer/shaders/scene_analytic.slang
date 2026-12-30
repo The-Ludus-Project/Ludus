@@ -7,10 +7,9 @@
 // bounds: it stays outside the triangle BVH and the finite scene bounds.
 //
 // Conventions. A sphere is the unit sphere |p| = 1, a plane is z = 0 and a half-plane is z = 0 with x >= 0 of the
-// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends. A planar mask is z = 0
-// outside one or two openings, open intervals of local x, so its edges are the finite ends of the openings, lines along
-// local Y without ends. A half-plane or a mask is a screen: one ordered list of boundaries decides both where it is
-// opaque and where it diffracts. The transform may scale unevenly or mirror. The outward side of a sphere and the local
+// surface's local space, so a half-plane's only edge is the local Y axis, a line without ends. A planar mask at
+// z = 0 uses either one or two open intervals along local X, or closed contours in local XY. Only unbounded edges
+// along local Y are available to the built-in diffraction model. The transform may scale unevenly or mirror. The outward side of a sphere and the local
 // +Z side of a plane are the front, also under a mirroring transform. A ray parallel to a plane misses it, including a
 // ray inside the plane. A ray through an edge hits the screen. A ray may hit a sphere from inside, at its far side.
 // Distances are along the unit world direction.
@@ -29,6 +28,9 @@ ScenePlanarMask LudusSceneAnalyticZero0()
     ScenePlanarMask value;
     value.BoundariesLocal = float4(0.0f);
     value.BoundaryCount = 0u;
+    value.FirstSegmentWord = 0u;
+    value.SegmentCount = 0u;
+    value.IsOccupiedAtInfinity = false;
     value.IsOpenBelow = false;
     return value;
 }
@@ -62,6 +64,7 @@ SceneScreenEdge LudusSceneAnalyticZero3()
     value.SurfaceIndex = 0u;
     value.BoundaryId = 0u;
     value.SourceId = uint2(0u);
+    value.LengthWorld = 0.0f;
     value.BoundaryLocal = 0.0f;
     value.PointWorld = float3(0.0f);
     value.TangentWorld = float3(0.0f);
@@ -69,17 +72,17 @@ SceneScreenEdge LudusSceneAnalyticZero3()
     value.IsValid = false;
     return value;
 }
-#line 54 "scene_analytic.lusl"
-static const uint SCENE_PLANAR_MASK_API_VERSION = 1u;
-#line 56 "scene_analytic.lusl"
+#line 53 "scene_analytic.lusl"
+static const uint SCENE_PLANAR_MASK_API_VERSION = 2u;
+#line 55 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_POSITION_ROUNDING = 0.000002f;
-#line 59 "scene_analytic.lusl"
+#line 58 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_MINIMUM_POSITION_ERROR_WORLD = 0.000001f;
-#line 61 "scene_analytic.lusl"
+#line 60 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_UNIT_TOLERANCE = 0.00001f;
-#line 64 "scene_analytic.lusl"
+#line 63 "scene_analytic.lusl"
 static const float SCENE_ANALYTIC_UNBOUNDED_DISTANCE = 1000000000000.0f;
-#line 67 "scene_analytic.lusl"
+#line 66 "scene_analytic.lusl"
 enum class SceneAnalyticKind : uint
 {
     Sphere = 2u,
@@ -87,14 +90,17 @@ enum class SceneAnalyticKind : uint
     HalfPlane = 5u,
     PlanarMask = 7u,
 };
-#line 76 "scene_analytic.lusl"
+#line 75 "scene_analytic.lusl"
 struct ScenePlanarMask
 {
     float4 BoundariesLocal;
     uint BoundaryCount;
+    uint FirstSegmentWord;
+    uint SegmentCount;
+    bool IsOccupiedAtInfinity;
     bool IsOpenBelow;
 };
-#line 84 "scene_analytic.lusl"
+#line 86 "scene_analytic.lusl"
 struct SceneAnalyticSurface
 {
     SceneAnalyticKind Kind;
@@ -109,36 +115,37 @@ struct SceneAnalyticSurface
     ScenePlanarMask Mask;
     bool IsValid;
 };
-#line 99 "scene_analytic.lusl"
+#line 101 "scene_analytic.lusl"
 struct SceneAnalyticHit
 {
     uint Index;
     float DistanceWorld;
     float3 PointLocal;
 };
-#line 106 "scene_analytic.lusl"
+#line 108 "scene_analytic.lusl"
 struct SceneScreenEdge
 {
     uint SurfaceIndex;
     uint BoundaryId;
     uint2 SourceId;
+    float LengthWorld;
     float BoundaryLocal;
     float3 PointWorld;
     float3 TangentWorld;
     float3 OpaqueSideWorld;
     bool IsValid;
 };
-#line 118 "scene_analytic.lusl"
+#line 121 "scene_analytic.lusl"
 uint4 LoadSceneAnalyticHeader(SceneContext scene)
 {
     return (scene.Version == SCENE_INTERFACE_VERSION) ? asuint(SceneValue(SurfaceLayout.y + (Counts.w * 4u))) : uint4(0u);
 }
-#line 126 "scene_analytic.lusl"
+#line 129 "scene_analytic.lusl"
 uint GetAnalyticSurfaceCount(SceneContext scene)
 {
     return LoadSceneAnalyticHeader(scene).z;
 }
-#line 131 "scene_analytic.lusl"
+#line 134 "scene_analytic.lusl"
 SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint index)
 {
     SceneAnalyticSurface result = LudusSceneAnalyticZero1();
@@ -173,20 +180,27 @@ SceneAnalyticSurface GetAnalyticSurface(SceneContext scene, uint index)
     }
     else
     {
-#line 163 "scene_analytic.lusl"
+#line 166 "scene_analytic.lusl"
         if (result.Kind == SceneAnalyticKind::PlanarMask)
         {
             result.Mask.BoundariesLocal = float4(inverseX.w, inverseY.w, inverseZ.w, asfloat(material.w));
             result.Mask.BoundaryCount = (identity.x >> 8u) & 255u;
-#line 168 "scene_analytic.lusl"
+#line 171 "scene_analytic.lusl"
+            if (result.Mask.BoundaryCount == 0u)
+            {
+                result.Mask.FirstSegmentWord = asuint(inverseX.w);
+                result.Mask.SegmentCount = asuint(inverseY.w);
+                result.Mask.IsOccupiedAtInfinity = inverseZ.w != 0.0f;
+                result.Mask.BoundariesLocal = float4(0.0f);
+            }
             result.Mask.IsOpenBelow = (identity.x & 65536u) != 0u;
         }
     }
-#line 170 "scene_analytic.lusl"
+#line 180 "scene_analytic.lusl"
     result.IsValid = true;
     return result;
 }
-#line 174 "scene_analytic.lusl"
+#line 184 "scene_analytic.lusl"
 bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float x)
 {
     bool isOpen = mask.IsOpenBelow;
@@ -204,10 +218,35 @@ bool IsScenePlanarMaskOpen(ScenePlanarMask mask, float x)
     }
     return isOpen;
 }
-#line 193 "scene_analytic.lusl"
+#line 202 "scene_analytic.lusl"
+bool IsSceneScreenOpen(ScenePlanarMask mask, float2 pointLocal)
+{
+    if (mask.SegmentCount == 0u)
+    {
+        return IsScenePlanarMaskOpen(mask, pointLocal.x);
+    }
+    bool isOccupied = mask.IsOccupiedAtInfinity;
+    for (uint index = 0u; index < mask.SegmentCount; index++)
+    {
+        float4 edge = SceneValue(mask.FirstSegmentWord + index);
+        float2 delta = edge.zw - edge.xy;
+        float2 offset = pointLocal - edge.xy;
+        float side = (delta.x * offset.y) - (delta.y * offset.x);
+        if ((side == 0.0f) && (dot(offset, pointLocal - edge.zw) <= 0.0f))
+        {
+            return false;
+        }
+        if (((edge.y > pointLocal.y) != (edge.w > pointLocal.y)) && ((edge.w > edge.y) == (side > 0.0f)))
+        {
+            isOccupied = isOccupied == false;
+        }
+    }
+    return isOccupied == false;
+}
+#line 228 "scene_analytic.lusl"
 bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maximumDistanceWorld, out float outDistanceWorld, out float3 outPositionLocal)
 {
-#line 199 "scene_analytic.lusl"
+#line 234 "scene_analytic.lusl"
     outDistanceWorld = 0.0f;
     outPositionLocal = float3(0.0f);
     float3 originLocal = mul(surface.WorldToLocal, ray.OriginWorld - surface.OriginWorld);
@@ -224,7 +263,7 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maxim
             return false;
         }
         float3 planeLocal = float3(originLocal.xy + (directionLocal.xy * planeWorld), 0.0f);
-        if ((surface.Mask.BoundaryCount > 0u) && (IsScenePlanarMaskOpen(surface.Mask, planeLocal.x) == true))
+        if (IsSceneScreenOpen(surface.Mask, planeLocal.xy) == true)
         {
             return false;
         }
@@ -248,7 +287,7 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maxim
     float sum = halfLinear + ((halfLinear < 0.0f) ? (-root) : root);
     float originLength = length(originLocal);
     float constant = (originLength - 1.0f) * (originLength + 1.0f);
-#line 240 "scene_analytic.lusl"
+#line 275 "scene_analytic.lusl"
     float first = (sum == 0.0f) ? 0.0f : (constant / sum);
     float second = sum / quadratic;
     float nearWorld = min(first, second);
@@ -266,12 +305,12 @@ bool IntersectAnalyticSurface(SceneAnalyticSurface surface, Ray ray, float maxim
     outPositionLocal = NormalizeOrZero(originLocal + (directionLocal * chosenWorld));
     return true;
 }
-#line 258 "scene_analytic.lusl"
+#line 293 "scene_analytic.lusl"
 uint4 GetSceneAnalyticTieKey(SceneAnalyticSurface surface)
 {
     return uint4(surface.SourceId.y, surface.SourceId.x, surface.InstanceIndex, 0u);
 }
-#line 263 "scene_analytic.lusl"
+#line 298 "scene_analytic.lusl"
 bool IsSceneTieKeyBefore(uint4 candidate, uint4 chosen)
 {
     if (candidate.x != chosen.x)
@@ -288,10 +327,10 @@ bool IsSceneTieKeyBefore(uint4 candidate, uint4 chosen)
     }
     return candidate.w < chosen.w;
 }
-#line 281 "scene_analytic.lusl"
+#line 316 "scene_analytic.lusl"
 SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumDistanceWorld, bool isVisibility, uint2 excluded)
 {
-#line 284 "scene_analytic.lusl"
+#line 319 "scene_analytic.lusl"
     SceneAnalyticHit result = LudusSceneAnalyticZero2();
     result.Index = SCENE_INVALID_INDEX;
     float closestWorld = maximumDistanceWorld;
@@ -313,7 +352,7 @@ SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumD
         uint4 key = GetSceneAnalyticTieKey(surface);
         if (((result.Index != SCENE_INVALID_INDEX) && (distanceWorld == closestWorld)) && (IsSceneTieKeyBefore(key, chosenKey) == false))
         {
-#line 306 "scene_analytic.lusl"
+#line 341 "scene_analytic.lusl"
             continue;
         }
         closestWorld = distanceWorld;
@@ -328,7 +367,7 @@ SceneAnalyticHit TraceSceneAnalytics(SceneContext scene, Ray ray, float maximumD
     }
     return result;
 }
-#line 321 "scene_analytic.lusl"
+#line 356 "scene_analytic.lusl"
 SceneScreenEdge MakeSceneScreenEdge(SceneAnalyticSurface surface, uint surfaceIndex, uint edgeIndex)
 {
     SceneScreenEdge edge = LudusSceneAnalyticZero3();
@@ -344,45 +383,78 @@ SceneScreenEdge MakeSceneScreenEdge(SceneAnalyticSurface surface, uint surfaceIn
     edge.TangentWorld = normalize(mul(surface.LocalToWorld, float3(0.0f, 1.0f, 0.0f)));
     float3 acrossWorld = mul(surface.LocalToWorld, float3(1.0f, 0.0f, 0.0f));
     acrossWorld = normalize(acrossWorld - (edge.TangentWorld * dot(acrossWorld, edge.TangentWorld)));
-#line 337 "scene_analytic.lusl"
+#line 372 "scene_analytic.lusl"
     edge.OpaqueSideWorld = ((edge.BoundaryId & 1u) != 0u) ? acrossWorld : (-acrossWorld);
     edge.IsValid = true;
     return edge;
 }
-#line 343 "scene_analytic.lusl"
+#line 378 "scene_analytic.lusl"
 uint GetSceneScreenEdgeCount(SceneContext scene, uint surfaceIndex)
 {
     return GetAnalyticSurface(scene, surfaceIndex).Mask.BoundaryCount;
 }
-#line 348 "scene_analytic.lusl"
+#line 383 "scene_analytic.lusl"
 SceneScreenEdge GetSceneScreenEdge(SceneContext scene, uint surfaceIndex, uint edgeIndex)
 {
     return MakeSceneScreenEdge(GetAnalyticSurface(scene, surfaceIndex), surfaceIndex, edgeIndex);
 }
-#line 353 "scene_analytic.lusl"
+#line 388 "scene_analytic.lusl"
+SceneScreenEdge GetSceneContourEdge(SceneContext scene, uint surfaceIndex, uint segmentIndex)
+{
+    SceneScreenEdge edge = LudusSceneAnalyticZero3();
+    SceneAnalyticSurface surface = GetAnalyticSurface(scene, surfaceIndex);
+    if (segmentIndex >= surface.Mask.SegmentCount)
+    {
+        return edge;
+    }
+    float4 side = SceneValue(surface.Mask.FirstSegmentWord + segmentIndex);
+    float3 spanWorld = mul(surface.LocalToWorld, float3(side.zw - side.xy, 0.0f));
+    float3 uWorld = mul(surface.LocalToWorld, float3(1.0f, 0.0f, 0.0f));
+    float3 vWorld = mul(surface.LocalToWorld, float3(0.0f, 1.0f, 0.0f));
+    edge.SurfaceIndex = surfaceIndex;
+    edge.BoundaryId = segmentIndex;
+    edge.SourceId = surface.SourceId;
+    edge.PointWorld = surface.OriginWorld + mul(surface.LocalToWorld, float3(side.xy, 0.0f));
+    edge.LengthWorld = length(spanWorld);
+    edge.TangentWorld = normalize(spanWorld);
+    edge.OpaqueSideWorld = normalize(cross(edge.TangentWorld, cross(uWorld, vWorld)));
+    edge.IsValid = edge.LengthWorld > 0.0f;
+    return edge;
+}
+float GetSceneEdgeDistance(SceneScreenEdge edge, float3 positionWorld)
+{
+    float3 deltaWorld = positionWorld - edge.PointWorld;
+    if (edge.LengthWorld > 0.0f)
+    {
+        float along = clamp(dot(deltaWorld, edge.TangentWorld), 0.0f, edge.LengthWorld);
+        return length(deltaWorld - (along * edge.TangentWorld));
+    }
+    return length(cross(deltaWorld, edge.TangentWorld));
+}
+#line 421 "scene_analytic.lusl"
 bool IsSceneSegmentEndOnEdge(Ray segment, SceneScreenEdge edge)
 {
     float marginWorld = segment.MinDistanceWorld;
     float3 endWorld = segment.OriginWorld + (segment.DirectionWorld * (segment.MaxDistanceWorld + marginWorld));
-    return (edge.IsValid == true) && ((length(cross(segment.OriginWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld) || (length(cross(endWorld - edge.PointWorld, edge.TangentWorld)) <= marginWorld));
+    return (edge.IsValid == true) && ((GetSceneEdgeDistance(edge, segment.OriginWorld) <= marginWorld) || (GetSceneEdgeDistance(edge, endWorld) <= marginWorld));
 }
-#line 368 "scene_analytic.lusl"
+#line 436 "scene_analytic.lusl"
 bool IsSceneScreenSegmentBlocked(SceneContext scene, Ray segment, SceneScreenEdge owned)
 {
     bool isOwnerExcluded = IsSceneSegmentEndOnEdge(segment, owned);
     uint count = GetAnalyticSurfaceCount(scene);
     for (uint index = 0u; index < count; index++)
     {
-        if ((isOwnerExcluded == true) && (index == owned.SurfaceIndex))
+        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        if (((isOwnerExcluded == true) && (index == owned.SurfaceIndex)) && (all(owned.SourceId == surface.SourceId) == true))
         {
             continue;
         }
-        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
         float distanceWorld;
         float3 positionLocal;
-        if ((surface.Mask.BoundaryCount > 0u) && (IntersectAnalyticSurface(surface, segment, segment.MaxDistanceWorld, distanceWorld, positionLocal) == true))
+        if (((surface.Mask.BoundaryCount > 0u) || (surface.Mask.SegmentCount > 0u)) && (IntersectAnalyticSurface(surface, segment, segment.MaxDistanceWorld, distanceWorld, positionLocal) == true))
         {
-#line 384 "scene_analytic.lusl"
+#line 452 "scene_analytic.lusl"
             return true;
         }
     }

@@ -247,6 +247,8 @@ struct RenderGraphPrograms final
     /// The linked "Analytic" provider intersects planar masks (AnalyticSurfaceKind::PlanarMask). Update rejects one
     /// otherwise, as it rejects a half-plane without HasHalfPlaneQueries.
     bool HasPlanarMaskQueries = false;
+    /// True when the linked Analytic provider can read evaluated finite screen contours.
+    bool HasContourQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
     /// The package declares the "Field" scene query provider, so interface v2 closest-hit and visibility queries march
