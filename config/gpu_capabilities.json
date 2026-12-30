@@ -4,6 +4,9 @@
     "portable-raster": {
       "gate": "DeviceCapabilities::PortableRaster: the runtime raster profile renders and reads back"
     },
+    "graph-transfers": {
+      "gate": "Byte-exact staged graph transfers between two independent RHI owners, including padded textures and binary64 records"
+    },
     "upload-ring-accounting": {
       "gate": "Native SDK upload lifetime, padding, backing and readback checks pass"
     },
@@ -66,6 +69,12 @@
     }
   },
   "tests": [
+    {
+      "pattern": "^ludus_graph_transfer_device_tests$",
+      "capabilities": [
+        "graph-transfers"
+      ]
+    },
     {
       "pattern": "^ludus_native_float64$",
       "capabilities": [

@@ -21,15 +21,15 @@ and [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) still wait
 for validation evidence. The tables keep the original findings and acceptance
 as a record. Read the linked issues for current state.
 
-Each decision still needs its end-to-end proof.
+The production trial remains open. The rendering comparison has a decision.
 
 - **Production:** people new to Ludus going from **New Project** to a
   standalone app, in [#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656).
   The [starter and second-app evidence](playable-world-workflow.md#starter-and-second-app-evidence)
   covers macOS on Metal without participants.
-- **Research:** two independent opacity runs on a physical GPU, in
-  [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). The repaired
-  benchmark rejects invalid data, but has no physical result yet.
+- **Research:** [replayed Apple M5 measurements](renderer-systems.md#opacity-layout-decision)
+  for [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632) rejected
+  the speedup claim. The native preview returns to CPU BVH order.
 
 These are the [current outcomes](../wiki/contribute/index.md#current-outcomes)
 for choosing work.

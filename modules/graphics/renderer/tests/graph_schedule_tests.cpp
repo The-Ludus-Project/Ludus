@@ -318,6 +318,10 @@ TEST_CASE("Graph admission counts padded rows, live scratch, concurrent transfer
     resources[0].IsLocal = true;
     CHECK(build() == false);
     CHECK(failure.Error == GraphPlanError::LocalOnly);
+    resources[0] = DEPTH;
+    resources[0].Format = GraphStorage::Opaque;
+    CHECK(build() == false);
+    CHECK(failure.Error == GraphPlanError::LocalOnly);
 }
 
 TEST_CASE("Graph aliases require disjoint lifetimes under the selected execution policy", "[graph-schedule]")

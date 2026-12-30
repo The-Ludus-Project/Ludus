@@ -226,8 +226,8 @@ An executor running the same shader cannot replace the independent CPU reference
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
 The SDK can report eligible executors, preflight explicit placement and track
-versioned copies. Transfer execution, automatic placement and multi-device
-frame execution remain proposed. Existing runs still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+versioned copies and transfer their contents between independent owners.
+Automatic placement and multi-device frame execution remain proposed. Existing runs still select one executor. The graph, configuration, settings and shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -341,6 +341,47 @@ a pass, `CanRelease` before recycling storage and `CanPublish` against the
 current frame before committing. The application owns session epochs and
 must retire an abandoned attempt before reusing storage. These checks do
 not allocate RHI resources, transfer data, run passes or publish a frame.
+
+### Transfer versions between owners
+
+Include `<ludus/graphics/renderer/graph_transfer.hpp>` and use one
+`GraphTransferQueue` on the thread that services the devices. It owns its
+residency tracker. Keep the admitted schedule immutable. For each entry in
+`Copies` that sends or receives a transfer, set the matching
+`GraphTransferBinding` generation and one of the following.
+
+- Supply CPU rows in `Host` with exactly `Bytes` bytes at the scheduled
+  `RowPitch`. Readback clears destination padding.
+- Supply a local `Buffer` of exactly `Bytes` bytes for word-aligned rows.
+  Depth planes, floating-point color and binary64 records move as raw words.
+  Private depth attachments require a producer that exports a buffer.
+- Supply a local single-sample, single-mip RGBA8Unorm 2D `Texture` for
+  `Rgba8`. Initialize the mip before a partial upload. Co-locate uses of
+  opaque resources or provide a transferable representation upstream.
+
+Call `Begin(schedule, bindings)` before submitting any pass. A local plan
+takes an empty view and uses no transfer storage. The queue checks bindings
+against their owners and reserves packed host bytes within `Peak.Staging`.
+Keep destination storage private until publication. The queue splits a row
+wider than a device slot into smaller requests. It never hands an RHI
+ticket or native resource from one device to another.
+
+Between RHI frames, call `Poll` and run passes admitted by `IsReady`.
+After observing a pass completion, call `CompletePass` with the frame,
+owner, generation and next observation ordinal on that owner
+(`GetLastOrdinal(owner) + 1`). Retry `Pending` and service outstanding
+device tickets on `Busy`. `GetProgress` distinguishes completed source
+readback from destination readiness. All readers on a destination share
+one replica. `Ready` covers transfers only. Use `CanRelease` to recycle
+backing and `CanPublish` to check the complete frame.
+
+Inspect `GetReport` for the rejected or blocked copy and the RHI result.
+`LogicalBytes` counts delivered payload once per destination.
+`StagedBytes` counts accepted device requests including both legs of a
+GPU copy and native texture row alignment. A cancellation preserves these
+counters. Call `Cancel` before tearing down devices, discard unpublished
+storage and drain submitted work before reuse. Start a fresh frame after
+loss or cancellation.
 
 ### Keep the first CPU delivery small
 
@@ -904,7 +945,9 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 
 #### Publish related projections together
 
-A consumer can require several outputs of one evaluated source. For the
+A consumer can require several outputs of one evaluated source. The
+[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
 [boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)

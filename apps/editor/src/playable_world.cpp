@@ -359,6 +359,7 @@ QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
                                   QString::fromLatin1(content::scene_format::PLAYABLE_INTERACT_SEQUENCE.data()),
                                   QString::fromLatin1(content::scene_format::PLAYABLE_ON_INTERACT.data()),
                                   GetStaticColliderComponentId(),
+                                  GetVoxelComponentId(),
                                   // Play loads the whole World, so every entity is already always loaded.
                                   GetAlwaysLoadedComponentId(),
                                   GetWorldAtmosphereComponentId()};
@@ -536,7 +537,13 @@ bool PreparePlayableWorld(const QString& root,
     }
     QSet<QString> matchedFluids;
     QJsonArray objects;
-    QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
+    const QSet<QString> colliders = GetWorldStaticColliderEntityIds(world);
+    QSet<QString> unmatched = colliders;
+    // A completely erased grid legitimately has no triangles.
+    for (const PreviewVoxel& voxel : composed.Voxels)
+    {
+        unmatched.remove(voxel.Id);
+    }
     for (qsizetype i = 0; i < composed.Objects.size(); ++i)
     {
         const PreviewObject& object = composed.Objects[i];
@@ -548,10 +555,15 @@ bool PreparePlayableWorld(const QString& root,
             return false;
         }
         const uint64 sourceId = composed.Definition->Objects[static_cast<usize>(i)].SourceId;
-        const bool isCollider = colliders.remove(object.Id) == true;
+        const bool isCollider = colliders.contains(object.Id);
+        unmatched.remove(object.Id);
         QJsonObject record{{"entity"_L1, owner},
                            {"sourceId"_L1, QString::number(sourceId)},
                            {"staticCollider"_L1, isCollider}};
+        if (isCollider == true && object.IsVoxelChunkMesh == true)
+        {
+            record.insert("voxelSection"_L1, true);
+        }
         if (fluidSurfaces.contains(owner) == true)
         {
             const QJsonObject settings = fluidSurfaces.value(owner);
@@ -618,10 +630,10 @@ bool PreparePlayableWorld(const QString& root,
             return false;
         }
     }
-    if (colliders.isEmpty() == false)
+    if (unmatched.isEmpty() == false)
     {
         outError = QStringLiteral("%1: attach Static Collider to a visible mesh or remove the component.")
-                       .arg(*colliders.cbegin());
+                       .arg(*unmatched.cbegin());
         return false;
     }
     if (EncodeWorldPlaySequences(root, relativeWorld, world, composed, entities, outError) == false)

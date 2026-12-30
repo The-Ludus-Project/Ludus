@@ -298,7 +298,9 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution, graph_tools,
     if editor is None or not editor.is_absolute() or not editor.is_file() or not os.access(editor, os.X_OK):
         fail("Open Release in an installed Ludus Editor, or pass its absolute executable path with --editor.", "MissingTools")
     if SDK_FEATURE not in resolution.identity.features:
-        fail("Select a macOS Release SDK that includes the built-in Raster World player.", "SdkIncompatible")
+        fail("The selected Release SDK has no built-in Raster World player. Select one that includes it, or run 'ludus "
+             "project repair <project> --tools <Ludus checkout> --profile macos-clang-release' to prepare one.",
+             "SdkIncompatible")
     share = resolution.prefix / "share/Ludus"
     player = share / "players" / EXECUTABLE
     if not player.is_file() or not os.access(player, os.X_OK):

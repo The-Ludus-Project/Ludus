@@ -32,7 +32,7 @@ They are the next committed milestone that the rules below refer to.
 | Outcome | Why it matters | First step | What proves it |
 | --- | --- | --- | --- |
 | **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
-| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | One complete run on a physical GPU passes the quality checks. | A second, independent run settles the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier opacity timings disagreed. | Both layouts passed the quality checks on an Apple M5. | [Independent runs and offline replay](../../architecture/renderer-systems.md#opacity-layout-decision) ruled out claiming a speedup and settled the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that
@@ -60,11 +60,27 @@ them. Apply the same rule to new issues and reused cards.
 | Priority | Use when |
 | --- | --- |
 | P0 | A verified failure blocks integration, promotion, or a committed release. Link the failing gate or regression. |
-| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
+| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, removes a [blocker for people](#tell-blockers-from-additions), or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
 | P2 | A scoped roadmap deliverable has acceptance criteria and can wait for its milestone or prerequisites. |
 | P3 | A bounded follow-up has a named Ludus consumer, representative fixture, or documented problem that can drive its next evaluation. |
 | P4 | A conditional improvement to a Ludus capability or workflow has a specific problem to verify. Record the symptom, budget, or platform evidence that would justify the work. |
 | P5 | Exploratory research or an optional capability still needs a concrete Ludus use case. Record what would justify evaluating it. |
+
+#### Tell blockers from additions
+
+A **blocker** stops someone from finishing a supported task, and no documented
+step gets them through. An **addition** makes a task better or possible for the
+first time. Before ranking the card, try the task from the start with only what
+that person has. A setup that already works on your machine can hide the
+blocker. Say in the rationale who is stopped and where.
+
+Fix a blocker on a current outcome before adding to it. If a documented
+step gets people through, publish that step first and rank the full fix by its own
+value. Additions follow the table and can wait until an outcome needs them.
+
+This adapts "Prioritize enablers and blockers" in the
+[Linear Method](https://linear.app/method/prioritize-enablers-and-blockers), with
+thanks to Linear. Ludus adds the check from a clean start.
 
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.

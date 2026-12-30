@@ -93,6 +93,37 @@ class ReleaseModelTests(unittest.TestCase):
             self.assertFalse((root / "bad").exists())
 
 
+class MissingReleaseSdkTests(unittest.TestCase):
+    """A project that New Project just made has a Development SDK and nothing for packaging."""
+
+    def package_error(self, *, platform, preset, triple, template, profile, release_files_wanted):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sdk = _write_sdk_prefix(root / "sdk", _manifest_json(build_flavor="Development", target_triple=triple))
+            _add_cmake_package(sdk)
+            project = root / "MyRoom"
+            with patch("sys.platform", platform), patch("platform.machine", return_value="arm64"):
+                create.create_project(project, name="MyRoom", template_id=template, engine_version="0.1.0",
+                                      local_sdk_prefix=sdk, release=release_files_wanted, preset=preset)
+                self.assertTrue((project / ".ludus/local.json").is_file())
+                with self.assertRaises(ToolingError) as failure:
+                    release.package_project(project, profile=profile, version="0.1.0", store=SdkStore(root / "store"))
+            self.assertFalse((project / "out/packages").exists())
+            return failure.exception
+
+    def test_first_world_package_says_how_to_get_a_release_sdk(self):
+        error = self.package_error(platform="darwin", preset="macos-clang-development", triple="arm64-apple-darwin",
+                                   template="first-person", profile="macos-world-release", release_files_wanted=False)
+        self.assertEqual(error.code, "UnresolvedLock")
+        self.assertIn("ludus project repair <project> --tools <Ludus checkout> --profile macos-clang-release", error.message)
+
+    def test_first_linux_package_names_the_linux_preset(self):
+        error = self.package_error(platform="linux", preset="linux-clang-development", triple="x86_64-linux-gnu",
+                                   template="minimal", profile="linux-release", release_files_wanted=True)
+        self.assertEqual(error.code, "UnresolvedLock")
+        self.assertIn("--profile linux-clang-release", error.message)
+
+
 class EnvironmentCreditsTests(unittest.TestCase):
     """LA4: every packager stages pack credits through one function."""
 

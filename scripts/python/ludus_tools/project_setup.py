@@ -496,12 +496,16 @@ def _resolve_automatic_selection(path: Path, *, tooling_root: Path, profile: str
     selected, with the reason if it replaces a selection. Raises when the
     selection requires an explicit replacement.
     """
+    from .creation_engine import lacks_world_player
     from .engine_pin import diagnose_engine_pin, should_refresh_automatically
     pin = diagnose_engine_pin(path, tooling_root=tooling_root, profile=profile, store=store)
     if should_refresh_automatically(pin):
         return None, pin.message
     try:
-        return resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution, ""
+        resolution = resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution
+        if pin is not None and pin.is_editor_owned and lacks_world_player(resolution.identity, profile):
+            return None, f"the engine {pin.installation} has no player for World packages"
+        return resolution, ""
     except ToolingError as exc:
         if exc.code == UNRESOLVED_LOCK:
             return None, ""

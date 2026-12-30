@@ -154,7 +154,8 @@ StartWalking(const PlayableSnapshot& snapshot,
                 }
             }
         }
-        if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform, group}) == false)
+        const uint32 grid = index < snapshot.VoxelGrids.GetSize() ? snapshot.VoxelGrids[index] : 0;
+        if (instances.TryAdd({mesh.Positions.AsView(), mesh.Indices.AsView(), object.Transform, group, grid}) == false)
         {
             return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;
         }

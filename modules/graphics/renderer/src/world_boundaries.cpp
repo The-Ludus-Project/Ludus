@@ -12,7 +12,7 @@
 #include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/graphics/renderer/planar_screen.hpp>
 
-#include <bit>
+#include "internal/world_contours.hpp"
 
 namespace ludus::graphics::renderer
 {
@@ -59,58 +59,8 @@ constexpr StaticArray<WorldElementField, BOUNDARY_FIELD_COUNT> BOUNDARY_FIELDS{{
     { .Input = {MakeView(BOUNDARY_INDEX_FIELD), HostType::UInt32, 1} },
 }};
 
-/// First value of every digest below. Changing a key's composition needs a new value, because projects save keys.
-// NOLINTNEXTLINE(performance-enum-size): hashed as a word.
-enum class DigestKind : uint64
-{
-    Revision = 1,
-    HalfPlaneEdge = 2,
-    MaskEdge = 3,
-    OperandSide = 4,
-    Combined = 5,
-};
-
-/// Hashes words in little-endian order, so a saved key means the same on every host.
-class WordHasher final
-{
-public:
-    explicit WordHasher(DigestKind kind) noexcept
-    {
-        Add(static_cast<uint64>(kind));
-    }
-
-    void Add(uint64 word) noexcept
-    {
-        StaticArray<uint8, sizeof(uint64)> bytes{};
-        (void)TryWriteLittleEndian(word, {bytes.GetData(), bytes.GetSize()});
-        (void)mHasher.Add({bytes.GetData(), bytes.GetSize()});
-    }
-
-    void Add(float64 number) noexcept
-    {
-        Add(std::bit_cast<uint64>(number));
-    }
-
-    void Add(math::Vector3 value) noexcept
-    {
-        Add(static_cast<float64>(value.X));
-        Add(static_cast<float64>(value.Y));
-        Add(static_cast<float64>(value.Z));
-    }
-
-    void Add(const Digest& digest) noexcept
-    {
-        (void)mHasher.Add(digest.Data);
-    }
-
-    [[nodiscard]] Digest Finish() const noexcept
-    {
-        return mHasher.Finish();
-    }
-
-private:
-    content::Hasher mHasher;
-};
+using contour::DigestKind;
+using contour::WordHasher;
 
 [[nodiscard]] bool IsDigestLess(const Digest& left, const Digest& right) noexcept
 {
@@ -129,11 +79,6 @@ private:
     WordHasher hasher(DigestKind::Revision);
     hasher.Add(static_cast<uint64>(screen.Kind));
     hasher.Add(screen.SourceId);
-    for (const math::Vector3 column : screen.ScreenToEntity.Columns)
-    {
-        hasher.Add(column);
-    }
-    hasher.Add(screen.ScreenToEntity.Translation);
     if (screen.Kind == WorldScreenKind::HalfPlane)
     {
         hasher.Add(uint64{screen.IsCoveredSideFlipped == true ? 1U : 0U});
@@ -148,7 +93,7 @@ private:
             hasher.Add(static_cast<float64>(opening.EndLocal));
         }
     }
-    else if (screen.Kind == WorldScreenKind::Construction)
+    else if (screen.Kind == WorldScreenKind::Construction || screen.Kind == WorldScreenKind::Contours)
     {
         hasher.Add(uint64{screen.Root});
         hasher.Add(uint64{screen.IsStrictSlitScreen == true ? 1U : 0U});
@@ -498,9 +443,11 @@ GeometryStatus TryEvaluateWorldScreen(const WorldScreen& screen,
             status = EvaluateMask(screen.Mask, screen.SourceId, evaluation);
             property = "Openings";
             break;
+        case WorldScreenKind::Contours:
         case WorldScreenKind::Construction: {
             geometry::GeometryDiagnostic diagnostic;
-            status = EvaluateConstruction(screen, evaluation, diagnostic);
+            status = screen.Kind == WorldScreenKind::Contours ? contour::Evaluate(screen, evaluation, diagnostic)
+                                                              : EvaluateConstruction(screen, evaluation, diagnostic);
             if (status != GeometryStatus::Success && diagnostic.Code == status)
             {
                 if (diagnosticOrNull != nullptr)
@@ -569,12 +516,18 @@ bool TryMakeWorldScreenSurface(const WorldScreen& screen,
 }
 
 WorldBoundaryProvider::WorldBoundaryProvider(WorldScreenSource& inoutSource,
-                                             BorrowedView<const std::string_view> components) noexcept
-    : mSource(inoutSource)
+                                             BorrowedView<const std::string_view> components,
+                                             WorldBoundaryDomain domain) noexcept
+    : mSource(inoutSource), mIsFinite(domain == WorldBoundaryDomain::FiniteSegment)
 {
     const usize count = components.GetSize() < world_data::MAX_ELEMENT_COMPONENTS ? components.GetSize()
                                                                                   : world_data::MAX_ELEMENT_COMPONENTS;
-    mOperation =
+    if (mIsFinite == true)
+    {
+        mOperations = contour::MakeOperations({components.GetDataOrNull(), count});
+        return;
+    }
+    mOperations[0] =
     {
         .Id = ENUMERATE_BOUNDARIES_OPERATION,
         .InputDomain = EVALUATED_GEOMETRY_DOMAIN,
@@ -588,7 +541,7 @@ WorldBoundaryProvider::WorldBoundaryProvider(WorldScreenSource& inoutSource,
 
 BorrowedView<const world_data::WorldElementOperation> WorldBoundaryProvider::GetOperations() const noexcept
 {
-    return {&mOperation, 1};
+    return {mOperations.GetData(), mIsFinite == true ? mOperations.GetSize() : 1};
 }
 
 usize WorldBoundaryProvider::findEntry(std::string_view entity) const noexcept
@@ -605,7 +558,7 @@ WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
                                                std::string_view entity,
                                                world_data::WorldElementInspection& outInspection) noexcept
 {
-    if (operation != 0)
+    if (operation >= GetOperations().GetSize())
     {
         return WorldDataStatus::Unsupported;
     }
@@ -615,6 +568,12 @@ WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
     {
         Forget(entity);
         return status;
+    }
+    if (screen.Kind != WorldScreenKind::Absent && screen.Kind != WorldScreenKind::Plane &&
+        (screen.Kind == WorldScreenKind::Contours) != mIsFinite)
+    {
+        Forget(entity);
+        return WorldDataStatus::Unsupported;
     }
     const Digest revision = ComputeRevision(screen);
     usize index = findEntry(entity);
@@ -634,7 +593,7 @@ WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
         }
         entry.Revision = revision;
         entry.Generation = mGeneration;
-        entry.ScreenToEntity = screen.ScreenToEntity;
+        entry.SourceId = screen.SourceId;
         entry.IsCoveredSideFlipped = screen.Kind == WorldScreenKind::HalfPlane && screen.IsCoveredSideFlipped == true;
         if (index != mEntries.GetSize())
         {
@@ -645,8 +604,25 @@ WorldDataStatus WorldBoundaryProvider::Inspect(usize operation,
             return WorldDataStatus::OutOfMemory;
         }
     }
-    outInspection.Revision = revision;
-    outInspection.MaxElements = mEntries[index].Evaluation.Boundaries.GetSize();
+    Entry& current = mEntries[index];
+    current.ScreenToEntity = screen.ScreenToEntity;
+    WordHasher hasher(DigestKind::Placement);
+    hasher.Add(revision);
+    for (const math::Vector3 column : screen.ScreenToEntity.Columns)
+    {
+        hasher.Add(column);
+    }
+    hasher.Add(screen.ScreenToEntity.Translation);
+    current.PlacementRevision = hasher.Finish();
+    outInspection.Revision = current.PlacementRevision;
+    outInspection.MaxElements = current.Evaluation.Boundaries.GetSize();
+    for (const WorldContourElement& element : current.Evaluation.Elements)
+    {
+        if (element.Kind == static_cast<WorldContourKind>(operation))
+        {
+            ++outInspection.MaxElements;
+        }
+    }
     return WorldDataStatus::Ready;
 }
 
@@ -654,12 +630,24 @@ WorldDataStatus WorldBoundaryProvider::Extract(usize operation,
                                                std::string_view entity,
                                                world_data::WorldElementWriter& inoutWriter) noexcept
 {
-    const usize index = operation == 0 ? findEntry(entity) : mEntries.GetSize();
+    if (operation >= GetOperations().GetSize())
+    {
+        return WorldDataStatus::Unsupported;
+    }
+    const usize index = findEntry(entity);
     if (index == mEntries.GetSize())
     {
-        return operation == 0 ? WorldDataStatus::Unresolved : WorldDataStatus::Unsupported;
+        return WorldDataStatus::Unresolved;
     }
     const Entry& entry = mEntries[index];
+    if (mIsFinite == true)
+    {
+        contour::WriteElements(entry.Evaluation,
+                               static_cast<WorldContourKind>(operation),
+                               entry.ScreenToEntity,
+                               inoutWriter);
+        return WorldDataStatus::Ready;
+    }
     for (const WorldBoundary& boundary : entry.Evaluation.Boundaries)
     {
         bool isAccepted = TryWriteBoundary(boundary, entry.ScreenToEntity, entry.IsCoveredSideFlipped, inoutWriter);
@@ -692,6 +680,23 @@ WorldBoundaryLookup WorldBoundaryProvider::FindBoundary(const world_data::WorldE
         return WorldBoundaryLookup::Lost;
     }
     const Entry& entry = mEntries[index];
+    for (const WorldContourElement& element : entry.Evaluation.Elements)
+    {
+        if (element.Key == id.Key)
+        {
+            outOwner =
+            {
+                .Entity = entry.Entity,
+                .Key = element.Key,
+                .Generation = entry.Generation,
+                .SourceId = entry.SourceId,
+                .BoundaryId = static_cast<uint32>(element.Index),
+                .Kind = element.Kind,
+                .Boundary = element.Index,
+            };
+            return WorldBoundaryLookup::Found;
+        }
+    }
     for (usize i = 0; i < entry.Evaluation.Boundaries.GetSize(); ++i)
     {
         const WorldBoundary& boundary = entry.Evaluation.Boundaries[i];
@@ -729,7 +734,7 @@ WorldBoundaryLookup WorldBoundaryProvider::CheckOwner(const WorldBoundaryOwner& 
 WorldDataStatus WorldBoundaryProvider::ResolveRows(const world_data::WorldDataRecords& records,
                                                    Array<WorldBoundaryOwner>& outOwners) const noexcept
 {
-    if (records.IsExpanded == false)
+    if (records.IsExpanded == false || records.Elements.IsValid() == false || records.Members.IsValid() == false)
     {
         return WorldDataStatus::InvalidPlan;
     }
@@ -741,6 +746,10 @@ WorldDataStatus WorldBoundaryProvider::ResolveRows(const world_data::WorldDataRe
     for (usize row = 0; row < owners.GetSize(); ++row)
     {
         const world_data::WorldElementRow& element = records.Elements[row];
+        if (element.Member >= records.Members.GetSize())
+        {
+            return WorldDataStatus::InvalidPlan;
+        }
         const world_data::WorldElementId id
         {
             .Entity = records.Members[element.Member].Key.View(),
