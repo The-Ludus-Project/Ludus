@@ -112,8 +112,8 @@ def consume_cpu_capture(sdk, workspace):
                        LUDUS_SLANG_COMPILER=str(ROOT / "out/shader-tools/slang/bin/slangc.exe"),
                        PATH=os.pathsep.join((str(tools / "Scripts"), os.environ["PATH"])))
     output = run(sys.executable, ROOT / "scripts/python/test_render_graph_cpu_run.py", "-v", "InstalledCaptureTests",
-                 environment=environment, contains="Ran 1 test")
-    require("skipped" not in output, "The installed CPU capture was skipped")
+                 environment=environment, contains="\nOK")
+    require("Ran 0 tests" not in output and "skipped" not in output, "The installed CPU capture was skipped")
 
 
 def consume_behavior(sdk, workspace):

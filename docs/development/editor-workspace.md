@@ -95,7 +95,8 @@ default. When the project has no default graph, it uses the built-in graph.
 **Render Graphs** groups files by their containing directory. Expand a folder
 to open a graph. Search matches the full relative path and expands matching
 folders. Clear the search to restore the previous expansion state. Graphs at
-the project root appear directly under **Render Graphs**.
+the project root appear directly under **Render Graphs**. When no document
+matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
@@ -883,6 +884,11 @@ panel and its emission direction in the viewport.
 The same menu adds a [First Person Player](#explore-from-a-first-person-player)
 for exploring the scene from a saved spawn.
 
+**Add World Preset → Kit Assembly** lists the assemblies of the
+[construction kits](village-construction-kit.md) installed in the project. Choosing one
+adds and selects all its pieces in one undo step. Without an installed kit, the
+menu points to **Tools → Environment Packs…**.
+
 Choose **Add World Preset → Add Terrain…** or right-click the World
 viewport and choose **Add Terrain…**. The Terrain panel opens beside the
 viewport with a Rolling Hills draft. Use **Flat** for a level surface or
@@ -1597,6 +1603,10 @@ on its own can have up to 255 separated slits. Graphs and measurements
 can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
+
+To send the remaining edges to a shader,
+[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+in World Data.
 
 ### Place a voxel grid
 
@@ -5928,6 +5938,8 @@ the frozen camera, and saves the linear mean as a `.lurgcap` file with a PNG
 beside it. The preview and PNG use the captured ray pass's ToneMap curve and
 exposure multiplier when it has a ToneMap. It needs a project graph in the
 viewport. Maximum depth, traversal and comparison describe RT1 and are disabled.
+To check a number instead of an image, [save a baseline](render-graph-authoring.md#save-and-compare-a-baseline);
+it can link this capture's `comparison.json`.
 
 The **Graph** list chooses what the capture renders. **Viewport output**, the
 default, is what the viewport currently draws, and the line below names it, for

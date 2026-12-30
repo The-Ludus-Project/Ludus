@@ -115,6 +115,7 @@ struct Controls final
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
+    bool IsPointerCaptured = false;
 };
 constexpr input::ActionId INTERACT_ACTION = 0;
 constexpr input::Binding INTERACT_BINDINGS[] = {
@@ -153,6 +154,11 @@ void ResetControls(void* context, input::ResetReason reason, const input::FocusB
     controls.ShouldJump = false;
     controls.ShouldCapture = false;
     controls.ShouldRelease = false;
+    // Cocoa gives the pointer back itself when the window loses focus.
+    if (baseline.Focused == false)
+    {
+        controls.IsPointerCaptured = false;
+    }
 }
 // The keyboard sink borrows Controls, including on a failed frame or a cancelled launch.
 struct InputAttachment final
@@ -640,6 +646,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint64 trialFocusStart = 0;
     uint32 firstWorldFrame = 0;
     DoorPrompt prompt = DoorPrompt::None;
+    PlayerPrompt titlePrompt;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     uint32 nextSwitchFixtureFrame = 0;
     DoorwayTransition transition;
@@ -749,16 +756,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (controls.ShouldCapture == true)
         {
-            if (native.System == platform::WindowSystem::Cocoa && inoutWindow.TryCaptureRelativePointer() == false)
+            if (native.System == platform::WindowSystem::Cocoa)
             {
-                LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                controls.IsPointerCaptured = inoutWindow.TryCaptureRelativePointer();
+                if (controls.IsPointerCaptured == false)
+                {
+                    LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                }
             }
             controls.ShouldCapture = false;
         }
         if (controls.ShouldRelease == true)
         {
             inoutWindow.ReleaseRelativePointer();
+            controls.IsPointerCaptured = false;
             controls.ShouldRelease = false;
+        }
+        if (hasPresented == true)
+        {
+            titlePrompt.ShowControls(native, controls.IsPointerCaptured);
         }
         input::RelativePointerMotion motion = inoutWindow.TakeRelativePointerMotion();
         if (isPaused == true || wasPaused == true)
@@ -954,7 +970,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                                        : DoorPrompt::None;
             if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
             {
-                ShowDoorPrompt(native, nextPrompt);
+                titlePrompt.Show(native, nextPrompt);
                 if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
                 {
                     LUDUS_LOG_INFO(LOG_PLAYER,
@@ -1018,7 +1034,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     controls.ShouldJump = false;
                     prompt = DoorPrompt::None;
                     promptedDoorwayOrNull = nullptr;
-                    ShowDoorPrompt(native, DoorPrompt::None);
+                    titlePrompt.Show(native, DoorPrompt::None);
                     LUDUS_LOG_INFO(LOG_PLAYER,
                                    "Entered World {} at spawn {}.",
                                    inoutActive->GetIdentity(),
@@ -1033,7 +1049,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     }
                     continue;
                 }
-                ShowDoorPrompt(native, DoorPrompt::Repair);
+                titlePrompt.Show(native, DoorPrompt::Repair);
             }
             simulationSeconds = static_cast<float64>(world.Simulation.GetElapsedTicks()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
@@ -1140,7 +1156,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (updated == rhi::RasterStatus::Ready)
                 {
                     prompt = DoorPrompt::None;
-                    ShowDoorPrompt(native, prompt);
+                    titlePrompt.Show(native, prompt);
                     if (shouldVerifyRoute == true)
                     {
                         LUDUS_LOG_INFO(LOG_PLAYER, "Pickup prompt cleared at frame {}.", frames);

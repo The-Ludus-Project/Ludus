@@ -29,13 +29,11 @@ def _resource(name, resource, view):
     _require(not resource.get('imported'), name, 'supply imported data through the SDK before running this graph')
     _require(resource.get('samples') == 1 and resource.get('format') in (*FORMATS, 'Bytes'), name,
              'choose a single-sampled RGBA or Depth32Float target or a graph Buffer')
-    width, height = resource['extent']
+    width, height = graph.resolve_resource_extent(resource, view)
     if 'view_scale' in resource:
-        numerator, denominator = resource['view_scale']
-        width, height = (max(1, (axis * numerator + denominator - 1) // denominator) for axis in view)
         _require(max(width, height) <= graph.MAX_TARGET_EXTENT, name, 'reduce the view size or RenderSize scale')
     if resource['format'] == 'Bytes':
-        size = width * height * resource['bytes_per_pixel'] if 'bytes_per_pixel' in resource else width
+        size = graph.resolved_buffer_bytes(resource, width, height)
         _require(0 < size <= cpu.host_profile()['max_storage_bytes'], name, 'reduce the graph Buffer capacity')
         return {'buffer_bytes': size}
     return {'width': width, 'height': height, 'format': resource['format']}
@@ -241,9 +239,9 @@ def run_graph(manifest, output, *, executor, sdk, compiler, configuration='Defau
         raise ToolingError('RenderGraphCpuExecution', f'Cannot write CPU capture. Check paths and storage: {error}') from error
 
 
-def _configure_command(host, tools, *, os_name=os.name, find=shutil.which):
-    """Configure the capture host with the compiler family of the SDK's libraries."""
-    command = ['cmake', '-G', 'Ninja', '-S', str(host), '-B', '.', f'-DLudus_DIR={tools}',
+def _configure_command(host, tools, *, build='.', os_name=os.name, find=shutil.which):
+    """Configure a consumer of the installed SDK with the compiler family of the SDK's libraries."""
+    command = ['cmake', '-G', 'Ninja', '-S', str(host), '-B', build, f'-DLudus_DIR={tools}',
                '-DCMAKE_BUILD_TYPE=RelWithDebInfo']
     if os_name == 'nt':
         # With Ninja, CMake can pick a MinGW c++ from PATH, which cannot link the SDK's MSVC libraries.

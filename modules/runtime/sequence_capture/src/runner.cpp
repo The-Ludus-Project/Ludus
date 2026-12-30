@@ -1,9 +1,11 @@
 #include <ludus/runtime/sequence_capture/runner.hpp>
 
 #include <ludus/content/limits.h>
+#include <ludus/content/render_graph_format/capture.h>
 #include <ludus/foundation/base/byte_order.hpp>
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
 #include "png_encoder.h"
@@ -18,7 +20,9 @@ namespace
 namespace camera = gameplay::camera;
 namespace parsing = foundation::parsing;
 namespace sequencer = gameplay::sequencer;
+using foundation::uint32;
 using foundation::uint64;
+namespace format = content::render_graph_format;
 using foundation::uint8;
 using foundation::usize;
 
@@ -27,16 +31,17 @@ using foundation::usize;
 /// and the fixed members.
 constexpr usize MANIFEST_BASE_BYTES = usize{8} * 1024;
 /// Upper bound of one frame record: integers, twenty-two shortest round-trip numbers,
-/// an object count, a file name and two SHA-256 digests.
+/// object and image digests, both file names and graph sampling metadata.
 constexpr usize MANIFEST_FRAME_BYTES = 1792;
 static_assert(MANIFEST_FRAME_BYTES * MAX_SEQUENCE_CAPTURE_FRAMES + MANIFEST_BASE_BYTES <= content::MAX_SAVE_BYTES);
 /// Digits of the zero-padded ordinal in an image name, `frame-000042.png`.
 constexpr usize IMAGE_ORDINAL_DIGITS = 6;
 constexpr std::string_view IMAGE_PREFIX = "frame-";
 constexpr std::string_view IMAGE_SUFFIX = ".png";
-/// Longest image name: prefix, all digits of a uint64 and the suffix.
-constexpr usize MAX_IMAGE_NAME_BYTES = 32;
+constexpr std::string_view LINEAR_SUFFIX = ".lurgcap";
 constexpr usize MAX_UINT64_DIGITS = 20;
+/// Reserve the longer of the two suffixes and space for a terminator.
+constexpr usize MAX_IMAGE_NAME_BYTES = IMAGE_PREFIX.size() + MAX_UINT64_DIGITS + LINEAR_SUFFIX.size() + 1;
 constexpr uint64 DECIMAL_BASE = 10;
 constexpr uint8 FIRST_PRINTABLE = 0x20;
 constexpr uint8 DELETE_CHARACTER = 0x7F;
@@ -50,7 +55,7 @@ constexpr std::string_view HEX_DIGITS = "0123456789abcdef";
 using ImageName = foundation::StaticArray<char, MAX_IMAGE_NAME_BYTES>;
 
 /// Write `frame-` + the ordinal, zero-padded to IMAGE_ORDINAL_DIGITS, + `.png`.
-std::string_view FormatImageName(uint64 ordinal, ImageName& outName) noexcept
+std::string_view FormatImageName(uint64 ordinal, ImageName& outName, std::string_view suffix = IMAGE_SUFFIX) noexcept
 {
     foundation::StaticArray<char, MAX_UINT64_DIGITS> digits{};
     usize count = 0;
@@ -78,7 +83,7 @@ std::string_view FormatImageName(uint64 ordinal, ImageName& outName) noexcept
         outName[length] = digits[count];
         ++length;
     }
-    for (const char character : IMAGE_SUFFIX)
+    for (const char character : suffix)
     {
         outName[length] = character;
         ++length;
@@ -180,6 +185,67 @@ void WriteOptics(parsing::JsonWriter& inoutWriter, const camera::CameraOptics& o
     inoutWriter.Raw("]}");
 }
 
+// The renderer encodes even stopped or failed readbacks for diagnosis. Admit only complete
+// frames from the requested sampling revision and check every pixel, not just the minimum.
+bool IsCompleteGraphImage(const SequenceFrameImage& image, const SequenceCaptureFrame& frame) noexcept
+{
+    const foundation::BorrowedView<const uint8> bytes = image.Linear;
+    const usize pixels = static_cast<usize>(image.Width) * image.Height;
+    uint32 target = 0;
+    if (bytes.IsValid() == false || bytes.GetSize() > content::MAX_SAVE_BYTES ||
+        bytes.GetSize() != format::CAPTURE_HEADER_BYTES + pixels * format::CAPTURE_PIXEL_BYTES ||
+        foundation::TryAdd(frame.Samples, image.Warmup, target) == false)
+    {
+        return false;
+    }
+    for (usize index = 0; index < format::CAPTURE_MAGIC_BYTES; ++index)
+    {
+        if (bytes[index] != static_cast<uint8>(format::CAPTURE_MAGIC[index]))
+        {
+            return false;
+        }
+    }
+    const auto readWord = [bytes](usize offset) noexcept {
+        uint32 value = 0;
+        (void)foundation::TryReadLittleEndian({bytes.GetDataOrNull() + offset, sizeof(value)}, value);
+        return value;
+    };
+    uint64 revision = 0;
+    (void)foundation::TryReadLittleEndian(
+        {bytes.GetDataOrNull() + format::CAPTURE_SCENE_REVISION_OFFSET, sizeof(revision)},
+        revision);
+    constexpr uint32 INCOMPLETE =
+        static_cast<uint32>(format::CaptureFlag::Partial) | static_cast<uint32>(format::CaptureFlag::Failed);
+    if (revision != frame.SamplingRevision || readWord(format::CAPTURE_VERSION_OFFSET) != format::CAPTURE_VERSION ||
+        readWord(format::CAPTURE_HEADER_SIZE_OFFSET) != format::CAPTURE_HEADER_BYTES ||
+        readWord(format::CAPTURE_PIXEL_SIZE_OFFSET) != format::CAPTURE_PIXEL_BYTES ||
+        (readWord(format::CAPTURE_FLAGS_OFFSET) & INCOMPLETE) != 0 ||
+        readWord(format::CAPTURE_WIDTH_OFFSET) != image.Width ||
+        readWord(format::CAPTURE_HEIGHT_OFFSET) != image.Height ||
+        readWord(format::CAPTURE_TARGET_SAMPLES_OFFSET) != target ||
+        readWord(format::CAPTURE_SUBMITTED_SAMPLES_OFFSET) != target ||
+        readWord(format::CAPTURE_FAILED_PIXELS_OFFSET) != 0)
+    {
+        return false;
+    }
+    for (usize offset = format::CAPTURE_HEADER_BYTES; offset < bytes.GetSize(); offset += format::CAPTURE_PIXEL_BYTES)
+    {
+        constexpr usize COUNT_OFFSET = format::CAPTURE_PIXEL_BYTES - sizeof(uint32);
+        if (readWord(offset + COUNT_OFFSET) != target)
+        {
+            return false;
+        }
+        for (usize channel = 0; channel < COUNT_OFFSET; channel += sizeof(uint32))
+        {
+            if (foundation::math::IsFinite(std::bit_cast<foundation::float32>(readWord(offset + channel))) == false)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void WriteFrame(parsing::JsonWriter& inoutWriter,
                 const SequenceCaptureRunner::FrameRecord& record,
                 usize overrideCount) noexcept
@@ -238,6 +304,17 @@ void WriteFrame(parsing::JsonWriter& inoutWriter,
     inoutWriter.String(FormatImageName(frame.Ordinal, name));
     inoutWriter.Raw(",\"sha256\":");
     WriteDigest(inoutWriter, record.FileDigest);
+    if (record.Invocations != 0)
+    {
+        inoutWriter.Raw(",\"linear\":");
+        inoutWriter.String(FormatImageName(frame.Ordinal, name, LINEAR_SUFFIX));
+        inoutWriter.Raw(",\"linear_sha256\":");
+        WriteDigest(inoutWriter, record.LinearDigest);
+        inoutWriter.Raw(",\"sampling_revision\":");
+        inoutWriter.Integer(frame.SamplingRevision);
+        inoutWriter.Raw(",\"invocations\":");
+        inoutWriter.Integer(record.Invocations);
+    }
     inoutWriter.Raw("}");
 }
 
@@ -347,7 +424,34 @@ SequenceCaptureStatus SequenceCaptureRunner::Start(const SequenceCapturePlan& pl
     {
         return SequenceCaptureStatus::InvalidArgument;
     }
-    const uint64 frameCount = plan.GetFrameCount();
+    if ((description.Samples != 0 && description.Seed == 0) || description.Proof.IsValid() == false ||
+        description.Proof.GetSize() > plan.GetFrameCount())
+    {
+        return SequenceCaptureStatus::InvalidArgument;
+    }
+    uint64 lower = plan.GetFirstOrdinal();
+    for (const uint64 ordinal : description.Proof)
+    {
+        if (ordinal < lower || ordinal >= plan.GetEndOrdinal())
+        {
+            return SequenceCaptureStatus::OutOfRange;
+        }
+        if (candidate.mProof.TryAdd(ordinal) == false)
+        {
+            return SequenceCaptureStatus::OutOfMemory;
+        }
+        lower = ordinal + 1;
+    }
+    candidate.mSamples = description.Samples;
+    candidate.mSeed = description.Seed;
+    const uint64 frameCount = candidate.mProof.GetSize() == 0 ? plan.GetFrameCount() : candidate.mProof.GetSize();
+    if (description.Samples != 0 &&
+        static_cast<uint64>(plan.GetWidth()) * plan.GetHeight() * format::CAPTURE_PIXEL_BYTES +
+                format::CAPTURE_HEADER_BYTES >
+            content::MAX_SAVE_BYTES)
+    {
+        return SequenceCaptureStatus::LimitExceeded;
+    }
     usize manifestBytes = 0;
     usize imageBytes = 0;
     if (foundation::TryMultiply(static_cast<usize>(frameCount), MANIFEST_FRAME_BYTES, manifestBytes) == false ||
@@ -366,7 +470,7 @@ SequenceCaptureStatus SequenceCaptureRunner::Start(const SequenceCapturePlan& pl
         return SequenceCaptureStatus::OutOfMemory;
     }
     candidate.mPlanOrNull = &plan;
-    candidate.mNextOrdinal = plan.GetFirstOrdinal();
+    candidate.mNextOrdinal = candidate.mProof.GetSize() == 0 ? plan.GetFirstOrdinal() : candidate.mProof[0];
     candidate.mState = SequenceCaptureRunState::Running;
     const SequenceCaptureStatus published = candidate.publishManifest();
     if (published != SequenceCaptureStatus::Success)
@@ -381,6 +485,9 @@ SequenceCaptureStatus SequenceCaptureRunner::Start(const SequenceCapturePlan& pl
     mBackend = candidate.mBackend;
     mAdapter = candidate.mAdapter;
     mRendererProfile = candidate.mRendererProfile;
+    mSeed = candidate.mSeed;
+    mSamples = candidate.mSamples;
+    mProof = foundation::Move(candidate.mProof);
     mRecords = foundation::Move(candidate.mRecords);
     mManifest = foundation::Move(candidate.mManifest);
     mImage = foundation::Move(candidate.mImage);
@@ -424,6 +531,15 @@ SequenceCaptureStatus SequenceCaptureRunner::Service(SequenceFrameRenderer& inou
             return SequenceCaptureStatus::Success;
         }
         SequenceCaptureStatus sampled = TryGetSequenceCaptureFrame(*mPlanOrNull, mNextOrdinal, mFrame);
+        if (mSamples != 0)
+        {
+            mFrame.Samples = mSamples;
+            // Rotate the nonzero revision space. The same ordinal has the same identity
+            // even when earlier frames were omitted, retried or delayed.
+            const uint64 seed = mSeed;
+            const uint64 remaining = ~uint64{0} - seed;
+            mFrame.SamplingRevision = mNextOrdinal <= remaining ? seed + mNextOrdinal : mNextOrdinal - remaining;
+        }
         if (sampled == SequenceCaptureStatus::Success)
         {
             sampled = TryExtractSequenceCaptureOverrides(*mPlanOrNull,
@@ -464,7 +580,15 @@ SequenceCaptureStatus SequenceCaptureRunner::Service(SequenceFrameRenderer& inou
         return fail(committed, true, inoutRenderer);
     }
     // Sequence time advances only after the frame's manifest record is published.
-    ++mNextOrdinal;
+    if (mProof.GetSize() == 0)
+    {
+        ++mNextOrdinal;
+    }
+    else
+    {
+        mNextOrdinal =
+            mRecords.GetSize() == mProof.GetSize() ? mPlanOrNull->GetEndOrdinal() : mProof[mRecords.GetSize()];
+    }
     mStep = Step::Evaluating;
     return SequenceCaptureStatus::Pending;
 }
@@ -516,6 +640,26 @@ SequenceCaptureStatus SequenceCaptureRunner::commit(const SequenceFrameImage& im
     }
     const std::span<const uint8> bytes{mImage.GetData(), mImage.GetSize()};
     ImageName name{};
+    content::Digest linearDigest{};
+    if (mSamples != 0)
+    {
+        if (IsCompleteGraphImage(image, mFrame) == false)
+        {
+            return SequenceCaptureStatus::ReadbackFailed;
+        }
+        const std::span<const uint8> linear{image.Linear.GetDataOrNull(), image.Linear.GetSize()};
+        const content::Status written =
+            content::SaveFile(mDirectory.View(), FormatImageName(mFrame.Ordinal, name, LINEAR_SUFFIX), linear, nullptr);
+        if (written != content::Status::Ok)
+        {
+            return ToOutputStatus(written);
+        }
+        linearDigest = content::Hash(linear);
+    }
+    else if (image.Linear.GetSize() != 0 || image.Warmup != 0)
+    {
+        return SequenceCaptureStatus::InvalidArgument;
+    }
     // A null expected digest requires absence: an existing image is never replaced.
     const content::Status saved =
         content::SaveFile(mDirectory.View(), FormatImageName(mFrame.Ordinal, name), bytes, nullptr);
@@ -529,6 +673,8 @@ SequenceCaptureStatus SequenceCaptureRunner::commit(const SequenceFrameImage& im
         .Frame = mFrame,
         .OverridesDigest = mOverridesDigest,
         .FileDigest = content::Hash(bytes),
+        .LinearDigest = linearDigest,
+        .Invocations = mSamples + image.Warmup,
     }) == false)
     {
         return SequenceCaptureStatus::OutOfMemory;
@@ -570,6 +716,26 @@ SequenceCaptureStatus SequenceCaptureRunner::publishManifest() noexcept
     writer.String(mAdapter.View());
     writer.Raw(",\"profile\":");
     writer.String(mRendererProfile.View());
+    if (mSamples != 0)
+    {
+        writer.Raw(",\"samples\":");
+        writer.Integer(mSamples);
+        writer.Raw(",\"seed\":");
+        writer.Integer(mSeed);
+    }
+    if (mProof.GetSize() != 0)
+    {
+        writer.Raw(",\"proof\":[");
+        for (usize index = 0; index < mProof.GetSize(); ++index)
+        {
+            if (index != 0)
+            {
+                writer.Raw(",");
+            }
+            writer.Integer(mProof[index]);
+        }
+        writer.Raw("]");
+    }
     writer.Raw("},\"history\":\"independent-images\",\"display_encoding\":\"srgb-rgba8\"");
     writer.Raw(",\"ticks_per_second\":");
     writer.Integer(sequence.GetTicksPerSecond());

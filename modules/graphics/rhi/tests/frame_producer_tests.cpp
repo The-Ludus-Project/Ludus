@@ -267,3 +267,63 @@ TEST_CASE("Frame producer keeps the published image when a frame fails or stays 
     CHECK(lease.Slot == recovered);
     REQUIRE(producer.Release(lease) == RasterStatus::Ready);
 }
+
+TEST_CASE("Frame producer publishes an externally submitted frame when it completes", "[rhi][frame-producer]")
+{
+    ProducerSession session;
+    FrameProducer producer{session.Device};
+    CHECK(producer.PollSubmission() == RasterStatus::Ready);
+    const uint32 shown = ProduceCompletedFrame(session, producer);
+
+    // Another call owns this frame, as ExecuteOrderedGraph does; the producer learns only its slot and token.
+    uint32 slot = NO_SLOT;
+    REQUIRE(producer.SelectSlot(slot) == RasterStatus::Ready);
+    CHECK(slot != shown);
+    CHECK(producer.RecordSubmission(slot, {}) == RasterStatus::InvalidDescription);
+    REQUIRE(BeginFrame(session.Device, session.Surface) == DeviceStatus::Ready);
+    SubmissionToken external;
+    REQUIRE(EndFrame(session.Device, external) == RasterStatus::Ready);
+    CHECK(producer.RecordSubmission(shown, external) == RasterStatus::InvalidState);
+    REQUIRE(producer.RecordSubmission(slot, external) == RasterStatus::Ready);
+
+    // Outstanding: no slot can be selected or written, and the earlier image can still be leased.
+    uint32 blocked = NO_SLOT;
+    CHECK(producer.SelectSlot(blocked) == RasterStatus::NotReady);
+    CHECK(producer.BeginFrame(session.Surface, blocked) == RasterStatus::NotReady);
+    CHECK(blocked == NO_SLOT);
+    CHECK(session.IsDeviceFrameOpen() == false);
+    CHECK(producer.PollSubmission() == RasterStatus::Pending);
+    CHECK(producer.PollProducers() == RasterStatus::Pending);
+    FrameLease lease;
+    SubmissionToken image;
+    REQUIRE(producer.Acquire(lease, image) == RasterStatus::Ready);
+    CHECK(lease.Slot == shown);
+
+    reference::Completed = reference::Submitted;
+    REQUIRE(producer.PollSubmission() == RasterStatus::Ready);
+    FrameLease next;
+    REQUIRE(producer.Acquire(next, image) == RasterStatus::Ready);
+    CHECK(next.Slot == slot);
+    CHECK(producer.HasLease() == true);
+    CHECK(producer.SelectSlot(blocked) == RasterStatus::NotReady);
+    REQUIRE(producer.Release(lease) == RasterStatus::Ready);
+
+    // The latest image is leased, so the free slot is written next.
+    REQUIRE(producer.SelectSlot(blocked) == RasterStatus::Ready);
+    CHECK(blocked == shown);
+    REQUIRE(producer.Release(next) == RasterStatus::Ready);
+    CHECK(producer.HasLease() == false);
+
+    // New outputs start without an image, and leases of the replaced ones stay stale.
+    producer.WithdrawImages();
+    FrameLease none;
+    CHECK(producer.Acquire(none, image) == RasterStatus::NotReady);
+    CHECK(ProduceCompletedFrame(session, producer) < FrameProducer::SLOT_COUNT);
+    REQUIRE(producer.Acquire(none, image) == RasterStatus::Ready);
+    CHECK(producer.Release(lease) == RasterStatus::InvalidHandle);
+    CHECK(producer.Release(next) == RasterStatus::InvalidHandle);
+    // Withdrawing under a held lease ends it: its image is gone, and releasing it later is refused.
+    producer.WithdrawImages();
+    CHECK(producer.HasLease() == false);
+    CHECK(producer.Release(none) == RasterStatus::InvalidHandle);
+}

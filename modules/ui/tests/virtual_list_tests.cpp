@@ -1,3 +1,5 @@
+#include "representative_menu.hpp"
+
 #include <ludus/ui/virtual_list.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -537,4 +539,37 @@ TEST_CASE("VirtualList repeated vs unique cache bounds stay enforced under scrol
     CHECK(unique.GetFocusedRow() == 5);
     CHECK(FindSlotByRowId(repeated.GetVisibleSlots(), 5) != nullptr);
     CHECK(FindSlotByRowId(unique.GetVisibleSlots(), 5) != nullptr);
+}
+
+TEST_CASE("U4 scrolling fixture preserves each row height when layouts are reused", "[ui][u4]")
+{
+    using namespace ludus::ui::fixture;
+    VirtualList list;
+    MenuRows rows;
+    MenuSections sections;
+    FillRepresentativeMenu(rows, sections, true);
+    REQUIRE(list.TryInitialize({TOTAL_ROWS, MAX_SLOTS, SECTION_COUNT, CACHE_ENTRIES}) == Status::Ok);
+    VirtualListOptions options;
+    options.ViewportWidth = VIEWPORT_WIDTH;
+    options.ViewportHeight = VIEWPORT_HEIGHT;
+    options.RowGap = ROW_GAP;
+    REQUIRE(list.TrySetOptions(options) == Status::Ok);
+    REQUIRE(list.TrySetItems(rows, sections) == Status::Ok);
+    usize nextRow = 0;
+    while (nextRow < TOTAL_ROWS)
+    {
+        list.SetScrollOffset(list.GetRowOffset(nextRow));
+        REQUIRE(list.Update(static_cast<int64>(nextRow) * FRAME_16_MS) == Status::Ok);
+        const usize firstRow = nextRow;
+        for (const VisibleSlot& slot : list.GetVisibleSlots())
+        {
+            REQUIRE(slot.Bounds.Height == rows[slot.RowIndex].Height);
+            if (slot.RowIndex == nextRow)
+            {
+                ++nextRow;
+            }
+        }
+        REQUIRE(nextRow > firstRow);
+    }
+    CHECK(list.GetStats().CacheHits > 0);
 }

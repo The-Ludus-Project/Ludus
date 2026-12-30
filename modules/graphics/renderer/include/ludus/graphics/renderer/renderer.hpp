@@ -646,7 +646,8 @@ public:
     /// @param reduce Cooked `renderer_reference_reduce` kernel from the same source.
     /// @param options Traversal must be GpuCompute with positive CPU and GPU byte budgets.
     /// @return Ready once shaders are accepted (pipelines finish while captures set up);
-    /// Unsupported without negotiated compute; InvalidDescription for another traversal
+    /// Unsupported without negotiated compute or on WebGPU reporting Intel gen-9, where
+    /// pipeline compilation can terminate the GPU process. InvalidDescription for another traversal
     /// or reflected bindings that differ from the frozen kernel ABI. Failure preserves
     /// disabled state. Owner-thread/between-frames only.
     [[nodiscard]] rhi::RasterStatus EnableReferenceRendering(const rhi::RasterShaderDescription& trace,
