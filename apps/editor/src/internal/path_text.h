@@ -105,6 +105,6 @@ protected:
     bool event(QEvent* event) override;
 
 private:
-    bool mElidesWholeFolders = false;
+    bool mShouldElideWholeFolders = false;
 };
 } // namespace ludus::editor

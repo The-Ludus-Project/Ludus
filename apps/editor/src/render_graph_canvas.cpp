@@ -1536,12 +1536,12 @@ void RenderGraphCanvas::placeMinimap()
     const QSize full = mMinimapOrNull->sizeHint();
     const int32 viewportWidth = viewport()->width();
     const int32 viewportHeight = viewport()->height();
-    const bool wantsMinimap = mMinimapAction->isChecked() == true && mNodes.isEmpty() == false;
+    const bool shouldShowMinimap = mMinimapAction->isChecked() == true && mNodes.isEmpty() == false;
     const bool isSmall = viewportHeight < full.height() * MINIMAP_SMALL_VIEWPORT_FACTOR ||
                          viewportWidth < full.width() * MINIMAP_SMALL_VIEWPORT_FACTOR;
     const bool isTooSmall = viewportHeight < full.height() * MINIMAP_HIDE_VIEWPORT_FACTOR ||
                             viewportWidth < full.width() * MINIMAP_HIDE_VIEWPORT_FACTOR;
-    if (wantsMinimap == true)
+    if (shouldShowMinimap == true)
     {
         mMinimapOrNull->setVisible(isTooSmall == false);
     }

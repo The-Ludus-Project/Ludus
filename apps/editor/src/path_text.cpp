@@ -330,7 +330,7 @@ QSize PathLabel::sizeHint() const
 
 void PathLabel::SetFolderBoundaryElision(bool isEnabled)
 {
-    mElidesWholeFolders = isEnabled;
+    mShouldElideWholeFolders = isEnabled;
     update();
 }
 
@@ -342,7 +342,7 @@ void PathLabel::paintEvent(QPaintEvent*)
         palette().color(isEnabled() == true ? QPalette::Active : QPalette::Disabled, QPalette::WindowText);
     QString shown = text();
     const QFontMetrics metrics(font());
-    if (mElidesWholeFolders == true && metrics.horizontalAdvance(shown) > contentsRect().width())
+    if (mShouldElideWholeFolders == true && metrics.horizontalAdvance(shown) > contentsRect().width())
     {
         QString folder;
         QString name;
@@ -381,7 +381,7 @@ bool PathLabel::event(QEvent* event)
 {
     // A cut text shows itself in full unless something more specific was set.
     if (event->type() == QEvent::ToolTip && toolTip().isEmpty() == true &&
-        (mElidesWholeFolders == true || QFontMetrics(font()).horizontalAdvance(text()) > contentsRect().width()))
+        (mShouldElideWholeFolders == true || QFontMetrics(font()).horizontalAdvance(text()) > contentsRect().width()))
     {
         QToolTip::showText(static_cast<QHelpEvent*>(event)->globalPos(), text(), this);
         return true;
