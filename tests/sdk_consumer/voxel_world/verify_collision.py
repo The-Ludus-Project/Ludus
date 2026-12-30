@@ -36,6 +36,7 @@ COURTYARD_EYE = "6.4,2.2,9.4"
 # One 60 Hz tick. docs/architecture/voxel-worlds.md declares this limit for the 95th percentile.
 BUDGET_MILLISECONDS = 1000 / 60
 ROUNDS = 12
+FRESH_ROUNDS = 24
 MAX_BUDGET_CHUNKS = 8
 
 
@@ -82,6 +83,22 @@ def measurement_plan():
         edit("remove", *wall), edit("add", *wall, courtyard.BRICK),
     ]
     return [dict(waitTicks=30), *cycle * ROUNDS, dict(waitTicks=30)]
+
+
+def fresh_plan():
+    """As many edits of the same kinds, each at its own cells, so that no mesh returns to an earlier state."""
+    steps = []
+    for index in range(FRESH_ROUNDS):
+        x, z = index % 6, index // 6
+        air, wall = [45 + x, 20 + index % 5, 60 + z], [12 + 3 * (index % 16), 10 + index % 4 + 5 * (index // 16), 127]
+        ground, crown = [22 + 2 * x, 3, 72 + 2 * z], [36 + 2 * x, 17 + 2 * z, 40 + index % 3]
+        steps += [
+            edit("add", air, air, courtyard.BRICK),
+            edit("remove", ground, [ground[0] + 1, 3, ground[2] + 1]),
+            edit("paint", crown, [value + size for value, size in zip(crown, (1, 1, 2))], courtyard.ROOF),
+            edit("remove", wall, wall),
+        ]
+    return [dict(waitTicks=30), *steps, dict(waitTicks=30)]
 
 
 def picture_plan():
@@ -158,7 +175,7 @@ def summarize(edits):
     edits = [{**row, "wholeEditMilliseconds": row["editToCollisionMilliseconds"] + row["drawGeometryMilliseconds"]}
              for row in edits]
     for key in ("rebuildMilliseconds", "editToCollisionMilliseconds", "drawGeometryMilliseconds",
-                "wholeEditMilliseconds"):
+                "wholeEditMilliseconds", "rendererMilliseconds"):
         values = [row[key] for row in edits]
         rows[key] = dict(median=percentile(values, 0.5), p95=percentile(values, 0.95), maximum=max(values))
     return dict(edits=len(edits), rebuiltMeshes=max(row["rebuiltMeshes"] for row in edits),
@@ -181,16 +198,21 @@ def check_course(player, work):
     return dict(boxes=voxels["boxes"], statuses=statuses, blockedAt=blocked["eyeWorld"])
 
 
-def check_edits(player, work, tiles):
-    _, voxels = play(player, work, "edits", measurement_plan())
+def measure_edits(player, work, name, plan):
+    _, voxels = play(player, work, name, plan)
     edits = voxels["edits"]
     require(all(row["status"] == "success" for row in edits), "An edit failed")
     require(voxels["revision"] == len(edits) + 1, "The revision did not follow the edits")
-    summary = summarize(edits)
+    return summarize(edits)
+
+
+def check_edits(player, work, tiles):
+    summary = measure_edits(player, work, "edits", measurement_plan())
+    fresh = measure_edits(player, work, "fresh", fresh_plan())
     if tiles == 1:
         require(summary["rebuiltMeshes"] <= MAX_BUDGET_CHUNKS, "The plan rebuilt more chunks than the budget covers")
         play(player, work, "picture", picture_plan(), capture=True)
-    return {**summary, "isWithinBudget": summary["editToCollisionMilliseconds"]["p95"] <= BUDGET_MILLISECONDS}
+    return {**summary, "withoutRepeats": fresh, "isWithinBudget": summary["editToCollisionMilliseconds"]["p95"] <= BUDGET_MILLISECONDS}
 
 
 def main():

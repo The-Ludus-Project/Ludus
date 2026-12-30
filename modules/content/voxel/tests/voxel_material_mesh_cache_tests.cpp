@@ -4,6 +4,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -88,6 +89,74 @@ struct EditedGrid final
             true);
         Publish(patch);
         return patch;
+    }
+};
+
+/// Copy of one mesh that reads only the reported changes, as a renderer's buffer does.
+struct FollowedMesh final
+{
+    uint64 Revision = 0;
+    Array<foundation::math::Vector3> PositionGrid;
+    Array<foundation::math::Vector3> NormalGrid;
+    Array<foundation::math::Vector2> Uv;
+    Array<uint32> Indices;
+
+    /// Bring the copy to the mesh's revision.
+    /// @return Elements copied.
+    usize Follow(const VoxelMaterialMesh& mesh, const VoxelMaterialMeshChanges& changes)
+    {
+        REQUIRE(changes.BaseRevision <= changes.Revision);
+        const bool isWhole = Revision < changes.BaseRevision;
+        REQUIRE(PositionGrid.TryResize(mesh.PositionGrid.GetSize()) == true);
+        REQUIRE(NormalGrid.TryResize(mesh.PositionGrid.GetSize()) == true);
+        REQUIRE(Uv.TryResize(mesh.PositionGrid.GetSize()) == true);
+        REQUIRE(Indices.TryResize(mesh.Indices.GetSize()) == true);
+        usize copied = 0;
+        const auto follow = [&](const VoxelMeshRange& range, usize count, const auto& copy) {
+            for (usize index = range.First; index < usize{range.First} + range.Count && index < count; ++index)
+            {
+                copy(index);
+                ++copied;
+            }
+        };
+        const auto copyCorner = [&](usize index) {
+            PositionGrid[index] = mesh.PositionGrid[index];
+            NormalGrid[index] = mesh.NormalGrid[index];
+            Uv[index] = mesh.Uv[index];
+        };
+        const auto copyIndex = [&](usize index) { Indices[index] = mesh.Indices[index]; };
+        if (isWhole == true)
+        {
+            follow({ .First = 0, .Count = static_cast<uint32>(PositionGrid.GetSize()) },
+                   PositionGrid.GetSize(),
+                   copyCorner);
+            follow({ .First = 0, .Count = static_cast<uint32>(Indices.GetSize()) }, Indices.GetSize(), copyIndex);
+        }
+        for (const VoxelMeshRange& range : changes.Corners)
+        {
+            follow(range, range.Revision > Revision && isWhole == false ? PositionGrid.GetSize() : 0, copyCorner);
+        }
+        for (const VoxelMeshRange& range : changes.Indices)
+        {
+            follow(range, range.Revision > Revision && isWhole == false ? Indices.GetSize() : 0, copyIndex);
+        }
+        Revision = changes.Revision;
+        return copied;
+    }
+    [[nodiscard]] bool IsEqual(const VoxelMaterialMesh& mesh) const
+    {
+        bool isEqual =
+            PositionGrid.GetSize() == mesh.PositionGrid.GetSize() && Indices.GetSize() == mesh.Indices.GetSize();
+        for (usize index = 0; isEqual == true && index < PositionGrid.GetSize(); ++index)
+        {
+            isEqual = PositionGrid[index] == mesh.PositionGrid[index] && NormalGrid[index] == mesh.NormalGrid[index] &&
+                      Uv[index] == mesh.Uv[index];
+        }
+        for (usize index = 0; isEqual == true && index < Indices.GetSize(); ++index)
+        {
+            isEqual = Indices[index] == mesh.Indices[index];
+        }
+        return isEqual;
     }
 };
 
@@ -282,5 +351,83 @@ TEST_CASE("A staged draw update changes no face until it is published", "[voxel]
     REQUIRE(edited.Meshes.FindMeshOrNull(SPARE) != nullptr);
     static_cast<void>(edited.Edit(VoxelEditOperation::Remove, cell));
     CHECK(edited.Meshes.FindMeshOrNull(SPARE) == nullptr);
+}
+
+TEST_CASE("Copies that follow the reported changes equal the draw meshes", "[voxel][mesh][edit]")
+{
+    EditedGrid edited;
+    const auto getMesh = [&]() -> const VoxelMaterialMesh& { return edited.Meshes.GetMeshes()[0]; };
+    const auto getChanges = [&]() -> const VoxelMaterialMeshChanges& { return edited.Meshes.GetChanges()[0]; };
+    REQUIRE(edited.Meshes.GetChanges().GetSize() == edited.Meshes.GetMeshes().GetSize());
+    CHECK(getChanges().Revision == 1);
+    CHECK(getChanges().Corners.IsEmpty() == true);
+    // Copies that follow every edit, every third one, and too few for the history.
+    constexpr usize COPIES = 3;
+    constexpr usize RARE = VoxelMaterialMeshCache::CHANGE_HISTORY + 1;
+    const foundation::StaticArray<usize, COPIES> periods{{1, 3, RARE}};
+    foundation::StaticArray<FollowedMesh, COPIES> copies{};
+    for (FollowedMesh& copy : copies)
+    {
+        copy.Follow(getMesh(), getChanges());
+        REQUIRE(copy.IsEqual(getMesh()) == true);
+    }
+    const uint16 material = getMesh().Material;
+    const usize whole = getMesh().PositionGrid.GetSize() + getMesh().Indices.GetSize();
+    constexpr usize EDITS = 2 * RARE;
+    for (usize edit = 0; edit < EDITS; ++edit)
+    {
+        // Alternately dig a hole through the surface and fill an older one, away from the grid's corner chunks.
+        const uint32 x = static_cast<uint32>(3 + 2 * (edit / 2));
+        const VoxelCellBox box
+        {
+            .Minimum = { .X = x, .Y = GROUND_CELLS - 3, .Z = 4 },
+            .Maximum = { .X = x, .Y = GROUND_CELLS - 1, .Z = 5 },
+        };
+        const uint64 before = getChanges().Revision;
+        static_cast<void>(edited.Edit(edit % 2 == 0 ? VoxelEditOperation::Remove : VoxelEditOperation::Add,
+                                      box,
+                                      edit % 2 == 0 ? 0 : material));
+        CHECK(getChanges().Revision == before + 1);
+        CHECK(getChanges().Revision - getChanges().BaseRevision <= VoxelMaterialMeshCache::CHANGE_HISTORY);
+        for (usize index = 0; index < COPIES; ++index)
+        {
+            if ((edit + 1) % periods[index] != 0)
+            {
+                continue;
+            }
+            const usize copied = copies[index].Follow(getMesh(), getChanges());
+            CHECK(copies[index].IsEqual(getMesh()) == true);
+            CHECK((index != 0 || copied < whole / 2));
+        }
+    }
+}
+
+TEST_CASE("Only published updates of a mesh give it a new revision", "[voxel][mesh][edit]")
+{
+    EditedGrid edited;
+    const auto getRevision = [&](uint16 material) -> uint64 {
+        for (usize index = 0; index < edited.Meshes.GetMeshes().GetSize(); ++index)
+        {
+            if (edited.Meshes.GetMeshes()[index].Material == material)
+            {
+                return edited.Meshes.GetChanges()[index].Revision;
+            }
+        }
+        return 0;
+    };
+    VoxelEditPatch patch;
+    const VoxelCellBox cell = VoxelCellBox::Single(CHUNK_EDGE, GROUND_CELLS, CHUNK_EDGE);
+    REQUIRE(
+        TryApplyVoxelEdit(edited.Grid, { .Operation = VoxelEditOperation::Add, .Box = cell, .Material = SPARE }, patch)
+            .IsSuccess() == true);
+    const VoxelChunkMeshUpdate update = edited.Prepare(patch);
+    REQUIRE(edited.Meshes.TryStageUpdate(update) == true);
+    edited.Meshes.DiscardUpdate();
+    edited.Meshes.PublishUpdate();
+    CHECK(getRevision(GRASS) == 1);
+    edited.Publish(patch);
+    CHECK(getRevision(GRASS) == 2);
+    CHECK(getRevision(SPARE) == 2);
+    CHECK(getRevision(GROUND) == 1);
 }
 } // namespace ludus::content::voxel::tests
