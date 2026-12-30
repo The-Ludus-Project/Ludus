@@ -489,11 +489,11 @@ dimensions against the DXIL container before creating a pipeline.
 The RT1 trace recipes set `dxil_out_of_line`. For these kernels the driver
 asks Slang for HLSL and reflection, then passes the transformed HLSL to the
 same pinned DXC. Large helpers would otherwise be duplicated at each call.
-Shader model 6.0 rejects aggregate arguments at these call boundaries, so
-each helper has a parameterless entry and private, per-invocation storage
-for its inputs, updates and return value. No additional descriptors or
-shared memory are involved. The generated `.compute.hlsl` and the two
-commands in the manifest are available for inspection.
+Shader model 6.0 rejects vector and struct arguments at these call boundaries.
+The driver groups consecutive fields of the same scalar type into arrays
+and preserves input, output and update directions through local casts.
+No additional descriptors or shared memory are involved. The generated
+`.compute.hlsl` and the two commands in the manifest are available for inspection.
 
 `config/shader_toolchain.json` pins the Slang Windows archive and the DXC
 release archive by SHA-256, plus the two DLLs themselves. On the Windows host:

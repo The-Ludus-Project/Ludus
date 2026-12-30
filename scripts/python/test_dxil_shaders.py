@@ -30,7 +30,7 @@ assert option("-dxc-path")
 if "-pass-through" in arguments:
     assert target == "dxil" and option("-pass-through") == "dxc"
     with open(arguments[0]) as source:
-        assert "[noinline] void LudusDxilCall_Helper()" in source.read()
+        assert "[noinline] void LudusDxilCall_Helper(in float part0_0, out float part1_0)" in source.read()
 else:
     assert target in ("dxil", "hlsl") and option("-D") == "LUDUS_DXIL=1"
 digest = bytes(range(1, 17)) if "UNSIGNED" not in option("-dxc-path") else bytes(16)
@@ -97,17 +97,18 @@ class DxilDriverTests(unittest.TestCase):
     def test_trace_calls_copy_inputs_updates_and_return_values(self):
         signature = 'float3 Scatter(inout Ray ray, float3 normal, out float pdf)'
         body = '    ray.Depth++;\n' * 2000
-        source = f'{signature}\n{{\n{body}    pdf = 1;\n    return normal;\n}}\n'
+        source = 'struct Ray\n{\n    float3 Points[int(2)];\n    uint Depth;\n};\n' + f'{signature}\n{{\n{body}    pdf = 1;\n    return normal;\n}}\n'
         result = DRIVER.compact_dxil_trace(source)
-        self.assertIn('[noinline] void LudusDxilCall_Scatter()', result)
-        self.assertIn('static Ray LudusDxilCall_Scatter_parameter0;', result)
-        self.assertIn('LudusDxilCall_Scatter_parameter0 = ray;', result)
-        self.assertIn('LudusDxilCall_Scatter_parameter1 = normal;', result)
-        self.assertNotIn('LudusDxilCall_Scatter_parameter2 = pdf;', result)
-        self.assertIn('ray = LudusDxilCall_Scatter_parameter0;', result)
-        self.assertNotIn('normal = LudusDxilCall_Scatter_parameter1;', result)
-        self.assertIn('pdf = LudusDxilCall_Scatter_parameter2;', result)
-        self.assertIn('return LudusDxilCall_Scatter_result;', result)
+        self.assertIn('[noinline] void LudusDxilCall_Scatter(inout float part0_0[6], inout uint part0_1, '
+                      'in float part1_0[3], out float part2_0, out float part3_0[3])', result)
+        self.assertNotIn('static ', result)
+        self.assertIn('LudusDxilCall_Scatter_slot0 = (LudusDxilCall_Scatter_type0)ray;', result)
+        self.assertIn('LudusDxilCall_Scatter_slot1 = (LudusDxilCall_Scatter_type1)normal;', result)
+        self.assertNotIn('LudusDxilCall_Scatter_slot2.field0 = part2_0;', result)
+        self.assertIn('ray = (Ray)LudusDxilCall_Scatter_slot0;', result)
+        self.assertNotIn('normal = (float3)LudusDxilCall_Scatter_slot1;', result)
+        self.assertIn('pdf = (float)LudusDxilCall_Scatter_slot2;', result)
+        self.assertIn('return (float3)LudusDxilCall_Scatter_slot3;', result)
         self.assertEqual(result.count(body), 1)
         with self.assertRaisesRegex(RuntimeError, 'Reserved DXIL call prefix'):
             DRIVER.compact_dxil_trace(result)

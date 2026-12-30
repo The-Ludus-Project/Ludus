@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import hashlib
+from itertools import groupby
 import json
 from pathlib import Path
 import re
@@ -599,39 +600,81 @@ DXIL_INLINE_CHARACTERS = 20000
 DXIL_DUPLICATE_CHARACTERS = 8000
 
 
-def _marshal_dxil_call(match):
-    # SM 6.0 cannot pass vector or structure parameters to out-of-line helpers.
-    # HLSL static mutable data is private to the invocation. Slang shaders are
-    # non-recursive, so a helper needs one frame even when its caller is a loop.
+def _dxil_layouts(source):
+    """Scalar order for HLSL aggregate casts. Leave helpers with unknown field types inline."""
+    layouts = {kind: [kind] for kind in ('int', 'uint', 'bool', 'float')}
+    for kind in list(layouts):
+        for size in (2, 3, 4):
+            layouts[kind + str(size)] = [kind] * size
+    for name, body in re.findall(r'^struct (\w+)\n\{(.*?)^\};', source, re.MULTILINE | re.DOTALL):
+        fields = []
+        for line in body.strip().splitlines():
+            field = re.fullmatch(r'\s*(\w+)\s+\w+(?:\[int\((\d+)\)\])?;', line)
+            if not field or field[1] not in layouts:
+                break
+            fields.extend(layouts[field[1]] * int(field[2] or 1))
+        else:
+            layouts[name] = fields
+    return layouts
+
+
+def _marshal_dxil_call(match, layouts):
+    # SM 6.0 rejects vectors and structs at a non-inlined call. Group adjacent
+    # scalars of the same type into arrays. A local aggregate cast on each side
+    # preserves field order without reinterpreting floats, bools or packed words.
     result, name, parameters, body = match.groups()
     prefix = DXIL_CALL_PREFIX + name
-    arguments, declarations, before, after = [], [], [], []
-    for index, item in enumerate(parameters.split(', ')):
+    items = parameters.split(', ')
+    if result != 'void':
+        items.append(f'out {result} result')
+    declarations, signature, actual, arguments = [], [], [], []
+    before, unpack, pack, after = [], [], [], []
+    for index, item in enumerate(items):
         parsed = DXIL_PARAMETER.fullmatch(item)
-        if not parsed:
+        if not parsed or parsed[2] not in layouts:
             return match.group()
         direction, kind, argument = parsed.groups()
-        slot = f'{prefix}_parameter{index}'
-        declarations.append(f'static {kind} {slot};')
-        if direction != 'out':
-            before.append(f'    {slot} = {argument};')
-        if direction in ('out', 'inout'):
-            after.append(f'    {argument} = {slot};')
-        arguments.append(slot)
-    invoke = f'{prefix}_body({", ".join(arguments)});'
-    if result != 'void':
-        declarations.append(f'static {result} {prefix}_result;')
-        invoke = f'{prefix}_result = {invoke}'
-        after.append(f'    return {prefix}_result;')
+        direction = direction or 'in'
+        flat = f'{prefix}_type{index}'
+        slot = f'{prefix}_slot{index}'
+        value = f'value{index}'
+        fields = []
+        unpack.append(f'    {flat} {slot};')
+        if direction != 'in':
+            pack.append(f'    {slot} = ({flat}){value};')
+        for number, (scalar, group) in enumerate(groupby(layouts[kind])):
+            length = len(list(group))
+            suffix = f'[{length}]' if length > 1 else ''
+            field = f'field{number}'
+            parameter = f'part{index}_{number}'
+            fields.append(f'{scalar} {field}{suffix};')
+            signature.append(f'{direction} {scalar} {parameter}{suffix}')
+            actual.append(f'{slot}.{field}')
+            if direction != 'out':
+                unpack.append(f'    {slot}.{field} = {parameter};')
+            if direction != 'in':
+                pack.append(f'    {parameter} = {slot}.{field};')
+        declarations.append(f'struct {flat} {{ {" ".join(fields)} }};')
+        read = f' = ({flat}){argument}' if direction != 'out' else ''
+        convert = f' = ({kind}){slot}' if direction != 'out' else ''
+        before.append(f'    {flat} {slot}{read};')
+        unpack.append(f'    {kind} {value}{convert};')
+        if direction != 'in':
+            destination = 'return' if result != 'void' and index == len(items) - 1 else f'{argument} ='
+            after.append(f'    {destination} ({kind}){slot};')
+        arguments.append(value)
+    assign = '' if result == 'void' else arguments.pop() + ' = '
+    invoke = f'{assign}{prefix}_body({", ".join(arguments)});'
     return '\n'.join([f'{result} {prefix}_body({parameters})', body, *declarations,
-                      f'[noinline] void {prefix}()', '{', f'    {invoke}', '}',
-                      f'{result} {name}({parameters})', '{', *before, f'    {prefix}();', *after, '}'])
+                      f'[noinline] void {prefix}({", ".join(signature)})', '{', *unpack, f'    {invoke}', *pack, '}',
+                      f'{result} {name}({parameters})', '{', *before, f'    {prefix}({", ".join(actual)});', *after, '}'])
 
 
 def compact_dxil_trace(source):
-    """Retain the original signature at callers and use a parameterless helper at the DXIL boundary."""
+    """Retain the original signature at callers and use scalar and array arguments at the DXIL boundary."""
     if DXIL_CALL_PREFIX in source:
         raise RuntimeError('Reserved DXIL call prefix already used in the shader')
+    layouts = _dxil_layouts(source)
     functions = DXIL_FUNCTION.finditer(source)
     # Count includes one definition. The first call needs a body even if it stays out of line.
     uses = Counter(re.findall(r'\b(\w+)\(', source))
@@ -649,7 +692,7 @@ def compact_dxil_trace(source):
             continue
         if source[max(0, function.start() - 128):function.start()].rstrip().endswith(']'):
             continue
-        rendered = _marshal_dxil_call(function)
+        rendered = _marshal_dxil_call(function, layouts)
         if rendered != function.group():
             pieces += [source[cursor:function.start()], rendered]
             cursor = function.end()
