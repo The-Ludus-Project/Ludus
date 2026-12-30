@@ -14,9 +14,6 @@
 #include "internal/render_graph_shader_usages_window.h"
 #include "internal/render_graph_stage_bar.h"
 #include "internal/renderer_workspace.h"
-#include <QAbstractButton>
-#include <QPoint>
-#include <QRect>
 
 #include <ludus/foundation/base/types.h>
 
@@ -24,6 +21,7 @@
 
 #include <functional>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -42,7 +40,9 @@
 #include <QLineF>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPoint>
 #include <QPushButton>
+#include <QRect>
 #include <QString>
 #include <QTableWidget>
 #include <QTemporaryDir>
