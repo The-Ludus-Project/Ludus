@@ -97,6 +97,11 @@ def capture(command, output, extent=()):
     if len(frame) != width * height * 4 or len(set(frame[::4])) < 8:
         raise RuntimeError(f"Missing or flat frame at {output}")
     (output / "frame.png").write_bytes(png(width, height, frame))
+    return frame, summarize(report)
+
+
+def summarize(report):
+    """Use complete GPU frames and sum raster intervals within each frame before taking p95."""
     samples = report["samples"]
 
     def p95(values):
@@ -104,9 +109,17 @@ def capture(command, output, extent=()):
             raise ValueError("Expected 100 positive GPU durations")
         return sorted(values)[94] / 1e6
 
-    return frame, dict(width=width, height=height, frameMs=p95([s["frameNs"] for s in samples]),
-                       rasterMs=p95([sum(t for _, t in s["rasterNs"]) for s in samples]),
-                       passes=[name for name, _ in samples[0]["rasterNs"]])
+    frame_ms = p95([s["frameNs"] for s in samples])
+    passes = [name for name, _ in samples[0]["rasterNs"]]
+    count = samples[0]["passCount"]
+    for sample in samples:
+        if sample["passCount"] != count or [name for name, _ in sample["rasterNs"]] != passes:
+            raise ValueError("GPU passes changed within a trial")
+        if any(not math.isfinite(t) or t <= 0 for _, t in sample["rasterNs"]):
+            raise ValueError("Missing raster pass duration")
+    return dict(width=report["width"], height=report["height"], frameMs=frame_ms,
+                rasterMs=p95([sum(t for _, t in s["rasterNs"]) for s in samples]),
+                passes=passes, passCount=count, checkedReplacement=report.get("checkedReplacement"))
 
 
 def grid_aspect(frame, width, height):

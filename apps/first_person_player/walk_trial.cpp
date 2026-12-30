@@ -2,6 +2,7 @@
 #include "player_file.h"
 
 #include <ludus/content/scene_format/playable_world.h>
+#include <ludus/content/voxel_format/limits.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 #include <ludus/gameplay/camera/control.hpp>
@@ -15,8 +16,6 @@ using parsing::JsonValue;
 namespace
 {
 constexpr usize TICKS_PER_SECOND = content::scene_format::PLAYABLE_WORLD_TICKS_PER_SECOND;
-constexpr usize MAX_PLAN_BYTES = usize{16} * 1024;
-constexpr usize MAX_STEPS = 32;
 constexpr usize STEP_LIMIT_TICKS = TICKS_PER_SECOND * 30;
 constexpr float64 MAX_COORDINATE_METRES = 10'000;
 constexpr float64 MIN_ARRIVAL_METRES = 0.1;
@@ -37,6 +36,42 @@ bool ReadCount(JsonValue value, usize maximum, usize& outCount) noexcept
 float64 ComputePlanarDistance(math::Vector3d a, math::Vector3d b) noexcept
 {
     return math::Length(math::Vector3d{a.X - b.X, 0, a.Z - b.Z});
+}
+
+bool ReadVector(JsonValue value, float64 maximum, math::Vector3d& outVector) noexcept
+{
+    constexpr usize AXES = 3;
+    if (value.Array() == false || value.Count() != AXES || value.At(0).Number(outVector.X) == false ||
+        value.At(1).Number(outVector.Y) == false || value.At(2).Number(outVector.Z) == false)
+    {
+        return false;
+    }
+    return math::Abs(outVector.X) <= maximum && math::Abs(outVector.Y) <= maximum && math::Abs(outVector.Z) <= maximum;
+}
+
+bool ReadCell(JsonValue value, content::voxel::VoxelCellCoordinate& outCell) noexcept
+{
+    constexpr usize AXES = 3;
+    uint64 coordinates[AXES]{};
+    if (value.Array() == false || value.Count() != AXES)
+    {
+        return false;
+    }
+    for (usize axis = 0; axis < AXES; ++axis)
+    {
+        if (value.At(axis).Integer(coordinates[axis]) == false ||
+            coordinates[axis] >= content::voxel_format::MAX_GRID_EDGE_CELLS)
+        {
+            return false;
+        }
+    }
+    outCell =
+    {
+        .X = static_cast<uint32>(coordinates[0]),
+        .Y = static_cast<uint32>(coordinates[1]),
+        .Z = static_cast<uint32>(coordinates[2]),
+    };
+    return true;
 }
 
 std::string_view GetOutcomeName(WalkOutcome outcome) noexcept
@@ -102,10 +137,86 @@ bool WalkTrial::ReadPlan(std::string_view json) noexcept
     return true;
 }
 
+bool WalkTrial::readVoxelStep(const void* jsonNode, Step& outStep) noexcept
+{
+    const JsonValue row{jsonNode};
+    Step step;
+    step.Kind = StepKind::ChangeVoxels;
+    uint64 grid = 0;
+    if (row.Get("grid").Integer(grid) == false || grid >= content::scene_format::MAX_PLAYABLE_VOXEL_GRIDS)
+    {
+        return false;
+    }
+    step.Voxels.Grid = static_cast<usize>(grid);
+    if (row.Get("dropBox").Valid() == true)
+    {
+        constexpr float64 MAX_HALF_EXTENT_METRES = 10;
+        constexpr float64 MIN_HALF_EXTENT_METRES = 0.01;
+        constexpr float64 MAX_BOX_SPEED_METRES_PER_SECOND = 20;
+        step.Voxels.Kind = WalkVoxelAction::Kind::DropBox;
+        const math::Vector3d& halfExtents = step.Voxels.HalfExtentsMetres;
+        const JsonValue velocity = row.Get("velocity");
+        const bool hasFields = velocity.Valid() == true ? row.Fields({"dropBox", "grid", "halfExtents", "velocity"})
+                                                        : row.Fields({"dropBox", "grid", "halfExtents"});
+        if (hasFields == false ||
+            (velocity.Valid() == true &&
+             ReadVector(velocity, MAX_BOX_SPEED_METRES_PER_SECOND, step.Voxels.VelocityWorld) == false) ||
+            ReadVector(row.Get("dropBox"), MAX_COORDINATE_METRES, step.Voxels.CenterWorld) == false ||
+            ReadVector(row.Get("halfExtents"), MAX_HALF_EXTENT_METRES, step.Voxels.HalfExtentsMetres) == false ||
+            math::Min(halfExtents.X, math::Min(halfExtents.Y, halfExtents.Z)) < MIN_HALF_EXTENT_METRES)
+        {
+            return false;
+        }
+        outStep = step;
+        return true;
+    }
+    using content::voxel::VoxelEditOperation;
+    step.Voxels.Kind = WalkVoxelAction::Kind::Edit;
+    std::string_view operation;
+    if (row.Get("editVoxels").String(operation) == false ||
+        ReadCell(row.Get("minimum"), step.Voxels.Edit.Box.Minimum) == false ||
+        ReadCell(row.Get("maximum"), step.Voxels.Edit.Box.Maximum) == false)
+    {
+        return false;
+    }
+    if (operation == "remove")
+    {
+        step.Voxels.Edit.Operation = VoxelEditOperation::Remove;
+        outStep = step;
+        return row.Fields({"editVoxels", "grid", "minimum", "maximum"});
+    }
+    usize material = 0;
+    if ((operation != "add" && operation != "paint") ||
+        row.Fields({"editVoxels", "grid", "minimum", "maximum", "material"}) == false ||
+        ReadCount(row.Get("material"), content::voxel_format::MAX_PALETTE_ENTRIES, material) == false)
+    {
+        return false;
+    }
+    step.Voxels.Edit.Operation = operation == "add" ? VoxelEditOperation::Add : VoxelEditOperation::Paint;
+    step.Voxels.Edit.Material = static_cast<uint16>(material);
+    outStep = step;
+    return true;
+}
+
 bool WalkTrial::readStep(const void* jsonNode, Step& outStep) noexcept
 {
     const JsonValue row{jsonNode};
     Step step;
+    if (row.Get("editVoxels").Valid() == true || row.Get("dropBox").Valid() == true)
+    {
+        return readVoxelStep(jsonNode, outStep);
+    }
+    if (row.Get("waitTicks").Valid() == true)
+    {
+        step.Kind = StepKind::Wait;
+        if (row.Fields({"waitTicks"}) == false ||
+            ReadCount(row.Get("waitTicks"), STEP_LIMIT_TICKS, step.WaitTicks) == false)
+        {
+            return false;
+        }
+        outStep = step;
+        return true;
+    }
     if (row.Get("interact").Valid() == true)
     {
         constexpr usize MAX_PRESSES = 16;
@@ -191,6 +302,13 @@ WalkControls WalkTrial::Sample(const WalkPose& pose) noexcept
             break;
         case StepKind::Timeline:
             controls = replayTimeline(step, pose);
+            break;
+        case StepKind::Wait:
+            wait(step);
+            break;
+        case StepKind::ChangeVoxels:
+            controls.Voxels = step.Voxels;
+            finishStep();
             break;
     }
     ++mTick;
@@ -310,6 +428,15 @@ WalkControls WalkTrial::pressInteract(const Step& step) noexcept
     controls.IsInteractDown = mStepTick % PRESS_PERIOD_TICKS < PRESS_HOLD_TICKS;
     ++mStepTick;
     return controls;
+}
+
+void WalkTrial::wait(const Step& step) noexcept
+{
+    ++mStepTick;
+    if (mStepTick == step.WaitTicks)
+    {
+        finishStep();
+    }
 }
 
 bool WalkTrial::Publish(math::Vector3d eyeWorld) noexcept

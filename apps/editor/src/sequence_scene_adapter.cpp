@@ -73,6 +73,11 @@ void SequenceSceneAdapter::Capture(const WorldDocument& world,
     {
         drawn.insert(object.Id, true);
     }
+    QSet<uint64> lights;
+    for (uint32 i = 0; i < scene.AuthoredLights.Count; ++i)
+    {
+        lights.insert(scene.AuthoredLights.Lights[i].SourceId);
+    }
     const bool hasUuids = world.HasUuidRecords();
     const QJsonArray entities = world.Draft().value("entities"_L1).toArray();
     for (const QJsonValue value : entities)
@@ -104,10 +109,16 @@ void SequenceSceneAdapter::Capture(const WorldDocument& world,
         }
         const bool isDrawn = drawn.contains(key);
         const bool hasMesh = ReadWorldRenderable(entity).Source != WorldRenderableSource::None;
-        // Lights and other placed components have no preview override yet, so a track on them must not look accepted.
+        // A light visibility key only gates an existing, enabled source. Never synthesize a switched-off light.
+        const uint64 source = ComputeEntitySourceId(key);
+        const bool hasLight = lights.contains(source);
+        if (hasLight == true)
+        {
+            mLightSources.insert(static_cast<usize>(mTargets.size()), source);
+        }
         target.CanWriteLocalTransform = isDrawn == true || hasMesh == true || world.IsTransformHinge(entity) == true;
-        target.CanWriteVisibility = isDrawn == true || hasMesh == true;
-        target.IsBaseVisible = isDrawn;
+        target.CanWriteVisibility = isDrawn == true || hasMesh == true || hasLight == true;
+        target.IsBaseVisible = isDrawn == true || hasLight == true;
         mIndices.insert(key, static_cast<usize>(mTargets.size()));
         mTargets.append(target);
         mKeys.append(key);
@@ -233,11 +244,17 @@ void SequenceSceneAdapter::MakePreview(BorrowedView<const sequencer::SequenceTar
 {
     inoutSample.Transforms.clear();
     inoutSample.HiddenObjects.clear();
+    inoutSample.HiddenLights.clear();
     outLimits = {};
     QHash<usize, const sequencer::SequenceTargetOverride*> byTarget;
     for (const sequencer::SequenceTargetOverride& override : overrides)
     {
         byTarget.insert(override.TargetIndex, &override);
+        if (override.HasVisibility == true && override.IsVisible == false &&
+            mLightSources.contains(override.TargetIndex) == true)
+        {
+            inoutSample.HiddenLights.insert(mLightSources.value(override.TargetIndex));
+        }
         const bool isShownHere = override.HasVisibility == true && override.IsVisible == true;
         if (isShownHere == true && mTargets.at(static_cast<qsizetype>(override.TargetIndex)).IsBaseVisible == false &&
             outLimits.HiddenInWorld.isEmpty() == true)

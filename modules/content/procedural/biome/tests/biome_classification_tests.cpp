@@ -2,6 +2,7 @@
 // order independence, constraints, inspection, incremental climate and terrain edits, exclusion of live weather, and
 // recipe validation and sources.
 #include <ludus/content/procedural/biome/biome_classification.h>
+#include <ludus/content/procedural/biome/biome_dressing.h>
 #include <ludus/content/procedural/biome/biome_source.h>
 
 #include <ludus/content/weather/climate_cook.h>
@@ -394,6 +395,50 @@ TEST_CASE("Dry and temperate regions follow one elevation source", "[content][pr
         CHECK(result.TryGetSample({HALF_COLUMNS + 1, 0}, untouched) == false);
         CHECK(untouched.Region == 5);
     }
+}
+
+TEST_CASE("Biome dressing uses EG2 shares and keeps the previous masks on invalid inputs",
+          "[content][procedural][biome][dressing]")
+{
+    const World world = MakeWorld();
+    EnvironmentTerrainSource source = world.MakeTerrain();
+    const EnvironmentFieldSet fields = world.BuildFields();
+    const Array<BiomeDefinition> library = MakeLibrary();
+    BiomeClassificationRecipe recipe = MakeRecipe();
+    const BiomeClassification gaps = Classify(MakeClassifier(library, recipe), fields, DOMAIN);
+    REQUIRE(gaps.GetSummary().UncoveredSamples > 0);
+    const usize count = gaps.GetSamples().GetSize();
+    Array<uint8> reserved;
+    REQUIRE(reserved.TryResize(count, 0) == true);
+    recipe.Fallback = MakeId("biome.temperate");
+    const BiomeClassification weights = Classify(MakeClassifier(library, recipe), fields, DOMAIN);
+    REQUIRE(weights.GetSummary().UncoveredSamples == 0);
+    const usize middle = count / 2;
+    reserved[middle] = 1;
+    BiomeDressing dressing;
+    REQUIRE(TryComposeBiomeDressing(source, weights, 0, reserved.AsView(), dressing) == BiomeDressingStatus::Success);
+    REQUIRE(dressing.Ground.GetSize() == count * BIOME_DRESSING_PLANES);
+    CHECK(dressing.Woodland[middle] == 0);
+    CHECK(dressing.Rock[middle] == 0);
+    CHECK(dressing.Scree[middle] == 0);
+    for (usize i = 0; i < count; ++i)
+    {
+        CHECK(dressing.Ground[i] + dressing.Ground[i + count] + dressing.Ground[i + 2 * count] == 1);
+        CHECK(dressing.Ground[i + 2 * count] * BIOME_WEIGHT_UNITS == weights.GetSamples()[i].GetUnits(0));
+    }
+    const float32* accepted = dressing.Ground.GetData();
+    CHECK(TryComposeBiomeDressing(source, gaps, 0, reserved.AsView(), dressing) ==
+          BiomeDressingStatus::InvalidClassification);
+    CHECK(TryComposeBiomeDressing(source, weights, 0, {}, dressing) == BiomeDressingStatus::MissingMask);
+    CHECK(TryComposeBiomeDressing(source, weights, weights.GetBiomes().GetSize(), reserved.AsView(), dressing) ==
+          BiomeDressingStatus::InvalidClassification);
+    ++source.DomainOriginSample.X;
+    CHECK(TryComposeBiomeDressing(source, weights, 0, reserved.AsView(), dressing) ==
+          BiomeDressingStatus::InvalidClassification);
+    source.ElevationMetres = {};
+    CHECK(TryComposeBiomeDressing(source, weights, 0, reserved.AsView(), dressing) ==
+          BiomeDressingStatus::InvalidTerrain);
+    CHECK(dressing.Ground.GetData() == accepted);
 }
 
 TEST_CASE("Library, constraint and tile order do not change the weights",

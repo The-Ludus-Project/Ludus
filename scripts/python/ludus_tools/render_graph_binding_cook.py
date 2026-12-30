@@ -201,12 +201,15 @@ def binding_revision(project):
 # --- Root builds -------------------------------------------------------------
 
 
-def compile_root(*, manifest, package_root, output, configurations, work, tools, cancel, dropped_exports=None):
+def compile_root(*, manifest, package_root, output, configurations, work, tools, cancel, dropped_exports=None,
+                 runtime_profile=None):
     """Build one root with RG1 and cook each configuration with RG3 into work.
 
     Returns the generation, its source closure and tool identities, and per configuration the
     runtime and names sidecar paths with the interface identity, cooked profiles and script interface.
     dropped_exports lists, per configuration, the diagnostic exports a shipping cook removes.
+    A single-backend player may restrict the runtime payload with runtime_profile. The root build
+    still validates every authored profile.
     """
     extra_cancel = tools.pop('cancel', None)
 
@@ -220,7 +223,8 @@ def compile_root(*, manifest, package_root, output, configurations, work, tools,
     for index, configuration in enumerate(configurations):
         destination = Path(work) / f'{index}{RUNTIME_SUFFIX}'
         cooked = execution.cook_runtime(generation, destination, configuration=configuration,
-                                        dropped_exports=(dropped_exports or {}).get(configuration, ()))
+                                        dropped_exports=(dropped_exports or {}).get(configuration, ()),
+                                        runtime_profile=runtime_profile)
         artifacts[configuration] = {'runtime': destination, 'names': execution.resource_names_path(destination),
                                     'interface_identity': cooked['interface_identity'],
                                     'profiles': cooked['profiles'], 'script_interface': cooked['script_interface']}

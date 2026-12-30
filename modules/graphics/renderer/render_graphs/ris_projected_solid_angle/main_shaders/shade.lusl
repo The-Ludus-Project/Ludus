@@ -494,7 +494,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         if (isMisWeighted == true)
         {
             lightDensity = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
-                EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+                EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld);
         }
     }
     else if (status == SceneQuery::Surface)

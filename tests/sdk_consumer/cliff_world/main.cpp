@@ -10,6 +10,7 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/playable_world/playable_clouds.h>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -78,18 +79,24 @@ bool Capture(const PlayableSnapshot& snapshot,
              std::string_view destination) noexcept
 {
     const gameplay::camera::CameraPose& pose = snapshot.Spawns[0].Pose;
+    math::Quaternion orientation;
+    if (gameplay::camera::TryComputeControlOrientation(ComputeSpawnAim(snapshot.Spawns[0]), orientation) !=
+        gameplay::camera::CameraStatus::Success)
+    {
+        return false;
+    }
     renderer::ViewDescription view;
     view.CameraPosition = {static_cast<float32>(pose.Position.X),
                            static_cast<float32>(pose.Position.Y),
                            static_cast<float32>(pose.Position.Z)};
-    view.CameraForward = math::Rotate(pose.Orientation, {0, 0, -1});
+    view.CameraForward = math::Rotate(orientation, {0, 0, -1});
     view.Depth = renderer::DepthConvention::ReverseZ;
     view.Atmosphere = snapshot.Atmosphere;
     math::Matrix4 worldToView;
     math::Matrix4 viewToClip;
     constexpr float32 NEAR_METRES = 0.05F;
     constexpr float32 FAR_METRES = 10000;
-    if (TryBuildPlayerWorldToView(view.CameraPosition, pose.Orientation, worldToView) != math::MathStatus::Success ||
+    if (TryBuildPlayerWorldToView(view.CameraPosition, orientation, worldToView) != math::MathStatus::Success ||
         math::TryPerspectiveReverseZ(snapshot.Scene.VerticalFov,
                                      static_cast<float32>(native.Width) / static_cast<float32>(native.Height),
                                      NEAR_METRES,
@@ -152,7 +159,7 @@ bool Capture(const PlayableSnapshot& snapshot,
         LUDUS_LOG_ERROR(LOG_CLIFF, "Keep the Metal window visible.");
         return false;
     }
-    return player.MeasureRaster(surface, destination);
+    return player.MeasureRaster(surface, destination, scene, view);
 }
 } // namespace
 

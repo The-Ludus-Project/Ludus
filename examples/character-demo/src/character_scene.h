@@ -45,11 +45,16 @@ class CharacterScene final
 public:
     /// Create programs, meshes, targets and materials, waiting for each.
     /// @param device Ready device with portable raster and three vertex storage buffers; it must outlive the scene.
+    /// @param frozenPoseOrNull Benchmark control only. Bake both mesh levels with the CPU oracle at this tick.
     /// @return False after logging the step that failed.
     [[nodiscard]] bool TryInitialize(rhi::DeviceHandle device,
                                      const content::procedural::HumanRig& rig,
                                      uint32 width,
-                                     uint32 height) noexcept;
+                                     uint32 height,
+                                     const CharacterMotion* frozenPoseOrNull = nullptr) noexcept;
+    /// Between benchmark frames, finish the previous view and optionally stage the same pose for shadow drawing.
+    /// Requires all three visible items, the full character level and a valid shadow on each published view.
+    [[nodiscard]] bool TryPrepareReplay(const CharacterMotion& motion, bool shouldDrawShadow) noexcept;
     /// Recreate the targets for a drawable extent. Unchanged and zero extents are accepted without work.
     /// @pre No open frame.
     [[nodiscard]] bool TryResize(uint32 width, uint32 height) noexcept;
@@ -114,7 +119,8 @@ private:
     template <typename Poll>
     [[nodiscard]] bool waitFor(rhi::RasterStatus status, std::string_view step, const Poll& poll) noexcept;
     [[nodiscard]] bool createPrograms() noexcept;
-    [[nodiscard]] bool createMeshes(const content::procedural::HumanRig& rig) noexcept;
+    [[nodiscard]] bool createMeshes(const content::procedural::HumanRig& rig,
+                                    const CharacterMotion* frozenPoseOrNull) noexcept;
     [[nodiscard]] bool createProp(const PropMesh& prop, rr::Mesh& outMesh) noexcept;
     [[nodiscard]] bool createFloorTexture() noexcept;
     [[nodiscard]] rhi::RasterStatus
@@ -153,6 +159,7 @@ private:
     rhi::RasterPipelineHandle mMotionOffscreen;
     uint32 mWidth = 0;
     uint32 mHeight = 0;
+    uint64 mFrozenTick = 0;
     Stage mStage = Stage::Idle;
     Candidate mCandidate;
     Candidate mPresented;

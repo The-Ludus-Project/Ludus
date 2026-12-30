@@ -115,6 +115,27 @@ public:
         painter->restore();
     }
 };
+
+/// Marks a failed import on the Name cell while the dock is too narrow to show the Status column.
+class ContentNameDelegate final : public QStyledItemDelegate
+{
+public:
+    explicit ContentNameDelegate(QTableView* table) : QStyledItemDelegate(table), mTable(table) {}
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        const bool isStatusHidden = mTable->isColumnHidden(static_cast<int>(ContentColumn::Status));
+        if (isStatusHidden == true && index.data(CONTENT_FAILED_ROLE).toBool() == true)
+        {
+            option->icon = GetEditorIcon(EditorIcon::Error);
+        }
+    }
+
+private:
+    const QTableView* mTable;
+};
 } // namespace
 
 ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::filesystem::WatchConfig& cookedWatchConfig)
@@ -172,6 +193,7 @@ ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::file
     Table_->sortByColumn(0, Qt::AscendingOrder);
     Table_->setIconSize(QSize(CONTENT_THUMBNAIL_SIZE, CONTENT_THUMBNAIL_SIZE));
     Table_->setContextMenuPolicy(Qt::CustomContextMenu);
+    Table_->setItemDelegateForColumn(static_cast<int>(ContentColumn::Name), new ContentNameDelegate(Table_));
     Table_->setItemDelegateForColumn(static_cast<int>(ContentColumn::Status), new ContentStatusDelegate(Table_));
     // Fixed row heights let the view lay out thousands of rows without measuring them.
     Table_->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
@@ -190,6 +212,18 @@ ContentWorkspace::ContentWorkspace(QWidget* parentOrNull, const foundation::file
     mNoMatchesOrNull->setProperty("visualRole", QStringLiteral("secondary"));
     mNoMatchesOrNull->hide();
     layout->addWidget(mNoMatchesOrNull);
+    // The checked chip may sit in the strip's More menu, so one button undoes the search and every chip.
+    mShowAllOrNull = new QPushButton(QStringLiteral("Show all assets"), this);
+    mShowAllOrNull->setObjectName(QStringLiteral("contentShowAll"));
+    mShowAllOrNull->setProperty("density", QStringLiteral("compact"));
+    mShowAllOrNull->setToolTip(QStringLiteral("Clear the search and turn off every type filter."));
+    mShowAllOrNull->hide();
+    connect(mShowAllOrNull, &QPushButton::clicked, this, [this]() {
+        // The button hides once rows return, so hand the keyboard to the search field first.
+        Search_->setFocus(Qt::OtherFocusReason);
+        clearFilters();
+    });
+    layout->addWidget(mShowAllOrNull, 0, Qt::AlignLeft);
     // Overall import progress: which import of how many, its stage, and the bar for the whole batch.
     mProgressRowOrNull = new QWidget(this);
     mProgressRowOrNull->setObjectName(QStringLiteral("contentProgress"));
@@ -868,11 +902,22 @@ void ContentWorkspace::renderChips()
     const bool hasHiddenEverything = Model_->rowCount() > 0 && mFilterOrNull->rowCount() == 0;
     if (hasHiddenEverything == true)
     {
-        mNoMatchesOrNull->setText(QStringLiteral("No assets match this search and filter. Clear the search or turn "
-                                                 "off a filter to see all %1.")
-                                      .arg(Model_->rowCount()));
+        mNoMatchesOrNull->setText(
+            QStringLiteral("None of the %1 assets match this search and filter.").arg(Model_->rowCount()));
     }
     mNoMatchesOrNull->setVisible(hasHiddenEverything);
+    mShowAllOrNull->setVisible(hasHiddenEverything);
+}
+void ContentWorkspace::clearFilters()
+{
+    const QSignalBlocker blocker(Search_);
+    Search_->clear();
+    for (QToolButton* chip : mChips)
+    {
+        const QSignalBlocker chipBlocker(chip);
+        chip->setChecked(false);
+    }
+    applyFilter();
 }
 void ContentWorkspace::renderProgress()
 {
@@ -1073,14 +1118,7 @@ bool ContentWorkspace::RevealResource(const QString& id)
     if (mFilterOrNull->mapFromSource(source).isValid() == false)
     {
         // The search or a type chip hides the row: show every row, as Find direct users does.
-        const QSignalBlocker blocker(Search_);
-        Search_->clear();
-        for (QToolButton* chip : mChips)
-        {
-            const QSignalBlocker chipBlocker(chip);
-            chip->setChecked(false);
-        }
-        applyFilter();
+        clearFilters();
     }
     SelectedId_ = id;
     mSelectedIds = {id};

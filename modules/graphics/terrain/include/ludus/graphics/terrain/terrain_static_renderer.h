@@ -4,7 +4,8 @@
 /// Terrain slice T2 static adapter: draw an all-resident cooked terrain revision through the portable raster
 /// profile (indexed 16-bit triangle lists, depth-tested pipelines and ordinary sampled textures). Each page
 /// becomes one vertex buffer of prepared patches; every patch shares one index buffer; each distinct patch palette
-/// binds four ordinary material textures. An optional T3 hierarchy selects stitched index ranges. Contracts:
+/// binds four ordinary material textures. An optional T3 hierarchy selects stitched index ranges. Record groups the
+/// patches of one page and palette into shared draws. Contracts:
 /// the visibility section of docs/architecture/terrain.md and docs/modules/graphics/terrain.md.
 
 #include <ludus/foundation/base/core.h>
@@ -15,6 +16,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/rhi/compute.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/raster.h>
 #include <ludus/graphics/terrain/terrain_lod.h>
@@ -112,8 +114,12 @@ struct TerrainRenderStatistics final
 {
     /// Pages with a vertex buffer.
     foundation::usize Pages = 0;
-    /// Patches drawn by Record, one indexed draw each.
+    /// Patches drawn by Record.
     foundation::usize Patches = 0;
+    /// RHI draws Record issues for those patches. With indirect draw offsets, one per page, palette and
+    /// IndirectCapabilities::MaxCommandsPerDraw patches. Otherwise one per page and palette whose sparse patches
+    /// merge, plus one per dense patch.
+    foundation::usize Draws = 0;
     /// Distinct palettes, one binding set each.
     foundation::usize Palettes = 0;
     /// Triangles drawn by Record.
@@ -122,6 +128,9 @@ struct TerrainRenderStatistics final
     foundation::usize VertexBytes = 0;
     /// Bytes of the shared index buffer.
     foundation::usize IndexBytes = 0;
+    /// Bytes of the published cut's own draw buffer: indirect commands, or merged 32-bit indices without them.
+    /// Outside TerrainRevisionInput::MaximumGpuBytes. Detail selection writes a new buffer per view.
+    foundation::usize DrawBytes = 0;
     /// Largest height quantization error in metres over the loaded pages, from the manifest records.
     foundation::float32 MaximumHeightErrorMetres = 0;
     /// Most recently published cut. Zero on the fixed-detail path.
@@ -165,11 +174,11 @@ public:
     /// @brief Read, prepare and upload a cooked revision as the pending candidate.
     ///
     /// Decodes every page from its own byte range, prepares its patches and creates one vertex buffer per page,
-    /// one shared index buffer and one palette uniform per distinct palette. Poll publishes the candidate once
-    /// its buffers, the view and its binding sets are Ready; until then Record keeps drawing the published
-    /// revision. A later call replaces a candidate that is still pending. A failure destroys the new candidate
-    /// and keeps both the published revision and any earlier pending candidate. Call between frames after
-    /// TryCreate.
+    /// one shared index buffer, one palette uniform per distinct palette and, for fixed detail, the buffer of the
+    /// grouped draws. Poll publishes the candidate once its buffers, the view and its binding sets are Ready;
+    /// until then Record keeps drawing the published revision. A later call replaces a candidate that is still
+    /// pending. A failure destroys the new candidate and keeps both the published revision and any earlier pending
+    /// candidate. Call between frames after TryCreate.
     /// @return Success when the candidate is accepted; MalformedPage, InvalidArgument, InvalidStorage,
     ///         PaletteMismatch, CoordinateOutOfRange or CapacityExceeded for the inputs; AllocationFailed; or a
     ///         device status.
@@ -197,10 +206,12 @@ public:
     ///         and the published state kept.
     [[nodiscard]] TerrainRenderStatus Poll(rhi::DeviceHandle device) noexcept;
 
-    /// @brief Record one indexed draw per selected patch into the open raster pass.
+    /// @brief Record the selected patches into the open raster pass, grouped by page and palette.
     ///
-    /// Draws the published revision with the published view. The pass must have a depth attachment and a color
-    /// format matching the description's Target.
+    /// Issues TerrainRenderStatistics::Draws indexed draws. Poll or TryLoadRevision prepared them, so the call
+    /// allocates nothing and its cost follows the draws, plus one native command per patch where the device has
+    /// indirect draw offsets. Draws the published revision with the published view. The pass must have a depth
+    /// attachment and a color format matching the description's Target.
     /// @return Success; NotReady before Poll has published a revision and a view; DeviceFailure or DeviceLost when
     ///         the RHI rejects a draw. Earlier accepted draws are not rolled back.
     [[nodiscard]] TerrainRenderStatus Record(rhi::DeviceHandle device) const noexcept;
@@ -233,15 +244,65 @@ private:
         /// View, palette, channel textures and sampler for the revision's view; rebuilt when a view is published.
         rhi::BindingSetHandle Bindings{};
     };
-    /// One patch draw: its page buffer, byte offset and palette.
-    struct PatchDraw final
+    /// Patches that can share one draw: one page buffer and one palette.
+    struct DrawGroup final
     {
         /// Index into Revision::PageBuffers.
         foundation::uint32 Page = 0;
         /// Index into Revision::Palettes.
         foundation::uint32 Palette = 0;
-        /// Byte offset of the patch's first vertex in its page buffer.
-        foundation::usize VertexOffset = 0;
+    };
+    /// Where one patch's vertices are and which patches it may share a draw with.
+    struct PatchDraw final
+    {
+        /// Index into Revision::Groups.
+        foundation::uint32 Group = 0;
+        /// Index of the patch's first vertex in its page buffer.
+        foundation::uint32 FirstVertex = 0;
+    };
+    /// One RHI draw of a cut.
+    struct DrawPacket final
+    {
+        /// Index into Revision::Groups.
+        foundation::uint32 Group = 0;
+        /// First addressable vertex of the page buffer; zero for grouped patches.
+        foundation::uint32 FirstVertex = 0;
+        /// Vertices the draw may address.
+        foundation::uint32 VertexCount = 0;
+        /// Byte offset of the first index in the index buffer the draw reads.
+        foundation::usize IndexOffset = 0;
+        /// Indices drawn, or the range that bounds every indirect command.
+        foundation::uint32 IndexCount = 0;
+        /// Byte offset of the first indirect command.
+        foundation::usize CommandOffset = 0;
+        /// Indirect commands in DrawCut::Buffer; zero draws IndexCount indices directly.
+        foundation::uint32 CommandCount = 0;
+        /// Read the merged indices in DrawCut::Buffer instead of the shared patterns.
+        bool IsMerged = false;
+    };
+    /// The draws of one selected set of patches, and what GetStatistics reports about them.
+    struct DrawCut final
+    {
+        /// Draws in group order.
+        foundation::Array<DrawPacket> Packets;
+        /// Indirect commands or merged indices; null when no packet reads it.
+        rhi::BufferHandle Buffer{};
+        /// Bytes of Buffer.
+        foundation::usize Bytes = 0;
+        /// Patches in the cut.
+        foundation::usize Patches = 0;
+        /// Triangles in the cut.
+        foundation::usize Triangles = 0;
+    };
+    /// CPU copies of the newest cut, kept so that a view update does not allocate once they are large enough.
+    struct DrawScratch final
+    {
+        /// Per group: first a patch or index count, then the next element to write.
+        foundation::Array<foundation::usize> Next;
+        /// Indirect commands before upload.
+        foundation::Array<rhi::IndexedIndirectArguments> Commands;
+        /// Merged page-relative indices before upload.
+        foundation::Array<foundation::uint32> Indices;
     };
     /// Everything TryLoadRevision replaces at once.
     struct Revision final
@@ -250,18 +311,28 @@ private:
         foundation::Array<rhi::BufferHandle> PageBuffers;
         /// The shared 16-bit patch index pattern.
         rhi::BufferHandle Indices{};
+        /// Pattern of one fixed-detail patch; empty with detail selection.
+        foundation::Array<foundation::uint16> FixedIndices;
         /// Distinct palettes, one binding set each.
         foundation::Array<Palette> Palettes;
-        /// Patch draws, grouped by palette.
+        /// One entry per patch: row-major over the revision, or page order for streamed pages.
         foundation::Array<PatchDraw> Draws;
-        /// T3 uses row-major draws indexed by the selected cut. T2 retains palette order.
+        /// Page and palette pairs the patches use, in page order.
+        foundation::Array<DrawGroup> Groups;
+        /// The draws Record issues. Fixed detail builds them on load; T3 replaces them with each published view.
+        DrawCut Cut;
+        /// T3 selection over Draws. Empty for fixed detail.
         TerrainLodHierarchy Detail;
         /// The caller's materials, kept for binding-set rebuilds.
         foundation::Array<TerrainMaterialTexture> Materials;
-        /// Indices per patch draw.
+        /// Indices of one fixed-detail patch.
         foundation::uint32 IndexCount = 0;
-        /// Vertices per patch draw.
+        /// Indices in the shared pattern buffer, a whole number of triangles.
+        foundation::uint32 PatternIndexCount = 0;
+        /// Vertices of one patch.
         foundation::uint32 VertexCount = 0;
+        /// Vertices of one page buffer.
+        foundation::uint32 PageVertexCount = 0;
         /// What GetStatistics reports.
         TerrainRenderStatistics Statistics{};
     };
@@ -284,6 +355,8 @@ private:
         rhi::RasterPipelineHandle Pipeline{};
         /// True once CreateRasterPipeline accepted Pipeline; raster handles have no null comparison.
         bool HasPipeline = false;
+        /// Most patches one indirect draw may hold; zero merges indices because the device has no draw offsets.
+        foundation::uint32 MaximumCommands = 0;
         /// Repeat-addressed linear material sampler.
         rhi::SamplerHandle Sampler{};
         /// White 1x1 texture bound to unused palette channels.
@@ -302,17 +375,42 @@ private:
         Revision Candidate;
         /// The newest view uniform awaiting publication, or null when none is pending.
         rhi::BufferHandle CandidateView{};
-        /// CPU copy paired with CandidateView. Used only after GPU resources are ready.
+        /// CPU copy paired with CandidateView, read by detail selection.
         TerrainView CandidateCamera{};
         /// Binding sets for the revision and view Poll will publish next, one per palette.
         foundation::Array<rhi::BindingSetHandle> CandidateSets;
+        /// Draws selected for the view Poll will publish next. Record keeps using Published.Cut until then.
+        DrawCut CandidateCut;
+        /// Statistics of the selection behind CandidateCut.
+        TerrainLodStatistics CandidateLod{};
+        /// True once CandidateCut holds the selection for the newest revision and view.
+        bool HasCandidateCut = false;
+        /// Reused by every cut.
+        DrawScratch Scratch;
     };
 
     [[nodiscard]] TerrainRenderStatus pollCreation(rhi::DeviceHandle device) noexcept;
     [[nodiscard]] TerrainRenderStatus
     buildCandidateSets(rhi::DeviceHandle device, const Revision& revision, rhi::BufferHandle viewUniform) noexcept;
+    [[nodiscard]] TerrainRenderStatus
+    selectCandidateCut(rhi::DeviceHandle device, Revision& inoutRevision, const TerrainView& camera) noexcept;
     void publish(rhi::DeviceHandle device) noexcept;
     void discardCandidates(rhi::DeviceHandle device) noexcept;
+    void discardCandidateDraws(rhi::DeviceHandle device) noexcept;
+    [[nodiscard]] static TerrainRenderStatus buildCut(rhi::DeviceHandle device,
+                                                      const Revision& revision,
+                                                      foundation::uint32 maximumCommands,
+                                                      DrawScratch& inoutScratch,
+                                                      DrawCut& inoutCut) noexcept;
+    [[nodiscard]] static TerrainRenderStatus buildCommands(const Revision& revision,
+                                                           foundation::uint32 maximumCommands,
+                                                           DrawScratch& inoutScratch,
+                                                           DrawCut& inoutCut) noexcept;
+    [[nodiscard]] static TerrainRenderStatus
+    buildMergedIndices(const Revision& revision, DrawScratch& inoutScratch, DrawCut& inoutCut) noexcept;
+    [[nodiscard]] static foundation::usize getCutSize(const Revision& revision) noexcept;
+    [[nodiscard]] static TerrainLodDraw getCutPatch(const Revision& revision, foundation::usize index) noexcept;
+    static void destroyCut(rhi::DeviceHandle device, DrawCut& inoutCut) noexcept;
     static void destroySets(rhi::DeviceHandle device, foundation::Array<rhi::BindingSetHandle>& inoutSets) noexcept;
     static void destroyRevision(rhi::DeviceHandle device, Revision& inoutRevision) noexcept;
 

@@ -2585,7 +2585,9 @@ TEST_CASE("RG3 version 38 packages append the World-feature tables in slot order
     // serve the later ones.
     for (const uint32 added : {0U,
                                format::SCENE_RESOURCE_HALF_PLANE_QUERIES,
-                               format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_PLANAR_MASK_QUERIES})
+                               format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_PLANAR_MASK_QUERIES,
+                               format::SCENE_RESOURCE_HALF_PLANE_QUERIES | format::SCENE_RESOURCE_PLANAR_MASK_QUERIES |
+                                   format::SCENE_RESOURCE_CONTOUR_QUERIES})
     {
         const uint32 bits = format::SCENE_RESOURCE_ANALYTIC_QUERIES | added;
         renderer::RenderGraphPackage analytic;
@@ -2596,6 +2598,7 @@ TEST_CASE("RG3 version 38 packages append the World-feature tables in slot order
         CHECK(programs.HasAnalyticQueries == true);
         CHECK(programs.HasHalfPlaneQueries == ((added & format::SCENE_RESOURCE_HALF_PLANE_QUERIES) != 0));
         CHECK(programs.HasPlanarMaskQueries == ((added & format::SCENE_RESOURCE_PLANAR_MASK_QUERIES) != 0));
+        CHECK(programs.HasContourQueries == ((added & format::SCENE_RESOURCE_CONTOUR_QUERIES) != 0));
     }
     // Earlier generations never carry the World-feature bits.
     PackageOptions earlier;

@@ -1,0 +1,176 @@
+{
+  "id": "generatedHuman",
+  "label": "Generated Human",
+  "help": "Cook a human from a folder of face, surface and hair libraries, and choose each hair region's style and dye. Play draws the human at rest, without motion.",
+  "required": false,
+  "properties": [
+    {
+      "id": "folder",
+      "label": "Human folder",
+      "type": "string",
+      "default": "",
+      "help": "Project-relative folder that holds the human's family, face, surface and hair libraries. Leave empty while choosing it.",
+      "unit": ""
+    },
+    {
+      "id": "face",
+      "label": "Face",
+      "type": "string",
+      "default": "",
+      "help": "Face recipe, relative to the human folder.",
+      "unit": ""
+    },
+    {
+      "id": "appearance",
+      "label": "Appearance",
+      "type": "string",
+      "default": "",
+      "help": "Skin, eye and mouth recipe, relative to the human folder.",
+      "unit": ""
+    },
+    {
+      "id": "hairline",
+      "label": "Hairline",
+      "type": "string",
+      "default": "",
+      "help": "Hairline from the folder's hair library.",
+      "unit": ""
+    },
+    {
+      "id": "scalpStyle",
+      "label": "Hair style",
+      "type": "string",
+      "default": "",
+      "help": "Style from the folder's hair library. Empty leaves the region bare.",
+      "unit": ""
+    },
+    {
+      "id": "scalpDye",
+      "label": "Hair dye",
+      "type": "string",
+      "default": "",
+      "help": "Dye from the folder's hair library.",
+      "unit": ""
+    },
+    {
+      "id": "scalpLocked",
+      "label": "Hair locked",
+      "type": "boolean",
+      "default": false,
+      "help": "Keep this style and dye when another choice conflicts with them.",
+      "unit": ""
+    },
+    {
+      "id": "scalpFit",
+      "label": "Hair fit revision",
+      "type": "integer",
+      "default": 1,
+      "help": "Revision of the style this choice was made with.",
+      "unit": "",
+      "min": 1,
+      "max": 2147483647
+    },
+    {
+      "id": "browsStyle",
+      "label": "Brows style",
+      "type": "string",
+      "default": "",
+      "help": "Style from the folder's hair library. Empty leaves the region bare.",
+      "unit": ""
+    },
+    {
+      "id": "browsDye",
+      "label": "Brows dye",
+      "type": "string",
+      "default": "",
+      "help": "Dye from the folder's hair library.",
+      "unit": ""
+    },
+    {
+      "id": "browsLocked",
+      "label": "Brows locked",
+      "type": "boolean",
+      "default": false,
+      "help": "Keep this style and dye when another choice conflicts with them.",
+      "unit": ""
+    },
+    {
+      "id": "browsFit",
+      "label": "Brows fit revision",
+      "type": "integer",
+      "default": 1,
+      "help": "Revision of the style this choice was made with.",
+      "unit": "",
+      "min": 1,
+      "max": 2147483647
+    },
+    {
+      "id": "lashesStyle",
+      "label": "Lashes style",
+      "type": "string",
+      "default": "",
+      "help": "Style from the folder's hair library. Empty leaves the region bare.",
+      "unit": ""
+    },
+    {
+      "id": "lashesDye",
+      "label": "Lashes dye",
+      "type": "string",
+      "default": "",
+      "help": "Dye from the folder's hair library.",
+      "unit": ""
+    },
+    {
+      "id": "lashesLocked",
+      "label": "Lashes locked",
+      "type": "boolean",
+      "default": false,
+      "help": "Keep this style and dye when another choice conflicts with them.",
+      "unit": ""
+    },
+    {
+      "id": "lashesFit",
+      "label": "Lashes fit revision",
+      "type": "integer",
+      "default": 1,
+      "help": "Revision of the style this choice was made with.",
+      "unit": "",
+      "min": 1,
+      "max": 2147483647
+    },
+    {
+      "id": "facialHairStyle",
+      "label": "Facial hair style",
+      "type": "string",
+      "default": "",
+      "help": "Style from the folder's hair library. Empty leaves the region bare.",
+      "unit": ""
+    },
+    {
+      "id": "facialHairDye",
+      "label": "Facial hair dye",
+      "type": "string",
+      "default": "",
+      "help": "Dye from the folder's hair library.",
+      "unit": ""
+    },
+    {
+      "id": "facialHairLocked",
+      "label": "Facial hair locked",
+      "type": "boolean",
+      "default": false,
+      "help": "Keep this style and dye when another choice conflicts with them.",
+      "unit": ""
+    },
+    {
+      "id": "facialHairFit",
+      "label": "Facial hair fit revision",
+      "type": "integer",
+      "default": 1,
+      "help": "Revision of the style this choice was made with.",
+      "unit": "",
+      "min": 1,
+      "max": 2147483647
+    }
+  ]
+}

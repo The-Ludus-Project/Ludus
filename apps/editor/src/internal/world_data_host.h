@@ -49,6 +49,8 @@ struct WorldDataProvider final
     QString Label;
     /// Required. The host refuses to connect a provider without it.
     runtime::world_data::WorldElementProvider* ProviderOrNull = nullptr;
+    /// For geometry projections, Complete includes every extracted feature, even those excluded by a predicate.
+    bool ShouldCountFilteredElements = false;
 };
 
 /// Editor services behind the World Data window. GUI thread only.

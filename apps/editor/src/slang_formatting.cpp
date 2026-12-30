@@ -41,6 +41,26 @@ bool PrepareSlangFormatter(const SlangFormatRequest& request,
                            CodeFormatterTool& outTool,
                            QString& outMessage)
 {
+    const ShaderStyleResolution resolution =
+        ResolveShaderFormatStyle(request.ProjectRoot, request.SourcePath, language::ShaderDialect::Slang, inoutCache);
+    if (resolution.IsReady == false)
+    {
+        outMessage = resolution.Message;
+        return false;
+    }
+    if (PrepareResolvedSlangFormatter(request, *inoutCache.StyleOrNull, outTool, outMessage) == false)
+    {
+        return false;
+    }
+    outTool.ShouldReportWarnings = resolution.IsNewRevision;
+    return true;
+}
+
+bool PrepareResolvedSlangFormatter(const SlangFormatRequest& request,
+                                   const language::FormatStyle& style,
+                                   CodeFormatterTool& outTool,
+                                   QString& outMessage)
+{
     if (request.ClangFormat.isEmpty() == true)
     {
         outMessage = QStringLiteral("Formatting Slang needs clang-format %1 or a later release of that major version. "
@@ -60,14 +80,7 @@ bool PrepareSlangFormatter(const SlangFormatRequest& request,
                                     "format again.");
         return false;
     }
-    const ShaderStyleResolution resolution =
-        ResolveShaderFormatStyle(request.ProjectRoot, request.SourcePath, language::ShaderDialect::Slang, inoutCache);
-    if (resolution.IsReady == false)
-    {
-        outMessage = resolution.Message;
-        return false;
-    }
-    const QByteArray rows = ComposeStyleRows(*inoutCache.StyleOrNull);
+    const QByteArray rows = ComposeStyleRows(style);
     outTool =
     {
         .Program = python,
@@ -88,7 +101,7 @@ bool PrepareSlangFormatter(const SlangFormatRequest& request,
                             QStringLiteral("--clang-format"),
                             request.ClangFormat},
         .InputHeader = rows,
-        .ShouldReportWarnings = resolution.IsNewRevision,
+        .ShouldReportWarnings = true,
         .IsSlangAdapter = true,
         .IsSelection = request.IsSelection,
     };

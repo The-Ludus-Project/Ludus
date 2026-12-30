@@ -320,10 +320,17 @@ void Panel::Draw(QPainter& inoutPainter) const
         const ui::DocumentNode& node = mDocument.Nodes[i];
         const ui::LayoutBox& box = mContext.GetLayout()[i];
         const bool isFocused = mContext.GetFocused() == node.Id;
+        // Show the press itself, before the release applies it: a held button swaps its fill and label colors, which
+        // keeps their contrast in every theme. Thanks to Design Spells, "Heart animation when liking posts on X"
+        // (Spell 026, https://designspells.com/spells/heart-animation-when-liking-posts-on-x), whose button changes in
+        // the frame of the click. Its burst and rolling count are left out.
+        const bool isHeld = mContext.GetHeld() == node.Id;
+        const QColor resting = EncodeColor(ui::ResolveFill(theme, node, box.Enabled, isFocused));
+        const QColor label = EncodeColor(theme.Text);
         const QRectF bounds = GetRectangle(box.Bounds);
         inoutPainter.save();
         inoutPainter.setClipRect(GetRectangle(box.Clip), Qt::IntersectClip);
-        inoutPainter.fillRect(bounds, EncodeColor(ui::ResolveFill(theme, node, box.Enabled, isFocused)));
+        inoutPainter.fillRect(bounds, isHeld == true ? label : resting);
         inoutPainter.setPen(EncodeColor(theme.Text));
         if (node.Kind == ui::Role::Button)
         {
@@ -337,7 +344,7 @@ void Panel::Draw(QPainter& inoutPainter) const
             }
             inoutPainter.setPen(pen);
             inoutPainter.drawRect(bounds.adjusted(inset, inset, -inset, -inset));
-            inoutPainter.setPen(EncodeColor(theme.Text));
+            inoutPainter.setPen(isHeld == true ? resting : label);
             inoutPainter.drawText(bounds, Qt::AlignCenter, GetLabel(node));
         }
         else

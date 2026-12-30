@@ -134,6 +134,8 @@ void WorldDataGraphHost::SetContext(const WorldDataGraphContext& context)
     {
         mLayouts.clear();
         mQueue.clear();
+        // The job stays active until its process exits. A request made before that must not wait for its result.
+        mActive = {};
         mJob.Cancel();
     }
     QJsonObject root;

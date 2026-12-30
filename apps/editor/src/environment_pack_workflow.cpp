@@ -88,12 +88,19 @@ constexpr qsizetype SHOWN_DIGEST_DIGITS = 16;
                                 ToQString(credit.License.View()),
                                 isRestricted == true ? QStringLiteral(" (may not be redistributed)") : QString()));
     }
-    return QStringLiteral("%1 %2\n\nProfiles: %3\nRequires: %4\n\nCredits:\n%5")
+    const QString assemblies =
+        manifest.Assemblies.IsEmpty() == true
+            ? QString()
+            : QStringLiteral("\nConstruction kit with %1 assemblies. After installing, add one to a World with Add "
+                             "World Preset > Kit Assembly.\n")
+                  .arg(manifest.Assemblies.GetSize());
+    return QStringLiteral("%1 %2\n\nProfiles: %3\nRequires: %4\n%6\nCredits:\n%5")
         .arg(ToQString(manifest.Name.View()),
              ToQString(manifest.Version),
              profiles.join(QStringLiteral(", ")),
              dependencies.isEmpty() == true ? QStringLiteral("no other pack") : dependencies.join(QStringLiteral(", ")),
-             credits.join(QLatin1Char('\n')));
+             credits.join(QLatin1Char('\n')),
+             assemblies);
 }
 } // namespace
 

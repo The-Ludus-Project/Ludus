@@ -3,6 +3,7 @@
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/world_virtual_detector.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
@@ -429,9 +430,19 @@ private:
         QString text = DescribeDetectorMeasurement(mReference) + QLatin1Char('\n') + mGraphText;
         if (mSaved.Cells.isEmpty() == false)
         {
-            text += AreDetectorsEqual(mSaved.Detector, mReference.Detector) == true
-                        ? DescribeDifference(CompareDetectors(mReference, mSaved), QStringLiteral("Opened file"))
-                        : QStringLiteral("The opened file measured another detector frame or sampling.\n");
+            if (HasMatchingDetectorSampling(mSaved.Detector, mReference.Detector) == false)
+            {
+                text += QStringLiteral("The opened file measured another detector frame or sampling.\n");
+            }
+            else
+            {
+                const QString label = AreDetectorsEqual(mSaved.Detector, mReference.Detector) == true
+                                          ? QStringLiteral("Opened file")
+                                          : QStringLiteral("Opened file (%1) compared with current response (%2)")
+                                                .arg(GetDetectorResponseName(mSaved.Detector.Response),
+                                                     GetDetectorResponseName(mReference.Detector.Response));
+                text += DescribeDifference(CompareDetectors(mReference, mSaved), label);
+            }
         }
         mReport->setPlainText(text);
     }

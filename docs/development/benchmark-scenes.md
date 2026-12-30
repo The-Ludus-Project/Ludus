@@ -2106,7 +2106,7 @@ them required gates. See the owning engineering quality policy for details.
 | Scene catalog and initial priorities | Recorded | Use this guide when selecting the next case. |
 | Cornell box | [Fullscreen sample](../examples/cornell-box.md) and [chandelier study](#chandelier-results) | Select the representation that exercises the claimed path. |
 | Sponza and San Miguel | Deferred | Admit a version when geometry/material import and rendering support the intended measurements. |
-| Physics stack, tumbler and character course | Candidate | Confirm subsystem availability before adding runnable cases. |
+| Physics stack, tumbler and character course | Headless SDK | [Run the physics workloads](physics-workloads.md) for stacks, driven contact churn and walking controls. A full rotating tumbler remains a candidate. |
 | Audio and world fixtures | Candidate | Reuse the existing examples and add one controlled case at a time. |
 | Other catalog entries | Backlog | Select according to implemented capabilities and a concrete validation need. |
 

@@ -14,6 +14,7 @@
 #include "internal/render_graph_scripts.h"
 #include "internal/render_logic_session.h"
 #include "internal/render_logic_sources.h"
+#include "internal/render_result_capture.h"
 #include "internal/render_script_session.h"
 #include "internal/render_script_sources.h"
 #include "internal/render_script_worker.h"
@@ -53,6 +54,8 @@ public:
     virtual void CancelResults(foundation::uint64 request) = 0;
     /// Service the preview soon, so an idle viewport offers its last completed render.
     virtual void Wake() = 0;
+    /// Describe what the preview draws now, for a frozen result.
+    [[nodiscard]] virtual RenderResultSource DescribeResult() const = 0;
 };
 
 /// The graph and target the scripts belong to.
@@ -186,6 +189,10 @@ public:
     {
         return mCheckCount;
     }
+    [[nodiscard]] const ToolingPaths& GetTooling() const noexcept
+    {
+        return mTooling;
+    }
     [[nodiscard]] const RenderScriptSession& GetSession() const noexcept
     {
         return mSession;
@@ -199,6 +206,9 @@ public:
     {
         return mLogic;
     }
+    /// Copy the live values with the graph, World, view and tools that produced them. Nothing renders or changes.
+    /// @return False with the reason and next step in outError while the values do not belong to the current draft.
+    [[nodiscard]] bool CaptureResult(RenderResultCapture& outCapture, QString& outError) const;
     /// Problem of one attachment from the last check, with its repair and source sites.
     [[nodiscard]] RenderScriptRow GetEventRow(const QString& id) const;
 
@@ -233,6 +243,8 @@ private:
     };
 
     void startCheck();
+    /// Copy the graph draft into directory and describe it with its scripts for the project tools.
+    [[nodiscard]] bool stageDraft(const QTemporaryDir& directory, QJsonObject& outInput) const;
     void acceptCheck(const RenderGraphJobResult& result);
     void readDescription(const QJsonObject& description);
     void applyScripts();

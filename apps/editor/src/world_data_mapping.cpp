@@ -375,6 +375,22 @@ QList<WorldDataSourceField> ListWorldDataSources(const QJsonObject& schema,
                          : ReadText(field.Input.Space),
         });
     }
+    if (entry.Selection.Component == QLatin1StringView(WORLD_DATA_ANALYTIC_COMPONENT) &&
+        entry.Selection.Kind == QStringLiteral("halfPlane"))
+    {
+        sources.append(
+        {
+            .Id = QStringLiteral("analyticSurface.coveredDirectionWorld"),
+            .Label = QStringLiteral("World covered direction"),
+            .Kind = WorldDataColumnKind::Property,
+            .Component = entry.Selection.Component,
+            .Property = QString::fromLatin1(WORLD_DATA_COVERED_DIRECTION),
+            .Type = HostType::Float32,
+            .Lanes = POSE_LANES,
+            .Unit = {},
+            .Space = WORLD_SPACE,
+        });
+    }
     for (const PoseSource& pose : POSES)
     {
         sources.append(

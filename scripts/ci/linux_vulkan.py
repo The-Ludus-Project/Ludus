@@ -1,10 +1,14 @@
-"""Commands of the Linux Vulkan pixel batch job (ci.yml, vulkan-pixels).
+"""Commands of the Linux Vulkan pixel batch jobs (ci.yml, vulkan-pixels and vulkan-renderer).
 
 These commands were one step of the Development and SDK job. The step took 138 of that
 job's minutes in batch 51098235001 and stopped at its first failing program, so one
 failure hid the programs after it. This job builds the same Development configuration and
 SDK, restores the Development job's compiler cache without saving it, and runs every
 program on Mesa's software Vulkan device with the Khronos validation layer.
+
+The complete renderer suite takes about two hours, so vulkan-renderer runs half of its
+cases with this plan's shader-tools, renderer-build and renderer-pixels checks. Both jobs
+set RENDERER_SHARD and RENDERER_SHARDS; without them renderer-pixels runs every case.
 scripts/python/ci_checks.py runs these checks; see
 docs/development/continuous-integration.md#batch-job-check-plans.
 """
@@ -22,6 +26,9 @@ SHADER_TOOLS = r"""-DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slang
   -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
   -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
 """
+CONFIGURE_TESTS = r"""out/host-tools/venv/bin/cmake --preset linux-clang-development \
+  -DLUDUS_WARNINGS_AS_ERRORS=ON -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_BUILD_SHADER_WORKER=ON \
+  """ + SHADER_TOOLS
 # Every case of a suite with these rules must run: a skipped GPU case fails the check.
 ALL_CASES = {'expected': ('All tests passed',), 'rejected': ('skipped',)}
 
@@ -68,11 +75,10 @@ CHECKS = [
 ./scripts/bootstrap-spirv-cross
 """),
     Check('build', 'Build the Vulkan test programs and shader worker', needs=('shader-tools',),
-          run=r"""out/host-tools/venv/bin/cmake --preset linux-clang-development \
-  -DLUDUS_WARNINGS_AS_ERRORS=ON -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_BUILD_SHADER_WORKER=ON \
-  """ + SHADER_TOOLS + r"""out/host-tools/venv/bin/cmake --build out/build/linux-clang-development --target \
+          run=CONFIGURE_TESTS + r"""out/host-tools/venv/bin/cmake --build out/build/linux-clang-development --target \
   ludus_rhi_render_tests ludus_renderer_render_tests ludus_native_float64_tests ludus_light_transformer_render_tests \
   ludus_point_neighbors_render_tests ludus_render_graph_ray_tests ludus_rhi_ray_tests \
+  ludus_render_graph_cpu_parity_tests \
   ludus_rhi_native_interop_consumer ludus_rhi_r11_consumer ludus_rhi_r9_consumer ludus_rhi_r18c_consumer \
   ludus_world_data_publication_consumer ludus-shader-worker ludus_shader_compiler_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
 """),
@@ -136,6 +142,11 @@ CHECKS = [
     check_validated('render-graph', 'Validate render-graph programs and reject skips',
                     f"{RENDERER}/ludus_renderer_render_tests '[render-graph]'",
                     'out/render-graph-vulkan-validation.log', 'build', **ALL_CASES),
+    # The CPU executor and the device run the same packages. The CPU programs are a CTest fixture of these tests.
+    Check('render-graph-cpu-parity', 'Compare unchanged render graphs between the CPU executor and Vulkan',
+          needs=('build',), env=dict(VALIDATION),
+          run=run_validated(rf"{CTEST} --test-dir {BUILD} -V --no-tests=error -R '^ludus_render_graph_cpu_parity_'",
+                            'out/render-graph-cpu-parity-vulkan-validation.log', rejected=('SKIPPED',))),
     # Compute ray-tracing C2 evidence: Mesa llvmpipe is a CPU device, which the Vulkan ray profile rejects,
     # so scene compute packages must select raster here, both with and without the ray preference.
     # The hardware ray cases skip on this runner and need a Vulkan GPU; they are not run here.
@@ -214,8 +225,17 @@ if format_source(path.read_text(), path, 'out/host-tools/bin/clang-format') != p
     sys.exit(f'Format {path}')
 PYFORMAT
 """),
-    # The complete renderer suite takes about 105 minutes on llvmpipe, most of this job. It
-    # runs last so every shorter check has reported before a stopped batch cancels it.
-    check_validated('renderer-pixels', 'Validate every renderer program',
-                    f'{RENDERER}/ludus_renderer_render_tests', 'out/renderer-vulkan-validation.log', 'build'),
+    # vulkan-renderer builds only this program; after `build` there is nothing left to do.
+    Check('renderer-build', 'Build the renderer test program', needs=('shader-tools',),
+          run=CONFIGURE_TESTS + rf"""out/host-tools/venv/bin/cmake --build {BUILD} --target ludus_renderer_render_tests --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
+"""),
+    # The complete renderer suite takes 105 to 130 minutes on llvmpipe. It runs last so every
+    # shorter check has reported before a stopped batch cancels it.
+    # Thanks to the Catch2 authors, "Command line", Test Sharding: equal counts and different
+    # indices partition the cases, which run in declaration order by default.
+    # https://github.com/catchorg/Catch2/blob/devel/docs/command-line.md#test-sharding
+    check_validated('renderer-pixels', 'Validate the renderer programs',
+                    f'{RENDERER}/ludus_renderer_render_tests '
+                    '--shard-count "${RENDERER_SHARDS:-1}" --shard-index "${RENDERER_SHARD:-0}"',
+                    'out/renderer-vulkan-validation.log', 'renderer-build'),
 ]

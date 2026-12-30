@@ -23,6 +23,9 @@ struct StaticColliderInstance final
     /// Zero for permanent geometry. Instances sharing a nonzero value, such as the parts of one door, form a group
     /// that SetGroupEnabled takes out of collision and puts back.
     foundation::uint32 Group = 0;
+    /// Nonzero for a static voxel chunk section. Sections of one closed, outward-wound grid share this ID.
+    /// Keep Group zero. Each section cooks independently, including across material and chunk boundaries.
+    foundation::uint32 VoxelGrid = 0;
 };
 
 /// Rigid placement mapping a collider group's cooked rest-world space into posed world space.
@@ -203,6 +206,7 @@ public:
         SpawnOutOfRange,
         InvalidDimensions,   ///< Dimensions are nonfinite, outside the collision limits, or violate stance constraints.
         InvalidJumpSettings, ///< Jump settings are nonfinite or outside their documented ranges.
+        BodyObstructed,      ///< Replacement geometry of ReplaceGroups would overlap the placed body.
     };
 
     /// Compute the upright collision box in world metres for an eye position and valid dimensions.
@@ -215,6 +219,18 @@ public:
                                     foundation::math::Vector3d eyeWorld,
                                     const WalkingDimensions& dimensions = {},
                                     const WalkingJumpSettings& jump = {}) noexcept;
+    /// Replace static geometry during a walk, preserving motion. Reject edits enclosing the body or recovery
+    /// spawn without changing the active revision. Removing the last surface allows free fall. No moving groups.
+    [[nodiscard]] StartStatus
+    ReplaceStaticGeometry(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+
+    /// Prepare an edit while retaining the current colliders for queries. Failure also preserves any earlier
+    /// candidate. Hold the pose fixed until PublishStaticGeometry, another successful stage or Reset.
+    [[nodiscard]] StartStatus
+    StageStaticGeometry(foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    /// Adopt the last successfully staged surfaces when their matching scene is drawable. No effect without a stage.
+    void PublishStaticGeometry() noexcept;
+
     /// Cook the instances and validate the dimensions and jump settings. On Ready, call Place to activate the new
     /// walk. Failure preserves the current walk. The caller keeps borrowed storage alive for this call.
     [[nodiscard]] StartStatus Cook(foundation::BorrowedView<const StaticColliderInstance> instances,
@@ -251,6 +267,25 @@ public:
     /// @return False, with collision unchanged, for an unknown group, invalid pose, or when the posed group would
     /// overlap the placed body.
     [[nodiscard]] bool SetGroupPose(foundation::uint32 group, const ColliderGroupPose& pose) noexcept;
+    /// Replace the geometry of several collider groups at once, for example the chunks of an edited voxel grid.
+    ///
+    /// Every listed group receives the instances that name it; a listed group without instances loses its geometry.
+    /// Unknown groups are added, also after every group has lost its geometry. Other groups, group poses, enabled
+    /// states, the body's pose, velocity and pending input stay. The height below which a fall returns to the spawn
+    /// never rises, so removing low geometry lets the body fall instead of moving it.
+    /// @param groups Nonzero groups to replace, each listed once.
+    /// @param instances Geometry of those groups, borrowed for this call.
+    /// @return Ready; BodyObstructed when a new surface would overlap the placed body; NoGeometry before a successful
+    /// cook; or GeometryUnavailable, GeometryTooLarge or GeometryOutOfRange as for Cook, with GeometryUnavailable also
+    /// for a zero group or an instance of a group that is not listed. Collision is unchanged on failure.
+    [[nodiscard]] StartStatus ReplaceGroups(foundation::BorrowedView<const foundation::uint32> groups,
+                                            foundation::BorrowedView<const StaticColliderInstance> instances) noexcept;
+    /// Report the placed body's collision box.
+    /// @param outCenterWorld Receives the box centre in world metres. Unchanged on false.
+    /// @param outHalfExtentsMetres Receives half the box size along each world axis. Unchanged on false.
+    /// @return False if the player is unplaced.
+    [[nodiscard]] bool GetBodyBox(foundation::math::Vector3d& outCenterWorld,
+                                  foundation::math::Vector3d& outHalfExtentsMetres) const noexcept;
     /// Discard cooked collision, pose and pending input. Start again or Cook and Place to resume.
     void Reset() noexcept;
     /// Preview the assisted step from the accepted pose with the supplied current game eligibility.
@@ -290,6 +325,7 @@ private:
         ColliderGroupPose Pose{};
         foundation::math::Quaternion InverseRotation = foundation::math::QuaternionIdentity();
         foundation::uint32 Group = 0;
+        foundation::uint32 VoxelGrid = 0;
         bool IsEnabled = true;
         bool HasNonIdentityPose = false;
         bool HasRotation = false;
@@ -302,6 +338,7 @@ private:
                                              ColliderSet& inoutSet) noexcept;
     [[nodiscard]] const ColliderSet* findGroupOrNull(foundation::uint32 group) const noexcept;
     void refreshLowestWorldY() noexcept;
+    [[nodiscard]] bool isInsideVoxelGrid(foundation::math::Vector3d centerWorld) const noexcept;
     [[nodiscard]] bool hasGeometry() const noexcept;
     [[nodiscard]] static Hit chooseNearest(const Hit& first, const Hit& second) noexcept;
     [[nodiscard]] static Hit castMesh(const physics::collision::TriangleMesh& mesh,
@@ -337,6 +374,7 @@ private:
 
     /// The permanent geometry, then one set per collider group.
     foundation::Array<ColliderSet> mColliders;
+    foundation::Array<ColliderSet> mStagedColliders;
     foundation::math::Vector3d mSpawnCenterWorld{};
     foundation::math::Vector3d mCenterWorld{};
     /// Lowest collider point; falling this far below it returns the player to the spawn.

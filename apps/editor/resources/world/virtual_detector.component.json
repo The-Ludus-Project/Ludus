@@ -63,6 +63,18 @@
       "max": 4
     },
     {
+      "id": "response",
+      "label": "Power response",
+      "type": "enum",
+      "choices": [
+        "uniformV1",
+        "linearXV1"
+      ],
+      "default": "uniformV1",
+      "help": "Uniform weights every point equally. Linear X increases sensitivity from 0 to 2 along the window's local X. Both have mean sensitivity 1. Choose multiple footprint samples to see weighting within a cell.",
+      "unit": ""
+    },
+    {
       "id": "wavelength",
       "label": "Wavelength",
       "type": "number",

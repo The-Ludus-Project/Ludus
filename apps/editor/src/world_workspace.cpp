@@ -30,12 +30,14 @@
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_grid_save.h"
+#include "internal/world_human_panel.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_property_editor.h"
 #include "internal/world_renderable.h"
+#include "internal/world_strip_panel.h"
 #include "internal/world_voxel_panel.h"
 #include <ludus/content/voxel_format/limits.h>
 #include <ludus/content/voxel_format/luvox.h>
@@ -264,8 +266,6 @@ constexpr foundation::int64 MAX_RECOVERY_HEADER_BYTES = 256;
 /// The entity list never shrinks below a few rows, and entities take more of the column than lights (parts of 5).
 /// Side of a texture's swatch in a material row: an icon with a little room around it.
 constexpr foundation::int32 MATERIAL_SWATCH_EXTENT = design::SPACING_LARGE + design::SPACING_SMALL;
-/// Characters of a reference key shown after a label that two entries share ("Sun · ae99").
-constexpr qsizetype REFERENCE_DISAMBIGUATOR_LENGTH = 4;
 /// Inclusive limits of a scene instance's saved position (metres), rotation (degrees) and scale.
 /// Axes in a transform or colour row: X, Y and Z, or red, green and blue.
 constexpr qsizetype VECTOR_COMPONENT_COUNT = 3;
@@ -376,6 +376,10 @@ EditorIcon GetComponentIcon(const QString& component)
         name.contains(QStringLiteral("atmosphere")) == true || name.contains(QStringLiteral("sky")) == true)
     {
         return EditorIcon::Lighting;
+    }
+    if (component == GetGeneratedHumanComponentId())
+    {
+        return EditorIcon::Player;
     }
     if (name.contains(QStringLiteral("render")) == true || name.contains(QStringLiteral("mesh")) == true)
     {
@@ -1220,15 +1224,15 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Named for what it plays: this open World, with its applied edits. The main toolbar's Play plays the project's
     // Starting World instead, and Build and Launch runs the built game outside the editor.
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
     PlayButton_->setIcon(GetEditorIcon(EditorIcon::Play));
-    PlayButton_->setToolTip(QStringLiteral("Play this World from its saved file, asking to save unsaved edits first, "
-                                           "in the viewport or a separate window as chosen beside it. Play on the "
-                                           "main toolbar plays the project's Starting World; Build and Launch runs "
-                                           "the built game outside the editor."));
+    PlayButton_->setToolTip(QStringLiteral("Play this World from its latest applied snapshot (including unsaved "
+                                           "edits), in the viewport or a separate window as chosen beside it. Play on "
+                                           "the main toolbar plays the project's Starting World; Build and Launch "
+                                           "runs the built game outside the editor."));
     files->addWidget(PlayButton_);
     connect(PlayButton_, &QPushButton::clicked, this, [this]() { Q_EMIT PlayActionRequested(GetPlayMode()); });
     mPlayModeBox = new QComboBox(this);
@@ -1360,6 +1364,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             restoreVoxelPreview();
             renderLights();
         }
+        showHumanCookError(isAccepted == true ? QString() : Render_->GetLoadError());
     });
     // The viewport's pauses, Play states and failures reach the window's status bar like the World's own messages.
     connect(Render_, &RenderPanel::StatusAnnounced, this, &WorldWorkspace::StatusMessage);
@@ -1431,6 +1436,16 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
     mRenameEntity->setShortcutContext(Qt::WidgetShortcut);
     mRenameEntity->setShortcutVisibleInContextMenu(true);
+    // The list handles the key itself, so this shortcut is only a label. A search or closed group limits both alike.
+    QAction* selectAll = mEntityMenu->addAction(QStringLiteral("Select All"));
+    selectAll->setObjectName(QStringLiteral("worldSelectAll"));
+    selectAll->setShortcut(QKeySequence(QKeySequence::SelectAll));
+    selectAll->setShortcutContext(Qt::WidgetShortcut);
+    selectAll->setShortcutVisibleInContextMenu(true);
+    connect(selectAll, &QAction::triggered, mEntities, &QTreeWidget::selectAll);
+    connect(mEntityMenu, &QMenu::aboutToShow, selectAll, [this, selectAll]() {
+        selectAll->setEnabled(mEntities->isEnabled() == true && mEntities->topLevelItemCount() > 0);
+    });
     mEntityMenu->addSeparator();
     mAddEntity = mEntityMenu->addAction(QStringLiteral("Add Entity"));
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));
@@ -1493,6 +1508,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
                                   QStringLiteral("Voxel Grid"),
+                                  QStringLiteral("Generated Human"),
                                   QStringLiteral("Distance Field"),
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
@@ -1555,6 +1571,13 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                     isSceneWorkerActive() == false);
     });
     connect(generateTerrain, &QAction::triggered, this, [this]() { showTerrainAuthoring(); });
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    QMenu* kitAssemblies = objectMenu->addMenu(QStringLiteral("Kit Assembly"));
+    kitAssemblies->setObjectName(QStringLiteral("worldKitAssemblies"));
+    connect(kitAssemblies, &QMenu::aboutToShow, this, [this, kitAssemblies]() {
+        populateKitAssemblies(*kitAssemblies);
+    });
+#endif
 
     mWorldLists = new WorldListTabs(sections);
     mWorldLists->setObjectName(QStringLiteral("worldSidebarLists"));
@@ -2016,15 +2039,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             this,
             &WorldWorkspace::toggleEntityVisibility);
     connect(mDeleteEntities, &QAction::triggered, this, [this]() {
-        const QMessageBox::StandardButton answer =
-            QMessageBox::question(this,
-                                  QStringLiteral("Delete Entities"),
-                                  QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
-                                                 "surviving entities must be cleared first.")
-                                      .arg(mSelectedEntities.size()),
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel);
-        if (answer != QMessageBox::Yes)
+        QMessageBox confirmation(QMessageBox::Question,
+                                 QStringLiteral("Delete Entities"),
+                                 QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
+                                                "surviving entities must be cleared first.")
+                                     .arg(mSelectedEntities.size()),
+                                 QMessageBox::Cancel,
+                                 this);
+        QPushButton* remove = confirmation.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+        remove->setObjectName(QStringLiteral("worldDeleteConfirm"));
+        confirmation.setDefaultButton(QMessageBox::Cancel);
+        static_cast<void>(confirmation.exec());
+        if (confirmation.clickedButton() != remove)
         {
             return;
         }
@@ -3650,28 +3676,31 @@ void WorldWorkspace::linkSubstituteLights()
     lights->setAccessibleName(QStringLiteral("Available Point Lights and Spotlights"));
     ConfigureItemSelection(*lights);
     layout->addWidget(lights);
+    const auto getFixtureId = [](const QJsonObject& entity) {
+        const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        return components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString();
+    };
+    QList<QJsonObject> linkable;
     for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = entry.toObject();
-        if (CanLinkWorldSubstituteLight(entity) == false)
+        if (CanLinkWorldSubstituteLight(entity) == true && getFixtureId(entity) != meshId)
         {
-            continue;
+            linkable.append(entity);
         }
-        const QJsonObject light =
-            entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
-        const QString fixtureId = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
-        if (fixtureId == meshId)
-        {
-            continue;
-        }
-        const QString name = entity.value(QStringLiteral("name")).toString();
+    }
+    const QStringList names = Document_.GetEntityChoiceNames(linkable);
+    for (qsizetype i = 0; i < linkable.size(); ++i)
+    {
+        const QString& name = names[i];
+        const QString fixtureId = getFixtureId(linkable[i]);
         const QString label =
             fixtureId.isEmpty() == true
                 ? name
                 : QStringLiteral("%1 (move from %2)")
                       .arg(name, Document_.Entity(fixtureId).value(QStringLiteral("name")).toString());
         QListWidgetItem* item = new QListWidgetItem(label, lights);
-        item->setData(Qt::UserRole, Document_.GetEntityKey(entity));
+        item->setData(Qt::UserRole, Document_.GetEntityKey(linkable[i]));
     }
     QLabel* problem = new QLabel(dialog);
     problem->setTextFormat(Qt::PlainText);
@@ -5733,14 +5762,32 @@ void WorldWorkspace::RenderInspector()
             continue;
         }
         QJsonObject values = attached.value(cid).toObject();
-        const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
-        if (hasConstruction == true)
+        if (Document_.HasBuiltInSchema() == true && cid == GetGeneratedHumanComponentId())
         {
-            QLabel* description = new QLabel(tr("Planar Mask uses a construction. Edit its nodes in the World file "
-                                                "and use Transform to place the screen."),
-                                             group);
-            description->setWordWrap(true);
-            rows->addRow(description);
+            // The panel replaces the raw fields: it lists what the human's folder offers and explains conflicts.
+            WorldHumanPanel* panel = new WorldHumanPanel(*group, Root_, values);
+            rows->addRow(panel);
+            bindHumanPanel(*panel);
+            addComponentActions(*section, component);
+            Inspector_->addWidget(section);
+            continue;
+        }
+        const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
+        if (Document_.HasBuiltInSchema() == true && cid == GetAnalyticSurfaceComponentId() &&
+            (hasConstruction == true || IsWorldPlanarMask(values) == true ||
+             values.value(QStringLiteral("shape")).toString() == QStringLiteral("plane")))
+        {
+            if (mStripEntity != Selected_)
+            {
+                mStripEntity = Selected_;
+                mStripSelection = {};
+            }
+            WorldStripPanel* panel = new WorldStripPanel(*group,
+                                                         values.value(WORLD_PLANAR_SCREEN).toObject(),
+                                                         mStripSelection,
+                                                         Document_.GetHistory().Revision());
+            rows->addRow(panel);
+            bindStripPanel(*panel);
         }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("light"))
         {
@@ -5942,13 +5989,9 @@ void WorldWorkspace::RenderInspector()
                     const auto candidates = type == QStringLiteral("entity")
                                                 ? Document_.Draft().value(QStringLiteral("entities")).toArray()
                                                 : Document_.Schema().value(QStringLiteral("assets")).toArray();
-                    struct ReferenceChoice final
-                    {
-                        QString Label;
-                        QString Key;
-                    };
-                    QVector<ReferenceChoice> references;
-                    QHash<QString, foundation::int32> labelCounts;
+                    QStringList names;
+                    QStringList labels;
+                    QStringList keys;
                     for (const auto candidate : candidates)
                     {
                         const auto entry = candidate.toObject();
@@ -5992,25 +6035,18 @@ void WorldWorkspace::RenderInspector()
                         // show the name a person gave them, and keep the key in the item's tooltip.
                         const QString key = isEntity == true ? Document_.GetEntityKey(entry)
                                                              : entry.value(QStringLiteral("id")).toString();
-                        QString referenceLabel =
+                        const QString referenceLabel = isEntity == true ? Document_.GetEntityLabel(entry) : key;
+                        const QString name =
                             entry.value(isEntity == true ? QStringLiteral("name") : QStringLiteral("label")).toString();
-                        if (referenceLabel.isEmpty() == true)
-                        {
-                            referenceLabel = isEntity == true ? Document_.GetEntityLabel(entry) : key;
-                        }
-                        references.append({referenceLabel, key});
-                        labelCounts[referenceLabel] += 1;
+                        names.append(name.isEmpty() == true ? referenceLabel : name);
+                        labels.append(referenceLabel);
+                        keys.append(key);
                     }
-                    for (const ReferenceChoice& reference : references)
+                    const QStringList choiceNames = MakeChoiceNames(names, labels);
+                    for (qsizetype i = 0; i < keys.size(); ++i)
                     {
-                        // Only entries that share a label get a short piece of their key to tell them apart.
-                        const QString shown =
-                            labelCounts.value(reference.Label) > 1
-                                ? QStringLiteral("%1 · %2").arg(reference.Label,
-                                                                reference.Key.left(REFERENCE_DISAMBIGUATOR_LENGTH))
-                                : reference.Label;
-                        choices->addItem(shown, reference.Key);
-                        choices->setItemData(choices->count() - 1, reference.Key, Qt::ToolTipRole);
+                        choices->addItem(choiceNames[i], keys[i]);
+                        choices->setItemData(choices->count() - 1, keys[i], Qt::ToolTipRole);
                     }
                     const QString reference = current.toString();
                     if (isFlashlight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
@@ -6160,7 +6196,9 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
+                connect(swatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
                 connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
+                connect(swatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6412,6 +6450,8 @@ void WorldWorkspace::addComponentActions(InspectorSection& inoutSection, const Q
     const QString cid = component.value(QStringLiteral("id")).toString();
     QAction& reset =
         inoutSection.AddMenuAction(QStringLiteral("Reset to Defaults"), QStringLiteral("worldResetComponent:") + cid);
+    // The Generated Human panel applies each choice itself, so there are no staged fields to reset.
+    reset.setVisible(Document_.HasBuiltInSchema() == false || cid != GetGeneratedHumanComponentId());
     connect(&reset, &QAction::triggered, this, [this, component, cid]() {
         bool hasReset = false;
         for (const QJsonValue value : component.value(QStringLiteral("properties")).toArray())
@@ -6605,6 +6645,19 @@ void WorldWorkspace::markInspectorPending()
 void WorldWorkspace::markInspectorPendingWithoutPreview()
 {
     setInspectorPending(false);
+}
+
+void WorldWorkspace::revertPickedColour()
+{
+    if (mWasPendingBeforePick == true)
+    {
+        // Other unapplied fields remain; the viewport returns to them.
+        markInspectorPending();
+        return;
+    }
+    Pending_ = false;
+    DraftTimer_.start();
+    Changed(QStringLiteral("Colour unchanged."));
 }
 
 void WorldWorkspace::setInspectorPending(bool shouldPreview)
@@ -7284,6 +7337,11 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         if (hasImportedMesh == true && Document_.HasBuiltInSchema() == true && c.key() == RENDERABLE_COMPONENT)
         {
             // A redundant legacy component did not contribute a draw. Keep its saved values.
+            continue;
+        }
+        if (Document_.HasBuiltInSchema() == true && c.key() == GetGeneratedHumanComponentId())
+        {
+            // The Generated Human panel commits its own choices and stages no fields.
             continue;
         }
         QJsonObject values = c.value().toObject();
@@ -8250,6 +8308,10 @@ void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     enterScripts(Path_);
     connectRenderVariables(inoutWorkspace);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mSequenceTimelineOrNull != nullptr)
+    {
+        mSequenceTimelineOrNull->SetCaptureWorkspace(inoutWorkspace);
+    }
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);
     connect(this, &WorldWorkspace::RenderTargetChanged, binding, [binding](const QString& path) {
@@ -8325,9 +8387,14 @@ PlayWindow WorldWorkspace::PreparePlay(PlayMode mode, QString& outAddress)
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 bool WorldWorkspace::getSavedBuiltInPlayWorld(QString& outWorld, QString& outError) const
 {
-    if (Document_.HasBuiltInSchema() == false || Dirty() == true || QFileInfo(Path_).isFile() == false)
+    if (Document_.HasBuiltInSchema() == false || NeedsSavePath() == true)
     {
         outError = QStringLiteral("Save this built-in World before starting Play.");
+        return false;
+    }
+    if (Pending_ == true)
+    {
+        outError = QStringLiteral("Apply or correct the pending inspector edit before starting Play.");
         return false;
     }
     const QString relative = QDir(Root_).relativeFilePath(Path_);
@@ -8623,6 +8690,76 @@ bool WorldWorkspace::Dirty() const noexcept
     return Pending_ || Unsaved_ || Document_.Dirty() ||
            (mVoxelPanelOrNull != nullptr && mVoxelPanelOrNull->IsDirty() == true);
 }
+bool WorldWorkspace::HasUnsavedAppliedEdits() const noexcept
+{
+    return Document_.Loaded() == true && Document_.Dirty() == true;
+}
+bool WorldWorkspace::NeedsSavePath() const noexcept
+{
+    return Document_.Loaded() == true &&
+           (Unsaved_ == true || Path_.isEmpty() == true || QFileInfo(Path_).isFile() == false);
+}
+QString WorldWorkspace::FocusPendingInspectorEdit()
+{
+    if (Pending_ == false)
+    {
+        return {};
+    }
+    if (mPropertyEditorOrNull != nullptr && mPropertyEditorOrNull->HasDraft() == true)
+    {
+        mPropertyEditorOrNull->setFocus();
+        const QString message = QStringLiteral("Apply or reset the pending inspector edit before starting Play.");
+        Changed(message);
+        return message;
+    }
+    WorldDocument candidate = Document_;
+    QString error;
+    QWidget* invalidOrNull = nullptr;
+    bool hasInheritedEarthObserver = false;
+    if (readDraft(candidate, error, invalidOrNull, true, &hasInheritedEarthObserver) == false)
+    {
+        if (invalidOrNull != nullptr)
+        {
+            invalidOrNull->setFocus();
+        }
+        showHairCardError(invalidOrNull, error);
+        showSkinError(invalidOrNull, error);
+        showEyeError(invalidOrNull, error);
+        const QString message =
+            error.isEmpty() == true
+                ? QStringLiteral("Correct or reset the incomplete inspector edit before starting Play.")
+                : error;
+        Changed(message);
+        return message;
+    }
+    if (Apply_ != nullptr)
+    {
+        Apply_->setFocus();
+    }
+    const QString message = QStringLiteral("Apply or reset the pending inspector edit before starting Play.");
+    Changed(message);
+    return message;
+}
+bool WorldWorkspace::SetNewWorldSavePath(const QString& path, QString& outError)
+{
+    if (NeedsSavePath() == false)
+    {
+        outError = QStringLiteral("This World already has a saved file.");
+        return false;
+    }
+    if (Inside(path, false) == false)
+    {
+        outError = QStringLiteral("Choose a new World path inside the project's source folder.");
+        return false;
+    }
+    const QString absolutePath = QFileInfo(path).absoluteFilePath();
+    Path_ = absolutePath;
+    Document_.SetDirectory(QFileInfo(absolutePath).absolutePath());
+    Q_EMIT RenderTargetChanged(Path_);
+    Render();
+    outError.clear();
+    return true;
+}
 bool WorldWorkspace::CanUndo() const noexcept
 {
     return Pending_ == false && SceneBusy() == false && Document_.CanUndo() == true;
@@ -8905,7 +9042,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
     const bool hasWorldChange = candidate.Draft() != Document_.Draft();
     QString error;
     VoxelEditSession& session = mVoxelPanelOrNull->GetSession();
-    if (revisions.isEmpty() == false && session.Replay(revisions, isUndo, error) == false)
+    if (revisions.isEmpty() == false && mVoxelPanelOrNull->ReplayEdits(revisions, isUndo, error) == false)
     {
         mVoxelPanelOrNull->ShowError(error);
         return false;
@@ -8917,7 +9054,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
         Render();
         Snapshot();
     }
-    if (revisions.isEmpty() == false)
+    if (revisions.isEmpty() == false && session.GetRequestedRevision() != session.GetPublishedRevision())
     {
         static_cast<void>(mVoxelPanelOrNull->TryPublishRebuild(session.GetRequestedRevision(), error));
     }

@@ -355,11 +355,26 @@ void WorldDataEditor::reject()
 
 void WorldDataEditor::CommitCandidate(const WorldDataCandidate& candidate, const char* name)
 {
-    if (mHasEntry == false || mHistory.Commit(mCandidate, candidate, false, name) == false)
+    WorldDataCandidate next = candidate;
+    // A new node follows the author's name until Apply. Never rename an existing graph input.
+    if (mIsNew == true && next.Entry.Name != mCandidate.Entry.Name && next.Entry.Name.isEmpty() == false)
+    {
+        bool isExisting = false;
+        for (const WorldDataInput& input : mHost.ListInputs())
+        {
+            isExisting = isExisting == true || input.Name == next.Input.Name;
+        }
+        if (isExisting == false)
+        {
+            next.Input.Name = mHost.MakeInputName(next.Entry.Name);
+            next.Entry.Input = next.Input.Name;
+        }
+    }
+    if (mHasEntry == false || mHistory.Commit(mCandidate, next, false, name) == false)
     {
         return;
     }
-    mCandidate = candidate;
+    mCandidate = foundation::Move(next);
     mReport.clear();
     // The refresh also redraws the pages, after the widget that made this edit has finished its event.
     schedulePreview();
@@ -464,14 +479,14 @@ void WorldDataEditor::refreshPreview()
     const WorldDataWorld* worldOrNull = mHost.GetWorldOrNull();
     const WorldDataEntry& entry = mCandidate.Entry;
     const world_data::WorldElementOperation* operationOrNull = nullptr;
-    world_data::WorldElementProvider* providerOrNull = nullptr;
+    WorldDataProvider selected;
     for (const WorldDataProvider& provider : mHost.GetProviders())
     {
         if (provider.Id != entry.Extraction.Provider)
         {
             continue;
         }
-        providerOrNull = provider.ProviderOrNull;
+        selected = provider;
         operationOrNull = FindWorldDataOperationOrNull(provider.ProviderOrNull, entry.Extraction.Operation);
     }
     const QString graph = mHost.GetGraph();
@@ -518,7 +533,8 @@ void WorldDataEditor::refreshPreview()
             .Entry = entry,
             .Layout = mLayout,
             .Target = target,
-            .ProviderOrNull = providerOrNull,
+            .ProviderOrNull = selected.ProviderOrNull,
+            .ShouldCountFilteredElements = selected.ShouldCountFilteredElements,
             .Poses = poses,
         }));
     }

@@ -218,6 +218,55 @@ ReadBiomeSources(PackContents& inoutContents, PackDigester& inoutDigester, Findi
     return isOk;
 }
 
+/// Read kit and assembly files, passing each path and its bytes to visitFile.
+template <typename VisitType>
+[[nodiscard]] bool
+ReadKitSources(std::string_view root,
+               // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): kits come before the assemblies that use them.
+               const foundation::Array<content::ResourcePath>& kits,
+               const foundation::Array<content::ResourcePath>& assemblies,
+               const VisitType& visitFile,
+               KitSources& outSources,
+               FindingCollector& inoutFindings) noexcept
+{
+    bool isOk = true;
+    const auto readAll = [&](std::string_view member,
+                             const foundation::Array<content::ResourcePath>& paths,
+                             const auto& tryRead,
+                             auto& inoutItems) noexcept {
+        for (const content::ResourcePath& path : paths)
+        {
+            content::Bytes bytes;
+            if (ReadNamedFile(root,
+                              path.View(),
+                              MAX_ENVIRONMENT_SOURCE_BYTES,
+                              {member, "[", path, "]"},
+                              bytes,
+                              inoutFindings) == false)
+            {
+                isOk = false;
+                continue;
+            }
+            visitFile(path.View(), bytes.Data());
+            std::remove_reference_t<decltype(inoutItems[0])> item{};
+            PackFindings findings{};
+            const PackStatus status = tryRead(bytes.String(), item, findings);
+            inoutFindings.Append(findings, path.View());
+            if (status == PackStatus::AllocationFailed ||
+                (status == PackStatus::Success && inoutItems.TryAdd(std::move(item)) == false))
+            {
+                inoutFindings.FailAllocation();
+                isOk = false;
+                return;
+            }
+            isOk = isOk == true && status == PackStatus::Success;
+        }
+    };
+    readAll("kits", kits, TryReadConstructionKit, outSources.Kits);
+    readAll("assemblies", assemblies, TryReadKitAssembly, outSources.Assemblies);
+    return isOk;
+}
+
 /// Every credited asset must exist in the pack, so a renamed asset cannot silently fall back to the default credit.
 [[nodiscard]] bool AreCoversPresent(const PackContents& contents, FindingCollector& inoutFindings) noexcept
 {
@@ -366,6 +415,15 @@ bool ReadClimate(std::string_view root,
     return true;
 }
 
+bool ReadProjectKits(std::string_view root,
+                     const EnvironmentProject& project,
+                     KitSources& outSources,
+                     FindingCollector& inoutFindings) noexcept
+{
+    const auto ignoreFile = [](std::string_view, std::span<const uint8>) noexcept {};
+    return ReadKitSources(root, project.Kits, project.Assemblies, ignoreFile, outSources, inoutFindings);
+}
+
 bool LoadPackContents(const EnvironmentPackEntry& entry,
                       PackContents& outContents,
                       FindingCollector& inoutFindings) noexcept
@@ -380,6 +438,14 @@ bool LoadPackContents(const EnvironmentPackEntry& entry,
     content::Bytes audioCatalog;
     bool isOk = ReadBiomeSources(contents, digester, inoutFindings);
     isOk = ReadClimatesAndNotices(contents, digester, inoutFindings) == true && isOk == true;
+    isOk = ReadKitSources(
+               root,
+               entry.Manifest.Kits,
+               entry.Manifest.Assemblies,
+               [&](std::string_view path, std::span<const uint8> bytes) noexcept { digester.Add(path, bytes); },
+               contents.Kits,
+               inoutFindings) == true &&
+           isOk == true;
     const bool hasCatalogs = ReadInventory(root, assetCatalog, contents.Inventory, inoutFindings) == true &&
                              ReadAudioCatalog(root, audioCatalog, contents.AudioCatalog, inoutFindings) == true;
     // Catalogs hold the digest of every artifact, so the pack digest covers all of its content.

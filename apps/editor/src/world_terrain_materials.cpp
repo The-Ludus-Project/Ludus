@@ -1,5 +1,7 @@
 #include "internal/world_terrain_materials.h"
 
+#include "internal/world_biome_dressing.h"
+
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -217,7 +219,12 @@ bool ReadTerrainRules(const QJsonObject& recipe, TerrainRuleSet& outRules, QStri
     TerrainRuleSet result;
     if (recipe.contains(TERRAIN_RULES_FIELD) == true)
     {
-        const QJsonObject source = recipe.value(TERRAIN_RULES_FIELD).toObject();
+        QJsonObject source = recipe.value(TERRAIN_RULES_FIELD).toObject();
+        if (source.contains("highland"_L1) == true &&
+            ReadHighlandClearings(source.take("highland"_L1), result, outError) == false)
+        {
+            return false;
+        }
         const int32 seed = source.value("seed"_L1).toInt(-1);
         const QJsonArray rules = source.value("rules"_L1).toArray();
         if (source.size() != 2 || seed < 0 || rules.isEmpty() == true ||
@@ -296,6 +303,10 @@ bool CookTerrainMaterials(const TerrainRuleSet& source,
         terrain::TerrainMaterialStatus::Success)
     {
         outError = QStringLiteral("Check material rule weights, ranges and the terrain elevation field.");
+        return false;
+    }
+    if (source.HasHighland == true && DressHighlandGround(positionsMesh, fields, layers, outError) == false)
+    {
         return false;
     }
     // Merge rules by ID before applying any stroke, including paint for an ID with no rule.

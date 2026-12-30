@@ -10,14 +10,16 @@ namespace ludus::graphics::renderer
 {
 /// Maximum number of depth-tested rain ribbons per view. Each drop can produce a streak or one impact.
 inline constexpr foundation::uint32 MAX_RAIN_PARTICLES = 1024;
-/// Duration in seconds of one cycle through the near-view volume.
+/// Duration in seconds of one rain cycle through the near-view volume.
 inline constexpr foundation::float32 RAIN_PERIOD_SECONDS = 2;
+/// Seconds for a slower snowflake to cross the same volume.
+inline constexpr foundation::float32 SNOW_PERIOD_SECONDS = 8;
 
 /// Presentation inputs to clustered deferred raster. No member is fed back into gameplay.
 /// Coordinates are World metres, with +Y up. Fractional inputs are in [0,1].
 struct RainDescription final
 {
-    /// Rate mapped to a fraction of heavy rain. Zero stops streaks, splashes and surface motion immediately.
+    /// Total water-equivalent rate relative to heavy precipitation. Zero stops particles and surface motion.
     foundation::float32 Intensity = 0;
     /// Retained film on an exposed stationary receiver. Zero bypasses wet shading.
     foundation::float32 Wetness = 0;
@@ -43,6 +45,12 @@ struct RainDescription final
     foundation::math::Vector3 ReceiverMaximumWorld{};
     /// Film carried by this object, including when below a roof.
     foundation::float32 ReceiverWetness = 0;
+    /// Fraction of incoming precipitation drawn as wind-driven flakes instead of drops.
+    foundation::float32 SnowFraction = 0;
+    /// Fraction of an exposed upward-facing surface covered in snow. Independent of current snowfall.
+    foundation::float32 SnowCover = 0;
+    /// Fixed-tick time modulo SNOW_PERIOD_SECONDS.
+    foundation::float32 SnowPhaseSeconds = 0;
 
     /// Compare all rendering inputs for preview invalidation.
     [[nodiscard]] friend constexpr bool operator==(const RainDescription&, const RainDescription&) noexcept = default;
@@ -72,7 +80,7 @@ struct WetSurfaceResponse final
 /// True when the presentation inputs are finite and in range, and any roof is above the ground.
 [[nodiscard]] bool IsValidRain(const RainDescription& rain) noexcept;
 
-/// Number of seeded drop candidates, before ground, shelter and depth rejection.
+/// Number of seeded drop and flake candidates, before ground, shelter and depth rejection.
 [[nodiscard]] foundation::uint32 GetRainParticleCount(const RainDescription& rain) noexcept;
 
 /// Generate premultiplied ribbons in caller-owned scratch. The same view and weather tick always reproduce them.

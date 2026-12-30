@@ -2,11 +2,14 @@
 // residual, scaling invariance, singular rejection, aliasing.
 
 #include <ludus/foundation/math/matrix.hpp>
+#include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/quaternion.hpp>
+#include <ludus/foundation/math/transform.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <limits>
 
 using namespace ludus::foundation::math;
 
@@ -88,4 +91,38 @@ TEST_CASE("Singular and nearly-dependent matrices are rejected, output unchanged
     const MathStatus status = TryInverse(dependent, out);
     REQUIRE((status == MathStatus::IllConditioned || status == MathStatus::Degenerate));
     REQUIRE(out == keep);
+}
+
+TEST_CASE("A projection far from the origin inverts about its camera", "[math][matrix]")
+{
+    // The editor's camera: a 1 cm near plane, here looking along -Z from several kilometres away.
+    constexpr float32 VERTICAL_FOV = 1.0F;
+    constexpr float32 ASPECT = 1.5F;
+    constexpr float32 NEAR_PLANE = 0.01F;
+    constexpr Vector3 CAMERA_WORLD{3000, 250, 4000};
+    Matrix4 worldToView;
+    Matrix4 viewToClip;
+    REQUIRE(TryLookAt(CAMERA_WORLD, CAMERA_WORLD + Vector3{0, 0, -1}, {0, 1, 0}, worldToView) == MathStatus::Success);
+    REQUIRE(TryPerspectiveReverseZInfinite(VERTICAL_FOV, ASPECT, NEAR_PLANE, viewToClip) == MathStatus::Success);
+    const Matrix4 worldToClip = viewToClip * worldToView;
+    Matrix4 out = Matrix4::Identity();
+    REQUIRE(TryInverse(worldToClip, out) == MathStatus::IllConditioned);
+    REQUIRE(out == Matrix4::Identity());
+
+    REQUIRE(TryInverseAboutPoint(worldToClip, CAMERA_WORLD, out) == MathStatus::Success);
+    // The middle of the near plane lies one near distance in front of the camera.
+    Vector3 nearOffset;
+    REQUIRE(TryPerspectiveDivide(out * Vector4{0, 0, 1, 1}, 0, nearOffset) == MathStatus::Success);
+    CHECK(Close(nearOffset.X, 0));
+    CHECK(Close(nearOffset.Y, 0));
+    CHECK(Close(nearOffset.Z, -NEAR_PLANE));
+
+    // In place, and with the output kept on failure.
+    Matrix4 self = worldToClip;
+    REQUIRE(TryInverseAboutPoint(self, CAMERA_WORLD, self) == MathStatus::Success);
+    CHECK(self == out);
+    const float32 infinity = std::numeric_limits<float32>::infinity();
+    CHECK(TryInverseAboutPoint(worldToClip, {infinity, 0, 0}, self) == MathStatus::NonFiniteInput);
+    CHECK(TryInverseAboutPoint(Matrix4{}, CAMERA_WORLD, self) == MathStatus::Degenerate);
+    CHECK(self == out);
 }

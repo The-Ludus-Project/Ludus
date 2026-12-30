@@ -602,7 +602,7 @@ class NativeSceneComputeTests(unittest.TestCase):
             root = Path(temporary)
             manifest_path, options = self.stage_external_inputs(root, ['metal'])
             tools = {name: options[name] for name in ('helper', 'compiler')}
-            members = ('GetActiveCount', 'GetCount', 'Load', 'LoadWord', 'GetByteSize')
+            members = ('HasProvider', 'GetActiveCount', 'GetCount', 'Load', 'LoadWord', 'GetByteSize')
             shader = manifest_path.parent / 'main_shaders/directions.lusl'
             context = shader_context.export_context(manifest_path, root / 'editor', 'main_shaders/directions.lusl', **tools)
             expected = {'name': 'Edges', 'type': 'KnifeEdgeData', 'writable': False, 'byte_access': True, 'external': True}

@@ -542,12 +542,13 @@ use the packaged build instead of the copy that ships with Windows. Executables
 without the directory, including every shipped application, keep the system
 WARP.
 
-The render-graph DXIL suites (`ludus_render_graph_dxil_tests`) use it. The WARP
+The render-graph DXIL suites (`ludus_render_graph_dxil_tests`) and the terrain
+GPU suite (`ludus_graphics_terrain_gpu_tests`) use it. The WARP
 in the hosted Windows Server 2022 image hung or drew Atmosphere-lit opaque
 pixels black once the Atmosphere resolve shader grew to about 140 KB of DXIL.
 1.0.23 removed that WARP's control flow nesting limit of 64, draws them, and
 runs the deferred suites about eight times faster, which keeps the Windows
-Ninja job inside its hour. With `LUDUS_TEST_REQUIRE_WARP` set, the suite checks
+Ninja job inside its hour. With `LUDUS_TEST_REQUIRE_WARP` set, the DXIL suite checks
 that the process loaded the staged DLL. If it reports the system copy, rebuild
 the test target to restore its `WARP` folder.
 

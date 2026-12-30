@@ -196,6 +196,42 @@ static const uint32 LIGHT_WORDS = FORWARD_LIGHT_COUNT * FORWARD_LIGHT_WORDS;
 #endif
 static const uint32 ENVIRONMENT_SH_COEFFICIENTS = LUDUS_ENVIRONMENT_SH_COEFFICIENTS;
 
+#if LUDUS_CLUSTERED != 0
+// One RGBA8 texel of the cluster lookup texture, as bytes.
+uint32x4 ReadClusterTexel(in uint32 texel)
+{
+    const float32x2 coordinate =
+        float32x2(float32(texel % CLUSTER_TEXTURE_EXTENT), float32(texel / CLUSTER_TEXTURE_EXTENT));
+    const float32x2 uv = (coordinate + 0.5) / float32(CLUSTER_TEXTURE_EXTENT);
+    const float32x4 packed = clusterTexture.SampleLevel(
+#    if LUDUS_SURFACE_FIDELITY != 0
+        shadowSampler,
+#    else
+        clusterSampler,
+#    endif
+        uv,
+        0);
+    return uint32x4(packed * float32(CLUSTER_OVERFLOW_TAG) + 0.5);
+}
+
+uint32 ReadClusterMaskWord(in uint32 texel)
+{
+    const uint32x4 bytes = ReadClusterTexel(texel);
+    return bytes.x | (bytes.y << CLUSTER_MASK_BYTE_BITS) | (bytes.z << (2 * CLUSTER_MASK_BYTE_BITS)) |
+        (bytes.w << (CLUSTER_MASK_WORD_BITS - CLUSTER_MASK_BYTE_BITS));
+}
+
+// Index of the lowest set bit of a nonzero word. A power of two converts exactly to float32, whose biased exponent is
+// its bit index: GLSL ES 3.00 has no bit-scan intrinsic.
+uint32 GetLowestClusterMaskBit(in uint32 bits)
+{
+    const uint32 exponentShift = 23;
+    const uint32 exponentBias = 127;
+    const uint32 lowest = bits & (~bits + 1);
+    return (asuint(float32(lowest)) >> exponentShift) - exponentBias;
+}
+#endif
+
 // Thanks to Google/Filament authors, Physically Based Rendering in Filament,
 // sections 4.4 and 5.2.2, https://google.github.io/filament/main/filament.html.
 // GGX + correlated Smith + Schlick, Fresnel-weighted Lambert, single scattering.
@@ -2184,44 +2220,52 @@ float32x4 ShadeMaterialTerms(in SurfaceSample surface,
         (float32x3(dot(material.GridRows[0], world), dot(material.GridRows[1], world), dot(material.GridRows[2], world)) -
          material.GridMinimum.xyz) *
         material.GridScale.xyz;
-    bool isDirect = input.IsDirectReference > 0.5 || any(grid < float32x3(0)) == true || any(grid >= float32x3(8)) == true;
-    int32x3 cell = int32x3(clamp(grid, float32x3(0), float32x3(7)));
-    int32 start = (cell.x + cell.y * 8 + cell.z * 64) * 32;
-    float32x4 first = clusterTexture.SampleLevel(
-#    if LUDUS_SURFACE_FIDELITY != 0
-        shadowSampler,
-#    else
-        clusterSampler,
-#    endif
-        (float32x2(float32((start / 4) % 64), float32((start / 4) / 64)) + 0.5) / 64,
-        0);
-    isDirect = isDirect == true || int32(first.x * 255 + 0.5) == 255;
-    for (int32 slot = 0; slot < 128; ++slot)
+    const bool isInsideGrid = all(grid >= float32x3(0)) == true && all(grid < float32x3(float32(CLUSTER_GRID_EXTENT))) == true;
+    const uint32x3 cell = uint32x3(clamp(grid, float32x3(0), float32x3(float32(CLUSTER_GRID_EXTENT - 1))));
+    const uint32 cellTexel = (cell.x + CLUSTER_GRID_EXTENT * (cell.y + CLUSTER_GRID_EXTENT * cell.z)) *
+        (CLUSTER_CELL_BYTES / CLUSTER_TEXEL_BYTES);
+    const uint32x4 header = ReadClusterTexel(cellTexel);
+    const bool hasOverflow = header.x == CLUSTER_OVERFLOW_TAG;
+    // Thanks to Michal Drobot, "Improved Culling for Tiled and Clustered Rendering", SIGGRAPH 2017, PDF pp. 15-18
+    // (https://www.activision.com/cdn/research/2017_Sig_Improved_Culling_final.pdf), for flat light bit arrays. Only an
+    // overflowing cell stores one here; the other cells keep their index lists.
+    const bool hasMask = hasOverflow == true && header.y == CLUSTER_OVERFLOW_MASK_TAG;
+    const bool isDirect =
+        input.IsDirectReference > 0.5 || isInsideGrid == false || (hasOverflow == true && hasMask == false);
+    uint32 maskWord = 0;
+    uint32 remainingLights = 0;
+    for (uint32 slot = 0; slot < CLUSTERED_LIGHT_COUNT; ++slot)
     {
-        int32 i = slot;
+        int32 i = int32(slot);
         if (isDirect == true)
         {
-            if (slot >= int32(material.Pbr.z))
+            if (i >= int32(material.Pbr.z))
             {
                 break;
             }
         }
-        else
+        else if (hasMask == true)
         {
-            if (slot >= 32)
+            while (remainingLights == 0 && maskWord < CLUSTER_MASK_WORDS)
+            {
+                ++maskWord;
+                remainingLights = ReadClusterMaskWord(cellTexel + maskWord);
+            }
+            if (remainingLights == 0)
             {
                 break;
             }
-            int32 at = start + slot;
-            float32x4 packed = clusterTexture.SampleLevel(
-#    if LUDUS_SURFACE_FIDELITY != 0
-                shadowSampler,
-#    else
-                clusterSampler,
-#    endif
-                (float32x2(float32((at / 4) % 64), float32((at / 4) / 64)) + 0.5) / 64,
-                0);
-            i = int32(packed[at % 4] * 255 + 0.5) - 1;
+            i = int32((maskWord - 1) * CLUSTER_MASK_WORD_BITS + GetLowestClusterMaskBit(remainingLights));
+            remainingLights &= remainingLights - 1;
+        }
+        else
+        {
+            if (slot >= CLUSTER_CELL_BYTES)
+            {
+                break;
+            }
+            const uint32x4 packed = ReadClusterTexel(cellTexel + slot / CLUSTER_TEXEL_BYTES);
+            i = int32(packed[slot % CLUSTER_TEXEL_BYTES]) - 1;
             if (i < 0)
             {
                 break;

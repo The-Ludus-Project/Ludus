@@ -8,6 +8,7 @@
 #include <ludus/content/voxel/magica_voxel.h>
 #include <ludus/content/voxel/voxel_cook.h>
 #include <ludus/content/voxel/voxel_source.h>
+#include <ludus/content/voxel/voxel_surface.h>
 #include <ludus/content/voxel_format/limits.h>
 #include <ludus/content/voxel_format/luvox.h>
 #include <ludus/foundation/base/core.h>
@@ -19,7 +20,6 @@
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QFile>
-#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -32,11 +32,6 @@ namespace math = foundation::math;
 namespace voxel = content::voxel;
 namespace rr = graphics::renderer;
 
-constexpr float64 UNORM_SCALE = 1.0 / content::voxel_format::UNORM_MAXIMUM;
-constexpr float64 REC709_RED = 0.2126;
-constexpr float64 REC709_GREEN = 0.7152;
-constexpr float64 REC709_BLUE = 0.0722;
-constexpr uint32 NO_REMAP_VERTEX = ~uint32{0};
 constexpr QLatin1StringView MAGICA_VOXEL_PREFIX{"VOX "};
 
 [[nodiscard]] bool Fail(QString& outError, const QString& message)
@@ -47,61 +42,20 @@ constexpr QLatin1StringView MAGICA_VOXEL_PREFIX{"VOX "};
 
 [[nodiscard]] PreviewSurface MakePaletteSurface(const voxel::VoxelMaterial& entry) noexcept
 {
-    const float32 red = math::DecodeSrgb(static_cast<float32>(static_cast<float64>(entry.Red) * UNORM_SCALE));
-    const float32 green = math::DecodeSrgb(static_cast<float32>(static_cast<float64>(entry.Green) * UNORM_SCALE));
-    const float32 blue = math::DecodeSrgb(static_cast<float32>(static_cast<float64>(entry.Blue) * UNORM_SCALE));
+    const voxel::VoxelSurface resolved = voxel::ResolveVoxelSurface(entry);
     PreviewSurface surface;
-    surface.Tint = {red, green, blue, 1.0F};
+    surface.Tint = {resolved.BaseColor.X, resolved.BaseColor.Y, resolved.BaseColor.Z, 1.0F};
     surface.FlatTint = surface.Tint;
-    surface.Roughness = static_cast<float32>(static_cast<float64>(entry.Roughness) * UNORM_SCALE);
-    surface.Metallic = static_cast<float32>(static_cast<float64>(entry.Metallic) * UNORM_SCALE);
-    if (entry.EmissionNits > 0.0F)
-    {
-        const float64 nits = static_cast<float64>(entry.EmissionNits);
-        const float64 luminance = REC709_RED * static_cast<float64>(red) + REC709_GREEN * static_cast<float64>(green) +
-                                  REC709_BLUE * static_cast<float64>(blue);
-        if (luminance > 0.0)
-        {
-            surface.Emission = {static_cast<float32>(static_cast<float64>(red) / luminance * nits),
-                                static_cast<float32>(static_cast<float64>(green) / luminance * nits),
-                                static_cast<float32>(static_cast<float64>(blue) / luminance * nits)};
-        }
-        else
-        {
-            surface.Emission = {static_cast<float32>(nits), static_cast<float32>(nits), static_cast<float32>(nits)};
-        }
-    }
+    surface.Roughness = resolved.Roughness;
+    surface.Metallic = resolved.Metallic;
+    surface.Emission = resolved.EmissionNits;
     return surface;
 }
 
-void AppendChunkSectionToPreviewMesh(const voxel::VoxelChunkMesh& chunkMesh,
-                                     const voxel::VoxelMeshSection& section,
-                                     QVector<uint32>& inoutRemap,
-                                     PreviewMesh& inoutPreviewMesh)
+template <typename ElementType>
+[[nodiscard]] QVector<ElementType> CopyElements(const Array<ElementType>& source)
 {
-    const usize chunkVertexCount = chunkMesh.Vertices.GetSize();
-    if (static_cast<usize>(inoutRemap.size()) < chunkVertexCount)
-    {
-        inoutRemap.resize(static_cast<qsizetype>(chunkVertexCount), NO_REMAP_VERTEX);
-    }
-    const usize end = usize{section.FirstIndex} + section.IndexCount;
-    for (usize i = section.FirstIndex; i < end; ++i)
-    {
-        const uint32 source = chunkMesh.Indices[i];
-        if (inoutRemap[static_cast<qsizetype>(source)] == NO_REMAP_VERTEX)
-        {
-            const voxel::VoxelMeshVertex& vertex = chunkMesh.Vertices[source];
-            inoutRemap[static_cast<qsizetype>(source)] = static_cast<uint32>(inoutPreviewMesh.Positions.size());
-            inoutPreviewMesh.Positions.append(vertex.PositionGrid);
-            inoutPreviewMesh.Normals.append(vertex.NormalGrid);
-            inoutPreviewMesh.Uvs.append(vertex.Uv);
-        }
-        inoutPreviewMesh.Indices.append(inoutRemap[static_cast<qsizetype>(source)]);
-    }
-    for (usize i = section.FirstIndex; i < end; ++i)
-    {
-        inoutRemap[static_cast<qsizetype>(chunkMesh.Indices[i])] = NO_REMAP_VERTEX;
-    }
+    return {source.begin(), source.end()};
 }
 
 [[nodiscard]] bool ReadFileBytes(const QString& path, int64 limitBytes, QByteArray& outBytes, QString& outError)
@@ -303,7 +257,6 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
     {
         return true;
     }
-    const voxel::VoxelChunkCoordinate counts = cache.GetChunkCounts();
     const float32 cellMetres = static_cast<float32>(static_cast<float64>(grid.CellSizeMicrometres) /
                                                     content::voxel_format::CELL_SIZE_UNITS_PER_METRE);
     math::Affine3 scale{};
@@ -312,47 +265,31 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
     scale.Columns[2].Z = cellMetres;
     const math::Affine3 meshToWorld = math::Compose(objectToWorld, scale);
 
-    QHash<uint16, int32> meshByMaterial;
+    Array<voxel::VoxelMaterialMesh> materialMeshes;
+    if (voxel::TryBuildVoxelMaterialMeshes(cache, materialMeshes) == false)
+    {
+        return Fail(outError, QStringLiteral("Free memory and reopen the voxel asset of %1.").arg(entityName));
+    }
     QVector<uint16> orderedMaterials;
     QVector<PreviewMesh> newMeshes;
-    QVector<uint32> remap;
-
-    for (uint32 chunkZ = 0; chunkZ < counts.Z; ++chunkZ)
+    for (const voxel::VoxelMaterialMesh& source : materialMeshes)
     {
-        for (uint32 chunkY = 0; chunkY < counts.Y; ++chunkY)
+        if (source.Material == content::voxel_format::EMPTY_CELL || source.Material > grid.Palette.GetSize())
         {
-            for (uint32 chunkX = 0; chunkX < counts.X; ++chunkX)
-            {
-                const voxel::VoxelChunkMesh* chunkOrNull = cache.GetChunkMeshOrNull({chunkX, chunkY, chunkZ});
-                if (chunkOrNull == nullptr || chunkOrNull->Sections.IsEmpty() == true)
-                {
-                    continue;
-                }
-                for (const voxel::VoxelMeshSection& section : chunkOrNull->Sections)
-                {
-                    if (section.Material == content::voxel_format::EMPTY_CELL ||
-                        section.Material > grid.Palette.GetSize())
-                    {
-                        return Fail(outError,
-                                    QStringLiteral("Voxel mesh section references palette index %1 outside 1..%2. "
-                                                   "Re-cook the voxel asset.")
-                                        .arg(section.Material)
-                                        .arg(grid.Palette.GetSize()));
-                    }
-                    int32 localMeshIndex = meshByMaterial.value(section.Material, -1);
-                    if (localMeshIndex < 0)
-                    {
-                        localMeshIndex = static_cast<int32>(newMeshes.size());
-                        meshByMaterial.insert(section.Material, localMeshIndex);
-                        orderedMaterials.append(section.Material);
-                        PreviewMesh mesh;
-                        mesh.Id = QStringLiteral("voxel:%1:material:%2").arg(entityKey).arg(section.Material);
-                        newMeshes.append(foundation::Move(mesh));
-                    }
-                    AppendChunkSectionToPreviewMesh(*chunkOrNull, section, remap, newMeshes[localMeshIndex]);
-                }
-            }
+            return Fail(outError,
+                        QStringLiteral("Voxel mesh section references palette index %1 outside 1..%2. "
+                                       "Re-cook the voxel asset.")
+                            .arg(source.Material)
+                            .arg(grid.Palette.GetSize()));
         }
+        PreviewMesh mesh;
+        mesh.Id = QStringLiteral("voxel:%1:material:%2").arg(entityKey).arg(source.Material);
+        mesh.Positions = CopyElements(source.PositionGrid);
+        mesh.Normals = CopyElements(source.NormalGrid);
+        mesh.Uvs = CopyElements(source.Uv);
+        mesh.Indices = CopyElements(source.Indices);
+        newMeshes.append(foundation::Move(mesh));
+        orderedMaterials.append(source.Material);
     }
 
     if (newMeshes.isEmpty() == true)
@@ -427,6 +364,7 @@ bool AppendVoxelChunkMeshesToScene(const QString& entityKey,
         object.Transform = meshToWorld;
         object.Tint = shouldAttachSurfaces == true ? math::Vector4{1.0F, 1.0F, 1.0F, 1.0F} : objectTints[i];
         object.IsVoxelChunkMesh = true;
+        object.VoxelPalette = orderedMaterials[i];
         inoutScene.Objects.append(object);
     }
     return true;
@@ -461,6 +399,7 @@ bool ReplaceVoxelEntityInScene(const QString& entityKey,
         if (entry.Id == entityKey)
         {
             entry.Asset = asset;
+            entry.AssetSha256.clear();
             entry.Instance.SourceId = ComputeRenderSceneSourceId(entityKey);
             entry.Instance.ObjectToWorld = objectToWorld;
             entry.Instance.AssetOrNull = asset.Get();

@@ -4,6 +4,7 @@
 
 #include "../native_files.h"
 #include "front_end_support.h"
+#include "image/image_filter.h"
 
 #include <ludus/content/scene_cook/limits.h>
 #include <ludus/foundation/containers/span_compatibility.hpp>
@@ -50,6 +51,16 @@ bool TextureDecodeQueue::TryPlan(uint32 texture) noexcept
 Status TextureDecodeQueue::Take(uint32 texture, TextureDecode& outDecode) noexcept
 {
     const Status taken = takeDecode(texture, outDecode);
+    // Repeat here rather than in the decode jobs: one enlarged image is alive at a time instead of a batch.
+    const IrTexture& source = mScene.Textures[texture];
+    if (taken == Status::Ok && outDecode.Decoded == ImageResult::Ok &&
+        (source.CopyCount[0] != 1 || source.CopyCount[1] != 1) &&
+        TryRepeatImage(outDecode.Image,
+                       { .Count = source.CopyCount[0], .IsMirrored = source.IsMirrored[0] },
+                       { .Count = source.CopyCount[1], .IsMirrored = source.IsMirrored[1] }) == false)
+    {
+        return Status::OutOfMemory;
+    }
     if (taken != Status::Ok || outDecode.IsFileRead == false || outDecode.Read != Status::Ok)
     {
         return taken;

@@ -79,3 +79,88 @@ TEST_CASE("GPU directional GGX PDF agrees with an independent reflection Jacobia
         CHECK(math::Abs(probes[index].LightTangent.W - math::Sin(azimuthRadians)) <= AZIMUTH_COMPONENT_TOLERANCE);
     }
 }
+
+TEST_CASE("GPU directional GGX disk-warp and spherical-cap proposals match analytic normal view and grazing mass",
+          "[renderer][gpu][reference-compute][materials][anisotropy]")
+{
+    constexpr uint32 WIDTH_PAIR_COUNT = 6;
+    constexpr uint32 VIEW_COUNT = 5;
+    constexpr uint32 PROPOSAL_COUNT = 2;
+    constexpr uint32 CASE_COUNT = WIDTH_PAIR_COUNT * VIEW_COUNT * PROPOSAL_COUNT;
+    constexpr float32 PROPOSAL_MODE_DISK_WARP = 1;
+    constexpr float32 PROPOSAL_MODE_SPHERICAL_CAP = 2;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    constexpr float64 NORMAL_ACCEPTANCE_TOLERANCE = 0.007;
+    constexpr float64 OBLIQUE_ACCEPTANCE_TOLERANCE = 0.01;
+    const StaticArray<oracle::DistributionWidths, WIDTH_PAIR_COUNT> widthPairs{{
+        {0.25, 0.7},
+        {0.7, 0.25},
+        {0.49, 0.51},
+        {0.05, 0.95},
+        {0.7, 0.7},
+        {1.0, 1.0},
+    }};
+    const StaticArray<math::Vector3d, VIEW_COUNT> views{{
+        {0, 0, 1},
+        oracle::NormalizeAnisotropyProbe({1, 0, 0.5}),
+        oracle::NormalizeAnisotropyProbe({0, 1, 0.5}),
+        oracle::NormalizeAnisotropyProbe({1, 0, 0.025}),
+        oracle::NormalizeAnisotropyProbe({0, 1, 0.025}),
+    }};
+
+    StaticArray<DirectionalGgxProbe, CASE_COUNT> probes{};
+    StaticArray<float64, CASE_COUNT> expectedUpper{};
+    StaticArray<float64, CASE_COUNT> expectedLower{};
+    usize cursor = 0;
+    for (usize widthIndex = 0; widthIndex < WIDTH_PAIR_COUNT; ++widthIndex)
+    {
+        const oracle::DistributionWidths widths = widthPairs[widthIndex];
+        for (usize viewIndex = 0; viewIndex < VIEW_COUNT; ++viewIndex)
+        {
+            const math::Vector3d viewTangent = views[viewIndex];
+            const math::Vector3 view = oracle::ConvertAnisotropyProbe(viewTangent);
+            const oracle::ReflectionHemisphereMass mass = oracle::IntegrateReflectionMassStretched(widths, viewTangent);
+            CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+            float64 referenceUpper = mass.Upper;
+            if (viewIndex == 0)
+            {
+                referenceUpper = oracle::EvaluateAnalyticNormalViewAcceptance(widths);
+                CHECK(math::Abs(mass.Upper - referenceUpper) < QUADRATURE_TOLERANCE);
+            }
+            for (usize proposalIndex = 0; proposalIndex < PROPOSAL_COUNT; ++proposalIndex)
+            {
+                const float32 mode = proposalIndex == 0 ? PROPOSAL_MODE_DISK_WARP : PROPOSAL_MODE_SPHERICAL_CAP;
+                probes[cursor] = {
+                    {view.X, view.Y, view.Z, 0},
+                    {0, 0, mode, 0},
+                    {static_cast<float32>(widths.X), static_cast<float32>(widths.Y), -1, 0},
+                };
+                expectedUpper[cursor] = referenceUpper;
+                expectedLower[cursor] = 1 - referenceUpper;
+                ++cursor;
+            }
+        }
+    }
+    REQUIRE(cursor == CASE_COUNT);
+    oracle::RunComputeBufferProbe(ludus::shaders::anisotropic_ggx_probe::Compute(),
+                                  CASE_COUNT,
+                                  {reinterpret_cast<uint8*>(probes.GetData()), sizeof(probes)});
+    for (usize index = 0; index < CASE_COUNT; ++index)
+    {
+        const usize viewIndex = (index / PROPOSAL_COUNT) % VIEW_COUNT;
+        const float64 tolerance = viewIndex == 0 ? NORMAL_ACCEPTANCE_TOLERANCE : OBLIQUE_ACCEPTANCE_TOLERANCE;
+        const float64 accepted = static_cast<float64>(probes[index].WidthsAndResult.Z);
+        const float64 nullFraction = 1 - accepted;
+        CAPTURE(index,
+                viewIndex,
+                probes[index].LightTangent.Z,
+                probes[index].WidthsAndResult.X,
+                probes[index].WidthsAndResult.Y,
+                accepted,
+                nullFraction,
+                expectedUpper[index],
+                expectedLower[index]);
+        CHECK(math::Abs(accepted - expectedUpper[index]) <= tolerance);
+        CHECK(math::Abs(nullFraction - expectedLower[index]) <= tolerance);
+    }
+}

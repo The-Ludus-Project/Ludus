@@ -9,7 +9,6 @@ namespace
 using namespace foundation;
 using namespace internal;
 
-constexpr usize MAX_STYLE_BYTES = usize{64} * 1024;
 constexpr usize MAX_STYLE_SEARCHES = 64;
 constexpr usize MAX_STYLE_FILES = 16;
 
@@ -88,11 +87,14 @@ constexpr usize MAX_STYLE_FILES = 16;
     return true;
 }
 
-[[nodiscard]] Status
-Discover(const filesystem::Directory& root, Array<StyleLayer>& outLayers, FormatStyle& inoutStyle) noexcept
+[[nodiscard]] Status Discover(const filesystem::Directory& root,
+                              Array<StyleLayer>& outLayers,
+                              FormatStyle& inoutStyle,
+                              BorrowedView<const char> draft,
+                              Array<StyleBinding>* outBindingsOrNull) noexcept
 {
     const std::string_view source = inoutStyle.Source.GetView();
-    if (source.empty() == true)
+    if (source.empty() == true && outBindingsOrNull == nullptr)
     {
         return Status::Ready;
     }
@@ -114,10 +116,25 @@ Discover(const filesystem::Directory& root, Array<StyleLayer>& outLayers, Format
                                location,
                                "Shorten the source path or start a fresh Ludus style nearer the source.");
         }
-        const Status read = ReadCandidate(root, probe, bytes, inoutStyle);
-        if (read != Status::Ready)
+        const bool isDraft = outBindingsOrNull != nullptr && inoutStyle.Probes.IsEmpty() == true;
+        if (isDraft == true)
         {
-            return read;
+            if (draft.IsValid() == false || draft.IsEmpty() == true || draft.GetSize() > MAX_STYLE_BYTES)
+            {
+                StyleProperty location;
+                location.Path = probe.Path;
+                return RejectStyle(inoutStyle, location, "Provide a nonempty mapping up to 64 KiB.");
+            }
+            probe.IsPresent = true;
+            probe.Digest = ComputeSha256({reinterpret_cast<const uint8*>(draft.GetDataOrNull()), draft.GetSize()});
+        }
+        else
+        {
+            const Status read = ReadCandidate(root, probe, bytes, inoutStyle);
+            if (read != Status::Ready)
+            {
+                return read;
+            }
         }
         if (inoutStyle.Probes.TryAdd(probe) == false)
         {
@@ -141,10 +158,15 @@ Discover(const filesystem::Directory& root, Array<StyleLayer>& outLayers, Format
             layer.Base.Path = probe.Path;
             layer.Base.Line = 1;
             (void)layer.Base.Key.TryAssign("BasedOnStyle");
-            const std::string_view text =
+            std::string_view text =
                 bytes.IsEmpty() == true
                     ? std::string_view{}
                     : std::string_view(reinterpret_cast<const char*>(bytes.GetData()), bytes.GetSize());
+            if (isDraft == true)
+            {
+                text = {draft.GetDataOrNull(), draft.GetSize()};
+                layer.BindingsOrNull = outBindingsOrNull;
+            }
             const Status parsed = ReadStyleMapping(text, layer, inoutStyle);
             if (parsed != Status::Ready)
             {
@@ -262,10 +284,14 @@ const StyleProperty* FormatStyle::FindOrNull(BorrowedView<const char> key) const
     return nullptr;
 }
 
-Status ResolveFormatStyle(const filesystem::Directory& root,
-                          BorrowedView<const char> source,
-                          ShaderDialect dialect,
-                          FormatStyle& inoutStyle) noexcept
+namespace
+{
+Status Resolve(const filesystem::Directory& root,
+               BorrowedView<const char> source,
+               ShaderDialect dialect,
+               FormatStyle& inoutStyle,
+               BorrowedView<const char> draft,
+               Array<StyleBinding>* outBindingsOrNull) noexcept
 {
     const std::string_view path = source.IsValid() == true && source.IsEmpty() == false
                                       ? std::string_view(source.GetDataOrNull(), source.GetSize())
@@ -283,7 +309,7 @@ Status ResolveFormatStyle(const filesystem::Directory& root,
         candidate.Outcome =
             RejectStyle(candidate, location, "Provide a project-relative backing path without symlinks or '..'.");
     }
-    else if (inoutStyle.Outcome == Status::Ready && dialect == inoutStyle.Dialect &&
+    else if (outBindingsOrNull == nullptr && inoutStyle.Outcome == Status::Ready && dialect == inoutStyle.Dialect &&
              path == inoutStyle.Source.GetView() && IsCurrent(root, inoutStyle) == true)
     {
         return Status::Ready;
@@ -291,7 +317,7 @@ Status ResolveFormatStyle(const filesystem::Directory& root,
     else
     {
         Array<StyleLayer> layers;
-        candidate.Outcome = Discover(root, layers, candidate);
+        candidate.Outcome = Discover(root, layers, candidate, draft, outBindingsOrNull);
         if (candidate.Outcome == Status::Ready)
         {
             candidate.Outcome = ApplyStyleLayers(layers, candidate);
@@ -304,5 +330,25 @@ Status ResolveFormatStyle(const filesystem::Directory& root,
     }
     inoutStyle = static_cast<FormatStyle&&>(candidate);
     return inoutStyle.Outcome;
+}
+} // namespace
+
+Status ResolveFormatStyle(const filesystem::Directory& root,
+                          BorrowedView<const char> source,
+                          ShaderDialect dialect,
+                          FormatStyle& inoutStyle) noexcept
+{
+    return Resolve(root, source, dialect, inoutStyle, {}, nullptr);
+}
+
+Status PreviewFormatStyle(const filesystem::Directory& root,
+                          BorrowedView<const char> source,
+                          ShaderDialect dialect,
+                          BorrowedView<const char> draft,
+                          Array<StyleBinding>& outBindings,
+                          FormatStyle& outStyle) noexcept
+{
+    outBindings.Clear();
+    return Resolve(root, source, dialect, outStyle, draft, &outBindings);
 }
 } // namespace ludus::tooling::shader_language

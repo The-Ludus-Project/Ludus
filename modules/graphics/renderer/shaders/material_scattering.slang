@@ -11,6 +11,10 @@
 // Thanks to Eric Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4), 2018,
 // sections 3–4 and Appendix B, https://jcgt.org/published/0007/04/01/paper.pdf. Stretch and
 // unstretch along the two GGX widths on either side of the visible disk warp.
+// Thanks to Jonathan Dupuy and Anis Benyoub, "Sampling Visible GGX Normals with Spherical Caps",
+// High-Performance Graphics 2023, https://arxiv.org/abs/2306.05044 (Listing 1): sample the same
+// anisotropic visible-normal density without constructing a tangent basis around the stretched view.
+// `samples.x` is the cap height uniform and `samples.y` is the azimuth turn.
 // Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., section 9.3,
 // https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
 // complex-IOR unpolarized Fresnel, matching reference_bsdf.cpp's RGB proxy.
@@ -98,7 +102,24 @@ float3 SampleDirectionalGgxReflection(float2 widths, float3 normalWorld, float4 
     float3 reflectionWorld = NormalizeOrZero((halfWorld * (2.0f * dot(viewWorld, halfWorld))) - viewWorld);
     return (dot(normalWorld, reflectionWorld) > 0.0f) ? reflectionWorld : float3(0.0f);
 }
-#line 102 "material_scattering.lusl"
+#line 103 "material_scattering.lusl"
+float3 SampleDirectionalGgxSphericalCapReflection(float2 widths, float3 normalWorld, float4 tangentWorld, float rotation, float3 viewWorld, float2 samples)
+{
+#line 110 "material_scattering.lusl"
+    float3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float3 bitangentWorld = cross(normalWorld, axisWorld) * ((tangentWorld.w < 0.0f) ? (-1.0f) : 1.0f);
+    float3 viewTangent = ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld);
+    float3 stretchedTangent = NormalizeOrZero(float3(widths * viewTangent.xy, viewTangent.z));
+    float2 azimuth = ComputeUnitAzimuth(samples.y);
+    float capZ = ((1.0f - samples.x) * (1.0f + stretchedTangent.z)) - stretchedTangent.z;
+    float sine = sqrt(max(0.0f, 1.0f - (capZ * capZ)));
+    float3 hemisphereTangent = float3(sine * azimuth.x, sine * azimuth.y, capZ) + stretchedTangent;
+    float3 halfTangent = NormalizeOrZero(float3(widths * hemisphereTangent.xy, max(0.0f, hemisphereTangent.z)));
+    float3 halfWorld = ((axisWorld * halfTangent.x) + (bitangentWorld * halfTangent.y)) + (normalWorld * halfTangent.z);
+    float3 reflectionWorld = NormalizeOrZero((halfWorld * (2.0f * dot(viewWorld, halfWorld))) - viewWorld);
+    return (dot(normalWorld, reflectionWorld) > 0.0f) ? reflectionWorld : float3(0.0f);
+}
+#line 127 "material_scattering.lusl"
 float ComputeConductorFresnel(float cosine, float eta, float extinction)
 {
     if ((eta == 1.0f) && (extinction == 0.0f))
@@ -124,19 +145,19 @@ float3 ComputeConductorFresnelRgb(float cosine, float3 eta, float3 extinction)
 {
     return float3(ComputeConductorFresnel(cosine, eta.x, extinction.x), ComputeConductorFresnel(cosine, eta.y, extinction.y), ComputeConductorFresnel(cosine, eta.z, extinction.z));
 }
-#line 136 "material_scattering.lusl"
+#line 161 "material_scattering.lusl"
 bool IsSmoothConductorModel(MaterialModel model, float alphaU, float alphaV)
 {
     return (model == MaterialModel::Conductor) && (max(alphaU, alphaV) < LUDUS_SMOOTH_INTERFACE_ALPHA);
 }
-#line 141 "material_scattering.lusl"
+#line 166 "material_scattering.lusl"
 struct SmoothConductorSample
 {
     float3 DirectionWorld;
     float3 Weight;
     bool HasSample;
 };
-#line 149 "material_scattering.lusl"
+#line 174 "material_scattering.lusl"
 SmoothConductorSample SampleSmoothConductor(float3 eta, float3 extinction, float3 normalWorld, float3 viewWorld)
 {
     SmoothConductorSample result = LudusMaterialScatteringZero0();
@@ -166,20 +187,20 @@ bool HasRoughConductorLobe(MaterialModel model)
 {
     return (model == MaterialModel::Conductor) || (model == MaterialModel::DiffuseConductorMix);
 }
-#line 179 "material_scattering.lusl"
+#line 204 "material_scattering.lusl"
 bool IsCoatedModel(MaterialModel model)
 {
     return (model == MaterialModel::CoatedDiffuse) || (model == MaterialModel::CoatedConductor);
 }
-#line 184 "material_scattering.lusl"
+#line 209 "material_scattering.lusl"
 float ComputeMaterialAlpha(MaterialModel model, float roughness, float conductorAlpha)
 {
     return (HasRoughConductorLobe(model) == true) ? conductorAlpha : (roughness * roughness);
 }
-#line 190 "material_scattering.lusl"
+#line 215 "material_scattering.lusl"
 float4 EvaluateProjectBrdf(float3 color, float roughness, float3 weights, float3 powers, float viewCosine, float lightCosine)
 {
-#line 193 "material_scattering.lusl"
+#line 218 "material_scattering.lusl"
     float viewLightCosine = min(1.0f, viewCosine * lightCosine);
     float clampedLightCosine = min(1.0f, lightCosine);
     float3 exponents = (1.0f - roughness) * powers;
@@ -189,10 +210,10 @@ float4 EvaluateProjectBrdf(float3 color, float roughness, float3 weights, float3
     float total = (weights.x + weights.y) + weights.z;
     return float4(color * (dot(scales, viewLightPowers) / total), dot(scales, pow(clampedLightCosine, exponents + 1.0f)) / total);
 }
-#line 204 "material_scattering.lusl"
+#line 229 "material_scattering.lusl"
 float3 SampleProjectBrdfDirection(float roughness, float3 weights, float3 powers, float3 normalWorld, float3 viewWorld, float3 samples)
 {
-#line 211 "material_scattering.lusl"
+#line 236 "material_scattering.lusl"
     if (dot(normalWorld, viewWorld) <= 0.0f)
     {
         return float3(0.0f);
@@ -205,7 +226,7 @@ float3 SampleProjectBrdfDirection(float roughness, float3 weights, float3 powers
     float cosine = pow(1.0f - samples.y, 1.0f / (exponent + 2.0f));
     float radius = sqrt(max(0.0f, 1.0f - (cosine * cosine)));
     float angle = (2.0f * PI) * samples.z;
-#line 224 "material_scattering.lusl"
+#line 249 "material_scattering.lusl"
     float PROJECT_BRDF_BASIS_POLE_COSINE = 0.999f;
     float3 poleWorld = (abs(normalWorld.z) < PROJECT_BRDF_BASIS_POLE_COSINE) ? float3(0.0f, 0.0f, 1.0f) : float3(0.0f, 1.0f, 0.0f);
     float3 axisXWorld = NormalizeOrZero(cross(poleWorld, normalWorld));

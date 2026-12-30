@@ -439,4 +439,31 @@ MathStatus TryInverse(const Matrix4& m, Matrix4& out) noexcept
 {
     return TryInverse(m, InversePolicy{}, out);
 }
+MathStatus TryInverseAboutPoint(const Matrix4& m, Vector3 originSource, Matrix4& outToOffset) noexcept
+{
+    if (IsFinite(originSource) == false)
+    {
+        return MathStatus::NonFiniteInput;
+    }
+    // Only the translation column changes. For a camera it cancels to about zero in w, so float32 would lose it.
+    constexpr usize TRANSLATION_COLUMN = 3;
+    const auto moveTranslation = [originSource](float32 x, float32 y, float32 z, float32 translation) noexcept {
+        return static_cast<float32>(static_cast<float64>(x) * static_cast<float64>(originSource.X) +
+                                    static_cast<float64>(y) * static_cast<float64>(originSource.Y) +
+                                    static_cast<float64>(z) * static_cast<float64>(originSource.Z) +
+                                    static_cast<float64>(translation));
+    };
+    const Vector4 xAxis = m.Columns[0];
+    const Vector4 yAxis = m.Columns[1];
+    const Vector4 zAxis = m.Columns[2];
+    const Vector4 translation = m.Columns[TRANSLATION_COLUMN];
+    Matrix4 offsetToDestination = m;
+    offsetToDestination.Columns[TRANSLATION_COLUMN] = {
+        moveTranslation(xAxis.X, yAxis.X, zAxis.X, translation.X),
+        moveTranslation(xAxis.Y, yAxis.Y, zAxis.Y, translation.Y),
+        moveTranslation(xAxis.Z, yAxis.Z, zAxis.Z, translation.Z),
+        moveTranslation(xAxis.W, yAxis.W, zAxis.W, translation.W),
+    };
+    return TryInverse(offsetToDestination, outToOffset);
+}
 } // namespace ludus::foundation::math

@@ -23,6 +23,11 @@ namespace ludus::editor
 /// The default World's built-in virtual detector component identifier.
 [[nodiscard]] QString GetVirtualDetectorComponentId();
 
+/// Stable World and measurement-file identifier for a supported calibration.
+[[nodiscard]] QString GetDetectorResponseName(graphics::renderer::VirtualDetectorResponse response);
+/// Decode a calibration. Returns false for unknown names, leaving outResponse unchanged.
+[[nodiscard]] bool ReadDetectorResponse(const QString& name, graphics::renderer::VirtualDetectorResponse& outResponse);
+
 /// Build the detector of schema-validated component values and its entity's placement.
 /// @param values Component values.
 /// @param placement Transform with positive scales, which multiply the window's width and height.

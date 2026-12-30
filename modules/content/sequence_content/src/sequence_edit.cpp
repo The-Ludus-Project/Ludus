@@ -699,6 +699,42 @@ SequenceContentStatus TryReorderSequenceTrack(uint64 trackId, // NOLINT(bugprone
     return CommitCandidate(candidate, inoutDocument, outError);
 }
 
+SequenceContentStatus TryReplaceSequenceKeys(uint64 trackId,
+                                             foundation::BorrowedView<const SequenceKey> keys,
+                                             SequenceDocument& inoutDocument,
+                                             SequenceContentError& outError) noexcept
+{
+    SequenceDocument candidate;
+    usize trackIndex = 0;
+    const SequenceContentStatus status = MakeTrackCandidate(inoutDocument, trackId, candidate, trackIndex, outError);
+    if (status != SequenceContentStatus::Success)
+    {
+        return status;
+    }
+    const SequenceTrackRecord& track = candidate.Tracks[trackIndex];
+    if (keys.IsValid() == false || keys.GetSize() == 0)
+    {
+        return internal::Fail(outError, SequenceContentStatus::Malformed, "keys");
+    }
+    if (keys.GetSize() > GetSequenceContentLimits().Sampler.MaxKeys)
+    {
+        return internal::Fail(outError, SequenceContentStatus::Limit, "keys");
+    }
+    RemoveKeys(candidate, trackIndex, 0, track.KeyCount);
+    for (const SequenceKey& key : keys)
+    {
+        if (key.Channel != track.Channel)
+        {
+            return internal::Fail(outError, SequenceContentStatus::Malformed, "channel");
+        }
+        if (TryInsertKey(candidate, trackIndex, track.KeyCount, key) == false)
+        {
+            return internal::Fail(outError, SequenceContentStatus::OutOfMemory, "keys");
+        }
+    }
+    return CommitCandidate(candidate, inoutDocument, outError);
+}
+
 SequenceContentStatus TrySetSequenceKey(uint64 trackId,
                                         const SequenceKey& key,
                                         SequenceDocument& inoutDocument,

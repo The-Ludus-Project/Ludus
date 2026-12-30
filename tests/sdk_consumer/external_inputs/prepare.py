@@ -62,11 +62,13 @@ def configuration(name, externals, storage=None):
             'edges': [{'from': source, 'to': destination} for source, destination in edges]}
 
 
-def prepare(source, profiles):
+def prepare(source, profiles, *, knife=False):
     here = Path(__file__).resolve().parent
     fixture = here.parent / 'rg2/native_edge_table'
     # A second external input exceeds the storage buffers that WebGPU guarantees per stage.
     programs = {name: program for name, program in PROGRAMS.items() if name != 'Pair' or 'wgsl' not in profiles}
+    if knife:
+        programs = {'Knife': ('knife', 'MeasureKnife'), 'KnifeImage': ('knife', 'DisplayKnife')}
     shaders = source / 'main_shaders'
     shaders.mkdir(parents=True, exist_ok=True)
     for name in ('closest.slang', 'color.slang', 'depth.slang', 'geometry.slang', 'miss.slang', 'payload.slang'):
@@ -83,6 +85,9 @@ def prepare(source, profiles):
     technique = next(item for item in manifest['techniques'] if item['configuration'] == 'RayTracing')
     for stage in ('ray_generation', 'miss', 'closest_hit'):
         del technique[stage]
+    if knife:
+        technique['scene_interface'] = dict(version=1, scene_query_providers=['TriangleBvh', 'Analytic'],
+                                            surface_queries=1, visibility_queries=9)
     (source / 'main.lushader.json').write_text(json.dumps(manifest, indent=2))
     edges = external_buffer('edges', 'KnifeEdgeData')
     configurations = [configuration('Directions', [edges]),
@@ -90,8 +95,20 @@ def prepare(source, profiles):
     if 'Pair' in programs:
         configurations.append(configuration('Pair', [edges, external_buffer('samples', 'Measurement')]))
     graph = {'version': 2, 'id': 'Main', 'default': 'Directions', 'configurations': configurations}
+    if knife:
+        cells = {'kind': 'Buffer', 'id': 'cells', 'shader_struct': {
+            'source': 'main_shaders/knife_cell.luslh', 'type': 'KnifeCell', 'count': 16384}}
+        shutil.copyfile(here / 'knife_cell.luslh', shaders / 'knife_cell.luslh')
+        measure = configuration('Knife', [edges], cells)
+        for node in measure['nodes']:
+            if node['id'] == 'copy':
+                node['invocation']['work_items'] = cells['shader_struct']['count']
+            elif node['id'] == 'color':
+                node['extent'] = [256, 256]
+        graph.update(default='Knife', configurations=[measure])
     (source / 'main.lurender.json').write_text(json.dumps(graph, indent=2))
 
 
 if __name__ == '__main__':
-    prepare(Path(sys.argv[1]), sys.argv[2:])
+    prepare(Path(sys.argv[1]), sys.argv[2:], knife=False)
+    prepare(Path(sys.argv[1] + '-knife'), sys.argv[2:], knife=True)

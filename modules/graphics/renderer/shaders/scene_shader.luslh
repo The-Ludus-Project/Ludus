@@ -463,6 +463,7 @@ extern slang
     /// Sample a scene light at a position in world metres or at a SurfaceHit.
     /// Pass launch and dimensions for addressed sampling, or omit them to draw from the invocation stream.
     /// Check Incident.HasSample before using the proposal.
+    /// An HDR environment is sampled in proportion to texel luminance.
     SceneLightSample SampleLight(in SceneContext scene,
                                  in float32x3 positionWorld,
                                  in RayLaunch launch,
@@ -489,6 +490,7 @@ extern slang
     float32 EvaluateLightPdfSolidAngle(in SceneContext scene,
                                        in float32x3 receiverPositionWorld,
                                        in SurfaceHit endpoint);
+    /// EvaluateIncidentEnvironmentPdfSolidAngle times the uniform source PMF.
     float32 EvaluateEnvironmentPdfSolidAngle(in SceneContext scene, in float32x3 directionWorld);
     float32 EvaluateLightSelectionPmf(in SceneContext scene, in uint32 lightIndex);
     float32 EvaluateLightSelectionPmf(in SceneContext scene, in uint32 lightIndex, in LightSelectionPolicy policy);
@@ -504,7 +506,10 @@ extern slang
                                                   in float32x2 barycentric,
                                                   in float32x3 positionWorld);
     float32 GetDistantCoherenceWidth(in SceneContext scene, in uint32 lightIndex);
-    float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene);
+    /// Density per steradian with which SampleLight proposes a unit world direction from the environment, excluding
+    /// the source PMF. An HDR map's density is proportional to texel luminance, and a black texel has none. A constant
+    /// or black environment and an Atmosphere sky have the uniform sphere density.
+    float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene, in float32x3 directionWorld);
     float32 SampleUniformFloat01(in RayLaunch launch, in uint32 dimension);
     float32 SampleUniformFloat01(inout RayQueryContext queries);
     uint32 SampleUniformUInt(inout RayQueryContext queries, in uint32 minimumInclusive, in uint32 maximumExclusive);
@@ -1554,12 +1559,15 @@ extern slang
         HalfPlane = 5,
         PlanarMask = 7,
     };
-    /// The boundaries of a screen, a half-plane or planar mask, along local x. Crossing one switches between open and
-    /// opaque; a boundary itself is opaque. "Read a planar mask in a graph" in render-graph-authoring.md owns the contract.
+    /// A screen has either unbounded edges along local Y or directed finite sides. Its rim is opaque.
+    /// See "Read a planar mask in a graph" in render-graph-authoring.md.
     struct ScenePlanarMask
     {
         float32x4 BoundariesLocal;
         uint32 BoundaryCount;
+        uint32 FirstSegmentWord;
+        uint32 SegmentCount;
+        bool IsOccupiedAtInfinity;
         bool IsOpenBelow;
     };
     struct SceneAnalyticSurface
@@ -1578,27 +1586,32 @@ extern slang
     };
     uint32 GetAnalyticSurfaceCount(in SceneContext scene);
     SceneAnalyticSurface GetAnalyticSurface(in SceneContext scene, in uint32 index);
-    /// Version of the screen operations below, now 1.
+    /// Version 2 adds contour membership and finite edges.
     static const uint32 SCENE_PLANAR_MASK_API_VERSION;
-    /// Whether local coordinate x lies in an opening of a screen.
+    /// Whether a point is clear of both the material and its rim, for either screen representation.
+    bool IsSceneScreenOpen(in ScenePlanarMask mask, in float32x2 pointLocal);
+    /// Membership for parallel openings only.
     bool IsScenePlanarMaskOpen(in ScenePlanarMask mask, in float32 x);
-    /// One straight diffraction edge of a screen, without ends. BoundaryId is 2 * opening + end.
+    /// A directed finite side (LengthWorld > 0) or an unbounded edge (LengthWorld == 0).
     struct SceneScreenEdge
     {
         uint32 SurfaceIndex;
         uint32 BoundaryId;
         uint32x2 SourceId;
+        float32 LengthWorld;
         float32 BoundaryLocal;
         float32x3 PointWorld;
         float32x3 TangentWorld;
         float32x3 OpaqueSideWorld;
         bool IsValid;
     };
-    /// Number of diffraction edges of one analytic surface: zero for a sphere, a plane or an index out of range.
+    /// Number of unbounded diffraction edges. Zero for finite contours.
     uint32 GetSceneScreenEdgeCount(in SceneContext scene, in uint32 surfaceIndex);
+    /// Directed side starting at PointWorld. Out-of-range segment indices return an invalid edge.
+    SceneScreenEdge GetSceneContourEdge(in SceneContext scene, in uint32 surfaceIndex, in uint32 segmentIndex);
     SceneScreenEdge GetSceneScreenEdge(in SceneContext scene, in uint32 surfaceIndex, in uint32 edgeIndex);
     /// Whether an opaque part of any screen crosses a segment that leaves the margin MinDistanceWorld out at both ends.
-    /// The screen of owned is skipped only when an end of the segment lies on that edge's line. Charges no query.
+    /// The screen of owned is skipped only when an end of the segment lies on that edge. Charges no query.
     bool IsSceneScreenSegmentBlocked(in SceneContext scene, in Ray segment, in SceneScreenEdge owned);
     /// Bounded distance fields (scene_field.slang), served by the "Field" scene query provider.
     static const uint32 SCENE_REPRESENTATION_FIELD;
@@ -1687,6 +1700,7 @@ extern slang
         uint32x2 LightId;
         float32x3 LightWorld;
         bool IsPlaneWave;
+        bool HasLinearXV1;
         bool IsBlockOnly;
         SceneDetectorStatus Status;
     };
@@ -1709,6 +1723,7 @@ extern slang
         float32x4 CenterFields;
         float32 Power;
         uint32 PowerSamples;
+        float32 Sensitivity;
         uint32 Samples;
         uint32 Flags;
         SceneDetectorStatus Status;
@@ -1717,13 +1732,31 @@ extern slang
     bool TryGetSceneDetector(in SceneContext scene, out SceneDetector outDetector);
     uint32 GetSceneDetectorCellCount(in SceneDetector detector);
     uint32 GetSceneDetectorCellSampleCount(in SceneDetector detector);
+    /// Dimensionless sensitivity at a midpoint. Sample zero gives the cell mean.
+    float32 GetSceneDetectorSensitivity(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
     /// World position of one sample of a cell. Sample 0 is the cell's centre.
     float32x3 GetSceneDetectorSamplePosition(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample);
+    bool HasOmittedDetectorEdges(in uint32 header);
+    /// Select one unique unbounded half-plane or planar mask edge in this scene by its three World vectors.
+    /// Allow 1 micrometre in origin and 0.00001 in each unit axis. Start with zero for each scene.
+    /// Missing, ambiguous or repeated edges fail without changing the mask.
+    bool TrySelectDetectorKnife(in SceneContext scene, in float32x3 originWorld, in float32x3 directionWorld,
+                                in float32x3 coveredDirectionWorld, inout uint32 inoutEdgeMask);
+    /// As MeasureSceneDetectorPoint with a diffraction bit per boundary in surface then local boundary order.
+    /// All screens still block. A measured subset carries LUDUS_DETECTOR_HEADER_OMITTED.
+    SceneDetectorSample MeasureSelectedDetectorPoint(in SceneContext scene,
+                                                     inout RayQueryContext queries,
+                                                     in SceneDetector detector,
+                                                     in float32x3 receiverWorld,
+                                                     in uint32 edgeMask);
     /// The field at a point: the straight path plus one diffraction at each unbounded edge of a half-plane or planar mask.
     SceneDetectorSample MeasureSceneDetectorPoint(in SceneContext scene,
                                                   inout RayQueryContext queries,
                                                   in SceneDetector detector,
                                                   in float32x3 receiverWorld);
+    /// Apply the detector response to a point estimate before AddSceneDetectorSample.
+    void ApplySceneDetectorResponse(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample,
+                                    inout SceneDetectorSample inoutSample);
     /// Measure sample sampleIndex. Launch a buffer-only pass of LUDUS_DETECTOR_MAX_SAMPLES (65536) work items.
     SceneDetectorSample MeasureSceneDetectorSample(in SceneContext scene,
                                                    inout RayQueryContext queries,

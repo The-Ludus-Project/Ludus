@@ -145,6 +145,7 @@ public:
 
     [[nodiscard]] Status Read(std::string_view text) noexcept
     {
+        mStart = text.data();
         mLocation.Path = mLayer.Base.Path;
         Utf8View validated;
         usize offset = 0;
@@ -202,6 +203,7 @@ public:
     }
 
 private:
+    const char* mStart;
     StyleLayer& mLayer;
     FormatStyle& mStyle;
     StyleProperty mLocation;
@@ -299,6 +301,10 @@ private:
             {
                 return reject();
             }
+            if (mLayer.BindingsOrNull != nullptr)
+            {
+                mLayer.BindingsOrNull->GetLast().End = static_cast<usize>(line.data() - mStart) + line.size();
+            }
             return Status::Ready;
         }
         return readPair(line, mLevels[mDepth].Prefix.GetView(), mDepth, false);
@@ -310,7 +316,25 @@ private:
         {
             return reject();
         }
+        const std::string_view mapping = text;
         text = Trim(text.substr(1, text.size() - 2));
+        if (depth == 0 && text.empty() == true && mLayer.BindingsOrNull != nullptr)
+        {
+            // An empty root has no first key to anchor an insertion. Record the space inside its braces.
+            const usize start = static_cast<usize>(mapping.data() - mStart);
+            const StyleBinding root =
+            {
+                .Key = {},
+                .Start = start,
+                .Value = start + 1,
+                .End = start + mapping.size(),
+                .IsFlow = true,
+            };
+            if (mLayer.BindingsOrNull->TryAdd(root) == false)
+            {
+                return Status::OutOfMemory;
+            }
+        }
         while (text.empty() == false)
         {
             const usize comma = FindDelimiter(text, ',');
@@ -362,6 +386,21 @@ private:
                                                           : ReadScalar(value, entry.Property.Value)) == false)
         {
             return reject();
+        }
+        if (mLayer.BindingsOrNull != nullptr)
+        {
+            const StyleBinding binding =
+            {
+                .Key = entry.Property.Key,
+                .Start = static_cast<usize>(pair.data() - mStart),
+                .Value = static_cast<usize>(value.data() - mStart),
+                .End = static_cast<usize>(pair.data() - mStart) + pair.size(),
+                .IsFlow = isFlow,
+            };
+            if (mLayer.BindingsOrNull->TryAdd(binding) == false)
+            {
+                return Status::OutOfMemory;
+            }
         }
         if (mLayer.Entries.TryAdd(entry) == false)
         {

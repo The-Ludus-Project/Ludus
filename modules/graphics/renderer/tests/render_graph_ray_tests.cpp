@@ -12,6 +12,7 @@
 #include "material_program_fixtures.h"
 #include "one_more_vertex_oracle.h"
 #include "recipe_ab_timing.h"
+#include "reference_path_replay.h"
 #include "render_graph_native_edge_table_check.h"
 #include "renderer_composite.h"
 #include "rg2_compute_mixed.h"
@@ -11729,28 +11730,43 @@ void ReadContinuationMean(const PreparedGraph& graph,
 struct ContinuationTiming final
 {
     uint32 Frames = 0;
+    /// Time of the timed kernels, or of the frames after the first on a software adapter.
     float64 GpuNanoseconds = 0;
 };
 
+/// Render until maximumFrames, or until gpuBudgetNanoseconds when that is positive. A software adapter runs kernels on
+/// the CPU and llvmpipe's pass timestamps leave them out, so its time is from each frame's submission to its
+/// completion. The first frame compiles the kernels and is not counted there.
+/// @param room A scene fixture that PreparedGraph accepts.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters): seed, frame limit, then GPU budget
+template <typename Room>
 ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
                                            const PackageLocation& location,
-                                           const CornellBox& room,
+                                           const Room& room,
                                            uint64 seed,
                                            uint32 maximumFrames,
                                            float64 gpuBudgetNanoseconds,
-                                           Array<math::Vector3>& outPixels)
+                                           Array<math::Vector3>& outPixels,
+                                           ExportExtent extent = {})
 // NOLINTEND(bugprone-easily-swappable-parameters)
 {
-    PreparedGraph graph(fixture, location, room, seed);
+    rhi::MeasurementAdapter adapter;
+    REQUIRE(rhi::GetMeasurementAdapter(fixture.Device, adapter) == rhi::RasterStatus::Ready);
+    PreparedGraph graph(fixture, location, room, seed, extent);
     ContinuationTiming result;
     for (uint32 frame = 0; frame < maximumFrames; ++frame)
     {
         REQUIRE(rhi::ArmGpuPassTimings(fixture.Device) == rhi::RasterStatus::Ready);
-        RenderFrame(graph.Graph, fixture);
+        const time::Timestamp beginning = time::Now();
+        RenderFrame(graph.Graph, fixture, extent);
+        const uint64 frameNanoseconds = time::Now().Nanoseconds - beginning.Nanoseconds;
         rhi::GpuPassTimings timings;
         REQUIRE(rhi::GetGpuPassTimings(fixture.Device, timings) == rhi::RasterStatus::Ready);
         REQUIRE(timings.State == rhi::GpuTimingState::Available);
+        if (adapter.Software == true && frame > 0)
+        {
+            result.GpuNanoseconds += static_cast<float64>(frameNanoseconds);
+        }
         // Time only the primary and MIS kernels. The two comparison outputs have their own dispatches.
         constexpr usize MIS_KERNEL = VEACH_GUIBAS_FIRST_SHADE_PASS + VEACH_GUIBAS_MIS;
         usize kernel = 0;
@@ -11759,7 +11775,7 @@ ContinuationTiming RenderTimedContinuation(const GraphGpuFixture& fixture,
             const rhi::GpuPassTiming& pass = timings.Passes[index];
             if (pass.Kind == rhi::GpuPassKind::Compute)
             {
-                if (kernel == 0 || kernel == MIS_KERNEL)
+                if (adapter.Software == false && (kernel == 0 || kernel == MIS_KERNEL))
                 {
                     REQUIRE(pass.Timing.State == rhi::GpuTimingState::Available);
                     result.GpuNanoseconds += pass.Timing.DurationNanoseconds;
@@ -11909,6 +11925,186 @@ TEST_CASE("Measure Veach continuation proposal error at equal samples and GPU ti
         }
         const float64 degreesOfFreedom = static_cast<float64>(SEEDS.GetSize() * (SEEDS.GetSize() - 1));
         WARN("Across-seed linear mean=" << mean << " standard error=" << math::Sqrt(sumSquared / degreesOfFreedom));
+    }
+}
+
+namespace
+{
+/// The sky over a SkylitRoom.
+enum class RoomSky : uint8
+{
+    SunAndSky, ///< A blue gradient with a small sun that holds most of its power.
+    Overcast,  ///< The gradient alone.
+    Constant,  ///< One radiance and no map.
+};
+
+/// The Cornell room without its ceiling and light, open to the sky above and in front.
+struct SkylitRoom final
+{
+    static constexpr uint32 SKY_WIDTH = 256;
+    static constexpr uint32 SKY_HEIGHT = 128;
+    CornellBox Room;
+    Array<math::Vector3> SkyPixels;
+    StaticArray<renderer::RenderGraphMesh, 1>& Meshes = Room.Meshes;
+    StaticArray<renderer::RenderGraphItem, 1>& Items = Room.Items;
+    StaticArray<renderer::ViewDescription, 1>& Cameras = Room.Cameras;
+    renderer::SceneShaderInputs& Inputs = Room.Inputs;
+
+    explicit SkylitRoom(RoomSky sky)
+    {
+        constexpr usize QUAD_INDICES = 6;
+        constexpr usize KEPT_QUAD_COUNT = 5;
+        // Floor, back, left and right walls, and the block.
+        constexpr StaticArray<uint32, KEPT_QUAD_COUNT> KEPT_QUADS{{0, 2, 3, 4, 6}};
+        for (usize quad = 0; quad < KEPT_QUAD_COUNT; ++quad)
+        {
+            for (usize index = 0; index < QUAD_INDICES; ++index)
+            {
+                Room.Indices[quad * QUAD_INDICES + index] = Room.Indices[KEPT_QUADS[quad] * QUAD_INDICES + index];
+            }
+            Room.Slots[quad * 2] = CORNELL_QUAD_MATERIALS[KEPT_QUADS[quad]];
+            Room.Slots[quad * 2 + 1] = CORNELL_QUAD_MATERIALS[KEPT_QUADS[quad]];
+        }
+        Meshes[0].Geometry.IndexCount = KEPT_QUAD_COUNT * QUAD_INDICES;
+        Meshes[0].MaterialSlots = {Room.Slots.GetData(), KEPT_QUAD_COUNT * 2};
+        Room.Materials[CORNELL_LIGHT].Emission = {0, 0, 0};
+        constexpr math::Vector3 ZENITH_RADIANCE{.3F, .45F, .8F};
+        constexpr math::Vector3 GROUND_RADIANCE{.15F, .13F, .1F};
+        if (sky == RoomSky::Constant)
+        {
+            Inputs.Environment = ZENITH_RADIANCE;
+            return;
+        }
+        REQUIRE(SkyPixels.TryResize(usize{SKY_WIDTH} * SKY_HEIGHT) == true);
+        for (usize texel = 0; texel < SkyPixels.GetSize(); ++texel)
+        {
+            const usize row = texel / SKY_WIDTH;
+            const float32 height = 1 - 2 * static_cast<float32>(row) / SKY_HEIGHT;
+            SkyPixels[texel] = height > 0 ? ZENITH_RADIANCE * (1 + (1 - height)) : GROUND_RADIANCE;
+        }
+        if (sky == RoomSky::SunAndSky)
+        {
+            // Two by two texels, about 0.0017 sr, 45 degrees up in front of the room and to its left.
+            constexpr usize SUN_COLUMN = 80;
+            constexpr usize SUN_ROW = 31;
+            constexpr math::Vector3 SUN_RADIANCE{1800, 1600, 1300};
+            for (usize texel = 0; texel < 4; ++texel)
+            {
+                SkyPixels[(SUN_ROW + texel / 2) * SKY_WIDTH + SUN_COLUMN + texel % 2] = SUN_RADIANCE;
+            }
+        }
+        Inputs.Environment = {1, 1, 1};
+        Inputs.EnvironmentWidth = SKY_WIDTH;
+        Inputs.EnvironmentHeight = SKY_HEIGHT;
+        Inputs.EnvironmentPixels = {SkyPixels.GetData(), SkyPixels.GetSize()};
+    }
+    SkylitRoom(const SkylitRoom&) = delete;
+    SkylitRoom& operator=(const SkylitRoom&) = delete;
+};
+
+float64 ComputeRadianceRootMeanSquareError(const Array<math::Vector3>& pixels, const Array<math::Vector3>& reference)
+{
+    REQUIRE(pixels.GetSize() == reference.GetSize());
+    float64 squares = 0;
+    for (usize pixel = 0; pixel < pixels.GetSize(); ++pixel)
+    {
+        const math::Vector3 error = pixels[pixel] - reference[pixel];
+        squares += static_cast<float64>(math::Dot(error, error));
+    }
+    constexpr float64 CHANNELS = 3;
+    return math::Sqrt(squares / (static_cast<float64>(pixels.GetSize()) * CHANNELS));
+}
+
+/// Write binary32 linear RGB, top row first, as <directory>/<name>.rgb32f when directoryOrNull names one.
+void WriteLinearImage(const char* directoryOrNull, const std::string& name, const Array<math::Vector3>& pixels)
+{
+    if (directoryOrNull == nullptr)
+    {
+        return;
+    }
+    const std::string path = std::string(directoryOrNull) + '/' + name + ".rgb32f";
+    std::FILE* fileOrNull = std::fopen(path.c_str(), "wb");
+    REQUIRE(fileOrNull != nullptr);
+    CHECK(std::fwrite(pixels.GetData(), sizeof(math::Vector3), pixels.GetSize(), fileOrNull) == pixels.GetSize());
+    CHECK(std::fclose(fileOrNull) == 0);
+}
+} // namespace
+
+// Issue 3278: the environment proposal's error in the compute ray tracing template's ComputeBvh configuration, against
+// the same template cooked from an earlier SDK revision. LUDUS_ENVIRONMENT_SAMPLING_BASELINE names the directory that
+// holds that revision's rg2_compute_ray_tracing_bvh_template.lurgrt; LUDUS_ENVIRONMENT_SAMPLING_IMAGES optionally names
+// one for the linear images. As in the Veach and Guibas template, the first kernel traces and the second shades.
+// Method and recorded results: docs/development/render-graph-authoring.md, "Sample the environment".
+TEST_CASE("Measure the environment proposal's error against an earlier template at equal samples and GPU time",
+          "[.environment-sampling-benchmark]")
+{
+    const char* baselineOrNull = std::getenv("LUDUS_ENVIRONMENT_SAMPLING_BASELINE");
+    if (baselineOrNull == nullptr)
+    {
+        SKIP("LUDUS_ENVIRONMENT_SAMPLING_BASELINE names no earlier package");
+    }
+    const char* imagesOrNull = std::getenv("LUDUS_ENVIRONMENT_SAMPLING_IMAGES");
+    const PackageLocation current{LUDUS_RG3_COMPUTE_RAY_TRACING_BVH_TEMPLATE_DIRECTORY,
+                                  "rg2_compute_ray_tracing_bvh_template.lurgrt"};
+    const PackageLocation baseline{baselineOrNull, current.File};
+    const GraphGpuFixture fixture(true, false);
+    rhi::MeasurementAdapter adapter;
+    REQUIRE(rhi::GetMeasurementAdapter(fixture.Device, adapter) == rhi::RasterStatus::Ready);
+    constexpr uint64 REFERENCE_SEED = 327800;
+    constexpr StaticArray<uint64, 4> SEEDS{{327801, 327802, 327803, 327804}};
+    // The kernels outweigh the rest of the frame at this size, with the camera's aspect ratio.
+    constexpr uint32 EXTENT_SCALE = 4;
+    constexpr ExportExtent EXTENT{ .Width = WIDTH * EXTENT_SCALE, .Height = HEIGHT * EXTENT_SCALE };
+    constexpr uint32 FRAME_COUNT = 64;
+    constexpr uint32 REFERENCE_FRAMES = 4096;
+    constexpr uint32 MAXIMUM_MATCHED_FRAMES = 512;
+
+    SECTION("a constant environment keeps every pixel")
+    {
+        const SkylitRoom room(RoomSky::Constant);
+        Array<math::Vector3> before;
+        Array<math::Vector3> after;
+        static_cast<void>(RenderTimedContinuation(fixture, baseline, room, SEEDS[0], FRAME_COUNT, 0, before, EXTENT));
+        static_cast<void>(RenderTimedContinuation(fixture, current, room, SEEDS[0], FRAME_COUNT, 0, after, EXTENT));
+        REQUIRE(before.GetSize() == after.GetSize());
+        CHECK(std::memcmp(before.GetData(), after.GetData(), before.GetSize() * sizeof(math::Vector3)) == 0);
+    }
+    SECTION("HDR environments")
+    {
+        const RoomSky sky = GENERATE(RoomSky::SunAndSky, RoomSky::Overcast);
+        const std::string name = sky == RoomSky::SunAndSky ? "sun-and-sky" : "overcast";
+        const SkylitRoom room(sky);
+        Array<math::Vector3> reference;
+        static_cast<void>(
+            RenderTimedContinuation(fixture, current, room, REFERENCE_SEED, REFERENCE_FRAMES, 0, reference, EXTENT));
+        WriteLinearImage(imagesOrNull, name + "-reference", reference);
+        for (const uint64 seed : SEEDS)
+        {
+            Array<math::Vector3> pixels;
+            const ContinuationTiming before =
+                RenderTimedContinuation(fixture, baseline, room, seed, FRAME_COUNT, 0, pixels, EXTENT);
+            const float64 beforeError = ComputeRadianceRootMeanSquareError(pixels, reference);
+            WriteLinearImage(seed == SEEDS[0] ? imagesOrNull : nullptr, name + "-before", pixels);
+            const ContinuationTiming after =
+                RenderTimedContinuation(fixture, current, room, seed, FRAME_COUNT, 0, pixels, EXTENT);
+            const float64 afterError = ComputeRadianceRootMeanSquareError(pixels, reference);
+            WriteLinearImage(seed == SEEDS[0] ? imagesOrNull : nullptr, name + "-after", pixels);
+            const ContinuationTiming matched = RenderTimedContinuation(fixture,
+                                                                       current,
+                                                                       room,
+                                                                       seed,
+                                                                       MAXIMUM_MATCHED_FRAMES,
+                                                                       before.GpuNanoseconds,
+                                                                       pixels,
+                                                                       EXTENT);
+            WARN(adapter.Name << ", " << name << ", " << EXTENT.Width << 'x' << EXTENT.Height << ", seed " << seed
+                              << ": linear RMSE before " << beforeError << " (" << before.Frames << " spp, "
+                              << before.GpuNanoseconds << " ns), after at equal samples " << afterError << " ("
+                              << after.GpuNanoseconds << " ns), after at equal GPU time "
+                              << ComputeRadianceRootMeanSquareError(pixels, reference) << " (" << matched.Frames
+                              << " spp, " << matched.GpuNanoseconds << " ns); reference " << REFERENCE_FRAMES
+                              << " spp");
+        }
     }
 }
 
@@ -13791,44 +13987,7 @@ math::Vector3 ComputeConditionalOracleMean(const CornellBox& room,
     {
         for (uint32 sample = 0; sample < SAMPLE_COUNT; ++sample)
         {
-            internal::ReferencePath path;
-            path.Pixel = pixel;
-            path.Sample = sample;
-            renderer::ReferenceCaptureInfo diagnostics;
-            REQUIRE(internal::GenerateReferencePrimary(*oracle, path, path.Ray) == rhi::RasterStatus::Ready);
-            while (path.IsActive == true)
-            {
-                rhi::RayResult hit;
-                REQUIRE(internal::TraceReferenceOracle(oracle->Scene, path.Ray, hit) == rhi::RasterStatus::Ready);
-                const rhi::RasterStatus prepared = internal::PrepareReferenceVertex(*oracle, diagnostics, path, hit);
-                INFO("CPU pixel " << pixel << ", sample " << sample << ", depth " << path.Depth << ", reason "
-                                  << static_cast<uint32>(diagnostics.Failure));
-                REQUIRE(prepared == rhi::RasterStatus::Ready);
-                for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
-                {
-                    rhi::RayResult visibility;
-                    REQUIRE(internal::TraceReferenceOracle(oracle->Scene, path.Shadows[shadow], visibility) ==
-                            rhi::RasterStatus::Ready);
-                    if (visibility.Hit == 0)
-                    {
-                        if (path.DirectDepth == 0)
-                        {
-                            path.Direct = path.Direct + path.PendingDirects[shadow];
-                        }
-                        else
-                        {
-                            path.Indirect = path.Indirect + path.PendingDirects[shadow];
-                        }
-                    }
-                }
-                if (path.HasNext == false)
-                {
-                    break;
-                }
-                path.Ray = path.Next;
-            }
-            REQUIRE(diagnostics.InvalidContributions == 0);
-            sum.Add(path.Emission + path.Direct + path.Indirect);
+            sum.Add(testing::TraceReferenceRadiance(*oracle, pixel, sample));
         }
     }
     return sum.Value / static_cast<float32>(WIDTH * HEIGHT * SAMPLE_COUNT);

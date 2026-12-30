@@ -423,7 +423,8 @@ TEST_CASE("Coated conductors store a coat and a conductor alpha in LUSCN v15 and
     CHECK(format::IsSupportedVersion(format::VERSION_23) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_24) == true);
     CHECK(format::IsSupportedVersion(format::VERSION_25) == true);
-    CHECK(format::IsSupportedVersion(format::VERSION_25 + 1) == false);
+    CHECK(format::IsSupportedVersion(format::VERSION_26) == true);
+    CHECK(format::IsSupportedVersion(format::VERSION_26 + 1) == false);
     CHECK(format::HasFoliage(format::VERSION_23) == false);
     CHECK(format::HasFoliage(format::VERSION_24) == true);
     CHECK(format::HasTerrainLayerMaps(format::VERSION_21) == false);

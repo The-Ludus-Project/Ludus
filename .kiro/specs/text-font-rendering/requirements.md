@@ -73,7 +73,8 @@ drawing shall use the same face size, load flags, and shaped positions.
 Support scalable monochrome-outline TTF/OTF, with an explicit collection face
 index. Missing characters shall produce that face's `.notdef` glyph and a
 missing-glyph diagnostic. Failure to rasterize `.notdef` shall be an explicit
-failure. No automatic fallback search is implied. Variable-axis selection,
+failure. No automatic fallback search is implied. A face index may name one of a
+variable font's predefined instances. Arbitrary variable-axis selection,
 synthetic styles, bitmap-only fonts, color emoji/COLR/SVG, and WOFF are outside
 this milestone; never interpret color pixels as R8 coverage.
 

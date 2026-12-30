@@ -70,6 +70,9 @@ constexpr usize FINGERPRINT_LUMINAIRE_BYTES = sizeof(uint64) + 15 * sizeof(float
 constexpr usize FINGERPRINT_ANALYTIC_COLUMNS = 4;
 constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     sizeof(uint64) + 2 * sizeof(uint32) + FINGERPRINT_ANALYTIC_COLUMNS * FINGERPRINT_VECTOR_BYTES;
+// The existing interval masks use 0 and 1 for opaque and open below the first boundary.
+constexpr uint32 FINGERPRINT_PERFORATED_PLANE = 2;
+constexpr uint32 FINGERPRINT_FINITE_PLATE = 3;
 // A planar mask appends its canonical boundaries: their count, whether it is open below them, and their positions.
 [[nodiscard]] usize GetMaskFingerprintBytes(const Array<internal::ReferenceAnalyticSurface>& surfaces) noexcept
 {
@@ -78,8 +81,12 @@ constexpr usize FINGERPRINT_ANALYTIC_BYTES =
     {
         if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
         {
-            bytes += 2 * sizeof(uint32) +
-                     content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask).Count * sizeof(float32);
+            const PlanarMask& mask = analytic.Surface.Mask;
+            constexpr usize SEGMENT_BYTES = sizeof(float32) * 2 * 2;
+            bytes +=
+                2 * sizeof(uint32) +
+                (mask.SegmentCount != 0 ? mask.SegmentCount * SEGMENT_BYTES
+                                        : content::scene_format::GetPlanarMaskBoundaries(mask).Count * sizeof(float32));
         }
     }
     return bytes;
@@ -194,6 +201,10 @@ Status PrepareReferenceCompute(ReferenceJob& inoutJob, usize cpuRemaining, usize
     if (inoutJob.Description.MaterialProfile == ReferenceMaterialProfile::MultipleScatteringGgx)
     {
         uniform.Sampling[2] |= LUDUS_REFERENCE_MULTIPLE_SCATTERING_FLAG;
+    }
+    if (inoutJob.Description.VisibleNormalProposal == ReferenceVisibleNormalProposal::SphericalCap)
+    {
+        uniform.Sampling[2] |= LUDUS_REFERENCE_SPHERICAL_CAP_VNDF_FLAG;
     }
     if (inoutJob.Description.OpticalConnection == ReferenceOpticalConnection::UtdEdgeDiffraction)
     {
@@ -523,11 +534,11 @@ bool SameReferenceIntegral(const ReferenceJob& a,
         d.SecondaryDistance != b.SecondaryDistance || d.Environment != b.Environment ||
         a.EnvironmentOrNull != Access::GetEnvironment(b.EnvironmentTextureOrNull) || d.TextureMip != b.TextureMip ||
         d.Seed != b.Seed || d.CenterRays != b.CenterRays || d.Lens != b.Lens || d.LightSampling != b.LightSampling ||
-        d.MaterialProfile != b.MaterialProfile || d.OpticalWavelengthWorld != b.OpticalWavelengthWorld ||
-        d.OpticalConnection != b.OpticalConnection || d.OpticalSpectrum != b.OpticalSpectrum ||
-        d.OpticalPathSampling != b.OpticalPathSampling || d.OpticalLightSampling != b.OpticalLightSampling ||
-        d.OpticalPolarization != b.OpticalPolarization || d.HasOpticalAnalyzer != b.HasOpticalAnalyzer ||
-        d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
+        d.MaterialProfile != b.MaterialProfile || d.VisibleNormalProposal != b.VisibleNormalProposal ||
+        d.OpticalWavelengthWorld != b.OpticalWavelengthWorld || d.OpticalConnection != b.OpticalConnection ||
+        d.OpticalSpectrum != b.OpticalSpectrum || d.OpticalPathSampling != b.OpticalPathSampling ||
+        d.OpticalLightSampling != b.OpticalLightSampling || d.OpticalPolarization != b.OpticalPolarization ||
+        d.HasOpticalAnalyzer != b.HasOpticalAnalyzer || d.HasOpticalLightPolarizer != b.HasOpticalLightPolarizer ||
         d.OpticalAnalyzerAxisWorld != b.OpticalAnalyzerAxisWorld ||
         d.OpticalLightPolarizerAxisWorld != b.OpticalLightPolarizerAxisWorld ||
         d.OpticalEdgeBoundary != b.OpticalEdgeBoundary ||
@@ -630,6 +641,11 @@ Status ValidateReferenceDescription(const ReferenceCaptureDescription& d, LightS
     }
     if (d.MaterialProfile != ReferenceMaterialProfile::SingleScattering &&
         d.MaterialProfile != ReferenceMaterialProfile::MultipleScatteringGgx)
+    {
+        return Status::InvalidDescription;
+    }
+    if (d.VisibleNormalProposal != ReferenceVisibleNormalProposal::DiskWarp &&
+        d.VisibleNormalProposal != ReferenceVisibleNormalProposal::SphericalCap)
     {
         return Status::InvalidDescription;
     }
@@ -1024,6 +1040,21 @@ bool ReferenceFingerprint(ReferenceJob& inoutJob, usize budget, SceneShaderDiagn
         vector(analytic.Surface.ShapeToWorld.Translation);
         if (analytic.Surface.Kind == AnalyticSurfaceKind::PlanarMask)
         {
+            const PlanarMask& mask = analytic.Surface.Mask;
+            if (mask.SegmentCount != 0)
+            {
+                word(mask.SegmentCount);
+                word(mask.IsOccupiedAtInfinity == true ? FINGERPRINT_PERFORATED_PLANE : FINGERPRINT_FINITE_PLATE);
+                for (uint32 index = 0; index < mask.SegmentCount; ++index)
+                {
+                    const content::scene_format::PlanarMaskSegment& edge = mask.Segments[index];
+                    scalar(edge.BeginU);
+                    scalar(edge.BeginV);
+                    scalar(edge.EndU);
+                    scalar(edge.EndV);
+                }
+                continue;
+            }
             const content::scene_format::PlanarMaskBoundaries boundaries =
                 content::scene_format::GetPlanarMaskBoundaries(analytic.Surface.Mask);
             word(boundaries.Count);
@@ -2056,6 +2087,7 @@ Status Renderer::State::BuildReferenceJob(usize snapshotSlot,
     job->Info.Traversal = Reference->Options.Traversal;
     job->Info.LightSampling = description.LightSampling;
     job->Info.MaterialProfile = description.MaterialProfile;
+    job->Info.VisibleNormalProposal = description.VisibleNormalProposal;
     job->Info.SamplerVersion = internal::GetReferenceSamplerVersion(description.LightSampling);
     job->Info.Seed = description.Seed;
     job->Info.Width = description.Width;

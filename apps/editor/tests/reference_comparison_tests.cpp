@@ -4,6 +4,7 @@
 #include "internal/viewport_graph_capture.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_reference_capture.h"
+#include "internal/virtual_camera.h"
 #include "viewport_fixture.h"
 
 #include <ludus/foundation/base/types.h>
@@ -12,6 +13,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/gameplay/camera/camera.hpp>
 
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/rhi.h>
@@ -492,6 +494,56 @@ TEST_CASE("Comparison rejects mismatched extents and depth outputs", "[editor][r
     CHECK(Compare(reference, depth, comparison, difference, error) == false);
     CHECK(error.contains(QStringLiteral("depth")) == true);
     CHECK(difference.isNull() == true);
+}
+
+TEST_CASE("Virtual Camera presents the next replay pose through the same private raster graph",
+          "[editor][virtual-camera][gpu]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] The replay monitor requires a raster device.");
+    }
+    QTemporaryDir root;
+    REQUIRE(root.isValid() == true);
+    RenderScene scene;
+    tests::MakeLitScene(root.path(), scene);
+    ViewportRasterSource source;
+    source.PackagePath = QStringLiteral(LUDUS_EDITOR_FORWARD_GRAPH_FIXTURE);
+    ViewportRasterCapture raster;
+    QSize extent;
+    QString error;
+    REQUIRE(raster.Load(device.Device, device.Surface, source, QSize(160, 90), extent, error) == true);
+    raster.EnableContinuousPresentation();
+    ludus::gameplay::camera::CameraSample primary;
+    primary.Pose.Position = {0, 0, 4};
+    primary.Lens.Projection = ludus::gameplay::camera::CameraProjection::PerspectiveInfinite;
+    primary.Lens.NearPlane = 0.1F;
+    VirtualCameraReplay replay;
+    REQUIRE(replay.Start(primary, 1) == true);
+    renderer::ViewDescription view;
+    const auto waitForImage = [&raster, extent]() {
+        QElapsedTimer timer;
+        timer.start();
+        while (raster.Service() == ViewportRasterPhase::Rendering && timer.elapsed() < CAPTURE_TIMEOUT_MILLISECONDS)
+        {
+            QThread::usleep(POLL_MICROSECONDS);
+        }
+        INFO(raster.GetError().toStdString());
+        REQUIRE(raster.GetPhase() == ViewportRasterPhase::Complete);
+        REQUIRE(raster.GetImage().size() == extent);
+    };
+    REQUIRE(replay.Prepare(scene, extent, 0, view, error) == true);
+    REQUIRE(raster.Begin(scene, view, error) == true);
+    waitForImage();
+    const QImage first = raster.GetImage();
+    REQUIRE(replay.Prepare(scene, extent, 2000000, view, error) == true);
+    REQUIRE(raster.AdvanceCamera(view) == true);
+    CHECK(raster.GetImage() == first);
+    waitForImage();
+    CHECK(raster.GetImage() != first);
+    raster.Release();
+    CHECK(raster.AdvanceCamera(view) == false);
 }
 
 TEST_CASE("The viewport's forward-lit graph is captured and compared with a reference at its extent",

@@ -121,8 +121,8 @@ Inspector and Timing as dockable tool windows
 ([GUI systems](editor-gui-systems.md#visual-studio-style-shell-on-qt-docking)).
 The Window menu shows or hides every tool window and resets the layout. Toolbars
 reuse menu action objects.
-The target compact contextual strip uses the same command catalogue as menus/shortcuts so capability gating
-cannot disagree; unsupported browser actions do not occupy a permanent row.
+The compact toolbar row stays the same on every document tab and uses the same command catalogue as
+menus/shortcuts so capability gating cannot disagree; unsupported browser actions do not occupy a permanent row.
 A status area exposes workflow state. User layout is versioned, size-bounded, and saved on accepted close;
 missing, oversized, or incompatible settings fall back to a useful default.
 Only locally generated layout blobs are eligible; project files cannot supply

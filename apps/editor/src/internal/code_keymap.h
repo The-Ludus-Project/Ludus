@@ -33,8 +33,7 @@ struct CodeKeymapBinding final
 };
 
 /// One detected collision: two command ids bound to the same key in the resolved
-/// keymap. Both ids are reported so the first-use choice and the settings UI can
-/// name them.
+/// keymap. Both ids are reported so a conflict message can name them.
 struct CodeKeymapConflict final
 {
     QString Shortcut;
@@ -53,22 +52,19 @@ class CodeKeymap final
 public:
     /// Construct with the built-in bindings for both profiles and the stored user
     /// overrides and active profile (QSettings). A fresh install has no stored
-    /// profile; HasStoredProfile is then false so the shell offers the first-use
-    /// choice, and the active profile is the default (Ludus) until chosen.
+    /// profile and uses Ludus until the user chooses another profile in Options.
     CodeKeymap();
 
     [[nodiscard]] CodeKeymapProfile GetActiveProfile() const noexcept
     {
         return mActiveProfile;
     }
-    /// Whether a profile was ever chosen and stored; false on a fresh install, so
-    /// the shell shows the first-use choice once.
+    /// Whether a profile was ever chosen and stored; false on a fresh install.
     [[nodiscard]] bool HasStoredProfile() const noexcept
     {
         return mHasStoredProfile;
     }
-    /// Set and persist the active profile (the first-use choice or a settings
-    /// change). Marks the profile as stored.
+    /// Set and persist the active profile. Marks the profile as stored.
     void SetActiveProfile(CodeKeymapProfile profile);
 
     /// Override one command's binding for the active profile and persist it, or

@@ -59,16 +59,38 @@ def view_path(root, relative, is_directory=False):
     return path
 
 
-class Output:
-    """A selected output and the data verified with its native capture."""
+class Bundle:
+    """Verified producer attachments shared by SDK outputs and Editor viewport stills."""
 
-    def __init__(self, bundle, name):
+    def __init__(self, bundle):
         self.bundle = bundle
-        self.name = name
         self.capture = capture.verify(bundle)
         raw, receipt = capture.load_document(bundle / capture.RECEIPT_NAME)
         require(capture.digest(raw) == self.capture['producerReceiptSha256'], 'Producer receipt changed during review.')
         self.files = {entry['path']: entry for entry in receipt['files']}
+
+    def file(self, name, kind):
+        require(type(name) is str and name in self.files and self.files[name]['kind'] == kind,
+                f'Missing verified {kind} attachment {name!r}. Recover it from the original capture.')
+        return capture.evidence_path(self.bundle / 'evidence', name)
+
+    def read_pixels(self, name, kind, size):
+        data = take_file(self.file(name, kind), size)
+        require(capture.digest(data) == self.files[name]['sha256'], f'{name} changed during review.')
+        return data
+
+    def read_document(self, name, kind):
+        data, parsed = capture.load_document(self.file(name, kind))
+        require(capture.digest(data) == self.files[name]['sha256'], f'{name} changed during review.')
+        return parsed
+
+
+class Output(Bundle):
+    """A selected output and the data verified with its native capture."""
+
+    def __init__(self, bundle, name):
+        super().__init__(bundle)
+        self.name = name
         self.metadata = self.read_document(name, 'output')
         check_format(self.metadata, OUTPUT_FORMAT)
         self.sha256 = self.files[name]['sha256']
@@ -90,26 +112,11 @@ class Output:
         self.display = self.read_pixels(self.metadata.get('display'), 'output', self.width * self.height * 3)
         self.linear = self.read_linear(self.metadata.get('linear'), 'output')
 
-    def file(self, name, kind):
-        require(type(name) is str and name in self.files and self.files[name]['kind'] == kind,
-                f'Missing verified {kind} attachment {name!r}. Recover it from the original capture.')
-        return capture.evidence_path(self.bundle / 'evidence', name)
-
     def read_linear(self, name, kind):
         values = struct.unpack(f'<{self.width * self.height}f',
                                self.read_pixels(name, kind, self.width * self.height * 4))
         require(all(not math.isinf(value) for value in values), 'Linear output contains infinite samples.')
         return values
-
-    def read_pixels(self, name, kind, size):
-        data = take_file(self.file(name, kind), size)
-        require(capture.digest(data) == self.files[name]['sha256'], f'{name} changed during review.')
-        return data
-
-    def read_document(self, name, kind):
-        data, parsed = capture.load_document(self.file(name, kind))
-        require(capture.digest(data) == self.files[name]['sha256'], f'{name} changed during review.')
-        return parsed
 
     def reference(self, bundle_name):
         capture.relative_path(bundle_name)

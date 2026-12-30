@@ -1,6 +1,6 @@
 #pragma once
 
-// Checked prelude of every CPU render-graph kernel. The CPU builder (render_graph_cpu.py) force-includes this file
+// Checked prelude of every CPU render-graph kernel. The CPU builder (render_graph_cpu.py) includes this file
 // before Slang's generated C++, whose bound-check macros are otherwise empty: an index outside a buffer, a raw
 // buffer or a fixed array records a failure on the calling thread and reads or writes element zero instead. The
 // host collects the failures after each group range and never publishes the outputs of a failed dispatch.

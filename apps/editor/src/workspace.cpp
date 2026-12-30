@@ -57,6 +57,8 @@ const char* ResultCodeName(ResultCode code) noexcept
             return "Superseded";
         case ResultCode::GraphUnavailable:
             return "GraphUnavailable";
+        case ResultCode::ReleaseEngineMissing:
+            return "ReleaseEngineMissing";
         case ResultCode::CleanupUnknown:
             return "CleanupUnknown";
     }

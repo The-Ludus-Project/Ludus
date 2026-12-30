@@ -107,7 +107,7 @@ void FindingCollector::Append(const PackFindings& findings, std::string_view sou
     for (const PackFinding& finding : findings.Items)
     {
         const bool hasPack = finding.Pack.IsEmpty() == false;
-        mPack = finding.Pack;
+        mPack = hasPack == true ? finding.Pack : owner;
         add(finding.Code,
             finding.IsBlocking,
             {hasPack == true ? std::string_view() : source, hasPack == true ? "" : ": ", finding.Binding},
@@ -187,6 +187,8 @@ std::string_view GetPackFindingCodeName(PackFindingCode code) noexcept
             return "MissingReference";
         case PackFindingCode::IncompatibleAsset:
             return "IncompatibleAsset";
+        case PackFindingCode::IncompatibleConnector:
+            return "IncompatibleConnector";
         case PackFindingCode::CorruptAsset:
             return "CorruptAsset";
         case PackFindingCode::ProjectConflict:

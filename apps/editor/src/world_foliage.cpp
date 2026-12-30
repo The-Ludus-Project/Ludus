@@ -147,9 +147,10 @@ ReadLayer(const QJsonValue& value, math::Vector2 halfExtentMesh, WorldFoliageLay
     if (ReadInteger(saved.value(SPECIES_FIELD), 1, std::numeric_limits<uint32>::max(), outLayer.SpeciesKey) == false ||
         FindWorldFoliageSpeciesOrNull(outLayer.SpeciesKey) == nullptr)
     {
-        outError = QStringLiteral("This editor has no plant species %1. Open the World in a newer editor, or undo the "
-                                  "change that added the layer.")
-                       .arg(saved.value(SPECIES_FIELD).toVariant().toString());
+        outError = QStringLiteral("This editor has no plant species %1 for layer %2 on any patch. Open the World in a "
+                                  "newer editor, or undo the change that added the layer.")
+                       .arg(saved.value(SPECIES_FIELD).toVariant().toString())
+                       .arg(saved.value(ID_FIELD).toVariant().toString());
         return false;
     }
     if (saved.size() != LAYER_FIELDS ||

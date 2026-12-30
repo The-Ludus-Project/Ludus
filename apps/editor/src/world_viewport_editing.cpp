@@ -8,10 +8,12 @@
 #include "internal/viewport_object_interaction.h"
 #include "internal/world_camera.h"
 #include "internal/world_camera_panel.h"
+#include "internal/world_planar_screen.h"
 #include "internal/world_play_behavior.h"
 #include "internal/world_probe_volume.h"
 #include "internal/world_renderable.h"
 #include "internal/world_sequence_timeline.h"
+#include "internal/world_strip_panel.h"
 #include "internal/world_visibility.h"
 #include "internal/world_voxel_panel.h"
 #include "internal/world_workspace.h"
@@ -89,6 +91,16 @@ void WorldWorkspace::bindViewportInteraction()
         viewport->EnableWorldContextMenu();
         connect(viewport, &PreviewViewport::WorldContextMenuRequested, this, &WorldWorkspace::showEntityMenu);
         ViewportObjectInteraction& interaction = viewport->GetObjectInteraction();
+        connect(&interaction,
+                &ViewportObjectInteraction::StripCommitted,
+                this,
+                [this](const QString& id, const QJsonObject& screen) { commitStrip(id, screen, mStripSelection.Id); });
+        connect(&interaction, &ViewportObjectInteraction::BoundarySelected, this, [this](const QString& key) {
+            if (mStripPanelOrNull != nullptr)
+            {
+                mStripPanelOrNull->SelectBoundary(key);
+            }
+        });
         connect(&interaction,
                 &ViewportObjectInteraction::PlacementGestureChanged,
                 this,
@@ -462,6 +474,90 @@ void WorldWorkspace::refreshSequenceTimeline(bool canEdit)
                                       mSelectedEntities.size() == 1 ? Selected_ : QString{},
                                       canEdit);
 }
+void WorldWorkspace::bindStripPanel(WorldStripPanel& inoutPanel)
+{
+    mStripPanelOrNull = &inoutPanel;
+    connect(&inoutPanel, &WorldStripPanel::SelectionChanged, this, &WorldWorkspace::refreshStripGuides);
+    connect(&inoutPanel,
+            &WorldStripPanel::ScreenRequested,
+            this,
+            [this, key = Selected_](const QJsonObject& screen, int32 selected) { commitStrip(key, screen, selected); });
+    refreshStripGuides();
+}
+
+void WorldWorkspace::refreshStripGuides()
+{
+    if (mStripPanelOrNull == nullptr || mStripEntity != Selected_)
+    {
+        return;
+    }
+    mStripSelection = mStripPanelOrNull->GetSelection();
+    for (PreviewViewport* viewport : {&Render_->GetViewport(), &Scene_->GetViewport()})
+    {
+        viewport->GetObjectInteraction().SetStrip(mStripPanelOrNull->GetScreen(),
+                                                  mStripSelection,
+                                                  mStripPanelOrNull->GetGuides());
+    }
+}
+
+void WorldWorkspace::commitStrip(const QString& id, const QJsonObject& screen, int32 selected)
+{
+    if (mStripPanelOrNull == nullptr || id != Selected_ || mStripEntity != id || mSelectedEntities.size() != 1)
+    {
+        return;
+    }
+    if (Pending_ == true || SceneBusy() == true || IsPlayingInViewport() == true)
+    {
+        mStripPanelOrNull->ShowError(
+            tr("Apply or reset pending Properties, stop Play and wait for scene preparation before editing strips."));
+        return;
+    }
+    const QJsonObject entity = Document_.Entity(id);
+    QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    const QString component = GetAnalyticSurfaceComponentId();
+    QJsonObject analytic = components.value(component).toObject();
+    if (analytic.value(WORLD_PLANAR_SCREEN).toObject() != mStripPanelOrNull->GetScreen())
+    {
+        mStripPanelOrNull->ShowError(tr("The screen changed. Reselect it before editing."));
+        return;
+    }
+    if (screen.isEmpty() == true)
+    {
+        analytic.remove(WORLD_PLANAR_SCREEN);
+        analytic.insert(QStringLiteral("shape"), QStringLiteral("plane"));
+    }
+    else
+    {
+        analytic.insert(WORLD_PLANAR_SCREEN, screen);
+        analytic.insert(QStringLiteral("shape"), QStringLiteral("planarMask"));
+    }
+    components.insert(component, analytic);
+    if (components == entity.value(QStringLiteral("components")).toObject())
+    {
+        return;
+    }
+    QString error;
+    if (Document_.Edit(id,
+                       components,
+                       entity.value(QStringLiteral("name")).toString(),
+                       error,
+                       nullptr,
+                       "Edit Planar Screen") == false)
+    {
+        mStripPanelOrNull->ShowError(error);
+        Changed(error);
+        return;
+    }
+    mStripSelection.Id = selected;
+    if (mStripSelection.Mode == StripMode::Draw || screen.isEmpty() == true)
+    {
+        mStripSelection.Mode = StripMode::Operands;
+    }
+    RenderInspector();
+    Snapshot();
+    Changed(tr("Screen updated. Undo restores the previous construction."));
+}
+
 void WorldWorkspace::updateViewportInteraction()
 {
     if (isTerrainStrokeLive() == true)
@@ -474,6 +570,7 @@ void WorldWorkspace::updateViewportInteraction()
     const bool canEdit = isEditable == true && mSelectedEntities.size() == 1;
     Render_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
     Scene_->GetViewport().GetObjectInteraction().SetWorld(Document_, Selected_, canEdit);
+    refreshStripGuides();
     // Cameras, cuts and existing keys need no selected entity.
     refreshSequenceTimeline(isEditable);
     QAction& saveStartView = Scene_->GetViewport().GetStartViewSaveAction();

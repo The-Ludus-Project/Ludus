@@ -33,6 +33,8 @@ inline constexpr uint64 SOURCE_VERSION_1 = 1;
 /// Source document version 2: version 1 plus the physical settings and channels of sequence cameras. The writer uses it
 /// only for a document that has them, so other saved sequences keep their bytes.
 inline constexpr uint64 SOURCE_VERSION_2 = 2;
+/// Version 3 adds optional source-only generation notes on tracks. Ungenerated files keep their older version.
+inline constexpr uint64 SOURCE_VERSION_3 = 3;
 /// Largest admitted source document, in bytes.
 inline constexpr usize MAX_SOURCE_BYTES = usize{16} * 1024 * 1024;
 /// Largest binding or track label, in bytes of UTF-8.
@@ -102,6 +104,8 @@ struct SequenceTrackRecord final
 {
     /// Display name; may be empty and may repeat.
     SequenceLabel Label{};
+    /// Last generation recipe and input revision. Historical only, even after manual key edits.
+    MessageText Generation{};
     /// Nonzero durable track identity.
     uint64 TrackId = 0;
     /// Identity of the written binding.

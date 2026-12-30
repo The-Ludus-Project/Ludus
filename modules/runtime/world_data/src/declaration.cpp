@@ -598,6 +598,25 @@ bool Declaration::Represents(uint64 revision, uint64 newestRevision) const noexc
            revision <= getLastRevision(newestRevision);
 }
 
+bool Declaration::TryGetElementPose(const WorldElementSourceVersion& source,
+                                    foundation::math::Affine3& outEntityToWorld) const noexcept
+{
+    const ElementDefinition& definition = mDefinition.Elements;
+    if (definition.ProviderOrNull != &source.Provider || definition.Operation != source.Operation ||
+        definition.HasPose == false || source.Member >= getPublishedMembers().GetSize() ||
+        Error.Status != WorldDataStatus::Ready || IsRunning == true)
+    {
+        return false;
+    }
+    const SourceElements& item = mElements.GetSource(source.Member);
+    if (item.HasPose == false || (item.Revision == source.Revision) == false)
+    {
+        return false;
+    }
+    outEntityToWorld = item.Pose;
+    return true;
+}
+
 WorldDataRecords Declaration::GetRecords(uint64 newestRevision) const noexcept
 {
     WorldDataRecords records;

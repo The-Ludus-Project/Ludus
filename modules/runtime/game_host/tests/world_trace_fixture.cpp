@@ -43,12 +43,13 @@ enum class Marker : uint8
     White = 0,
     Blue = 1
 };
-/// Faults of an instance's first extraction.
+/// Failure injected during candidate validation or the first extraction.
 enum class Fault : uint8
 {
     None = 0,
-    OverBound = 1,  // Append one draw beyond the writer's limit.
-    Unresolved = 2, // Name a material the prepared World does not have.
+    OverBound = 1,        // Append one draw beyond the writer's limit.
+    Unresolved = 2,       // Name a material the prepared World does not have.
+    RejectCheckpoint = 3, // Reject after the staged instance has read the checkpoint.
 };
 constexpr Marker MARKER = static_cast<Marker>(LUDUS_WORLD_TRACE_MARKER);
 constexpr Fault FAULT = static_cast<Fault>(LUDUS_WORLD_TRACE_FAULT);
@@ -377,7 +378,15 @@ Status CreateCandidate(const CreateInfo* info,
 
 Status ValidateCandidate(GameCandidate* candidate) noexcept
 {
-    return candidate == nullptr ? Status::InvalidArgument : Status::Ok;
+    if (candidate == nullptr)
+    {
+        return Status::InvalidArgument;
+    }
+    if constexpr (FAULT == Fault::RejectCheckpoint)
+    {
+        return Status::OutOfRange;
+    }
+    return Status::Ok;
 }
 
 Status CommitCandidate(GameCandidate* candidate, GameInstance** outInstance) noexcept

@@ -601,6 +601,11 @@ WidgetId Context::GetFocused() const noexcept
     return mState == nullptr ? 0 : mState->Focus;
 }
 
+WidgetId Context::GetHeld() const noexcept
+{
+    return mState == nullptr ? 0 : mState->Capture;
+}
+
 std::span<const LayoutBox> Context::GetLayout() const noexcept
 {
     if (mState == nullptr)

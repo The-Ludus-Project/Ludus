@@ -138,7 +138,9 @@ QString DescribePlayProgress(PlayProgressStage stage, const QString& world, cons
 
 PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     : QToolBar(QStringLiteral("Play progress"), parent), mText(new NoticeTextLabel(this)),
-      mNote(new NoticeTextLabel(this)), mBusy(new QProgressBar(this)),
+      mUnsavedBadge(new QLabel(QStringLiteral("Playing unsaved edits"), this)), mNote(new NoticeTextLabel(this)),
+      mBusy(new QProgressBar(this)), mRestart(new QPushButton(QStringLiteral("Restart"), this)),
+      mPlayLatest(new QPushButton(QStringLiteral("Play With Latest Edits"), this)),
       mStop(new QPushButton(QStringLiteral("Cancel"), this)), mSkyControls(new PlaySkyControls(this))
 {
     setObjectName(QStringLiteral("playProgress"));
@@ -152,15 +154,21 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     mText->setParent(row);
     mText->setObjectName(QStringLiteral("playProgressText"));
     mText->setTextFormat(Qt::PlainText);
-    mNote->setParent(row);
+    mUnsavedBadge->setParent(row);
+    mUnsavedBadge->setObjectName(QStringLiteral("playProgressUnsaved"));
+    mUnsavedBadge->setTextFormat(Qt::PlainText);
+    mUnsavedBadge->setProperty("visualRole", QStringLiteral("warning"));
+    mUnsavedBadge->setToolTip(QStringLiteral("This Play session started from applied World edits that have not been "
+                                             "saved to disk yet. The World file stays unchanged."));
+    QFont badgeFont = mUnsavedBadge->font();
+    badgeFont.setBold(true);
+    mUnsavedBadge->setFont(badgeFont);
+    mUnsavedBadge->hide();
     mNote->setObjectName(QStringLiteral("playProgressNote"));
     mNote->setTextFormat(Qt::PlainText);
     mNote->hide();
-    QVBoxLayout* text = new QVBoxLayout;
-    text->setContentsMargins(0, 0, 0, 0);
-    text->addWidget(mText);
-    text->addWidget(mNote);
-    layout->addLayout(text, 1);
+    layout->addWidget(mText, 1);
+    layout->addWidget(mUnsavedBadge);
     mBusy->setParent(row);
     mBusy->setObjectName(QStringLiteral("playProgressBusy"));
     mBusy->setTextVisible(false);
@@ -168,6 +176,17 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     mBusy->setRange(0, 0);
     mBusy->setFixedSize(BUSY_WIDTH, BUSY_HEIGHT);
     layout->addWidget(mBusy);
+    mRestart->setParent(row);
+    mRestart->setObjectName(QStringLiteral("playProgressRestart"));
+    mRestart->setToolTip(QStringLiteral("Restart this session from the same accepted World snapshot."));
+    mRestart->hide();
+    layout->addWidget(mRestart);
+    mPlayLatest->setParent(row);
+    mPlayLatest->setObjectName(QStringLiteral("playProgressPlayLatest"));
+    mPlayLatest->setToolTip(QStringLiteral("Prepare a replacement from the latest applied World edits. Keeps this "
+                                           "session running if preparation fails."));
+    mPlayLatest->hide();
+    layout->addWidget(mPlayLatest);
     mStop->setParent(row);
     mStop->setObjectName(QStringLiteral("playProgressStop"));
     layout->addWidget(mStop);
@@ -176,8 +195,12 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     QVBoxLayout* contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->addWidget(row);
+    // Below the row, the note wraps at the strip's whole width rather than beside the session buttons.
+    contentLayout->addWidget(mNote);
     contentLayout->addWidget(mSkyControls);
     addWidget(content);
+    connect(mRestart, &QPushButton::clicked, this, &PlayProgressNotice::RestartRequested);
+    connect(mPlayLatest, &QPushButton::clicked, this, &PlayProgressNotice::PlayWithLatestRequested);
     connect(mStop, &QPushButton::clicked, this, &PlayProgressNotice::StopRequested);
     hide();
 }
@@ -190,7 +213,13 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
     mStage = stage;
     if (stage == PlayProgressStage::Hidden)
     {
+        mIsUnsaved = false;
+        mIsReplacementBusy = false;
         mText->clear();
+        mUnsavedBadge->hide();
+        mRestart->hide();
+        mPlayLatest->hide();
+        mPlayLatest->setEnabled(true);
         mSkyControls->End();
         hide();
         Q_EMIT StageShown(stage, isInViewport);
@@ -199,7 +228,11 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
     const bool isControllable = stage == PlayProgressStage::Controllable;
     mSkyControls->SetControllable(isControllable);
     mText->setText(DescribePlayProgress(stage, world, spawn, isInViewport));
-    mBusy->setVisible(isControllable == false);
+    mUnsavedBadge->setVisible(mIsUnsaved == true && IsPlayWaitStage(stage) == false);
+    mRestart->setVisible(isControllable == true);
+    mPlayLatest->setVisible(isControllable == true);
+    mPlayLatest->setEnabled(mIsReplacementBusy == false);
+    mBusy->setVisible(isControllable == false || mIsReplacementBusy == true);
     mStop->setText(isControllable == true ? QStringLiteral("Stop") : QStringLiteral("Cancel"));
     mStop->setToolTip(isControllable == true
                           ? QStringLiteral("Close the game and return to the editor view (Shift+F6).")
@@ -207,6 +240,26 @@ void PlayProgressNotice::ShowStage(PlayProgressStage stage,
                                            "writes nothing; a World save that has already begun still finishes."));
     show();
     Q_EMIT StageShown(stage, isInViewport);
+}
+
+void PlayProgressNotice::SetUnsavedEdits(bool isUnsaved)
+{
+    mIsUnsaved = isUnsaved;
+    mUnsavedBadge->setVisible(mIsUnsaved == true && mStage != PlayProgressStage::Hidden &&
+                              IsPlayWaitStage(mStage) == false);
+}
+
+bool PlayProgressNotice::IsShowingUnsavedEdits() const noexcept
+{
+    return mIsUnsaved == true && mStage != PlayProgressStage::Hidden && IsPlayWaitStage(mStage) == false;
+}
+
+void PlayProgressNotice::SetReplacementBusy(bool isBusy)
+{
+    mIsReplacementBusy = isBusy;
+    const bool isControllable = mStage == PlayProgressStage::Controllable;
+    mPlayLatest->setEnabled(isBusy == false);
+    mBusy->setVisible(mStage != PlayProgressStage::Hidden && (isControllable == false || isBusy == true));
 }
 
 QString PlayProgressNotice::BeginSessionControls(bool hasSky, bool hasClimate)

@@ -471,9 +471,9 @@ TEST_CASE("Indices, base vertices and instances select vertex elements", "[rende
     // The first three indices are skipped. With base vertex -3 the rest selects elements 2 to 5.
     Array<ludus::foundation::uint16> shortIndices;
     Array<uint32> wideIndices;
-    for (const ludus::foundation::uint16 index : {9, 9, 9, 5, 6, 7, 5, 7, 8})
+    for (const uint32 index : {9U, 9U, 9U, 5U, 6U, 7U, 5U, 7U, 8U})
     {
-        REQUIRE(shortIndices.TryAdd(index) == true);
+        REQUIRE(shortIndices.TryAdd(static_cast<ludus::foundation::uint16>(index)) == true);
         REQUIRE(wideIndices.TryAdd(index) == true);
     }
     REQUIRE(shortIndices.TryAdd(0) == true);

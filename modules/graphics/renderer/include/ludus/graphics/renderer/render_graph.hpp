@@ -247,6 +247,8 @@ struct RenderGraphPrograms final
     /// The linked "Analytic" provider intersects planar masks (AnalyticSurfaceKind::PlanarMask). Update rejects one
     /// otherwise, as it rejects a half-plane without HasHalfPlaneQueries.
     bool HasPlanarMaskQueries = false;
+    /// True when the linked Analytic provider can read evaluated finite screen contours.
+    bool HasContourQueries = false;
     /// The graph links the Voxel provider for v2 closest-hit and visibility queries. No area proposal is provided.
     bool HasVoxelQueries = false;
     /// The package declares the "Field" scene query provider, so interface v2 closest-hit and visibility queries march
@@ -827,7 +829,7 @@ struct RenderGraphSceneResourceReport final
     foundation::uint32 UnshadowedMeshLights = 0;
     /// Latest prepared deferred scene's shadow faces, each rendered once after the scene is published.
     foundation::uint32 MeshLightShadowFaces = 0;
-    foundation::uint32 OverflowClusters = 0;   ///< Latest material's cells using the full light-list fallback.
+    foundation::uint32 OverflowClusters = 0;   ///< Latest material's cells exceeding the compact index-list capacity.
     foundation::uint32 ClusterAssignments = 0; ///< Latest material's stored cell/light intersections.
     foundation::uint32 DroppedLights =
         0; ///< Latest forward material's dropped light count; clustered shading retains all admitted lights.
@@ -902,7 +904,7 @@ struct RenderGraphReport final
         content::render_graph_format::Technique::ColorAndDepth;
     /// Mesh-light shadow faces of the drawable scene not yet drawn into its atlas; each Render draws some within its
     /// per-frame budgets, and receivers of an undrawn face read as unoccluded. Zero without a drawable scene or
-    /// casters; a candidate's faces count only once it is published.
+    /// casters; a candidate's faces count only once it is published. HasPendingShadowMaps says whether to render again.
     foundation::uint32 PendingMeshLightShadowFaces = 0;
     /// Extraction size rejected by the visibility codec, including reserved indices of excluded items.
     /// Compare with VISIBILITY_MAX_INSTANCE_COUNT. Zero for other published candidate results.
@@ -1466,6 +1468,14 @@ public:
     /// Inspect the current drawable sky atlas on the graph owner thread. An empty report precedes publication.
     /// Counts advance on submission. Pending and failed replacement scenes preserve the current report.
     [[nodiscard]] SkyVisibilityReport GetSkyVisibilityReport() const noexcept;
+    /// Whether another Render of the drawable scene can draw shadow maps that are still missing: directional, sky
+    /// visibility or cube faces. Each frame draws some within its budgets, and a receiver of an undrawn map reads as
+    /// unoccluded, so a host that shows or captures a still scene keeps rendering while this is true.
+    /// False once every map is drawn, and after a submission that drew none, because a map too large for the frame's
+    /// draw budget never draws; RenderGraphReport::PendingMeshLightShadowFaces still counts faces left that way.
+    /// False without a drawable scene or shadow maps. Accepted submissions count while their producer is pending.
+    /// Owner-thread query that never waits or submits.
+    [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
     /// Whether any clustered deferred pass of the currently drawable scene uses screen-space diffuse.
     /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
     /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.
@@ -1502,6 +1512,10 @@ public:
                                            foundation::uint32 surfaceWidth,
                                            foundation::uint32 surfaceHeight,
                                            rhi::SubmissionToken& outCompletion) noexcept;
+    /// Whether Render left its frame open because the frame's submission could not be reserved. The graph then owns
+    /// the device's open frame: call Render again before any other frame, setup or reset call on the device.
+    /// Owner-thread query; false for a caller-owned frame that Encode records into.
+    [[nodiscard]] bool HasOpenFrame() const noexcept;
     /// Prepare per-frame ray dispatch graphs between frames, after the preceding producer completes.
     /// Render calls this automatically. Call before acquiring a frame when using Encode with ray
     /// passes; preparation allocates graph records but never shades or submits GPU commands.

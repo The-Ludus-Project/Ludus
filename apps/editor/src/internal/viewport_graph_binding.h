@@ -41,6 +41,10 @@ public:
     {
         return mHasRequest;
     }
+    [[nodiscard]] LUDUS_INLINE QString GetRootPath() const
+    {
+        return mRoot;
+    }
     [[nodiscard]] LUDUS_INLINE QString GetGraph() const
     {
         return mGraph;

@@ -7,6 +7,7 @@ add_library(ludus_graphics_terrain STATIC
     src/terrain_patch_mesh.cpp
     src/terrain_lod_mesh.cpp
     src/terrain_lod_selection.cpp
+    src/terrain_static_draws.cpp
     src/terrain_static_renderer.cpp)
 add_library(Ludus::GraphicsTerrain ALIAS ludus_graphics_terrain)
 set_target_properties(ludus_graphics_terrain PROPERTIES EXPORT_NAME GraphicsTerrain)
@@ -49,21 +50,30 @@ if(LUDUS_BUILD_TESTS)
         # world_budget_baseline.cpp holds the hidden open-world OW1 baseline cases that
         # scripts/world-budget-baseline runs (docs/architecture/world-budgets.md).
         add_executable(ludus_graphics_terrain_gpu_tests tests/terrain_static_renderer_tests.cpp
-            tests/world_budget_baseline.cpp)
+            tests/foliage_stream_tests.cpp tests/world_budget_baseline.cpp
+            "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/foliage_player.cpp")
         target_link_libraries(ludus_graphics_terrain_gpu_tests
             PRIVATE ludus_graphics_terrain_test_fixtures Ludus::GraphicsTerrain Ludus::GameplayTerrain Ludus::FoundationThreading Ludus::FoundationTime
                 Ludus::WorldBudget Ludus::FoliageCook Ludus::FoundationFilesystem Ludus::FoundationMemory
                 Ludus::FoundationStrings ludus_test_files Catch2::Catch2WithMain)
         ludus_apply_project_defaults(ludus_graphics_terrain_gpu_tests)
         ludus_enable_test_exceptions(ludus_graphics_terrain_gpu_tests)
-        target_link_libraries(ludus_graphics_terrain_gpu_tests PRIVATE Ludus::GraphicsRenderer)
-        target_include_directories(ludus_graphics_terrain_gpu_tests PRIVATE ../rhi/src)
+        target_link_libraries(ludus_graphics_terrain_gpu_tests PRIVATE Ludus::GraphicsRenderer Ludus::GameplayPlayableWorld)
+        target_include_directories(ludus_graphics_terrain_gpu_tests PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
         ludus_compile_renderer_shaders(TARGET ludus_graphics_terrain_gpu_tests SHADERS renderer_terrain_static renderer_flat)
         if(WIN32)
             ludus_attach_d3d12_agility(ludus_graphics_terrain_gpu_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+            # Software runs draw on the pinned WARP, so their evidence names one driver version (EngineD3D12Agility.cmake).
+            ludus_attach_d3d12_warp(ludus_graphics_terrain_gpu_tests)
         endif()
         add_test(NAME ludus_graphics_terrain_gpu_tests COMMAND ludus_graphics_terrain_gpu_tests)
         set_tests_properties(ludus_graphics_terrain_gpu_tests PROPERTIES LABELS "terrain;graphics;gpu" TIMEOUT 120)
+        if(WIN32)
+            # Catch2 succeeds when only some cases skip. Windows qualification needs every case to draw, so a missing
+            # capability fails here instead of leaving the adapter unqualified.
+            set_tests_properties(ludus_graphics_terrain_gpu_tests PROPERTIES
+                FAIL_REGULAR_EXPRESSION "capability-unavailable")
+        endif()
     endif()
 endif()

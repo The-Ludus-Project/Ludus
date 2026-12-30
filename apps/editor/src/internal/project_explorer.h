@@ -70,7 +70,8 @@ public:
     /// shows only the project-independent items. Rescans immediately.
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the root path and display name are distinct.
     void SetProject(const QString& root, const QString& name);
-    /// Rescan the current project folder.
+    /// Rescan the current project folder. Selection, expansion, the current row and the scrolled place stay with
+    /// their files; when the top row's file is gone, the next visible row that remains takes its place.
     void Refresh();
     /// Expand a resource category and give its project search field keyboard focus.
     void RevealCategory(ProjectItemKind kind);
@@ -110,11 +111,14 @@ private:
     void populateAddMenu(QMenu* menu, ProjectItemKind kind);
     void requestSelectedAction(ProjectItemAction action);
     [[nodiscard]] QStringList getRemovalPaths(ProjectItemKind kind) const;
+    /// Hide the documents the search does not match, and say so in the status when it matches none.
     void applyFilter();
     void activate(const QTreeWidgetItem* item);
 
     QString mRoot;
     QString mName;
+    /// What the last scan says about the listing: no project, or more documents than it lists. Empty otherwise.
+    QString mScanNotice;
     QLineEdit* mFilter;
     QTreeWidget* mTree;
     QLabel* mStatus;

@@ -3,6 +3,8 @@
 // view, stale results, the repair menu, and the shader files that open from the Project Explorer.
 
 #include "focus_fixture.h"
+#include "internal/automatic_shader_format.h"
+#include "internal/code_conflict_banner.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
@@ -13,6 +15,12 @@
 #include "internal/code_multi_cursor.h"
 #include "internal/code_whitespace_map.h"
 #include "internal/shader_formatting.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QInputMethodEvent>
+#include <QLabel>
+#include <ludus/tooling/shader_language/format_style.hpp>
+#include <ludus/tooling/shader_language/formatter.hpp>
 
 #include <ludus/foundation/base/core.h>
 
@@ -20,6 +28,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QMenu>
@@ -326,6 +335,26 @@ TEST_CASE("Both keymap profiles format a Slang statement from the keyboard",
     QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
 }
 
+TEST_CASE("Both keymaps open the shader inspector without changing the document", "[editor][keymap][shader-style]")
+{
+    const CodeKeymapProfile profile = GENERATE(CodeKeymapProfile::Ludus, CodeKeymapProfile::VsCode);
+    CodeKeymap keymap;
+    keymap.SetActiveProfile(profile);
+    const QString source = QStringLiteral("void F() { a=1; }\n");
+    SlangDraft draft(source);
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    QSettings().remove(QStringLiteral("codeEditor/keymapProfile"));
+    view.Editor.show();
+    ludus::editor::tests::SettleFocus(view.Editor);
+    QTest::keyClick(&view.Editor, Qt::Key_I, Qt::ControlModifier | Qt::AltModifier);
+    QDialog* inspectorOrNull = view.Editor.findChild<QDialog*>(QStringLiteral("shaderStyleInspector"));
+    REQUIRE(inspectorOrNull != nullptr);
+    REQUIRE(inspectorOrNull->isVisible() == true);
+    QTest::keyClick(inspectorOrNull, Qt::Key_Escape);
+    CHECK(draft.GetText() == source);
+    CHECK(view.Editor.toPlainText() == source);
+}
+
 TEST_CASE("A Slang selection that cuts a statement offers its repair where the user acted",
           "[editor][text][slang][format-selection]")
 {
@@ -473,3 +502,364 @@ TEST_CASE("Shader files opened without a render graph format in place", "[code-e
     editor.Undo();
     CHECK(editor.toPlainText() == source);
 }
+
+#if !defined(Q_OS_WASM)
+namespace
+{
+struct AutomaticSettings final
+{
+    explicit AutomaticSettings(bool isSlang)
+        : Prefix(isSlang == true ? QStringLiteral("codeEditor/slang/") : QStringLiteral("codeEditor/lusl/"))
+    {
+        QSettings().setValue(Prefix + QStringLiteral("formatOnSave"), true);
+        QSettings().setValue(Prefix + QStringLiteral("onBrace"), true);
+        QSettings().setValue(Prefix + QStringLiteral("onSemicolon"), true);
+    }
+
+    ~AutomaticSettings()
+    {
+        QSettings().remove(Prefix.chopped(1));
+    }
+    QString Prefix;
+};
+
+QByteArray ReadShader(const QString& path)
+{
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    return file.readAll();
+}
+} // namespace
+
+TEST_CASE("Automatic shader targets reject separators, comments, directives, literals and initializer braces",
+          "[editor][automatic-format]")
+{
+    namespace shader = ludus::tooling::shader_language;
+    const shader::ShaderDialect dialect = GENERATE(shader::ShaderDialect::Lusl, shader::ShaderDialect::Slang);
+    const auto hasTarget = [dialect](const QByteArray& text, const QByteArray& marker) {
+        const isize position = text.indexOf(marker);
+        REQUIRE(position >= 0);
+        Array<shader::FormatSpan> targets;
+        const shader::Status status =
+            shader::FindAutomaticFormatTargets({text.constData(), static_cast<usize>(text.size())},
+                                               {},
+                                               dialect,
+                                               shader::AutomaticFormatScope::Typed,
+                                               static_cast<usize>(position),
+                                               targets);
+        return status == shader::Status::Ready && targets.IsEmpty() == false;
+    };
+    CHECK(hasTarget("for (int i=0;i<5;++i) { x=1; }", ";i") == false);
+    CHECK(hasTarget("for (int i=0;i<5;++i) { x=1; }", ";+") == false);
+    CHECK(hasTarget("float a=2; // ;x", ";x") == false);
+    CHECK(hasTarget("/* ; */ int b=3;", ";") == false);
+    CHECK(hasTarget("const char* s=\";\";", ";") == false);
+    CHECK(hasTarget("#define F(x) \\\n x;\n", ";") == false);
+    CHECK(hasTarget("S a = { .X = 1 };", "}") == false);
+    CHECK(hasTarget("void F(){a=1;}", ";") == true);
+    CHECK(hasTarget("void F(){a=1;}", "}") == true);
+}
+
+TEST_CASE("Shader Save compares complete units with accepted bytes and honors the language scope",
+          "[editor][automatic-format]")
+{
+    const bool isSlang = GENERATE(false, true);
+    if (isSlang == true)
+    {
+        SkipWithoutFormatter();
+    }
+    AutomaticSettings settings(isSlang);
+    QTemporaryDir project;
+    const CodeLanguage language = isSlang == true ? CodeLanguage::Slang : CodeLanguage::Lusl;
+    const ShaderFormatContext context{
+        project.path(),
+        project.filePath(isSlang == true ? QStringLiteral("test.slang") : QStringLiteral("test.lusl")),
+        QStringLiteral(LUDUS_TEST_TOOLING_ROOT),
+        QStringLiteral(LUDUS_TEST_PYTHON)};
+    const QByteArray neighbor = "void B()\n{\nx=3;\n}\n";
+    const QByteArray first = "void A()\n{\na=1;\nb=2;\n\nc=3;\n}\n";
+    const QByteArray saved = first + neighbor;
+    const QByteArray draft = QByteArray(saved).replace("a=1", "a=4");
+    // Test scope independently of process startup on busy hosts. The file tests exercise real deadlines.
+    const auto prepare = [&](const QByteArray& source) {
+        const ShaderSaveLayout layout =
+            PrepareShaderSave(language, context, source, saved, FORMAT_TIMEOUT_MILLISECONDS);
+        INFO(layout.Warning.toStdString());
+        REQUIRE(layout.Warning.isEmpty() == true);
+        return layout.Replacement;
+    };
+    CHECK(prepare(saved).isNull() == true);
+    CHECK(prepare(neighbor).isNull() == true);
+    const QByteArray functions = prepare(draft);
+    CHECK(functions.contains("c = 3;") == true);
+    CHECK(functions.endsWith(neighbor) == true);
+    // The two printers may pad the type differently to align the following declaration.
+    const QByteArray global = prepare(QByteArray("int count=4;\n") + saved);
+    CHECK(global.startsWith("int ") == true);
+    CHECK(global.endsWith(QByteArray("count = 4;\n") + saved) == true);
+    CHECK(prepare(QByteArray(saved).replace("b=2;\n", "")).contains("c = 3;") == true);
+    const QByteArray documented = "/// A\n[noinline] void A()\n{\na=1;\n}\n";
+    const ShaderSaveLayout comment = PrepareShaderSave(language,
+                                                       context,
+                                                       QByteArray(documented).replace("/// A", "/// B") + neighbor,
+                                                       documented + neighbor,
+                                                       FORMAT_TIMEOUT_MILLISECONDS);
+    CHECK(comment.Replacement.contains("a = 1;") == true);
+    CHECK(comment.Replacement.endsWith(neighbor) == true);
+    const QByteArray protectedText = isSlang == true ? "// clang-format off\nint   x=1;\n// clang-format on\n"
+                                                     : "// lusl-format off\nint   x=1;\n// lusl-format on\n";
+    const ShaderSaveLayout fresh =
+        PrepareShaderSave(language, context, protectedText + first, {}, FORMAT_TIMEOUT_MILLISECONDS);
+    INFO(fresh.Warning.toStdString());
+    REQUIRE(fresh.Warning.isEmpty() == true);
+    CHECK(fresh.Replacement.startsWith(protectedText) == true);
+    CHECK(fresh.Replacement.contains("a = 1;") == true);
+    QSettings().setValue(settings.Prefix + QStringLiteral("saveScope"), 1);
+    const QByteArray regions = prepare(draft);
+    CHECK(regions.contains("a = 4;") == true);
+    CHECK(regions.contains("b = 2;") == true);
+    CHECK(regions.contains("c=3;") == true);
+    CHECK(regions.endsWith(neighbor) == true);
+    QSettings().setValue(settings.Prefix + QStringLiteral("saveScope"), 3);
+    CHECK(prepare(draft).contains("x = 3;") == true);
+    const ShaderSaveLayout late = PrepareShaderSave(language, context, draft, saved, 0);
+    CHECK(late.Warning.contains(QStringLiteral("Saved without formatting")) == true);
+    CHECK(late.Replacement.isNull() == true);
+    QSettings().setValue(settings.Prefix + QStringLiteral("formatOnSave"), false);
+    CHECK(prepare(draft).isNull() == true);
+}
+
+TEST_CASE("Project shader save keeps the accepted baseline through undo, conflicts and formatter failure",
+          "[editor][automatic-format]")
+{
+    AutomaticSettings settings(false);
+    QTemporaryDir project;
+    const QString path = project.filePath(QStringLiteral("a.lusl"));
+    const QByteArray original = "int a=1;\nint b=2;\n";
+    WriteFile(path, original);
+    ShaderFileFormatting formatting(QStringLiteral(LUDUS_TEST_TOOLING_ROOT), QStringLiteral(LUDUS_TEST_PYTHON));
+    CodeEditorArea area;
+    QObject::connect(&area, &CodeEditorArea::FileTabOpened, &formatting, [&formatting](CodeDocumentTab* tab) {
+        formatting.Attach(*tab);
+    });
+    formatting.SetProjectRoot(project.path());
+    area.SetProjectEpoch(1);
+    REQUIRE(area.OpenFile(path, false) == true);
+    CodeDocumentTab* tab = area.GetActiveTabOrNull();
+    REQUIRE(tab != nullptr);
+    CodeEditor& editor = tab->GetEditor();
+    const auto change = [&editor]() {
+        QTextCursor cursor(editor.document());
+        cursor.setPosition(6);
+        editor.setTextCursor(cursor);
+        QTest::keyClicks(&editor, QStringLiteral("9"));
+    };
+    change();
+    editor.Undo();
+    REQUIRE(area.SaveActiveTab() == true);
+    CHECK(ReadShader(path) == original);
+    change();
+    WriteFile(path, "int external=7;\n");
+    CHECK(area.SaveActiveTab() == false);
+    CHECK(ReadShader(path) == "int external=7;\n");
+    CodeFileDocument* host = tab->GetHostOrNull();
+    REQUIRE(host != nullptr);
+    CHECK(host->GetSavedBytes() == original);
+    host->AdoptAsBaseline();
+    WriteFile(project.filePath(QStringLiteral(".lusl-format")), "IndentWidth: broken\n");
+    REQUIRE(area.SaveActiveTab() == true);
+    CHECK(ReadShader(path) == "int a=91;\nint b=2;\n");
+    CHECK(host->GetSavedBytes() == ReadShader(path));
+    bool hasWarning = false;
+    for (QLabel* label : tab->GetBanner().findChildren<QLabel*>())
+    {
+        hasWarning = hasWarning == true || label->text().contains(QStringLiteral("Saved without formatting"));
+    }
+    CHECK(hasWarning == true);
+    WriteFile(project.filePath(QStringLiteral(".lusl-format")), "IndentWidth: 4\n");
+    change();
+    REQUIRE(area.SaveActiveTab() == true);
+    CHECK(ReadShader(path) == "int a = 991;\nint b=2;\n");
+    editor.Undo();
+    CHECK(host->IsDirty() == true);
+    CHECK(editor.toPlainText() == QStringLiteral("int a=991;\nint b=2;\n"));
+}
+
+TEST_CASE("Typed shader units format only the requested statement or block and keep newer edits",
+          "[editor][automatic-format]")
+{
+    const bool isSlang = GENERATE(false, true);
+    if (isSlang == true)
+    {
+        SkipWithoutFormatter();
+    }
+    AutomaticSettings settings(isSlang);
+    SlangDraft draft(QStringLiteral("void F()\n{\na=1\nb=2;\n}\n"));
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    if (isSlang == false)
+    {
+        view.Editor.SetLanguage(CodeLanguage::Lusl);
+    }
+    const int32 position = static_cast<int32>(draft.GetText().indexOf(QStringLiteral("\nb=")));
+    view.Select(position, position);
+    QTest::keyClicks(&view.Editor, QStringLiteral(";"));
+    REQUIRE(QTest::qWaitFor([&draft]() { return draft.GetText().contains(QStringLiteral("a = 1;")); },
+                            FORMAT_TIMEOUT_MILLISECONDS) == true);
+    CHECK(draft.GetText().contains(QStringLiteral("b=2;")) == true);
+    view.Editor.Undo();
+    CHECK(draft.GetText().contains(QStringLiteral("a=1;")) == true);
+    const int32 close = static_cast<int32>(draft.GetText().indexOf(QLatin1Char('}')));
+    view.Select(close, close + 1);
+    QTest::keyClicks(&view.Editor, QStringLiteral("}"));
+    REQUIRE(QTest::qWaitFor([&draft]() { return draft.GetText().contains(QStringLiteral("b = 2;")); },
+                            FORMAT_TIMEOUT_MILLISECONDS) == true);
+    view.Editor.Undo();
+    view.Select(position, position + 1);
+    QTest::keyClicks(&view.Editor, QStringLiteral(";x"));
+    QTest::qWait(120);
+    CHECK(draft.GetText().contains(QStringLiteral("a=1;x")) == true);
+}
+
+TEST_CASE("Enter continues shader documentation and hanging arguments in one edit", "[editor][automatic-format]")
+{
+    const QString prefix = GENERATE(QStringLiteral("/// Point"), QStringLiteral("    Call(arg,"));
+    SlangDraft draft(prefix);
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    const int32 end = static_cast<int32>(prefix.size());
+    view.Select(end, end);
+    QTest::keyClick(&view.Editor, Qt::Key_Return);
+    CHECK(draft.GetText() ==
+          prefix + QLatin1Char('\n') +
+              (prefix.startsWith(QLatin1Char('/')) == true ? QStringLiteral("/// ") : QString(9, QLatin1Char(' '))));
+    view.Editor.Undo();
+    CHECK(draft.GetText() == prefix);
+}
+
+TEST_CASE("Timeout writes only the requested Slang snapshot and never cleans newer input", "[editor][automatic-format]")
+{
+    SkipWithoutFormatter();
+    AutomaticSettings settings(true);
+    QTemporaryDir project;
+    const QString path = project.filePath(QStringLiteral("slow.slang"));
+    WriteFile(path, "int a=1;\n");
+    const QString adapter = QStringLiteral("scripts/python/ludus_tools");
+    REQUIRE(QDir(project.path()).mkpath(adapter) == true);
+    WriteFile(project.filePath(adapter + QStringLiteral("/slang_format.py")),
+              "import sys,time\nsys.stdin.read()\ntime.sleep(2)\nprint('int a = 1;')\n");
+    ShaderFileFormatting formatting(project.path(), QStringLiteral(LUDUS_TEST_PYTHON));
+    CodeEditorArea area;
+    QObject::connect(&area, &CodeEditorArea::FileTabOpened, &formatting, [&formatting](CodeDocumentTab* tab) {
+        formatting.Attach(*tab);
+    });
+    formatting.SetProjectRoot(project.path());
+    area.SetProjectEpoch(1);
+    REQUIRE(area.OpenFile(path, false) == true);
+    CodeDocumentTab* tab = area.GetActiveTabOrNull();
+    REQUIRE(tab != nullptr);
+    CodeEditor& editor = tab->GetEditor();
+    editor.moveCursor(QTextCursor::Start);
+    QTest::keyClicks(&editor, QStringLiteral("static "));
+    REQUIRE(area.SaveActiveTab() == true);
+    REQUIRE(ReadShader(path) == "static int a=1;\n");
+    QTest::keyClicks(&editor, QStringLiteral("const "));
+    QTest::qWait(80);
+    CHECK(editor.toPlainText() == QStringLiteral("static const int a=1;\n"));
+    CHECK(tab->GetHostOrNull()->IsDirty() == true);
+    CHECK(ReadShader(path) == "static int a=1;\n");
+    bool hasWarning = false;
+    for (QLabel* label : tab->GetBanner().findChildren<QLabel*>())
+    {
+        hasWarning = hasWarning == true || label->text().contains(QStringLiteral("timed out"));
+    }
+    CHECK(hasWarning == true);
+}
+
+TEST_CASE("IME commit, active completion and pasted shader punctuation do not start formatting",
+          "[editor][automatic-format]")
+{
+    AutomaticSettings settings(true);
+    SlangDraft draft(QStringLiteral("int a=1"));
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    view.Editor.show();
+    tests::SettleFocus(view.Editor);
+    view.Editor.moveCursor(QTextCursor::End);
+    QSignalSpy triggers(&view.Editor, &CodeEditor::ShaderTerminatorTyped);
+    QInputMethodEvent preedit(QStringLiteral("a"), {});
+    QCoreApplication::sendEvent(&view.Editor, &preedit);
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral(";"));
+    QCoreApplication::sendEvent(&view.Editor, &commit);
+    QApplication::clipboard()->setText(QStringLiteral("int b=2;"));
+    view.Editor.paste();
+    view.Editor.ShowCompletions({QStringLiteral("word")}, {QStringLiteral("info")});
+    QTest::keyClicks(&view.Editor, QStringLiteral(";"));
+    CHECK(triggers.isEmpty() == true);
+}
+
+TEST_CASE("The shader context menu keeps save and typing preferences separate by language",
+          "[editor][automatic-format]")
+{
+    AutomaticSettings settings(false);
+    QMenu menu;
+    PopulateShaderFormattingMenu(menu, CodeLanguage::Lusl);
+    REQUIRE(menu.actions().size() == 1);
+    QMenu* submenuOrNull = menu.actions().first()->menu();
+    REQUIRE(submenuOrNull != nullptr);
+    const QString capture = qEnvironmentVariable("LUDUS_AUTOMATIC_FORMAT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        submenuOrNull->adjustSize();
+        REQUIRE(submenuOrNull->grab().save(capture) == true);
+    }
+    const auto findAction = [submenuOrNull](const QString& label) -> QAction* {
+        for (QAction* action : submenuOrNull->actions())
+        {
+            if (action->text() == label)
+            {
+                return action;
+            }
+        }
+        FAIL("Missing automatic formatting action");
+        return nullptr;
+    };
+    CHECK(findAction(QStringLiteral("Modified functions"))->isChecked() == true);
+    findAction(QStringLiteral("Off"))->trigger();
+    findAction(QStringLiteral("Format block on }"))->trigger();
+    const QSettings preferences;
+    CHECK(preferences.value(settings.Prefix + QStringLiteral("formatOnSave")).toBool() == false);
+    CHECK(preferences.value(settings.Prefix + QStringLiteral("onBrace")).toBool() == false);
+    CHECK(preferences.value(settings.Prefix + QStringLiteral("onSemicolon")).toBool() == true);
+    CHECK(preferences.contains(QStringLiteral("codeEditor/slang/formatOnSave")) == false);
+}
+
+TEST_CASE("Shader terminator input to paint distribution", "[.benchmark][shader-latency]")
+{
+    const bool isSlang = GENERATE(false, true);
+    const bool isEnabled = GENERATE(false, true);
+    AutomaticSettings settings(isSlang);
+    QSettings().setValue(settings.Prefix + QStringLiteral("onSemicolon"), isEnabled);
+    SlangDraft draft(QStringLiteral("void F()\n{\n    int variable=1\n}\n"));
+    SlangView view(draft.GetHost(), draft.GetRoot());
+    view.Editor.SetLanguage(isSlang == true ? CodeLanguage::Slang : CodeLanguage::Lusl);
+    view.Editor.show();
+    tests::SettleFocus(view.Editor);
+    CodeLatencyProbe& probe = view.Editor.GetLatencyProbe();
+    const int32 position = static_cast<int32>(draft.GetText().indexOf(QStringLiteral("\n}")));
+    view.Select(position, position);
+    probe.Start();
+    for (int32 iteration = 0; iteration < 100; ++iteration)
+    {
+        QTest::keyClicks(&view.Editor, QStringLiteral(";"));
+        view.Editor.viewport()->repaint();
+        QCoreApplication::processEvents();
+        view.Editor.Undo();
+    }
+    probe.Stop();
+    CAPTURE(isSlang, isEnabled);
+    REQUIRE(probe.GetSampleCount() == 100);
+    WARN("Key to paint ns, Slang " << isSlang << ", enabled " << isEnabled << ", p50 "
+                                   << probe.GetPercentileNanoseconds(50) << ", p95 "
+                                   << probe.GetPercentileNanoseconds(95) << ", p99 "
+                                   << probe.GetPercentileNanoseconds(99));
+}
+#endif

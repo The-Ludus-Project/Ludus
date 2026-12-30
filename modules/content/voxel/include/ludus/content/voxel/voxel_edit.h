@@ -190,26 +190,31 @@ private:
     return (usize{chunk.Z} * counts.Y + chunk.Y) * counts.X + chunk.X;
 }
 
+// An edit must cost the same in a large grid as in a small one. The functions below therefore check the size, the
+// palette and the cells they read, and TryBuild and the cook check every cell. Call ValidateVoxelGrid once for a grid
+// whose cells come from elsewhere.
+
 /// Inspect the cell, block, chunk and material of cell in a valid grid.
-/// @return Success, or OutOfRange when cell lies outside the grid (outInspection unchanged).
+/// @return Success, or OutOfRange when cell lies outside the grid or its material outside the palette (outInspection
+/// unchanged).
 [[nodiscard]] VoxelResult
 InspectVoxelCell(const VoxelGrid& grid, const VoxelCellCoordinate& cell, VoxelCellInspection& outInspection) noexcept;
 
 /// Collect the unique, sorted list of chunks containing box and any face-adjacent seam neighbors
-/// whose exposed faces depend on cells on the box boundary.
+/// whose exposed faces depend on cells on the box boundary. Reads no cell.
 [[nodiscard]] VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
                                                 const VoxelCellBox& box,
                                                 foundation::Array<VoxelChunkCoordinate>& outChunks) noexcept;
 
 /// Collect the unique, sorted list of chunks containing changed cells in patch and any
-/// face-adjacent seam neighbors whose exposed faces depend on those changed cells.
+/// face-adjacent seam neighbors whose exposed faces depend on those changed cells. Reads no cell.
 [[nodiscard]] VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
                                                 const VoxelEditPatch& patch,
                                                 foundation::Array<VoxelChunkCoordinate>& outChunks) noexcept;
 
 /// Validate and apply an Add, Remove or Paint edit to inoutGrid, recording changed cells in outPatch.
 /// On failure (invalid box, out-of-range cell/material, capacity exceeded, no-op region or allocation
-/// failure), inoutGrid and outPatch are left unchanged.
+/// failure), inoutGrid and outPatch are left unchanged. Only the cells of the box are checked against the palette.
 [[nodiscard]] VoxelResult
 TryApplyVoxelEdit(VoxelGrid& inoutGrid, const VoxelEditRequest& request, VoxelEditPatch& outPatch) noexcept;
 
@@ -224,6 +229,13 @@ TryApplyVoxelEdit(VoxelGrid& inoutGrid, const VoxelEditRequest& request, VoxelEd
 /// Human-readable cause and fix for a failed edit operation.
 [[nodiscard]] std::string_view DescribeVoxelEditFailure(const VoxelResult& result,
                                                         VoxelEditOperation operation) noexcept;
+
+/// Chunk meshes built for one edit and not yet shown, from VoxelChunkMeshCache::TryPrepareUpdate.
+struct VoxelChunkMeshUpdate final
+{
+    foundation::Array<VoxelChunkCoordinate> Chunks; ///< Chunks the update replaces, each listed once.
+    foundation::Array<VoxelChunkMesh> Meshes;       ///< Replacement mesh of each entry of Chunks.
+};
 
 /// Per-chunk triangle mesh cache supporting atomic incremental updates on touched chunks.
 class VoxelChunkMeshCache final
@@ -242,6 +254,22 @@ public:
                                               foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
                                               usize& outRebuiltChunkCount) noexcept;
 
+    /// Build the replacement meshes of `chunks` against `grid` without changing the cache.
+    ///
+    /// With CommitUpdate this splits TryUpdateChunks in two, so that a caller can prepare other products of the same
+    /// edit, such as colliders, and show all of them or none.
+    /// @param grid Valid grid whose chunk counts equal the cached ones. Its layout and the cells of `chunks` are
+    /// checked; the other cells are not read, except those beside a listed chunk, which count as filled or empty.
+    /// @param chunks Chunks to rebuild, each listed once.
+    /// @param outUpdate Receives the meshes; unchanged on failure.
+    /// @return Success; InvalidArgument for a grid of another size or an empty cache; OutOfRange for a chunk outside
+    /// the grid or a checked cell outside the palette; AllocationFailed; or a ValidateVoxelGrid failure.
+    [[nodiscard]] VoxelResult TryPrepareUpdate(const VoxelGrid& grid,
+                                               foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
+                                               VoxelChunkMeshUpdate& outUpdate) const noexcept;
+    /// Show a prepared update. Never allocates and cannot fail; `inoutUpdate` receives the replaced meshes.
+    /// @pre `inoutUpdate` came from TryPrepareUpdate on this cache, and the cache was not rebuilt since.
+    void CommitUpdate(VoxelChunkMeshUpdate& inoutUpdate) noexcept;
     /// Compute touched chunks (including seam neighbors) from patch and update only those chunks.
     /// On failure the cache and outReport are left unchanged.
     [[nodiscard]] VoxelResult

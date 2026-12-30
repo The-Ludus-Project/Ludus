@@ -38,6 +38,7 @@ void GraphDisplayFrames::Initialize(rhi::DeviceHandle device,
 {
     LUDUS_REQUIRE(mHasDevice == false);
     mDevice = device;
+    mComposeFrame = rhi::FrameRecording(device);
     mVertexDescription = vertex;
     mFragmentDescription = fragment;
     mHasDevice = true;
@@ -65,6 +66,11 @@ void GraphDisplayFrames::Reset() noexcept
         return;
     }
     Q_EMIT ResettingFrames();
+    if (mComposeFrame.IsOpen() == true)
+    {
+        // Resources can be released only between frames. If the close is refused again, they retire with the device.
+        static_cast<void>(closeCompose());
+    }
     releaseCopyBinding();
     mOutline.Reset();
     mIsOutlineInitialized = false;
@@ -385,7 +391,8 @@ rhi::RasterStatus GraphDisplayFrames::PollCopy() noexcept
         {
             return composed;
         }
-        // A failed composition publishes the clean snapshot; PollSelectionOutline retries or the caller falls back.
+        // A composition that did not finish publishes the clean snapshot; PollSelectionOutline composes it again
+        // after NotReady, or the caller draws the outline after Failed.
         mCompletedDisplay = composed == rhi::RasterStatus::Ready ? mComposing : -1;
         mIsComposingCopy = false;
         mComposing = -1;
@@ -670,87 +677,121 @@ rhi::RasterStatus GraphDisplayFrames::beginCompose(int32 cleanIndex, int32 targe
         math::Clamp(mOutlineLogicalOutlineWidth * mOutlineStrokeScale, MINIMUM_STROKE_PIXELS, maximum);
     view.Style.CasingWidthPixels =
         math::Clamp(mOutlineLogicalCasingWidth * mOutlineStrokeScale, view.Style.OutlineWidthPixels, maximum);
-    graphics::renderer::PreparedSelectionOutline prepared;
-    status = mOutline.Prepare(view, prepared);
+    status = mOutline.Prepare(view, mComposeOutline);
     if (IsAccepted(status) == false)
     {
         return status == rhi::RasterStatus::NotReady ? status : rhi::RasterStatus::InvalidDescription;
     }
-    if (mOutline.GetStatus(prepared) != rhi::RasterStatus::Ready)
+    if (mOutline.GetStatus(mComposeOutline) != rhi::RasterStatus::Ready)
     {
-        static_cast<void>(mOutline.Release(prepared));
+        releaseComposeInputs();
         return rhi::RasterStatus::NotReady;
     }
-    rhi::TextureViewHandle sourceView;
-    rhi::BindingSetHandle binding;
-    const auto release = [&]() {
-        static_cast<void>(mOutline.Release(prepared));
-        static_cast<void>(rhi::Destroy(mDevice, binding));
-        static_cast<void>(rhi::Destroy(mDevice, sourceView));
-    };
-    status = rhi::CreateTextureView(mDevice, clean.Texture, {}, sourceView);
+    status = rhi::CreateTextureView(mDevice, clean.Texture, {}, mComposeSource);
     if (status != rhi::RasterStatus::Ready)
     {
-        release();
+        releaseComposeInputs();
         return status == rhi::RasterStatus::Pending ? rhi::RasterStatus::NotReady : status;
     }
     const StaticArray<rhi::RasterBindingResource, COPY_BINDING_COUNT> resources{
-        {{ .Texture = sourceView }, { .Binding = 1, .Sampler = mSampler }}};
-    status = rhi::CreateBindingSet(mDevice, mLayout, {resources.GetData(), resources.GetSize()}, binding);
+        {{ .Texture = mComposeSource }, { .Binding = 1, .Sampler = mSampler }}};
+    status = rhi::CreateBindingSet(mDevice, mLayout, {resources.GetData(), resources.GetSize()}, mComposeBinding);
     if (status != rhi::RasterStatus::Ready)
     {
-        release();
+        releaseComposeInputs();
         return status == rhi::RasterStatus::Pending ? rhi::RasterStatus::NotReady : status;
     }
-    if (rhi::BeginFrame(mDevice, mSurface) != rhi::DeviceStatus::Ready)
+    if (mComposeFrame.Begin(mSurface) != rhi::RasterStatus::Ready)
     {
-        release();
+        releaseComposeInputs();
         return rhi::RasterStatus::NotReady;
     }
     rhi::RasterPassDescription pass;
     pass.Color = target.Texture;
     pass.DepthLoad = rhi::RasterLoad::Discard;
     pass.DepthStore = rhi::RasterStore::Discard;
-    status = rhi::BeginRasterPass(mDevice, pass);
-    if (status == rhi::RasterStatus::Ready)
+    mComposeFrame.Record(rhi::BeginRasterPass(mDevice, pass));
+    if (mComposeFrame.GetRecordingStatus() == rhi::RasterStatus::Ready)
     {
         const rhi::RasterVertexSlice vertices{mVertices, 0, sizeof(math::Vector4) * QUAD_VERTEX_COUNT};
         rhi::RasterDraw draw;
         draw.Pipeline = mPipeline;
-        draw.Bindings = binding;
+        draw.Bindings = mComposeBinding;
         draw.Vertices = {&vertices, 1};
         draw.Indices = mIndices;
         draw.VertexCount = QUAD_VERTEX_COUNT;
         draw.IndexCount = QUAD_INDEX_COUNT;
-        status = rhi::DrawIndexed(mDevice, draw);
+        mComposeFrame.Record(rhi::DrawIndexed(mDevice, draw));
     }
-    if (status == rhi::RasterStatus::Ready)
+    if (mComposeFrame.GetRecordingStatus() == rhi::RasterStatus::Ready)
     {
-        status = mOutline.Draw(prepared, pass);
+        mComposeFrame.Record(mOutline.Draw(mComposeOutline, pass));
     }
+    mComposing = targetIndex;
+    mComposingRevision = mOutlineRevision;
+    mComposeClean = cleanIndex;
+    status = closeCompose();
+    if (status != rhi::RasterStatus::Pending)
+    {
+        mComposing = -1;
+    }
+    return status;
+}
+void GraphDisplayFrames::releaseComposeInputs() noexcept
+{
+    static_cast<void>(mOutline.Release(mComposeOutline));
+    static_cast<void>(rhi::Destroy(mDevice, mComposeBinding));
+    static_cast<void>(rhi::Destroy(mDevice, mComposeSource));
+    mComposeOutline = {};
+    mComposeBinding = {};
+    mComposeSource = {};
+}
+rhi::RasterStatus GraphDisplayFrames::closeCompose() noexcept
+{
     rhi::SubmissionToken token;
-    const rhi::RasterStatus submitted = rhi::EndFrame(mDevice, token);
-    release();
-    if (submitted == rhi::RasterStatus::Ready)
+    const rhi::RasterStatus ended = mComposeFrame.End(token);
+    if (mComposeFrame.IsOpen() == true)
+    {
+        return rhi::RasterStatus::Pending;
+    }
+    releaseComposeInputs();
+    DisplaySlot& clean = mSlots[static_cast<usize>(mComposeClean)];
+    DisplaySlot& target = mSlots[static_cast<usize>(mComposing)];
+    mComposeClean = -1;
+    if (mComposeFrame.HasAcceptedSubmission() == true)
     {
         // The composition samples the clean image, and a read of that image must name its latest submission. With the
         // copy's token, the clean image could never be shown again once the outline is withdrawn.
         clean.Producer = token;
     }
-    if (status != rhi::RasterStatus::Ready || submitted != rhi::RasterStatus::Ready)
+    if (ended != rhi::RasterStatus::Ready)
     {
-        return status != rhi::RasterStatus::Ready ? status : submitted;
+        return ended;
     }
     target.Producer = token;
     target.HasView = clean.HasView;
     target.WorldToClip = clean.WorldToClip;
-    mComposing = targetIndex;
-    mComposingRevision = mOutlineRevision;
     return rhi::RasterStatus::Pending;
 }
 rhi::RasterStatus GraphDisplayFrames::pollCompose() noexcept
 {
     LUDUS_REQUIRE(mComposing >= 0);
+    if (mComposeFrame.IsOpen() == true)
+    {
+        const rhi::RasterStatus closed = closeCompose();
+        if (closed == rhi::RasterStatus::Pending)
+        {
+            return closed;
+        }
+        if (closed == rhi::RasterStatus::CapacityExceeded)
+        {
+            // The refusal that left the frame open also refused its draws. Compose again now that it has cleared.
+            ++mOutlineRevision;
+            return rhi::RasterStatus::NotReady;
+        }
+        disableSelectionOutline();
+        return rhi::RasterStatus::Failed;
+    }
     const rhi::RasterStatus status = rhi::GetStatus(mDevice, mSlots[static_cast<usize>(mComposing)].Producer);
     if (status == rhi::RasterStatus::Pending || status == rhi::RasterStatus::Ready)
     {

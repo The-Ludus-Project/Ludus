@@ -21,6 +21,8 @@ inline constexpr foundation::uint64 BROADLEAF = 1;
 inline constexpr foundation::uint64 CONIFER = 2;
 inline constexpr foundation::uint64 SHRUB = 3;
 inline constexpr foundation::uint64 GRASS = 4;
+inline constexpr foundation::uint64 ROCK = 5;
+inline constexpr foundation::uint64 SCREE = 6;
 } // namespace foliage_species
 
 /// Placement properties of one built-in plant, in metres at scale one.

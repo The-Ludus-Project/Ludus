@@ -353,6 +353,48 @@ TEST_CASE("A virtual detector adds the fields of two edges coherently", "[render
     CHECK(brightest > 1);
 }
 
+TEST_CASE("Selecting slit terms preserves both geometric shadows", "[renderer][virtual-detector][moving-knife]")
+{
+    DetectorBench bench;
+    constexpr float32 HALF_WIDTH = 0.025F;
+    constexpr uint32 COLUMNS = 65;
+    constexpr uint32 CENTER = COLUMNS / 2;
+    constexpr float64 SHADOW_LIMIT = 0.075;
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {HALF_WIDTH, 0, 0}});
+    bench.AddSurface(AnalyticSurfaceKind::HalfPlane, {{{-1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {-HALF_WIDTH, 0, 0}});
+    bench.Light.Kind = renderer::LightKind::Point;
+    bench.Light.Position = {0, 0, 0.5F};
+    bench.Detector.WidthWorld = 0.8F;
+    bench.Detector.Columns = COLUMNS;
+    const Array<VirtualDetectorCell> complete = bench.Measure();
+    using Row = StaticArray<VirtualDetectorCell, COLUMNS>;
+    Row direct{};
+    Row left{};
+    Row right{};
+    const renderer::RenderGraphSceneDescription scene = bench.Describe();
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 0, direct) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 1, right) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(renderer::MeasureSelectedDetectorEdges(scene, testing::BENCH_SCENE_BYTES, 2, left) ==
+            rhi::RasterStatus::Ready);
+    for (usize i = 0; i < COLUMNS; ++i)
+    {
+        const bool isOpen = math::Abs(complete[i].PositionWorld.X) < SHADOW_LIMIT;
+        CHECK(direct[i].RelativePower == (isOpen == true ? 1 : 0));
+        CHECK(direct[i].HasOmittedEdges == true);
+        CHECK(left[i].HasOmittedEdges == true);
+        CHECK(complete[i].HasOmittedEdges == false);
+        CHECK(left[i].IsDirectVisible == isOpen);
+        CHECK(right[i].IsDirectVisible == isOpen);
+        const WaveField sum{left[i].Field.Real + right[i].Field.Real - direct[i].Field.Real,
+                            left[i].Field.Imaginary + right[i].Field.Imaginary};
+        CHECK(MeasureDistance(sum, complete[i].Field) < EXACT_TOLERANCE);
+    }
+    CHECK(MeasureDistance(left[CENTER].Field, right[CENTER].Field) < EXACT_TOLERANCE);
+    CHECK(math::Abs(left[CENTER].RelativePower - complete[CENTER].RelativePower) > EXACT_TOLERANCE);
+}
+
 TEST_CASE("A cell's power is the mean over its footprint", "[renderer][virtual-detector]")
 {
     constexpr uint32 SAMPLES = 3;
@@ -386,6 +428,87 @@ TEST_CASE("A cell's power is the mean over its footprint", "[renderer][virtual-d
             CHECK(MeasureDistance(cell.Field, middle.Field) < 1e-9);
         }
     }
+}
+
+TEST_CASE("Calibrated detector integrates measured support and converges on a power gradient",
+          "[renderer][virtual-detector]")
+{
+    constexpr float64 TOLERANCE = 1e-12;
+    DetectorBench bench;
+    renderer::VirtualDetector& detector = bench.Detector;
+    detector.WidthWorld = 2;
+    detector.HeightWorld = 1;
+    detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+    detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
+    detector.Columns = 4;
+    Array<VirtualDetectorCell> cells = bench.Measure();
+    const auto integrate = [&]() {
+        return renderer::IntegrateVirtualDetectorPower(detector, {cells.GetData(), cells.GetSize()});
+    };
+    const renderer::VirtualDetectorPower flat = integrate();
+    CHECK(flat.MeasuredCells == detector.Columns);
+    CHECK(flat.EffectiveArea == 2);
+    CHECK(flat.IntegratedRelativePower == 2);
+    CHECK(flat.MeanRelativePower == 1);
+    constexpr usize MASK_SIZE = 4;
+    StaticArray<uint8, MASK_SIZE> mask{{1, 0, 0, 0}};
+    cells[1].Status = VirtualDetectorStatus::NearEdge;
+    cells[2].RelativePower = 2;
+    const auto integrateMask = [&]() {
+        return renderer::IntegrateVirtualDetectorPower(detector,
+                                                       {cells.GetData(), cells.GetSize()},
+                                                       {mask.GetData(), mask.GetSize()});
+    };
+    const renderer::VirtualDetectorPower partial = integrateMask();
+    CHECK(partial.MeasuredCells == 2);
+    CHECK(partial.EffectiveArea == 1.5);
+    CHECK(partial.IntegratedRelativePower == 2.125);
+    CHECK(math::Abs(partial.MeanRelativePower - 2.125 / 1.5) < TOLERANCE);
+    mask[2] = 1;
+    mask[3] = 1;
+    CHECK(integrateMask().MeasuredCells == 0);
+    CHECK(integrateMask().EffectiveArea == 0);
+
+    // P(u) = u on [0,1]. Its uniform mean is 1/2, its calibrated mean is the integral of 2u², or 2/3.
+    detector.FootprintSamples = 1;
+    float64 previousError = 1;
+    for (const uint32 columns : {1U, 2U, 4U, 8U, 16U})
+    {
+        detector.Columns = columns;
+        cells = bench.Measure();
+        for (VirtualDetectorCell& cell : cells)
+        {
+            cell.RelativePower = (cell.PositionWorld.X + 1) / 2;
+        }
+        detector.Response = renderer::VirtualDetectorResponse::UniformV1;
+        CHECK(integrate().MeanRelativePower == 0.5);
+        detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+        const float64 error = 2.0 / 3.0 - integrate().MeanRelativePower;
+        CHECK(error < previousError);
+        CHECK(math::Abs(error - 1.0 / (6 * columns * columns)) < TOLERANCE);
+        previousError = error;
+    }
+}
+
+TEST_CASE("Calibrated footprints weight power after field evaluation and never fill a missing sample",
+          "[renderer][virtual-detector]")
+{
+    DetectorBench bench;
+    bench.Detector.FootprintSamples = 2;
+    bench.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+    // Only the left pair of midpoints meet the quad. The centre and right pair are clear.
+    bench.AddQuad({-0.25F, 0, 0}, {0.1F, 0, 0}, {0, 1, 0});
+    const VirtualDetectorCell rejected = bench.Measure()[0];
+    CHECK(rejected.Status == VirtualDetectorStatus::UnmodelledGeometry);
+    CHECK(rejected.RelativePower == 0);
+    bench.Detector.Geometry = renderer::VirtualDetectorGeometry::BlockOnly;
+    const VirtualDetectorCell weighted = bench.Measure()[0];
+    REQUIRE(weighted.Status == VirtualDetectorStatus::Measured);
+    CHECK(weighted.HasBlockedPath == true);
+    CHECK(weighted.Field.Real == 1);
+    CHECK(weighted.RelativePower == 0.75);
+    bench.Detector.Response = renderer::VirtualDetectorResponse::UniformV1;
+    CHECK(bench.Measure()[0].RelativePower == 0.5);
 }
 
 TEST_CASE("Geometry without a diffraction model never changes a field silently", "[renderer][virtual-detector]")
@@ -557,11 +680,7 @@ TEST_CASE("An invalid virtual detector is refused with its reason", "[renderer][
     MakeKnifeEdge(bench);
     renderer::VirtualDetector& detector = bench.Detector;
     Error expected = Error::None;
-    SECTION("Valid")
-    {
-        CHECK(renderer::ValidateVirtualDetector(detector) == Error::None);
-        return;
-    }
+    CHECK(renderer::ValidateVirtualDetector(detector) == Error::None);
     SECTION("Identity")
     {
         detector.SourceId = 0;
@@ -598,6 +717,11 @@ TEST_CASE("An invalid virtual detector is refused with its reason", "[renderer][
         detector.Columns = renderer::MAX_VIRTUAL_DETECTOR_CELLS;
         detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
         expected = Error::Samples;
+    }
+    SECTION("Unknown response")
+    {
+        detector.Response = static_cast<renderer::VirtualDetectorResponse>(2);
+        expected = Error::Response;
     }
     SECTION("No wavelength")
     {

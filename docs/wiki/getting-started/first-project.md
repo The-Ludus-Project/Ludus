@@ -2,6 +2,7 @@
 
 This walkthrough uses the desktop editor and the bundled native templates.
 Prepare and launch Ludus using [Install and launch](install.md).
+The [glossary](../learn/glossary.md) explains words such as World, entity and Play.
 
 ## 1. Choose a name and location
 

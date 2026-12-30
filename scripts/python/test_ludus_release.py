@@ -19,6 +19,7 @@ from ludus_tools.errors import ToolingError
 from ludus_tools.package_native import executable_identity, validate_native, POLICY
 from ludus_tools.package_verify import extract_archive, file_digest, inventory, verify_package
 from ludus_tools.release_template import release_files
+from ludus_tools.project_setup import record_engine_selection, select_release_sdk
 from ludus_tools.sdkstore import SdkStore
 from ludus_tools.identity import SdkIdentity
 from ludus_tools.toolchain import PINNED_LLVM_MAJOR, pinned_llvm_tool
@@ -91,6 +92,142 @@ class ReleaseModelTests(unittest.TestCase):
                 create.create_project(root / "bad", name="Bad", template_id="minimal", engine_version="0.1.0",
                                       release=True, itch_target="bad; target")
             self.assertFalse((root / "bad").exists())
+
+
+class MissingReleaseSdkTests(unittest.TestCase):
+    """A project that New Project just made has a Development SDK and nothing for packaging."""
+
+    def package_error(self, *, platform, preset, triple, template, profile, release_files_wanted):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sdk = _write_sdk_prefix(root / "sdk", _manifest_json(build_flavor="Development", target_triple=triple))
+            _add_cmake_package(sdk)
+            project = root / "MyRoom"
+            with patch("sys.platform", platform), patch("platform.machine", return_value="arm64"):
+                create.create_project(project, name="MyRoom", template_id=template, engine_version="0.1.0",
+                                      local_sdk_prefix=sdk, release=release_files_wanted, preset=preset)
+                self.assertTrue((project / ".ludus/local.json").is_file())
+                with self.assertRaises(ToolingError) as failure:
+                    release.package_project(project, profile=profile, version="0.1.0", store=SdkStore(root / "store"))
+            self.assertFalse((project / "out/packages").exists())
+            return failure.exception
+
+    def test_first_world_package_says_how_to_get_a_release_sdk(self):
+        error = self.package_error(platform="darwin", preset="macos-clang-development", triple="arm64-apple-darwin",
+                                   template="first-person", profile="macos-world-release", release_files_wanted=False)
+        self.assertEqual(error.code, "UnresolvedLock")
+        self.assertIn("ludus project repair <project> --tools <Ludus checkout> --profile macos-clang-release", error.message)
+
+    def test_first_linux_package_names_the_linux_preset(self):
+        error = self.package_error(platform="linux", preset="linux-clang-development", triple="x86_64-linux-gnu",
+                                   template="minimal", profile="linux-release", release_files_wanted=True)
+        self.assertEqual(error.code, "UnresolvedLock")
+        self.assertIn("--profile linux-clang-release", error.message)
+
+
+class ReleaseEngineSelectionTests(unittest.TestCase):
+    """Package Release finds or prepares the engine a new project lacks, without touching its other selections."""
+
+    PROFILE = "macos-clang-release"
+    PLAYER = ["text", "rhi", "PlayableWorldRaster"]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.tools = self.root / "Ludus"
+        self.tools.mkdir()
+        (self.tools / "CMakeLists.txt").write_text("project(Ludus VERSION 0.1.0 LANGUAGES CXX)\n")
+        self.store = SdkStore(self.root / "store")
+        development = self.sdk(self.root / "development", "Development")
+        self.project = self.root / "MyRoom"
+        for change in (patch("sys.platform", "darwin"), patch("platform.machine", return_value="arm64"),
+                       patch("ludus_tools.creation_engine.source_revision", return_value="current")):
+            change.start()
+            self.addCleanup(change.stop)
+        create.create_project(self.project, name="MyRoom", template_id="first-person", engine_version="0.1.0",
+                              local_sdk_prefix=development, preset="macos-clang-development")
+        self.settings = self.project / ".ludus/local.json"
+        self.created = self.settings.read_bytes()
+        self.prepared = []
+
+    def sdk(self, prefix, flavor, features=PLAYER):
+        _write_sdk_prefix(prefix, _manifest_json(build_flavor=flavor, target_triple="arm64-apple-darwin",
+                                                 source_revision="current", features=list(features),
+                                                 cxx_runtime_abi="libc++"))
+        _add_cmake_package(prefix)
+        return prefix
+
+    def prepare(self, prefix):
+        self.prepared.append(prefix)
+        return self.sdk(prefix, "Release")
+
+    def select(self, prepare=None, needs_world_player=True):
+        return select_release_sdk(self.project, profile=self.PROFILE, needs_world_player=needs_world_player,
+                                  tooling_root=self.tools, store=self.store, prepare=prepare)
+
+    def record(self, prefix):
+        record_engine_selection(self.project, prefix, profile=self.PROFILE, store=self.store)
+
+    def test_a_missing_engine_is_reported_before_anything_changes(self):
+        with self.assertRaises(ToolingError) as failure:
+            self.select()
+        self.assertEqual(failure.exception.code, "ReleaseEngineMissing")
+        self.assertEqual(self.settings.read_bytes(), self.created)
+        self.assertFalse((self.tools / "out").exists())
+
+    def test_a_prepared_engine_is_used_without_asking(self):
+        self.sdk(self.tools / "out/install" / self.PROFILE, "Release")
+        selected = self.select()
+        self.assertEqual(selected.parent, self.store.sdk_root)
+        self.record(selected)
+        before, after = json.loads(self.created), json.loads(self.settings.read_bytes())
+        self.assertIn(str(selected), json.dumps(after))
+        self.assertIn(str(self.root / "development"), json.dumps(after))  # Development is still selected.
+        self.assertNotEqual(before, after)
+        self.assertIsNone(self.select())  # The next package uses the recorded engine.
+
+    def test_preparing_builds_once_and_later_packages_reuse_it(self):
+        self.record(self.select(prepare=self.prepare))
+        with patch("ludus_tools.creation_engine.source_revision", return_value="newer"):
+            self.assertIsNone(self.select(prepare=self.prepare))  # A moved checkout does not start another build.
+        self.assertEqual(len(self.prepared), 1)
+
+    def test_a_stopped_preparation_leaves_the_project_unchanged(self):
+        def stopped(prefix):
+            raise InterruptedError("stopped")
+        with self.assertRaises(InterruptedError):
+            self.select(prepare=stopped)
+        self.assertEqual(self.settings.read_bytes(), self.created)
+
+    def test_an_engine_the_author_chose_is_kept(self):
+        self.record(self.sdk(self.root / "chosen", "Release", features=["text"]))
+        self.assertIsNone(self.select(prepare=self.prepare))
+        self.assertEqual(self.prepared, [])
+
+    def test_only_world_packages_replace_an_engine_without_the_player(self):
+        from ludus_tools.creation_engine import publish_tooling_sdk
+        plain = self.sdk(self.root / "plain", "Release", features=["text"])
+        self.record(publish_tooling_sdk(self.tools, plain, self.store))
+        self.assertIsNone(self.select(needs_world_player=False))
+        self.assertEqual(self.select(prepare=self.prepare).parent, self.store.sdk_root)
+        self.assertEqual(len(self.prepared), 1)
+
+    def test_another_engine_version_is_refused_before_a_build_is_offered(self):
+        (self.tools / "CMakeLists.txt").write_text("project(Ludus VERSION 0.2.0 LANGUAGES CXX)\n")
+        for prepare in (None, self.prepare):
+            with self.assertRaises(ToolingError) as failure:
+                self.select(prepare=prepare)
+            self.assertEqual(failure.exception.code, "SdkIncompatible")
+        self.assertEqual(self.prepared, [])
+
+    def test_packaging_asks_for_an_engine_only_without_an_explicit_sdk(self):
+        asked = []
+        for sdk in (None, self.root / "development"):
+            with self.assertRaises(ToolingError):
+                release.package_project(self.project, profile="macos-world-release", version="0.1.0", sdk=sdk,
+                                        store=self.store, select_engine=lambda *request: asked.append(request))
+        self.assertEqual(asked, [(self.PROFILE, True)])
 
 
 class EnvironmentCreditsTests(unittest.TestCase):

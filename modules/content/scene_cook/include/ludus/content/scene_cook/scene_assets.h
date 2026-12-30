@@ -143,6 +143,62 @@ struct AssetOptions final
     /// apertures out of the cooked bundle for the caller to create as World entities.
     /// Only best-effort routes read it.
     bool ShouldDeferApertures = false;
+    /// Enable the local derived-data cache for scene imports (`.cache/scene-imports` under the
+    /// project root by default). Runtime and project reopening never depend on this cache.
+    bool ShouldUseDerivedDataCache = true;
+    /// Optional native directory overriding the default `<project>/.cache/scene-imports` cache path.
+    /// Empty selects `<project>/.cache/scene-imports`.
+    std::string_view DerivedDataCacheDirectory;
+    /// Optional byte budget overriding DEFAULT_IMPORT_CACHE_MAX_BYTES; zero selects the default.
+    uint64 DerivedDataCacheMaxBytes = 0;
+    /// Optional lowercase hexadecimal SHA-256 overriding the build's importer code digest for tests.
+    /// Empty uses the generated digest of the importer sources.
+    std::string_view ImporterCodeDigestOverride;
+    /// Optional lowercase hexadecimal SHA-256 overriding the build's publisher code digest for tests.
+    /// Empty uses the generated digest of the publisher sources.
+    std::string_view PublisherCodeDigestOverride;
+    /// Optional output filled with derived-data cache hits, misses, corruption and eviction counts
+    /// by PrepareImport, ImportScene, ImportSavedLevel and OperateEditorScene(Import). Not owned.
+    struct SceneImportCacheReport* CacheReportOrNull = nullptr;
+};
+
+/// Outcome of the local derived-data cache lookup and store for one scene import.
+enum class SceneImportCacheOutcome : uint8
+{
+    /// Cache was disabled, or a custom CookOrNull had no ImporterCodeDigestOverride.
+    Disabled,
+    /// Verified entry matched source digests, options, code digests, schema and target; cooking was skipped.
+    Hit,
+    /// No matching entry was present; source was cooked and the new entry was stored.
+    Miss,
+    /// An existing entry failed validation or digest checks; source was cooked and replaced the corrupt entry.
+    CorruptReplaced,
+    /// Cache missed and cooked, but the entry exceeded the configured byte budget and was not stored.
+    SkippedOverBudget,
+    /// Cache missed and cooked, but storing the entry failed; the import still succeeded.
+    SkippedStorageFailure,
+};
+
+/// Stable name of a SceneImportCacheOutcome, e.g. "hit" or "corrupt_replaced".
+[[nodiscard]] std::string_view GetSceneImportCacheOutcomeName(SceneImportCacheOutcome outcome) noexcept;
+
+/// Derived-data cache statistics for one scene import.
+struct SceneImportCacheReport final
+{
+    /// Final outcome of this import's cache interaction.
+    SceneImportCacheOutcome Outcome = SceneImportCacheOutcome::Disabled;
+    /// Verified cache hits (1 on Hit, 0 otherwise).
+    uint32 Hits = 0;
+    /// Cache misses requiring conversion (1 on Miss/CorruptReplaced/Skipped*, 0 otherwise).
+    uint32 Misses = 0;
+    /// Corrupt or digest-mismatched entries rejected and removed during lookup.
+    uint32 CorruptEntries = 0;
+    /// Entries evicted to stay within the cache byte or entry budget.
+    uint32 EvictedEntries = 0;
+    /// Total payload bytes stored in the cache after this import (0 when disabled or unknown).
+    uint64 StoredBytes = 0;
+    /// Effective byte budget of the cache (0 when disabled).
+    uint64 BudgetBytes = 0;
 };
 
 /// Whether a project records the import options of an earlier import from one source origin.

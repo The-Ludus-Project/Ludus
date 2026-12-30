@@ -70,13 +70,26 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_render_graph_cpu_tests COMMAND ludus_render_graph_cpu_tests)
     set_tests_properties(ludus_render_graph_cpu_tests PROPERTIES LABELS "unit;graphics;render-graph" TIMEOUT 60)
 
+    # Loads the CPU builder's stage libraries for the compiled-kernel suites here and in the renderer.
+    add_library(ludus_render_graph_cpu_kernel_library STATIC tests/kernel_library.cpp)
+    target_include_directories(ludus_render_graph_cpu_kernel_library PUBLIC tests)
+    target_link_libraries(
+        ludus_render_graph_cpu_kernel_library
+        PUBLIC Ludus::RenderGraphCpu
+        PRIVATE ${CMAKE_DL_LIBS}
+    )
+    ludus_apply_project_defaults(ludus_render_graph_cpu_kernel_library)
+    if(WIN32)
+        ludus_configure_win32_target(ludus_render_graph_cpu_kernel_library)
+    endif()
+
     # The same checks over kernels that the pinned slangc compiled with the CPU builder's checked prelude. The kernels
     # are built by a CTest fixture, because they need slangc and the host C++ compiler but nothing links them.
-    if(LUDUS_SLANG_COMPILER AND NOT EMSCRIPTEN AND NOT WIN32)
+    if(LUDUS_SLANG_COMPILER AND NOT EMSCRIPTEN)
         add_executable(ludus_render_graph_cpu_compiled_tests tests/compiled_kernel_tests.cpp)
         target_link_libraries(
             ludus_render_graph_cpu_compiled_tests
-            PRIVATE Ludus::RenderGraphCpu Ludus::FoundationMath Catch2::Catch2WithMain ${CMAKE_DL_LIBS}
+            PRIVATE ludus_render_graph_cpu_kernel_library Ludus::FoundationMath Catch2::Catch2WithMain
         )
         ludus_apply_project_defaults(ludus_render_graph_cpu_compiled_tests)
         ludus_enable_test_exceptions(ludus_render_graph_cpu_compiled_tests)

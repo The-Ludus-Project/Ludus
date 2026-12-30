@@ -26,7 +26,8 @@ try {
   const pin = JSON.parse(await readFile(new URL('../../config/shader_toolchain.json',import.meta.url))).wgsl_validator;
   assert.equal(browser.version(),pin.chromium_version);
   report.version = browser.version();
-  for (const scenario of [0,1,2]) {
+  // Scenario 3 mixes light kinds, overflows some cells with part of the list and leaves half the image outside the grid.
+  for (const scenario of [0,1,2,3]) {
     for (const ldr of [true,false]) {
       let oracle;
       for (const backend of ['webgpu','webgl2','auto','fallback']) {

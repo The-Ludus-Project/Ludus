@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include <ludus/foundation/containers/sequence_diff.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/tooling/shader_language/limits.hpp>
 
@@ -526,5 +527,209 @@ bool BuildFormatUnits(std::string_view text,
 {
     UnitBuilder builder(text, tokens, cells, outUnits);
     return builder.Run();
+}
+
+namespace
+{
+/// Include indentation, never the previous statement on the same line.
+usize FindStart(std::string_view text, usize offset) noexcept
+{
+    while (offset > 0 && (text[offset - 1] == ' ' || text[offset - 1] == '\t'))
+    {
+        --offset;
+    }
+    return offset;
+}
+
+usize GetTokenEnd(const Token& token) noexcept
+{
+    return usize{token.SpellingOffset} + token.SpellingSize;
+}
+
+bool IsAlignmentRow(const Array<Token>& tokens, const FormatUnit& unit) noexcept
+{
+    if (tokens[unit.Last].Symbol != Punctuator::Semicolon ||
+        tokens[unit.Last].Location.Line != tokens[unit.First].Location.Line)
+    {
+        return false;
+    }
+    for (usize index = unit.First; index < unit.Last; ++index)
+    {
+        if (tokens[index].Symbol == Punctuator::Equal)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+Status CollectFormatSections(std::string_view text,
+                             const Array<Token>& tokens,
+                             const Array<LayoutCell>& cells,
+                             AutomaticFormatScope scope,
+                             usize typedOffset,
+                             Array<FormatSection>& outSections) noexcept
+{
+    FormatUnits tree;
+    if (BuildFormatUnits(text, tokens, cells, tree) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    // Partition by the syntax owner, so deleting an entire unit contributes no new bytes.
+    // In region mode a block header and closing brace compare independently of the body.
+    usize first = 0;
+    usize groupStart = 0;
+    usize previousRow = NO_FORMAT_UNIT;
+    const auto finishGroup = [&](usize finish) noexcept {
+        if (previousRow != NO_FORMAT_UNIT)
+        {
+            const usize start = outSections[groupStart].Target.Offset;
+            for (usize index = groupStart; index < outSections.GetSize(); ++index)
+            {
+                outSections[index].Target = {start, finish - start};
+            }
+        }
+        groupStart = outSections.GetSize();
+    };
+    while (first < tokens.GetSize())
+    {
+        usize owner = tree.Leaves[first];
+        if (owner == NO_FORMAT_UNIT)
+        {
+            return Status::Failed;
+        }
+        const Token& token = tokens[first];
+        if (scope == AutomaticFormatScope::Typed)
+        {
+            if (token.SpellingOffset != typedOffset)
+            {
+                ++first;
+                continue;
+            }
+            const FormatUnit& leaf = tree.Units[owner];
+            const bool isEnd = token.Symbol == Punctuator::Semicolon && leaf.Last == first;
+            const bool isClose = token.Symbol == Punctuator::RightBrace && cells[first].IsBlock == true;
+            if ((isEnd == false && isClose == false) || token.Kind != TokenKind::Punctuator ||
+                cells[first].IsDirective == true || cells[first].IsVerbatim == true || leaf.IsComplete == false)
+            {
+                return Status::Ready;
+            }
+            // A caret on the first token is unambiguous even for adjacent statements.
+            const FormatSpan target{tokens[leaf.First].SpellingOffset, 0};
+            return outSections.TryAdd(FormatSection{{}, target, true}) == true ? Status::Ready : Status::OutOfMemory;
+        }
+
+        usize last = first;
+        if (scope == AutomaticFormatScope::Declarations)
+        {
+            while (tree.Units[owner].Parent != NO_FORMAT_UNIT)
+            {
+                owner = tree.Units[owner].Parent;
+            }
+            last = tree.Units[owner].Last;
+            // Include contiguous documentation before a declaration, including its attributes.
+            while (last + 1 < tokens.GetSize() && tokens[last].Kind == TokenKind::Comment &&
+                   tokens[last].IsAtLineStart == true && cells[last].IsMarker == false &&
+                   tokens[last + 1].Location.Line == tokens[last].Location.Line + 1 &&
+                   cells[last + 1].IsDirective == false && cells[last + 1].IsMarker == false)
+            {
+                owner = tree.Leaves[last + 1];
+                last = tree.Units[owner].Last;
+            }
+        }
+        else
+        {
+            while (last + 1 < tokens.GetSize() && tree.Leaves[last + 1] == owner)
+            {
+                ++last;
+            }
+        }
+        const FormatUnit& unit = tree.Units[owner];
+        const usize begin = FindStart(text, token.SpellingOffset);
+        const usize end = GetTokenEnd(tokens[last]);
+        const usize targetStart = FindStart(text, tokens[unit.First].SpellingOffset);
+        const FormatSpan target = scope == AutomaticFormatScope::Declarations
+                                      ? FormatSpan{begin, end - begin}
+                                      : FormatSpan{targetStart, GetTokenEnd(tokens[unit.Last]) - targetStart};
+        const bool isRow = scope == AutomaticFormatScope::Regions && first == unit.First && last == unit.Last &&
+                           IsAlignmentRow(tokens, unit) == true;
+        if (isRow == false || previousRow == NO_FORMAT_UNIT || tree.Units[previousRow].Parent != unit.Parent ||
+            token.Location.Line != tokens[first - 1].Location.Line + 1)
+        {
+            if (first != 0)
+            {
+                finishGroup(GetTokenEnd(tokens[first - 1]));
+            }
+        }
+        previousRow = isRow == true ? owner : NO_FORMAT_UNIT;
+        if (outSections.TryAdd(FormatSection{text.substr(begin, end - begin), target, unit.IsComplete}) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        first = last + 1;
+    }
+    if (tokens.IsEmpty() == false)
+    {
+        finishGroup(GetTokenEnd(tokens.GetLast()));
+    }
+    return Status::Ready;
+}
+
+Status SelectChangedSections(const Array<FormatSection>& before,
+                             const Array<FormatSection>& after,
+                             Array<FormatSpan>& outTargets) noexcept
+{
+    Array<foundation::SequenceDiffHunk> hunks;
+    if (before.IsEmpty() == true)
+    {
+        if (hunks.TryAdd(foundation::SequenceDiffHunk{0, 0, 0, after.GetSize()}) == false)
+        {
+            return Status::OutOfMemory;
+        }
+    }
+    else
+    {
+        const auto equal = [](const FormatSection& left, const FormatSection& right) noexcept {
+            return left.Bytes == right.Bytes;
+        };
+        if (foundation::ComputeSequenceDiff(
+                foundation::BorrowedView<const FormatSection>{before.GetData(), before.GetSize()},
+                foundation::BorrowedView<const FormatSection>{after.GetData(), after.GetSize()},
+                hunks,
+                equal) != foundation::SequenceDiffStatus::Ok)
+        {
+            return Status::Failed;
+        }
+    }
+    Array<FormatSpan> targets;
+    for (const foundation::SequenceDiffHunk& hunk : hunks)
+    {
+        for (usize index = hunk.AfterStart; index < hunk.AfterStart + hunk.AfterCount; ++index)
+        {
+            const FormatSection& section = after[index];
+            if (section.IsComplete == false)
+            {
+                return Status::Failed;
+            }
+            const FormatSpan& target = section.Target;
+            // Nested targets (e.g. both a function header and its closing brace) collapse to the outer one.
+            while (targets.IsEmpty() == false && targets.GetLast().Offset >= target.Offset)
+            {
+                targets.RemoveLast();
+            }
+            if (targets.IsEmpty() == false &&
+                targets.GetLast().Offset + targets.GetLast().Size >= target.Offset + target.Size)
+            {
+                continue;
+            }
+            if (targets.TryAdd(target) == false)
+            {
+                return Status::OutOfMemory;
+            }
+        }
+    }
+    outTargets = foundation::Move(targets);
+    return Status::Ready;
 }
 } // namespace ludus::tooling::shader_language::internal

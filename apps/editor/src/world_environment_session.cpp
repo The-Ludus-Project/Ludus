@@ -10,6 +10,7 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/playable_world/playable_clouds.h>
+#include <ludus/gameplay/weather/rain.h>
 #include <ludus/gameplay/world/celestial_transform.hpp>
 
 namespace ludus::editor
@@ -238,7 +239,7 @@ QList<EnvironmentChannel> WorldEnvironmentSession::DescribeChannels(const Render
     });
     channels.append(
     {
-        .Name = QStringLiteral("Snow cover and seasonal foliage"),
+        .Name = QStringLiteral("Seasonal foliage"),
         .Support = Support::NotSimulated,
         .Detail = QStringLiteral("The date moves the Sun but does not change terrain or plants."),
     });
@@ -310,29 +311,50 @@ void WorldEnvironmentSession::appendWeatherChannels(const RenderScene& scene,
         .Support = hasMovement == true ? cloudSupport : Support::Unavailable,
         .Detail = hasMovement == true ? cloudDetail : mClimateProblem,
     });
-    const QString baseDetail = QStringLiteral("Sets the height of the cloud base; not drawn otherwise.");
+    const weather::PrecipitationRates rates = weather::ResolvePrecipitation(sample.Channels);
+    const Support particleSupport =
+        mRain.ParticleBudget > 0 && reading.HasRainSample == true ? Support::Shown : Support::SimulatedOnly;
+    constexpr float64 RATE_SCALE = format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
     inoutChannels.append(
     {
         .Name = QStringLiteral("Temperature"),
         .Value = FormatNumber(conditions.TemperatureCelsius, "°C"),
         .Support = Support::SimulatedOnly,
-        .Detail = baseDetail,
+        .Detail = QStringLiteral("Sets cloud base, rain and snow fractions and snowmelt."),
     });
     inoutChannels.append(
     {
         .Name = QStringLiteral("Humidity"),
         .Value = FormatNumber(conditions.RelativeHumidity * PERCENT, "%", 0),
         .Support = Support::SimulatedOnly,
-        .Detail = baseDetail,
+        .Detail = QStringLiteral("Sets the height of the cloud base."),
     });
     inoutChannels.append(
     {
         .Name = QStringLiteral("Rain"),
-        .Value = FormatNumber(conditions.PrecipitationMillimetresPerHour, "mm/h"),
-        .Support = mRain.ParticleBudget > 0 && reading.HasRainSample == true ? Support::Shown : Support::SimulatedOnly,
-        .Detail = QStringLiteral("The default raster graph draws up to %1 drops using rainfall at the World reference "
-                                 "point. The roof blocks rain below it.")
+        .Value = FormatNumber(static_cast<float64>(rates.Rain) / RATE_SCALE, "mm/h"),
+        .Support = particleSupport,
+        .Detail = QStringLiteral(
+                      "The default raster graph draws up to %1 drops and flakes together at the World reference rate.")
                       .arg(mRain.ParticleBudget),
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Snowfall"),
+        .Value = FormatNumber(static_cast<float64>(rates.Snow) / RATE_SCALE, "mm/h"),
+        .Support = particleSupport,
+        .Detail = QStringLiteral(
+            "Water equivalent before shelter. Wind moves the flakes. The roof intercepts both rain and snow."),
+    });
+    inoutChannels.append(
+    {
+        .Name = QStringLiteral("Snow cover"),
+        .Value = FormatNumber(static_cast<float64>(mSimulation.GetState().Snow) * PERCENT /
+                                  weather::GetSnowCapacity(TICKS_PER_SECOND),
+                              "%"),
+        .Support = Support::Shown,
+        .Detail = QStringLiteral("Exposed ground at the World reference point. One millimetre of retained water gives "
+                                 "full cover. Snow melts above 1 °C."),
     });
     inoutChannels.append(
     {

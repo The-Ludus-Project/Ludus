@@ -149,9 +149,9 @@ TEST_CASE("Options edits whether the startup sound plays", "[editor][startup-sou
     OptionsDialog dialog;
     QListWidget* pages = dialog.findChild<QListWidget*>(QStringLiteral("optionsPages"));
     REQUIRE(pages != nullptr);
-    CHECK(pages->item(0)->text() == QStringLiteral("Render Graph"));
+    CHECK(pages->item(0)->text() == QStringLiteral("General"));
     REQUIRE(pages->count() == 2);
-    CHECK(pages->item(1)->text() == QStringLiteral("General"));
+    CHECK(pages->item(1)->text() == QStringLiteral("Render Graph"));
     QCheckBox* checkBox = dialog.findChild<QCheckBox*>(QStringLiteral("optionsPlayStartupSound"));
     REQUIRE(checkBox != nullptr);
 

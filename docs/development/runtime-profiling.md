@@ -1132,6 +1132,16 @@ Then on the head commit:
 A notable change there is a prompt to repeat the pair, not a verdict; fanless
 laptops throttle under sustained load.
 
+### Lanes that found no runner
+
+When GitHub has no hosted runner free, usually for macOS, it cancels the queued lane
+before any step runs. The run's summary then lists it under **Missing hosted lanes**.
+`.github/workflows/performance-runner-retry.yml` re-runs only such lanes of a scheduled
+run: 15 minutes apart, at most six times, and for at most 5.5 hours. A lane that started
+and failed is never repeated. The report comes from the same commit and appears as a
+later attempt of the same run. If no runner turns up, **Performance runner retry** fails
+and names the lane. Manual runs are not retried; re-run the lane from the Actions page.
+
 ## Weekly performance review
 
 Reserve one investigation or optimization slot each week. The reviewer, a
@@ -1220,8 +1230,10 @@ and traces stay out of this archive.
    ```
 
    Record failed or missing reports and skipped capabilities. A setup or sample
-   failure is a measurement gap. A successful job with no physical-device lane
-   provides hosted signals only.
+   failure is a measurement gap that needs a fix. A lane that
+   [found no runner](#lanes-that-found-no-runner) is a capacity gap: record the
+   night and the retry's outcome, but do not treat it as evidence about the code.
+   A successful job with no physical-device lane provides hosted signals only.
 2. **Check whether a change persists.** Compare successful repetitions of the
    same scenario and workload, using the same preset, compiler, host CPU, OS,
    runner image, percentile method and, where applicable, adapter and driver.

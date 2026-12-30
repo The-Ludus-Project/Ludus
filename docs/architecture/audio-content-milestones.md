@@ -242,10 +242,34 @@ Evidence entries identify milestone, revision/paths, commands, outcomes, measure
 limits and outstanding gates. Content-only documentation changes validate examples,
 links and whitespace; they do not claim the implementation commands above ran.
 
+## MIDI delivery
+
+The [MIDI architecture](midi.md) includes the [M1 reader](../development/audio-content-evidence.md#midi-reader-m1) and [M2 host renderer](../development/audio-content-evidence.md#midi-renderer-m2). Follow the remaining delivery plan in
+[#4529](https://github.com/The-Ludus-Project/Ludus/issues/4529). Keep the
+C0–C8 acceptance record separate. M1–M4 deliver the first desktop journey.
+M5 and M6 can proceed independently once their own inputs exist.
+
+| Work | Requires | Evidence for completion |
+| --- | --- | --- |
+| [M1 Read and time the score](https://github.com/The-Ludus-Project/Ludus/issues/4530) | Reviewed design | Format 0/1 fixtures, exact tempo vectors, malformed inputs, fuzz and budget boundaries |
+| [M2 Render instruments](https://github.com/The-Ludus-Project/Ludus/issues/4531) | M1 | Reproducible PCM, starter bank terms, controller and tail tests, measured peak cost |
+| [M3 Publish and package](https://github.com/The-Ludus-Project/Ludus/issues/4532) | M2 | Installed CLI, relocated rebuild, safe reimport, native playback and separate browser evidence |
+| [M4 Audition before import](https://github.com/The-Ludus-Project/Ludus/issues/4533) | M3 | Interactive preview, cancellation, save and reopen, repair journey and reviewed screenshot |
+| [M5 Render aligned stems](https://github.com/The-Ludus-Project/Ludus/issues/4534) | M3 and existing C6 playback | Matched stem markers and Music v2 transition under the stream cap |
+| [M6 Evaluate live synthesis](https://github.com/The-Ludus-Project/Ludus/issues/4535) | M2 | Measured comparison with rendered variants and a decision on runtime support |
+
+Use one original two-track fixture with a tempo change, held pedal and a final
+rest from M1 through M4. On a clean install, compare preview and packaged
+source frames, then reimport a shorter revision under a saved loop. Prove the
+previous cue still plays and the diagnostic leads to a successful retry.
+Use a constant-tempo variant for M5 and verify the original gets a clear
+single-mix alternative. Record results and unresolved platform checks in the
+[audio evidence](../development/audio-content-evidence.md).
+
 ## Deferred features
 
-Runtime MIDI/synthesizers, tracker modules, lossy encoding, HTTP range streaming,
-binary banks, plugin importers, tempo maps, time stretching, arbitrary seek/exact
+Live MIDI playback beyond the M6 evaluation, tracker modules, lossy encoding, HTTP range streaming,
+binary banks, plugin importers, dynamic Music tempo maps, time stretching, arbitrary seek/exact
 save-game playback restoration, live game IPC, node graphs, convolution/reverb
 and generalized spatial activation are separate designs. Do not add these to
 complete the first composer workflow.

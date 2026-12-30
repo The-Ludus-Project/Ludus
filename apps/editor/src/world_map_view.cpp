@@ -68,8 +68,19 @@ constexpr int32 RAMP_WIDTH_PIXELS = 96;
 constexpr float64 COMPASS_LENGTH_PIXELS = 22;
 /// Smallest map side, in pixels: room for the compass, scale bar and legend.
 constexpr int32 MINIMUM_SIDE_PIXELS = 160;
-/// Height of a player's triangle tip above its centre, relative to the marker radius, so it points north.
-constexpr float64 PLAYER_TIP_SCALE = 1.4;
+/// Player arrowhead, relative to the marker radius: the tip ahead of its centre and the notch behind it. The notch
+/// marks the back; a plain triangle this small is nearly equilateral and could point along any of its corners.
+constexpr float64 PLAYER_TIP_SCALE = 1.6;
+constexpr float64 PLAYER_NOTCH_SCALE = 0.35;
+/// Half side of an object's square, reach of the diamond and half width of the terrain cross's arms, relative to the
+/// marker radius, so the markers look about equally large.
+constexpr float64 SQUARE_SCALE = 0.85;
+constexpr float64 DIAMOND_SCALE = 1.25;
+constexpr float64 CROSS_ARM_SCALE = 0.35;
+/// Marker radius in the legend, in pixels.
+constexpr float64 LEGEND_MARKER_RADIUS_PIXELS = 4;
+/// Up on the map: the way the legend's player marker points.
+constexpr QPointF NORTH_PLAN(0, -1);
 /// Legend width beyond the height ramp, for the minimum and maximum labels.
 constexpr int32 LEGEND_LABEL_WIDTH_PIXELS = 72;
 /// Ground colours from the lowest to the highest covered sample.
@@ -99,6 +110,61 @@ constexpr float64 THIN_PEN_PIXELS = 1;
             break;
     }
     return GetCanvasColour(design::ThemeColour::TextHudQuiet);
+}
+
+/// Outline of a feature's marker. Each layer has its own shape, so the layers differ without colour, and only a
+/// player's marker has a direction: the one Play starts looking in.
+// Thanks to Rune Madsen, "Basic shapes", Programming Design Systems, sections Rectangle, Ellipse and Triangle: a
+// rectangle and an ellipse have no direction and a triangle has one.
+// https://programmingdesignsystems.com/shape/basic-shapes/ Ludus notches the triangle so its back is unmistakable.
+[[nodiscard]] QPainterPath
+MakeMarkerPath(WorldMapLayer layer, QPointF centrePixel, float64 radiusPixels, QPointF facingPlan)
+{
+    QPainterPath path;
+    switch (layer)
+    {
+        case WorldMapLayer::Players: {
+            if (facingPlan.isNull() == true)
+            {
+                break;
+            }
+            const QPointF ahead = facingPlan * radiusPixels;
+            const QPointF side(-ahead.y(), ahead.x());
+            path.addPolygon(QPolygonF({centrePixel + ahead * PLAYER_TIP_SCALE,
+                                       centrePixel - ahead + side,
+                                       centrePixel - ahead * PLAYER_NOTCH_SCALE,
+                                       centrePixel - ahead - side}));
+            path.closeSubpath();
+            return path;
+        }
+        case WorldMapLayer::Objects: {
+            const float64 half = radiusPixels * SQUARE_SCALE;
+            path.addRect(QRectF(centrePixel.x() - half, centrePixel.y() - half, 2 * half, 2 * half));
+            return path;
+        }
+        case WorldMapLayer::Terrain: {
+            const float64 arm = radiusPixels * CROSS_ARM_SCALE;
+            path.addRect(QRectF(centrePixel.x() - radiusPixels, centrePixel.y() - arm, 2 * radiusPixels, 2 * arm));
+            QPainterPath upright;
+            upright.addRect(QRectF(centrePixel.x() - arm, centrePixel.y() - radiusPixels, 2 * arm, 2 * radiusPixels));
+            return path.united(upright);
+        }
+        case WorldMapLayer::Other: {
+            const float64 reach = radiusPixels * DIAMOND_SCALE;
+            path.addPolygon(QPolygonF({centrePixel + QPointF(0, -reach),
+                                       centrePixel + QPointF(reach, 0),
+                                       centrePixel + QPointF(0, reach),
+                                       centrePixel + QPointF(-reach, 0)}));
+            path.closeSubpath();
+            return path;
+        }
+        case WorldMapLayer::Lights:
+        case WorldMapLayer::Ground:
+        case WorldMapLayer::Areas:
+            break;
+    }
+    path.addEllipse(centrePixel, radiusPixels, radiusPixels);
+    return path;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the colours at t = 0 and t = 1.
@@ -1054,19 +1120,8 @@ void WorldMapView::paintFeatures(QPainter& inoutPainter) const
             inoutPainter.setPen(QPen(isSelected == true ? selectedColour : colour.darker(),
                                      isSelected == true ? SELECTED_PEN_PIXELS : THIN_PEN_PIXELS,
                                      style));
-            if (feature.Layer == WorldMapLayer::Players)
-            {
-                QPainterPath triangle;
-                triangle.moveTo(positionPixel + QPointF(0, -MARKER_RADIUS_PIXELS * PLAYER_TIP_SCALE));
-                triangle.lineTo(positionPixel + QPointF(MARKER_RADIUS_PIXELS, MARKER_RADIUS_PIXELS));
-                triangle.lineTo(positionPixel + QPointF(-MARKER_RADIUS_PIXELS, MARKER_RADIUS_PIXELS));
-                triangle.closeSubpath();
-                inoutPainter.drawPath(triangle);
-            }
-            else
-            {
-                inoutPainter.drawEllipse(positionPixel, MARKER_RADIUS_PIXELS, MARKER_RADIUS_PIXELS);
-            }
+            inoutPainter.drawPath(
+                MakeMarkerPath(feature.Layer, positionPixel, MARKER_RADIUS_PIXELS, feature.FacingPlan));
             if (isSelected == true || shouldLabelAll == true)
             {
                 inoutPainter.setPen(isSelected == true ? selectedColour : labelColour);
@@ -1201,9 +1256,23 @@ void WorldMapView::paintLegend(QPainter& inoutPainter) const
     };
     for (const LegendRow& entry : rows)
     {
-        inoutPainter.setPen(Qt::NoPen);
-        inoutPainter.setBrush(GetLayerColour(entry.Layer));
-        inoutPainter.drawRect(swatchRect());
+        const QColor colour = GetLayerColour(entry.Layer);
+        if (entry.Layer == WorldMapLayer::Areas)
+        {
+            // Areas have no marker: the swatch is their dashed outline.
+            QColor fill = colour;
+            fill.setAlpha(AREA_FILL_ALPHA);
+            inoutPainter.setPen(QPen(colour, THIN_PEN_PIXELS, Qt::DashLine));
+            inoutPainter.setBrush(fill);
+            inoutPainter.drawRect(swatchRect());
+        }
+        else
+        {
+            inoutPainter.setPen(Qt::NoPen);
+            inoutPainter.setBrush(colour);
+            inoutPainter.drawPath(
+                MakeMarkerPath(entry.Layer, swatchRect().center(), LEGEND_MARKER_RADIUS_PIXELS, NORTH_PLAN));
+        }
         label(GetWorldMapLayerName(entry.Layer));
         row.ry() += lineHeight;
     }

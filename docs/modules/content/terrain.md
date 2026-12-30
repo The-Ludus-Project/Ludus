@@ -394,9 +394,24 @@ are relative to `recipe.json`. Replace the example credits with the actual terms
   revisions uncut or query the coarse surface under the fine patch.
 - Keep `LICENSE.txt` alongside `region.glb` for the scene importer's licence
   collection. The GLB contains the same credits. The source descriptor is a
-  companion file. Automatic binding to editable World terrain, runtime collision
-  across the strip, packaged credits and interactive Editor and native Run
-  qualification remain open in [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
+  companion file. Place imported `terrain.source.json` descriptors under
+  `terrain-sources/` (or `terrain-sources/<region>/`) so native, World and
+  browser packaging (`stage_terrain_credits` in
+  `scripts/python/ludus_tools/terrain_credits.py`) validates credits, refuses
+  `redistribution: "restricted"` entries, copies notices into
+  `licenses/Terrain/CREDITS.txt` and points `NOTICE.txt` at them.
+- For runtime physical queries and collision across both revisions and the
+  welded transition strip, initialize `RegionalTerrainCollision`
+  (`ludus/gameplay/terrain/regional_terrain.h`, `Ludus::GameplayTerrain`) from
+  the `fine/` and `surroundings/` manifests, page packs and
+  `transition.outerFirst`/`outerLast` ring. It builds the same four-sided
+  strip topology as `region.py`, cooks it into a `PhysicsCollision`
+  `TriangleMesh`, samples the fine revision at its native resolution inside
+  the fine footprint, and excludes coarse cells inside the outer ring so
+  queries and rays never strike hidden coarse geometry.
+- Automatic binding to editable World terrain and interactive Editor and
+  native Run grazing-angle inspection remain open in
+  [#3068](https://github.com/The-Ludus-Project/Ludus/issues/3068).
 
 ### Inspect and treat steep cliffs
 

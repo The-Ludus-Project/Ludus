@@ -1346,6 +1346,15 @@ void WorldSequenceTimeline::setUnit(const SequenceTimeUnit& unit)
 void WorldSequenceTimeline::fillKeyMenu(QMenu& inoutMenu)
 {
     inoutMenu.addActions(mEditActions);
+    inoutMenu.addSeparator();
+    QAction* generate = inoutMenu.addAction(tr("Generate editable keys…"), this, &WorldSequenceTimeline::generateKeys);
+    generate->setObjectName(QStringLiteral("worldSequenceGenerate"));
+    generate->setEnabled(mCanEdit == true && mIsPreviewing == true);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QAction* render = inoutMenu.addAction(tr("Render image sequence…"), this, &WorldSequenceTimeline::exportSequence);
+    render->setObjectName(QStringLiteral("worldSequenceRender"));
+    render->setEnabled(mIsPreviewing == true);
+#endif
     fillAlignMenu(*inoutMenu.addMenu(tr("Align to Key")));
 }
 

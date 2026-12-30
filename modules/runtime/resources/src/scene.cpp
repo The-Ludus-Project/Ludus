@@ -257,27 +257,49 @@ Status ReadLighting(Reader& inoutReader, bool hasTrailer, SceneDefinition& inout
     }
     return Status::Ok;
 }
-/// Read one planar mask's openings (LUSCN v25). Unbounded and unused ends are stored as zero, so one mask has one
-/// encoding.
-bool ReadPlanarMask(Reader& inoutReader, format::PlanarMask& outMask) noexcept
+/// Read one planar mask's openings (LUSCN v25+) or finite loops (v26+). Unbounded and unused ends are stored as zero,
+/// so one mask has one encoding.
+bool ReadPlanarMask(Reader& inoutReader, uint32 version, format::PlanarMask& outMask) noexcept
 {
     format::PlanarMask mask;
     if (inoutReader.Read(mask.OpeningCount) == false || inoutReader.Read(mask.Flags) == false)
     {
         return false;
     }
-    for (uint32 index = 0; index < format::MAX_PLANAR_MASK_OPENINGS; ++index)
+    if (version >= format::VERSION_26 && mask.OpeningCount == 0)
     {
-        format::PlanarMaskOpening& opening = mask.Openings[index];
-        if (inoutReader.Read(opening.BeginLocal) == false || inoutReader.Read(opening.EndLocal) == false)
+        if (mask.Flags > 1 || inoutReader.Read(mask.SegmentCount) == false || mask.SegmentCount == 0 ||
+            mask.SegmentCount > format::MAX_PLANAR_SEGMENTS)
         {
             return false;
         }
-        const bool isUsed = index < mask.OpeningCount;
-        if (((isUsed == false || format::HasPlanarMaskBegin(mask, index) == false) && opening.BeginLocal != 0) ||
-            ((isUsed == false || format::HasPlanarMaskEnd(mask, index) == false) && opening.EndLocal != 0))
+        mask.IsOccupiedAtInfinity = mask.Flags == 1;
+        mask.Flags = 0;
+        for (uint32 index = 0; index < mask.SegmentCount; ++index)
         {
-            return false;
+            format::PlanarMaskSegment& edge = mask.Segments[index];
+            if (inoutReader.Read(edge.BeginU) == false || inoutReader.Read(edge.BeginV) == false ||
+                inoutReader.Read(edge.EndU) == false || inoutReader.Read(edge.EndV) == false)
+            {
+                return false;
+            }
+        }
+    }
+    else
+    {
+        for (uint32 index = 0; index < format::MAX_PLANAR_MASK_OPENINGS; ++index)
+        {
+            format::PlanarMaskOpening& opening = mask.Openings[index];
+            if (inoutReader.Read(opening.BeginLocal) == false || inoutReader.Read(opening.EndLocal) == false)
+            {
+                return false;
+            }
+            const bool isUsed = index < mask.OpeningCount;
+            if (((isUsed == false || format::HasPlanarMaskBegin(mask, index) == false) && opening.BeginLocal != 0) ||
+                ((isUsed == false || format::HasPlanarMaskEnd(mask, index) == false) && opening.EndLocal != 0))
+            {
+                return false;
+            }
         }
     }
     if (format::FindPlanarMaskProblem(mask).Error != format::PlanarMaskError::None)
@@ -335,7 +357,8 @@ Status ReadAnalyticSurfaces(Reader& inoutReader, uint32 version, SceneDefinition
     }
     for (SceneAnalyticSurface& surface : inoutScene.AnalyticSurfaces)
     {
-        if (surface.Kind == SceneAnalyticSurfaceKind::PlanarMask && ReadPlanarMask(inoutReader, surface.Mask) == false)
+        if (surface.Kind == SceneAnalyticSurfaceKind::PlanarMask &&
+            ReadPlanarMask(inoutReader, version, surface.Mask) == false)
         {
             return Status::Failed;
         }

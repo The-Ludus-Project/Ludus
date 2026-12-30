@@ -198,6 +198,35 @@ PosedSpec At(const ShapeSpec& shape, Vector3d position, math::Quaternion orienta
 }
 } // namespace
 
+TEST_CASE("A rounding-level area difference preserves the reference face and contact order",
+          "[collision][contact][manifold]")
+{
+    // One representable step in width models the area difference between two transformed copies of the same box.
+    constexpr float64 WIDTH_STEP = std::numeric_limits<float64>::epsilon();
+    const ContactFeature topFace = MakeContactFeature(ContactFeatureKind::Face, FLOOR_TOP_FACE);
+    for (const float64 halfExtent : {0.125, 0.5, 8.0})
+    {
+        const PosedSpec lower = At(MakeBoxSpec({halfExtent, halfExtent, halfExtent}), {});
+        const Vector3d upperPosition{0.0, 2.0 * halfExtent, 0.0};
+        const ContactPairContacts equal = GeneratePair(lower, At(lower.Shape, upperPosition));
+        const ShapeSpec wider = MakeBoxSpec({halfExtent * (1.0 + WIDTH_STEP), halfExtent, halfExtent});
+        const ContactPairContacts rounded = GeneratePair(lower, At(wider, upperPosition));
+        const ShapeSpec larger = MakeBoxSpec({2.0 * halfExtent, halfExtent, 2.0 * halfExtent});
+        const ContactPairContacts distinct = GeneratePair(lower, At(larger, upperPosition));
+
+        REQUIRE(equal.PointCount == MAX_CONTACT_PATCH_POINTS);
+        REQUIRE(rounded.PointCount == equal.PointCount);
+        REQUIRE(distinct.PointCount == equal.PointCount);
+        for (uint32 index = 0; index < equal.PointCount; ++index)
+        {
+            REQUIRE(equal.Points[index].FirstFeature == topFace);
+            REQUIRE(rounded.Points[index].FirstFeature == equal.Points[index].FirstFeature);
+            REQUIRE(rounded.Points[index].SecondFeature == equal.Points[index].SecondFeature);
+            REQUIRE(GetContactFeatureKind(distinct.Points[index].SecondFeature) == ContactFeatureKind::Face);
+        }
+    }
+}
+
 TEST_CASE("A corner crossing a reference side plane changes one feature and nothing else",
           "[collision][contact][manifold]")
 {

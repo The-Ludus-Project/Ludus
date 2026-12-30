@@ -3113,6 +3113,13 @@ void RenderGraphCanvas::SelectNodes(const QStringList& nodes)
     updateSelection();
 }
 
+void RenderGraphCanvas::SelectAllNodes()
+{
+    static_cast<void>(mReroutesOrNull->ClearSelection());
+    SelectNodes(mNodes.keys());
+    notifySelection();
+}
+
 void RenderGraphCanvas::notifySelection()
 {
     for (EdgeView* edge : std::as_const(mEdges))
@@ -4708,9 +4715,7 @@ void RenderGraphCanvas::keyPressEvent(QKeyEvent* event)
     }
     if (event->matches(QKeySequence::SelectAll) == true)
     {
-        static_cast<void>(mReroutesOrNull->ClearSelection());
-        SelectNodes(mNodes.keys());
-        notifySelection();
+        SelectAllNodes();
         event->accept();
         return;
     }

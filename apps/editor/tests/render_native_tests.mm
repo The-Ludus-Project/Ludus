@@ -54,6 +54,7 @@
 #include <QItemSelectionModel>
 #include <QJsonDocument>
 #include <QLineEdit>
+#include <QList>
 #include <QMouseEvent>
 #include <QSize>
 #include <QTemporaryDir>
@@ -2612,11 +2613,12 @@ TEST_CASE("Native World-demo World renders its game extraction in the shared vie
     INFO(preview.Status().toStdString());
     REQUIRE(hasPresented);
     const QString player = workspace.Document().FindEntityKey(QStringLiteral("player-start"));
+    const QString exit = workspace.Document().FindEntityKey(QStringLiteral("exit-a"));
     // Project an object's centre into the presented image through the current (game) camera.
-    const auto locate = [&preview, &player](const QImage& image, QPoint& outPixel) {
+    const auto locate = [&preview](const QString& id, const QImage& image, QPoint& outPixel) {
         for (const PreviewObject& object : preview.Scene().Objects)
         {
-            if (object.Id != player)
+            if (object.Id != id)
             {
                 continue;
             }
@@ -2644,23 +2646,29 @@ TEST_CASE("Native World-demo World renders its game extraction in the shared vie
     {
         REQUIRE(before.save(qEnvironmentVariable("LUDUS_WORLD_DEMO_VIEWPORT_IMAGE")));
     }
-    QPoint playerPixel;
-    REQUIRE(locate(before, playerPixel));
-    // The player's linear colour through the Renderer's display transform: an 8-bit linear target,
-    // the viewport's tone curve (PBR Neutral), then sRGB (renderer_output.lusl). The player presents the same codes.
-    const QColor drawn = before.pixelColor(playerPixel);
-    math::Vector4 playerColor{};
+    // The exit draws a flat colour; the player draws its sprite. Take the exit's linear colour through the Renderer's
+    // display transform: an 8-bit linear target, the World demo's own tone curve (Reinhard), then sRGB
+    // (renderer_output.lusl). The game presents the same codes.
+    QPoint exitPixel;
+    REQUIRE(locate(exit, before, exitPixel));
+    const QColor drawn = before.pixelColor(exitPixel);
+    math::Vector4 exitColor{};
+    bool isPlayerSprite = false;
     for (const PreviewObject& object : preview.Scene().Objects)
     {
-        if (object.Id == player)
+        if (object.Id == exit)
         {
-            playerColor = object.Tint;
+            CHECK(object.IsSprite == false);
+            exitColor = object.Tint;
         }
+        isPlayerSprite = isPlayerSprite || (object.Id == player && object.IsSprite == true);
     }
+    CHECK(isPlayerSprite == true);
+    CHECK(preview.Scene().DisplayCurve == ludus::graphics::renderer::ToneCurve::Reinhard);
     const auto quantize = [](float32 linear) { return std::round(linear * 255.0F) / 255.0F; };
     const math::Vector3 mapped = ludus::graphics::renderer::ApplyToneCurve(
-        VIEWPORT_TONE_CURVE,
-        {quantize(playerColor.X), quantize(playerColor.Y), quantize(playerColor.Z)});
+        preview.Scene().DisplayCurve,
+        {quantize(exitColor.X), quantize(exitColor.Y), quantize(exitColor.Z)});
     const auto getDisplayCode = [](float32 linear) {
         const float32 encoded = linear <= 0.0031308F ? 12.92F * linear : 1.055F * std::pow(linear, 1 / 2.4F) - 0.055F;
         return static_cast<int32>(std::lround(encoded * 255.0F));
@@ -2670,6 +2678,39 @@ TEST_CASE("Native World-demo World renders its game extraction in the shared vie
     CHECK(std::abs(drawn.green() - getDisplayCode(mapped.Y)) <= DISPLAY_TOLERANCE);
     CHECK(std::abs(drawn.blue() - getDisplayCode(mapped.Z)) <= DISPLAY_TOLERANCE);
     CHECK(drawn != before.pixelColor(0, 0));
+
+    // The sprite samples its atlas without filtering, so it draws the same few colours wherever it stands.
+    constexpr int32 PLAYER_SAMPLE_RADIUS_PIXEL = 2;
+    const auto forEachPixel = [](const QImage& image, QPoint centre, const auto& visit) {
+        for (int32 y = -PLAYER_SAMPLE_RADIUS_PIXEL; y <= PLAYER_SAMPLE_RADIUS_PIXEL; ++y)
+        {
+            for (int32 x = -PLAYER_SAMPLE_RADIUS_PIXEL; x <= PLAYER_SAMPLE_RADIUS_PIXEL; ++x)
+            {
+                if (image.rect().contains(centre + QPoint(x, y)) == true)
+                {
+                    visit(image.pixelColor(centre + QPoint(x, y)));
+                }
+            }
+        }
+    };
+    QPoint playerPixel;
+    REQUIRE(locate(player, before, playerPixel));
+    QList<QColor> playerColors;
+    forEachPixel(before, playerPixel, [&playerColors](const QColor& color) { playerColors.append(color); });
+    const auto countPlayerPixels = [&](const QImage& image, QPoint centre) {
+        int32 count = 0;
+        forEachPixel(image, centre, [&](const QColor& color) {
+            bool isPlayerColor = false;
+            for (const QColor& expected : playerColors)
+            {
+                isPlayerColor = isPlayerColor || (std::abs(color.red() - expected.red()) <= DISPLAY_TOLERANCE &&
+                                                  std::abs(color.green() - expected.green()) <= DISPLAY_TOLERANCE &&
+                                                  std::abs(color.blue() - expected.blue()) <= DISPLAY_TOLERANCE);
+            }
+            count += isPlayerColor == true ? 1 : 0;
+        });
+        return count;
+    };
 
     // An applied World edit re-extracts, and the player leaves its old pixel.
     QTreeWidget* entitiesOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
@@ -2696,35 +2737,14 @@ TEST_CASE("Native World-demo World renders its game extraction in the shared vie
     }
     REQUIRE(Frames(preview, preview.Frames() + 3));
     const QImage after = ReadViewport();
-    CHECK(after.pixelColor(playerPixel) != drawn);
     QPoint movedPixel;
-    REQUIRE(locate(after, movedPixel));
+    REQUIRE(locate(player, after, movedPixel));
     CHECK(movedPixel.x() > playerPixel.x());
-    // Grid lines can cross the projected centre after a move. Inspect nearby interior pixels
-    // against the same authored display codes instead of requiring the grid-covered texel.
-    constexpr int32 PLAYER_SAMPLE_RADIUS_PIXEL = 2;
+    // Grid lines can cross the projected centre after a move, so inspect the pixels around it.
     constexpr int32 MINIMUM_PLAYER_PIXELS = 4;
-    int32 playerPixels = 0;
-    for (int32 verticalOffsetPixel = -PLAYER_SAMPLE_RADIUS_PIXEL; verticalOffsetPixel <= PLAYER_SAMPLE_RADIUS_PIXEL;
-         ++verticalOffsetPixel)
-    {
-        for (int32 horizontalOffsetPixel = -PLAYER_SAMPLE_RADIUS_PIXEL;
-             horizontalOffsetPixel <= PLAYER_SAMPLE_RADIUS_PIXEL;
-             ++horizontalOffsetPixel)
-        {
-            const QPoint positionPixel = movedPixel + QPoint(horizontalOffsetPixel, verticalOffsetPixel);
-            if (after.rect().contains(positionPixel) == false)
-            {
-                continue;
-            }
-            const QColor color = after.pixelColor(positionPixel);
-            const bool isPlayerColor = std::abs(color.red() - getDisplayCode(mapped.X)) <= DISPLAY_TOLERANCE &&
-                                       std::abs(color.green() - getDisplayCode(mapped.Y)) <= DISPLAY_TOLERANCE &&
-                                       std::abs(color.blue() - getDisplayCode(mapped.Z)) <= DISPLAY_TOLERANCE;
-            playerPixels += isPlayerColor == true ? 1 : 0;
-        }
-    }
-    CHECK(playerPixels >= MINIMUM_PLAYER_PIXELS);
+    CHECK(countPlayerPixels(before, movedPixel) == 0);
+    CHECK(countPlayerPixels(after, movedPixel) >= MINIMUM_PLAYER_PIXELS);
+    CHECK(countPlayerPixels(after, playerPixel) == 0);
     workspace.StopPreview();
 }
 #endif

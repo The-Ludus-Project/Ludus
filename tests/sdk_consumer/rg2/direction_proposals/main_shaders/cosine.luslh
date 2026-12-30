@@ -1,0 +1,18 @@
+struct CosineHemisphere : BounceProposal
+{
+    DirectionSample Sample(in float32x2 unitSample)
+    {
+        float32 cosine = sqrt(1 - unitSample.x);
+        float32 radius = sqrt(unitSample.x);
+        float32 angle = TAU * unitSample.y;
+        DirectionSample result = 0;
+        result.DirectionTangent = float32x3(radius * cos(angle), radius * sin(angle), cosine);
+        result.Density = cosine * INV_PI;
+        return result;
+    }
+
+    float32 EvaluateDensity(in float32x3 directionTangent)
+    {
+        return max(0.0, directionTangent.z) * INV_PI;
+    }
+};
