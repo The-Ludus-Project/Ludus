@@ -11006,6 +11006,46 @@ TEST_CASE("World entity search keeps group commands scoped to visible matches", 
     CHECK(search->isEnabled() == true);
 }
 
+TEST_CASE("World entity search follows a rename", "[editor][world][search]")
+{
+    QTemporaryDir directory;
+    const QString path = Fixture(directory);
+    WorldWorkspace workspace;
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    QTreeWidget* entitiesOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    QLineEdit* searchOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldEntitySearch"));
+    REQUIRE(entitiesOrNull != nullptr);
+    REQUIRE(searchOrNull != nullptr);
+    REQUIRE(entitiesOrNull->topLevelItemCount() > 1);
+    QTreeWidgetItem* rowOrNull = entitiesOrNull->topLevelItem(0);
+    const QString oldName = QStringLiteral("Quarry lantern");
+    const QString newName = QStringLiteral("Harbour beacon");
+    // The inspector and its name field exist once an entity is selected.
+    entitiesOrNull->setCurrentItem(rowOrNull, 0, QItemSelectionModel::ClearAndSelect);
+    QLineEdit* nameOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldEntityName"));
+    REQUIRE(nameOrNull != nullptr);
+    Type(nameOrNull, oldName);
+    REQUIRE(workspace.Apply() == true);
+    searchOrNull->setText(oldName);
+    REQUIRE(rowOrNull->isHidden() == false);
+
+    Type(nameOrNull, newName);
+    REQUIRE(workspace.Apply() == true);
+    CHECK(rowOrNull->text(0) == newName);
+    CHECK(rowOrNull->toolTip(0).contains(newName) == true);
+    CHECK(rowOrNull->toolTip(0).contains(oldName) == false);
+    // The renamed row stays listed and selected until the query changes, so its inspector stays open.
+    CHECK(rowOrNull->isHidden() == false);
+    CHECK(rowOrNull->isSelected() == true);
+
+    searchOrNull->setText(newName);
+    CHECK(rowOrNull->isHidden() == false);
+    CHECK(rowOrNull->isSelected() == true);
+    searchOrNull->setText(oldName);
+    CHECK(rowOrNull->isHidden() == true);
+}
+
 TEST_CASE("World hierarchy shows imported descendants and reveals them for selection", "[editor][world][hierarchy]")
 {
     QTemporaryDir directory;

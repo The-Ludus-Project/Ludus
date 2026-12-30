@@ -183,7 +183,9 @@ searched; use the type filter for those. Ancestors of matches stay visible for
 context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
-selection. Search pauses while inspector edits need Apply or Reset.
+selection. Search pauses while inspector edits need Apply or Reset. After a
+rename, search and the tooltip use the new name. The renamed row stays listed
+until you change the search or the filter, so its inspector stays open.
 
 In the World entity list, Ctrl+D / Command+D duplicates the selected group;
 Delete (also Backspace on macOS) asks to delete the group. Each group operation
