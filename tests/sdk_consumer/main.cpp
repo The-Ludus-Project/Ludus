@@ -47,6 +47,7 @@ bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledWorldCells() noexcept;
 bool ExerciseInstalledBiome() noexcept;
+bool ExerciseInstalledBiomeDressing() noexcept;
 bool ExerciseInstalledAmbience() noexcept;
 bool ExerciseInstalledEnvironmentPack() noexcept;
 bool ExerciseInstalledParsing() noexcept;
@@ -417,7 +418,7 @@ int main()
     {
         return AMBIENCE_FAILURE;
     }
-    if (ExerciseInstalledBiome() == false)
+    if (ExerciseInstalledBiome() == false || ExerciseInstalledBiomeDressing() == false)
     {
         return BIOME_FAILURE;
     }
