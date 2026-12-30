@@ -6872,6 +6872,30 @@ re-tracing the scene or changing random samples.
    [#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
    separate.
 
+#### Compare an edited graph with the original
+
+**Add graph output** lists outputs of the open graph only
+([#4767](https://github.com/The-Ludus-Project/Ludus/issues/4767)). To measure two
+separate graphs, such as `graphs/Main` and an edited `graphs/MyLighting`, capture
+each one against the same reference:
+
+1. Open the World and set the camera. In Project Explorer, expand the first graph's
+   folder and double-click its `main` graph. Return to the World tab and wait until
+   the line below the viewport shows a new image.
+2. In the viewport toolbar, choose **Reference… → Compare with…**. Keep **RT1
+   reference** as the baseline and **Viewport output** as the only output. Choose
+   **Capture**, then **Save…**.
+3. Open the second graph the same way. Leave the camera, the capture settings and
+   the size of the viewport alone. Opening or closing a panel such as **Error List**
+   resizes the viewport and changes the framing. Capture and save under another name.
+4. Open both `<name>.comparison.json` files in a text editor. Check that `width` and
+   `height` match and that `raster.package` names the graph you meant. Then compare
+   `rootMeanSquareError`: the lower value is closer to the reference.
+
+Repeat one capture to see how much the numbers move by themselves. Keep the saved
+PNGs beside the JSON. **Open saved comparison…** does not open the result of a
+one-output comparison.
+
 #### Reopen a saved graph comparison
 
 Choose **Tools → Open saved comparison…** and select the `comparison.json` from

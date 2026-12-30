@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from .errors import ToolingError
+from .errors import LegacyProjectError, ToolingError
 from .operations import locate_project, resolve_project
 from .project_setup import executable, preset_for, read_object, spirv_validator
 from .sdkstore import SdkStore
@@ -40,6 +40,9 @@ def resolve_build_tools(project, tooling_root, manifest, *, helper=None, compile
     initial = _capture(initial_paths)
     try:
         resolved = resolve_project(Path(project), store=store or SdkStore(), enforce_host_toolchain=False)
+    except LegacyProjectError as error:
+        # The Editor offers Repair Project Setup to version-2 projects only; the message puts migration first.
+        raise ToolingError(error.code, f"Cannot resolve this project's shader tools: {error.message}") from error
     except ToolingError as error:
         raise ToolingError(error.code, f"Cannot resolve this project's shader tools: {error.message} "
                            "Use Project > Repair Project Setup to check the selected engine.") from error

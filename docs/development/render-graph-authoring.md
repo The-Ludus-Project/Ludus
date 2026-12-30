@@ -59,6 +59,39 @@ compatibility is never inferred from those labels.
    shader come from the same saved package. Closing a pane leaves its draft
    available through the [document well](editor-workspace.md#workspace-layout).
 
+### Change how the World is lit
+
+The **Default** configuration lights opaque surfaces in one shader,
+`main_shaders/lighting.lusl`. Choose it in the source picker above the code.
+`ResolveDeferredLighting` returns the lit pixel. Change the result before you
+return it:
+
+```lusl
+#include "graph_schemas.luslh"
+
+DeferredLightingOutput LightingMain(in DeferredVarying value)
+{
+    DeferredLightingOutput shaded = ResolveDeferredLighting(value);
+    // A flat warm fill light, easiest to see in shadow.
+    shaded.Color.xyz += float32x3(0.03, 0.024, 0.018);
+    return shaded;
+}
+```
+
+`Color` is scene-linear radiance before the graph's **ToneMap**. Return `Depth`
+unchanged. To keep the original for comparison, make the edit in a second graph
+from **File → New Render Graph...**, then
+[compare the two](editor-workspace.md#compare-an-edited-graph-with-the-original).
+
+**When the picture does not change:** the renderer uses its built-in lighting
+shader in place of yours when an **Atmosphere** lights the World. It does the
+same for clear glass, for skin diffusion and in the viewport's lighting views.
+The build still succeeds and the status lines do not mention it
+([#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766)). To see your
+shader, use a World without those features. For a sample such as
+[Light Court](../examples/light-court.md), delete the Atmosphere entity in a copy
+of the World.
+
 ## Follow, pin and return to a shader stage
 
 A pipeline pass can compile several programs. The visibility and secondary
