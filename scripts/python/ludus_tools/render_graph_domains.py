@@ -56,11 +56,14 @@ def _bit(role, name):
     return 1 << (ROLES.index(role) * PACKED_CLASS_COUNT + CLASSES.index(name))
 
 
-def intent_word(domains):
+def intent_word(domains, collection_roles=()):
     """Encode a declaration: one bit per role and class, then one declared bit per role."""
     word = 0
     for role, classes in domains.items():
         word |= 1 << (DECLARED_SHIFT + ROLES.index(role))
+        # The intent word uses the service word's unproved positions for role-specific traversal.
+        if role in collection_roles:
+            word |= 1 << (UNPROVED_SHIFT + ROLES.index(role))
         for name in classes:
             word |= _bit(role, name)
     return word
@@ -103,16 +106,20 @@ def _ray_service(operation, technique):
         if is_custom:
             service['boundary'] = dict(unproved)
         return service
-    exact = {'classes': ['Opaque'] + (['Analytic'] if ray.has_analytic_queries(interface) else []) +
-             (['Voxel'] if ray.has_voxel_queries(interface) else []) +
-             (['Field'] if ray.has_field_queries(interface) else []), 'quality': 'Exact'}
+    def exact(role):
+        providers = interface.get('scene_query_providers', ray.DEFAULT_SCENE_QUERY_PROVIDERS)
+        if 'query_collections' in interface:
+            providers = interface['query_collections'][role]['providers']
+        ordered = [name for name in ray.SCENE_QUERY_PROVIDERS if name in providers]
+        return {'classes': ray.query_provider_classes(ordered), 'quality': 'Exact'}
+
     service = {}
     if has_camera_rays:
-        service['receiver'] = dict(exact)
+        service['receiver'] = exact('surface')
     if interface['surface_queries'] > (PRIMARY_SURFACE_QUERIES if has_camera_rays else 0):
-        service['surface'] = dict(exact)
+        service['surface'] = exact('surface')
     if interface['visibility_queries'] > 0:
-        service['blocker'] = dict(exact)
+        service['blocker'] = exact('blocker')
     # Any scene kernel can call the edge functions; no budget declares it.
     service['boundary'] = dict(unproved)
     return service

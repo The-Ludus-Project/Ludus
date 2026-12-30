@@ -3377,6 +3377,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
             "LUDUS_RG3_MIXED_QUERY_${variant_definition}_DIRECTORY=\"${mixed_query_package_directory}\"")
     endforeach()
+    include(tests/mixed_query_collections.cmake)
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_mixed_query_tests.cpp)
     # The Virtual detector template (issue 3689) against its CPU reference.
     target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_virtual_detector_tests.cpp)
