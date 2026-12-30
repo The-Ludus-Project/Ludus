@@ -315,6 +315,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_SLANG_COMPILER AND TARGET luslc AND TARGET ludus_render_script_staging AND NOT WIN32 AND
        (LUDUS_SPIRV_CROSS OR NOT APPLE))
         add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs" external_inputs)
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/direction_proposals" direction_proposals)
     endif()
 endif()
 install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shaders/wave_connection_layout.h

@@ -1,0 +1,191 @@
+{
+  "version": 2,
+  "id": "RendererStaticBuild",
+  "profiles": @RG2_TEST_PROFILES@,
+  "schemas": [
+    {
+      "id": "RendererStatic",
+      "role": "Vertex",
+      "fields": [
+        {
+          "id": "PositionMesh",
+          "type": "Float3",
+          "semantic": "POSITION",
+          "location": 0
+        },
+        {
+          "id": "MeshToClipRow0",
+          "type": "Float4",
+          "semantic": "TEXCOORD0",
+          "location": 1
+        },
+        {
+          "id": "MeshToClipRow1",
+          "type": "Float4",
+          "semantic": "TEXCOORD1",
+          "location": 2
+        },
+        {
+          "id": "MeshToClipRow2",
+          "type": "Float4",
+          "semantic": "TEXCOORD2",
+          "location": 3
+        },
+        {
+          "id": "MeshToClipRow3",
+          "type": "Float4",
+          "semantic": "TEXCOORD3",
+          "location": 4
+        },
+        {
+          "id": "Color",
+          "type": "Float4",
+          "semantic": "COLOR0",
+          "location": 5
+        }
+      ]
+    },
+    {
+      "id": "RasterVarying",
+      "role": "Varying",
+      "fields": [
+        {
+          "id": "PositionClip",
+          "type": "Float4",
+          "semantic": "SV_Position",
+          "location": 0
+        },
+        {
+          "id": "Color",
+          "type": "Float4",
+          "semantic": "COLOR0",
+          "location": 0
+        }
+      ]
+    }
+  ],
+  "programs": [
+    {
+      "id": "EstimateUniform",
+      "stage": "compute",
+      "source": "main_shaders/estimate.luslh",
+      "function": "Estimate",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": [],
+      "operation": {
+        "id": "Bounce",
+        "version": 1,
+        "provider": "Uniform"
+      }
+    },
+    {
+      "id": "EstimateCosine",
+      "stage": "compute",
+      "source": "main_shaders/estimate.luslh",
+      "function": "Estimate",
+      "input": "RayLaunch",
+      "output": "Radiance",
+      "bindings": [],
+      "operation": {
+        "id": "Bounce",
+        "version": 1,
+        "provider": "Cosine"
+      }
+    },
+    {
+      "id": "Geometry",
+      "stage": "vertex",
+      "source": "main_shaders/geometry.slang",
+      "function": "TransformGeometry",
+      "input": "RendererStatic",
+      "output": "RasterVarying",
+      "bindings": []
+    },
+    {
+      "id": "Color",
+      "stage": "fragment",
+      "source": "main_shaders/color.slang",
+      "function": "ShadeColor",
+      "input": "RasterVarying",
+      "output": "Color",
+      "bindings": []
+    }
+  ],
+  "techniques": [
+    {
+      "id": "DefaultStaticOpaque.ColorAndDepth",
+      "configuration": "ColorAndDepth",
+      "vertex": "Geometry",
+      "fragment": "Color",
+      "recipes": [
+        {
+          "id": "Default",
+          "color": "RGBA8Unorm",
+          "depth": "Depth32Float",
+          "samples": 1,
+          "topology": "TriangleList",
+          "cull": "None",
+          "front": "CounterClockwise",
+          "depth_compare": "Less",
+          "depth_write": true,
+          "blend": "Opaque"
+        }
+      ]
+    },
+    {
+      "id": "RendererTriangles.RayTracing",
+      "configuration": "RayTracing",
+      "recipes": [
+        {
+          "id": "Triangles"
+        }
+      ],
+      "scene_interface": {
+        "version": 1,
+        "surface_queries": 1,
+        "visibility_queries": 0,
+        "kernel_linking": "PerProgram"
+      }
+    }
+  ],
+  "operations": [
+    {
+      "id": "Bounce",
+      "interface": "BounceProposal",
+      "version": 1,
+      "role": "DirectionProposal",
+      "cardinality": "Exclusive",
+      "stage": "compute",
+      "space": "Tangent",
+      "measure": "SolidAngle",
+      "units": "InverseSteradian",
+      "resources": [],
+      "effects": [],
+      "capabilities": [
+        "compute-storage"
+      ],
+      "profiles": @RG2_TEST_PROFILES@,
+      "providers": [
+        {
+          "id": "Uniform",
+          "type": "UniformHemisphere",
+          "source": "main_shaders/uniform.luslh",
+          "measure": "SolidAngle",
+          "profiles": @RG2_TEST_PROFILES@
+        },
+        {
+          "id": "Cosine",
+          "type": "CosineHemisphere",
+          "source": "main_shaders/cosine.luslh",
+          "measure": "SolidAngle",
+          "profiles": @RG2_TEST_PROFILES@
+        }
+      ]
+    }
+  ],
+  "budgets": {
+    "configurations": 2,
+    "programs": 4
+  }
+}
