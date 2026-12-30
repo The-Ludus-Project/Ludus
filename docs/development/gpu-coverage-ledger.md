@@ -856,6 +856,29 @@ unproven for this comparison. The fixture used whole-submission GPU times
 | Metal | `compute-storage` | Gap | physical | HDR environment importance sampling needs a physical Apple adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
 | D3D12 | `compute-storage` | Gap | physical | HDR environment importance sampling needs a Windows build of the ray-graph tests and a physical adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
 | WebGPU | `compute-storage` | Gap | physical | HDR environment importance sampling needs a browser ray-graph recipe and a physical adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
+| Vulkan | `portable-raster` | Passed | software | lavapipe, project lighting with and without Atmosphere | Mesa 25.0.7-2+deb13u1, GALLIVM_PERF=nopt | Debian 13 | manual | `02ba72fbe` | 2026-12-30 | [Surface readbacks](#project-lighting-with-atmosphere) · [#4799](https://github.com/The-Ludus-Project/Ludus/pull/4799) | — |
+| Metal | `portable-raster` | Gap | physical | Light Court lighting edit on a Mac | — | macOS | manual | `02ba72fbe` | 2026-12-30 | [Original reproduction](https://github.com/The-Ludus-Project/Ludus/issues/4766) | [#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743) |
+
+### Project lighting with Atmosphere
+
+`Project lighting edits reach surfaces with and without Atmosphere` renders a
+white wall filling the 96 × 64 frame. Each pair below holds the camera and
+World fixed. **Before** uses the unedited graph. **After** applies the
+[test tint](https://github.com/The-Ludus-Project/Ludus/blob/02ba72fbe/modules/graphics/renderer/tests/fixtures/edited_lighting.lusl)
+in `LightingMain`. The images contain the linear RGBA8 readbacks with tone mapping off.
+
+**Atmosphere on** · Centre RGB changed from (12, 23, 45) to (33, 130, 197).
+
+![Before, sky-lit wall](../assets/renderer/project-lighting-atmosphere-original.png)
+![After, tinted sky-lit wall](../assets/renderer/project-lighting-atmosphere-edited.png)
+
+**Atmosphere off** · Centre RGB changed from (0, 0, 0) to (32, 128, 191).
+
+![Before, unlit wall](../assets/renderer/project-lighting-ordinary-original.png)
+![After, tinted unlit wall](../assets/renderer/project-lighting-ordinary-edited.png)
+
+The unedited Atmosphere frame matched the built-in resolve byte for byte.
+The regression permits a difference of one code value per channel.
 
 ### GPU annotation capture routes
 
