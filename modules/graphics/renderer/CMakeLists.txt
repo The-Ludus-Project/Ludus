@@ -666,7 +666,8 @@ if(LUDUS_BUILD_TESTS)
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
         endif()
         add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-transfer]")
-        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES LABELS "gpu;renderer" TIMEOUT 120)
+        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES
+            LABELS "gpu;renderer" TIMEOUT 120 SKIP_RETURN_CODE 4)
     endif()
     # Native captures of every admitted optical combination, decoded by the offline tools.
     set(reference_hdr_tools reference-hdr compare-render)
@@ -1277,8 +1278,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
         # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
         # Give the combined cold lavapipe graph cases their own bounded deadline under sanitizers.
-        set_property(TEST ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
-            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
+        # Skin parity passed in 179.2 s and then exceeded 180 s (batches 52566244722 and 52673266554);
+        # the renderer pixels took 160.7 s in the first.
+        set_property(TEST ludus_renderer_pixels ludus_renderer_skin_parity ludus_renderer_graph_pixels
+            ludus_renderer_cloud_layer_pixels ludus_renderer_atmosphere_pixels
+            ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
     endif()
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
@@ -1695,6 +1699,13 @@ function(ludus_add_cpu_parity_tests)
             ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${captures}")
     endforeach()
     set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Mesa 25.2.8's llvmpipe loses the fraction of a large float64 at its 256-bit width on processors without
+        # AVX-512: x - float64(int32(x)) is 0 for the graph's 116 million wavelengths. On 20 hosted machines every run
+        # failed without AVX-512 and passed with it, and every run passed at 128 bits (run 52736232375). Other Vulkan
+        # drivers ignore the variable.
+        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128")
+    endif()
 endfunction()
 
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into

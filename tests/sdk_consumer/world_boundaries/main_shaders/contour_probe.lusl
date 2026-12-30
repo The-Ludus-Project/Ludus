@@ -13,6 +13,71 @@ SceneQuery TraceSide(in SceneContext scene, inout RayQueryContext queries, in Fi
     return TestRayVisibility(scene = scene, queries <=> queries, segment = crossing, exclusions = MakeScenePrimitiveExclusions());
 }
 
+// Eight control points in each quadrant, then the same stencil with the axes exchanged.
+// Trace exact ties perpendicular to the screen at the projected rim. Normalizing an
+// oblique ray can move its intersection one representable value to either side.
+uint32x4 ProbeDetector(in SceneContext scene, inout RayQueryContext queries, in uint32 index)
+{
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == false ||
+        detector.Status != SceneDetectorStatus::UnmodelledGeometry)
+    {
+        return uint32x4(0);
+    }
+    const uint32 controls = 8;
+    const uint32 quadrantCount = 4;
+    const uint32 sampleIndex = index % controls;
+    const uint32 quadrant = index / controls;
+    float32x2 offsetWorld = float32x2(0);
+    switch (sampleIndex)
+    {
+        case 1:
+            offsetWorld = float32x2(0.149, 0.089);
+            break;
+        case 2:
+            offsetWorld = float32x2(0.15, 0);
+            break;
+        case 3:
+            offsetWorld = float32x2(0, 0.09);
+            break;
+        case 4:
+            offsetWorld = float32x2(0.15, 0.09);
+            break;
+        case 5:
+            offsetWorld = float32x2(0.151, 0);
+            break;
+        case 6:
+            offsetWorld = float32x2(0, 0.091);
+            break;
+        case 7:
+            offsetWorld = float32x2(0.33, 0);
+            break;
+    }
+    if (quadrant >= quadrantCount)
+    {
+        offsetWorld = offsetWorld.yx;
+    }
+    offsetWorld *= float32x2((quadrant & 1) == 0 ? 1.0 : -1.0, (quadrant & 2) == 0 ? 1.0 : -1.0);
+    float32x3 pointWorld = detector.CenterWorld + float32x3(offsetWorld, 0);
+    Ray direct = 0;
+    direct.OriginWorld = detector.LightWorld;
+    direct.DirectionWorld = normalize(pointWorld - direct.OriginWorld);
+    direct.MaxDistanceWorld = length(pointWorld - direct.OriginWorld);
+    const uint32 firstTie = 2;
+    const uint32 lastTie = 4;
+    if (sampleIndex >= firstTie && sampleIndex <= lastTie && detector.CenterWorld.x == 0)
+    {
+        // Use exactly the float32 rim coordinates stored by the screen, including reflected corners.
+        const float32 halfWidthWorld = 0.05;
+        const float32 halfHeightWorld = 0.03;
+        float32x2 extentWorld = float32x2(halfWidthWorld, halfHeightWorld);
+        direct.OriginWorld.xy = float32x2(sign(offsetWorld)) * (quadrant >= quadrantCount ? extentWorld.yx : extentWorld);
+        direct.DirectionWorld = float32x3(0, 0, -1);
+    }
+    SceneQuery hit = TestRayVisibility(scene = scene, queries <=> queries, segment = direct, exclusions = MakeScenePrimitiveExclusions());
+    return uint32x4(asuint(pointWorld), uint32(hit));
+}
+
 float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                             in CompareBoundariesResources resources)
 {
@@ -36,6 +101,7 @@ float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout Ra
         record.Second = uint32x4(asuint(corner.SecondDirectionWorld), 0);
         record.Normal = uint32x4(asuint(corner.NormalWorld), 0);
     }
+    record.Detector = ProbeDetector(scene = scene, queries <=> queries, index = index);
     resources.Probe.Store(index, record);
     return float32x3(0.0);
 }
@@ -43,6 +109,17 @@ float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout Ra
 float32x3 DrawBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                          in DrawBoundariesResources resources)
 {
-    ContourProbe record = resources.Probe.Load(launch.PositionPixel.x);
-    return float32x3(float32(record.Counts.x) / float32(record.Counts.y));
+    // Display only. Keep signed directions and positions intact in the probe buffer.
+    uint32 column = launch.PositionPixel.x;
+    ContourProbe record = resources.Probe.Load(column);
+    if (launch.PositionPixel.y == 0 && column < record.Counts.x)
+    {
+        return 0.5 + 0.5 * asfloat(record.Covered.xyz);
+    }
+    if (launch.PositionPixel.y == 1 && column < record.Counts.z)
+    {
+        const float32 scalePerMetre = 4.0;
+        return 0.5 + scalePerMetre * asfloat(record.Position.xyz);
+    }
+    return float32x3(0);
 }

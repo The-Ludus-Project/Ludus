@@ -1595,6 +1595,8 @@ TEST_CASE("Graph Save formats edited shaders as one undoable package revision",
     REQUIRE(sourceOrNull != nullptr);
     const QStringList files{QStringLiteral("main_shaders/color.slang"), QStringLiteral("main_shaders/depth.slang")};
     const QString draft = QStringLiteral("float Half(float value){return value*0.5;}\n");
+    // Each file starts a formatter process, which takes over a second on a sanitizer runner.
+    workspace.SetShaderSaveTimeout(JOB_TIMEOUT_MILLISECONDS);
     for (const QString& file : files)
     {
         selectorOrNull->setCurrentText(file);
@@ -1606,6 +1608,9 @@ TEST_CASE("Graph Save formats edited shaders as one undoable package revision",
     const bool isSaved = workspace.Save();
     settings.remove(key);
     REQUIRE(isSaved == true);
+    const QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderGraphStatus"));
+    REQUIRE(statusOrNull != nullptr);
+    INFO(statusOrNull->text().toStdString());
     for (const QString& file : files)
     {
         CHECK(ReadFile(QDir(package).filePath(file)).contains("return value * 0.5;") == true);

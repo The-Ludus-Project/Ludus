@@ -90,10 +90,14 @@ void WorldDataLiveSet::refresh()
         {
             inputOrNull = input.Name == entry.Input ? &input : inputOrNull;
         }
-        runtime::world_data::WorldElementProvider* providerOrNull = nullptr;
+        WorldDataProvider selected;
         for (const WorldDataProvider& provider : mHost.GetProviders())
         {
-            providerOrNull = provider.Id == entry.Extraction.Provider ? provider.ProviderOrNull : providerOrNull;
+            if (provider.Id == entry.Extraction.Provider)
+            {
+                selected = provider;
+                break;
+            }
         }
         if (inputOrNull == nullptr)
         {
@@ -115,7 +119,8 @@ void WorldDataLiveSet::refresh()
                 .Entry = entry,
                 .Layout = layout,
                 .Target = target,
-                .ProviderOrNull = providerOrNull,
+                .ProviderOrNull = selected.ProviderOrNull,
+                .ShouldCountFilteredElements = selected.ShouldCountFilteredElements,
                 .Poses = poses,
             }));
         }

@@ -14,6 +14,8 @@
 #include "internal/world_foliage.h"
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_scene.h"
+#include "internal/world_human.h"
+#include "internal/world_human_cook.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
@@ -249,7 +251,7 @@ void RemoveUntexturedSurfaces(RenderScene& inoutScene)
     }
     for (PreviewObject& object : inoutScene.Objects)
     {
-        if (object.IsVoxelChunkMesh == true && object.Surface >= 0 && retainedIndices[object.Surface] < 0)
+        if (object.HasGeneratedSurface() == true && object.Surface >= 0 && retainedIndices[object.Surface] < 0)
         {
             object.Tint = inoutScene.Surfaces[object.Surface].Tint;
         }
@@ -300,6 +302,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
     inoutScene.TerrainMaterials = authored.TerrainMaterials;
     inoutScene.TerrainWaterLines = authored.TerrainWaterLines;
     inoutScene.Foliage = authored.Foliage;
+    inoutScene.Humans = authored.Humans;
     // A composed packet names its parts by index; the snapshot still has their terrain and species.
     if (inoutScene.FoliageParts.size() == authored.FoliageParts.size())
     {
@@ -361,6 +364,7 @@ void AdoptAuthoredScene(const RenderScene& authored, RenderScene& inoutScene)
             {
                 object.Coverage = source.Coverage;
                 object.IsVoxelChunkMesh = source.IsVoxelChunkMesh;
+                object.IsHumanPart = source.IsHumanPart;
                 break;
             }
         }
@@ -578,6 +582,19 @@ bool Read(const QString& root,
            Fail(outError, QStringLiteral("Preview file changed or could not be read: %1").arg(relative));
 }
 
+} // namespace
+
+bool ReadProjectAsset(const QString& projectRoot,
+                      const QString& relative,
+                      QByteArray& outBytes,
+                      QString& outError,
+                      int64 maximumBytes)
+{
+    return Read(QFileInfo(projectRoot).canonicalFilePath(), relative, outBytes, outError, maximumBytes);
+}
+
+namespace
+{
 /// Decode a bounded PNG as RGBA8.
 /// @param outImage Written only on success.
 bool DecodePng(QByteArray& inoutBytes, const QString& id, QImage& outImage, QString& outError)
@@ -1556,7 +1573,8 @@ bool RenderScene::Load(const QString& root,
                        QString& outError,
                        bool shouldComposeLighting,
                        const TerrainMaterialCache& previousMaterials,
-                       const WorldFoliageCache& previousFoliage)
+                       const WorldFoliageCache& previousFoliage,
+                       const WorldHumanCache& previousHumans)
 {
     outError.clear();
     if (GetSource(root, world) == RenderSceneSource::WorldDemo)
@@ -1850,6 +1868,7 @@ bool RenderScene::Load(const QString& root,
     const QString fluidComponent = QString::fromLatin1(format::PLAYABLE_FLUID_SURFACE.data());
     const QString proceduralWater = QString::fromLatin1(format::PLAYABLE_FLUID_PROCEDURAL_WATER);
     math::Vector3 low{}, high{};
+    QList<HumanPlacement> humans;
     for (const auto value : world.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = value.toObject();
@@ -1892,6 +1911,11 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVoxelComponentId()).toObject() : QJsonObject{};
         const QString voxelPath = voxel.value(QStringLiteral("asset")).toString();
         const bool hasVoxel = voxel.value(QStringLiteral("enabled")).toBool() == true && voxelPath.isEmpty() == false;
+        const QJsonObject human =
+            hasBuiltInSchema == true ? components.value(GetGeneratedHumanComponentId()).toObject() : QJsonObject{};
+        const HumanRecipe humanRecipe = ReadHumanRecipe(human);
+        // A human draws nothing until its folder is chosen in Properties.
+        const bool hasHuman = humanRecipe.Folder.isEmpty() == false;
         const QJsonObject fieldValues =
             hasBuiltInSchema == true ? components.value(GetDistanceFieldComponentId()).toObject() : QJsonObject{};
         const bool hasField = fieldValues.value(QStringLiteral("enabled")).toBool() == true;
@@ -1899,8 +1923,8 @@ bool RenderScene::Load(const QString& root,
             hasBuiltInSchema == true ? components.value(GetVirtualDetectorComponentId()).toObject() : QJsonObject{};
         const bool hasDetector = detector.value(QStringLiteral("enabled")).toBool() == true;
         const bool hasRenderable = meshSlot.Source == WorldRenderableSource::WorldAsset;
-        if (hasField == false && hasDetector == false && hasVoxel == false && hasTerrain == false &&
-            hasAperture == false && hasMedium == false && hasRenderable == false &&
+        if (hasField == false && hasDetector == false && hasVoxel == false && hasHuman == false &&
+            hasTerrain == false && hasAperture == false && hasMedium == false && hasRenderable == false &&
             Attached(entity, cameraBinding) == false && Attached(entity, lightBinding) == false &&
             Attached(entity, luminaireBinding) == false && Attached(entity, analyticBinding) == false)
         {
@@ -2104,6 +2128,22 @@ bool RenderScene::Load(const QString& root,
                                                             {QStringLiteral("transform"), Values(entity, transform)}})
                                       .toJson(QJsonDocument::Compact);
             }
+        }
+        if (hasHuman == true)
+        {
+            HumanPlacement placement{ .Id = id, .Name = name, .Recipe = humanRecipe, .HumanToWorld = {} };
+            if (math::TryToAffine3(trs, WORLD_TRANSFORM_TOLERANCE, placement.HumanToWorld) != math::MathStatus::Success)
+            {
+                return Fail(outError, name + QStringLiteral(": use finite, nonzero scales for the human's transform."));
+            }
+            const QString parent = world.GetHierarchyParent(entity);
+            if (parent.isEmpty() == false)
+            {
+                placement.HumanToWorld =
+                    math::Compose(math::ToAffine3(world.GetHingeToWorld(parent)), placement.HumanToWorld);
+            }
+            assetsIdentity += QJsonDocument(entity).toJson(QJsonDocument::Compact);
+            humans.append(placement);
         }
         if (hasVoxel == true)
         {
@@ -2581,6 +2621,23 @@ bool RenderScene::Load(const QString& root,
             }
             candidate.Cameras.append(rig);
         }
+    }
+    // Humans come last: their materials do not count toward the limit of authored surfaces.
+    for (const HumanPlacement& placement : humans)
+    {
+        if (AppendHumanToScene(canonical, placement, previousHumans, candidate, assetsIdentity, outError) == false)
+        {
+            return Fail(outError, placement.Name + QStringLiteral(": ") + outError);
+        }
+        math::Aabb3 humanBounds;
+        if (candidate.TryGetBounds(placement.Id, humanBounds) == false)
+        {
+            return Fail(outError, placement.Name + QStringLiteral(": move the human closer to the World origin."));
+        }
+        const math::Aabb3 combined = bounds == true ? math::Merge({low, high}, humanBounds) : humanBounds;
+        low = combined.Min;
+        high = combined.Max;
+        bounds = true;
     }
     rr::LightSelection normalized;
     if (rr::NormalizeDirectLights(candidate.AuthoredLights.Lights, candidate.AuthoredLights.Count, normalized) !=
@@ -3510,7 +3567,8 @@ bool ComposeWorldScene(const RenderScene& authored,
     const usize foliageMaterialBase = imported.Materials.GetSize() + static_cast<usize>(authored.Objects.size()) +
                                       static_cast<usize>(authored.AnalyticSurfaces.size());
     const usize materialCount = foliageMaterialBase + static_cast<usize>(foliageSurfaces.size());
-    // Layered terrain images follow the objects' base textures, three per layered object, then the plant textures.
+    // Layered terrain images, three per layered object, and human surface maps follow the objects' base textures in
+    // object order, then the plant textures.
     QList<int32> sharedTextures;
     for (const PreviewObject& object : authored.Objects)
     {
@@ -3519,6 +3577,10 @@ bool ComposeWorldScene(const RenderScene& authored,
         {
             const PreviewSurface& surface = authored.Surfaces[object.Surface];
             sharedTextures.append({surface.TerrainColorAtlas, surface.TerrainSurfaceAtlas, surface.TerrainControl});
+        }
+        if (object.IsHumanPart == true && authored.Surfaces[object.Surface].SurfaceTexture >= 0)
+        {
+            sharedTextures.append(authored.Surfaces[object.Surface].SurfaceTexture);
         }
     }
     const usize foliageTextureBase = imported.Textures.GetSize() + static_cast<usize>(authored.Objects.size()) +
@@ -3569,6 +3631,15 @@ bool ComposeWorldScene(const RenderScene& authored,
     if (HasTerrainLayers(authored) == true)
     {
         version = math::Max(version, format::VERSION_22);
+    }
+    for (const PreviewObject& object : authored.Objects)
+    {
+        if (object.IsHumanPart == true)
+        {
+            version =
+                math::Max(version,
+                          format::GetMaterialScatteringBundleVersion(authored.Surfaces[object.Surface].Scattering));
+        }
     }
     if (authored.FoliageParts.isEmpty() == false)
     {
@@ -3621,10 +3692,10 @@ bool ComposeWorldScene(const RenderScene& authored,
             auto* pixels = image.scanLine(y);
             for (int32 x = 0; x < image.width(); ++x)
             {
-                const math::Vector4 resolvedTint =
-                    object.IsVoxelChunkMesh == true && object.Surface >= 0 && object.Surface < authored.Surfaces.size()
-                        ? authored.Surfaces[object.Surface].Tint
-                        : object.Tint;
+                const math::Vector4 resolvedTint = object.HasGeneratedSurface() == true && object.Surface >= 0 &&
+                                                           object.Surface < authored.Surfaces.size()
+                                                       ? authored.Surfaces[object.Surface].Tint
+                                                       : object.Tint;
                 const float32 tint[COLOR_CHANNELS]{resolvedTint.X, resolvedTint.Y, resolvedTint.Z};
                 for (int32 channel = 0; channel < 3; ++channel)
                 {
@@ -3675,20 +3746,23 @@ bool ComposeWorldScene(const RenderScene& authored,
         const PreviewObject& object = authored.Objects[i];
         const bool hasSurface = object.Surface >= 0 && object.Surface < authored.Surfaces.size();
         const float32 roughness = hasSurface == true ? authored.Surfaces[object.Surface].Roughness : float32{.5F};
-        const float32 metallic = hasSurface == true && object.IsVoxelChunkMesh == true
+        const float32 metallic = hasSurface == true && object.HasGeneratedSurface() == true
                                      ? authored.Surfaces[object.Surface].Metallic
                                      : float32{0};
-        const math::Vector3 emission = hasSurface == true && object.IsVoxelChunkMesh == true
+        const math::Vector3 emission = hasSurface == true && object.HasGeneratedSurface() == true
                                            ? authored.Surfaces[object.Surface].Emission
                                            : math::Vector3{};
         stream << static_cast<uint32>(imported.Textures.GetSize() + static_cast<usize>(i)) << uint32{0} << metallic
                << roughness << emission.X << emission.Y << emission.Z << uint32{0};
         WriteLittleEndianUint64(stream, 0);
-        stream << float32{0} << format::ALPHA_OPAQUE << float32{0} << format::NO_TEXTURE << format::NO_TEXTURE
-               << float32{0};
+        const PreviewSurface human = object.IsHumanPart == true ? authored.Surfaces[object.Surface] : PreviewSurface{};
+        const uint32 surfaceMap = human.SurfaceTexture >= 0 ? nextLayerTexture++ : format::NO_TEXTURE;
+        stream << float32{0} << (human.IsAlphaMasked == true ? format::ALPHA_MASKED : format::ALPHA_OPAQUE)
+               << human.AlphaCutoff << surfaceMap << format::NO_TEXTURE << human.NormalScale;
         resources::SceneMaterial material;
         material.HasSourceMaterial = true;
         material.Reflectance = {1, 1, 1};
+        material.Scattering = human.Scattering;
         if (object.IsGeneratedAperture == true)
         {
             material.Scattering.Model = format::MaterialModel::Diffuse;
@@ -3798,7 +3872,7 @@ bool ComposeWorldScene(const RenderScene& authored,
             stream << column.X << column.Y << column.Z;
         }
         stream << object.Transform.Translation.X << object.Transform.Translation.Y << object.Transform.Translation.Z;
-        const QString sourceKey = object.IsVoxelChunkMesh == true ? authored.Meshes[object.Mesh].Id : object.Id;
+        const QString sourceKey = object.HasGeneratedSurface() == true ? authored.Meshes[object.Mesh].Id : object.Id;
         WriteLittleEndianUint64(stream, ComputeSourceId(sourceKey));
         objects.append(
             QJsonObject{{QStringLiteral("id"), object.Id},

@@ -7,6 +7,7 @@
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 
+#include "internal/automatic_shader_format.h"
 #include "internal/code_navigation.h"
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
@@ -394,6 +395,11 @@ public:
     /// Finishes the active inspector edit. Successful saves schedule a saved-source preview
     /// when Live Preview is enabled; validation/build failures preserve the working view.
     [[nodiscard]] bool Save();
+    /// Milliseconds one Save may spend formatting all of its shaders before it writes them as typed.
+    void SetShaderSaveTimeout(foundation::int32 milliseconds) noexcept
+    {
+        mShaderSaveMilliseconds = milliseconds;
+    }
     /// Open the selected saved project source in the chosen native code editor.
     /// Pending edits require an explicit save; cancellation preserves all source text.
     [[nodiscard]] bool OpenSourceInCodeEditor();
@@ -1165,6 +1171,7 @@ private:
     /// The outline was open when the Source view hid it, and comes back with the next view.
     bool mIsOutlineRestoredAfterSource = false;
     foundation::int32 mFocusRestoreView = 0;
+    foundation::int32 mShaderSaveMilliseconds = SHADER_SAVE_MILLISECONDS;
     bool mHasResult = false;
     bool mIsLivePreviewEnabled = false;
     RenderGraphDocument mDocument;

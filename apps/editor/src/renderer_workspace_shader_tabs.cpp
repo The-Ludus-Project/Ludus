@@ -870,7 +870,7 @@ QString RendererWorkspace::prepareShaderSave()
         context.SourcePath = QDir(mDocument.GetPackageRoot()).filePath(file);
         const CodeLanguage language = IsLuslShaderSource(file) == true ? CodeLanguage::Lusl : CodeLanguage::Slang;
         const foundation::int32 remaining =
-            static_cast<foundation::int32>(qMax<qint64>(0, SHADER_SAVE_MILLISECONDS - clock.elapsed()));
+            static_cast<foundation::int32>(qMax<qint64>(0, mShaderSaveMilliseconds - clock.elapsed()));
         const ShaderSaveLayout layout =
             PrepareShaderSave(language, context, mDocument.GetDraft(file), mDocument.GetSaved(file), remaining);
         if (layout.Warning.isEmpty() == false)
