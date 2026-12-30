@@ -6431,6 +6431,19 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
     {
         REQUIRE(world.grab().save(capture) == true);
     }
+    // While a monitor frame is open, the primary graph and other captures must both yield.
+    const uint64 revisionBeforeMonitor = preview->GetPresentedRevision();
+    submitted.clear();
+    source.SetMonitorSubmissionOpen(true);
+    CHECK(source.HasOpenViewportSubmission() == true);
+    source.Orbit(1, 0);
+    workspace.ServicePreview();
+    QTest::qWait(PAUSE_OBSERVATION_MILLISECONDS);
+    CHECK(submitted.count() == 0);
+    source.SetMonitorSubmissionOpen(false);
+    CHECK(source.HasActiveGpuCapture() == false);
+    REQUIRE(waitFor([&]() { return preview->GetPresentedRevision() > revisionBeforeMonitor; }) == true);
+
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
@@ -8369,6 +8382,83 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
 }
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
+TEST_CASE("Virtual Camera replays the open World without changing its primary viewport",
+          "[editor][render-graph][world-graph][virtual-camera][gpu]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const std::string_view level = ludus::world_demo::ExampleLevel();
+    const QString path = QFileInfo(WriteBytes(project,
+                                              QStringLiteral("room.world.json"),
+                                              QByteArray(level.data(), static_cast<qsizetype>(level.size()))))
+                             .canonicalFilePath();
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    world.SetProject(project.path(), 1);
+    world.resize(1000, 700);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    world.ResumePreview();
+    QWidget* viewportOrNull = world.findChild<QWidget*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    WorldGraphView* graphViewOrNull = viewportOrNull->findChild<WorldGraphView*>();
+    REQUIRE(graphViewOrNull != nullptr);
+    QElapsedTimer timer;
+    timer.start();
+    while (graphViewOrNull->GetImage().isNull() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
+    {
+        QTest::qWait(1);
+        workspace.ServicePreview();
+    }
+    REQUIRE(graphViewOrNull->GetImage().isNull() == false);
+    const QJsonObject navigation = world.GetRenderPreview().Navigation();
+    const bool isInitiallyDirty = world.Dirty();
+    const uint64 revision = world.GetRenderPreview().GetWorldRevision();
+    QAction* replayOrNull = viewportOrNull->findChild<QAction*>(QStringLiteral("viewportVirtualCamera"));
+    REQUIRE(replayOrNull != nullptr);
+    replayOrNull->trigger();
+    QDialog* monitorOrNull = viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay"));
+    REQUIRE(monitorOrNull != nullptr);
+    QLabel* imageOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("virtualCameraImage"));
+    REQUIRE(imageOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->pixmap().isNull() == false; },
+                            TIMEOUT_MILLISECONDS) == true);
+    const QImage first = imageOrNull->pixmap().toImage();
+    REQUIRE(QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
+                            TIMEOUT_MILLISECONDS) == true);
+    CHECK(world.GetRenderPreview().Navigation() == navigation);
+    CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
+    CHECK(world.Dirty() == isInitiallyDirty);
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+    if (captureDirectory.isEmpty() == false)
+    {
+        RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+        REQUIRE(graphOrNull != nullptr);
+        const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
+        world.GetRenderPreview().Orbit(45, 15);
+        REQUIRE(QTest::qWaitFor(
+                    [&]() {
+                        workspace.ServicePreview();
+                        return graphOrNull->GetPresentedRevision() > beforeOrbit;
+                    },
+                    TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(viewportOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
+        REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+    }
+    monitorOrNull->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
+}
+
 TEST_CASE("Reference capture window offers the render graph source once the viewport requests its graph",
           "[editor][render-graph][world-graph][reference-capture]")
 {
