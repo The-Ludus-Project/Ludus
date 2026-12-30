@@ -11490,7 +11490,7 @@ TEST_CASE("A viewport graph capture decodes its generation's capture profile in 
 }
 
 TEST_CASE("The viewport names the check that turned graph pixels magenta",
-          "[editor][render-graph][render-graph-failures]")
+          "[editor][render-graph][render-graph-failures][graph-failure-text]")
 {
     DeviceFixture device;
     if (device.IsAvailable == false)
@@ -11536,16 +11536,26 @@ TEST_CASE("The viewport names the check that turned graph pixels magenta",
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     preview.SetExtraction(extraction);
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_POLYGONAL_LIGHT_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const auto tickUntil = [&](const auto& isReady, int64 timeout) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < timeout)
+        {
+            preview.Tick();
+            QApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return timer.elapsed();
+    };
+    // A software adapter first compiles the package's ray kernels, for a time that varies several-fold between runs.
+    constexpr int64 FIRST_FRAME_TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+    const int64 firstFrameMilliseconds =
+        tickUntil([&]() { return preview.GetPresentedGeneration() != 0; }, FIRST_FRAME_TIMEOUT_MILLISECONDS);
     // The preview reads the failure summaries about twice a second, one ray pass at a time.
     constexpr int64 FAILURE_TIMEOUT_MILLISECONDS = 150000;
-    QElapsedTimer timer;
-    timer.start();
-    while (preview.GetFailureText().isEmpty() == true && timer.elapsed() < FAILURE_TIMEOUT_MILLISECONDS)
-    {
-        preview.Tick();
-        QApplication::processEvents();
-        QThread::msleep(1);
-    }
+    const int64 failureMilliseconds =
+        tickUntil([&]() { return preview.GetFailureText().isEmpty() == false; }, FAILURE_TIMEOUT_MILLISECONDS);
+    CAPTURE(firstFrameMilliseconds, failureMilliseconds);
     INFO(preview.GetStatus().toStdString());
     REQUIRE(preview.GetFailureText().isEmpty() == false);
     CHECK(preview.GetFailureText().contains(QStringLiteral("visibility_queries")) == true);

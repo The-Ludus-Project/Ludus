@@ -754,6 +754,16 @@ void PackTerrainLayers(const LitMaterialDescription& description, LitMaterialPar
                                    0};
 }
 } // namespace
+usize GetRigidVertexBytes() noexcept
+{
+    return sizeof(Vertex);
+}
+
+usize GetViewInstanceBytes() noexcept
+{
+    return sizeof(Instance);
+}
+
 struct Renderer::State final
 {
     struct MeshRecord final : SlotIdentity
