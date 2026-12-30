@@ -28,6 +28,7 @@ bool CanUpdateFrom(const RenderGraphMeshContent& content, uint64 revision) noexc
 }
 
 bool TryFindChangedRuns(BorrowedView<const RenderGraphMeshRange> ranges,
+                        // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a revision, then two lengths.
                         uint64 revision,
                         usize count,
                         usize blockSize,

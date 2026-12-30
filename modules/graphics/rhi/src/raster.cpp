@@ -1161,8 +1161,8 @@ LUDUS_INLINE usize CountIndexBlocks(usize count) noexcept
     return (count + INDEX_MAXIMUM_BLOCK_INDICES - 1) / INDEX_MAXIMUM_BLOCK_INDICES;
 }
 /// Recomputes the maxima of blocks [firstBlock, endBlock) of an index record's bytes.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a width in bytes, then a half-open block range.
 void FillIndexBlockMaxima(const StorageArray<uint8>& indices,
+                          // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): bytes, then a half-open block range.
                           usize width,
                           usize firstBlock,
                           usize endBlock,

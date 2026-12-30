@@ -204,14 +204,14 @@ RasterStatus RequestBufferUpdate(DeviceHandle device,
     request.NativeSize = size;
     return RasterStatus::Pending;
 }
-RasterStatus WriteIdleBuffer(DeviceHandle device, BufferHandle handle, BorrowedView<const BufferWrite> writes) noexcept
+RasterStatus WriteIdleBuffer(DeviceHandle device, BufferHandle buffer, BorrowedView<const BufferWrite> writes) noexcept
 {
     const RasterStatus admission = MutableAdmission(device);
     if (admission != RasterStatus::Ready)
     {
         return admission;
     }
-    Record* bufferOrNull = Resolve(handle, RasterKind::Buffer);
+    Record* bufferOrNull = Resolve(buffer, RasterKind::Buffer);
     if (bufferOrNull == nullptr)
     {
         return RasterStatus::InvalidHandle;
@@ -235,7 +235,7 @@ RasterStatus WriteIdleBuffer(DeviceHandle device, BufferHandle handle, BorrowedV
     {
         return idle;
     }
-    const RasterStatus written = backend::RasterWriteBuffer(RasterAccess::Slot(handle), writes, bufferOrNull->Request);
+    const RasterStatus written = backend::RasterWriteBuffer(RasterAccess::Slot(buffer), writes, bufferOrNull->Request);
     if (internal::GetStartup().State != StartupState::Ready)
     {
         return Admission(device);

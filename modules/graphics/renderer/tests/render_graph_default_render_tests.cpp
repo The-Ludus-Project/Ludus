@@ -648,8 +648,9 @@ TEST_CASE("Meshes updated in place draw the same pixels as meshes uploaded whole
     REQUIRE(normals.TryResize(positions.GetSize()) == true);
     REQUIRE(indices.TryResize(COLUMNS * ROWS * TILE_INDICES) == true);
     const auto writeTile = [&](usize tile, bool isPresent, const math::Vector3& normal) {
+        const usize row = tile / COLUMNS;
         const float32 left = -1 + 2 * static_cast<float32>(tile % COLUMNS) / COLUMNS;
-        const float32 bottom = -1 + 2 * static_cast<float32>(tile / COLUMNS) / ROWS;
+        const float32 bottom = -1 + 2 * static_cast<float32>(row) / ROWS;
         const StaticArray<uint32, TILE_INDICES> corners{{0, 1, 2, 0, 2, 3}};
         for (usize corner = 0; corner < CORNERS; ++corner)
         {

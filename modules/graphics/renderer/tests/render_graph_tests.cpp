@@ -1495,8 +1495,9 @@ struct IdentifiedMeshFixture final
             bool isEqual = bytes.GetSize() >= Positions.GetSize() * STRIDE;
             for (usize vertex = 0; isEqual == true && vertex < Positions.GetSize(); ++vertex)
             {
-                isEqual =
-                    std::memcmp(bytes.GetData() + vertex * STRIDE, &Positions[vertex], sizeof(math::Vector3)) == 0;
+                math::Vector3 position;
+                std::memcpy(&position, bytes.GetData() + vertex * STRIDE, sizeof(position));
+                isEqual = position == Positions[vertex];
             }
             return isEqual;
         };
