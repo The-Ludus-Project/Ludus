@@ -300,6 +300,16 @@ TEST_CASE("An empty transparent pass is skipped until a member returns", "[scene
     CHECK(report.Passes[0].Activity == renderer::ScenePassActivity::Encoded);
     CHECK(report.Passes[1].Activity == renderer::ScenePassActivity::SkippedEmpty);
 
+    CHECK(report.SkippedPasses == 1);
+    CHECK(report.Passes[0].Decision == renderer::ScenePassDecision::ObservableEffect);
+    CHECK(report.Passes[1].Decision == renderer::ScenePassDecision::Empty);
+    REQUIRE(fixture.Graph.SetEmptyPassPruning(false) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == PASS_COUNT);
+    report = fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
+    CHECK(report.SkippedPasses == 0);
+    CHECK(report.Passes[1].Decision == renderer::ScenePassDecision::Disabled);
+    REQUIRE(fixture.Graph.SetEmptyPassPruning(true) == rhi::RasterStatus::Ready);
+
     // Add both members.
     REQUIRE(fixture.Update(2, 2) == rhi::RasterStatus::Ready);
     CHECK(fixture.Render() == PASS_COUNT);
@@ -326,6 +336,11 @@ TEST_CASE("An empty transparent pass is skipped until a member returns", "[scene
     fixture.Items[1].MeshToWorld.Translation.X = 0;
     REQUIRE(fixture.Update(2, 5) == rhi::RasterStatus::Ready);
     CHECK(fixture.Render() == PASS_COUNT);
+    fixture.Items[1].IsIntentionallyExcluded = true;
+    REQUIRE(fixture.Update(2, 6) == rhi::RasterStatus::Ready);
+    CHECK(fixture.Render() == 1);
+    report = fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
+    CHECK(report.Passes[1].Decision == renderer::ScenePassDecision::Excluded);
     // Insertion prepared no shader or pipeline.
     CHECK(rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Shader)] == shaders);
     CHECK(rhi::reference::Creates[static_cast<usize>(rhi::internal::RasterKind::Pipeline)] == pipelines);
@@ -347,6 +362,42 @@ TEST_CASE("Only passes that leave their attachments unchanged count as dead", "[
     CHECK(renderer::internal::IsDeadWithoutDraws(pass) == false);
 }
 
+TEST_CASE("Empty work needs a proved service and no observable effects", "[scene-participation]")
+{
+    using renderer::ScenePassDecision;
+    renderer::internal::SceneMemberTable members;
+    renderer::internal::SceneRoleRules rules;
+    format::Pass pass{};
+    pass.Program = format::Technique::ColorAndDepth;
+    pass.ColorLoad = format::Load::Load;
+    pass.ColorStore = format::Store::Store;
+    pass.DepthLoad = format::Load::Load;
+    pass.DepthStore = format::Store::Store;
+    pass.SceneService = format::GetSceneClassBit(SceneRole::Receiver, SceneClass::Opaque);
+    pass.SceneIntent = Declare(SceneRole::Receiver, OPAQUE_MASK);
+    const auto classify = [&]() {
+        rules.Resolve({&pass, 1}, {}, false);
+        return renderer::internal::ClassifyEmptyPass(rules, members, 0, pass);
+    };
+    CHECK(classify() == ScenePassDecision::Empty);
+    pass.AccumulationSamples = 1;
+    CHECK(classify() == ScenePassDecision::ObservableEffect);
+    pass.AccumulationSamples = 0;
+    pass.ShaderTextures[0] = 0;
+    CHECK(classify() == ScenePassDecision::ObservableEffect);
+    pass.ShaderTextures[0] = format::ABSENT;
+    pass.DepthStore = format::Store::Discard;
+    CHECK(classify() == ScenePassDecision::ObservableEffect);
+    pass.DepthStore = format::Store::Store;
+    pass.SceneService = format::GetSceneUnprovedBit(SceneRole::Receiver);
+    CHECK(classify() == ScenePassDecision::Unproved);
+    pass.SceneService = format::GetSceneClassBit(SceneRole::Receiver, SceneClass::Opaque);
+    renderer::internal::SceneMember unresolved;
+    unresolved.IsSupported = false;
+    REQUIRE(members.Members.TryAdd(unresolved) == true);
+    CHECK(classify() == ScenePassDecision::Missing);
+}
+
 TEST_CASE("Streaming members are pending instead of absent", "[scene-participation]")
 {
     ParticipationFixture fixture;
@@ -355,12 +406,14 @@ TEST_CASE("Streaming members are pending instead of absent", "[scene-participati
     renderer::SceneShaderInputs inputs;
     inputs.PendingMembers = {pending.GetData(), pending.GetSize()};
     REQUIRE(fixture.Update(1, 1, &inputs) == rhi::RasterStatus::Ready);
-    CHECK(fixture.Render() == 1);
+    CHECK(fixture.Render() == PASS_COUNT);
     CHECK(fixture.Query(TRANSPARENT_ID, SceneRole::Receiver).Status == SceneParticipation::Pending);
     const renderer::SceneParticipationReport report =
         fixture.Graph.GetSceneParticipationReport(SceneExtraction::Drawing);
     CHECK(report.Members == 1);
     CHECK(report.PendingMembers == 1);
+    CHECK(report.Passes[1].Decision == renderer::ScenePassDecision::Loading);
+    CHECK(report.SkippedPasses == 0);
     CHECK(GetCount(report, SceneRole::Receiver, SceneParticipation::Pending) == 1);
     CHECK(report.Passes[1].Members == 0);
     REQUIRE(fixture.Update(2, 2) == rhi::RasterStatus::Ready);
