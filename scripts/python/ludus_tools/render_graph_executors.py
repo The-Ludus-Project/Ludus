@@ -206,14 +206,18 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
               'cpu_generation': admitted.get('generation'), 'gpu_generation': expected_gpu_generation if gpu else None,
               'passes': rows}
     if any('accumulation' in operation for operation in plan['passes']):
-        layout = (Path(helper) / 'renderer_gpu_preview_layout.h').read_text(encoding='utf-8')
-        stride = re.search(r'^#define LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES (\d+)$', layout, re.MULTILINE)
-        build.require(stride, 'Package', str(helper), 'install the matching accumulation layout')
-        result['accumulation_stride'] = int(stride.group(1))
+        result['accumulation_stride'] = _accumulation_stride(helper)
     return {**result, 'identity': build.identity(result)}
 
 
-def _topology(description, groups):
+def _accumulation_stride(helper):
+    layout = (Path(helper) / 'renderer_gpu_preview_layout.h').read_text(encoding='utf-8')
+    stride = re.search(r'^#define LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES (\d+)$', layout, re.MULTILINE)
+    build.require(stride, 'Package', str(helper), 'install the matching accumulation layout')
+    return int(stride.group(1))
+
+
+def _topology_tables(description, groups):
     """Lower only live resources, in first use order, preserving all semantic dependencies."""
     plan = description['plan']
     view = description['view']
@@ -241,15 +245,6 @@ def _topology(description, groups):
     order = []
     uses = []
 
-    def name(value):
-        return '{' + json.dumps(value) + ', ' + str(len(value.encode('utf-8'))) + '}'
-
-    def boolean(value):
-        return 'true' if value else 'false'
-
-    def version(value):
-        return 'GRAPH_ABSENT' if value is None else str(value)
-
     def storage(key, operation):
         resource = plan['resources'][key]
         if 'stride' in resource:
@@ -263,22 +258,23 @@ def _topology(description, groups):
                 stride = resource.get('bytes_per_pixel', 1)
                 width, height, kind = size // stride, 1, 'Records'
             else:
-                kind = {'RGBA8Unorm': 'Rgba8', 'RGBA16Float': 'Rgba16Float', 'Depth32Float': 'Depth32Float'}[
+                kind = {'RGBA8Unorm': 'Rgba8', 'RGBA16Float': 'Rgba16Float',
+                        'RGBA32Float': 'Rgba32Float', 'Depth32Float': 'Depth32Float'}[
                     resource['format']]
                 stride = endpoints.PIXEL_BYTES[resource['format']]
                 if resource['samples'] != 1:
                     kind, stride = 'Opaque', stride * resource['samples']
         initialized = resource.get('initialized', 'stride' in resource)
-        return (name(key), 'GraphStorage::' + kind, width, height, stride, boolean(initialized),
-                boolean(resource.get('imported')), boolean(key in persistent and not resource.get('imported')),
-                version(exports.get(key)),
-                boolean(resource.get('presentation')))
+        return (key, kind, width, height, stride, bool(initialized),
+                bool(resource.get('imported')), bool(key in persistent and not resource.get('imported')),
+                exports.get(key),
+                bool(resource.get('presentation')))
 
     for index, operation in enumerate(plan['passes']):
         node = operation['id']
         group = assignments.get(fused.get(node, node), '')
         output = operation['kind'] in ('Present', 'Export')
-        identities.append((name(node), name(group), boolean(output)))
+        identities.append((node, group, output))
         order.extend((indices[before], index) for before in operation['dependencies'])
         accesses = list(graph._operation_resource_uses(operation))
         if output:
@@ -286,15 +282,28 @@ def _topology(description, groups):
         for key, read, write, defined in accesses:
             if key not in resources:
                 resources[key] = (len(resources), storage(key, operation))
-            uses.append((index, resources[key][0], version(read), version(write), boolean(defined is not False)))
+            uses.append((index, resources[key][0], read, write, defined is not False))
         if 'accumulation' in operation:
             key = operation['accumulation']['id'] + '/@history'
             target = plan['resources'][operation['attachments']['color']['resource']]
             width, height = graph.resolve_resource_extent(target, view)
-            uses.append((index, len(resources), 0, 1, 'true'))
-            resources[key] = (len(resources), (name(key), 'GraphStorage::Opaque', width, height,
-                                               description['accumulation_stride'], 'false', 'false', 'true',
-                                               'GRAPH_ABSENT', 'true'))
+            uses.append((index, len(resources), 0, 1, True))
+            resources[key] = (len(resources), (key, 'Opaque', width, height,
+                                               description['accumulation_stride'], False, False, True,
+                                               None, True))
+
+    return identities, order, [value for _, value in resources.values()], uses
+
+
+def _topology(description, groups):
+    plan = description['plan']
+    identities, order, resources, uses = _topology_tables(description, groups)
+
+    def name(value):
+        return '{' + json.dumps(value) + ', ' + str(len(value.encode('utf-8'))) + '}'
+
+    def literal(value):
+        return 'GRAPH_ABSENT' if value is None else str(value).lower() if type(value) is bool else str(value)
 
     def table(kind, label, values):
         yield f'inline constexpr foundation::usize {label}_COUNT = {len(values)};'
@@ -304,12 +313,14 @@ def _topology(description, groups):
             return
         yield declaration + '{{'
         for fields in values:
-            yield '    {' + ', '.join(map(str, fields)) + '},'
+            yield '    {' + ', '.join(map(literal, fields)) + '},'
         yield '}};'
 
-    yield from table('PassIdentity', 'IDENTITIES', identities)
+    yield from table('PassIdentity', 'IDENTITIES', [(name(node), name(group), output)
+                                                         for node, group, output in identities])
     yield from table('Ordering', 'ORDER', order)
-    yield from table('StorageDescription', 'RESOURCES', [value for _, value in resources.values()])
+    yield from table('StorageDescription', 'RESOURCES', [(name(key), 'GraphStorage::' + kind, *fields)
+                                                               for key, kind, *fields in resources])
     yield from table('VersionUse', 'USES', uses)
     yield ('inline constexpr GraphTopology TOPOLOGY{PLAN.Identity, ' + name(plan['configuration']) +
            ', IDENTITIES, ORDER, RESOURCES, USES};')

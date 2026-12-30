@@ -2918,6 +2918,22 @@ without a binding, the open graph draft. A successful GPU build is unnecessary.
 No graph file or device preference changes. The ordinary **Step** and
 **Resume** commands still use the viewport GPU.
 
+Choose **World Graph → Execution** to pause and set session controls for
+**Step on CPU…** and Reference CPU captures. Select single, explicit or
+automatic placement and serial or concurrent scheduling. List `cpu`
+first in **Allowed**. For a GPU export add a catalog entry such as
+`gpu:0`, then enter `Main/output=gpu:0` in **Pins**. Separate multiple
+pins with commas. Prefix a group name with `group:`. Host shaders need
+`cpu`. These settings leave graph and project files unchanged.
+
+**Validate only…** checks the current graph and drawable size without
+advancing the displayed frame. Inspect the last accepted pass owners,
+waits, copy routes and bytes. **Copy plan** exports the assignment and
+target requirements as JSON. Use it as
+[execution.json in the CLI](../architecture/render-graph-authoring.md#run-a-trusted-offscreen-capture)
+or choose **Replay from clipboard** at the same resolution. Validation
+checks the original devices again. Editing any field leaves replay mode.
+
 The inspector shows compilation and pass progress. **Cancel CPU step** keeps
 the prior frame and its raw values. Repeat **Step on CPU…** to advance the
 same graph's history once. A change of graph, World, camera or drawable size
