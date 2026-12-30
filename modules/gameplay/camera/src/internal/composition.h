@@ -8,12 +8,16 @@ namespace ludus::gameplay::camera
                                              const CameraLens& lens) noexcept;
 [[nodiscard]] CameraStatus ValidateFramingTargets(foundation::BorrowedView<const CameraFramingTarget> targets,
                                                   foundation::float32 aspect) noexcept;
-void FitCameraFraming(const CameraFramingParameters& parameters,
-                      const CameraFrameInput& input,
-                      CameraSample& inoutSample) noexcept;
+/// Compose the nominal view inoutSample. Returns what prevented a fit, or None when the composed view fits.
+[[nodiscard]] CameraFramingLimit FitCameraFraming(const CameraFramingParameters& parameters,
+                                                  const CameraFrameInput& input,
+                                                  CameraSample& inoutSample) noexcept;
+/// Project the group from the accepted view. A view that no longer fits after fitLimit was None lost its fit to
+/// collision.
 [[nodiscard]] CameraFramingTrace MeasureCameraFraming(const CameraFramingParameters& parameters,
                                                       const CameraFrameInput& input,
-                                                      const CameraSample& stable) noexcept;
+                                                      const CameraSample& stable,
+                                                      CameraFramingLimit fitLimit) noexcept;
 
 /// Point in image heights relative to the image center, X right and Y down.
 struct CameraImagePoint final

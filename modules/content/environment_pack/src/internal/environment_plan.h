@@ -12,9 +12,6 @@
 
 namespace ludus::content::environment_pack
 {
-/// Owner index of the project; packs use their index in EnvironmentPlan::Packs.
-inline constexpr usize PROJECT_OWNER = ~usize{0};
-
 /// One resource of a binding and the store that supplies it.
 struct BoundAsset final
 {
@@ -25,7 +22,8 @@ struct BoundAsset final
 };
 
 /// One effective binding after project overrides: a palette slot such as "palette[meadow/grass]", the LOD levels or the
-/// material of a bound mesh ("lods[mesh/id]", "materials[mesh/id]"), a climate or an audio cue.
+/// material of a bound mesh ("lods[mesh/id]", "materials[mesh/id]"), a kit piece or surface ("pieces[id]",
+/// "surfaces[id]"), a climate or an audio cue.
 struct EnvironmentBinding final
 {
     PackBindingPath Name{};

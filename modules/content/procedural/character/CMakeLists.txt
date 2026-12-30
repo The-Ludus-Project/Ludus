@@ -6,6 +6,7 @@ add_library(ludus_procedural_character STATIC
     src/human_body.cpp
     src/human_body_evaluation.cpp
     src/human_body_model.cpp
+    src/human_clearance.cpp
     src/human_dialogue.cpp
     src/human_face.cpp
     src/human_face_evaluation.cpp
@@ -24,7 +25,9 @@ add_library(ludus_procedural_character STATIC
     src/human_rig_bytes.cpp
     src/human_rig_evaluation.cpp
     src/human_rig_model.cpp
-    src/human_slot_mesh.cpp)
+    src/human_slot_mesh.cpp
+    src/human_wardrobe.cpp
+    src/human_wardrobe_fit.cpp)
 add_library(Ludus::ProceduralCharacter ALIAS ludus_procedural_character)
 set_target_properties(ludus_procedural_character PROPERTIES EXPORT_NAME ProceduralCharacter)
 target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
@@ -38,9 +41,10 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/human_hair.h
         include/ludus/content/procedural/character/human_motion.h
         include/ludus/content/procedural/character/human_population.h
-        include/ludus/content/procedural/character/human_rig.h)
+        include/ludus/content/procedural/character/human_rig.h
+        include/ludus/content/procedural/character/human_wardrobe.h)
 target_link_libraries(ludus_procedural_character
-    PUBLIC Ludus::ProceduralCore Ludus::Animation Ludus::FoundationMath
+    PUBLIC Ludus::ProceduralSpatial Ludus::ProceduralCore Ludus::Animation Ludus::FoundationMath
     PRIVATE Ludus::FoundationParsingJson)
 ludus_apply_project_defaults(ludus_procedural_character)
 
@@ -62,6 +66,7 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/human_wardrobe" human_wardrobe)
     # The H3 atlas layout, maps and surface manifest are generated from the H0 mesh; stale output fails here.
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     set(ludus_human_surface_generator
@@ -126,4 +131,9 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME ludus_human_rig_current
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_rig.py" --check)
     set_tests_properties(ludus_human_rig_current PROPERTIES LABELS "content;procedural;generated-source" TIMEOUT 30)
+    # The manual observation path and native H5 gate need no media decoder or recording.
+    add_test(NAME ludus_body_take
+        COMMAND "${CMAKE_COMMAND}" -E env "LUDUS_INSPECT_HUMAN=$<TARGET_FILE:ludus_inspect_human>"
+            "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/phone-capture/test_body.py")
+    set_tests_properties(ludus_body_take PROPERTIES LABELS "unit;content;procedural" TIMEOUT 60)
 endif()

@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 
+from . import render_graph as graph
 from . import render_graph_buffers as buffers
 from . import render_graph_build as build
 from . import render_graph_language as language
@@ -76,6 +77,7 @@ LAYOUT_FILE_NAME = 'layout.bin'
 KERNEL_PRELUDE_NAME = 'cpu_kernel_prelude.h'
 
 CPU_TARGET = 'cpu'
+CPU_STAGE_TARGET = 'cpu-stages'
 CPU_PACKAGE_KIND = 'CpuArtifactPackage'
 CPU_FORMAT_NAME = 'shader-sharedlib'
 DEFAULT_FP_MODE = 'precise'
@@ -629,10 +631,13 @@ def describe_ray_pass(plan, operation, technique, programs, ray_profiles):
     }
 
 
-def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=()):
+def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=(),
+                 stage_nodes=None):
     """Derive requirements, source mappings and whole-plan admission against one CPU profile.
 
     Validates every reachable pass and program before any compilation or dispatch.
+    A stage-only build checks just the requested shader nodes against the original linked configuration.
+    Resource limits for such a build belong to per-pass eligibility at the requested view size.
     Never modifies the plan, never falls back to another device or lower precision,
     and collects all violations into the returned report. ray_profiles, the linked ray kernels
     from prepare_sources, adds the kernel, callback program and traversal of each portable ray pass.
@@ -655,7 +660,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
     settings_digest = build.identity(list(settings))
 
     # Resource-level limits checked against the single CPU profile.
-    resources = plan.get('resources', {})
+    resources = plan.get('resources', {}) if stage_nodes is None else {}
     for resource_name, resource in sorted(resources.items()):
         kind = resource.get('type', '')
         owner_pass = next((operation for operation in plan['passes']
@@ -665,7 +670,13 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
         if kind == 'Buffer':
             byte_capacity = resource.get('width', 0)
             if 'stride' in resource and 'count' in resource:
-                byte_capacity = max(byte_capacity, resource['stride'] * resource['count'])
+                if resource['count'] == 'ColorTarget':
+                    owner_pass = next((operation for operation in plan['passes']
+                                       if any(use['resource'] == resource_name
+                                              for use in operation.get('buffers', {}).values())), None)
+                    if owner_pass is None:
+                        continue
+                byte_capacity = max(byte_capacity, graph.resolve_structured_buffer_bytes(resources, owner_pass, resource))
             if byte_capacity > host['max_storage_bytes']:
                 violations.append(_make_violation(
                     configuration, node_id, source, 'resource_limit.max_storage_bytes',
@@ -683,6 +694,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
 
     for operation in plan['passes']:
         node_id = operation['id']
+        if stage_nodes is not None and node_id not in stage_nodes:
+            continue
         kind = operation['kind']
         source = operation.get('source', plan.get('asset', configuration))
         technique_id = operation.get('technique')
@@ -1659,13 +1672,17 @@ def _checked_cpu_cache(path, expected_identity, host):
 
 
 def build_cpu_package(manifest, output, *, helper, compiler, configuration='Default', root=None, cancel=None,
-                      luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=()):
+                      luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=(),
+                      stage_nodes=None):
     """Build and atomically publish CPU artifacts for one selected configuration.
 
     Does not run any GPU compiler or enumerate GPU devices; slangc only reflects the layout of Buffer records, so
     that CPU and GPU kernels address the same bytes. Rejects unmet requirements
     for the whole configuration plan before compiling any stage. Preserves the prior
     `current.json` pointer on any error, stale input or cancellation.
+
+    With stage_nodes, publish a separately signable stage set under output/stages.
+    It cannot replace or execute as a whole CPU configuration.
     """
     started = time.monotonic()
     manifest = Path(manifest).resolve()
@@ -1685,9 +1702,17 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     manifest_label = manifest.relative_to(snapshot.root).as_posix()
     settings = value.get('settings', [])
 
-    # Whole-plan admission BEFORE any stage compilation or output writes.
+    if stage_nodes is not None:
+        live = {entry['id'] for entry in plan['passes'] if entry['kind'] in ('Raster', 'RayTracing')}
+        _require_cpu(isinstance(stage_nodes, (list, tuple)) and 0 < len(stage_nodes) <= len(live) and
+                     all(isinstance(node, str) and node in live for node in stage_nodes) and
+                     len(stage_nodes) == len(set(stage_nodes)), 'Configuration', configuration,
+                     'select unique live shader pass IDs for a CPU stage package')
+        stage_nodes = frozenset(stage_nodes)
+        output = output / 'stages'
+    # Validate all requested shaders before compilation. A whole CPU run still checks every pass.
     analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host,
-                            settings=settings, ray_profiles=ray_profiles)
+                            settings=settings, ray_profiles=ray_profiles, stage_nodes=stage_nodes)
     _raise_if_violations(analysis)
 
     hash_file = build.ToolFileHashes()
@@ -1840,7 +1865,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 'version': CPU_ARTIFACT_VERSION,
                 'adapter_version': CPU_ADAPTER_VERSION,
                 'kind': CPU_PACKAGE_KIND,
-                'target': CPU_TARGET,
+                'target': CPU_TARGET if stage_nodes is None else CPU_STAGE_TARGET,
                 'target_format': resolved_host['target_format'],
                 'id': value['id'],
                 'configuration': configuration,
@@ -1965,7 +1990,7 @@ def verify_cpu_package(path):
     plan = build.document(build.read(path / 'plan.json', MAX_CPU_ARTIFACT_BYTES), 'cpu plan')
     _require_cpu(type(plan) is dict and plan.get('kind') == CPU_PACKAGE_KIND and
                  plan.get('version') == CPU_ARTIFACT_VERSION and
-                 plan.get('target') == CPU_TARGET,
+                 plan.get('target') in (CPU_TARGET, CPU_STAGE_TARGET),
                  'Package', str(path), 'invalid CPU package descriptor')
     return plan
 
@@ -2069,7 +2094,8 @@ def _verify_trust(generation_path, plan, trust_policy, *, expected_project_id=No
 
 
 def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=None, expected_sources=None,
-                      expected_settings_digest=None, expected_tools=None, expected_project_id=None, cancel=None):
+                      expected_settings_digest=None, expected_tools=None, expected_project_id=None, cancel=None,
+                      allow_stage_package=False):
     """Admit a CPU artifact package for a single CPU host without loading native code.
 
     Verifies authentication, integrity, host compatibility, freshness, requirements and
@@ -2080,6 +2106,8 @@ def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=Non
     generation_path = resolve_cpu_generation(path)
     policy = trust_policy if trust_policy is not None else {'mode': DEFAULT_TRUST_MODE}
     plan = verify_cpu_package(generation_path)
+    _require_cpu(plan['target'] == CPU_TARGET or allow_stage_package, 'Configuration', str(generation_path),
+                 'stage packages are for executor inspection. Build the whole configuration for a CPU run')
     authentication = _verify_trust(generation_path, plan, policy, expected_project_id=expected_project_id)
     build.checkpoint(cancel)
 

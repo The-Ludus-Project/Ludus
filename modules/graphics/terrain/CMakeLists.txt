@@ -7,6 +7,7 @@ add_library(ludus_graphics_terrain STATIC
     src/terrain_patch_mesh.cpp
     src/terrain_lod_mesh.cpp
     src/terrain_lod_selection.cpp
+    src/terrain_static_draws.cpp
     src/terrain_static_renderer.cpp)
 add_library(Ludus::GraphicsTerrain ALIAS ludus_graphics_terrain)
 set_target_properties(ludus_graphics_terrain PROPERTIES EXPORT_NAME GraphicsTerrain)
@@ -62,8 +63,16 @@ if(LUDUS_BUILD_TESTS)
         if(WIN32)
             ludus_attach_d3d12_agility(ludus_graphics_terrain_gpu_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
                 "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+            # Software runs draw on the pinned WARP, so their evidence names one driver version (EngineD3D12Agility.cmake).
+            ludus_attach_d3d12_warp(ludus_graphics_terrain_gpu_tests)
         endif()
         add_test(NAME ludus_graphics_terrain_gpu_tests COMMAND ludus_graphics_terrain_gpu_tests)
         set_tests_properties(ludus_graphics_terrain_gpu_tests PROPERTIES LABELS "terrain;graphics;gpu" TIMEOUT 120)
+        if(WIN32)
+            # Catch2 succeeds when only some cases skip. Windows qualification needs every case to draw, so a missing
+            # capability fails here instead of leaving the adapter unqualified.
+            set_tests_properties(ludus_graphics_terrain_gpu_tests PROPERTIES
+                FAIL_REGULAR_EXPRESSION "capability-unavailable")
+        endif()
     endif()
 endif()

@@ -1516,6 +1516,11 @@ discard its own buffers but cannot undo external effects.
 Aim writes one joint. Set its local forward, perpendicular up and optional
 pivot offset. The target position and preferred up direction are in world
 space. Swing aligns the offset ray, then bounded twist chooses roll.
+Aim applies the weight to each correction after limiting it. Half weight
+turns the joint halfway through the allowed swing and applies half the
+allowed roll about that intermediate direction. Changing preferred up
+leaves the swing path unchanged. With an offset, the point that follows
+this arc is the point on the local ray at the target distance from the joint.
 For distributed aim, list joints from parent to child with separate weights.
 Two-bone and contact records write a direct root, middle and tip chain.
 The solver uses current FK lengths, with no stretch. Use unit scale along

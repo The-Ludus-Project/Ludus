@@ -19,8 +19,8 @@ theme:
   name: material
   language: en
   font: false
-  logo: assets/ludus-mark.png
-  favicon: assets/ludus-icon.png
+  logo: assets/small/ludus-mark-144.png
+  favicon: assets/small/ludus-icon-32.png
   palette:
     - scheme: default
       primary: custom
@@ -122,6 +122,7 @@ nav:
       - Benchmark scenes and suites: development/benchmark-scenes.md
       - Runtime profiling: development/runtime-profiling.md
       - Best-effort scene import: development/best-effort-scene-import.md
+      - Village construction kit: development/village-construction-kit.md
       - Ludus scene source format and test scenes: architecture/scene-source-format.md
       - Release packages: development/game-packaging-publishing.md
       - Qualify hair and skin in a standalone game: development/hair-skin-standalone-qualification.md

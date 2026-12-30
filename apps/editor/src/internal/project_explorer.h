@@ -110,11 +110,14 @@ private:
     void populateAddMenu(QMenu* menu, ProjectItemKind kind);
     void requestSelectedAction(ProjectItemAction action);
     [[nodiscard]] QStringList getRemovalPaths(ProjectItemKind kind) const;
+    /// Hide the documents the search does not match, and say so in the status when it matches none.
     void applyFilter();
     void activate(const QTreeWidgetItem* item);
 
     QString mRoot;
     QString mName;
+    /// What the last scan says about the listing: no project, or more documents than it lists. Empty otherwise.
+    QString mScanNotice;
     QLineEdit* mFilter;
     QTreeWidget* mTree;
     QLabel* mStatus;

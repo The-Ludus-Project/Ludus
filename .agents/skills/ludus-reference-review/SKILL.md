@@ -1,6 +1,6 @@
 ---
 name: ludus-reference-review
-description: Assess how a paper, PDF, talk, link, tip, coding convention, or anecdote applies to Ludus today or to planned engine, editor, and app work. Use for reference reviews, adoption decisions, and carrying supported ideas through implementation, validation, and Kanban follow-up.
+description: Assess how a UI/UX design, paper, PDF, talk, link, tip, coding convention, or anecdote applies to Ludus today or to planned engine, editor, and app work. Use for reference reviews, adoption decisions, and carrying supported ideas through implementation, validation, and Kanban follow-up.
 ---
 
 # Review a reference for Ludus
@@ -47,6 +47,43 @@ future decision. Label inferred uses as hypotheses. Say briefly when an area
 is unaffected or no relevant plan surfaced. For example, finding a filter
 in a legacy preview leaves its availability in the default World graph and
 packaged game unproven. Check which graph each caller selects.
+
+## UI/UX design assessment
+
+For interface design or interaction references, identify the user, their task
+and the problem the design addresses. For a newsletter or portfolio,
+follow relevant examples to the designer's original work. Distinguish
+mockups, interactive prototypes and shipped behavior. Use stills to assess
+layout and recordings or hands-on trials to verify timing, focus changes
+and responses to input.
+
+Compare the same task in Ludus. Focus on the questions that affect the decision.
+
+- **Visual hierarchy and consistency.** How do typography, spacing, color and
+  contrast distinguish selection, primary actions and errors? Do the same cues
+  mean the same thing across the canvas, inspector and dialogs?
+- **Information architecture and cognitive load.** What must users remember
+  between steps? Which actions are discoverable on first use, and what can
+  progressive disclosure hide without slowing repeated work?
+- **Direct manipulation and workflow efficiency.** Trace the gesture from
+  selection to commit. Where do users switch tools or panels, lose context
+  or repeat work? Check relevant keyboard and controller paths too.
+- **Feedback and motion.** Can users tell what changed, what is pending and
+  what failed? Check whether transitions preserve orientation or delay input.
+- **Error prevention and recovery.** What prevents accidental changes? Can
+  users fix an invalid edit in place, cancel or undo without losing prior work?
+
+Separate **demonstrated usability gains** (cite the task, baseline and observed
+outcome), **design hypotheses** (name a check that could disprove them) and
+**aesthetic preferences** (explain the visual goal). For example, a contextual
+toolbar may eliminate a panel switch. Test whether it reduces completion
+time without making the action harder for first-time users to find.
+
+For visual changes, compare captioned before-and-after views at the same task
+state, window size and scale. Use a sequence or clip for motion. Follow the
+[visual evidence guidance](../../../docs/wiki/contribute/index.md#show-visual-results)
+for implemented changes. In review-only mode, use available evidence and
+describe any missing comparison.
 
 ## Decide per idea and act
 

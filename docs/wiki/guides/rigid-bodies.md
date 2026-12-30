@@ -385,10 +385,10 @@ and preserves its previous capture. Reserve a fresh checkpoint on the grown worl
 
 `world.ComputeStateHash()` gives one number per tick to compare two runs. A
 checkpoint is not a save file: it holds this process's handles. Equal inputs
-give equal hashes in the same build. Across builds this is not promised: Wasm
-runs on different hosts have matched exactly, but native and Wasm builds can
-differ by rounding (native code may fuse multiply-adds), which a resting stack
-can amplify (#2687). See
+give equal hashes in the same build. Native and Wasm builds can round
+differently because native code may fuse multiply-adds. The installed replay
+compares positions and velocities across builds within 1e-9 m and 1e-9 m/s,
+including for the resting stack. See
 [checkpoints and replay](../../architecture/physics-rigid.md#checkpoints-and-replay).
 
 ## Run the samples
