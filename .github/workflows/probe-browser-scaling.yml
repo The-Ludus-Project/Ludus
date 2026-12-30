@@ -1,0 +1,44 @@
+name: Probe parallel browser scaling suite
+on:
+  push:
+    branches: [codex/probe-browser-scaling]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  time:
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2, 3, 4]
+        count: [2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with:
+          name: renderer-web-sdk-consumer
+          path: out/renderer-web-sdk-consumer
+          run-id: 52743995151
+          github-token: ${{ github.token }}
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.16.0' }
+      - run: |
+          cd tools/web-browser-tests && npm ci && npx playwright install --with-deps chromium
+      - name: Time one browser, then several
+        env: { COUNT: '${{ matrix.count }}' }
+        run: |
+          set +e
+          t=tests/sdk_consumer/renderer-scaling-browser-test.mjs
+          node --check $t || exit 1
+          cpu="$(lscpu | sed -n 's/^Model name: *//p') x$(nproc)"
+          for n in 1 $COUNT; do
+            sed -i -E "s/^const BROWSER_COUNT = [0-9]+;/const BROWSER_COUNT = $n;/" $t; grep -q "BROWSER_COUNT = $n;" $t || exit 1
+            s=$(date +%s); node $t out/renderer-web-sdk-consumer out/r$n > /tmp/o$n 2>&1; x=$?; e=$(date +%s)
+            echo "PROBE | $cpu | browsers $n | exit $x | $((e-s)) s | $(tail -1 /tmp/o$n | cut -c1-120) | images $(ls out/r$n/*.png | wc -l)"
+            [ $x = 0 ] || tail -30 /tmp/o$n
+          done
+          d=0; for f in out/r1/*.png; do cmp -s $f out/r$COUNT/$(basename $f) || d=$((d+1)); done; echo "PROBE | images that differ from one browser: $d"
+          exit 0
