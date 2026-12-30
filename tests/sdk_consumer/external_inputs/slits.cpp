@@ -153,17 +153,17 @@ struct RawSample final
 };
 static_assert(sizeof(RawSample) == LUDUS_DETECTOR_SAMPLE_BYTES);
 
-bool CheckFailedQuery(Consumer& inoutView) noexcept
+bool CheckFailedQuery(Consumer& inoutView, usize index) noexcept
 {
     StaticArray<RawSample, COLUMNS + 1> samples{};
     if (ReadBuffer(inoutView, renderer::MAX_VIRTUAL_DETECTOR_SAMPLES * LUDUS_DETECTOR_SAMPLE_BYTES, samples) == false)
     {
         return false;
     }
-    const RawSample& failed = samples[COLUMNS];
+    const RawSample& failed = samples[index];
     const uint32 status = (failed.Header[0] >> LUDUS_DETECTOR_HEADER_STATUS_SHIFT) & LUDUS_DETECTOR_HEADER_STATUS_MASK;
     return Expect(status == LUDUS_DETECTOR_STATUS_QUERY_FAILURE && failed.Values == math::Vector4{},
-                  "exhausting the query budget yields an unresolved sample");
+                  "failed selection or visibility yields an unresolved sample");
 }
 
 struct Detector final
@@ -648,7 +648,7 @@ bool Run(Consumer& inoutView, const WorldRecordLayout& layout, bool shouldPlot) 
     Frame array;
     if (bench.Session.Invalidate() != Progress::Ready || bench.Extract(array, DOUBLE_EDGES) == false ||
         detector.Inspect(inoutView, array, EDGES) == false || detector.Measure(inoutView, array, cells) == false ||
-        CheckFailedQuery(inoutView) == false || MatchRows(baseline, cells) == false ||
+        CheckFailedQuery(inoutView, COLUMNS) == false || MatchRows(baseline, cells) == false ||
         CheckControl(cells, detector, true, shouldPlot) == false ||
         CheckSelections(bench, layout, array, inoutView, detector, cells) == false)
     {
@@ -684,7 +684,42 @@ bool Run(Consumer& inoutView, const WorldRecordLayout& layout, bool shouldPlot) 
     }
     detector.Light.Position = OFF_AXIS_WORLD;
     detector.Window.FootprintSamples = 2;
-    return detector.Measure(inoutView, separate, cells) == true && MatchRows(shifted, cells) == true;
+    if (detector.Measure(inoutView, separate, cells) == false || MatchRows(shifted, cells) == false)
+    {
+        return false;
+    }
+
+    // Mapping transforms each point twice. Visibility composes the transforms first. At the left edge
+    // (-0.12 + 0.01) + 0.01 differs from -0.12 + (0.01 + 0.01) in float32.
+    separate = {};
+    bench.World.Entities.Clear();
+    screens::ScreenEntity& translated = bench.World.Add("screen");
+    screens::SetDoubleSlit(translated);
+    constexpr float32 OFFSET_WORLD = 0.01F;
+    translated.Screen.ScreenToEntity.Translation.X = OFFSET_WORLD;
+    translated.Position.X = OFFSET_WORLD;
+    detector.Light.Position = {2 * OFFSET_WORLD, 0, 0.5F};
+    detector.Window.CenterWorld.X = 2 * OFFSET_WORLD;
+    detector.Window.FootprintSamples = 1;
+    Frame placed;
+    if (bench.Session.Invalidate() != Progress::Ready || bench.Extract(placed, DOUBLE_EDGES) == false ||
+        detector.Measure(inoutView, placed, cells) == false ||
+        wave_test::ComputeDistance(cells[CENTER].Field, baseline[CENTER].Field) > FIELD_ERROR)
+    {
+        return Expect(false, "screen and entity translations preserve the mapped detector");
+    }
+
+    // The tolerance must never choose between two plausible owners of the same oriented line.
+    bench.World.Entities.Clear();
+    bench.World.Add("a").Screen.Kind = renderer::WorldScreenKind::HalfPlane;
+    screens::ScreenEntity& near = bench.World.Add("b");
+    near.Screen.Kind = renderer::WorldScreenKind::HalfPlane;
+    near.Position.X = static_cast<float32>(POSITION_ERROR_WORLD / 2);
+    Frame ambiguous;
+    renderer::SceneShaderInputs inputs;
+    inputs.DetectorOrNull = &detector.Window;
+    return bench.Session.Invalidate() == Progress::Ready && bench.Extract(ambiguous, 2) == true &&
+           detector.Draw(inoutView, ambiguous, inputs) == true && CheckFailedQuery(inoutView, CENTER) == true;
 }
 
 int RunDevice(std::string_view path, bool shouldPlot) noexcept

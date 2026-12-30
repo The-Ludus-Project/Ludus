@@ -365,6 +365,9 @@ bool HasOmittedDetectorEdges(uint32 header)
 bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3 directionWorld,
                             float32x3 coveredDirectionWorld, inout uint32 edgeMask)
 {
+    // Mapping places a point in two steps, while visibility composes the transforms first. Allow the
+    // detector position budget (one micrometre) for float32 rounding. Two matches still fail below.
+    const float32 originToleranceWorld = 0.000001;
     // Unit axes may have been normalized independently during packing and visibility preparation.
     const float32 axisTolerance = 0.00001;
     uint32 offset = 0;
@@ -379,7 +382,7 @@ bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3
         for (uint32 local = 0; local < surface.Mask.BoundaryCount; ++local)
         {
             SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, local);
-            if (edge.IsValid == true && all(edge.PointWorld == originWorld) == true &&
+            if (edge.IsValid == true && length(edge.PointWorld - originWorld) <= originToleranceWorld &&
                 length(edge.TangentWorld - directionWorld) <= axisTolerance &&
                 length(edge.OpaqueSideWorld - coveredDirectionWorld) <= axisTolerance)
             {

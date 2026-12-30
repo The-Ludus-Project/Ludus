@@ -176,9 +176,9 @@ diffraction terms. An empty **published** selection measures the direct
 path alone. A missing mapping produces `QueryFailure`. Check the tag,
 shape, mapping and admitted count before interpreting the result.
 
-The shader matches each row to a unique scene half-plane by its exact
-origin and its two unit directions (Euclidean tolerance 0.00001 for
-independent binary32 normalizations). The scene owns endpoint exclusions.
+The shader matches each row to a unique scene half-plane by its
+origin (within 1 µm) and its two unit directions (Euclidean tolerance
+0.00001 for independent binary32 normalizations). The scene owns endpoint exclusions.
 Duplicate, stale or ambiguous rows fail the measurement. Keep distinct
 rigid frames. The three vectors cannot disambiguate coincident frames.
 The four-edge limit includes unselected screens. The estimator evaluates
@@ -566,7 +566,11 @@ sensor for measurement.
 #### Accumulate one field per physical sample
 
 `TrySelectDetectorKnife` resolves each active row to a unique oriented
-line in the frozen visibility scene. A compacted row number cannot
+line in the frozen visibility scene. Mapping applies the screen and
+entity transforms in sequence, while visibility composes them first.
+Allow up to 1 µm of origin rounding and 0.00001 per unit axis in
+Euclidean distance. Two candidates within these tolerances are ambiguous,
+even if one matches exactly. A compacted row number cannot
 identify its owner. The SDK checks entity and boundary keys against the
 same generation before publishing. A missing provider, ambiguous match,
 duplicate line or failed visibility query makes a measurement unresolved.
