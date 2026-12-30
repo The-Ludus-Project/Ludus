@@ -491,14 +491,17 @@ keep their existing whole-set path.
    tile to the manifest revision, including unchanged terrain pages whose
    content revision is older. Encode a page with zero placements for an
    authored empty tile.
-2. Initialize one stream per World session. Connect a ready flat renderer
+2. Initialize one stream per World session with a `FoliageStreamConfiguration`
+   naming the domain, terrain slots, maximum page edge in cells and payload
+   budgets. Connect a ready flat renderer
    and device. Size renderer mesh slots for the species assets and every
    simultaneous terrain cut. Each terrain page needs one mesh. Give
    `TryBegin` the visual indices in priority order and an independent
    physical list covering the simulation. Keep the returned generation
    with every request. Reissue demand to teleport or reprioritize.
 3. Service `GetNext` and `TrySupply` from the terrain pack. Deliver LUFOL
-   bytes by **visual ordinal** through `TrySupplyFoliage` in either order
+   bytes through `TrySupplyFoliage` with a `FoliageTileRequest` containing
+   the generation and **visual ordinal**. Deliver the tiles in either order
    relative to terrain. Missing required tiles keep the replacement pending.
    Pass an empty byte view to waive a tile in the optional suffix explicitly.
    Inspect `GetCandidate` and `GetActive` for requested, resident and omitted

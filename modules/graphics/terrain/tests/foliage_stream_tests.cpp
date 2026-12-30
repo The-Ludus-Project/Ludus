@@ -39,9 +39,9 @@ constexpr int32 HEIGHT = format::ROOT_HEIGHT_UNITS_PER_METRE;
 
 struct Revision final : FieldRevision
 {
-    Revision(uint64 revision, int32 elevation)
+    explicit Revision(RidgeEdit edit)
     {
-        REQUIRE(TryCook(revision, elevation) == true);
+        REQUIRE(TryCook(edit) == true);
     }
 
     uint64 Begin(FoliageStream& inoutStream, Pair pair = BORDER, usize required = 2) const
@@ -61,7 +61,8 @@ struct Revision final : FieldRevision
     {
         for (usize i = pair.GetSize(); i > 0; --i)
         {
-            REQUIRE(inoutStream.TrySupplyFoliage(ticket, i - 1, Plants[pair[i - 1]].AsView()) == Status::Success);
+            REQUIRE(inoutStream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = i - 1 },
+                                                 Plants[pair[i - 1]].AsView()) == Status::Success);
         }
     }
 
@@ -89,7 +90,8 @@ struct Session final
 
     void Connect(FoliageStream& inoutStream, FoliageStreamBudget budget = BUDGET)
     {
-        REQUIRE(inoutStream.TryInitialize(DOMAIN, TILES, CELLS, budget) == Status::Success);
+        REQUIRE(inoutStream.TryInitialize(
+                    { .Domain = DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = budget }) == Status::Success);
         REQUIRE(inoutStream.TryConnect(Renderer, Owner.Device) == true);
     }
 
@@ -152,9 +154,9 @@ using Schedule = StaticArray<Observation, FRAMES>;
 
 Schedule RunSchedule(Session& inoutSession, bool isFoliageFirst)
 {
-    const Revision original(1, 0);
-    const Revision a(2, 2);
-    const Revision b(3, 1);
+    const Revision original({ .Revision = 1, .ElevationMetres = 0 });
+    const Revision a({ .Revision = 2, .ElevationMetres = 2 });
+    const Revision b({ .Revision = 3, .ElevationMetres = 1 });
     FoliageStream stream;
     inoutSession.Connect(stream);
     Schedule frames;
@@ -181,7 +183,7 @@ Schedule RunSchedule(Session& inoutSession, bool isFoliageFirst)
     {
         b.SupplyTerrain(stream);
     }
-    CHECK(stream.TrySupplyFoliage(old, 0, a.Plants[0].AsView()) == Status::Stale);
+    CHECK(stream.TrySupplyFoliage({ .Generation = old, .Ordinal = 0 }, a.Plants[0].AsView()) == Status::Stale);
     CHECK(stream.TryPublish(old, inoutSession.View) == Raster::InvalidHandle);
     REQUIRE(stream.TryPublish(current, inoutSession.View) == Raster::Pending);
     frames[1] = Observe(inoutSession, stream);
@@ -191,7 +193,7 @@ Schedule RunSchedule(Session& inoutSession, bool isFoliageFirst)
     }
     else
     {
-        CHECK(stream.TrySupplyFoliage(current, 0, a.Plants[0].AsView()) == Status::Stale);
+        CHECK(stream.TrySupplyFoliage({ .Generation = current, .Ordinal = 0 }, a.Plants[0].AsView()) == Status::Stale);
         b.SupplyPlants(stream, current);
     }
     // Submit once more without waiting for or reading back this frame. Hold the completion poll.
@@ -206,7 +208,7 @@ Schedule RunSchedule(Session& inoutSession, bool isFoliageFirst)
     CHECK(replacement.GetRevision() == 3);
     CHECK(replacement.GetMeshOrNull(0) != pin.GetMeshOrNull(0));
     CHECK(stream.TrySupply(late, {}) == Status::Stale);
-    CHECK(stream.TrySupplyFoliage(old, 1, a.Plants[1].AsView()) == Status::Stale);
+    CHECK(stream.TrySupplyFoliage({ .Generation = old, .Ordinal = 1 }, a.Plants[1].AsView()) == Status::Stale);
     CHECK(stream.TryPublish(old, inoutSession.View) == Raster::InvalidHandle);
     frames[3] = Observe(inoutSession, stream);
     CHECK(stream.GetRetiredBytes() == bytes);
@@ -266,21 +268,32 @@ TEST_CASE("Rejected terrain and foliage replacements keep the drawable pair", "[
     Session session;
     FoliageStream stream;
     session.Connect(stream);
-    const Revision original(1, 0);
-    const Revision next(2, 1);
+    const Revision original({ .Revision = 1, .ElevationMetres = 0 });
+    const Revision next({ .Revision = 2, .ElevationMetres = 1 });
     REQUIRE(stream.TryPublish(original.Stage(stream), session.View) == Raster::Ready);
     const Observation before = Observe(session, stream);
     const uint64 superseded = next.Begin(stream, AWAY);
     const uint64 ticket = next.Begin(stream);
-    CHECK(stream.TrySupplyFoliage(superseded, 0, next.Plants[2].AsView()) == Status::Stale);
-    CHECK(stream.TrySupplyFoliage(ticket, 0, {}) == Status::InvalidArgument);
-    CHECK(stream.TrySupplyFoliage(ticket, 0, {next.Plants[0].GetData(), 1}) == Status::Malformed);
+    CHECK(stream.TrySupplyFoliage(
+              {
+                  .Generation = superseded,
+                  .Ordinal = 0,
+              },
+              next.Plants[2].AsView()) == Status::Stale);
+    CHECK(stream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = 0 }, {}) == Status::InvalidArgument);
+    CHECK(stream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = 0 }, {next.Plants[0].GetData(), 1}) ==
+          Status::Malformed);
     Array<uint8> detached;
-    REQUIRE(TryEncodeTile(2, -1, 0, detached) == true);
-    REQUIRE(stream.TrySupplyFoliage(ticket, 0, detached.AsView()) == Status::Success);
-    REQUIRE(stream.TrySupplyFoliage(ticket, 1, next.Plants[1].AsView()) == Status::Success);
+    REQUIRE(TryEncodeTile(2, { .Column = -1, .Height = 0 }, detached) == true);
+    REQUIRE(stream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = 0 }, detached.AsView()) == Status::Success);
+    REQUIRE(stream.TrySupplyFoliage(
+                {
+                    .Generation = ticket,
+                    .Ordinal = 1,
+                },
+                next.Plants[1].AsView()) == Status::Success);
     next.SupplyTerrain(stream);
-    CHECK(stream.GetPreparedTileOrNull(ticket, 0) == nullptr);
+    CHECK(stream.GetPreparedTileOrNull({ .Generation = ticket, .Ordinal = 0 }) == nullptr);
     CHECK(stream.TryPublish(ticket, session.View) == Raster::InvalidDescription);
     const uint64 replacement = next.Stage(stream);
     FoliagePart missing;
@@ -295,8 +308,13 @@ TEST_CASE("Rejected terrain and foliage replacements keep the drawable pair", "[
     Drain(stream);
     const uint64 partial = next.Begin(stream, BORDER, 1);
     next.SupplyTerrain(stream);
-    REQUIRE(stream.TrySupplyFoliage(partial, 0, next.Plants[0].AsView()) == Status::Success);
-    REQUIRE(stream.TrySupplyFoliage(partial, 1, {}) == Status::Success);
+    REQUIRE(stream.TrySupplyFoliage(
+                {
+                    .Generation = partial,
+                    .Ordinal = 0,
+                },
+                next.Plants[0].AsView()) == Status::Success);
+    REQUIRE(stream.TrySupplyFoliage({ .Generation = partial, .Ordinal = 1 }, {}) == Status::Success);
     REQUIRE(stream.TryPublish(partial, session.View) == Raster::Ready);
     CHECK(stream.GetActive().Omitted == 1);
     CHECK(stream.GetActive().Resident == 1);
@@ -306,7 +324,7 @@ TEST_CASE("Rejected terrain and foliage replacements keep the drawable pair", "[
 TEST_CASE("All four stream budgets reject pressure before changing coverage", "[terrain][foliage][f5][gpu]")
 {
     Session session;
-    const Revision original(1, 0);
+    const Revision original({ .Revision = 1, .ElevationMetres = 0 });
     FoliageStream measured;
     session.Connect(measured);
     REQUIRE(measured.TryPublish(original.Stage(measured), session.View) == Raster::Ready);
@@ -351,7 +369,8 @@ TEST_CASE("All four stream budgets reject pressure before changing coverage", "[
         budget.CandidateBytes = original.Plants[0].GetSize() - 1;
         session.Connect(stream, budget);
         const uint64 ticket = original.Begin(stream);
-        CHECK(stream.TrySupplyFoliage(ticket, 0, original.Plants[0].AsView()) == Status::BudgetExceeded);
+        CHECK(stream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = 0 }, original.Plants[0].AsView()) ==
+              Status::BudgetExceeded);
         CHECK(stream.GetCandidate().Bytes == 0);
         return;
     }
@@ -359,8 +378,9 @@ TEST_CASE("All four stream budgets reject pressure before changing coverage", "[
     session.Connect(stream, budget);
     const uint64 initial = original.Begin(stream, BORDER, 1);
     original.SupplyTerrain(stream);
-    REQUIRE(stream.TrySupplyFoliage(initial, 0, original.Plants[0].AsView()) == Status::Success);
-    REQUIRE(stream.TrySupplyFoliage(initial, 1, {}) == Status::Success);
+    REQUIRE(stream.TrySupplyFoliage({ .Generation = initial, .Ordinal = 0 }, original.Plants[0].AsView()) ==
+            Status::Success);
+    REQUIRE(stream.TrySupplyFoliage({ .Generation = initial, .Ordinal = 1 }, {}) == Status::Success);
     REQUIRE(stream.TryPublish(initial, session.View) == Raster::Ready);
     REQUIRE(stream.TryPublish(original.Stage(stream), session.View) == Raster::CapacityExceeded);
     CHECK(stream.GetActive().Generation == initial);
@@ -371,8 +391,8 @@ TEST_CASE("All four stream budgets reject pressure before changing coverage", "[
 
 TEST_CASE("Stream recovers the committed pair after a device fault during replacement", "[terrain][foliage][f5][gpu]")
 {
-    const Revision original(1, 0);
-    const Revision next(2, 1);
+    const Revision original({ .Revision = 1, .ElevationMetres = 0 });
+    const Revision next({ .Revision = 2, .ElevationMetres = 1 });
     FoliageStream stream;
     Observation before;
     uint64 stale = 0;
@@ -423,7 +443,7 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     Session session;
     FoliageStream stream;
     session.Connect(stream);
-    const Revision field(1, 0);
+    const Revision field({ .Revision = 1, .ElevationMetres = 0 });
     const uint64 initial = field.Stage(stream);
     world::EntityRegistry registry;
     collision::GeometryStore geometry;
@@ -444,8 +464,9 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     {
         InteractiveTree tree(registry, geometry, collisionWorld);
         FoliagePlayer simulation{stream, session.View, &tree};
-        REQUIRE(stream.GetPreparedTileOrNull(initial, 0) != nullptr);
-        REQUIRE(tree.TryInstall(*stream.GetPreparedTileOrNull(initial, 0), recipe) == world::Status::Success);
+        REQUIRE(stream.GetPreparedTileOrNull({ .Generation = initial, .Ordinal = 0 }) != nullptr);
+        REQUIRE(tree.TryInstall(*stream.GetPreparedTileOrNull({ .Generation = initial, .Ordinal = 0 }), recipe) ==
+                world::Status::Success);
         REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
         const TreeFrame standing = tree.GetFrame();
         CHECK(standing.RootToWorld.Translation.X == -0.25F);
@@ -467,7 +488,8 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
         CHECK(registry.IsActive(tree.GetFrame().Harvest) == true);
     }
     const uint64 ticket = field.Stage(stream);
-    const pages::FoliagePageSetView* reloadedOrNull = stream.GetPreparedTileOrNull(ticket, 0);
+    const pages::FoliagePageSetView* reloadedOrNull =
+        stream.GetPreparedTileOrNull({ .Generation = ticket, .Ordinal = 0 });
     REQUIRE(reloadedOrNull != nullptr);
     InteractiveTree restored(registry, geometry, collisionWorld);
     REQUIRE(restored.TryInstall(*reloadedOrNull, recipe, &save) == world::Status::Success);
@@ -495,7 +517,7 @@ TEST_CASE("Stream teleports and reprioritizes under a held submission", "[terrai
     Session session;
     FoliageStream stream;
     session.Connect(stream);
-    const Revision field(1, 0);
+    const Revision field({ .Revision = 1, .ElevationMetres = 0 });
     REQUIRE(stream.TryPublish(field.Stage(stream), session.View) == Raster::Ready);
     constexpr usize VISITS = 200;
     StaticArray<uint64, VISITS> prepare{};
@@ -516,7 +538,8 @@ TEST_CASE("Stream teleports and reprioritizes under a held submission", "[terrai
         REQUIRE(stream.GetRetiredBytes() == retained);
         CHECK(stream.GetActive().Bytes <= LIMIT);
         CHECK(stream.GetActive().UploadBytes <= LIMIT);
-        CHECK(stream.TrySupplyFoliage(stale, 0, field.Plants[destination[1]].AsView()) == Status::Stale);
+        CHECK(stream.TrySupplyFoliage({ .Generation = stale, .Ordinal = 0 }, field.Plants[destination[1]].AsView()) ==
+              Status::Stale);
         retirement[i] = Drain(stream);
     }
     const auto less = [](uint64 left, uint64 right) { return left < right; };

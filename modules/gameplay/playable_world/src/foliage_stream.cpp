@@ -44,11 +44,10 @@ FoliageStream::~FoliageStream() noexcept
     Disconnect();
 }
 
-Status
-FoliageStream::TryInitialize(uint64 domain, usize slots, uint32 maximumCells, FoliageStreamBudget budget) noexcept
+Status FoliageStream::TryInitialize(const FoliageStreamConfiguration& configuration) noexcept
 {
-    if (domain == 0 || mState.Get() != nullptr || budget.ActiveBytes == 0 || budget.CandidateBytes == 0 ||
-        budget.UploadBytes == 0)
+    if (configuration.Domain == 0 || mState.Get() != nullptr || configuration.Budget.ActiveBytes == 0 ||
+        configuration.Budget.CandidateBytes == 0 || configuration.Budget.UploadBytes == 0)
     {
         return Status::InvalidArgument;
     }
@@ -58,12 +57,12 @@ FoliageStream::TryInitialize(uint64 domain, usize slots, uint32 maximumCells, Fo
     {
         return Status::AllocationFailed;
     }
-    const Status result = state->Terrain.TryInitialize(slots, maximumCells);
+    const Status result = state->Terrain.TryInitialize(configuration.Slots, configuration.MaximumCells);
     if (result == Status::Success)
     {
-        state->Budget = budget;
-        state->Domain = domain;
-        state->Slots = slots;
+        state->Budget = configuration.Budget;
+        state->Domain = configuration.Domain;
+        state->Slots = configuration.Slots;
         mState = Move(state);
     }
     return result;
@@ -150,25 +149,26 @@ Status FoliageStream::TrySupply(terrain::TerrainPageRequest request, BorrowedVie
     return mState.Get() == nullptr ? Status::InvalidArgument : mState->Terrain.TrySupply(request, bytes);
 }
 
-Status FoliageStream::TrySupplyFoliage(uint64 generation, usize ordinal, BorrowedView<const uint8> bytes) noexcept
+Status FoliageStream::TrySupplyFoliage(FoliageTileRequest request, BorrowedView<const uint8> bytes) noexcept
 {
-    if (mState.Get() == nullptr || generation == 0 || generation != mState->Candidate.Coverage.Generation)
+    if (mState.Get() == nullptr || request.Generation == 0 ||
+        request.Generation != mState->Candidate.Coverage.Generation)
     {
         return Status::Stale;
     }
     FoliageFrame& candidate = mState->Candidate;
-    if (ordinal >= candidate.Tiles.GetSize() || bytes.IsValid() == false)
+    if (request.Ordinal >= candidate.Tiles.GetSize() || bytes.IsValid() == false)
     {
         return Status::InvalidArgument;
     }
-    internal::Tile& tile = candidate.Tiles[ordinal];
+    internal::Tile& tile = candidate.Tiles[request.Ordinal];
     if (tile.IsOmitted == true || tile.Pages.IsValid() == true)
     {
         return Status::Stale;
     }
     if (bytes.IsEmpty() == true)
     {
-        if (ordinal < candidate.Required)
+        if (request.Ordinal < candidate.Required)
         {
             return Status::InvalidArgument;
         }
@@ -303,19 +303,21 @@ Raster FoliageStream::Retire() noexcept
     return Raster::Ready;
 }
 
-const pages::FoliagePageSetView* FoliageStream::GetPreparedTileOrNull(uint64 generation, usize ordinal) const noexcept
+const pages::FoliagePageSetView* FoliageStream::GetPreparedTileOrNull(FoliageTileRequest request) const noexcept
 {
-    if (mState.Get() == nullptr || generation == 0 || generation != mState->Candidate.Coverage.Generation)
+    if (mState.Get() == nullptr || request.Generation == 0 ||
+        request.Generation != mState->Candidate.Coverage.Generation)
     {
         return nullptr;
     }
     const internal::TerrainPages terrainPages = mState->Terrain.GetPreparedVisual();
-    if (ordinal >= terrainPages.GetSize())
+    if (request.Ordinal >= terrainPages.GetSize())
     {
         return nullptr;
     }
-    const internal::Tile& tile = mState->Candidate.Tiles[ordinal];
-    return tile.Pages.IsValid() == true && internal::HasContact(terrainPages[ordinal]->GetTile(), tile.Pages) == true
+    const internal::Tile& tile = mState->Candidate.Tiles[request.Ordinal];
+    return tile.Pages.IsValid() == true &&
+                   internal::HasContact(terrainPages[request.Ordinal]->GetTile(), tile.Pages) == true
                ? &tile.Pages
                : nullptr;
 }

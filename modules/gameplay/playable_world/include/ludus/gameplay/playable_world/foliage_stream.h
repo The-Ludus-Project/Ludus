@@ -23,6 +23,22 @@ struct FoliageStreamBudget final
     foundation::usize RetiredBytes = 0;   ///< Maximum previous cut held for completion. Zero requires draining first.
 };
 
+/// Fixed limits and identity for one World session.
+struct FoliageStreamConfiguration final
+{
+    foundation::uint64 Domain = 0;       ///< Persistent, nonzero domain shared by every LUFOL tile.
+    foundation::usize Slots = 0;         ///< Terrain slots for active, incoming and pinned pages together.
+    foundation::uint32 MaximumCells = 0; ///< Maximum terrain page edge in cells.
+    FoliageStreamBudget Budget{};        ///< Foliage and render payload limits.
+};
+
+/// Address of one tile within an ordered visual demand. Preserve it across asynchronous reads.
+struct FoliageTileRequest final
+{
+    foundation::uint64 Generation = 0; ///< Ticket returned by TryBegin.
+    foundation::usize Ordinal = 0;     ///< Zero-based position in the requested visual list.
+};
+
 /// A ready World mesh part. Supply every part of each resident variant. The stream assigns source IDs.
 struct FoliagePart final
 {
@@ -72,10 +88,7 @@ public:
     FoliageStream& operator=(const FoliageStream&) = delete;
 
     /// Reserve terrain slots once for a nonzero persistent domain. Failure permits retry.
-    [[nodiscard]] terrain::TerrainStreamStatus TryInitialize(foundation::uint64 domain,
-                                                             foundation::usize slots,
-                                                             foundation::uint32 maximumCells,
-                                                             FoliageStreamBudget budget) noexcept;
+    [[nodiscard]] terrain::TerrainStreamStatus TryInitialize(const FoliageStreamConfiguration& configuration) noexcept;
     /// Borrow the ready renderer and its device through Disconnect. Use a fresh binding after device loss.
     [[nodiscard]] bool TryConnect(graphics::renderer::Renderer& inoutRenderer,
                                   graphics::rhi::DeviceHandle device) noexcept;
@@ -95,9 +108,7 @@ public:
     /// Copy one validated LUFOL tile by visual ordinal, in any completion order. Empty bytes explicitly
     /// omit an optional tile. Rejected inputs leave the slot open for retry.
     [[nodiscard]] terrain::TerrainStreamStatus
-    TrySupplyFoliage(foundation::uint64 generation,
-                     foundation::usize ordinal,
-                     foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
+    TrySupplyFoliage(FoliageTileRequest request, foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
     /// Poll without waiting. Ready commits both products together. Pending retains the drawable pair.
     /// InvalidHandle rejects superseded tickets. On capacity pressure drain retirement or narrow demand.
     /// After Disconnect and reconnection pass the active generation to reconstruct without I/O.
@@ -112,7 +123,7 @@ public:
     /// Resolve an overlay before extraction from the candidate's own bytes. Null for stale tickets,
     /// missing terrain, omitted tiles or failed contact. Borrow until begin, cancel, disconnect or commit.
     [[nodiscard]] const content::foliage_pages::FoliagePageSetView*
-    GetPreparedTileOrNull(foundation::uint64 generation, foundation::usize ordinal) const noexcept;
+    GetPreparedTileOrNull(FoliageTileRequest request) const noexcept;
     /// Borrow a committed tile until replacement. Null for missing or omitted ordinals.
     [[nodiscard]] const content::foliage_pages::FoliagePageSetView*
     GetTileOrNull(foundation::usize ordinal) const noexcept;

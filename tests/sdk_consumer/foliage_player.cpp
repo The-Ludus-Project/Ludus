@@ -27,8 +27,10 @@ constexpr usize SAMPLES = COLUMNS * (CELLS + 1);
 
 // Two authored roots a quarter sample either side of the signed seam. Raise its three samples
 // so both roots move by three quarters of the ridge height on the canonical triangles.
-bool TryEncodeTile(uint64 revision, int32 column, int32 height, Array<uint8>& outBytes) noexcept
+bool TryEncodeTile(uint64 revision, TileRoot placement, Array<uint8>& outBytes) noexcept
 {
+    const int32 column = placement.Column;
+    const int32 height = placement.Height;
     const int32 cell = column == -1 ? -1 : column * static_cast<int32>(CELLS);
     const uint16 offset = column == -1 ? 3 * UNIT / 4 : UNIT / 4;
     const int64 x = int64{cell} * UNIT + offset;
@@ -60,10 +62,10 @@ bool TryEncodeTile(uint64 revision, int32 column, int32 height, Array<uint8>& ou
                pages::FoliagePageStatus::Ok;
 }
 
-bool FieldRevision::TryCook(uint64 revision, int32 elevation) noexcept
+bool FieldRevision::TryCook(RidgeEdit edit) noexcept
 {
     surface::TerrainRevisionLayout layout;
-    layout.Revision = revision;
+    layout.Revision = edit.Revision;
     layout.RecipeVersion = 1;
     layout.FirstPage = {-1, 0};
     layout.PagesX = TILES;
@@ -73,7 +75,7 @@ bool FieldRevision::TryCook(uint64 revision, int32 elevation) noexcept
     StaticArray<float32, SAMPLES> heights{};
     for (usize i = CELLS; i < SAMPLES; i += COLUMNS)
     {
-        heights[i] = static_cast<float32>(elevation);
+        heights[i] = static_cast<float32>(edit.ElevationMetres);
     }
     if (graphics::terrain::testing::TryCookField(layout, heights, Field) == false)
     {
@@ -81,8 +83,12 @@ bool FieldRevision::TryCook(uint64 revision, int32 elevation) noexcept
     }
     for (usize i = 0; i < TILES; ++i)
     {
-        if (TryEncodeTile(revision, static_cast<int32>(i) - 1, i < 2 ? elevation * HEIGHT * 3 / 4 : 0, Plants[i]) ==
-            false)
+        const TileRoot placement
+        {
+            .Column = static_cast<int32>(i) - 1,
+            .Height = i < 2 ? edit.ElevationMetres * HEIGHT * 3 / 4 : 0,
+        };
+        if (TryEncodeTile(edit.Revision, placement, Plants[i]) == false)
         {
             return false;
         }
@@ -164,7 +170,8 @@ bool TryPlayBorder(rhi::DeviceHandle device, rhi::SurfaceHandle surface) noexcep
     FoliageStreamView view;
     FoliageStream stream;
     if (TryCreateView(device, renderer, part, view) == false ||
-        stream.TryInitialize(DOMAIN, TILES, CELLS, BUDGET) != Status::Success ||
+        stream.TryInitialize({ .Domain = DOMAIN, .Slots = TILES, .MaximumCells = CELLS, .Budget = BUDGET }) !=
+            Status::Success ||
         stream.TryConnect(renderer, device) == false)
     {
         return false;
@@ -178,7 +185,7 @@ bool TryPlayBorder(rhi::DeviceHandle device, rhi::SurfaceHandle surface) noexcep
     {
         FieldRevision field;
         uint64 ticket = 0;
-        if (field.TryCook(revision, static_cast<int32>(revision - 1)) == false ||
+        if (field.TryCook({ .Revision = revision, .ElevationMetres = static_cast<int32>(revision - 1) }) == false ||
             stream.TryBegin(field.Field.Revision.GetManifestBytes(), {BORDER, BORDER}, BORDER.GetSize(), ticket) !=
                 Status::Success ||
             field.TrySupplyTerrain(stream) == false)
@@ -190,7 +197,8 @@ bool TryPlayBorder(rhi::DeviceHandle device, rhi::SurfaceHandle surface) noexcep
         {
             const bool isComplete = ordinal + 1 == BORDER.GetSize();
             const uint64 expected = isComplete == true ? revision : revision - 1;
-            if (stream.TrySupplyFoliage(ticket, ordinal, field.Plants[ordinal].AsView()) != Status::Success ||
+            if (stream.TrySupplyFoliage({ .Generation = ticket, .Ordinal = ordinal }, field.Plants[ordinal].AsView()) !=
+                    Status::Success ||
                 stream.GetActive().Revision != revision - 1 || driver.Step(tick) != world::Status::Success ||
                 player.Publication != (isComplete == true ? Raster::Ready : Raster::Pending) ||
                 stream.GetActive().Revision != expected)

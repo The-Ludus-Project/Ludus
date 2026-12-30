@@ -17,19 +17,29 @@ using Pair = foundation::StaticArray<foundation::usize, 2>;
 inline constexpr Pair BORDER{0, 1};
 inline constexpr Pair AWAY{2, 3};
 
+struct RidgeEdit final
+{
+    foundation::uint64 Revision = 0;
+    foundation::int32 ElevationMetres = 0;
+};
+
 struct FieldRevision
 {
     graphics::terrain::testing::CookedFixture Field;
     foundation::StaticArray<foundation::Array<foundation::uint8>, TILES> Plants;
 
-    [[nodiscard]] bool TryCook(foundation::uint64 revision, foundation::int32 elevation) noexcept;
+    [[nodiscard]] bool TryCook(RidgeEdit edit) noexcept;
     [[nodiscard]] bool TrySupplyTerrain(FoliageStream& inoutStream) const noexcept;
 };
 
-[[nodiscard]] bool TryEncodeTile(foundation::uint64 revision,
-                                 foundation::int32 column,
-                                 foundation::int32 height,
-                                 foundation::Array<foundation::uint8>& outBytes) noexcept;
+struct TileRoot final
+{
+    foundation::int32 Column = 0;
+    foundation::int32 Height = 0;
+};
+
+[[nodiscard]] bool
+TryEncodeTile(foundation::uint64 revision, TileRoot placement, foundation::Array<foundation::uint8>& outBytes) noexcept;
 
 [[nodiscard]] bool TryCreateView(graphics::rhi::DeviceHandle device,
                                  graphics::renderer::Renderer& outRenderer,
