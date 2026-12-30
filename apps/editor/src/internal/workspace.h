@@ -84,6 +84,7 @@ enum class ActionKind : foundation::uint8
     BuildRun,
     PlayWorld,
     BuildDebug,
+    ProjectMigrate,
     ProjectCheck,
     ProjectSetup,
     ProjectCreate,
@@ -160,6 +161,7 @@ struct Capabilities
     bool CanBuild = false;
     bool CanBuildRun = false;
     bool CanBuildDebug = false;
+    bool CanMigrateProject = false;
     bool CanProjectCheck = false;
     bool CanProjectSetup = false;
     bool CanProjectCreate = false;

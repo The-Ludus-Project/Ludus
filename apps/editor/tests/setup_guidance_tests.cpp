@@ -107,6 +107,18 @@ TEST_CASE("Every result code has a plain phrase that names no code", "[editor][s
     }
 }
 
+TEST_CASE("A missing base preset identifies the profile and the file to edit", "[editor][setup][guidance]")
+{
+    const SetupNoticeContent notice =
+        DescribeSetupNotice(QStringLiteral("InvalidProject: Missing supported base preset: macos-clang-development. "
+                                           "In /sample/CMakePresets.json, add a configurePresets entry."),
+                            {});
+    CHECK(notice.Headline.contains(QStringLiteral("macos-clang-development")) == true);
+    CHECK(notice.Detail.contains(QStringLiteral("CMakePresets.json")) == true);
+    CHECK(notice.Details.contains(QStringLiteral("configurePresets")) == true);
+    CHECK(notice.IsOpeningSettings == false);
+}
+
 TEST_CASE("Setup guidance says what is wrong and whether repair helps", "[editor][setup][guidance]")
 {
     const SetupGuidance tools = DescribeSetupProblem(QStringLiteral("MissingTools: slangc was not found"));

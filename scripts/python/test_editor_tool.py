@@ -699,6 +699,39 @@ class RealProcessTests(unittest.TestCase):
         self.assertFalse(cooked.exists())
         self.assertEqual([json.loads(line)[1:] for line in calls.read_text().splitlines()], [["start"]])
 
+    def test_migration_preserves_launch_and_selects_host_without_building(self):
+        (self.root / "CMakeLists.txt").write_text("project(Ludus VERSION 0.1.0)")
+        digest = self.write_project(["two words", "--demo"])
+        client = self.client(self.context(self.make_runtime("")))
+        with patch("platform.system", return_value="Darwin"):
+            client.send(self.request("project_migrate", digest))
+            events = client.events()
+        self.assertEqual(events[-1]["outcome"], "success", events)
+        self.assertNotIn("command", [event["type"] for event in events])
+        updated = json.loads(self.project.read_bytes())
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(updated["preset"], "macos-clang-debug")
+        self.assertEqual(updated["engine"]["version"], "0.1.0")
+        self.assertEqual(updated["target"], "app")
+        self.assertEqual(updated["run"], {"cwd": ".", "args": ["two words", "--demo"]})
+        self.assertTrue((self.source / "ludus.lock.json").is_file())
+
+    def test_migration_refuses_stale_confirmation_or_existing_lock(self):
+        (self.root / "CMakeLists.txt").write_text("project(Ludus VERSION 0.1.0)")
+        digest = self.write_project()
+        original = self.project.read_bytes()
+        lock = self.source / "ludus.lock.json"
+        client = self.client(self.context(self.make_runtime("")))
+        client.send(self.request("project_migrate", "0" * 64))
+        self.assertEqual(client.events()[-1]["code"], "Conflict")
+        self.assertFalse(lock.exists())
+        lock.write_text("keep")
+        client = self.client(self.context(self.make_runtime("")))
+        client.send(self.request("project_migrate", digest))
+        self.assertEqual(client.events()[-1]["code"], "Conflict")
+        self.assertEqual(lock.read_text(), "keep")
+        self.assertEqual(self.project.read_bytes(), original)
+
     # --- configure --------------------------------------------------------- #
     def test_configure_discovers_targets_and_succeeds(self) -> None:
         digest = self.write_project()

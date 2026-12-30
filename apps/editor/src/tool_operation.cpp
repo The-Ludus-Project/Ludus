@@ -16,6 +16,8 @@ const char* ToolOperationName(ToolOperation op) noexcept
             return "play_world";
         case ToolOperation::BuildRun:
             return "build_run";
+        case ToolOperation::ProjectMigrate:
+            return "project_migrate";
         case ToolOperation::ProjectCheck:
             return "project_check";
         case ToolOperation::ProjectSetup:

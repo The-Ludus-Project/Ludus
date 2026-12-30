@@ -64,13 +64,14 @@ constexpr usize ONE_BYTE_LENGTH_LIMIT = 256u;
 static_assert(MAX_IDENTITY_BYTES < ONE_BYTE_LENGTH_LIMIT, "identity lengths are encoded in one byte");
 
 // Allowlisted operation identifiers: the Editor tool protocol's ToolOperationName values.
-constexpr usize OPERATION_COUNT = 16u;
+constexpr usize OPERATION_COUNT = 17u;
 constexpr foundation::StaticArray<std::string_view, OPERATION_COUNT> OPERATIONS{
     "configure",
     "build",
     "build_debug",
     "play_world",
     "build_run",
+    "project_migrate",
     "project_check",
     "project_setup",
     "project_create",

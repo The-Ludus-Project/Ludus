@@ -118,6 +118,12 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
         &ToolProcess::Finished,
         this,
         [this]() {
+            if (State_.ActiveAction == ActionKind::ProjectMigrate && State_.Result.Kind == Outcome::Success)
+            {
+                // The project root and open documents did not change. Keep their unsaved edits.
+                static_cast<void>(reloadDescriptor(false));
+                return;
+            }
             const QString created = PendingCreatedProject_;
             PendingCreatedProject_.clear();
             if (created.isEmpty() == false && State_.Result.Kind == Outcome::Success)
@@ -436,6 +442,11 @@ ResultCode EditorController::Save()
 
 bool EditorController::Reload()
 {
+    return reloadDescriptor(true);
+}
+
+bool EditorController::reloadDescriptor(bool shouldResetWorkspace)
+{
     if (Caps().CanReload == false)
     {
         return false;
@@ -456,7 +467,11 @@ bool EditorController::Reload()
     State_.Draft = outcome.Parse.Descriptor;
     State_.HasSaved = true;
     State_.Result = LastResult{};
-    State_.ProjectEpoch += 1;
+    if (shouldResetWorkspace == true)
+    {
+        State_.ProjectEpoch += 1;
+    }
+    State_.SetupProblem.clear();
     ProjectHistory_.Reset();
     State_.DiscoveredTargets.clear();
     State_.DiscoveredPreset.clear();
@@ -564,6 +579,14 @@ void EditorController::ScheduleSetupCheck()
             Publish();
         }
     });
+}
+
+void EditorController::MigrateProject()
+{
+    if (Caps().CanMigrateProject == true)
+    {
+        StartJob(ActionKind::ProjectMigrate, ToolOperation::ProjectMigrate);
+    }
 }
 
 void EditorController::CheckProjectSetup()

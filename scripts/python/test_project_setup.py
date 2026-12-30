@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -103,6 +104,39 @@ class ProjectSetupTests(unittest.TestCase):
                 with self.assertRaises(ToolingError):
                     setup.select_repair_sdk(self.project, tooling_root=self.tools)
                 select.assert_not_called()
+
+    def test_open_sample_desktop_setup_exposes_configure_build_and_test(self):
+        root = Path(__file__).resolve().parents[2]
+        menu = (root / "apps/editor/src/main_window.cpp").read_text(encoding="utf-8")
+        items = menu.split("for (const auto& id : {", 1)[1].split("samples->addAction(id)", 1)[0]
+        samples = re.findall(r'QStringLiteral\("([^"]+)"\)', items)
+        self.assertIn("editor-sdk-project", samples)
+        configured = {"cmake": self.tools / "out/host-tools/venv/bin/cmake"}
+        for sample in samples:
+            for host, profile in (("Linux", "linux-clang-development"), ("Darwin", "macos-clang-development"),
+                                  ("Windows", "windows-msvc-development")):
+                with self.subTest(sample=sample, host=host):
+                    copy = self.root / host / sample
+                    copy.mkdir(parents=True)
+                    for name in ("ludus.project.json", "CMakeLists.txt", "CMakePresets.json"):
+                        shutil.copyfile(root / "examples" / sample / name, copy / name)
+                    _, descriptor, source = setup.supported_project(copy, profile)
+                    self.assertEqual(descriptor.preset, profile)
+                    # Exercise real CMake inheritance and conditions for each host, even on Linux CI.
+                    presets = source / "CMakePresets.json"
+                    presets.write_text(presets.read_text().replace("${hostSystemName}", host))
+                    fields = {"generator": "Ninja"} if host == "Windows" else {}
+                    local, _ = setup.prepare_local_presets(source, configured, {profile: fields},
+                                                           "RelWithDebInfo", keep_web=False)
+                    setup.write_object(source / "CMakeUserPresets.json", local)
+                    setup._list(source, configured, [profile], self.runner, os.environ)
+
+    def test_missing_preset_names_the_file_profile_and_next_step(self):
+        with self.assertRaises(ToolingError) as failure:
+            setup.prepare_local_presets(self.project, {}, {"missing-clang-development": {}},
+                                        "RelWithDebInfo", keep_web=False)
+        for word in ("CMakePresets.json", "configurePresets", "missing-clang-development", "Repair Project Setup"):
+            self.assertIn(word, str(failure.exception))
 
     def test_fresh_clone_missing_local_setup_and_open_are_read_only(self):
         before = self.snapshot()

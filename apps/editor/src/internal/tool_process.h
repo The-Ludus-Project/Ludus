@@ -37,6 +37,7 @@ enum class ToolOperation : foundation::uint8
     BuildRun,
     PlayWorld,
     BuildDebug,
+    ProjectMigrate,
     ProjectCheck,
     ProjectSetup,
     ProjectCreate,

@@ -19,14 +19,16 @@ never migrates silently.
 
 from __future__ import annotations
 
+import hashlib
 import json
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from . import descriptor as desc
 from .buildlock import BuildTreeLock
-from .errors import INVALID_PROJECT, MIGRATION_FAILED, ToolingError
+from .errors import CONFLICT, INVALID_PROJECT, MIGRATION_FAILED, ToolingError
 from .identity import SdkIdentity, load_prefix_manifest
 from .lockfile import Lock, LocalSettings, unresolved_lock
 from .templates import (ProjectInputs, Template, TemplateFile, get_template, publish_project, render_files,
@@ -333,6 +335,8 @@ def migrate_v1_to_v2(
     *,
     engine_version: str,
     components: Optional[list[str]] = None,
+    preset: str | None = None,
+    expected_sha256: str | None = None,
 ) -> CreateResult:
     """Explicitly migrate a v1 project to v2, staging descriptor+lock together.
 
@@ -345,7 +349,13 @@ def migrate_v1_to_v2(
     if not descriptor_path.is_file():
         raise ToolingError(INVALID_PROJECT, f"no descriptor at {descriptor_path}")
 
-    current = desc.parse_descriptor_file(descriptor_path)
+    try:
+        snapshot = descriptor_path.read_bytes()
+    except OSError as exc:
+        raise ToolingError(INVALID_PROJECT, f"cannot read descriptor: {exc}") from exc
+    if expected_sha256 is not None and hashlib.sha256(snapshot).hexdigest() != expected_sha256:
+        raise ToolingError(CONFLICT, "The project changed on disk. Reload it before updating.")
+    current = desc.parse_descriptor_bytes(snapshot)
     if current.version == 2:
         raise ToolingError(MIGRATION_FAILED, "project is already version 2")
     if current.version != 1:
@@ -369,7 +379,7 @@ def migrate_v1_to_v2(
         name=current.name,
         provider=current.provider,
         source_dir=current.source_dir,
-        preset=current.preset if current.preset in desc.PRESETS_V2 else "linux-clang-development",
+        preset=preset or current.preset,
         target=current.target,
         run_cwd=current.run_cwd,
         run_args=list(current.run_args),
@@ -379,23 +389,28 @@ def migrate_v1_to_v2(
     desc.parse_descriptor_bytes(_canonical_descriptor_json(migrated).encode("utf-8"))
     lock = unresolved_lock(engine_version, template_version=1)
 
-    # Hold the SAME cooperative build-tree lock the Editor/CLI use so a migration
-    # cannot interleave with a concurrent save/build on the project, then commit
-    # the descriptor+lock as a recoverable paired write (design: "stage both
-    # descriptor and lock under a project lock, recover safely from partial
-    # multi-file commits").
-    build_dir = (project_dir / current.source_dir / "out" / "build" / migrated.preset).resolve()
-    try:
-        with BuildTreeLock(build_dir):
-            _paired_commit(
-                project_dir,
-                {
-                    DESCRIPTOR_NAME: _canonical_descriptor_json(migrated).encode("utf-8"),
-                    LOCK_NAME: lock.serialize(),
-                },
-            )
-    except ToolingError:
-        raise
+    # Lock the tree a v1 CLI/Editor operation would use and, when switching hosts,
+    # the new tree that will become visible at the descriptor commit point.
+    with ExitStack() as locks:
+        for profile in sorted({current.preset, migrated.preset}):
+            locks.enter_context(BuildTreeLock((project_dir / current.source_dir / "out/build" / profile).resolve()))
+        if descriptor_path.read_bytes() != snapshot:
+            raise ToolingError(CONFLICT, "The project changed on disk. Reload it before updating.")
+        if expected_sha256 is not None:
+            # The Editor offers to create a lock, never to replace one or a recovery journal.
+            for name in (LOCK_NAME, DESCRIPTOR_NAME + _BACKUP_SUFFIX,
+                         DESCRIPTOR_NAME + _MIGRATING_SUFFIX, LOCK_NAME + _MIGRATING_SUFFIX):
+                path = project_dir / name
+                if path.exists() or path.is_symlink():
+                    raise ToolingError(CONFLICT, f"{name} already exists. Back up the project and "
+                                       "resolve the previous migration before updating.")
+        _paired_commit(
+            project_dir,
+            {
+                DESCRIPTOR_NAME: _canonical_descriptor_json(migrated).encode("utf-8"),
+                LOCK_NAME: lock.serialize(),
+            },
+        )
     return CreateResult(destination=project_dir, descriptor=migrated, lock=lock)
 
 

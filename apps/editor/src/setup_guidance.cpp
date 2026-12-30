@@ -15,7 +15,7 @@ namespace
 /// The last result code, so every code is visited once.
 constexpr int32 LAST_RESULT_CODE = static_cast<int32>(ResultCode::CleanupUnknown);
 
-/// The settings-file version of projects whose build the editor's tools prepare (version 1 predates CMake projects).
+/// The settings-file version of projects whose build the editor's tools prepare (version 1 predates SDK selection).
 constexpr uint32 CMAKE_PROJECT_VERSION = 2;
 
 /// How a tool's message starts when the project has no recorded setup at all. check_project raises it as MissingTools
@@ -248,6 +248,14 @@ SetupGuidance DescribeSetupProblem(const QString& problem)
         guidance.Fix = GetFix(code);
         guidance.IsRepairable = IsRepairable(code);
         guidance.IsOutOfDate = code == ResultCode::BootstrapStale;
+        if (code == ResultCode::InvalidProject &&
+            remainder.startsWith(QStringLiteral("Missing supported base preset: ")) == true)
+        {
+            QString instruction;
+            guidance.Headline = TakeFirstSentence(remainder, instruction);
+            guidance.Fix = QStringLiteral("Add the named configure preset to CMakePresets.json, then repair again.");
+            guidance.IsRepairable = true;
+        }
         if (code == ResultCode::MissingTools && remainder.startsWith(GetSetupMissingPrefix()) == true)
         {
             guidance.Headline = QStringLiteral("Project setup is incomplete.");

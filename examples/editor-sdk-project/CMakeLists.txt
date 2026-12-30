@@ -16,3 +16,8 @@ find_package(Ludus CONFIG REQUIRED)
 
 add_executable(sample_app main.cpp)
 target_link_libraries(sample_app PRIVATE Ludus::FoundationBase)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME editor_sdk_sample COMMAND sample_app)
+endif()
