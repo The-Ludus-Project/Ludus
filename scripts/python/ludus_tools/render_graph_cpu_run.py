@@ -137,7 +137,7 @@ def _boolean(value):
     return 'true' if value else 'false'
 
 
-def _raster_state(node, recipe):
+def _raster_fields(node, recipe):
     values = []
     for key, enum, options in (
         ('cull', 'CpuCullMode', ('None', 'Back', 'Front')),
@@ -146,8 +146,59 @@ def _raster_state(node, recipe):
         ('blend', 'CpuBlendMode', ('Opaque', 'Premultiplied')),
     ):
         _require(recipe[key] in options, node, f'select a supported {key} from {options}')
-        values.append(f'{enum}::{recipe[key]}')
+        values.append((key, enum, options.index(recipe[key])))
+    return values
+
+
+def _raster_state(node, recipe):
+    values = [f'{enum}::{recipe[key]}' for key, enum, _ in _raster_fields(node, recipe)]
     return '{' + ', '.join(values + [_boolean(recipe['depth_write'])]) + '}'
+
+
+def _admit_fresh_package(package):
+    """Use a one-run trust root only for output freshly compiled from explicitly reviewed source."""
+    key = os.urandom(32)
+    cpu.sign_cpu_package(package, key_id='capture', signing_key=key)
+    return cpu.admit_cpu_package(package, host=cpu.host_profile(),
+                                 trust_policy={'mode': 'authenticated', 'trusted_keys': {'capture': key}})
+
+
+def _stage_kernels(work, package, plan, admitted):
+    for index, program in enumerate(plan['programs']):
+        key = program['key']
+        stage = admitted['programs'][key]
+        source = package / 'programs' / key
+        _require(stage['entry'] in ('rgEntry', 'EvaluateStage'), program['id'], 'rebuild the checked shader wrapper')
+        library = f'stage{index}' + cpu.library_suffix(cpu.host_profile()['os'])
+        shutil.copyfile(source / stage['artifact'], work / library)
+        layout = (source / 'layout.bin').read_bytes()
+        yield library, stage['entry'], layout
+
+
+def prepare_editor_frame(manifest, output, *, width, height, trust_source, **options):
+    """Return the same selected operations as the CLI to the native Editor's private worker."""
+    _require(trust_source is True, 'trust', 'review the source and confirm native execution before running')
+    work = Path(output)
+    _require(not work.exists() and not work.is_symlink(), work, 'choose a fresh private build directory')
+    work.mkdir()
+    report = cpu.build_cpu_package(manifest, work / 'build', bounds_checks=True, **options)
+    package = Path(report['package'])
+    plan = cpu.verify_cpu_package(package)
+    resources, operations, outputs = select_frame(plan, width, height)
+    # Retain final named intermediate textures as well as Export roots for paused pixel reads.
+    for name, item in zip(plan['resources'], resources):
+        item['name'] = name
+    for operation in operations:
+        if 'recipe' in operation:
+            recipe = operation.pop('recipe')
+            operation['raster'] = {key: index for key, _, index in _raster_fields(operation['node'], recipe)}
+            operation['raster']['depth_write'] = recipe['depth_write']
+    admitted = _admit_fresh_package(package)
+    stages = []
+    for library, entry, layout in _stage_kernels(work, package, plan, admitted):
+        (work / (library + '.layout')).write_bytes(layout)
+        stages.append({'library': library, 'entry': entry})
+    return {'resources': resources, 'operations': operations, 'outputs': outputs, 'stages': stages}
 
 
 def _emit(work, package, plan, admitted, selection, frames, reset_at):
@@ -157,16 +208,9 @@ def _emit(work, package, plan, admitted, selection, frames, reset_at):
              f'constexpr usize KERNEL_COUNT = {len(plan["programs"])};',
              f'constexpr usize OPERATION_COUNT = {len(operations)};']
     stages = []
-    for index, program in enumerate(plan['programs']):
-        key = program['key']
-        stage = admitted['programs'][key]
-        source = package / 'programs' / key
-        _require(stage['entry'] in ('rgEntry', 'EvaluateStage'), program['id'], 'rebuild the checked shader wrapper')
-        library = f'stage{index}' + cpu.library_suffix(cpu.host_profile()['os'])
-        shutil.copyfile(source / stage['artifact'], work / library)
-        layout = (source / 'layout.bin').read_bytes()
+    for index, (library, entry, layout) in enumerate(_stage_kernels(work, package, plan, admitted)):
         lines.append(f'constexpr uint8 LAYOUT{index}[] = {{' + ','.join(map(str, layout)) + '};')
-        stages.append(f'{{"./{library}", "{stage["entry"]}", LAYOUT{index}}}')
+        stages.append(f'{{"./{library}", "{entry}", LAYOUT{index}}}')
     lines.append('constexpr Stage STAGES[] = {' + ','.join(stages) + '};')
     lines.append('constexpr CpuGraphResource RESOURCES[] = {')
     for item in resources:
@@ -239,6 +283,18 @@ def run_graph(manifest, output, *, executor, sdk, compiler, configuration='Defau
         raise ToolingError('RenderGraphCpuExecution', f'Cannot write CPU capture. Check paths and storage: {error}') from error
 
 
+def _configure_command(host, tools, *, build='.', os_name=os.name, find=shutil.which):
+    """Configure a consumer of the installed SDK with the compiler family of the SDK's libraries."""
+    command = ['cmake', '-G', 'Ninja', '-S', str(host), '-B', build, f'-DLudus_DIR={tools}',
+               '-DCMAKE_BUILD_TYPE=RelWithDebInfo']
+    if os_name == 'nt':
+        # With Ninja, CMake can pick a MinGW c++ from PATH, which cannot link the SDK's MSVC libraries.
+        _require(find('cl'), 'compiler',
+                 'cl.exe is not on PATH. Run this command from an x64 Native Tools Command Prompt for Visual Studio')
+        command.append('-DCMAKE_CXX_COMPILER=cl.exe')
+    return command
+
+
 def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.cpu-build-') as temporary:
@@ -253,13 +309,9 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
         _require(frames * sum(item['bytes'] for item in outputs) <= MAX_CAPTURE_BYTES,
                  'capture', 'reduce the frame count or view size to keep raw outputs within 4 GiB')
         # Only the artifacts just compiled from explicitly trusted source cross into this one child process.
-        key = os.urandom(32)
-        cpu.sign_cpu_package(package, key_id='capture', signing_key=key)
-        admitted = cpu.admit_cpu_package(package, host=cpu.host_profile(),
-            trust_policy={'mode': 'authenticated', 'trusted_keys': {'capture': key}})
+        admitted = _admit_fresh_package(package)
         _emit(work, package, plan, admitted, selection, frames, reset_at)
-        _command(['cmake', '-G', 'Ninja', '-S', str(host), '-B', '.', f'-DLudus_DIR={tools}',
-                  '-DCMAKE_BUILD_TYPE=RelWithDebInfo'], work)
+        _command(_configure_command(host, tools), work)
         _command(['cmake', '--build', '.', '--target', 'cpu_capture'], work)
         executable = work / ('cpu_capture.exe' if os.name == 'nt' else 'cpu_capture')
         result = {'executor': cpu.CPU_TARGET, 'configuration': configuration, 'frames': frames, 'reset_at': reset_at,

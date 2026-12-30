@@ -12,7 +12,7 @@ using namespace ludus::ui;
 using namespace ludus::ui::fixture;
 using ludus::foundation::StaticArray;
 
-enum class Condition
+enum class Condition : uint8
 {
     Trace,
     Baseline,
@@ -24,6 +24,18 @@ struct Task final
 {
     usize Start;
     usize Target;
+};
+
+/// One wheel event as the host received it.
+struct WheelInput final
+{
+    /// The event's own timestamp.
+    float64 Milliseconds;
+    float64 RawDelta;
+    /// The host's unit code for RawDelta; 0 is pixels.
+    int Unit;
+    /// The delta that Platform converted to logical pixels.
+    float64 Pixels;
 };
 
 inline constexpr usize TASK_COUNT = 4;
@@ -45,7 +57,7 @@ class Trial final
 {
 public:
     bool Start(Condition condition, usize task) noexcept;
-    Sample Scroll(float64 inputMilliseconds, float64 raw, int unit, float64 pixels) noexcept;
+    Sample Scroll(const WheelInput& input) noexcept;
     bool PrepareFrame(Sample& outFrame) noexcept;
     template <typename Draw>
     void DrawRows(Draw draw) const noexcept
@@ -77,7 +89,8 @@ public:
     }
 
 private:
-    Sample measure(bool isFrame, uint64 now, const WheelTraceEntry& trace, int unit, float64 updateTime) const noexcept;
+    [[nodiscard]] Sample
+    measure(bool isFrame, uint64 now, const WheelTraceEntry& trace, int unit, float64 updateTime) const noexcept;
     void advance(uint64 now) noexcept;
 
     VirtualList mList;

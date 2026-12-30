@@ -204,12 +204,19 @@ class BuildTests(unittest.TestCase):
                 self.assertTrue(any(part.startswith("-DLUDUS_SLANG_COMPILER=") for part in commands[3]))
                 self.assertEqual("-DLUDUS_BUILD_SHADER_WORKER=ON" in commands[3], flavor == "Release")
 
-    def test_linux_configures_without_shader_tools(self):
+    def test_linux_builds_position_independent_renderer_with_offline_shaders(self):
+        # A consumer can cook the Default graph, but cannot supply a missing renderer glass pass.
         for flavor in published_sdk.FLAVORS:
             with self.subTest(flavor=flavor):
                 commands = self.build("linux-x64", flavor)
-                self.assertEqual([Path(command[0]).name for command in commands], ["init.sh", "cmake", "install-sdk"])
-                self.assertFalse(any("LUDUS_SLANG_COMPILER" in part for part in commands[1]))
+                self.assertEqual([Path(command[0]).name for command in commands],
+                                 ["init.sh", "shader-probe", "bootstrap-spirv-cross", "cmake", "install-sdk"])
+                configure = commands[3]
+                tools = Path(configure[0]).parents[3] / "shader-tools"
+                self.assertIn("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", configure)
+                self.assertIn(f"-DLUDUS_SLANG_COMPILER={tools}/slang/bin/slangc", configure)
+                self.assertIn(f"-DLUDUS_SPIRV_VALIDATOR={tools}/spirv-tools/usr/bin/spirv-val", configure)
+                self.assertIn(f"-DLUDUS_SPIRV_CROSS={tools}/spirv-cross/bin/spirv-cross", configure)
 
     def test_macos_presets_use_the_translator_the_recipe_installs(self):
         presets = {preset["name"]: preset for preset in

@@ -405,6 +405,10 @@ and their correctives are added only for the declared pose tests and for
 It first checks that the recipe reproduces the face's positions. A pose
 with every weight zero returns the face's positions SHA-256 exactly.
 
+To animate two saved faces through a turn, [preview authored hesitation](phone-performance-capture.md#preview-authored-hesitation).
+The offline dialogue sampler adds independent lids, gaze, brows and mouth
+controls while keeping the H2 recipes unchanged.
+
 `face.json` (revision 1, 5,521 bytes, SHA-256 `aa3edfa5…80b4c696`) declares
 for the H0 topology:
 

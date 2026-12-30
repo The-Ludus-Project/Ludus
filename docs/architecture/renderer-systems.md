@@ -1065,12 +1065,22 @@ lights intersect every cell. A rounding margin protects tangencies. Assignment
 never depends on opaque depth or normals, so it also covers painter recipients.
 
 Each cell stores up to 32 ascending light indices in a fixed stride. Zero
-terminates a partial list; byte 255 marks overflow. Overflow and samples outside
-the box evaluate **all** admitted lights in stable order, preserving lighting
-instead of reducing quality. The reference view also evaluates all lights. `DirectLighting` evaluates that same
+terminates a partial list; byte 255 marks overflow. The renderer can encode an
+exact 128-bit mask inside the same stride when an overflowing cell contains
+fewer than all the admitted lights. A second byte of 255 identifies the mask,
+which starts at the next RGBA8 texel and is traversed in ascending light order.
+Older shaders still read the first byte and evaluate the full list. New shaders
+do the same for older payloads, cells containing all lights, and samples outside
+the box. The public `BuildLightClusters` inspection still returns the original
+index-list payload. `Counts` and overflow counters describe compact-list capacity.
+Empty cells skip direct evaluation.
+
+The reference view evaluates all lights. `DirectLighting` evaluates that same
 full list while retaining optimized geometry packets, isolating shading cost.
-`Counts` reports written entries, never attempted append counts. Empty cells
-skip direct evaluation. Overflow costs are observable and must be measured.
+Thanks to Michal Drobot, [*Improved Culling for Tiled and Clustered Rendering*,
+SIGGRAPH 2017, PDF pp. 15–18](https://www.activision.com/cdn/research/2017_Sig_Improved_Culling_final.pdf),
+for flat bit arrays. The overflow encoding uses the existing 3D cell membership
+and needs neither a depth-bin lookup nor subgroup operations.
 
 The portable GPU representation is a 64×64 nearest-sampled RGBA8 index texture
 (16 KiB), plus an 8800-byte fragment uniform containing the lights, existing
@@ -1123,7 +1133,9 @@ either the projected texture-error budget or the per-vertex storage budget.
 ### Correctness and measurement
 
 The [shared SDK fixture](../../tests/sdk_consumer/l5_scene.h) contains 256 objects,
-128 spatial lights, overflow and outside-grid variants. Native and browser pixels
+128 spatial lights, overflow and outside-grid variants. A mixed variant combines
+directional, point and spot lights in descending `SourceId` order, overflows some
+cells with part of the list and leaves half the image outside the grid. Native and browser pixels
 compare clustered/optimized against full-list/direct images, with a nonblank
 check and a brightness check requiring all 128 directional lights. Pixel-aligned
 geometry avoids treating backend edge ownership differences as lighting error. Browser checks exercise WebGPU, WebGL 2, Auto and fallback, LDR/HDR and
@@ -1178,6 +1190,78 @@ The profile remains opt-in. Benchmark GPU bytes cover geometry, instances, light
 uniform/index texture and scene target only; presentation/driver/retirement and
 CPU workspace memory are excluded. Re-measure after changing lights every frame,
 resolution, layout, backend or adapter before choosing a shipping configuration.
+
+### Overflow mask GPU time, December 29, 2026
+
+This opt-in case draws each fixture at 1920×1080 with the Slang original, which
+evaluates the full list in an overflowing cell, and with the LUSL shader, which
+reads the mask. It alternates 12 blocks of 20 frames for each shader in one
+process and reads whole-frame GPU timestamps, so CPU work and readback are excluded:
+
+```sh
+ludus_renderer_render_tests "[.l5-gpu-timing]"
+LUDUS_L5_TIMING_CONTROL=1 ludus_renderer_render_tests "[.l5-gpu-timing]"
+```
+
+The second command draws the Slang original against itself. Its median paired
+differences on an Apple M5 (macOS 26.6), with other work on the computer, reached
+0.63 ms, so smaller differences below are not a change.
+
+| Fixture | Full list median / p95 (ms) | Mask median / p95 (ms) | Median paired difference (ms) |
+| --- | ---: | ---: | ---: |
+| localized | 15.02 / 19.87 | 8.05 / 13.66 | −6.24 |
+| all-directional | 14.73 / 18.40 | 15.26 / 18.96 | +0.49 |
+| outside-grid | 16.09 / 20.07 | 16.07 / 18.85 | −0.17 |
+| mixed overflow | 15.91 / 19.09 | 14.86 / 19.24 | −1.67 |
+
+The mask saves time where an overflowing cell excludes lights. All-directional
+cells hold every light, so they store no mask. Samples outside the grid have no
+cell and evaluate the full list with either shader: that cost comes from the
+number of lights, and the mask does not add to it. Fit
+the grid bounds to the receivers to avoid it. The two columns also differ in
+shader compiler; the unchanged fixtures bound that effect.
+
+### Overflow in the Editor and an installed SDK
+
+The Editor test `[light-overflow]` saves a World whose floor and cube lie under 40
+crowded lights, with 8 more in a far corner. It opens that World in the default
+Raster viewport, raises one crowded light from 0.05 to 2 cd in Properties, saves,
+then orbits the camera. At each of the three steps the clustered image equals
+full-list shading within one display code, and at most 1 in 200 viewport pixels
+differ from it by more than two. The lights cast no shadow maps, because the renderer fills
+at most 64 shadow faces per submission and a still view would otherwise depend on
+how many submissions it had drawn.
+
+![The same lit cube and floor three times, with identical highlights and falloff](../assets/renderer/light-overflow-editor.png)
+
+*The World after the light edit and camera move, on an Apple M5: the live viewport,
+a clustered capture and a full-list capture. The edited light makes the bright circle
+on the right; it and the falloff across the floor match in all three.*
+
+With `LUDUS_LIGHT_OVERFLOW_OUTPUT` naming an existing directory, the test also writes
+the World, its Play package, a Raster graph authored in the Editor and the compared
+images. `tests/sdk_consumer/light_overflow` cooks that graph with an installed SDK and
+draws the World with clustered lights and with the full list:
+
+```sh
+mkdir -p out/light-overflow out/light-overflow-run/clustered out/light-overflow-run/full-list
+LUDUS_LIGHT_OVERFLOW_OUTPUT=$PWD/out/light-overflow ludus_editor_tests "[light-overflow]"
+cmake -S tests/sdk_consumer/light_overflow -B out/sdk-light-overflow -G Ninja \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DLUDUS_LIGHT_OVERFLOW_GRAPH=$PWD/out/light-overflow/graphs/Main/main.lushader.json
+cmake --build out/sdk-light-overflow
+cd out/light-overflow-run
+../sdk-light-overflow/light_overflow ../light-overflow ../sdk-light-overflow authored.lurgrt
+```
+
+Pass the compiler, sysroot and shader-tool options that `scripts/ci/macos_native.py`
+uses for the other consumers. On an Apple M5, 119 of the 512 cells overflowed and no
+channel of the two 640×480 frames differed by more than one code. Two Raster packages
+cooked before masks existed drew the same World with the same result and no
+migration. Each variant also writes `timings.json` with per-pass GPU timestamps.
+Those runs are not paired: a package that ignores masks measured 1.35 ms in one
+variant and 3.05 ms in the other as the GPU clock changed, so use the paired
+measurement above to judge cost.
 
 ## L5.1: budgeted scene capacity
 

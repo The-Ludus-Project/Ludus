@@ -13,6 +13,10 @@ namespace ludus::editor
 {
 class ViewportObjectInteraction;
 [[nodiscard]] foundation::float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept;
+[[nodiscard]] bool TryGetScreenPoint(const foundation::math::Matrix4& clipToScreen,
+                                     const QRectF& framePixel,
+                                     QPointF positionPixel,
+                                     QPointF& outPoint);
 [[nodiscard]] bool TryGetScreenU(const foundation::math::Matrix4& clipToScreen,
                                  const QRectF& framePixel,
                                  QPointF positionPixel,
@@ -41,7 +45,7 @@ public:
     void Move(QPointF positionPixel);
     void Cancel();
     [[nodiscard]] QJsonObject GetCandidate() const;
-    [[nodiscard]] bool Nudge(foundation::int32 key, QJsonObject& outCandidate);
+    [[nodiscard]] bool Nudge(foundation::int32 key, QJsonObject& outCandidate, bool shouldResize);
 
 private:
     enum class Handle : foundation::uint8
@@ -50,9 +54,17 @@ private:
         Centre,
         Lower,
         Upper,
+        Bottom,
+        Top,
         Pitch,
         Draw
     };
+    [[nodiscard]] bool isCornerVisible(const ViewportObjectInteraction& view, const ContourGuide& guide) const;
+    void projectRectangle(const ViewportObjectInteraction& view,
+                          const foundation::math::Matrix4& screenToClip,
+                          ViewportObjectOverlay* inoutOverlayOrNull,
+                          QList<QLineF>& outLines,
+                          QList<QPair<Handle, QPointF>>& outHandles) const;
     void projectGuides(const ViewportObjectInteraction& view,
                        ViewportObjectOverlay* inoutOverlayOrNull,
                        QList<QLineF>& outLines,
@@ -65,6 +77,8 @@ private:
     foundation::math::Matrix4 mClipToScreen{};
     QRectF mFramePixel;
     foundation::float64 mStartU = 0;
+    QPointF mStartLocal;
+    QPointF mDeltaLocal;
     QPointF mPressPixel;
     QPointF mUnitPixel;
     foundation::float64 mDelta = 0;

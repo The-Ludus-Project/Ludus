@@ -47,8 +47,8 @@ protected:
         const float64 pixels = hasPixels == true ? -raw : -raw * PIXELS_PER_NOTCH / ANGLE_UNITS_PER_NOTCH;
         HasSyntheticInput = HasSyntheticInput == true || event->spontaneous() == false;
         HasPendingInput = true;
-        append(
-            Session.Scroll(static_cast<float64>(event->timestamp()), raw, hasPixels == true ? 0 : ANGLE_UNIT, pixels));
+        append(Session.Scroll(
+            {static_cast<float64>(event->timestamp()), raw, hasPixels == true ? 0 : ANGLE_UNIT, pixels}));
         event->accept();
     }
 

@@ -3,8 +3,7 @@
 
 By default this writes the kernels of ludus_render_graph_cpu_compiled_tests. The focused compute kernels below use
 the CPU builder's own compile, reflection and layout steps. The bound package goes through the complete builder, so
-the C++ executor also rasterizes stages that a render-graph author would ship. --package builds the programs of one
-render-graph package instead, for the CPU/GPU raster comparison.
+the C++ executor also rasterizes stages that a render-graph author would ship.
 """
 import argparse
 import json
@@ -223,19 +222,13 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--helper', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--luslc', type=Path, help='LUSL compiler for a package with LUSL sources')
-    parser.add_argument('--package', type=Path,
-                        help='build only the programs of this package manifest, each into its program ID')
     options = parser.parse_args()
     sys.path.insert(0, str(ROOT / 'scripts/python'))
     from ludus_tools import render_graph_cpu
     if options.output.exists():
         shutil.rmtree(options.output)
     options.output.mkdir(parents=True)
-    tools = {'helper': options.helper, 'compiler': options.compiler, 'luslc': options.luslc}
-    if options.package is not None:
-        build_package_kernels(render_graph_cpu, options.package, options.output, '', tools)
-        return
+    tools = {'helper': options.helper, 'compiler': options.compiler}
     build_focused_kernels(render_graph_cpu, options.output, options.compiler,
                           options.helper / render_graph_cpu.KERNEL_PRELUDE_NAME)
     build_bound_kernels(render_graph_cpu, options.output, tools)

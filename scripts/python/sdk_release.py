@@ -263,22 +263,24 @@ def build_flavor(engine: Path, commit: str, platform: str, flavor: str, toolchai
     preset = published_sdk.preset_for(platform, flavor)
     environment = dict(os.environ, CI="true", LUDUS_DIAGNOSTIC_INTERACTIVE="0")
     cmake = engine / "out/host-tools/venv/bin/cmake"
-    # The recipe of the Sample "Ludus SDK snapshot" workflow, proven at Ludus c1247c053.
     runner(["./init.sh", "--cli", "--no-system-install", "--locked", "--preset-only", preset],
            cwd=engine, env=environment)
+    # The renderer embeds passes such as clear glass when the SDK itself is built.
+    # Compiling a consumer's graph later cannot add those passes to a minimal SDK.
+    runner(["./scripts/shader-probe", "bootstrap"], cwd=engine, env=environment)
+    runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
+    tools = engine / "out/shader-tools"
+    configure = [cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={tools}/slang/bin/slangc"]
     if platform.startswith("linux-"):
         # Shared game modules link the SDK's static libraries, and Ludus builds the
         # foundation libraries position-independent only with LUDUS_BUILD_BEHAVIOR=ON.
-        runner([cmake, "--preset", preset, "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"], cwd=engine, env=environment)
-    else:
-        runner(["./scripts/shader-probe", "bootstrap"], cwd=engine, env=environment)
-        # With Slang, the renderer also compiles recipes that Metal receives through SPIRV-Cross,
-        # which the macOS presets expect under out/shader-tools.
-        runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
+        configure.extend(["-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                          f"-DLUDUS_SPIRV_VALIDATOR={tools}/spirv-tools/usr/bin/spirv-val",
+                          f"-DLUDUS_SPIRV_CROSS={tools}/spirv-cross/bin/spirv-cross"])
+    if includes_world_player(platform, flavor):
         # The player is built with the shader worker, which is off by default.
-        player = ["-DLUDUS_BUILD_SHADER_WORKER=ON"] if includes_world_player(platform, flavor) else []
-        runner([cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={engine}/out/shader-tools/slang/bin/slangc",
-                *player], cwd=engine, env=environment)
+        configure.append("-DLUDUS_BUILD_SHADER_WORKER=ON")
+    runner(configure, cwd=engine, env=environment)
     runner(["./scripts/install-sdk", preset], cwd=engine, env=environment)
     prefix = engine / "out/install" / preset
     manifest = json.loads((prefix / "share/Ludus/LudusSdkManifest.json").read_text(encoding="utf-8"))

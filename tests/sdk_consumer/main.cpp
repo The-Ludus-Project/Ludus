@@ -33,6 +33,7 @@ int ExerciseInstalledContainers() noexcept;
 int ExerciseInstalledFilesystem() noexcept;
 int ExerciseInstalledContent() noexcept;
 int ExerciseInstalledAudio() noexcept;
+int ExerciseInstalledMidi() noexcept;
 int ExerciseInstalledPack() noexcept;
 int ExerciseInstalledAsync() noexcept;
 int ExerciseInstalledPersistence() noexcept;
@@ -46,6 +47,7 @@ bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledWorldCells() noexcept;
 bool ExerciseInstalledBiome() noexcept;
+bool ExerciseInstalledBiomeDressing() noexcept;
 bool ExerciseInstalledAmbience() noexcept;
 bool ExerciseInstalledEnvironmentPack() noexcept;
 bool ExerciseInstalledParsing() noexcept;
@@ -63,6 +65,7 @@ bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
+bool ExerciseInstalledTracking() noexcept;
 bool ExerciseInstalledPhysicalCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
@@ -290,7 +293,8 @@ int main()
     {
         return 91;
     }
-    if (ExerciseInstalledCamera() == false || ExerciseInstalledPhysicalCamera() == false)
+    if (ExerciseInstalledCamera() == false || ExerciseInstalledTracking() == false ||
+        ExerciseInstalledPhysicalCamera() == false)
     {
         return 41;
     }
@@ -414,7 +418,7 @@ int main()
     {
         return AMBIENCE_FAILURE;
     }
-    if (ExerciseInstalledBiome() == false)
+    if (ExerciseInstalledBiome() == false || ExerciseInstalledBiomeDressing() == false)
     {
         return BIOME_FAILURE;
     }
@@ -429,6 +433,10 @@ int main()
     if (PrimitiveContract() == false)
     {
         return 8;
+    }
+    if (const int result = ExerciseInstalledMidi(); result != 0)
+    {
+        return result;
     }
     if (const int result = ExerciseInstalledAudio(); result != 0)
     {

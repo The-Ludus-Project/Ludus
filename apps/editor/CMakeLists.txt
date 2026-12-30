@@ -316,6 +316,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
         src/internal/render_target_reader.h src/render_target_reader.cpp
         src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
+        src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
+        src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
@@ -1228,6 +1230,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_landform_editor.cpp
     src/internal/world_terrain_materials.h
     src/world_terrain_materials.cpp
+    src/internal/world_biome_dressing.h
+    src/world_biome_dressing.cpp
     src/internal/world_terrain_cook.h
     src/world_terrain_cook.cpp
     src/internal/world_terrain_foliage_editor.h
@@ -1443,7 +1447,7 @@ target_link_libraries(ludus_editor_application
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
-    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
     target_sources(ludus_editor_application PRIVATE
         src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
@@ -1496,6 +1500,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
@@ -2197,6 +2202,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
         tests/world_foliage_tests.cpp
+        tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
         tests/world_terrain_stroke_tests.cpp
         tests/world_settlements_tests.cpp
@@ -2344,6 +2350,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_CROSS=\"${LUDUS_SPIRV_CROSS}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
+    if(TARGET luslc)
+        set_property(SOURCE tests/world_data_canvas_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "LUDUS_EDITOR_TEST_LUSLC=\"$<TARGET_FILE:luslc>\"")
+    endif()
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
     # The cooked World that the installed SDK's foliage consumer mounts (tests/sdk_consumer/cooked_foliage).
@@ -2466,7 +2476,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -2484,11 +2494,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
-            tests/large_world_sky_tests.cpp
+            tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RENDER_GRAPH_FIXTURE=\"${editor_renderer_static_RUNTIME_PACKAGE}\"")
+        # Keep real native shader compilation outside the shared widget shard deadline.
+        add_test(NAME ludus_editor_cpu_graph COMMAND ludus_editor_tests "[cpu-graph-editor]")
+        set_tests_properties(ludus_editor_cpu_graph PROPERTIES LABELS "editor;render-graph;cpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 RESOURCE_LOCK ludus_editor)
         if(TARGET ludus_light_transformer_preview_fixture)
             add_dependencies(ludus_editor_tests ludus_light_transformer_preview_fixture)
             set_property(SOURCE tests/render_graph_preview_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -2877,7 +2891,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
+    set(editor_shard_filter "~[cpu-graph-editor]~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
     string(APPEND editor_shard_filter "~[scene-publication]")
     add_test(NAME ludus_editor_scene_publication COMMAND ludus_editor_tests "[scene-publication]")
     set_tests_properties(ludus_editor_scene_publication PROPERTIES LABELS "unit;editor"
@@ -2934,7 +2948,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        string(APPEND editor_shard_filter "~[detector-sweep]")
+        string(APPEND editor_shard_filter "~[detector-sweep]~[graph-failure-text]")
         add_test(NAME ludus_editor_detector_sweep COMMAND ludus_editor_tests "[detector-sweep]" --durations yes)
         set_tests_properties(ludus_editor_detector_sweep PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -2997,6 +3011,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        # Compiling this case's ray kernels on the software adapter took 95 s in one run and more than its whole
+        # 150 s limit (batch 52637081539), so it has its own deadline.
+        add_test(NAME ludus_editor_graph_failure_text COMMAND ludus_editor_tests "[graph-failure-text]" --durations yes)
+        set_tests_properties(ludus_editor_graph_failure_text PROPERTIES LABELS "unit;editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         # The fog journey draws full-size viewport images. Its fifteen had not finished after 295 s on Linux ASan's
         # software renderer when ludus_editor_world_graphs reached its 600 s (run 52431629007), so it draws six and
         # has its own deadline.

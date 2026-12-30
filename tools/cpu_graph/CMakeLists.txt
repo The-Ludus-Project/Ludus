@@ -8,6 +8,8 @@ set_target_properties(cpu_capture PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(cpu_capture PRIVATE Ludus::GraphicsRenderer ${CMAKE_DL_LIBS})
 if(MSVC)
     target_compile_options(cpu_capture PRIVATE /W4 /WX /EHs-c-)
+    # MSVC deprecates the portable std::fopen, and windows.h defines min and max unless asked not to.
+    target_compile_definitions(cpu_capture PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     target_compile_options(cpu_capture PRIVATE -Wall -Wextra -Werror -fno-exceptions)
 endif()

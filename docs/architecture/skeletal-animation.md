@@ -1697,6 +1697,127 @@ blending weights and transforming quadrics into one pose. Thanks to Michael
 Garland and Paul Heckbert, *Surface Simplification Using Quadric Error
 Metrics*, SIGGRAPH 1997, for the edge-collapse metric.
 
+### Native animation qualification
+
+[Run the character comparison](../examples/character-demo.md#compare-animation-updates)
+from a checkout or the installed SDK. The experiment for
+[A6](https://github.com/The-Ludus-Project/Ludus/issues/1182) retains serial
+scalar evaluation as the default. It measures CPU work through palette
+publication. Rendering, GPU upload, UI event delivery and display latency
+are outside the timer.
+
+**Reappearance.** Walk straight at 60 Hz with the neutral build. A fixture
+adds a marker at 14.5 ticks in each one-second walk loop. The motor owns
+the world trajectory. Turn away at tick 20 and turn back at 40 behind
+a fixed Z plane. An untimed walk places the plane halfway between two
+successive motor positions for reveals at ticks 74, 75 and 76. The first
+visible tick must discover the crossing even without an intervening
+palette. Compare every joint, event, motor and tool transform, grip and
+foot reports against a full-rate replay. Require a planted left foot,
+one history reset per gap and exact equality at every visible mesh level.
+The log records the boundary, reveal, previous visible tick and resets.
+This tests both timely discovery and consistency on return, following
+[Chenney and Forsyth, I3D 1997, pp. 55–58](https://pages.cs.wisc.edu/~schenney/research/culling/i3d.pdf).
+
+**Transitions and editing.** Flip aim every three ticks of the 960-tick
+script and present every third tick. Separately, compare a captured linear
+fade with a 12-tick cubic decay of the outgoing pelvis translation and
+velocity relative to the incoming clip. Interrupt every five ticks through
+tick 35, seek back every second and require exact convergence by the end of
+each decay. The 100 mm rejection limit catches runaway offsets. It does
+not qualify visual quality, rotations or post-IK transitions. The editor
+control uses the preview's `EditSampler` and finest palette against the
+app's `TrySeekEdit` at identical times for eight two-second walking takes
+with half carry weight. Compare the wrist, sole, transforms, joints and
+palette including the first visible sample on return.
+
+**Range sweep.** Use one, eight, 32 and 128 independently advancing players.
+Each fixture loops a moving, marked clip with a reversed binding. The
+uniform rig has 96 joints. The mixed run groups 96-joint players first and
+32-joint players second, with the single-player case using the smaller rig.
+The owner advances players, submits up to four contiguous ranges to three
+workers and a helping caller, waits, checks all binding revisions, then
+swaps palettes in actor order. Delay the first mixed range in warmup and
+separately invalidate the final binding before publication. Reject the
+whole candidate on a stale binding.
+
+| Policy | Pose and palette work |
+| --- | --- |
+| 0 | Serial sampling, forward kinematics and scalar palettes |
+| 1 | Same serial pose, private four-wide palette composition |
+| 2 | Equal actor counts, all pose ranges finish before palettes |
+| 3 | Joint-count weighted ranges with the same barrier |
+| 4 | Equal counts, each palette range waits only for its pose range |
+
+After eight warmups, take 120 frames per policy. Time control through
+owner publication, excluding the independent serial replay and parity
+checks. Report the median and nearest-rank p95. Start delay runs from
+submission to the last pose range starting. Wait includes any caller work.
+Parallel pose and palette times are the longest individual range per frame.
+These overlap and cannot be summed. Check the full root delta and each
+event field, every component transform and every palette entry exactly.
+Require unchanged allocation, free, failure and rejection counts in the
+system and container domains across warmed updates. Bytes count live
+container requests for the candidate, excluding the oracle, shared assets,
+thread pool and stack. The block kernel stages three private blocks with
+four lanes of twelve floats each (576 bytes total). Test identity padding
+and separate channel offsets at three, four and five joints.
+
+#### Linux CPU measurements
+
+The reference run used Clang 23.1.9, Profile with RelWithDebInfo, on a
+Linux x86-64 cloud host reporting Xeon Platinum 8573C with a four-CPU
+quota. Each cell below is the median of three run-level p95 values, in
+microseconds. Builds were paused for measurement. Shared-host scheduling
+makes the tails noisy, particularly on small fixtures.
+
+| Actors and joints | Serial | Blocks | Fixed | Weighted | Per-range |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 × 96 | 42 | 52 | 193 | 576 | 769 |
+| 1 × 32 | 7 | 9 | 95 | 90 | 203 |
+| 8 × 96 | 1,159 | 293 | 1,375 | 1,128 | 1,393 |
+| 8 mixed | 266 | 282 | 1,078 | 1,116 | 1,281 |
+| 32 × 96 | 1,220 | 2,378 | 2,489 | 3,260 | 2,318 |
+| 32 mixed | 2,055 | 2,620 | 2,617 | 2,469 | 2,761 |
+| 128 × 96 | 7,850 | 8,525 | 6,954 | 6,156 | 5,120 |
+| 128 mixed | 5,449 | 6,519 | 4,774 | 7,566 | 5,654 |
+
+The first tested size where fixed ranges improved both median and p95
+was 128 uniform actors (median 4,789 to 3,586 µs). On 128 mixed actors
+the median rose from 2,097 to 2,512 µs. The largest uniform and mixed
+fixtures reserved 2,884,608 and 1,934,336 container bytes respectively,
+with no measured warm allocations. The mixed fixture's fixed ranges
+recorded 3,207 µs pose, 1,266 µs palette, 1,072 µs dispatch to last
+start, 4,713 µs wait and 3 µs merge at p95. A per-range dependency
+helped the uniform case but failed to repeat that result on mixed rigs.
+The weighted policy has no repeatable advantage. Keep serial execution
+in the one-character sample. Retain fixed ranges as the parallel control.
+
+The 21-joint preview took 6.54 µs from seek input to CPU palette at p95.
+Its palette alone took 433 ns scalar and 503 ns blocked. The compiled
+block object contains packed `mulps` and `addps`, scalar arithmetic and
+shuffles. This does not isolate alignment cost. The staged layout failed
+the end-to-end adoption test. Pelvis decay differed by at most 13.85 mm
+from the linear fade and used 56 bytes of history. At p95 the decay
+cost 1.71 µs including an extra destination sample at a switch, versus
+27 ns for a captured linear fade. Keep the existing crossfade.
+
+All three reveals matched with zero pose error, one history invalidation
+per reveal and no changed contact report. The script produced 312
+transitions. Omitting 165 palette updates across the three walks measured
+37.35 µs hidden versus 37.43 µs full at p95. The three recovery samples
+per run gave a median run maximum of 16.35 µs, with one run reaching
+379 µs. The app's edit seek measured 8.11 µs full, 6.15 µs deferred and
+7.34 µs on return. Keep deferral opt-in. With so few recovery samples,
+these numbers cannot establish a frame budget.
+
+The range sweep exercises independent animated skeletons with gameplay
+outputs. It contains no rendered crowd, vertex traffic or lighting pass.
+It cannot select a baked texture, impostor, compact weights or corrected
+normal representation. No coherence profile implicated false sharing.
+The character sample has no browser target. No hardware GPU or interactive
+Editor responsiveness claim follows from these CPU measurements.
+
 ### A3 review before implementation
 
 The [A3 work item](https://github.com/The-Ludus-Project/Ludus/issues/1179) owns the first compiled plan. The following
