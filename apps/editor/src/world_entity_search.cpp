@@ -172,6 +172,22 @@ bool IsBranchExpanded(const QTreeWidgetItem& item)
     return true;
 }
 
+/// IDs of the project tags attached to an entity, in the project's order. Built-in components are left out: the type
+/// filter covers them, and matching them would list entities for words such as "light" that no name holds.
+QStringList GetEntityProjectTags(const WorldDocument& document, const QJsonObject& entity)
+{
+    const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QStringList tags;
+    for (const QString& tag : document.GetProjectTags())
+    {
+        if (components.contains(tag) == true)
+        {
+            tags.append(tag);
+        }
+    }
+    return tags;
+}
+
 QString DescribeVisibility(WorldEntityVisibility visibility, const QString& parentName)
 {
     switch (visibility)
@@ -556,8 +572,9 @@ WorldEntitySearch::WorldEntitySearch(WorldEntityTree& inoutEntities, QWidget* pa
     mSearch->setObjectName(QStringLiteral("worldEntitySearch"));
     mSearch->setAccessibleName(QStringLiteral("Search World entities"));
     mSearch->setPlaceholderText(QStringLiteral("Search entities…"));
-    mSearch->setToolTip(QStringLiteral("Filter by name, label or stable ID (case insensitive). Ancestors of matches "
-                                       "remain visible for context. Clear the search to show all entities."));
+    mSearch->setToolTip(
+        QStringLiteral("Filter by name, label, stable ID or project tag (case insensitive). Ancestors "
+                       "of matches remain visible for context. Clear the search to show all entities."));
     mSearch->setClearButtonEnabled(true);
     mCount->setObjectName(QStringLiteral("worldEntityCount"));
     mCount->setTextFormat(Qt::PlainText);
@@ -683,7 +700,7 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
         item->setData(WORLD_ENTITY_NAME_COLUMN, WORLD_ENTITY_KIND_ROLE, static_cast<foundation::int32>(kind));
         item->setData(WORLD_ENTITY_NAME_COLUMN,
                       WORLD_ENTITY_SEARCH_ROLE,
-                      name + QLatin1Char('\n') + label + QLatin1Char('\n') + key);
+                      (QStringList{name, label, key} + GetEntityProjectTags(document, entity)).join(QLatin1Char('\n')));
         item->setIcon(0, GetEditorIcon(GetKindIcon(kind)));
         rows.insert(key, item);
     }
@@ -735,6 +752,11 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
         if (label != name && label != key)
         {
             tip.append(label);
+        }
+        const QStringList tags = GetEntityProjectTags(document, entity);
+        if (tags.isEmpty() == false)
+        {
+            tip.append(QStringLiteral("Tags: ") + tags.join(QStringLiteral(", ")));
         }
         tip.append(key);
         tip.append(QStringLiteral("Double-click or press F to frame it in the viewport."));

@@ -173,10 +173,14 @@ The World entity list nests children under their imported scene parents or
 Expand or collapse a branch with its disclosure arrow. Selecting a child from
 the viewport expands its branch.
 
-Use **Search entities** to filter names, labels and stable IDs without changing
+Use **Search entities** to filter names, labels, stable IDs and
+[project tags](#create-a-project-tag-and-inspect-matches) without changing
 the document. Matching ignores case and surrounding spaces. The count shows
-how many entities match. Ancestors of matches stay visible for context and
-can be selected when they also match the query. Filtering and collapsing
+how many entities match. To select every entity with a tag, search for the
+tag's ID or part of it, then press Ctrl+A / Command+A in the entity list. A
+row's tooltip names its tags. Built-in components such as `light` are not
+searched; use the type filter for those. Ancestors of matches stay visible for
+context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
 selection. Search pauses while inspector edits need Apply or Reset.
@@ -2577,6 +2581,10 @@ To attach the tag, select one or more entities and choose **Add Component →
 Stage → Marker**. To detach it, use **⋯ → Remove Component** on the tag.
 Undo and Redo change membership. **Save World** persists each attachment as
 `"Stage.Marker": {}` in that entity's components.
+
+To find the tagged entities or select them as a group, enter the tag in
+[Search entities](#selection-and-keyboard-shortcuts). Removing a tag works on
+one selected entity at a time.
 
 Open **Project → Components → World Query** alongside the World. Pick a
 component, optionally require a second tag and filter by **State** or **Kind

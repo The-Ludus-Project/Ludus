@@ -34,7 +34,8 @@ inline constexpr foundation::int32 WORLD_ENTITY_NAME_COLUMN = 0;
 inline constexpr foundation::int32 WORLD_ENTITY_VISIBILITY_COLUMN = 1;
 /// Name column role holding the row's WorldEntityKind.
 inline constexpr foundation::int32 WORLD_ENTITY_KIND_ROLE = Qt::UserRole + 1;
-/// Name column role holding the text the search matches: the name, the label and the stable key.
+/// Name column role holding the text the search matches: the name, the label, the stable key and the IDs of the
+/// attached project tags, one per line.
 inline constexpr foundation::int32 WORLD_ENTITY_SEARCH_ROLE = Qt::UserRole + 2;
 /// Name column role holding the shared name prefix of an editor-only group row; empty on entity rows.
 inline constexpr foundation::int32 WORLD_ENTITY_GROUP_ROLE = Qt::UserRole + 3;
