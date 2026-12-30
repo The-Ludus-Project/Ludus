@@ -269,6 +269,7 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
     mPages->addTab(QStringLiteral("Events"));
     mPages->addTab(QStringLiteral("Details"));
     mPages->setExpanding(false);
+    mPages->setDrawBase(false);
     mSplit->setObjectName(QStringLiteral("renderLogicSplit"));
     mVariableTree->setObjectName(QStringLiteral("renderVariables"));
     mEventTree->setObjectName(QStringLiteral("renderEvents"));

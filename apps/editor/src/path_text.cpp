@@ -328,20 +328,60 @@ QSize PathLabel::sizeHint() const
     return QLabel::sizeHint();
 }
 
+void PathLabel::SetFolderBoundaryElision(bool isEnabled)
+{
+    mElidesWholeFolders = isEnabled;
+    update();
+}
+
 void PathLabel::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     painter.setFont(font());
     const QColor nameColour =
         palette().color(isEnabled() == true ? QPalette::Active : QPalette::Disabled, QPalette::WindowText);
-    DrawPathText(painter, contentsRect(), text(), nameColour, GetFolderColour(nameColour));
+    QString shown = text();
+    const QFontMetrics metrics(font());
+    if (mElidesWholeFolders == true && metrics.horizontalAdvance(shown) > contentsRect().width())
+    {
+        QString folder;
+        QString name;
+        SplitPathText(shown, folder, name);
+        if (folder.isEmpty() == false)
+        {
+            const QString prefix = QStringLiteral("…") + folder.right(1);
+            QString candidate = prefix + name;
+            if (metrics.horizontalAdvance(candidate) > contentsRect().width())
+            {
+                candidate = ElidePathText(name, metrics, contentsRect().width());
+            }
+            else
+            {
+                // Keep as many of the nearest folders as fit, never a fragment of a folder name.
+                for (qsizetype index = 1; index < folder.size(); ++index)
+                {
+                    if (IsSeparator(folder.at(index - 1)) == true)
+                    {
+                        const QString longer = prefix + folder.mid(index) + name;
+                        if (metrics.horizontalAdvance(longer) <= contentsRect().width())
+                        {
+                            candidate = longer;
+                            break;
+                        }
+                    }
+                }
+            }
+            shown = candidate;
+        }
+    }
+    DrawPathText(painter, contentsRect(), shown, nameColour, GetFolderColour(nameColour));
 }
 
 bool PathLabel::event(QEvent* event)
 {
     // A cut text shows itself in full unless something more specific was set.
     if (event->type() == QEvent::ToolTip && toolTip().isEmpty() == true &&
-        QFontMetrics(font()).horizontalAdvance(text()) > contentsRect().width())
+        (mElidesWholeFolders == true || QFontMetrics(font()).horizontalAdvance(text()) > contentsRect().width()))
     {
         QToolTip::showText(static_cast<QHelpEvent*>(event)->globalPos(), text(), this);
         return true;

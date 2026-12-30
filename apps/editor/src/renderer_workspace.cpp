@@ -751,6 +751,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     // commands that act on it are the shell's renderGraph.* menu and toolbar commands.
     mPath->setObjectName(QStringLiteral("renderGraphPath"));
     mPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mPath->SetFolderBoundaryElision(true);
     mConfiguration->setObjectName(QStringLiteral("renderGraphConfiguration"));
     mConfiguration->setToolTip(QStringLiteral("Root configuration to validate and cook; choices are authored."));
     mConfiguration->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -4200,7 +4201,10 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
                 // name, so a narrow outline still reads the name ("renderSize · RenderSize") instead of
                 // cutting it in the middle.
                 QTreeWidgetItem* nodeItem = new QTreeWidgetItem(configurationItem, {nodeId});
-                nodeItem->setData(0, DOCUMENT_QUALIFIER_ROLE, node.value(QStringLiteral("kind")).toString());
+                const QString kind = node.value(QStringLiteral("kind")).toString();
+                nodeItem->setData(0, DOCUMENT_QUALIFIER_ROLE, kind);
+                const QString nodeDescription = nodeId + GetDocumentQualifierSeparator() + kind;
+                nodeItem->setToolTip(0, nodeDescription);
                 nodeItem->setData(0, FILE_ROLE, file);
                 nodeItem->setData(0, CONFIGURATION_ROLE, configurationId);
                 nodeItem->setData(0, NODE_ROLE, nodeId);
@@ -4209,7 +4213,8 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
                 {
                     nodeItem->setForeground(0, unavailableText);
                     nodeItem->setToolTip(0,
-                                         nodeAvailability.Label + QStringLiteral("\n") + nodeAvailability.Explanation);
+                                         nodeDescription + QStringLiteral("\n") + nodeAvailability.Label +
+                                             QStringLiteral("\n") + nodeAvailability.Explanation);
                 }
                 nodeItem->setSelected(file == mSelectedFile && configurationId == mSelectedConfiguration &&
                                       mSelectedNodes.contains(nodeId) == true);

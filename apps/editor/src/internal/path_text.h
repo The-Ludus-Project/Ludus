@@ -96,8 +96,15 @@ public:
     [[nodiscard]] QSize minimumSizeHint() const override;
     [[nodiscard]] QSize sizeHint() const override;
 
+    /// Drop whole leading folders when the path is too long, keeping the nearest folders and the file name,
+    /// and always show the full path as a tooltip unless a more specific tooltip was set.
+    void SetFolderBoundaryElision(bool isEnabled);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool event(QEvent* event) override;
+
+private:
+    bool mElidesWholeFolders = false;
 };
 } // namespace ludus::editor

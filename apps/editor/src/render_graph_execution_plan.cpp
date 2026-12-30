@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QTreeWidget>
@@ -90,6 +91,10 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     mPageState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     QTabWidget* views = new QTabWidget(mPage);
     views->setObjectName(QStringLiteral("renderGraphPlanViews"));
+    // The same flat strip of inner tabs as the Variables view, leaving the height to the plan.
+    views->setDocumentMode(true);
+    views->tabBar()->setExpanding(false);
+    views->tabBar()->setDrawBase(false);
     QWidget* operationsPage = new QWidget(views);
     QSplitter* split = new QSplitter(Qt::Vertical, operationsPage);
     split->setObjectName(QStringLiteral("renderGraphPlanOperationsSplit"));
