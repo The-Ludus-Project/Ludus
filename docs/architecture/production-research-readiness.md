@@ -31,8 +31,10 @@ The production trial remains open. The rendering comparison has a decision.
   for [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632) rejected
   the speedup claim. The native preview returns to CPU BVH order.
 
-These are the [current outcomes](../wiki/contribute/index.md#current-outcomes)
-for choosing work.
+On 2026-12-30 the maintainer put a rendering trial with people new to Ludus
+([#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743)) ahead of the
+production trial. See the
+[current outcomes](../wiki/contribute/index.md#current-outcomes) for choosing work.
 
 ## Where to spend the next review
 

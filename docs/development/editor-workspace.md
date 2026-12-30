@@ -6640,8 +6640,10 @@ the reference and waits while they are busy instead of failing. Otherwise one ra
 frames for an accumulating graph, and the summary says why. The reference covers exactly the graph's output pixels.
 A graph that renders at a scaled resolution sets the extent, which can differ
 from **Long side**. The comparison measures the scheme the viewport actually
-uses. It is not the built-in Lit renderer. The editor's default graph draws
-flat colours, so compare a project graph to measure lighting. The browser editor
+uses. It is not the built-in Lit renderer. The editor's default graph shades the
+World's lights, environment and emissive meshes, with
+[live diffuse bounce off](render-graph-authoring.md#default-clustered-deferred-lighting),
+so indirect light is a difference to expect. The browser editor
 has no project graph viewport and offers only the reference.
 
 The preview shows the baseline and graph output in **Side by side**, and
