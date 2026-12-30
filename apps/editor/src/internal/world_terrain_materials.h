@@ -8,6 +8,7 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 
@@ -21,6 +22,8 @@ struct TerrainRuleSet final
     QList<content::terrain::TerrainMaterialRule> Rules;
     QStringList Names;
     foundation::uint64 Seed = 0;
+    bool HasHighland = false; ///< Project the highland biome weights before painting.
+    QList<QRectF> Clearings;  ///< Protected terrain-local XZ bounds in metres.
 };
 
 /// Source samples and their visual pages. Only an explicit physicalId writes the independent soil field.
@@ -33,6 +36,9 @@ struct TerrainMaterialLayers final
     QList<foundation::float32> Generated;
     QList<foundation::float32> Composed;
     QList<foundation::uint16> PhysicalIds;
+    QList<foundation::uint16> WoodlandMask;
+    QList<foundation::uint16> RockMask;
+    QList<foundation::uint16> ScreeMask;
     QList<content::terrain::TerrainPatchPalette> Palettes;
     QList<content::terrain::TerrainMaterialWeights> Weights;
     QList<content::terrain::TerrainPatchUpdate> Updates;

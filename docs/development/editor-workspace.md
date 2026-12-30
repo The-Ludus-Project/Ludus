@@ -979,6 +979,10 @@ that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
 
+To generate woodland, scree and rock together, use the
+[Highland preset](../architecture/environment-generation.md#highland-dressing-eg3).
+It uses elevation alone and keeps the marked routes and building footprints clear.
+
 To replace the snow line profile, enable **Paint surface materials**, choose
 **Start with example rules** and edit the JSON in the Terrain panel. For
 example, these rules favour exposed rock on steep ground and snow in
@@ -7912,7 +7916,8 @@ Text that does not fit is cut where it costs the least, and never silently:
   not around the text alone, which put the ring on the first letter.
 - **Tool window tab bars** show each window's icon and title while they fit. When
   the dock is too narrow for every title, the tab bar switches to icons only; every
-  tab keeps its full title as its tooltip.
+  tab keeps its full title as its tooltip. Each tool window has an icon no other
+  tool window uses, so the tabs stay distinguishable without their titles.
 - Anything that is cut shows its full text as a tooltip.
 
 `PathItemDelegate`, `PathLabel` and `ElidePathText` in `apps/editor/src/path_text.cpp`
