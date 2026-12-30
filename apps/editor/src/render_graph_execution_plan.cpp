@@ -12,10 +12,12 @@
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSplitter>
 #include <QTabBar>
 #include <QTabWidget>
@@ -52,6 +54,37 @@ QJsonObject FindNode(const QJsonObject& record, const QString& identity)
     }
     return {};
 }
+
+/// A single row that keeps its full text for accessibility and elides what it paints when the view is narrow.
+class PlanStatusLabel final : public QLabel
+{
+public:
+    explicit PlanStatusLabel(QWidget* parent) : QLabel(parent)
+    {
+        setTextFormat(Qt::PlainText);
+        setWordWrap(false);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return {0, fontMetrics().height()};
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        return sizeHint();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setFont(font());
+        painter.setPen(palette().color(isEnabled() == true ? QPalette::Active : QPalette::Disabled, foregroundRole()));
+        painter.drawText(contentsRect(),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()));
+    }
+};
 } // namespace
 
 RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& document,
@@ -62,7 +95,7 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
       mReveal(new QPushButton(QStringLiteral("Reveal on Canvas"), mPage)),
       mResourceUses(new RenderGraphPlanResourceUses(*mPage)),
       mToggle(new QAction(QStringLiteral("Execution Plan"), this)), mState(new QLabel(&inoutToolbar)),
-      mPageState(new QLabel(mPage))
+      mPageState(new PlanStatusLabel(mPage))
 {
     mPage->hide();
     mPage->setObjectName(QStringLiteral("renderGraphPlanPage"));
@@ -86,9 +119,6 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
         QStringLiteral("Validate the graph to inspect its accepted serial plan and source provenance."));
     mReveal->setObjectName(QStringLiteral("renderGraphRevealPlanOperation"));
     mPageState->setObjectName(QStringLiteral("renderGraphPlanPageState"));
-    mPageState->setWordWrap(true);
-    mPageState->setTextFormat(Qt::PlainText);
-    mPageState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     QTabWidget* views = new QTabWidget(mPage);
     views->setObjectName(QStringLiteral("renderGraphPlanViews"));
     // The same flat strip of inner tabs as the Variables view, leaving the height to the plan.
@@ -112,8 +142,8 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     views->addTab(operationsPage, QStringLiteral("Operations"));
     views->addTab(mResourceUses, QStringLiteral("Resources"));
     views->addTab(mRaw, QStringLiteral("Raw JSON"));
-    // The long description stays available to assistive technology and tests, but the page itself shows the
-    // plan. With no plan, one centred empty state replaces the empty table, its tabs and the disabled button.
+    // One elided row reports the plan's state; its tooltip holds the full explanation. With no plan and no
+    // failure, one centred empty state replaces the empty table, its tabs and the disabled button.
     mPageState->hide();
     QLabel* empty = new QLabel(mPage);
     empty->setObjectName(QStringLiteral("renderGraphPlanEmpty"));
@@ -573,15 +603,27 @@ QString RenderGraphExecutionPlan::describeSnapshot() const
 void RenderGraphExecutionPlan::updatePageState()
 {
     const QString state = describeSnapshot();
-    const QString text = state +
-                         QStringLiteral(" Serial contract operations include Export/Present and folded processing. "
-                                        "Logical order gives no GPU timing or allocation retirement information.") +
-                         mNavigationFailure;
-    if (mPageState->text() == text)
+    QString summary = state;
+    if (mNavigationFailure.isEmpty() == false)
+    {
+        // Lead with the navigation failure so the cause stays visible when the row is elided.
+        summary = mNavigationFailure.trimmed() + QLatin1Char(' ') + state;
+    }
+    const QString text =
+        state + QStringLiteral(" Serial contract operations include Export/Present and folded processing. "
+                               "Logical order gives no GPU timing or allocation retirement information.");
+    const QString details =
+        mNavigationFailure.isEmpty() == true ? text : mNavigationFailure.trimmed() + QLatin1Char(' ') + text;
+    const bool hasStatus =
+        mRoot.isEmpty() == false || mLatestOutcome.isEmpty() == false || mNavigationFailure.isEmpty() == false;
+    mPageState->setVisible(hasStatus);
+    if (mPageState->text() == summary)
     {
         return;
     }
-    mPageState->setText(text);
+    mPageState->setText(summary);
+    mPageState->setToolTip(details.toHtmlEscaped());
+    mPageState->setAccessibleDescription(details);
     if (mPage->isVisible() == true)
     {
         announceSnapshot();
