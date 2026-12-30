@@ -162,6 +162,10 @@ missing geometry.
 
 ### Test contribution ownership
 
+The [host measurement audit](../development/render-graph-authoring.md#audit-measurement-ownership)
+checks finite partitions and calibrated channels in the SDK. Automatic
+graph composition and Editor controls remain proposed.
+
 Use two outputs initially. The camera estimates linear RGB. A virtual detector
 reports relative power. Restrict the optical calculation to its selected
 receiver, emitter and event while retaining every required blocker. These
@@ -496,8 +500,9 @@ The camera keeps all its paths and the experiment exports power separately.
 
 ### Camera aperture diffraction in Wave Tracing
 
-**Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
+**Implemented on Apple M5 Metal** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
 · [First implementation #3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)
+· [Vulkan, D3D12 and WebGPU follow-up #4699](https://github.com/The-Ludus-Project/Ludus/issues/4699)
 
 What changes when the camera pupil turns while the scene stays still?
 Keep diffraction by scene edges in Wave Tracing. Give the camera a separate,

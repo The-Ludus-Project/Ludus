@@ -8418,6 +8418,82 @@ dimensionless powers for the saved World with the partial blocker.
 Dropping the interference term raised CPU midpoint power to 0.40502495.
 See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
 
+#### Audit measurement ownership
+
+Use `<ludus/graphics/renderer/measurement.hpp>` to check a finite set of
+raw estimates on the host before accepting a replacement. Call
+`ComposeMeasurement` once per linear channel or separate detector output.
+It returns a `MeasurementStatus` and updates the scalar output only on
+`Ready`. Keep the accepted camera estimate and sampling routes until all
+requested channels pass. This audit leaves the reference tracers unchanged.
+
+1. Declare one `MeasurementDomain` for the output. Give the spatial
+   footprint, exposure interval, response and coherence partition nonzero
+   identities. Change an identity when the normalization, calibration,
+   spectral weights or group membership changes. These are experiment
+   contracts supplied by the caller. The audit cannot infer them from
+   pixels or reconstruct missing phases.
+2. Enumerate the required connections independently of the observed draws.
+   Use one `MeasurementAssignment` per receiver, emitter, path event and
+   scattering vertex. A continuation hit refers back to the vertex that
+   launched it. Keep different lobes or supports in distinct events.
+3. Supply `MeasurementContribution` rows with their actual domain, event,
+   route, raw estimate and weight. Estimates include the proposal density
+   correction. Include zero draws. For each pair evaluate both MIS weights
+   on the **same connection**. They must be finite, in [0, 1] and sum to
+   one within an absolute tolerance of 1e-12 at that vertex.
+4. Publish the returned sum only after success. The bounded check accepts
+   up to `MAX_MEASUREMENT_ROWS` connections and three routes per connection.
+   Input views are borrowed for the call. It performs no tracing or allocation.
+
+| Owner | Camera fraction | Required routes |
+| --- | --- | --- |
+| `Camera` | 1 | Next event and continuation, combined with their MIS weights |
+| `Replacement` | 0 | One complete independent estimate of weight one, both camera routes removed |
+| `Mixture` | Strictly between 0 and 1 | Both camera routes and one independent estimate. Apply the fraction to the complete camera estimate and its complement to the independent estimate. |
+
+A missing route is a `Gap`. A duplicate event, duplicate route or surviving
+camera route under a replacement is an `Overlap`. Correct the partition
+before changing weights. For `OutsideSupport` check event identities and
+vertex numbering. Match the integration domains or keep separate outputs
+on `IncompatibleDomain`. The [knife-edge slice](#qualify-an-incoherent-source-at-a-knife-edge)
+reports `RelativePower`. Passing it to a `LinearChannel` returns
+`IncompatibleUnits` even when ownership is disjoint. A single
+`BandPower` needs a sensor integration (`MissingConversion`).
+
+For a calibrated replacement call `IntegrateSensorChannel` with a linear
+target, an event, one `SensorBand` per wavelength and all `SensorField`
+terms for that event. Both tables have the same row limit as the partition.
+For each wavelength, sum complex amplitudes within each group, square the
+magnitude, then add powers across independent groups. Multiply once by the
+positive field-to-power scale and the response times quadrature weight.
+The resulting independent contribution can enter the partition. A measured
+relative power with unknown phase or calibration cannot supply these terms.
+
+The renderer `[measurement]` cases use unit power scales and effective
+weights 0.25 at 450 nm and 0.75 at 650 nm. Two independent fields +1 and
+−1 in the first band always give power 2. The values below are exact
+before any display conversion.
+
+| Second band | Power at 650 nm | Linear channel |
+| --- | ---: | ---: |
+| Two matching unit amplitudes | 4 | 3.5 |
+| Opposite phases in the same group | 0 | 0.5 |
+| Opposite phases in independent groups | 2 | 2 |
+
+The paired camera estimates at vertex zero are 2 and 4 with weights
+0.25 and 0.75. At vertex one they are 8 and 4 with weights 0.75 and
+0.25. Replacing only the first pair with the calibrated 3.5 preserves
+the total 10.5. A separate mixture control gives 4.5 from one quarter of
+the camera estimate 3 and three quarters of the independent estimate 5.
+The installed `ludus_sdk_diffraction_optical_slice` test also checks that
+the measured relative power remains available separately and rejection
+leaves the calibrated camera value at 3.5. On Apple M5 Metal at `389b24ffa`,
+the slice returned 0.25589874 on CPU and 0.25589901 on GPU. The largest
+absolute difference across all three power estimates was below 5e-7
+against the 0.004 limit. See the [backend ledger](gpu-coverage-ledger.md)
+for the remaining physical adapter gaps.
+
 #### Evidence for the virtual detector
 
 The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
@@ -16639,9 +16715,12 @@ compatible pre-check or red for a rejection. A nearby text hint gives the reason
 including type, cycle or attachment-contract mismatches. For a valid drop on an
 occupied input, the hint names the current source, proposed source and destination.
 A dashed stroke follows the wire that will be removed, including its reroute
-points. Moving off the canvas clears the cue. Drop commits the replacement in
-one edit. Undo restores the previous connection and route. Rejection or Escape
-preserves the draft and history. Hovering never saves or starts a build.
+points. Scrolling while you hold a wire updates the hint and stroke for whatever
+moves under the pointer. Moving off the canvas clears the cue. Drop commits the
+replacement in one edit. Undo restores the previous connection and route.
+Rejection or Escape preserves the draft and history. After a rejected drop, the
+canvas shows the reason until you start another wire, make a connection or change
+the selection. Hovering never saves or starts a build.
 
 ### Add configurations and reuse node groups
 
@@ -18336,6 +18415,76 @@ replacement light source.
   without a contributing light sample. Diffraction can redistribute power above
   one locally. Linear capture data retains that range; RGBA8 presentation clips
   values above one.
+
+### In-focus camera aperture diffraction
+
+The Wave Tracing graph keeps its default **Optical**, **Geometric** and
+**Transmission** outputs unchanged and adds an opt-in sensor stage
+(`CameraApertureGpuSession`, declared in
+`ludus/graphics/renderer/wave_camera_aperture.hpp`) for a single in-focus plane
+under monochromatic, spatially incoherent illumination (design
+[#3802](https://github.com/The-Ludus-Project/Ludus/issues/3802), implementation
+[#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)). Scene-side
+diffraction stays in the transport stage (`WT_OPTICAL_CONNECTION`).
+
+- **Physical camera inputs.** Populate `CameraApertureSettings` from
+  `CameraOptics` (via `MakeCameraApertureSettings` in the Editor), converting
+  millimetres to metres without declaring separate lens parameters.
+  `SensorWavelengthMetres` is always the physical sensor wavelength in metres
+  (100 nm–10 µm), recorded separately from any scaled
+  `SceneComparisonWavelengthMetres` used by scene edge diffraction.
+- **Admitted profile.** `CameraApertureMode::Bypass` (default, zero aperture
+  diameter) copies pre-exposure linear pixels through untouched. Active modes
+  admit circular (`BladeCount == 0`) and inscribed regular hexagonal
+  (`BladeCount == 6`, rotated by `BladeRotationRadians` from camera `+X` toward
+  `+Y`) pupils only. Unsupported blade counts, nonpositive focal length or gate
+  dimensions, out-of-range wavelengths, phase undersampling (pupil cell advance
+  exceeding π/2 at the kernel corner), sensor subpixel spacing exceeding the
+  optical intensity Nyquist limit (`λ * N / 2`), `PixelSubsamples > 1` with
+  ensemble or equal-phase modes, and scratch-budget overruns return an
+  explicit `CameraApertureProblem` with a concrete repair message while
+  `CameraApertureGpuSession` retains its prior accepted output intact.
+- **Radiometric measure and normalization.** Input pixels are pre-exposure,
+  pre-`ToneMap` scene-linear RGB radiance (for example from
+  `RenderGraphCapture::GetPixels()`). The PSF shader
+  (`wave_camera_aperture_psf.lusl`) integrates complex pupil amplitudes by
+  midpoint quadrature, squares the magnitude and divides by Parseval's exact
+  uncropped energy `PupilArea * (wavelength * focalLength)^2` before cropping.
+  Multiplying by the physical pixel area `PixelPitchX * PixelPitchY`
+  (`GateWidth / Width` by `GateHeight / Height`) produces dimensionless kernel
+  tap weights. Resizing changes pixel pitch against a fixed optical pattern;
+  changing the f-number changes the pattern itself.
+- **Linear convolution and edge loss.** `wave_camera_aperture_convolve.lusl`
+  applies zero-padded linear 2D convolution into a separate output buffer
+  without circular wraparound and records per-pixel energy falling outside the
+  frame (`FrameEdgeLossEnergy`, `FrameEdgeLossFraction`) alongside kernel
+  truncation loss (`KernelTruncatedEnergy`). Apply linear exposure and
+  `ToneMap` exactly once afterwards.
+- **Ensemble and negative control.** `wave_camera_aperture_ensemble.lusl`
+  propagates the identical frozen linear input through the complex amplitude PSF
+  using Philox4x32-10 (`SampleRandomFloat01`, matching the CPU oracle in
+  `EvaluateCameraApertureEnsembleCpu`). `RandomizedPhaseEnsemble` averages
+  squared magnitudes across independent random phases; `EqualPhaseControl`
+  assigns zero phase to verify that coherent addition fails incoherent
+  additivity.
+- **History reset and caching.** `ShouldResetCameraApertureHistory` compares
+  `CameraApertureHistoryKey` (settings, width and height). Any pupil edit,
+  rotation, wavelength, sampling change or resize invalidates and rebuilds the
+  GPU PSF cache; repeated runs with unchanged parameters reuse it.
+- **Shader recipes and SDK.** Compile `wave_camera_aperture_psf`,
+  `wave_camera_aperture_convolve` and `wave_camera_aperture_ensemble` through
+  `ludus_compile_renderer_shaders`. No CPU fallback is ever selected on GPU
+  failure.
+
+![In-focus camera aperture diffraction on Apple M5 Metal](../assets/renderer/camera-aperture-diffraction.png)
+
+*Apple M5 Metal output (`64×64`, `f = 50 mm`, `120 µm` gate, `550 nm` sensor
+wavelength, `log10` stretch over 4 decades): circular Airy responses at `f/8`
+and `f/16`, regular hexagonal spikes at `0°` and rotated `30°`, two unequal
+point sources under incoherent intensity mean, equal-phase negative control
+showing interference fringes, 256-realization Philox4x32-10 randomized-phase
+ensemble (`seed = 3803`), and the square-root magnitude of
+`|equal phase − mean|` (`max 2.8041e-2` versus `8.1841e-4` for the ensemble).*
 
 `WT_PATH_VERTICES` defaults to three surface scattering vertices, with a maximum
 of eight. Every vertex uses the current material's scattering model, including

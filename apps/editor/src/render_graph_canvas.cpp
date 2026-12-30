@@ -185,7 +185,7 @@ constexpr float64 QUICK_ADD_PORT_GAP = COLUMN_SPACING - NODE_WIDTH;
 constexpr float64 AUTHORED_CARD_MINIMUM_GAP = 12;
 /// Widest the Tidy notice grows, in pixels; a narrower viewport wraps its text instead.
 constexpr int32 TIDY_NOTICE_MAXIMUM_WIDTH = 760;
-constexpr int32 TIDY_NOTICE_MINIMUM_WIDTH = 300;
+constexpr int32 NOTICE_MINIMUM_WIDTH = 300;
 /// Below this many crossings a saved layout reads fine; Tidy layout is not worth suggesting.
 constexpr int32 TIDY_MINIMUM_CROSSINGS = 20;
 /// Tidy layout is suggested only when Auto Layout keeps at most this share of the current crossings.
@@ -1290,7 +1290,7 @@ RenderGraphCanvas::RenderGraphCanvas(const RenderGraphDocument& document, QWidge
             this,
             [this](const QString& node, const QString& slot) { static_cast<void>(RequestShaderStage(node, slot)); });
         mNavigationNotice->setObjectName(QStringLiteral("renderGraphNavigationNotice"));
-        mNavigationNotice->setAccessibleName(QStringLiteral("Navigation problem"));
+        mNavigationNotice->setAccessibleName(QStringLiteral("Canvas problem"));
         mNavigationNotice->setWordWrap(true);
         mNavigationNotice->setTextFormat(Qt::PlainText);
         mNavigationNotice->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -1585,7 +1585,7 @@ void RenderGraphCanvas::placeTidyNotice()
     mTidyNoticeReserve = minimapReserve;
     mTidyNotice->setFixedWidth(
         qMin(TIDY_NOTICE_MAXIMUM_WIDTH,
-             qMax(TIDY_NOTICE_MINIMUM_WIDTH,
+             qMax(NOTICE_MINIMUM_WIDTH,
                   viewport()->width() - static_cast<int32>(2 * design::SPACING_MEDIUM) - minimapReserve)));
     // Wrapped text needs the height for this width; the plain size hint is for the unwrapped line.
     const int32 noticeWidth = mTidyNotice->width();
@@ -1633,7 +1633,9 @@ void RenderGraphCanvas::placeStageBar()
     }
     if (mNavigationNotice->text().isEmpty() == false && shouldShow == false)
     {
-        mNavigationNotice->setFixedWidth(qMax(0, viewport()->width() - static_cast<int32>(2 * design::SPACING_MEDIUM)));
+        // Wrap beside the minimap's corner, which would otherwise cover the end of a long reason.
+        const int32 available = qMax(0, viewport()->width() - static_cast<int32>(2 * design::SPACING_MEDIUM));
+        mNavigationNotice->setFixedWidth(qMin(available, qMax(NOTICE_MINIMUM_WIDTH, available - getMinimapReserve())));
         mNavigationNotice->adjustSize();
         mNavigationNotice->move(design::SPACING_MEDIUM,
                                 viewport()->height() - mNavigationNotice->height() -
@@ -1681,6 +1683,11 @@ void RenderGraphCanvas::scrollContentsBy(int deltaX, int deltaY)
 {
     QGraphicsView::scrollContentsBy(deltaX, deltaY);
     placeStageBar();
+    if (mLinkPreviewOrNull != nullptr && mLinkPreviewOrNull->isVisible() == true)
+    {
+        // The scene moved under a held wire, so a release now would edit what is there instead.
+        previewLinkAt(mLinkPointer);
+    }
     if (mTidyNotice->isVisibleTo(this) == true)
     {
         mTidyNotice->move(design::SPACING_MEDIUM,
@@ -2713,6 +2720,14 @@ QString RenderGraphCanvas::previewAdmittedLink(const QString& endpoint)
         return QStringLiteral("Replace source at %1\nCurrent: %2\nProposed: %3").arg(endpoint, edge->From, mLinkFrom);
     }
     return QStringLiteral("Compatible: %1 → %2. Drop to connect.").arg(mLinkFrom, endpoint);
+}
+
+void RenderGraphCanvas::previewLinkAt(QPoint pointer)
+{
+    mLinkPointer = pointer;
+    const QPointF position = mapToScene(pointer);
+    mLinkPreviewOrNull->setPath(MakeCurve(GetPortPosition(mLinkFrom, true), position));
+    updateLinkFeedback(position);
 }
 
 void RenderGraphCanvas::updateLinkFeedback(QPointF position)
@@ -3945,6 +3960,7 @@ bool RenderGraphCanvas::RequestLink(const QString& from, const QString& to, bool
         Q_EMIT LinkRejected(QStringLiteral("%1: %2").arg(check.Code, check.Reason));
         return false;
     }
+    ShowNavigationProblem({});
     if (shouldReplaceExisting == true)
     {
         Q_EMIT ReplaceConnectionRequested(from, to);
@@ -3974,6 +3990,7 @@ bool RenderGraphCanvas::RequestNewInputLink(const QString& from, const QString& 
         Q_EMIT LinkRejected(DescribeRenderGraphNewInput(plan, from));
         return false;
     }
+    ShowNavigationProblem({});
     Q_EMIT ConnectNewInputRequested(from, node);
     return true;
 }
@@ -4390,7 +4407,9 @@ void RenderGraphCanvas::mousePressEvent(QMouseEvent* event)
     if (port.isEmpty() == false && isOutput == true)
     {
         static_cast<void>(mReroutesOrNull->ClearSelection());
+        ShowNavigationProblem({});
         mLinkFrom = port;
+        mLinkPointer = event->position().toPoint();
         mLinkPreviewOrNull =
             mScene->addPath(MakeCurve(position, position), QPen(GetSelectionColour(), 2, Qt::DashLine));
         mLinkHintOrNull = new LinkHintItem;
@@ -4477,6 +4496,7 @@ void RenderGraphCanvas::mouseMoveEvent(QMouseEvent* event)
     {
         const QPoint delta = event->position().toPoint() - mPanPosition;
         mPanPosition = event->position().toPoint();
+        mLinkPointer = mPanPosition;
         panBy(delta);
         event->accept();
         return;
@@ -4519,8 +4539,7 @@ void RenderGraphCanvas::mouseMoveEvent(QMouseEvent* event)
             event->accept();
             return;
         }
-        mLinkPreviewOrNull->setPath(MakeCurve(GetPortPosition(mLinkFrom, true), position));
-        updateLinkFeedback(position);
+        previewLinkAt(event->position().toPoint());
         event->accept();
         return;
     }
