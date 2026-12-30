@@ -3063,10 +3063,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_world_graph_filter}" --durations yes)
         set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        set(editor_measurement_timeout 600)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
+            set(editor_measurement_timeout 900)
+        endif()
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         # Pull requests run the window's layout case too: twice a pull request added a tab and only a batch saw
         # this case expect the old ones (last in batch 51999880000). It takes well under a second, so the
         # measurements keep it as well.
