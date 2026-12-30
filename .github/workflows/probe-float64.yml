@@ -1,0 +1,86 @@
+name: Probe binary64 on Lavapipe
+on:
+  push:
+    branches: [codex/probe-float64-lavapipe]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-clang-development, linux-clang-asan-ubsan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: ${{ matrix.preset }}
+          conan-cache-writer: 'false'
+          compiler-cache-writer: 'false'
+      - name: Build the parity test
+        env: { PRESET: '${{ matrix.preset }}' }
+        run: |
+          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+          ./scripts/shader-probe bootstrap
+          ./scripts/bootstrap-spirv-cross
+          out/host-tools/venv/bin/cmake --preset $PRESET -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_BUILD_SHADER_WORKER=ON \
+            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
+            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
+            -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
+          out/host-tools/venv/bin/cmake --build out/build/$PRESET --target ludus_render_graph_cpu_parity_tests --parallel 4
+          out/host-tools/venv/bin/ctest --test-dir out/build/$PRESET -R '^ludus_render_graph_cpu_parity_captures$' --output-on-failure
+          b=out/build/$PRESET/modules/graphics/renderer
+          ldd $b/ludus_render_graph_cpu_parity_tests || true
+          du -sh $b
+          tar -C / --zstd -cf /tmp/parity.tar.zst --exclude='*.o' --exclude='*.a' "${PWD#/}/$b"
+          ls -lh /tmp/parity.tar.zst
+      - uses: actions/upload-artifact@v4
+        with: { name: 'parity-${{ matrix.preset }}', path: /tmp/parity.tar.zst, retention-days: 2 }
+  run:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        preset: [linux-clang-development, linux-clang-asan-ubsan]
+        index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: 'parity-${{ matrix.preset }}', path: /tmp }
+      - name: Run under each driver setting
+        env: { PRESET: '${{ matrix.preset }}' }
+        run: |
+          set +e
+          bash .github/actions/apt-install/use-required-sources.sh
+          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers
+          sudo tar -C / --zstd -xf /tmp/parity.tar.zst
+          b="$PWD/out/build/$PRESET/modules/graphics/renderer"
+          export LUDUS_CPU_KERNEL_DIRECTORY="$b/cpu-parity/captures"
+          export VK_DRIVER_FILES="$(dpkg-query -L mesa-vulkan-drivers | awk '/\/lvp_icd(\.[[:alnum:]_]+)?\.json$/ { print }')"
+          cpu="$(lscpu | sed -n 's/^Model name: *//p')"
+          features="$(grep -m1 ^flags /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx512|avx2|fma|amx)' | sort -u | tr '\n' ' ')"
+          echo "PROBE-CPU | $PRESET | $cpu | $features"
+          probe() {
+            label="$1"; shift
+            for i in 1 2 3; do
+              export XDG_CACHE_HOME="$(mktemp -d)"
+              env "$@" "$b/ludus_render_graph_cpu_parity_tests" "[cpu-parity][float64]" > /tmp/o.txt 2>&1; s=$?
+              echo "PROBE | $PRESET | $cpu | $label | exit $s | $(grep -A2 -E 'llvmpipe.*path_error' /tmp/o.txt | tr -s ' \n' ' ')"
+            done
+            [ $s = 0 ] || tail -40 /tmp/o.txt
+          }
+          probe nopt GALLIVM_PERF=nopt
+          probe default A=1
+          probe nopt-width128 GALLIVM_PERF=nopt LP_NATIVE_VECTOR_WIDTH=128
+          probe nopt-width512 GALLIVM_PERF=nopt LP_NATIVE_VECTOR_WIDTH=512
+          probe nopt-avx GALLIVM_PERF=nopt GALLIUM_OVERRIDE_CPU_CAPS=avx
+          probe nopt-sse41 GALLIVM_PERF=nopt GALLIUM_OVERRIDE_CPU_CAPS=sse4.1
+          exit 0
