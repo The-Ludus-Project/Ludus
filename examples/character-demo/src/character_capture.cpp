@@ -79,7 +79,7 @@ public:
     CaptureSession& operator=(const CaptureSession&) = delete;
 
     /// @return Zero, or the process exit code of the failure.
-    [[nodiscard]] int Open(const content::procedural::HumanRig& rig, bool shouldProfile) noexcept;
+    [[nodiscard]] int Open(const content::procedural::HumanRig& rig, const RunOptions& options) noexcept;
     [[nodiscard]] int Profile(const foundation::filesystem::WriteDirectory& directory,
                               const CharacterMotion& motion) noexcept;
     /// Submit frames until the scene presents the motion's current tick.
@@ -109,6 +109,8 @@ private:
     rhi::TextureHandle mTarget;
     CharacterScene mScene;
     bool mHasDevice = false;
+    bool mHasFormation = false;
+    bool mShouldCompareCompute = false;
 };
 
 template <typename Poll>
@@ -127,9 +129,19 @@ bool CaptureSession::waitFor(RasterStatus status, const Poll& poll) noexcept
     return status == RasterStatus::Ready;
 }
 
-int CaptureSession::Open(const content::procedural::HumanRig& rig, bool shouldProfile) noexcept
+int CaptureSession::Open(const content::procedural::HumanRig& rig, const RunOptions& options) noexcept
 {
     rhi::DeviceDescription description;
+    const bool shouldProfile = options.ShouldProfileSkinning;
+    mHasFormation = options.HasFormation;
+    mShouldCompareCompute = shouldProfile == true && options.ShouldComputeSkinning == true;
+    if (mHasFormation == true)
+    {
+        constexpr uint32 DESCRIPTOR_LIMIT = 65536;
+        constexpr uint32 RECORD_LIMIT = 4096;
+        description.Storage.ResourcesPerKind = RECORD_LIMIT;
+        description.Storage.BindingDescriptors = DESCRIPTOR_LIMIT;
+    }
     description.Required.PortableRaster = true;
     description.EnableGpuTiming = shouldProfile;
     const rhi::DeviceStatus started = rhi::CreateDevice({ .Name = "Character capture", .Version = 1 },
@@ -176,7 +188,14 @@ int CaptureSession::Open(const content::procedural::HumanRig& rig, bool shouldPr
     };
     const bool isReady =
         waitFor(rhi::CreateTexture(mDevice, target, {}, mTarget), [&] { return rhi::GetStatus(mDevice, mTarget); });
-    return isReady == true && mScene.TryInitialize(mDevice, rig, CAPTURE_WIDTH, CAPTURE_HEIGHT) == true ? 0 : 1;
+    return isReady == true && mScene.TryInitialize(mDevice,
+                                                   rig,
+                                                   CAPTURE_WIDTH,
+                                                   CAPTURE_HEIGHT,
+                                                   shouldProfile == false && options.ShouldComputeSkinning == true,
+                                                   mHasFormation) == true
+               ? 0
+               : 1;
 }
 
 bool CaptureSession::submit(CharacterScene& inoutScene, SceneOutput output, bool shouldMeasure) noexcept
@@ -193,12 +212,12 @@ bool CaptureSession::submit(CharacterScene& inoutScene, SceneOutput output, bool
         if (rhi::MakeGpuScope(PROFILE_SCOPE, {NAME.data(), NAME.size()}, description) == true)
         {
             const rhi::GpuScope scope(mDevice, description);
-            isDrawn = inoutScene.TryDraw(mTarget, output);
+            isDrawn = inoutScene.TryDraw(mSurface, mTarget, output);
         }
     }
     else
     {
-        isDrawn = inoutScene.TryDraw(mTarget, output);
+        isDrawn = inoutScene.TryDraw(mSurface, mTarget, output);
     }
     rhi::SubmissionToken token;
     const RasterStatus ended = rhi::EndFrame(mDevice, token);
@@ -251,7 +270,8 @@ bool CaptureSession::measure(CharacterScene& inoutScene,
                              bool hasShadow,
                              SkinningSample& outSample) noexcept
 {
-    if (inoutScene.TryPrepareReplay(motion, hasShadow) == false || rhi::ArmGpuTiming(mDevice) != RasterStatus::Ready ||
+    if (inoutScene.TryPrepareReplay(motion, hasShadow, mShouldCompareCompute) == false ||
+        rhi::ArmGpuTiming(mDevice) != RasterStatus::Ready ||
         rhi::ArmGpuPassTimings(mDevice, true) != RasterStatus::Ready ||
         submit(inoutScene, SceneOutput::Lit, true) == false)
     {
@@ -269,7 +289,12 @@ bool CaptureSession::measure(CharacterScene& inoutScene,
                    ? RasterStatus::Pending
                    : RasterStatus::Ready;
     };
-    return waitFor(poll(), poll) == true && TryReadSample(frame, passes, hasShadow, outSample) == true;
+    return waitFor(poll(), poll) == true &&
+           TryReadSample(frame,
+                         passes,
+                         hasShadow,
+                         mShouldCompareCompute == true && &inoutScene != &mScene ? (mHasFormation == true ? 1 : 2) : 0,
+                         outSample) == true;
 }
 
 bool CaptureSession::checkControl(CharacterScene& inoutControl, const CharacterMotion& motion) noexcept
@@ -325,15 +350,25 @@ int CaptureSession::Profile(const foundation::filesystem::WriteDirectory& direct
         return 1;
     }
     CharacterScene control;
-    const bool isReady =
-        control.TryInitialize(mDevice, motion.GetRig(), CAPTURE_WIDTH, CAPTURE_HEIGHT, &motion) == true &&
-        checkControl(control, motion) == true;
+    const bool isReady = control.TryInitialize(mDevice,
+                                               motion.GetRig(),
+                                               CAPTURE_WIDTH,
+                                               CAPTURE_HEIGHT,
+                                               mShouldCompareCompute,
+                                               mHasFormation,
+                                               mShouldCompareCompute == true ? nullptr : &motion) == true &&
+                         checkControl(control, motion) == true;
     if (isReady == false)
     {
         control.Reset();
         return 1;
     }
     SkinningProfile profile;
+    profile.HasFormation = mHasFormation;
+    profile.HasCompute = mShouldCompareCompute;
+    profile.OutputBytes = graphics::renderer::GetRigidVertexBytes() *
+                          (motion.GetRig().Levels[0].Positions.GetSize() +
+                           (mHasFormation == true ? 0 : motion.GetRig().Levels[1].Positions.GetSize()));
     for (usize i = 0; i < PROFILE_WARMUP_PAIRS + PROFILE_PAIRS; ++i)
     {
         for (usize turn = 0; turn < 2; ++turn)
@@ -345,11 +380,11 @@ int CaptureSession::Profile(const foundation::filesystem::WriteDirectory& direct
             if (measure(isRasterFirst == true ? mScene : control,
                         motion,
                         hasShadow,
-                        isRasterFirst == true ? pair.Raster : pair.Baked) == false ||
+                        isRasterFirst == true ? pair.Raster : pair.Control) == false ||
                 measure(isRasterFirst == true ? control : mScene,
                         motion,
                         hasShadow,
-                        isRasterFirst == true ? pair.Baked : pair.Raster) == false)
+                        isRasterFirst == true ? pair.Control : pair.Raster) == false)
             {
                 control.Reset();
                 LUDUS_LOG_ERROR(CAPTURE_LOG,
@@ -416,7 +451,7 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
         return 1;
     }
     CaptureSession session;
-    const int opened = session.Open(inoutMotion.GetRig(), options.ShouldProfileSkinning);
+    const int opened = session.Open(inoutMotion.GetRig(), options);
     if (opened != 0)
     {
         return opened;

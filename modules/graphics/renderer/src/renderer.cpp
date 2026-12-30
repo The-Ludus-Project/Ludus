@@ -9,6 +9,7 @@
 
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/base/checked_integer.hpp>
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/stable_sort.hpp>
@@ -986,6 +987,10 @@ struct Renderer::State final
     rhi::BufferHandle DefaultUniforms{};
     internal::UniformSetTable UniformSets;
     internal::SkinPoseTable SkinPoses;
+    [[nodiscard]] LUDUS_INLINE rhi::BufferHandle GetDrawVertices(const MeshRecord& mesh, usize pose) const noexcept
+    {
+        return SkinPoses.HasCompute() == true && pose != NO_SKIN_POSE ? SkinPoses.GetVertices(pose) : mesh.Vertices;
+    }
     internal::MotionPass Motion;
     Array<internal::MotionInstance> MotionInstances;
     rhi::RasterPipelineHandle Opaque{}, Overlay{};
@@ -2383,7 +2388,7 @@ Status Renderer::drawClearGlass(PreparedView handle,
         {
             const State::MeshRecord& mesh = state.MeshRecords[packet.MeshSlot];
             const rhi::RasterVertexSlice slices[]{
-                {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                {state.GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},
                 {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)},
             };
             const Status status = rhi::DrawIndexed(
@@ -2572,7 +2577,7 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
             }
             const State::MeshRecord& mesh = s.MeshRecords[packet.MeshSlot];
             const rhi::RasterVertexSlice slices[]{
-                {mesh.Vertices,
+                {s.GetDrawVertices(mesh, packet.SkinPoseSlot),
                  0,
                  mesh.VertexCount * (s.HasVisibilityInputs == true ? sizeof(VisibilityVertex) : sizeof(Vertex))},
                 {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)}};
@@ -2610,7 +2615,9 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                                    ? program.OpaqueGBufferPipelines[depthPipeline]
                                    : program.GBufferPipelines[depthPipeline];
                 }
-                bindings = packet.SkinPoseSlot != NO_SKIN_POSE ? packet.SkinBindings : material.Bindings;
+                bindings = packet.SkinPoseSlot != NO_SKIN_POSE && s.SkinPoses.HasCompute() == false
+                               ? packet.SkinBindings
+                               : material.Bindings;
             }
             if (isGBuffer == true && i == view.RangePacket && view.VisibleBlocks.Count != 0)
             {
@@ -4350,6 +4357,10 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return Status::InvalidDescription;
     }
+    if (isSkinned == true && PollComputeSkinning() == Status::Pending)
+    {
+        return Status::NotReady;
+    }
     if (isSkinned == true && (mState->HasVisibilityInputs == true || mState->Reference.Get() != nullptr ||
                               CanReadSkinBuffers(mState->Device) == false))
     {
@@ -4493,10 +4504,13 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     const uint8* vertexData = hasVisibilityInputs == true ? reinterpret_cast<const uint8*>(visibilityVertices.GetData())
                                                           : reinterpret_cast<const uint8*>(vertices.GetData());
     const uint32* indexData = upload.GetDataOrNull();
-    status = rhi::CreateBuffer(mState->Device,
-                               {rhi::BufferRole::Vertex, vertexBytes},
-                               {vertexData, vertexBytes},
-                               mesh.Vertices);
+    status =
+        rhi::CreateBuffer(mState->Device,
+                          {isSkinned == true && mState->SkinPoses.HasCompute() == true ? rhi::BufferRole::StorageVertex
+                                                                                       : rhi::BufferRole::Vertex,
+                           vertexBytes},
+                          {vertexData, vertexBytes},
+                          mesh.Vertices);
     if (Accepted(status) == false)
     {
         return status;
@@ -4596,6 +4610,38 @@ Status Renderer::Release(Mesh& handle) noexcept
     handle = {};
     return Status::Ready;
 }
+Status Renderer::InitializeComputeSkinning(const rhi::RasterShaderDescription& kernel) noexcept
+{
+    if (mState.Get() == nullptr || mState->Setup != Status::Ready)
+    {
+        return Status::NotReady;
+    }
+    const Status admitted = RendererAdmission(mState->Device);
+    if (admitted != Status::Ready)
+    {
+        return admitted;
+    }
+    for (const State::MeshRecord& mesh : mState->MeshRecords)
+    {
+        if (mesh.Used == true && mesh.IsSkinned() == true)
+        {
+            return Status::InvalidState;
+        }
+    }
+    return mState->SkinPoses.InitializeCompute(mState->Device, kernel);
+}
+Status Renderer::PollComputeSkinning() noexcept
+{
+    return mState.Get() == nullptr ? Status::NotReady : mState->SkinPoses.PollCompute(mState->Device);
+}
+Status Renderer::EncodeSkinning(SkinPose pose, rhi::SurfaceHandle surface) noexcept
+{
+    if (mState.Get() == nullptr || Access::Owner(pose) != mState->Owner)
+    {
+        return Status::InvalidHandle;
+    }
+    return mState->SkinPoses.Encode(mState->Device, surface, {Access::Slot(pose), Access::Generation(pose)});
+}
 Status Renderer::CreateSkinPose(Mesh mesh, const SkinPoseDescription& description, SkinPose& outPose) noexcept
 {
     if (mState.Get() == nullptr || mState->Setup != Status::Ready)
@@ -4621,6 +4667,16 @@ Status Renderer::CreateSkinPose(Mesh mesh, const SkinPoseDescription& descriptio
     {
         return Status::InvalidDescription;
     }
+    const SkinPose previous = description.PreviousPose;
+    const bool hasPrevious = Access::Owner(previous) != 0;
+    if (hasPrevious == true && Access::Owner(previous) != mState->Owner)
+    {
+        return Status::InvalidHandle;
+    }
+    if (mState->SkinPoses.HasCompute() == true ? description.PreviousPalette.IsEmpty() == false : hasPrevious == true)
+    {
+        return Status::InvalidDescription;
+    }
     const internal::SkinPoseMesh source
     {
         .Slot = Access::Slot(mesh),
@@ -4628,6 +4684,10 @@ Status Renderer::CreateSkinPose(Mesh mesh, const SkinPoseDescription& descriptio
         .Influences = record.Influences,
         .InfluenceBytes = record.VertexCount * sizeof(internal::SkinInfluenceRecord),
         .EntryBounds = record.SkinBounds.AsView(),
+        .Vertices = record.Vertices,
+        .VertexBytes = record.VertexCount * sizeof(Vertex),
+        .Previous = {Access::Slot(previous), Access::Generation(previous)},
+        .HasPrevious = hasPrevious,
     };
     internal::SkinPoseIdentity identity;
     const Status created = mState->SkinPoses.Create(mState->Device, source, description, identity);
@@ -4668,7 +4728,8 @@ Status Renderer::State::AdmitSkinnedItem(const SceneItem& item, Item& inoutItem)
         return Status::InvalidDescription;
     }
     // A mismatch would draw the bind pose or read a missing palette.
-    if (isSkinned != hasSkinnedProgram)
+    if ((isSkinned == true && SkinPoses.HasCompute() == false) != hasSkinnedProgram ||
+        (isSkinned == true && inoutItem.MaterialSlot == NO_MATERIAL))
     {
         return Status::InvalidDescription;
     }
@@ -4710,8 +4771,8 @@ Status Renderer::State::AdmitSkinnedItem(const SceneItem& item, Item& inoutItem)
         return Status::Ready;
     }
     const MaterialRecord& material = Materials[inoutItem.MaterialSlot];
-    if (item.Pass != Layer::Opaque || item.FoliageOrNull.Get() != nullptr || material.HasBake == true ||
-        material.ClearGlassIndex > 0 || material.IsRasterWater == true)
+    if (material.Lit == false || item.Pass != Layer::Opaque || item.FoliageOrNull.Get() != nullptr ||
+        material.HasBake == true || material.ClearGlassIndex > 0 || material.IsRasterWater == true)
     {
         return Status::Unsupported;
     }
@@ -4720,6 +4781,10 @@ Status Renderer::State::AdmitSkinnedItem(const SceneItem& item, Item& inoutItem)
 }
 Status Renderer::State::CreateSkinBindings(Item& inoutItem) noexcept
 {
+    if (SkinPoses.HasCompute() == true)
+    {
+        return Status::Ready;
+    }
     const StaticArray<usize, ITEM_LEVEL_COUNT> meshes{inoutItem.MeshSlot, Access::Slot(inoutItem.Input.LodGeometry)};
     for (usize level = 0; level < ITEM_LEVEL_COUNT; ++level)
     {
@@ -5958,7 +6023,7 @@ Status Renderer::GetStatus(PreparedView handle) const noexcept
     }
     for (usize i = 0; i < view->DrawCount; ++i)
     {
-        if (view->Packets[i].SkinPoseSlot != NO_SKIN_POSE)
+        if (view->Packets[i].SkinPoseSlot != NO_SKIN_POSE && mState->SkinPoses.HasCompute() == false)
         {
             const Status ready = rhi::GetStatus(mState->Device, view->Packets[i].SkinBindings);
             if (ready != Status::Ready)
@@ -5997,6 +6062,10 @@ Status Renderer::InitializeMotion(const rhi::RasterShaderDescription& rigidVerte
     {
         return ready;
     }
+    if (skinnedVertexOrNull != nullptr && PollComputeSkinning() == Status::Pending)
+    {
+        return Status::NotReady;
+    }
     if (capabilities.HdrColor == false || s.HasVisibilityInputs == true || s.IsTransparent == true ||
         (skinnedVertexOrNull != nullptr && CanReadSkinBuffers(s.Device) == false))
     {
@@ -6023,8 +6092,13 @@ Status Renderer::InitializeMotion(const rhi::RasterShaderDescription& rigidVerte
             return layout;
         }
     }
-    const Status status =
-        s.Motion.Initialize(s.Device, sizeof(Vertex), rigidVertex, skinnedVertexOrNull, fragment, skinLayout);
+    const Status status = s.Motion.Initialize(s.Device,
+                                              sizeof(Vertex),
+                                              rigidVertex,
+                                              skinnedVertexOrNull,
+                                              fragment,
+                                              skinLayout,
+                                              s.SkinPoses.HasCompute());
     if (Accepted(status) == true)
     {
         s.MotionInstances = Move(instances);
@@ -6127,10 +6201,11 @@ Status Renderer::DrawMotionView(PreparedView handle, const rhi::RasterPassDescri
         }
         const State::MeshRecord& mesh = s.MeshRecords[packet.MeshSlot];
         const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE;
-        const rhi::RasterVertexSlice slices[]{{mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
-                                              {view.MotionInstances,
-                                               packet.First * sizeof(internal::MotionInstance),
-                                               packet.Count * sizeof(internal::MotionInstance)}};
+        const rhi::RasterVertexSlice slices[]{
+            {s.GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},
+            {view.MotionInstances,
+             packet.First * sizeof(internal::MotionInstance),
+             packet.Count * sizeof(internal::MotionInstance)}};
         status = rhi::DrawIndexed(
             s.Device,
             {s.Motion.GetPipeline(isSkinned, isReverse),
@@ -6226,7 +6301,7 @@ Status Renderer::Submit(PreparedView handle, rhi::SurfaceHandle surface, rhi::Su
             }
             const auto& mesh = mState->MeshRecords[packet.MeshSlot];
             const rhi::RasterVertexSlice slices[]{
-                {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                {mState->GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},
                 {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)}};
             auto pipeline = packet.Pass == Layer::Opaque ? mState->Opaque : mState->Overlay;
             rhi::BindingSetHandle bindings = packet.UniformSlot != NO_UNIFORM
@@ -7302,8 +7377,8 @@ Status Renderer::DrawShadowAtlas(ShadowAtlas handle, uint32 reservedDraws) noexc
             const auto& mesh = s.MeshRecords[packet.MeshSlot];
             auto pipeline = s.FlatShadow;
             auto bindings = s.Bindings;
-            // Skinned casters need their program's vertex stage; its shadow fragment stores the same raster depth.
-            const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE;
+            // Computed casters use the same depth pipeline as rigid geometry.
+            const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE && s.SkinPoses.HasCompute() == false;
             if (packet.MaterialSlot != NO_MATERIAL &&
                 (isSkinned == true || s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Masked))
             {
@@ -7312,7 +7387,7 @@ Status Renderer::DrawShadowAtlas(ShadowAtlas handle, uint32 reservedDraws) noexc
                 bindings = isSkinned == true ? packet.SkinBindings : material.Bindings;
             }
             const rhi::RasterVertexSlice slices[]{
-                {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                {s.GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},
                 {view.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)}};
             status = rhi::DrawIndexed(
                 s.Device,
@@ -7454,7 +7529,8 @@ Status Renderer::prepareDeferredShadows(Snapshot snapshot,
                                              first,
                                              1,
                                              isSkinned,
-                                             item.SkinBindings[0]}) == false)
+                                             item.SkinBindings[0],
+                                             item.SkinPoseSlots[0]}) == false)
                     {
                         return Status::OutOfMemory;
                     }
@@ -7637,14 +7713,15 @@ Status Renderer::drawDeferredShadows(PreparedView frameView, internal::DeferredS
             const State::MeshRecord& mesh = s.MeshRecords[packet.MeshSlot];
             rhi::RasterPipelineHandle pipeline = s.FlatShadow;
             rhi::BindingSetHandle bindings = s.Bindings;
-            if (packet.IsMasked == true || packet.IsSkinned == true)
+            const bool hasPalette = packet.IsSkinned == true && s.SkinPoses.HasCompute() == false;
+            if (packet.IsMasked == true || hasPalette == true)
             {
                 const State::MaterialRecord& material = s.Materials[packet.MaterialSlot];
                 pipeline = s.Programs[material.ProgramSlot].ShadowPipeline;
-                bindings = packet.IsSkinned == true ? packet.SkinBindings : material.Bindings;
+                bindings = hasPalette == true ? packet.SkinBindings : material.Bindings;
             }
             const rhi::RasterVertexSlice slices[]{
-                {mesh.Vertices, 0, mesh.VertexCount * sizeof(Vertex)},
+                {s.GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},
                 {inoutAtlas.Instances, packet.First * sizeof(Instance), packet.Count * sizeof(Instance)}};
             status = rhi::DrawIndexed(
                 s.Device,

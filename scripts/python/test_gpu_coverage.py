@@ -136,6 +136,20 @@ class LogParsingTests(unittest.TestCase):
         rows, _ = rows_for(log, self.IDENTITY)
         self.assertEqual([(row.capability, row.status) for row in rows], [("inline-ray-queries", gpu_coverage.GAP)])
 
+    def test_skinning_skip_preserves_palette_coverage(self) -> None:
+        result = "1/1 Test #1: ludus_skinning_render_tests ... Passed  2.00 sec"
+        rows, _ = rows_for(result, self.IDENTITY)
+        self.assertEqual([(row.capability, row.status) for row in rows],
+                         [("portable-raster", gpu_coverage.PASSED), ("vertex-storage-buffers", gpu_coverage.PASSED),
+                          ("compute-skinning", gpu_coverage.PASSED)])
+        log = "\n".join(["    Start 1: ludus_skinning_render_tests",
+                          "1: [capability-unavailable:compute-skinning] Use Vulkan with four compute storage bindings",
+                          result])
+        rows, _ = rows_for(log, load_identity("metal_device.json"))
+        self.assertEqual([(row.capability, row.status) for row in rows],
+                         [("portable-raster", gpu_coverage.PASSED), ("vertex-storage-buffers", gpu_coverage.PASSED),
+                          ("compute-skinning", gpu_coverage.GAP)])
+
     def test_finite_slab_skin_captures_prove_compute_storage(self) -> None:
         prefix = "ludus_renderer_reference: Reference skin "
         for case in ("spreads light across a shadow edge by the normalized diffusion profile on CPU and GPU",

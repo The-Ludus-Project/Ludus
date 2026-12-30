@@ -189,7 +189,11 @@ bool WindowSession::TryOpen(const RunOptions& options) noexcept
         return false;
     }
     mHasDevice = true;
-    return mScene.TryInitialize(mDevice, mTick.Motion.GetRig(), native.Width, native.Height);
+    return mScene.TryInitialize(mDevice,
+                                mTick.Motion.GetRig(),
+                                native.Width,
+                                native.Height,
+                                options.ShouldComputeSkinning);
 }
 
 input::ActionState WindowSession::getAction(Action action) const noexcept
@@ -245,7 +249,7 @@ bool WindowSession::present() noexcept
     {
         return false;
     }
-    const bool isDrawn = mScene.TryDraw({}, mOutput);
+    const bool isDrawn = mScene.TryDraw(mSurface, {}, mOutput);
     const bool isEnded = rhi::EndFrame(mDevice) == rhi::DeviceStatus::Ready;
     (void)mScene.TryFinishFrame();
     mPresentedFrames += isDrawn == true && isEnded == true && mScene.GetPresentedTick() != 0 ? 1 : 0;
