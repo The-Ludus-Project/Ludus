@@ -146,3 +146,163 @@ TEST_CASE("Wave ownership excludes both direct-light strategies and refuses came
     bench.Light.Position.X = 1;
     CHECK(renderer::CheckOpticalOwnership(inputs, selected, camera) == OpticalOwnership::Unsupported);
 }
+
+namespace
+{
+using Model = renderer::OpticalBoundaryModel;
+using Admission = renderer::OpticalBoundaryStatus;
+constexpr uint64 GENERATION = 11;
+constexpr renderer::OpticalBoundary LINE{{testing::BENCH_FIRST_SURFACE_ID, GENERATION}, Model::AnalyticLine};
+constexpr renderer::OpticalBoundary SEGMENT{{testing::BENCH_FIRST_MESH_ID, GENERATION}, Model::MeshSegment};
+constexpr usize TRIANGLE = 3;
+
+renderer::RenderGraphSceneDescription MakeScreen(testing::DetectorBench& inoutBench, bool isFinite)
+{
+    inoutBench.Light.Kind = renderer::LightKind::Point;
+    inoutBench.Light.Position = {0, 0, 1};
+    inoutBench.Detector.Geometry = renderer::VirtualDetectorGeometry::BlockOnly;
+    if (isFinite == true)
+    {
+        inoutBench.Quads[0] = {{{0, -1, 0}, {0, 1, 0}, {1, 0, 0}, {}}};
+        inoutBench.Meshes[0].Geometry = {inoutBench.Quads[0].GetData(),
+                                         TRIANGLE,
+                                         inoutBench.QuadIndices.GetData(),
+                                         TRIANGLE};
+        inoutBench.Items[0].SourceId = SEGMENT.Owner.SourceId;
+        inoutBench.MeshCount = 1;
+    }
+    else
+    {
+        inoutBench.AddSurface(renderer::AnalyticSurfaceKind::HalfPlane, {});
+    }
+    renderer::RenderGraphSceneDescription scene = inoutBench.Describe();
+    scene.SourceGeneration = GENERATION;
+    return scene;
+}
+
+OpticalPower MeasureBound(const renderer::RenderGraphSceneDescription& scene,
+                          renderer::OpticalBoundary boundary,
+                          OpticalIntegration method,
+                          uint32 key = LUDUS_SLICE_KEY)
+{
+    OpticalPower power;
+    REQUIRE(renderer::MeasureBoundaryPower(scene, testing::BENCH_SCENE_BYTES, boundary, method, key, power) ==
+            Status::Ready);
+    return power;
+}
+} // namespace
+
+TEST_CASE("Edge ownership survives index reversal but never crosses publications or tips", "[optical-slice]")
+{
+    testing::DetectorBench bench;
+    renderer::RenderGraphSceneDescription scene = MakeScreen(bench, true);
+    REQUIRE(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::Ready);
+    const OpticalPower first = MeasureBound(scene, SEGMENT, OpticalIntegration::Midpoint);
+    bench.QuadIndices[0] = 2;
+    bench.QuadIndices[2] = 0;
+    const OpticalPower reversed = MeasureBound(scene, SEGMENT, OpticalIntegration::Midpoint);
+    CHECK(first.Mean == reversed.Mean);
+    CHECK(first.Probe.Real == reversed.Probe.Real);
+    CHECK(first.Probe.Imaginary == reversed.Probe.Imaginary);
+    renderer::OpticalBoundary stale = SEGMENT;
+    ++stale.Owner.SourceGeneration;
+    CHECK(renderer::ValidateOpticalBoundary(scene, stale) == Admission::MissingOwner);
+    CHECK(renderer::ValidateOpticalBoundary(scene, {SEGMENT.Owner, Model::FiniteTip}) == Admission::UnsupportedTip);
+    bench.Items[1] = bench.Items[0];
+    scene.Items = {bench.Items.GetData(), 2};
+    CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::MissingOwner);
+    scene.Items = {bench.Items.GetData(), 1};
+    bench.Quads[0][0].Y = -LUDUS_SLICE_HEIGHT_WORLD * 0.25F;
+    CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::UnsupportedTip);
+    bench.Quads[0][0].Y = 0;
+    CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::OutsideSegment);
+    OpticalPower preserved;
+    preserved.Mean = 1;
+    CHECK(renderer::MeasureBoundaryPower(scene,
+                                         testing::BENCH_SCENE_BYTES,
+                                         SEGMENT,
+                                         OpticalIntegration::Slice,
+                                         LUDUS_SLICE_KEY,
+                                         preserved) == Status::InvalidDescription);
+    CHECK(preserved.Mean == 1);
+    testing::DetectorBench line;
+    const renderer::RenderGraphSceneDescription infinite = MakeScreen(line, false);
+    line.Detector.CenterWorld.Y = 4;
+    CHECK(renderer::ValidateOpticalBoundary(infinite, LINE) == Admission::Ready);
+    CHECK(renderer::ValidateOpticalBoundary(infinite, SEGMENT) == Admission::MissingOwner);
+}
+
+TEST_CASE("Both edge maps replay the same proposal and coherent connection inside the segment", "[optical-slice]")
+{
+    testing::DetectorBench line;
+    testing::DetectorBench segment;
+    const renderer::RenderGraphSceneDescription infinite = MakeScreen(line, false);
+    const renderer::RenderGraphSceneDescription finite = MakeScreen(segment, true);
+    const OpticalPower reference = MeasureBound(infinite, LINE, OpticalIntegration::Midpoint);
+    constexpr float64 MATCH = 1e-10;
+    constexpr float64 QUADRATURE_ERROR = 0.005;
+    constexpr float64 STANDARD_ERRORS = 5;
+    constexpr uint32 INDEPENDENT_KEY = 4711;
+    CHECK(math::Abs(reference.Mean - reference.WithoutInterference) > QUADRATURE_ERROR);
+    for (const OpticalIntegration method :
+         {OpticalIntegration::Midpoint, OpticalIntegration::Uniform, OpticalIntegration::Slice})
+    {
+        for (const uint32 key : {LUDUS_SLICE_KEY, INDEPENDENT_KEY})
+        {
+            CAPTURE(method, key);
+            const OpticalPower unbounded = MeasureBound(infinite, LINE, method, key);
+            const OpticalPower bounded = MeasureBound(finite, SEGMENT, method, key);
+            CHECK(unbounded.Nulls == bounded.Nulls);
+            CHECK((bounded.Nulls != 0) == (method == OpticalIntegration::Slice));
+            CHECK(math::Abs(unbounded.Mean - bounded.Mean) < MATCH);
+            CHECK(math::Abs(unbounded.SecondMoment - bounded.SecondMoment) < MATCH);
+            CHECK(math::Abs(unbounded.Probe.Real - bounded.Probe.Real) < MATCH);
+            CHECK(math::Abs(unbounded.Probe.Imaginary - bounded.Probe.Imaginary) < MATCH);
+            CHECK(math::Abs(unbounded.WithoutInterference - bounded.WithoutInterference) < MATCH);
+            const float64 error =
+                math::Sqrt((bounded.SecondMoment - bounded.Mean * bounded.Mean) / (LUDUS_SLICE_DRAWS - 1));
+            CAPTURE(bounded.Mean, reference.Mean, error);
+            CHECK(math::Abs(bounded.Mean - reference.Mean) <= QUADRATURE_ERROR + STANDARD_ERRORS * error);
+        }
+    }
+}
+
+TEST_CASE("Excluding a Field from diffraction keeps incident and outgoing shadows", "[optical-slice]")
+{
+    for (const bool isFinite : {false, true})
+    {
+        testing::DetectorBench bench;
+        renderer::RenderGraphSceneDescription scene = MakeScreen(bench, isFinite);
+        const renderer::OpticalBoundary boundary = isFinite == true ? SEGMENT : LINE;
+        renderer::BoundedField field;
+        field.SourceId = 4711;
+        field.HalfExtent = {0.125F, 0.125F, 0.01F};
+        field.FieldToWorld.Translation.Z = 0.5F;
+        scene.Inputs.Fields = {&field, 1};
+        const Admission missing = renderer::ValidateOpticalBoundary(scene, boundary);
+        REQUIRE(missing == Admission::MissingFieldBoundary);
+        CHECK(renderer::DescribeOpticalBoundary(missing).find("Field -> enumerate edges") != std::string_view::npos);
+        const renderer::BoundedFieldRay ray{{0, 0, 0}, {0, 0, 1}, 0, 1};
+        REQUIRE(renderer::TestBoundedFieldVisibility(scene.Inputs.Fields, ray) == renderer::BoundedFieldStatus::Hit);
+        field.IsBoundaryExcluded = true;
+        REQUIRE(renderer::TestBoundedFieldVisibility(scene.Inputs.Fields, ray) == renderer::BoundedFieldStatus::Hit);
+        REQUIRE(renderer::ValidateOpticalBoundary(scene, boundary) == Admission::Ready);
+        CHECK(renderer::ValidateOpticalSlice(scene.Inputs) == OpticalSliceStatus::UnsupportedDomain);
+        CHECK(MeasureBound(scene, boundary, OpticalIntegration::Midpoint).Mean == 0);
+        field.FieldToWorld.Translation.Z = -0.5F;
+        CHECK(MeasureBound(scene, boundary, OpticalIntegration::Midpoint).Mean == 0);
+        // Midpoint draw zero is lit. Clip only one edge leg at a time, leaving its direct ray clear.
+        field.HalfExtent.X = 0.002F;
+        for (const math::Vector3 centerWorld : {math::Vector3{0, 0, -0.5F}, math::Vector3{-0.03125F, 0, 0.5F}})
+        {
+            field.FieldToWorld.Translation = centerWorld;
+            const OpticalPower direct = MeasureBound(scene, boundary, OpticalIntegration::Midpoint);
+            CHECK(direct.Probe.Real == 1);
+            CHECK(direct.Probe.Imaginary == 0);
+        }
+        field.FieldToWorld.Translation.X = 1;
+        const OpticalPower clear = MeasureBound(scene, boundary, OpticalIntegration::Midpoint);
+        CHECK(clear.Mean > 0);
+        CHECK(math::Abs(clear.Probe.Imaginary) > 0);
+    }
+}

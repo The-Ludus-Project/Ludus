@@ -13,6 +13,8 @@ float32x3 ResolveDetectorCell(in SceneContext scene, in RayLaunch launch, inout 
         SceneDetectorCellSum sum = 0;
         sum.Status = SceneDetectorStatus::Measured;
         sum.PowerSamples = LUDUS_SLICE_DRAWS;
+        float32 secondMoment = 0;
+        float32 withoutInterference = 0;
         for (uint32 index = 0; index < LUDUS_SLICE_DRAWS; ++index)
         {
             DetectorSampleRecord draw = resources.Samples.Load(launch.WorkItemIndex * LUDUS_SLICE_DRAWS + index);
@@ -24,13 +26,23 @@ float32x3 ResolveDetectorCell(in SceneContext scene, in RayLaunch launch, inout 
                     sum.Status = status;
                     break;
                 }
-                sum.Power += asfloat(draw.Fields.x);
+                float32 power = asfloat(draw.Fields.x);
+                sum.Power += power;
+                secondMoment += power * power;
+                withoutInterference += asfloat(draw.Fields.w);
+                if (index == 0)
+                {
+                    // The field of one coherent point, never a sum over the incoherent source.
+                    sum.CenterFields.xy = asfloat(draw.Fields.yz);
+                }
             }
         }
         SceneDetectorCell cell = FinishSceneDetectorCell(scene, detector, 0, sum);
         record.Field = cell.Field;
         record.PositionWorld = cell.PositionWorld;
+        // This project uses the spare pair for the second moment and the no-interference control.
         record.Diffracted = cell.Diffracted;
+        record.Diffracted.xy = asuint(float32x2(secondMoment, withoutInterference) / float32(LUDUS_SLICE_DRAWS));
     }
     resources.Cells.Store(launch.WorkItemIndex, record);
     return float32x3(0.0);

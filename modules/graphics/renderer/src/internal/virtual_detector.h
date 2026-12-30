@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
+#include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/virtual_detector.hpp>
 
 #include "wave_edge_diffraction.h"
@@ -19,6 +20,9 @@ struct DetectorScene final
     VirtualDetector Detector{};
     VirtualDetectorSource Source{};
     uint32 EdgeMask = ~uint32{0};
+    // Only the opt-in slice estimator admits fields and a selected finite edge.
+    BorrowedView<const BoundedField> Fields{};
+    const UtdEdge* SegmentOrNull = nullptr;
 };
 struct DetectorSample final
 {

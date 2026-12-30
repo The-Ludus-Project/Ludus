@@ -1754,6 +1754,11 @@ extern slang
                                                   inout RayQueryContext queries,
                                                   in SceneDetector detector,
                                                   in float32x3 receiverWorld);
+    /// One host-validated optical boundary at the detector centre. Submit the analytic line (zero length)
+    /// or the mesh edge from its lower endpoint with positive length and unit tangent. The Field boundary
+    /// exclusion never removes Field visibility. The caller must first pass ValidateOpticalBoundary.
+    SceneDetectorSample MeasureSceneBoundaryPoint(in SceneContext scene, inout RayQueryContext queries,
+                                                  in SceneDetector detector, in SceneScreenEdge boundary);
     /// Apply the detector response to a point estimate before AddSceneDetectorSample.
     void ApplySceneDetectorResponse(in SceneDetector detector, in uint32 cellIndex, in uint32 cellSample,
                                     inout SceneDetectorSample inoutSample);

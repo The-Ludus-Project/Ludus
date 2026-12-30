@@ -147,6 +147,19 @@ Status TestGeometry(const DetectorScene& scene, const DetectorSegment& segment, 
                                                        {},
                                                        isClear);
     outIsBlocked = isClear == false;
+    if (status == Status::Ready && isClear == true && scene.Fields.IsEmpty() == false)
+    {
+        const BoundedFieldStatus visibility = TestBoundedFieldVisibility(scene.Fields,
+                                                                         {segment.BeginWorld,
+                                                                          segment.DirectionWorld,
+                                                                          segment.MarginWorld,
+                                                                          segment.DistanceWorld - segment.MarginWorld});
+        if (visibility != BoundedFieldStatus::Miss && visibility != BoundedFieldStatus::Hit)
+        {
+            return Status::InvalidDescription;
+        }
+        outIsBlocked = visibility == BoundedFieldStatus::Hit;
+    }
     return status;
 }
 DetectorSample MakeUnresolved(VirtualDetectorStatus status) noexcept
@@ -167,7 +180,8 @@ VirtualDetectorStatus AddEdgeField(const DetectorScene& scene,
     const VirtualDetectorSource& source = scene.Source;
     const math::Vector3d sourceWorld = GetSourceVector(source);
     const float64 wavelengthWorld = static_cast<float64>(scene.Detector.WavelengthWorld);
-    const internal::UtdEdge utdEdge = internal::MakeScreenEdge(edge);
+    const internal::UtdEdge utdEdge =
+        scene.SegmentOrNull == nullptr ? internal::MakeScreenEdge(edge) : *scene.SegmentOrNull;
     const internal::UtdEdgeField field =
         source.IsPlaneWave == true
             ? internal::EvaluateUtdPlaneWaveEdgeField(utdEdge, {sourceWorld}, receiverWorld, wavelengthWorld)
@@ -247,6 +261,16 @@ MeasurePoint(const DetectorScene& scene, math::Vector3d receiverWorld, DetectorP
                   source.IsPlaneWave == true ? 0 : MeasureCoordinateScale(GetSourceVector(source)));
     DetectorSample result;
     result.IsDirectVisible = true;
+    if (scene.SegmentOrNull != nullptr)
+    {
+        // The sole triangle remains in the visibility hierarchy. Neither leg includes its starting point.
+        const VirtualDetectorStatus status =
+            AddEdgeField(scene, {}, receiverWorld, result, true, result.IsDirectVisible, pathsOrNull);
+        if (status != VirtualDetectorStatus::Measured)
+        {
+            return MakeUnresolved(status);
+        }
+    }
     uint32 edgeMask = scene.EdgeMask;
     for (uint32 index = 0; index < scene.Surfaces.GetSize(); ++index)
     {

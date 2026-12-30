@@ -32,11 +32,11 @@ float64 SampleCoordinate(OpticalSliceSeed seed, uint16 dimension) noexcept
     return static_cast<float64>(math::SampleFloat01({seed.Key}, {0, seed.Index, dimension}));
 }
 
-OpticalSliceDraw MakeDraw(OpticalIntegration method, uint32 index) noexcept
+OpticalSliceDraw MakeDraw(OpticalIntegration method, uint32 index, uint32 key) noexcept
 {
     if (method == OpticalIntegration::Slice)
     {
-        return DrawOpticalSlice({ .Index = index });
+        return DrawOpticalSlice({key, index});
     }
     math::Vector2d point;
     if (method == OpticalIntegration::Midpoint)
@@ -49,7 +49,7 @@ OpticalSliceDraw MakeDraw(OpticalIntegration method, uint32 index) noexcept
         // Disjoint dimensions from the slice proposal.
         constexpr uint16 UNIFORM_X = LUDUS_SLICE_UNIFORM_X;
         constexpr uint16 UNIFORM_Y = LUDUS_SLICE_UNIFORM_Y;
-        point = {SampleCoordinate({ .Index = index }, UNIFORM_X), SampleCoordinate({ .Index = index }, UNIFORM_Y)};
+        point = {SampleCoordinate({key, index}, UNIFORM_X), SampleCoordinate({key, index}, UNIFORM_Y)};
     }
     OpticalSliceDraw draw;
     draw.Status = OpticalSliceStatus::Sample;
@@ -57,15 +57,13 @@ OpticalSliceDraw MakeDraw(OpticalIntegration method, uint32 index) noexcept
     draw.Density = 1 / AREA;
     return draw;
 }
-} // namespace
-
-OpticalSliceStatus ValidateOpticalSlice(const SceneShaderInputs& inputs) noexcept
+bool IsSliceDomainValid(const SceneShaderInputs& inputs) noexcept
 {
     if (inputs.DetectorOrNull == nullptr ||
         ValidateVirtualDetector(*inputs.DetectorOrNull) != VirtualDetectorError::None ||
         inputs.Lights.IsValid() == false || inputs.AnalyticSurfaces.IsValid() == false)
     {
-        return OpticalSliceStatus::UnsupportedDomain;
+        return false;
     }
     const VirtualDetectorSource source = ResolveVirtualDetectorSource(inputs);
     const VirtualDetector& detector = *inputs.DetectorOrNull;
@@ -73,6 +71,209 @@ OpticalSliceStatus ValidateOpticalSlice(const SceneShaderInputs& inputs) noexcep
     if (source.Status != VirtualDetectorStatus::Measured || source.IsPlaneWave == true || source.LightId == 0 ||
         math::IsFinite(center) == false || center.X != 0 || math::Abs(center.Y) > MAX_VIRTUAL_DETECTOR_COORDINATE ||
         center.Z <= 0 || detector.CenterWorld.X != 0 || detector.CenterWorld.Z >= 0 || detector.FootprintSamples != 1)
+    {
+        return false;
+    }
+    return true;
+}
+
+using Admission = OpticalBoundaryStatus;
+struct Connection final
+{
+    VirtualDetectorSource Source{};
+    internal::UtdEdge Edge{};
+};
+
+Admission
+BindSegment(const RenderGraphSceneDescription& scene, OpticalIdentity owner, Connection& inoutConnection) noexcept
+{
+    if (scene.Items.GetSize() != 1 || scene.Items[0].SourceId != owner.SourceId ||
+        scene.Items[0].IsIntentionallyExcluded == true)
+    {
+        return Admission::MissingOwner;
+    }
+    const RenderGraphItem& item = scene.Items[0];
+    if (scene.Inputs.AnalyticSurfaces.IsEmpty() == false || item.Coverage != RenderGraphMaterial::Opaque ||
+        item.MeshIndex >= scene.Meshes.GetSize() || scene.Meshes[item.MeshIndex].Layout != RenderGraphLayout::Static)
+    {
+        return Admission::MissingMapping;
+    }
+    const MeshDescription& mesh = scene.Meshes[item.MeshIndex].Geometry;
+    constexpr usize CORNERS = 3;
+    if (mesh.IndexCount != CORNERS || mesh.Indices == nullptr || mesh.Positions == nullptr)
+    {
+        return Admission::MissingMapping;
+    }
+    math::Vector3d lowerWorld{};
+    math::Vector3d upperWorld{};
+    math::Vector3d oppositeWorld{};
+    usize aligned = 0;
+    for (usize corner = 0; corner < CORNERS; ++corner)
+    {
+        const uint32 vertex = mesh.Indices[corner];
+        if (vertex >= mesh.VertexCount)
+        {
+            return Admission::InvalidScene;
+        }
+        const math::Vector3 positionWorld = math::TransformPoint(item.MeshToWorld, mesh.Positions[vertex]);
+        if (math::IsFinite(positionWorld) == false || positionWorld.Z != 0)
+        {
+            return Admission::MissingMapping;
+        }
+        const math::Vector3d pointWorld{static_cast<float64>(positionWorld.X),
+                                        static_cast<float64>(positionWorld.Y),
+                                        0};
+        if (pointWorld.X != 0)
+        {
+            oppositeWorld = pointWorld;
+        }
+        else if (aligned++ == 0)
+        {
+            lowerWorld = pointWorld;
+        }
+        else if (pointWorld.Y < lowerWorld.Y)
+        {
+            upperWorld = lowerWorld;
+            lowerWorld = pointWorld;
+        }
+        else
+        {
+            upperWorld = pointWorld;
+        }
+    }
+    if (aligned != 2 ||
+        internal::TryMakeUtdEdge(lowerWorld, upperWorld, oppositeWorld, {}, 1, inoutConnection.Edge) == false)
+    {
+        return Admission::MissingMapping;
+    }
+    // The stationary height is a convex combination of the two heights, weighted by transverse distances.
+    // Its extrema occur at the source's top or bottom and either zero or maximum transverse offset.
+    const math::Vector3 light = inoutConnection.Source.PositionOrDirectionWorld;
+    const math::Vector3 receiver = scene.Inputs.DetectorOrNull->CenterWorld;
+    const float64 receiverDistance = -static_cast<float64>(receiver.Z);
+    const float64 lightDistance = static_cast<float64>(light.Z);
+    const float64 fraction = receiverDistance / (receiverDistance + lightDistance);
+    const float64 alongFace = HALF_WIDTH * fraction / math::Abs(oppositeWorld.X);
+    if (alongFace >= 1)
+    {
+        return Admission::OutsideSegment;
+    }
+    for (const float64 offset : {-HEIGHT * 0.5, HEIGHT * 0.5})
+    {
+        const float64 height = static_cast<float64>(light.Y) + offset;
+        for (const float64 distance :
+             {lightDistance, math::Sqrt(lightDistance * lightDistance + HALF_WIDTH * HALF_WIDTH)})
+        {
+            const float64 stationary = (height * receiverDistance + static_cast<float64>(receiver.Y) * distance) /
+                                       (receiverDistance + distance);
+            if (stationary == lowerWorld.Y || stationary == upperWorld.Y)
+            {
+                return Admission::UnsupportedTip;
+            }
+            if (stationary < lowerWorld.Y || stationary > upperWorld.Y)
+            {
+                return Admission::OutsideSegment;
+            }
+        }
+        // The opaque part of every straight crossing must also lie strictly inside this triangle.
+        const float64 crossing = height * fraction + static_cast<float64>(receiver.Y) * (1 - fraction);
+        if (crossing <= lowerWorld.Y * (1 - alongFace) + oppositeWorld.Y * alongFace ||
+            crossing >= upperWorld.Y * (1 - alongFace) + oppositeWorld.Y * alongFace)
+        {
+            return Admission::OutsideSegment;
+        }
+    }
+    return Admission::Ready;
+}
+
+Admission
+BindBoundary(const RenderGraphSceneDescription& scene, OpticalBoundary boundary, Connection& outConnection) noexcept
+{
+    const SceneShaderInputs& inputs = scene.Inputs;
+    if (boundary.Model == OpticalBoundaryModel::FiniteTip)
+    {
+        return Admission::UnsupportedTip;
+    }
+    if (boundary.Owner.SourceId == 0 || boundary.Owner.SourceGeneration == 0 ||
+        boundary.Owner.SourceGeneration != scene.SourceGeneration)
+    {
+        return Admission::MissingOwner;
+    }
+    if (inputs.Fields.IsValid() == false || inputs.Fields.GetSize() > MAX_BOUNDED_FIELDS ||
+        scene.Meshes.IsValid() == false || scene.Items.IsValid() == false || inputs.DetectorOrNull == nullptr ||
+        inputs.DetectorOrNull->Geometry != VirtualDetectorGeometry::BlockOnly)
+    {
+        return Admission::InvalidScene;
+    }
+    for (const BoundedField& field : inputs.Fields)
+    {
+        if (IsBoundedFieldValid(field) == false)
+        {
+            return Admission::InvalidScene;
+        }
+        if (field.IsBoundaryExcluded == false)
+        {
+            return Admission::MissingFieldBoundary;
+        }
+    }
+    // Only source resolution uses the built-in detector's restricted view. Every visibility query keeps Fields.
+    SceneShaderInputs lighting = inputs;
+    lighting.Fields = {};
+    if (IsSliceDomainValid(lighting) == false)
+    {
+        return Admission::InvalidScene;
+    }
+    outConnection.Source = ResolveVirtualDetectorSource(lighting);
+    if (boundary.Model == OpticalBoundaryModel::MeshSegment)
+    {
+        return BindSegment(scene, boundary.Owner, outConnection);
+    }
+    if (boundary.Model != OpticalBoundaryModel::AnalyticLine)
+    {
+        return Admission::MissingMapping;
+    }
+    WorldKnifeEdge line;
+    if (TryGetWorldKnifeEdge(scene, boundary.Owner, line) == false)
+    {
+        return Admission::MissingOwner;
+    }
+    return ValidateOpticalSlice(lighting) == OpticalSliceStatus::Sample ? Admission::Ready : Admission::MissingMapping;
+}
+} // namespace
+
+OpticalBoundaryStatus ValidateOpticalBoundary(const RenderGraphSceneDescription& scene,
+                                              OpticalBoundary boundary) noexcept
+{
+    Connection connection;
+    return BindBoundary(scene, boundary, connection);
+}
+
+std::string_view DescribeOpticalBoundary(OpticalBoundaryStatus status) noexcept
+{
+    switch (status)
+    {
+        case Admission::Ready:
+            return {};
+        case Admission::MissingFieldBoundary:
+            return "Bench / Optical / Connections -> boundary -> Field -> enumerate edges. Bind a compatible feature "
+                   "model or explicitly exclude Field from boundary candidates only. Keep Field blocking both legs.";
+        case Admission::MissingOwner:
+            return "Choose a unique active edge owner from the current World generation.";
+        case Admission::MissingMapping:
+            return "Bind the aligned analytic half-plane or a single opaque triangle with an aligned exterior edge.";
+        case Admission::OutsideSegment:
+            return "Connection support extends beyond the segment or face. Move the source or enlarge the screen.";
+        case Admission::UnsupportedTip:
+            return "Finite-tip diffraction is unsupported. Keep every stationary point strictly inside the segment.";
+        case Admission::InvalidScene:
+            return "Use a valid point source, aligned detector and block-only geometry.";
+    }
+    return "Unknown optical boundary status.";
+}
+
+OpticalSliceStatus ValidateOpticalSlice(const SceneShaderInputs& inputs) noexcept
+{
+    if (IsSliceDomainValid(inputs) == false)
     {
         return OpticalSliceStatus::UnsupportedDomain;
     }
@@ -141,14 +342,17 @@ float64 EvaluateOpticalSliceDensity(math::Vector2d offsetWorld) noexcept
     return (1 - radius * 0.5) / AREA;
 }
 
-Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
+namespace
+{
+Status IntegrateConnection(const RenderGraphSceneDescription& scene,
                            usize byteBudget,
                            OpticalIntegration method,
+                           uint32 key,
+                           const Connection& connection,
                            OpticalPower& outPower) noexcept
 {
-    if (ValidateOpticalSlice(scene.Inputs) != OpticalSliceStatus::Sample ||
-        (method != OpticalIntegration::Midpoint && method != OpticalIntegration::Slice &&
-         method != OpticalIntegration::Uniform))
+    if (method != OpticalIntegration::Midpoint && method != OpticalIntegration::Slice &&
+        method != OpticalIntegration::Uniform)
     {
         return Status::InvalidDescription;
     }
@@ -167,7 +371,9 @@ Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
         .MeshesOrNull = &job->Scene,
         .Surfaces = scene.Inputs.AnalyticSurfaces,
         .Detector = *scene.Inputs.DetectorOrNull,
-        .Source = ResolveVirtualDetectorSource(scene.Inputs),
+        .Source = connection.Source,
+        .Fields = scene.Inputs.Fields,
+        .SegmentOrNull = connection.Edge.FaceCount == 0 ? nullptr : &connection.Edge,
     };
     const math::Vector3 center = bench.Detector.CenterWorld;
     const math::Vector3d receiverWorld{static_cast<float64>(center.X),
@@ -177,7 +383,7 @@ Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
     OpticalPower result;
     for (uint32 index = 0; index < LUDUS_SLICE_DRAWS; ++index)
     {
-        const OpticalSliceDraw draw = MakeDraw(method, index);
+        const OpticalSliceDraw draw = MakeDraw(method, index, key);
         if (draw.Status == OpticalSliceStatus::Null)
         {
             ++result.Nulls;
@@ -193,6 +399,10 @@ Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
         if (sample.Status != VirtualDetectorStatus::Measured)
         {
             return Status::InvalidDescription;
+        }
+        if (index == 0)
+        {
+            result.Probe = sample.Field;
         }
         const float64 weight = 1 / (AREA * draw.Density);
         const WaveField field = sample.Field;
@@ -213,6 +423,36 @@ Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
     }
     outPower = result;
     return Status::Ready;
+}
+
+} // namespace
+
+Status MeasureOpticalPower(const RenderGraphSceneDescription& scene,
+                           usize byteBudget,
+                           OpticalIntegration method,
+                           OpticalPower& outPower) noexcept
+{
+    if (ValidateOpticalSlice(scene.Inputs) != OpticalSliceStatus::Sample)
+    {
+        return Status::InvalidDescription;
+    }
+    const Connection connection{ .Source = ResolveVirtualDetectorSource(scene.Inputs) };
+    return IntegrateConnection(scene, byteBudget, method, LUDUS_SLICE_KEY, connection, outPower);
+}
+
+Status MeasureBoundaryPower(const RenderGraphSceneDescription& scene,
+                            usize byteBudget,
+                            OpticalBoundary boundary,
+                            OpticalIntegration method,
+                            uint32 key,
+                            OpticalPower& outPower) noexcept
+{
+    Connection connection;
+    if (BindBoundary(scene, boundary, connection) != Admission::Ready)
+    {
+        return Status::InvalidDescription;
+    }
+    return IntegrateConnection(scene, byteBudget, method, key, connection, outPower);
 }
 
 OpticalOwnership

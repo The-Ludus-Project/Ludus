@@ -46,6 +46,21 @@ set(slice_staged "${CMAKE_CURRENT_BINARY_DIR}/optical_slice")
 file(COPY "${diffraction_template}/" DESTINATION "${slice_staged}" PATTERN "*.in" EXCLUDE
     PATTERN "measure.lusl" EXCLUDE PATTERN "resolve.lusl" EXCLUDE)
 configure_file("${diffraction_template}/main.lushader.json.in" "${slice_staged}/main.lushader.json" @ONLY)
+# The boundary selection is independent of visibility. Both query collections retain the Field provider.
+file(READ "${slice_staged}/main.lushader.json" slice_manifest)
+string(JSON slice_manifest SET "${slice_manifest}" version 2)
+string(JSON slice_manifest SET "${slice_manifest}" operations [[
+    [{"id":"Closest","role":"surface","version":2,"cardinality":"Collection",
+      "providers":["TriangleBvh","Analytic","Field"],"reducer":"NearestSurface"},
+     {"id":"Visibility","role":"blocker","version":2,"cardinality":"Collection",
+      "providers":["TriangleBvh","Analytic","Field"],"reducer":"AnyBlocker"}]
+]])
+string(JSON slice_count LENGTH "${slice_manifest}" techniques)
+math(EXPR slice_ray "${slice_count} - 1")
+string(JSON slice_manifest SET "${slice_manifest}" techniques ${slice_ray} scene_interface query_collections
+    [[{"surface":"Closest","blocker":"Visibility"}]])
+string(JSON slice_manifest REMOVE "${slice_manifest}" techniques ${slice_ray} scene_interface scene_query_providers)
+file(WRITE "${slice_staged}/main.lushader.json" "${slice_manifest}")
 foreach(kernel IN ITEMS measure resolve)
     configure_file("optical_slice/${kernel}.lusl" "${slice_staged}/main_shaders/${kernel}.lusl" COPYONLY)
 endforeach()
