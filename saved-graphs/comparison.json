@@ -1,0 +1,122 @@
+{
+    "baseline": {
+        "kind": "image",
+        "source": "Original.png",
+        "state": "complete"
+    },
+    "candidates": [
+        {
+            "difference": "Green-difference.png",
+            "graphFolder": "graphs/Green",
+            "image": "Green.png",
+            "label": "graphs/Green/main.lurender.json#Default · Final output",
+            "metrics": {
+                "comparedPixels": 6144,
+                "height": 64,
+                "maximumAbsoluteError": 0.8156862705945969,
+                "meanAbsoluteError": 0.022657951960961025,
+                "meanSignedLuminanceError": 0.01708183065056801,
+                "minimumImageSamples": 1,
+                "minimumReferenceSamples": 1,
+                "peakSignalToNoiseRatio": 17.33256195878805,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.1359477117657667,
+                "space": "display",
+                "targetReferenceSamples": 1,
+                "totalPixels": 6144,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.041666666666666664,
+                "width": 96
+            },
+            "mode": "display_frame",
+            "state": "complete"
+        },
+        {
+            "difference": "Blue-difference.png",
+            "graphFolder": "graphs/Blue",
+            "image": "Blue.png",
+            "label": "graphs/Blue/main.lurender.json#Default · Final output",
+            "metrics": {
+                "comparedPixels": 6144,
+                "height": 64,
+                "maximumAbsoluteError": 0.8156862705945969,
+                "meanAbsoluteError": 0.022657951960961025,
+                "meanSignedLuminanceError": -0.004771765321493149,
+                "minimumImageSamples": 1,
+                "minimumReferenceSamples": 1,
+                "peakSignalToNoiseRatio": 17.33256195878805,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.1359477117657667,
+                "space": "display",
+                "targetReferenceSamples": 1,
+                "totalPixels": 6144,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.041666666666666664,
+                "width": 96
+            },
+            "mode": "display_frame",
+            "state": "complete"
+        }
+    ],
+    "height": 64,
+    "results": [
+        {
+            "difference": "Green-difference.png",
+            "graphFolder": "graphs/Green",
+            "image": "Green.png",
+            "label": "graphs/Green/main.lurender.json#Default · Final output",
+            "metrics": {
+                "comparedPixels": 6144,
+                "height": 64,
+                "maximumAbsoluteError": 0.8156862705945969,
+                "meanAbsoluteError": 0.022657951960961025,
+                "meanSignedLuminanceError": 0.01708183065056801,
+                "minimumImageSamples": 1,
+                "minimumReferenceSamples": 1,
+                "peakSignalToNoiseRatio": 17.33256195878805,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.1359477117657667,
+                "space": "display",
+                "targetReferenceSamples": 1,
+                "totalPixels": 6144,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.041666666666666664,
+                "width": 96
+            },
+            "mode": "display_frame",
+            "state": "complete"
+        },
+        {
+            "difference": "Blue-difference.png",
+            "graphFolder": "graphs/Blue",
+            "image": "Blue.png",
+            "label": "graphs/Blue/main.lurender.json#Default · Final output",
+            "metrics": {
+                "comparedPixels": 6144,
+                "height": 64,
+                "maximumAbsoluteError": 0.8156862705945969,
+                "meanAbsoluteError": 0.022657951960961025,
+                "meanSignedLuminanceError": -0.004771765321493149,
+                "minimumImageSamples": 1,
+                "minimumReferenceSamples": 1,
+                "peakSignalToNoiseRatio": 17.33256195878805,
+                "referenceComplete": true,
+                "referenceFailed": false,
+                "rootMeanSquareError": 0.1359477117657667,
+                "space": "display",
+                "targetReferenceSamples": 1,
+                "totalPixels": 6144,
+                "visibleDisplayErrorThreshold": 0.05,
+                "visiblyDifferentFraction": 0.041666666666666664,
+                "width": 96
+            },
+            "mode": "display_frame",
+            "state": "complete"
+        }
+    ],
+    "state": "finished",
+    "width": 96
+}
