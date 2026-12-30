@@ -109,6 +109,7 @@ struct RenderGraphPreviewSource final
     QString RootFile{};           ///< Package-relative root graph that was cooked.
     GraphEditTrace EditTrace{};
     foundation::uint64 SourceRevision = 0; ///< Document revision captured by the build; 0 when unverified.
+    QString ProjectGraphPath{}; ///< Project-relative package root for display, independent of the build identity.
 };
 
 /// Immutable metadata carried with a completed image until the viewport accepts that image.
@@ -122,7 +123,8 @@ struct GraphFrameOrigin final
     QString Configuration;
     QString Output;
     QByteArray InputIdentity;
-    QString TargetChoice{}; ///< World or scene and selected renderer at submission, independent of later requests.
+    QString TargetChoice{};     ///< World or scene and selected renderer at submission, independent of later requests.
+    QString ProjectGraphPath{}; ///< Project-relative root of this frame, even after another graph opens.
     graphics::renderer::DeferredLightingSource LightingSource = graphics::renderer::DeferredLightingSource::None;
 };
 

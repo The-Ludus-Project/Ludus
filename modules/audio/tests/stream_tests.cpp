@@ -16,17 +16,6 @@ namespace timing = ludus::foundation::time;
 
 namespace
 {
-// A RIFF/WAVE file whose format chunk claims 0xFFFFFFFF bytes. miniaudio before 0.11.26 converted the
-// remainder to a negative seek and parsed the same chunks forever (CVE-2026-150624). Thanks to the
-// reporter of mackron/miniaudio issue 1151, "Infinite loop in ma_dr_wav_init__internal from a 69-byte
-// WAV with a forged chunk size", for the sample: https://github.com/mackron/miniaudio/issues/1151
-constexpr uint8 FORGED_FORMAT_SIZE_WAV[] = {
-    0x52, 0x49, 0x46, 0x46, 0x24, 0x77, 0x01, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 0xFF, 0xFF,
-    0xFF, 0xFF, 0xFF, 0xFF, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x27, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x10, 0x20, 0x64, 0x61, 0x74, 0x61, 0x00, 0x56, 0x56, 0x56, 0x56,
-    0x2F, 0xFF, 0xFF, 0xFF, 0x6F, 0x2D, 0x00, 0x80, 0x58, 0xAD, 0xFF, 0xA6, 0x60, 0x04, 0x00,
-};
-
 // 192 mono frames of a constant 0.5 at 48 kHz. The padding block after STREAMINFO makes the decoder
 // walk the metadata, where miniaudio 0.11.26 probes the file size with an end-relative seek.
 constexpr uint8 CONSTANT_FLAC[] = {
@@ -129,13 +118,13 @@ TEST_CASE("A WAV with a forged format chunk size is rejected instead of hanging 
 {
     // A decoder that loops here never returns, so the regression is the CTest deadline.
     PreparedClip clip;
-    REQUIRE(clip.Decode(FORGED_FORMAT_SIZE_WAV, {}, 48000) == Status::DecodeError);
+    REQUIRE(clip.Decode(test::FORGED_FORMAT_SIZE_WAV, {}, 48000) == Status::DecodeError);
     REQUIRE(clip.Bytes() == 0);
 
     SourceInfo info;
-    REQUIRE(InspectSource(FORGED_FORMAT_SIZE_WAV, SourceFormat::Wav, info) == Status::DecodeError);
+    REQUIRE(InspectSource(test::FORGED_FORMAT_SIZE_WAV, SourceFormat::Wav, info) == Status::DecodeError);
 
-    MemoryInput malformed(FORGED_FORMAT_SIZE_WAV);
+    MemoryInput malformed(test::FORGED_FORMAT_SIZE_WAV);
     REQUIRE(InspectSource(malformed, SourceFormat::Wav, info) == Status::DecodeError);
 
     const Array<uint8> wav = test::MakeSineWav(44100, 1, 4410, 440, 0.4);

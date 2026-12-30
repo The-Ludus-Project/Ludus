@@ -46,6 +46,17 @@ inline constexpr foundation::uint32 SCENE_UNPROVED_SHIFT = SCENE_ROLE_FLAG_SHIFT
 /// First of the Field class bits, one per role.
 inline constexpr foundation::uint32 SCENE_FIELD_CLASS_SHIFT = SCENE_UNPROVED_SHIFT + SCENE_ROLE_COUNT;
 
+/// Intent flag for a declared role whose collection filters the shared ray scene at traversal time.
+/// These positions are unproved flags in the separate service word.
+[[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetSceneCollectionBit(SceneRole role) noexcept
+{
+    return foundation::uint32{1} << (SCENE_UNPROVED_SHIFT + static_cast<foundation::uint32>(role));
+}
+/// Whether this role queries a collection, including one with no members.
+[[nodiscard]] LUDUS_INLINE constexpr bool HasSceneCollection(foundation::uint32 intent, SceneRole role) noexcept
+{
+    return (intent & GetSceneCollectionBit(role)) != 0;
+}
 /// Bit of one class in one role, shared by intent and service words.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::uint32 GetSceneClassBit(SceneRole role, SceneClass sceneClass) noexcept
 {
@@ -109,13 +120,14 @@ IsSceneClassServed(foundation::uint32 service, SceneRole role, SceneClass sceneC
     for (foundation::uint32 index = 0; index < SCENE_ROLE_COUNT; ++index)
     {
         const SceneRole role = static_cast<SceneRole>(index);
-        if (IsSceneRoleDeclared(intent, role) == false && (intent & GetSceneRoleMask(role)) != 0)
+        if (IsSceneRoleDeclared(intent, role) == false &&
+            (intent & (GetSceneRoleMask(role) | GetSceneCollectionBit(role))) != 0)
         {
             return false;
         }
     }
-    constexpr foundation::uint32 UNPROVED = ((foundation::uint32{1} << SCENE_ROLE_COUNT) - 1) << SCENE_UNPROVED_SHIFT;
-    return (intent & (UNPROVED | GetSceneClassBit(SceneRole::Boundary, SceneClass::Field))) == 0;
+    return (intent & (GetSceneCollectionBit(SceneRole::Boundary) |
+                      GetSceneClassBit(SceneRole::Boundary, SceneClass::Field))) == 0;
 }
 /// Whether a service word claims no edges of fields, and qualifies as approximate only a role it serves and as unproved
 /// only a role it does not claim to serve.

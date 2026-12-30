@@ -2918,6 +2918,22 @@ without a binding, the open graph draft. A successful GPU build is unnecessary.
 No graph file or device preference changes. The ordinary **Step** and
 **Resume** commands still use the viewport GPU.
 
+Choose **World Graph → Execution** to pause and set session controls for
+**Step on CPU…** and Reference CPU captures. Select single, explicit or
+automatic placement and serial or concurrent scheduling. List `cpu`
+first in **Allowed**. For a GPU export add a catalog entry such as
+`gpu:0`, then enter `Main/output=gpu:0` in **Pins**. Separate multiple
+pins with commas. Prefix a group name with `group:`. Host shaders need
+`cpu`. These settings leave graph and project files unchanged.
+
+**Validate only…** checks the current graph and drawable size without
+advancing the displayed frame. Inspect the last accepted pass owners,
+waits, copy routes and bytes. **Copy plan** exports the assignment and
+target requirements as JSON. Use it as
+[execution.json in the CLI](../architecture/render-graph-authoring.md#run-a-trusted-offscreen-capture)
+or choose **Replay from clipboard** at the same resolution. Validation
+checks the original devices again. Editing any field leaves replay mode.
+
 The inspector shows compilation and pass progress. **Cancel CPU step** keeps
 the prior frame and its raw values. Repeat **Step on CPU…** to advance the
 same graph's history once. A change of graph, World, camera or drawable size
@@ -6877,10 +6893,41 @@ re-tracing the scene or changing random samples.
    [#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
    separate.
 
+#### Compare an edited graph with the original
+
+**Add graph output** lists outputs of the open graph only
+([#4767](https://github.com/The-Ludus-Project/Ludus/issues/4767)). To measure two
+separate graphs, such as `graphs/Main` and an edited `graphs/MyLighting`, capture
+each one against the same reference:
+
+1. Open the World and set the camera. In Project Explorer, open the first
+   graph's `main` graph. In a [bound project](render-graph-authoring.md#choose-a-bound-viewport-graph),
+   select that graph and configuration in the World viewport too. Choose
+   **Build & Preview**. Check that **Showing** names the intended graph and
+   check [the lighting caption](render-graph-authoring.md#lighting-views)
+   before measuring a shader edit.
+2. In the viewport toolbar, choose **Reference… → Compare with…**. Keep **RT1
+   reference** as the baseline and **Viewport output** as the only output.
+   Choose **Capture**, then **Save…**. Give the capture a name that identifies
+   its graph, such as `Main`.
+3. Repeat for the edited graph, using a different capture name. Keep the
+   World, camera, capture settings, exposure, tone mapping and viewport size
+   fixed. Opening or closing **Error List** can change the framing.
+4. [Reopen both reports](#reopen-a-saved-graph-comparison). Check that the
+   reference images have the same framing, the dimensions and measurement
+   space match, and both captures are complete. If needed, check
+   `raster.package` in each report to confirm which graph ran. Compare the
+   RMSE values. Lower means closer to the reference across the whole image.
+   Inspect **Difference** to see where the lighting changed.
+
+If the values are close, repeat a capture to check how much they vary.
+
 #### Reopen a saved graph comparison
 
-Choose **Tools → Open saved comparison…** and select the `comparison.json` from
-a saved comparison results folder. Keep the manifest and its PNGs together.
+Choose **Tools → Open saved comparison…**. For one output compared with RT1,
+select `<name>.comparison.json`. Keep `<name>.png`, `<name>.raster.png` and
+`<name>.difference.png` beside it with their original names. For several outputs,
+select `comparison.json` in the saved results folder and keep its PNGs there.
 The viewer keeps the shared baseline beside the scrollable series, with every
 candidate's render, saved difference, error metrics and status in run order. A
 graph output baseline is the first row of the series, and a run without a

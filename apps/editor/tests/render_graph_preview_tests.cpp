@@ -132,6 +132,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
@@ -148,6 +149,7 @@
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QGroupBox>
@@ -2075,6 +2077,57 @@ TEST_CASE("CPU graph capture and stepping share the World without a GPU generati
     waitForStep();
     REQUIRE(preview.GetPresentedRender().Serial == 2);
     const QImage previous = preview.GetImage();
+    QAction* executionOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportExecution"));
+    QComboBox* placementOrNull = workspace.findChild<QComboBox*>(QStringLiteral("graphPlacement"));
+    QComboBox* scheduleOrNull = workspace.findChild<QComboBox*>(QStringLiteral("graphSchedule"));
+    QLineEdit* pinsOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("graphPins"));
+    QPushButton* validateOrNull = workspace.findChild<QPushButton*>(QStringLiteral("graphValidate"));
+    QPushButton* copyOrNull = workspace.findChild<QPushButton*>(QStringLiteral("graphCopyPlan"));
+    QPushButton* replayOrNull = workspace.findChild<QPushButton*>(QStringLiteral("graphReplay"));
+    QTreeWidget* planOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("graphAssignment"));
+    REQUIRE(executionOrNull != nullptr);
+    REQUIRE(placementOrNull != nullptr);
+    REQUIRE(scheduleOrNull != nullptr);
+    REQUIRE(pinsOrNull != nullptr);
+    REQUIRE(validateOrNull != nullptr);
+    REQUIRE(copyOrNull != nullptr);
+    REQUIRE(replayOrNull != nullptr);
+    REQUIRE(planOrNull != nullptr);
+    executionOrNull->trigger();
+    placementOrNull->setCurrentIndex(placementOrNull->findData(QStringLiteral("automatic")));
+    scheduleOrNull->setCurrentIndex(scheduleOrNull->findData(QStringLiteral("concurrent")));
+    pinsOrNull->setText(QStringLiteral("Main/output=cpu"));
+    ConfirmCpuSource(workspace, true);
+    validateOrNull->click();
+    waitForStep();
+    INFO(valuesOrNull->toPlainText().toStdString());
+    REQUIRE(planOrNull->topLevelItemCount() > 0);
+    REQUIRE(copyOrNull->isEnabled() == true);
+    CHECK(preview.GetPresentedRender().Serial == 2);
+    CHECK(preview.GetImage() == previous);
+    valuesOrNull->window()->resize(900, 690);
+    WriteCpuEvidence(*valuesOrNull->window(), QStringLiteral("execution.png"));
+    copyOrNull->click();
+    const QString frozen = QApplication::clipboard()->text();
+    CHECK(frozen.contains(QStringLiteral("concurrent")) == true);
+    CHECK(frozen.contains(QStringLiteral("digest")) == true);
+    pinsOrNull->setText(QStringLiteral("Main/output=gpu:999"));
+    ConfirmCpuSource(workspace, true);
+    validateOrNull->click();
+    waitForStep();
+    CHECK(valuesOrNull->toPlainText().contains(QStringLiteral("gpu:999")) == true);
+    CHECK(preview.GetImage() == previous);
+    copyOrNull->click();
+    CHECK(QApplication::clipboard()->text() == frozen);
+    replayOrNull->click();
+    REQUIRE(workspace.GetCaptureExecution().contains(QStringLiteral("digest")) == true);
+    ConfirmCpuSource(workspace, true);
+    stepOrNull->trigger();
+    waitForStep();
+    INFO(valuesOrNull->toPlainText().toStdString());
+    REQUIRE(preview.GetImage() == previous);
+    CHECK(preview.GetPresentedRender().Serial == 1);
+
     ReferenceCaptureWindow capture(&source);
     capture.SetProjectGraph(&workspace);
     QComboBox* choiceOrNull = capture.findChild<QComboBox*>(QStringLiteral("referenceSource"));
@@ -8487,33 +8540,127 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
                             TIMEOUT_MILLISECONDS) == true);
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     QProcess tracker;
+    QPixmap guideImage;
     if (shouldTrack == true)
     {
         QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
         QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
         QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
         QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
+        QLabel* instructionOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInstruction"));
+        QPushButton* movementOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerMovement"));
+        QPushButton* travelOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerTravel"));
+        QPushButton* markOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerSetMark"));
+        QPushButton* endOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerEndCheck"));
+        QPushButton* detailsOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerDetails"));
+        REQUIRE(instructionOrNull != nullptr);
+        REQUIRE(movementOrNull != nullptr);
+        REQUIRE(travelOrNull != nullptr);
+        REQUIRE(markOrNull != nullptr);
+        REQUIRE(endOrNull != nullptr);
+        REQUIRE(detailsOrNull != nullptr);
         REQUIRE(pairOrNull != nullptr);
         REQUIRE(informationOrNull != nullptr);
         REQUIRE(approveOrNull != nullptr);
         REQUIRE(calibrateOrNull != nullptr);
         pairOrNull->click();
-        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("One-use key")); },
+        QLabel* codeOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerCode"));
+        REQUIRE(codeOrNull != nullptr);
+        REQUIRE(QTest::qWaitFor([&]() { return codeOrNull->isVisible() && codeOrNull->pixmap().isNull() == false; },
                                 TIMEOUT_MILLISECONDS) == true);
-        const QString offer = informationOrNull->text();
-        const QByteArray port = offer.section(QStringLiteral("Port "), 1).section(QLatin1Char(' '), 0, 0).toUtf8();
-        const QByteArray key = offer.section(QLatin1Char(' '), -1).toUtf8();
+        QBuffer image;
+        REQUIRE(image.open(QIODevice::WriteOnly) == true);
+        REQUIRE(codeOrNull->pixmap().save(&image, "PNG") == true);
         tracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
                       {QStringLiteral("--simulate-tracker")});
         REQUIRE(tracker.waitForStarted() == true);
-        tracker.write(port + '\n' + key + '\n');
-        tracker.closeWriteChannel();
+        tracker.write(image.data().toBase64() + '\n');
         REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(codeOrNull->isVisible() == false);
+        REQUIRE(codeOrNull->pixmap().isNull() == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("2 of 4")) == true);
         approveOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("3 of 4")) == true);
+        tracker.write("start\n");
+        tracker.closeWriteChannel();
         REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("4 of 4")) == true);
         calibrateOrNull->click();
         REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("age p50/p95")); },
                                 TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Starting position set")) == true);
+        REQUIRE(informationOrNull->isVisible() == false);
+        REQUIRE(calibrateOrNull->isVisible() == false);
+        REQUIRE(movementOrNull->isVisible() == true);
+        QPushButton* resumeOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerResume"));
+        REQUIRE(resumeOrNull != nullptr);
+        const QString guideCapture = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+        if (qEnvironmentVariableIsSet("LUDUS_EDITOR_TRACKER_TIMING") == true)
+        {
+            REQUIRE(guideCapture.isEmpty() == false);
+            // Read the actual monitor's first complete window, preserving
+            // failures rather than auto-resuming into a different window.
+            constexpr int32 TIMING_TIMEOUT_MS = 60000;
+            // qWaitFor sleeps up to 10 ms between event passes. Leave the
+            // GUI dispatching pose notifications normally during measurement.
+            constexpr int32 OBSERVATION_INTERVAL_MS = 2;
+            QEventLoop events;
+            QTimer observer;
+            QObject::connect(&observer, &QTimer::timeout, &events, [&]() {
+                if (informationOrNull->text().contains(QStringLiteral("ms (300)")) == true ||
+                    resumeOrNull->isVisible() == true || tracker.state() == QProcess::NotRunning)
+                {
+                    events.quit();
+                }
+            });
+            QTimer::singleShot(TIMING_TIMEOUT_MS, &events, &QEventLoop::quit);
+            observer.start(OBSERVATION_INTERVAL_MS);
+            events.exec();
+            observer.stop();
+            INFO(informationOrNull->text().toStdString());
+            REQUIRE(tracker.state() == QProcess::Running);
+            REQUIRE(resumeOrNull->isVisible() == false);
+            REQUIRE(informationOrNull->text().contains(QStringLiteral("ms (300)")) == true);
+            QFile timing(QDir(guideCapture).filePath(QStringLiteral("timing.txt")));
+            REQUIRE(timing.open(QIODevice::WriteOnly) == true);
+            const QByteArray report = informationOrNull->text().section(QStringLiteral(" · "), 2).toUtf8();
+            REQUIRE(timing.write(report) == report.size());
+        }
+        movementOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Slide")) == true);
+        // A busy test host can exceed the freshness budget. Exercise the
+        // operator's recovery path without changing the camera time limits.
+        const bool hasAdvanced = QTest::qWaitFor(
+            [&]() {
+                if (resumeOrNull->isVisible() == true)
+                {
+                    resumeOrNull->click();
+                }
+                return instructionOrNull->text().contains(QStringLiteral("Lift"));
+            },
+            TIMEOUT_MILLISECONDS);
+        INFO(instructionOrNull->text().toStdString());
+        REQUIRE(hasAdvanced == true);
+        endOrNull->click();
+        REQUIRE(travelOrNull->isVisible() == true);
+        travelOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("50 cm")) == true);
+        REQUIRE(markOrNull->isVisible() == true);
+        if (guideCapture.isEmpty() == false)
+        {
+            QCoreApplication::processEvents();
+            guideImage = monitorOrNull->grab();
+        }
+        markOrNull->click();
+        INFO(instructionOrNull->text().toStdString());
+        REQUIRE(markOrNull->isVisible() == false);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Trip 1")) == true);
+        endOrNull->click();
+        REQUIRE(endOrNull->isVisible() == false);
+        detailsOrNull->click();
+        REQUIRE(informationOrNull->isVisible() == true);
+        detailsOrNull->click();
+        REQUIRE(informationOrNull->isVisible() == false);
     }
 #    endif
     const QImage first = imageOrNull->pixmap().toImage();
@@ -8566,6 +8713,12 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         }
         REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
         REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+        if (shouldTrack == true)
+        {
+            REQUIRE(guideImage.save(QDir(captureDirectory).filePath(QStringLiteral("guide.png"))) == true);
+        }
+#    endif
     }
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     if (shouldTrack == true)

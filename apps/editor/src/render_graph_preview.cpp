@@ -2926,6 +2926,7 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         .TargetChoice = state.Active.IsDiagnostic == true && state.TargetChoice.isEmpty() == false
                             ? state.TargetChoice + QStringLiteral(" (Force raster diagnostic)")
                             : state.TargetChoice,
+        .ProjectGraphPath = source.ProjectGraphPath,
         .LightingSource = state.LightingSource,
     };
     if (isGpuFrame == false)

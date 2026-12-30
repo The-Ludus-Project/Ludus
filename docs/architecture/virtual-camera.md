@@ -103,9 +103,10 @@ uses the same `MakeTrackingReplaySample` source as the Editor.
 
 Use an ARKit world-tracking iPad running iPadOS 17 or later and a Mac with
 the [native Editor prerequisites](../wiki/getting-started/install.md) and
-full Xcode with the iOS SDK. Both devices need the same local IPv4 network
-with peer traffic allowed. The Mac draws the shot. The iPad sends motion
-only. No viewer, video stream or recording is enabled in this version.
+full Xcode with the iOS SDK. Turn on Wi-Fi and Bluetooth on both devices.
+The tracker uses Bonjour to find the selected Mac over a local network or
+a nearby peer link. The Mac draws the shot. The iPad sends motion only.
+No viewer, video stream or recording is enabled in this version.
 
 ### Build from a fresh checkout
 
@@ -122,10 +123,13 @@ out/host-tools/venv/bin/cmake -S apps/pose_tracker -B out/tracker -G Xcode \
 open out/tracker/LudusTracker.xcodeproj
 ```
 
-In Xcode select **LudusTracker**, select your team under **Signing &
+In Xcode sign in under **Settings → Accounts**. Select **LudusTracker**,
+select your team under **Signing &
 Capabilities**, enable automatic signing and choose the physical iPad as
 the destination. Trust the Mac and enable Developer Mode on the test iPad
-if prompted. Run the app. Launch the Mac Editor with
+if prompted. Run the app. If iPadOS asks you to trust the developer,
+check your own identity under **Settings → General → VPN & Device
+Management** on the iPad before trusting it. Launch the Mac Editor with
 `./scripts/editor --preset macos-clang-development`.
 
 ### Pair, calibrate and stop
@@ -135,54 +139,109 @@ if prompted. Run the app. Launch the Mac Editor with
    the World viewport. **Pair iPad** switches from the moving replay to
    a dedicated **Session Camera** at the current view. Authored cameras
    remain unchanged. Only the paired iPad can drive this output.
-2. Allow Local Network access and incoming connections on the Mac. On iPad
-   enter the Mac’s LAN address and port together, for example
-   `192.168.1.8:51000`, and the one-use key shown below them. Keep the key
-   private. Tap **Pair with Mac**, allow Local Network access, then check
-   the requesting address on the Mac and choose **Approve**. If the offer
-   expires or a key is rejected, use **Pair iPad** again. Check firewall
-   and local network settings if the connection fails.
-3. On iPad check the Mac address, port and camera. Choose **Start sharing
-   pose** and allow Camera access. If refused, use **Open Settings**,
-   allow Camera and pair again. Images and maps stay on the iPad. When
-   tracking is ready, hold the device steady and choose **Calibrate from
-   current view** on the Mac. Move right, up and forward, then pan, tilt
-   and roll. One metre moves one World unit. Orbit the primary view to see
-   the frustum. An applied edit appears without saving.
+2. On iPad tap **Scan Mac code**, allow Camera access and point the iPad
+   at the QR code on the Mac. Allow Local Network access on both devices
+   and incoming connections on the Mac. With Universal
+   Clipboard, **Copy code** on the Mac and **Paste** on the iPad also work.
+   The code grants one pairing attempt. Keep it out of screenshots and
+   messages. If it expires, choose **Pair iPad** again and scan the new code.
+3. Wait for **Approve on the Mac**. Match the short Mac ID on both devices,
+   then choose **Approve**. Check the destination Mac and Session Camera on
+   iPad. Choose **Start sharing pose**. If Camera access was refused,
+   use **Open Settings**, allow Camera and pair again. Scanning a code
+   does not start motion sharing. Images stay on the iPad. When
+   tracking is ready, frame your subject in the World view. Hold the iPad
+   where you want to start and choose **Calibrate from current view**
+   once. **Live · Starting position set** confirms that this position
+   is zero. You can shoot immediately. One metre moves one World unit.
+   Orbit the primary view to see the frustum. An applied edit appears without saving.
 4. If the shot holds, uncover the camera and move slowly in a well-lit
    space. **Reset tracking** on iPad starts a new origin. After tracking
    recovers choose **Resume here** on the Mac to keep the last displayed
-   framing. **Calibrate from current view** instead takes the observer’s
-   framing. On disconnect, pair again and resume. Replacing the World
-   closes the monitor and requires a new selection.
+   framing. To replace the shot with the observer’s framing, choose
+   **Details → Reframe from World view** outside a check. On disconnect,
+   pair again and resume. Replacing the World closes the monitor and requires a new selection.
 5. **Stop sharing** on iPad cancels locally even when disconnected.
    Check for **Sharing stopped** before handing over the device. Leaving
    the app during sharing also stops it. **Revoke**, switching to replay
    or closing the monitor ends the Mac grant. A fresh key, Mac approval
    and local Start are required to share again.
 
+![Mac pairing panel with an inactive example code and two-minute countdown](../assets/editor/virtual-camera-pair.png)
+
+Scan the code in your own Editor window. This example uses an inactive
+code and a synthetic Mac ID. The countdown shows how long you have to
+scan or paste before you need a fresh code.
+
 | Sharing pose | Sharing stopped |
 | --- | --- |
-| ![Active sharing, Mac address, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state with an empty key and no active recipient](../assets/editor/virtual-camera-stopped.png) |
+| ![Active sharing, Mac ID, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state offering Scan Mac code and Paste](../assets/editor/virtual-camera-stopped.png) |
 
 These iPad Simulator layouts use synthetic state. Check that the recipient
 and **Stop sharing** appear together and that the stopped screen requires
-a fresh key. Physical tracking and the operator trial require a real iPad.
+a fresh code. Physical tracking and the operator trial require a real iPad.
+
+### Try the guided checks
+
+After calibration, the Mac shows one instruction at a time. Both checks
+are optional. **End check** returns to shooting. To stop sending motion,
+use **Stop sharing** on the iPad.
+
+- **Check motion** advances as the iPad moves sideways, up and forward,
+  then pans, tilts and rolls. Next, cover the rear camera until the
+  shot pauses. Uncover it and choose **Resume here** when the Mac offers
+  it. Repeat with **Reset tracking** on the iPad. Compare the framing
+  yourself. The guide detects changes in tracking but cannot tell what
+  caused a pause or whether the framing looked right.
+- **Measure travel** uses two real tape marks on a table. **Set mark A**
+  starts a separate measurement without moving the shot. Follow the
+  direction and countdown on the Mac. A round trip counts after a steady
+  pause at each end. The last step reports the largest travel error and
+  return drift across ten trips. If tracking pauses, resume the shot,
+  end the interrupted check and start again at A.
+- **Details** shows the recipient, distance from calibration, rotation,
+  sample age, clock uncertainty, discards and holds. The travel check
+  measures from A, which can differ from the camera calibration point.
+
+![The optional travel guide shows how to place A and B before setting zero](../assets/editor/virtual-camera-guide.png)
+
+The synthetic shot stays visible while the guide explains where to
+place the two marks. **Set mark A** is available only during setup.
+
+### Recover a connection
+
+- **Connecting to nearby Mac…** means the iPad is trying to reach the listener.
+  If the Mac never sees the request, check Local Network permission and
+  turn on Wi-Fi and Bluetooth on both devices, then scan a fresh code.
+- **Approve on the Mac** means the authenticated link is ready. If you
+  did not initiate the request, choose **Revoke**.
+- If the Mac rejects the code or the listener has closed, open **Pair iPad**
+  and scan a new code. Never reuse an earlier clipboard entry.
 
 ### Check tracking and latency
 
 The one-writer listener uses Network.framework TLS with a random 128-bit
-pre-shared key. The offer expires after two minutes and the listener closes
-after authentication. Protocol v1 fixes the pose-only role and camera.
+pre-shared key. Bonjour advertises a random service name only. Scanning
+or pasting transfers the name and key together. The offer expires after two
+minutes and the listener closes after authentication.
+Protocol v1 fixes the pose-only role and camera.
 Each length-prefixed JSON record is limited to 768 bytes. The Mac requests
-one pose at a time and waits at least 16 ms between replies and new requests.
-The iPad samples its latest AR frame only when asked. Silence expires the
-active link after three seconds on the host. No old link or pose queue
-survives Stop.
+one pose at a time. When both peers support it, the iPad answers on the
+next ARKit update. A 25 ms timer lets the sender report its latest state
+if the camera stalls. The Mac spaces request starts at least 8 ms apart.
+With older peers it waits 16 ms after each reply. Silence expires the
+active link after three seconds on the host. Stop retires the outstanding
+request, including any pending frame callback.
 
-The Mac maps the iPad send time to the midpoint of its request and reply,
-then subtracts the device’s frame age. Half the round trip bounds the clock
-error. Tracking holds above 25 ms uncertainty or 100 ms worst-case age.
+The Mac checks the full exchange against the 50 ms round-trip limit and
+the 100 ms worst-case age limit. The iPad reports how long it waited for
+a frame. The Mac rejects a wait longer than the exchange or 25 ms. It
+maps the iPad send time to the midpoint between request time plus that
+wait and receipt, then subtracts the device’s frame age. Half the remaining
+interval bounds the clock error. A fresh pose wakes the monitor to start
+rendering immediately if the shared surface is available. While the UI
+is busy, newer poses replace the pending sample. The monitor timer still
+services unfinished GPU work and checks for stale input.
 The monitor reports the distance and angle from the last calibration and
 the median and 95th percentile age at the last 300 tracked view extractions.
 A rebase starts a new measurement window.
@@ -191,31 +250,68 @@ A rebase starts a new measurement window.
 
 Run the [replay capture](#check-the-live-replay) with
 `LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
-sender over TLS. The test applies an unsaved edit, checks the moving view
-and frustum, undoes the edit and replaces the World. Run
+sender over TLS. The sender reads the QR image from the panel. The test
+applies an unsaved edit, checks the moving view and frustum, undoes the
+edit and replaces the World. Run
 `out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
 for admission, refusal, expiry, malformed input, revoke and Stop cases.
+
+For a repeatable timing check, also set `LUDUS_EDITOR_TRACKER_TIMING=1`
+and keep the capture directory set. The sender simulates a 60 Hz sensor
+with 30 ms between capture and callback. The monitor writes its first
+complete 300-extraction window to `timing.txt`. A hold during the window
+fails the run. Compare runs on the same hardware and network. This test
+does not measure physical iPad accuracy or motion-to-display latency.
 
 These views show the TLS loopback test on an Apple M5 running Metal.
 The test opens `room.world.json` directly, moves the player start to
 X = −3 and applies the change without saving. Look for the yellow frustum
 in the World overview and the yellow square to the left of the red square
-in the independent monitor. The age and displacement readouts describe
-synthetic motion on this Mac. They cannot establish physical tracking
-accuracy or motion-to-display latency.
+in the independent monitor. The test uses synthetic motion on this Mac.
+It cannot establish physical tracking accuracy or motion-to-display latency.
 
 ![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
 
 ![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
 
+### Inspect a physical iPad run
+
+On 30 December 2026, an 11-inch iPad Pro (M4, iPadOS 27.2.1) paired
+by QR with an Apple M5 Mac (macOS 26.6, Metal, 60 Hz). A temporary
+test harness used the Editor World workspace and monitor at `6a276f4ca`.
+It opened the synthetic Studio project's starting World, switched to
+`room.world.json` and applied the player start edit at X = −3 without
+saving. The monitor requested 640 × 360 from the engine default raster
+graph. Bonjour discovered the local service with peer-to-peer enabled.
+The test did not record which network interface carried the session.
+
+Compare the yellow frustum in the orbiting overview with the tilted
+board in the iPad-driven shot. The yellow player square is left of the
+red square. This capture predates the guided checks. It shows an early
+measurement window with the Mac ID omitted.
+
+![World overview with the tracked Session Camera frustum](../assets/editor/virtual-camera-ipad-world.png)
+
+![Live Session Camera with the unsaved player start edit](../assets/editor/virtual-camera-ipad-monitor.png)
+
+The first complete 300-extraction window after recalibration measured
+**49.7 ms p50 and 63.0 ms p95** sample age. The median missed the
+35 ms target. The 95th percentile met the 75 ms target. At that point
+the host counted one hold and 67 discards, including 66 before the
+first tracked pose. These figures measure age at extraction. Measuring
+motion to visible response still requires an external recording.
+
 ### Measure a physical run
 
-Use the following VC1 acceptance targets for a physical run. These are
-budgets awaiting device measurements.
+Use the following VC1 acceptance targets for a physical run.
 
 - Use synthetic names and an applied unsaved edit in a non-starting World.
-  Mark the iPad position and orientation. Slide 0.50 m right and return
-  ten times. Aim for at most 0.03 m travel error and 0.02 m and 2° drift
+  Put two pieces of tape 0.50 m apart on a table. Hold the iPad upright
+  with its rear camera facing the room. Line up the left edge with the
+  first mark. In **Measure travel**, choose **Set mark A** once to set zero.
+  Slide right to the second mark and back ten times without turning the
+  iPad. Pause for two seconds at each end to record distance and angle.
+  Aim for at most 0.03 m travel error and 0.02 m and 2° drift
   on return. Check the other five axes, occlusion, reset, suspension,
   reconnect and World replacement. Capture the frustum and shot together.
 - Target sample age p50/p95 of 35/75 ms. Film the physical mark and Mac

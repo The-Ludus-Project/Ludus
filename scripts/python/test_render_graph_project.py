@@ -11,8 +11,12 @@ from test_ludus_tools import _manifest_json, _write_sdk_prefix
 from test_project_setup import write_translator
 from ludus_tools import cli, lockfile, render_graph_project as project_tools, render_graph_reload
 from ludus_tools.create import create_project
+from ludus_tools.descriptor import parse_descriptor_file
 from ludus_tools.errors import ToolingError
 from ludus_tools.identity import load_prefix_manifest
+from ludus_tools.native import target_for_profile
+from ludus_tools.operations import resolve_project
+from ludus_tools.project_setup import preset_names, supported_project, validate_native_identity
 from ludus_tools.sdkstore import InstalledSdk, SdkStore
 
 
@@ -32,8 +36,8 @@ class ProjectGraphToolsTests(unittest.TestCase):
         self.builder.compiler.chmod(0o755)
         self.compiler.symlink_to(self.builder.compiler)
 
-    def make_sdk(self, name):
-        sdk = _write_sdk_prefix(self.root / name, _manifest_json())
+    def make_sdk(self, name, **identity):
+        sdk = _write_sdk_prefix(self.root / name, _manifest_json(**identity))
         shutil.copytree(self.builder.helper, sdk / 'lib/cmake/Ludus/shaders')
         pin = fixtures.ROOT / 'config/spirv_cross_toolchain.json'
         shutil.copyfile(pin, sdk / 'lib/cmake/Ludus/shaders/spirv_cross_toolchain.json')
@@ -64,6 +68,53 @@ class ProjectGraphToolsTests(unittest.TestCase):
         self.assertNotIn('validator', result['toolchain'])
         self.assertEqual(before, {root: self.snapshot(root) for root in before})
         self.assertTrue((self.builder.output / 'current.json').is_file())
+
+    def test_version_one_project_is_sent_to_migration(self):
+        descriptor = self.project / 'ludus.project.json'
+        value = json.loads(descriptor.read_text())
+        for field in ('engine', 'template'):
+            value.pop(field)
+        value['version'] = 1
+        descriptor.write_text(json.dumps(value))
+        code, result = self.build_cli()
+        self.assertNotEqual(0, code)
+        message = result['error']['message']
+        # The Editor keeps Repair Project Setup unavailable until the project is migrated, so migration comes first.
+        self.assertRegex(message, "ludus project migrate .*, then Project > Repair Project Setup\\.$")
+        self.assertEqual(1, message.count('Repair Project Setup'))
+
+    def test_light_court_sample_can_build_a_render_graph(self):
+        sample = fixtures.ROOT / 'examples/light-court'
+        descriptor = parse_descriptor_file(sample / 'ludus.project.json')
+        self.assertEqual(2, descriptor.version)
+        lock = lockfile.parse_lock_file(sample / 'ludus.lock.json')
+        self.assertEqual(descriptor.engine.version, lock.engine_version)
+        profiles = {f'{platform}-clang-{flavor}' for platform in ('linux', 'macos')
+                    for flavor in ('debug', 'development', 'release')}
+        self.assertLessEqual(profiles, preset_names(sample / 'CMakePresets.json'))
+
+    def test_light_court_setup_follows_the_saved_profile_on_each_host(self):
+        sample = self.root / 'LightCourt'
+        shutil.copytree(fixtures.ROOT / 'examples/light-court', sample)
+        macos = self.make_sdk('macos-sdk', target_triple=target_for_profile('macos-clang-development'),
+                              cxx_runtime_abi='libc++')
+
+        def resolve(sdk):
+            _, descriptor, _ = supported_project(sample)
+            resolved = resolve_project(sample, store=SdkStore(self.root / 'store'), cli_sdk_prefix=sdk,
+                                       enforce_host_toolchain=False)
+            validate_native_identity(resolved.resolution.identity, descriptor)
+            return resolved.descriptor.preset
+
+        self.assertEqual('macos-clang-development', resolve(macos))
+        with self.assertRaisesRegex(ToolingError, 'SDK'):
+            resolve(self.sdk)
+        # The guide's Linux step: Project Settings saves the Linux profile before repair.
+        descriptor = sample / 'ludus.project.json'
+        value = json.loads(descriptor.read_text())
+        value['preset'] = 'linux-clang-development'
+        descriptor.write_text(json.dumps(value))
+        self.assertEqual('linux-clang-development', resolve(self.sdk))
 
     def test_pre_worker_sdk_builds_without_optional_native_client(self):
         helper = self.sdk / 'lib/cmake/Ludus/shaders'

@@ -7271,6 +7271,7 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
                                        : mConfiguration->currentText();
         provenance.InputIdentity = ComputeRenderGraphBuildIdentity(mDocument, provenance.Configuration, source);
         provenance.RootFile = mDocument.GetRootGraph();
+        provenance.ProjectGraphPath = GetProjectRootGraphPath();
         const QJsonObject runtimeResult = mLastResult.Payload.value(QStringLiteral("runtime")).toObject();
         if (QDir::cleanPath(runtimeResult.value(QStringLiteral("runtime_package")).toString()) ==
                 QDir::cleanPath(runtime) &&
