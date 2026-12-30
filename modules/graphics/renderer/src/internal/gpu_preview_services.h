@@ -2623,7 +2623,7 @@ Status Renderer::BeginGpuPreview(Snapshot snapshot,
         }
         preparation->CpuRemaining = cpuRemaining;
         preparation->ShouldPackVisibility = state.HasVisibilityBuffer;
-        preparation->ShouldPartitionNativeOpacity = state.HasNativeRayQueries;
+        preparation->ShouldPartitionNativeOpacity = state.ShouldPartitionNativeOpacity;
         const RenderGraphInputRetention* retentionOrNull =
             graphSceneOrNull != nullptr ? graphSceneOrNull->InputRetentionOrNull : nullptr;
         const usize workerTriangles = gWorkerSceneTriangles.load(std::memory_order_relaxed);
@@ -3145,6 +3145,7 @@ Status CreateGpuPreviewJobResources(rhi::DeviceHandle device,
         rhi::RayAllocation allocation;
         status = internal::CreateGpuPreviewRayGeometry(device,
                                                        preparationOrNull->Scene->Scene,
+                                                       preparationOrNull->ShouldPartitionNativeOpacity,
                                                        scratch - static_cast<usize>(requiredScratch),
                                                        state.Options.GpuByteBudget - state.GpuBytes,
                                                        record.NativeGeometry,

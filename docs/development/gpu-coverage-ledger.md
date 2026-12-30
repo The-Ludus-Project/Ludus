@@ -191,8 +191,15 @@ One row per backend, capability and adapter kind, with the latest evidence.
 A row for a specific capture route or workload names it in the Device cell. Gap rows link the issue that tracks the
 missing evidence.
 
+The [RT1 opacity comparison](../architecture/renderer-systems.md#opacity-layout-decision)
+covers only the physical Apple M5 on Metal. Vulkan, D3D12 and WebGPU remain
+unproven for this comparison. The fixture used whole-submission GPU times
+(`ArmGpuTiming`), so it does not qualify per-pass `timestamp-queries`.
+
 | Backend | Capability | Status | Adapter | Device | Driver | OS | Source | Commit | Date | Evidence | Follow-up |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Metal | `inline-ray-queries` | Passed | physical | Apple M5, RT1 opacity layouts A and B | Metal 25G72 | macOS 26.6 | manual | `fadbb3364` | 2026-12-30 | [CPU oracle and native preview parity](../architecture/renderer-systems.md#opacity-layout-decision) | — |
+| Metal | `compute-storage` | Passed | physical | Apple M5, RT1 opacity GPU reference | Metal 25G72 | macOS 26.6 | manual | `fadbb3364` | 2026-12-30 | [All four scenes against the CPU oracle](../architecture/renderer-systems.md#opacity-layout-decision) | — |
 | WebGPU | `compute-storage` | Passed | physical | Apple M5 (`metal-3`), RT1 geometric L6 CPU/GPU pairs at depths 1 and 4, 839 assertions | Chromium 140.0.7339.186, Dawn Metal | macOS 26.6 (25G72) | manual | `01409f473` | 2026-12-29 | [RT1 compilation and parity](tools/web-browser-tests.md#rt1-compilation-measurements) | — |
 | WebGPU | `compute-storage` | Gap | physical | Intel UHD 620, confirm RT1 rejection before shader creation on hardware. Only synthetic gen-9 admission tested since the GPU process loss | Chrome 159.0.8154.112, Mesa 26.2.4 | Ubuntu 26.04.1 | manual | `6818f8502` | 2026-12-27 | [Original pipeline attempts](https://github.com/The-Ludus-Project/Ludus/issues/4324), [guard check](tools/web-browser-tests.md#rt1-reference-parity-on-webgpu) | [#4489](https://github.com/The-Ludus-Project/Ludus/issues/4489) |
 | Vulkan | `portable-raster` | Passed | physical | Intel UHD Graphics 620 (WHL GT2, 8086:3ea0), winter roof, slope and tree line | Mesa 26.2.4-1ubuntu1~26.04.1 | Ubuntu 26.04.1 LTS | manual | `c794c6342` | 2026-12-28 | [Winter trial](../modules/gameplay/weather.md#winter-trial-results) and [#3467](https://github.com/The-Ludus-Project/Ludus/issues/3467) | — |

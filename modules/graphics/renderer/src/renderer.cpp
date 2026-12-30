@@ -8035,6 +8035,37 @@ RenderGraphRayPass::GetAccumulation(Renderer& inoutRenderer, GpuPreview preview,
     return rhi::RasterStatus::Ready;
 }
 #if defined(LUDUS_RENDERER_TEST_READBACK)
+rhi::RasterStatus RenderGraphRayPass::EnableOpacityPartitioningForTesting(Renderer& inoutRenderer) noexcept
+{
+    if (inoutRenderer.mState.Get() == nullptr || inoutRenderer.mState->GpuPreview.Get() == nullptr)
+    {
+        return rhi::RasterStatus::InvalidState;
+    }
+    GpuPreviewState& state = *inoutRenderer.mState->GpuPreview;
+    if (state.HasNativeRayQueries == false)
+    {
+        return rhi::RasterStatus::Unsupported;
+    }
+    for (const GpuPreviewSceneRecord& scene : state.Scenes)
+    {
+        if (scene.References != 0)
+        {
+            return rhi::RasterStatus::InvalidState;
+        }
+    }
+    state.ShouldPartitionNativeOpacity = true;
+    return rhi::RasterStatus::Ready;
+}
+bool RenderGraphRayPass::HasMixedOpacityRangesForTesting(const Renderer& renderer, GpuPreview preview) noexcept
+{
+    if (renderer.mState.Get() == nullptr || renderer.mState->GpuPreview.Get() == nullptr)
+    {
+        return false;
+    }
+    const GpuPreviewRecord* recordOrNull =
+        Resolve(renderer.mState->GpuPreview->Jobs, GPU_PREVIEW_JOB_COUNT, renderer.mState->Owner, preview);
+    return recordOrNull != nullptr && (recordOrNull->Uniform.Sampling[2] & LUDUS_GPU_PREVIEW_MIXED_OPACITY_FLAG) != 0;
+}
 rhi::RasterStatus RenderGraphRayPass::GetAccumulationForTesting(Renderer& inoutRenderer,
                                                                 GpuPreview preview,
                                                                 rhi::BufferHandle& outBuffer) noexcept

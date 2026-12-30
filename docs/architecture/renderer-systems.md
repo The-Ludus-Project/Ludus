@@ -6531,11 +6531,14 @@ CPU setup freezes the existing snapshot, retained normals/UVs/materials and one
 retained RGBA8 texture mip, builds the static binned-SAH BVH, and packs GPU buffers.
 Shared texture content is packed once, in a separate read-only buffer so the
 geometry/BVH and texel payload each respect the R4 storage-range limit. `BeginGpuPreview` then owns that immutable
-scene independently of caller snapshot/mesh/material owners. Native world-triangle
-BLAS construction groups triangles by authored opaque/masked alpha mode, with an
-opaque prefix and masked suffix represented by native geometry ranges inside one
-BLAS and one identity TLAS instance. Opaque-only and masked-only scenes retain one
-native geometry range; empty Worlds use an empty TLAS. `RayGeometryDescription`'s
+scene independently of caller snapshot/mesh/material owners.
+
+Native previews build one nonopaque geometry range in CPU BVH order (layout A)
+and one identity TLAS instance. Empty Worlds use an empty TLAS. Opaque-only
+scenes still force opaque traversal. The [opacity experiment](#opacity-layout-decision)
+can opt a test renderer into layout B, which groups triangles by authored alpha
+mode within the same BLAS. Only mixed scenes then have two geometry ranges,
+an opaque prefix and a masked suffix. `RayGeometryDescription`'s
 `OpaqueTriangleCount` declares that prefix; zero preserves ordinary alpha-filterable
 geometry. Native query results still expose the full geometry-local triangle index,
 independent of the driver's range-local primitive IDs. The matching SDK query shader
@@ -6548,7 +6551,7 @@ indirection's first word stores the masked range's primitive base. Each indirect
 component keeps the unpartitioned BVH leaf order, so compute traversal can share the packed scene
 with native opacity ranges. This is private preview kernel ABI version 8; recook preview and graph
 shaders with the matching runtime/SDK.
-Native geometry opacity bypasses opaque candidates for first-accepted-hit visibility
+In layout B, native geometry opacity bypasses opaque candidates for first-accepted-hit visibility
 queries. Mixed-scene closest-hit queries retain forced nonopaque traversal and
 commit opaque-range candidates directly without material/alpha lookups; masked
 candidates evaluate the same fixed-mip texture, tint, vertex alpha and inclusive
@@ -6600,8 +6603,10 @@ receipt from every preview and reference traversal. A skipped test cannot
 qualify a measurement. The timed runs use the same executable and compiled
 shader. A is the original single nonopaque BLAS in CPU-BVH primitive order
 with the original uniform traversal flags. B is the partitioned layout.
-Only test builds expose the A control. For standalone `[opacity]` tests,
-`LUDUS_OPACITY_BASELINE=1` selects A and `LUDUS_OPACITY_SCENE` selects
+Only the test fixture can enable B. Before recording a preview receipt it
+checks that the shader's mixed-range flag is set only for the mixed scene
+in B. Standalone `[opacity]` tests exercise both layouts by default.
+`LUDUS_OPACITY_BASELINE=1` selects A alone and `LUDUS_OPACITY_SCENE` selects
 `empty`, `opaque`, `masked` or `mixed`.
 
 Use an even number of paired runs per scene. Odd runs execute a repeat of A,
@@ -6699,6 +6704,67 @@ existing closest-hit traversal mode. Thin/near-edge native FP32 precision and
 arbitrary-scene convergence remain independent qualification limits below.
 The harness retains raw readbacks and individual timing samples under its chosen
 output directory; generated/machine-local evidence is not source-controlled.
+
+### Opacity layout decision
+
+**Use layout A.** In [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632),
+the partition failed to demonstrate a repeatable mixed-scene gain on the
+eight-core Apple M5 (Metal, macOS 26.6 build 25G72). These measurements
+establish neither a speedup nor a regression. They say nothing about other
+adapters or sub-triangle masks.
+
+On 2026-12-30 UTC, three independent captures used the same Development
+executable from [`fadbb3364`](https://github.com/The-Ludus-Project/Ludus/commit/fadbb33640a43394812ef7dacc9645c1537154ba)
+(Clang 23.1.3, Slang 2026.1.2) and the four-pair command above. The first
+capture caught more desktop activity. The next two started with the GPU
+idle in six of eight one-second samples each. Peak pre-run utilization was
+36%, 7% and 11% respectively. CPU builds continued in the background
+(4, 4 and 7 Ninja processes). Device clocks and scheduling were uncontrolled.
+Each capture used a fresh directory. Before each repeat, a separate terminal
+session ran `compare_ray_opacity.py` on the previous capture. All three
+offline replays matched their saved reports byte for byte.
+
+Both layouts passed the CPU oracle and GPU reference checks in every
+attempt. All four scenes had zero changed RGBA8 channels and zero maximum
+absolute linear RGB error in every A/A and A/B pair. Each timed pixel had
+48 committed samples. There were no failed captures.
+
+Each row below gives the mixed GPU A/B ratios in pair order (A/B, B/A,
+A/B, B/A). Each ratio must exceed both 1.05 and the largest control ratio
+in that attempt for that metric. The four pairs show the spread across
+runs. The 40 warm frames within a pair are correlated.
+
+| Session prefix | GPU statistic | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Worst control |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `3c8fea03` | Median | 1.060 | 1.064 | 0.626 | 1.155 | 3.830 |
+| `3c8fea03` | p95 | 1.067 | 1.313 | 0.655 | 1.057 | 4.182 |
+| `62ec1520` | Median | 1.064 | 1.589 | 1.181 | 1.022 | 1.999 |
+| `62ec1520` | p95 | 1.068 | 2.121 | 1.231 | 0.982 | 2.312 |
+| `0feb78c7` | Median | 0.934 | 1.011 | 1.015 | 0.942 | 3.277 |
+| `0feb78c7` | p95 | 0.717 | 1.118 | 0.821 | 0.855 | 2.692 |
+
+The second attempt illustrates the risk of pooling. Its mixed GPU median
+fell from 7.163 to 6.537 ms, yet pair 4 missed 1.05 on both measures.
+In the third attempt every median ratio missed 1.05. The largest variation
+in each row came from a repeat of A itself.
+
+| Session prefix | Mixed GPU median A / B (ms) | GPU p95 A / B (ms) | Wall median A / B (ms) | Setup median A / B (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `3c8fea03` | 5.911 / 6.574 | 7.701 / 8.417 | 6.956 / 8.391 | 22.810 / 19.383 |
+| `62ec1520` | 7.163 / 6.537 | 10.975 / 8.816 | 8.573 / 7.449 | 27.296 / 26.963 |
+| `0feb78c7` | 7.002 / 7.368 | 10.552 / 10.607 | 8.321 / 8.680 | 20.303 / 24.663 |
+
+For these pooled summaries, GPU and wall times use 160 intervals per
+layout and attempt. Setup uses four observations. To check a saved
+attempt, set `attempt` to its directory and run the following in Bash.
+
+```bash
+python3 scripts/python/compare_ray_opacity.py \
+  --before "$attempt"/before-{1..4} --after "$attempt"/after-{1..4} > replay.json
+cmp "$attempt"/comparison.json replay.json
+```
+
+### Visibility queries and transport experiments
 
 Visibility queries use the same native traversal and candidate alpha acceptance as
 closest-hit queries, but consume only committed hit/miss status. They skip committed
