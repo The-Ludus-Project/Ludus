@@ -4119,8 +4119,9 @@ TEST_CASE("Compute BVH traversal reports the same hits and visibility as the oth
         CHECK(binding.Kind != rhi::RasterBindingKind::RayScene);
     }
 
-    const CornellBox room;
-    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    const TraversalScene source;
+    const CornellBox& room = source.Room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT>& items = source.Items;
     usize itemCount = TRAVERSAL_ITEM_COUNT;
     SECTION("room with nested blocks") {}
     SECTION("empty World")
@@ -4134,7 +4135,7 @@ TEST_CASE("Compute BVH traversal reports the same hits and visibility as the oth
     Array<uint8> baselinePixels;
     RenderExport(fixture.Graph, fixture, bvhOutput, {}, pixels);
     RenderExport(baseline, fixture, baselineOutput, {}, baselinePixels);
-    CheckTraversalPixels(pixels, baselinePixels, itemCount);
+    CheckTraversalPixels(source, pixels, baselinePixels, itemCount);
 }
 
 TEST_CASE("LUSL scene-interface callbacks report the same query outcomes as their Slang originals",

@@ -452,12 +452,13 @@ def restore_metal_noinline(code, roots):
             continue
         base = re.sub(r'_\d+$', '', definition[1])
         # The shared LUSL libraries guard the attribute for DXIL, leaving an #endif before the
-        # declaration. Handwritten Slang uses the RHI macro, which expands to [noinline] on Metal.
+        # declaration. The Slang and LUSL reference macros both expand to [noinline] on Metal.
         previous = line_number - 2
         if previous > 0 and source[previous].strip() == '#endif':
             previous -= 1
         declaration = '\n'.join(source[max(previous, 0):line_number])
-        declaration = declaration.replace('LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED', '[noinline]')
+        declaration = re.sub(r'\b(?:LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED|REFERENCE_NOINLINE)\b',
+                             '[noinline]', declaration)
         if re.search(r'\[noinline\][^;{}()]*\b' + re.escape(base) + r'\s*\(', declaration):
             lines[index] = METAL_NOINLINE + line
     return '\n'.join(lines)

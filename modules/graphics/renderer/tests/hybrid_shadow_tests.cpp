@@ -820,7 +820,7 @@ struct CurvedShadowScene final
     // therefore tests the exact triangles, including self-occlusion by a different strip.
     PixelClass Classify(float64 column, usize row) const
     {
-        math::Vector3d pointWorld = GetReceiverPointWorld(column, row, 0);
+        math::Vector3d pointWorld = GetReceiverPointWorld(column, static_cast<float64>(row), 0);
         const math::Vector3d minimumWorld = Widen(CONTACT_MINIMUM_WORLD);
         const math::Vector3d maximumWorld = Widen(CONTACT_MAXIMUM_WORLD);
         if (DoesRayHitBlocker({pointWorld.X, pointWorld.Y, 0}, {0, 0, 1}, minimumWorld, maximumWorld) == true)

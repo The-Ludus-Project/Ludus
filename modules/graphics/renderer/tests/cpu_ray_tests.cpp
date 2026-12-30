@@ -6,6 +6,7 @@
 #include "compiled_kernel.hpp"
 #include "environment_sampling_cases.h"
 #include "environment_sampling_checks.h"
+#include "render_graph_traversal_check.h"
 #include "rg2/restir_di_proposal/rooms.h"
 #include "scene_query_case_checks.h"
 #include "scene_query_cases.h"
@@ -251,43 +252,9 @@ TEST_CASE("CPU scene queries match the independent oracle for both traversals", 
 
 namespace
 {
-constexpr usize TRAVERSAL_ITEM_COUNT = 3;
-constexpr float32 TRAVERSAL_BLOCK_SCALE = .3F;
-
-/// The Cornell room with two nested copies, the scene of the GPU traversal comparison.
-struct TraversalScene final
-{
-    CornellBox Room;
-    StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> Items{};
-
-    TraversalScene()
-    {
-        const StaticArray<math::Vector3, TRAVERSAL_ITEM_COUNT - 1> offsetsWorld{
-            {{-.45F, -.65F, -.2F}, {.4F, -.55F, .25F}}};
-        for (usize item = 0; item < TRAVERSAL_ITEM_COUNT; ++item)
-        {
-            Items[item] = Room.Items[0];
-            Items[item].SourceId = item + 1;
-            if (item != 0)
-            {
-                Items[item].MeshToWorld.Columns[0] = {TRAVERSAL_BLOCK_SCALE, 0, 0};
-                Items[item].MeshToWorld.Columns[1] = {0, TRAVERSAL_BLOCK_SCALE, 0};
-                Items[item].MeshToWorld.Columns[2] = {0, 0, TRAVERSAL_BLOCK_SCALE};
-                Items[item].MeshToWorld.Translation = offsetsWorld[item - 1];
-            }
-        }
-    }
-    [[nodiscard]] renderer::RenderGraphSceneDescription Describe(usize itemCount) const
-    {
-        renderer::RenderGraphSceneDescription scene;
-        scene.Meshes = {Room.Meshes.GetData(), Room.Meshes.GetSize()};
-        scene.Items = {Items.GetData(), itemCount};
-        scene.Inputs = Room.Inputs;
-        scene.HasMaterialInterface = true;
-        scene.SourceGeneration = 1;
-        return scene;
-    }
-};
+using testing::traversal::ComputeTraversalColor;
+using testing::traversal::TRAVERSAL_ITEM_COUNT;
+using testing::traversal::TraversalScene;
 
 /// Trace one launch of a traversal_parity configuration and return its accumulation.
 [[nodiscard]] Array<math::Vector4>
@@ -309,59 +276,6 @@ TraceTraversal(const char* directory, uint32 workerCount, const TraversalScene& 
     return ReadAccumulation(harness, trace);
 }
 
-/// The fixture's color for one pixel, from the oracle: identities of the camera ray's and the secondary ray's triangle,
-/// then the visibility of a fixed direction.
-[[nodiscard]] math::Vector3 ComputeTraversalColor(const renderer::internal::ReferenceSceneData& scene, uint32 pixel)
-{
-    const uint32 x = pixel % WIDTH;
-    const uint32 y = pixel / WIDTH;
-    constexpr float64 FOCAL_LENGTH = 2.2;
-    constexpr float64 SUBPIXEL_X = 0.3125;
-    constexpr float64 SUBPIXEL_Y = 0.5625;
-    constexpr float64 FAR_DISTANCE_WORLD = 100;
-    // Keeps a spawned ray off its own surface without reaching the next one.
-    constexpr float64 SPAWN_DISTANCE_WORLD = 1e-4;
-    constexpr uint32 IDENTITY_MASK = 255;
-    constexpr float32 CHANNEL_MAXIMUM = 255;
-    constexpr float32 OCCLUDED_VALUE = 128 / CHANNEL_MAXIMUM;
-    const math::Vector3d secondaryDirection{0.267261, 0.534522, 0.801784};
-    const math::Vector3d visibilityDirection{-0.301511, 0.301511, 0.904534};
-    const auto encode = [](uint32 triangle) {
-        return triangle == testing::SCENE_QUERY_ORACLE_NO_TRIANGLE
-                   ? 0.0F
-                   : static_cast<float32>((triangle + 1) & IDENTITY_MASK) / CHANNEL_MAXIMUM;
-    };
-    const float64 aspect = static_cast<float64>(WIDTH) / HEIGHT;
-    const float64 clipX = (x + SUBPIXEL_X) / WIDTH * 2 - 1;
-    const float64 clipY = 1 - (y + SUBPIXEL_Y) / HEIGHT * 2;
-    const math::Vector3d towardPixel{clipX * aspect / FOCAL_LENGTH, clipY / FOCAL_LENGTH, -1};
-    const math::Vector3d direction = towardPixel * (1 / math::Length(towardPixel));
-    const math::Vector3d eye{0, 0, static_cast<float64>(testing::rooms::CORNELL_EYE_Z_WORLD)};
-    const StaticArray<uint32, testing::SCENE_QUERY_ORACLE_EXCLUSION_CAPACITY> none{
-        {testing::SCENE_QUERY_ORACLE_NO_TRIANGLE, testing::SCENE_QUERY_ORACLE_NO_TRIANGLE}};
-    const testing::SceneQueryOracleHit primary =
-        testing::TraceSceneQueryOracle(scene, {eye, direction, 0, FAR_DISTANCE_WORLD}, none, false);
-    if (primary.Triangle == testing::SCENE_QUERY_ORACLE_NO_TRIANGLE)
-    {
-        return {};
-    }
-    const StaticArray<uint32, testing::SCENE_QUERY_ORACLE_EXCLUSION_CAPACITY> self{
-        {primary.Triangle, testing::SCENE_QUERY_ORACLE_NO_TRIANGLE}};
-    const math::Vector3d position = eye + direction * primary.DistanceWorld;
-    const testing::SceneQueryOracleHit secondary =
-        testing::TraceSceneQueryOracle(scene,
-                                       {position, secondaryDirection, SPAWN_DISTANCE_WORLD, FAR_DISTANCE_WORLD},
-                                       self,
-                                       false);
-    const testing::SceneQueryOracleHit blocker =
-        testing::TraceSceneQueryOracle(scene,
-                                       {position, visibilityDirection, SPAWN_DISTANCE_WORLD, FAR_DISTANCE_WORLD},
-                                       self,
-                                       true);
-    return {encode(primary.Triangle),
-            encode(secondary.Triangle),
-            blocker.Triangle == testing::SCENE_QUERY_ORACLE_NO_TRIANGLE ? 1.0F : OCCLUDED_VALUE};
-}
 } // namespace
 
 TEST_CASE("CPU traversals agree with the oracle on hits, misses and visibility", "[render-graph-cpu][ray-traversal]")
@@ -409,8 +323,7 @@ TEST_CASE("CPU traversals agree with the oracle on hits, misses and visibility",
     }
     INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", occluded=" << occluded);
     // Watertight and Moller-Trumbore intersection may pick different neighbors where a ray grazes a shared edge.
-    constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
-    constexpr usize MAX_DIFFERENCES = PIXEL_COUNT / DIFFERING_PIXEL_DIVISOR;
+    constexpr usize MAX_DIFFERENCES = PIXEL_COUNT / testing::traversal::DIFFERING_PIXEL_DIVISOR;
     CHECK(traversalDifferences <= MAX_DIFFERENCES);
     CHECK(oracleDifferences <= MAX_DIFFERENCES);
     if (itemCount == 0)

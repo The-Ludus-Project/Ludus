@@ -114,8 +114,9 @@ TEST_CASE("Direct3D 12 compute BVH and triangle loop agree on hits and visibilit
     rhi::StorageLimits storage;
     storage.ResourcesPerGraph = renderer::VISIBILITY_GRAPH_RESOURCE_CAPACITY;
     GraphGpuFixture fixture(storage, { .Width = WIDTH, .Height = HEIGHT }, false, true);
-    const CornellBox room;
-    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT> items = MakeTraversalItems(room);
+    const TraversalScene source;
+    const CornellBox& room = source.Room;
+    const StaticArray<renderer::RenderGraphItem, TRAVERSAL_ITEM_COUNT>& items = source.Items;
     usize itemCount = TRAVERSAL_ITEM_COUNT;
     SECTION("room with nested blocks") {}
     SECTION("empty World")
@@ -156,7 +157,7 @@ TEST_CASE("Direct3D 12 compute BVH and triangle loop agree on hits and visibilit
     const StaticArray<uint8, PIXEL_BYTES> pixels = fixture.Pixels;
     render({LUDUS_RG3_TRAVERSAL_PARITY_TRIANGLELOOP_DIRECTORY, "rg2_traversal_parity_triangleloop.lurgrt"},
            format::RayTraversal::TriangleLoop);
-    CheckTraversalPixels(pixels, fixture.Pixels, itemCount);
+    CheckTraversalPixels(source, pixels, fixture.Pixels, itemCount);
 }
 
 TEST_CASE("Direct3D 12 ordered scene compute shares an oversized native record through byte-address views",

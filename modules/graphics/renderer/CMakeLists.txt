@@ -1803,7 +1803,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
         TEST_PREFIX "ludus_dxil_compute: " EXTRA_ARGS --durations yes
         PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
     # Structured-record edge parity (issue 3960); its CPU answers use the scene query oracle.
-    target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles)
+    target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles ludus_test_files)
     ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_hit Records)
     ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_visibility Records RecordsLoop)
     ludus_add_default_render_graph_fixtures(ludus_render_graph_dxil_tests)
