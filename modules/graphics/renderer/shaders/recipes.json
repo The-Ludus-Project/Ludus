@@ -869,5 +869,17 @@
     "defines": {
       "LUDUS_SKINNED": 1
     }
+  },
+  "wave_camera_aperture_psf": {
+    "source": "wave_camera_aperture_psf.lusl",
+    "compute": "ComputeMain"
+  },
+  "wave_camera_aperture_convolve": {
+    "source": "wave_camera_aperture_convolve.lusl",
+    "compute": "ComputeMain"
+  },
+  "wave_camera_aperture_ensemble": {
+    "source": "wave_camera_aperture_ensemble.lusl",
+    "compute": "ComputeMain"
   }
 }
