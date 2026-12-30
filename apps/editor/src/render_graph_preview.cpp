@@ -2694,6 +2694,9 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
             state.Trace.Cancel("target changed");
             return;
         }
+        // The selected output may have changed while the producer was pending. Keep the route of
+        // the exact texture being copied. A later output revision discards this copy before publication.
+        state.LightingSource = activeOrNull->GetDrawableLightingSource(resource);
         // Retrying a busy display slot still refers to the same completed submission.
         if (state.Completed.Serial == 0)
         {
@@ -3479,14 +3482,6 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
-    // Capture the actual prepared route before a newer World or graph can replace it.
-    uint32 resource = state.Active.Resource;
-    if (state.OutputName.isEmpty() == false)
-    {
-        const qsizetype index = state.Active.Catalogue.Find(state.OutputName);
-        resource = index < 0 ? format::ABSENT : state.Active.Catalogue.Targets[index].Resource;
-    }
-    state.LightingSource = inoutGraph.GetDrawableLightingSource(resource);
     state.HasRenderedDynamicDiffuse = inoutGraph.HasDrawableDynamicDiffuse();
     state.HasRenderedScreenSpaceDiffuse =
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse &&
