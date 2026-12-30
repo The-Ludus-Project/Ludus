@@ -935,12 +935,15 @@ ludus_editor_add_objects(ludus_editor_presentation
     src/internal/flow_layout.h src/flow_layout.cpp
     src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
+    src/internal/disclosure_button.h src/disclosure_button.cpp
+    src/internal/graph_properties_layout.h src/graph_properties_layout.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
     src/internal/editor_icons.h src/editor_icons.cpp
     src/internal/theme_fonts.h src/theme_fonts.cpp
     src/internal/tooltip_text.h src/tooltip_text.cpp)
 target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
+target_link_libraries(ludus_editor_presentation PRIVATE Ludus::FoundationMath)
 
 # World Data authoring: the project's declarations, their packed preview and window. It reads the World through
 # WorldDataWorld, so tests link this library without the World workspace.

@@ -15,9 +15,11 @@
 #include "internal/code_editor_panel.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_navigation.h"
+#include "internal/disclosure_button.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/graph_bindings_document.h"
+#include "internal/graph_properties_layout.h"
 #include "internal/item_selection.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
@@ -815,6 +817,16 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     QVBoxLayout* inspectorLayout = new QVBoxLayout(mInspector);
     mFields->setRowWrapPolicy(QFormLayout::WrapLongRows);
     mFields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    mFields->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    mFields->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    mFields->setContentsMargins(0, 0, 0, 0);
+    mFields->setHorizontalSpacing(design::SPACING_MEDIUM);
+    mFields->setVerticalSpacing(design::SPACING_SMALL);
+    inspectorLayout->setContentsMargins(design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM);
+    inspectorLayout->setSpacing(design::SPACING_SMALL);
     inspectorLayout->addLayout(mFields);
     mLayoutX->setObjectName(QStringLiteral("renderGraphLayoutX"));
     mLayoutY->setObjectName(QStringLiteral("renderGraphLayoutY"));
@@ -826,6 +838,9 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mGraphSummary->setWordWrap(true);
     mGraphSummary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mGraphSummary->setForegroundRole(QPalette::PlaceholderText);
+    QWidget* summarySeparator = &MakeGraphPropertiesSeparator(*mInspector);
+    summarySeparator->setObjectName(QStringLiteral("renderGraphSummarySeparator"));
+    inspectorLayout->addWidget(summarySeparator);
     inspectorLayout->addWidget(mGraphSummary);
     mNodeTools->setObjectName(QStringLiteral("renderGraphNodeTools"));
     QVBoxLayout* nodeToolsLayout = new QVBoxLayout(mNodeTools);
@@ -870,6 +885,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     QPushButton* add = new QPushButton(QStringLiteral("Add Node"), mInspector);
     add->setObjectName(QStringLiteral("renderGraphAddNode"));
     QHBoxLayout* addRow = new QHBoxLayout;
+    addRow->setContentsMargins(0, design::SPACING_EXTRA_SMALL, 0, 0);
+    addRow->setSpacing(design::SPACING_SMALL);
     addRow->addWidget(mNewKind, 1);
     addRow->addWidget(add);
     inspectorLayout->addLayout(addRow);
@@ -4987,21 +5004,18 @@ void RendererWorkspace::populateGraphSettings(QFormLayout& outFields, QWidget& i
         &RenderGraphSettingsEditor::SettingEdited,
         this,
         [this, editor](const QString& identity, const QJsonValue& value) { setGraphSetting(identity, value, editor); });
-    QToolButton* section = new QToolButton(&inoutParent);
-    section->setObjectName(QStringLiteral("renderGraphToggleSettings"));
-    section->setText(QStringLiteral("Graph settings"));
-    section->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    section->setCheckable(true);
-    section->setChecked(mIsGraphSettingsSectionExpanded);
-    section->setArrowType(mIsGraphSettingsSectionExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-    editor->setVisible(mIsGraphSettingsSectionExpanded);
-    connect(section, &QToolButton::toggled, this, [this, editor, section](bool isExpanded) {
+    DisclosureButton& section = AddGraphDisclosureSection(outFields,
+                                                          inoutParent,
+                                                          QStringLiteral("Graph settings"),
+                                                          *editor,
+                                                          mIsGraphSettingsSectionExpanded);
+    section.setObjectName(QStringLiteral("renderGraphToggleSettings"));
+    connect(&section, &QToolButton::toggled, this, [this](bool isExpanded) {
         mIsGraphSettingsSectionExpanded = isExpanded;
-        section->setArrowType(isExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-        editor->setVisible(isExpanded);
     });
-    outFields.addRow(section);
-    outFields.addRow(editor);
+    QFormLayout* settingsFormOrNull = qobject_cast<QFormLayout*>(editor->layout());
+    LUDUS_REQUIRE(settingsFormOrNull != nullptr);
+    AddGraphPropertiesGrid(*settingsFormOrNull, inoutParent);
 }
 
 void RendererWorkspace::setGraphSetting(const QString& identity, const QJsonValue& value, QWidget* editOrigin)
@@ -5063,7 +5077,13 @@ void RendererWorkspace::renderEdges()
     const QJsonArray outputs = configuration.value(QStringLiteral("outputs")).toArray();
     const QJsonArray inputs = configuration.value(QStringLiteral("inputs")).toArray();
     const bool hasSelection = mSelectedNodes.isEmpty() == false;
-    mGraphSummary->setVisible(hasSelection == false && configuration.isEmpty() == false);
+    const bool isSummaryVisible = hasSelection == false && configuration.isEmpty() == false;
+    mGraphSummary->setVisible(isSummaryVisible);
+    QWidget* summarySeparatorOrNull = mInspector->findChild<QWidget*>(QStringLiteral("renderGraphSummarySeparator"));
+    if (summarySeparatorOrNull != nullptr)
+    {
+        summarySeparatorOrNull->setVisible(isSummaryVisible);
+    }
     mConnections->setVisible(hasSelection == true && configuration.isEmpty() == false);
     QStringList outputNames;
     for (const QJsonValueConstRef output : outputs)
