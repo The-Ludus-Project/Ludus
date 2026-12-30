@@ -345,8 +345,8 @@ struct Varying
 [stage(vertex)]
 Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
 #    elif LUDUS_FOLIAGE_WIND != 0
-[stage(vertex)]
-Varying VertexMain(in Input input, in uint32 instanceIndex : InstanceIndex)
+    [stage(vertex)]
+    Varying VertexMain(in Input input, in uint32 instanceIndex : InstanceIndex)
 #    else
     [stage(vertex)]
     Varying VertexMain(in Input input)
@@ -367,13 +367,13 @@ Varying VertexMain(in Input input, in uint32 instanceIndex : InstanceIndex)
 #        else
     float32x4 sourceTangentMesh = float32x4(1.0, 0.0, 0.0, 1.0);
 #        endif
-    ApplyFoliageWind(record = LoadFoliageWind(instanceIndex),
-                     positionMesh = input.PositionMesh,
-                     normalMesh = input.NormalMesh,
-                     tangentMesh = sourceTangentMesh,
+    ApplyFoliageWind(record               = LoadFoliageWind(instanceIndex),
+                     positionMesh         = input.PositionMesh,
+                     normalMesh           = input.NormalMesh,
+                     tangentMesh          = sourceTangentMesh,
                      deformedPositionMesh => deformedPosition,
-                     deformedNormalMesh => normalMesh,
-                     deformedTangentMesh => deformedTangentMesh);
+                     deformedNormalMesh   => normalMesh,
+                     deformedTangentMesh  => deformedTangentMesh);
     float32x4 p = float32x4(deformedPosition, 1);
 #    else
     float32x4 p = float32x4(input.PositionMesh, 1);

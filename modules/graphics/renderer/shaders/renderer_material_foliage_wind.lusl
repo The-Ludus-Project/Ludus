@@ -9,7 +9,7 @@ struct MaterialParameters
 {
     float32x4 Tint;
     float32x4 UvTransform; // xy: scale, zw: offset
-    float32x4 Options;     // x: alpha cutoff, y: explicit LOD (negative is implicit), z: alpha domain, w: reserved
+    float32x4 Options; // x: alpha cutoff, y: explicit LOD (negative is implicit), z: alpha domain, w: reserved
 };
 
 ConstantBuffer<MaterialParameters> material;
@@ -40,13 +40,13 @@ MaterialVarying VertexMain(in MaterialInput input, in uint32 instanceIndex : Ins
     float32x3 deformedPosition = float32x3(0.0);
     float32x3 unusedNormal = float32x3(0.0);
     float32x4 unusedTangent = float32x4(0.0);
-    ApplyFoliageWind(record = LoadFoliageWind(instanceIndex),
-                     positionMesh = input.PositionMesh,
-                     normalMesh = float32x3(0.0, 1.0, 0.0),
-                     tangentMesh = float32x4(1.0, 0.0, 0.0, 1.0),
+    ApplyFoliageWind(record               = LoadFoliageWind(instanceIndex),
+                     positionMesh         = input.PositionMesh,
+                     normalMesh           = float32x3(0.0, 1.0, 0.0),
+                     tangentMesh          = float32x4(1.0, 0.0, 0.0, 1.0),
                      deformedPositionMesh => deformedPosition,
-                     deformedNormalMesh => unusedNormal,
-                     deformedTangentMesh => unusedTangent);
+                     deformedNormalMesh   => unusedNormal,
+                     deformedTangentMesh  => unusedTangent);
     float32x4 positionMesh = float32x4(deformedPosition, 1.0);
     MaterialVarying output =
     {
@@ -65,7 +65,7 @@ float32x4 FragmentMain(in MaterialVarying input)
 {
     float32x2 uv = input.Uv * material.UvTransform.xy + material.UvTransform.zw;
     float32x4 texel = material.Options.y < 0.0 ? colorTexture.Sample(colorSampler, uv)
-                                               : colorTexture.SampleLevel(colorSampler, uv, material.Options.y);
+        : colorTexture.SampleLevel(colorSampler, uv, material.Options.y);
     // The picking pass supplies a negative W and a one-based RGB detail index.
     float32x4 color = texel * material.Tint * float32x4(input.Color.xyz, abs(input.Color.w));
     if (material.Options.z == MASKED_DOMAIN && color.w < material.Options.x)
