@@ -611,7 +611,14 @@ void RenderReferenceImages(const Device& device,
         REQUIRE((status == S::Ready || status == S::Pending));
         beginning = time::NowTicks();
         status = S::Pending;
-        while (status == S::Pending && time::NowTicks() - beginning < TIMEOUT_NANOSECONDS)
+        uint64 captureTimeout = TIMEOUT_NANOSECONDS;
+#if defined(LUDUS_RENDERER_TEST_WARP_TRACE_TIMEOUT_SECONDS)
+        if (traversal == renderer::ReferenceTraversal::GpuCompute && image == &outBlockerVisible)
+        {
+            captureTimeout = LUDUS_RENDERER_TEST_WARP_TRACE_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
+        }
+#endif
+        while (status == S::Pending && time::NowTicks() - beginning < captureTimeout)
         {
             threading::SleepFor(time::Milliseconds(1));
             status = reference.AdvanceReferenceCapture(handle, device.Surface);

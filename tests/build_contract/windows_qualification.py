@@ -20,6 +20,7 @@ MSVC_ASAN_BUILD_TIMEOUT_SECONDS = 55 * 60
 MSVC_ASAN_TEST_TIMEOUT_SECONDS = 60 * 60
 # The sanitized Editor tests took 49-54 minutes in batches 51206300424 and 51280036333.
 EDITOR_TEST_TIMEOUT_SECONDS = 75 * 60
+REFERENCE_TEST_TIMEOUT_SECONDS = 180 * 60
 TARGET_TESTS = (
     "ludus_foundation_strings_tests", "ludus_foundation_math_tests", "ludus_gaussian_tests",
     "ludus_foundation_geometry_tests", "ludus_foundation_parsing_tests",
@@ -187,6 +188,44 @@ def check_results(path, expected):
     return {case.attrib["name"]: case.findtext("system-out", "") for case in cases}
 
 
+def reference_inventory(tests):
+    """Each hybrid and diagnostic runs on its own. The production captures reuse their pipelines."""
+    names = tuple(test['name'] for test in tests)
+    prefix = 'ludus_dxil_reference: '
+    raw = prefix + 'GPU-compute raw AOVs match the CPU oracle: '
+    for suite in ('Hybrid shadows keep', 'Raster shadows and RT1', 'RT2 raster fallback',
+                  'GPU-compute raw AOVs match the CPU oracle: '):
+        if not any(name.startswith(prefix + suite) for name in names):
+            raise RuntimeError(f'Missing DXIL reference acceptance: {suite}')
+    separate = tuple(name for name in names if name.startswith(prefix) and
+                     (not name.startswith(raw) or name.endswith(' diagnostic')))
+    grouped = tuple(name.removeprefix(prefix) for name in names if name.startswith(raw) and name not in separate)
+    if not any(name.startswith(raw) for name in separate):
+        raise RuntimeError('Missing DXIL traversal diagnostics')
+    if not grouped or 'ludus_dxil_raw_oracles' not in names:
+        raise RuntimeError('Missing DXIL raw AOV comparisons')
+    return (*separate, 'ludus_dxil_raw_oracles'), grouped
+
+
+def qualify_reference(args, environment, identity, evidence):
+    run('cmake', '--build', '--preset', args.preset, '--target', *SHARDED_TARGET_TESTS, environment=environment)
+    ctest = ('ctest', '--preset', args.preset)
+    inventory = json.loads(run(*ctest, '--tests-regex', '^ludus_dxil_(reference: .+|raw_oracles)$',
+                               '--show-only=json-v1', capture=True, environment=environment))
+    expected, grouped = reference_inventory(inventory['tests'])
+    report = args.output / 'reference.xml'
+    run(*ctest, '--tests-regex', test_inventory(expected), '--verbose', '--no-tests=error',
+        '--output-junit', str(report), environment=environment, timeout=REFERENCE_TEST_TIMEOUT_SECONDS)
+    results = check_results(report, expected)
+    # Catch prints each executed test name with --durations yes. A filter that accidentally
+    # excludes even one registered comparison must fail qualification.
+    missing = [name for name in grouped if name not in results['ludus_dxil_raw_oracles']]
+    if missing:
+        raise RuntimeError(f'Missing GPU raw AOV comparisons: {missing}')
+    identity['passed_tests'] = sorted([*results, *grouped])
+    evidence.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
+
+
 def run_editor_tests(preset, report):
     """Run the Editor lane's CTest tests, including every registered shard, and require each to pass."""
     skipped = ASAN_SKIPPED_EDITOR_SHARDED_TESTS if preset == ASAN_PRESET else ()
@@ -309,6 +348,9 @@ def qualify(args):
     environment["LUDUS_DIAGNOSTIC_INTERACTIVE"] = "0"
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
+    if args.reference_only:
+        qualify_reference(args, environment, identity, evidence)
+        return
     sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == ASAN_PRESET else ()
     unsanitized_targets = () if sanitizer_tests else UNSANITIZED_TARGET_TESTS + CPU_GRAPH_TARGETS
     targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
@@ -324,9 +366,8 @@ def qualify(args):
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
     (args.output / "inventory.json").write_text(json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
     compute_cases = tuple(test["name"] for test in inventory["tests"] if test["name"].startswith("ludus_dxil_compute: "))
-    for suite in ("Direct3D 12 compute BVH", "Hybrid shadows keep", "GPU-compute raw AOVs"):
-        if not any(name.startswith("ludus_dxil_compute: " + suite) for name in compute_cases):
-            raise RuntimeError(f"Missing DXIL compute acceptance: {suite}")
+    if not any(name.startswith("ludus_dxil_compute: Direct3D 12 compute BVH") for name in compute_cases):
+        raise RuntimeError("Missing DXIL compute BVH acceptance")
     expected += compute_cases
     for target in SHARDED_TARGET_TESTS:
         expected += tuple(find_shards(target, inventory["tests"]))
@@ -353,6 +394,7 @@ def main():
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--preset", choices=(PRESET, ASAN_PRESET), default=PRESET)
     parser.add_argument("--adapter", choices=("warp", "hardware"), required=True)
+    parser.add_argument("--reference-only", action="store_true", help="Run the long WARP RT1 parity suite")
     parser.add_argument("--adapter-name")
     parser.add_argument("--driver")
     parser.add_argument("--performance-limits", type=Path,
@@ -361,6 +403,8 @@ def main():
                         help="Record native World and ordered-graph CPU/GPU and allocation workloads")
     parser.add_argument("--output", type=Path, required=True, help="New directory for evidence and test results")
     args = parser.parse_args()
+    if args.reference_only and (args.adapter != "warp" or args.preset != PRESET):
+        parser.error("--reference-only needs the Windows runtime preset on WARP")
     if args.adapter == "hardware" and not (args.adapter_name and args.driver):
         parser.error("hardware evidence requires --adapter-name and --driver")
     if args.performance_limits is not None and not args.performance:

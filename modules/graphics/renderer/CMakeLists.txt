@@ -1800,19 +1800,36 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     ludus_add_traversal_parity(ludus_render_graph_dxil_tests)
     ludus_add_hybrid_shadows(ludus_render_graph_dxil_tests)
     target_sources(ludus_render_graph_dxil_tests PRIVATE tests/hybrid_shadow_tests.cpp tests/reference_compute_tests.cpp)
-    set_source_files_properties(tests/hybrid_shadow_tests.cpp tests/reference_compute_tests.cpp PROPERTIES
+    # On WARP the initial dispatch of the monolithic RT1 trace kernel still had no committed
+    # samples at 300 seconds (52791311329). Only the cold deadline changes. Later samples
+    # keep the renderer's warm limit. Leave the short raster cases on their own budget.
+    set(renderer_test_warp_reference_cold_seconds 1800)
+    math(EXPR renderer_test_warp_reference_case_seconds "2 * ${renderer_test_warp_reference_cold_seconds} + 300")
+    set_source_files_properties(tests/hybrid_shadow_tests.cpp PROPERTIES
         COMPILE_DEFINITIONS "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    target_compile_definitions(ludus_render_graph_dxil_tests PRIVATE
+        LUDUS_RENDERER_TEST_WARP_TRACE_TIMEOUT_SECONDS=${renderer_test_warp_reference_cold_seconds})
+    set_source_files_properties(tests/reference_compute_tests.cpp PROPERTIES
+        COMPILE_DEFINITIONS "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_warp_reference_cold_seconds}")
     set(reference_recipes renderer_reference renderer_reference_optical renderer_reference_reduce
         renderer_reference_repeat_closest renderer_reference_repeat_visibility renderer_reference_permuted)
     ludus_compile_renderer_shaders(TARGET ludus_render_graph_dxil_tests SHADERS renderer_lit renderer_lit_shadow
         ${reference_recipes})
     ludus_compile_renderer_slang_baselines(ludus_render_graph_dxil_tests ${reference_recipes})
-    # Each raw comparison gets its own cold compilation deadline. The other reference experiments stay out
-    # of the raster shards, including the opt-in benchmarks.
+    # Keep individual cases discoverable for focused runs. In hosted qualification the
+    # production raw captures share one device. Each diagnostic compiles a distinct kernel.
     catch_discover_tests(ludus_render_graph_dxil_tests
-        TEST_SPEC "GPU-compute raw AOVs match the CPU oracle*,[hybrid-shadows]~[.],[ray-traversal]"
+        TEST_SPEC "[ray-traversal]"
         TEST_PREFIX "ludus_dxil_compute: " EXTRA_ARGS --durations yes
         PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
+    catch_discover_tests(ludus_render_graph_dxil_tests
+        TEST_SPEC "[hybrid-shadows]~[.],GPU-compute raw AOVs match the CPU oracle*"
+        TEST_PREFIX "ludus_dxil_reference: " EXTRA_ARGS --durations yes
+        PROPERTIES TIMEOUT ${renderer_test_warp_reference_case_seconds} SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
+    add_test(NAME ludus_dxil_raw_oracles COMMAND ludus_render_graph_dxil_tests
+        "~[rt1-diagnostic]GPU-compute raw AOVs match the CPU oracle*" --order decl --durations yes)
+    set_tests_properties(ludus_dxil_raw_oracles PROPERTIES ENVIRONMENT "LUDUS_TEST_REUSE_RT1=1"
+        LABELS "renderer;gpu;dxil" TIMEOUT 9000 FAIL_REGULAR_EXPRESSION "SKIPPED;skipped;capability-unavailable")
     # Structured-record edge parity (issue 3960); its CPU answers use the scene query oracle.
     target_link_libraries(ludus_render_graph_dxil_tests PRIVATE ludus_renderer_test_oracles ludus_test_files)
     ludus_add_edge_parity_fixture(ludus_render_graph_dxil_tests edge_hit Records)

@@ -21,6 +21,10 @@ on:
         description: Run the Windows editor and hosted Play acceptance lanes only.
         type: boolean
         default: false
+      reference_only:
+        description: Run WARP hybrid shadows and reference compute oracle comparisons only.
+        type: boolean
+        default: false
       ninja_only:
         description: Run only the MSVC Ninja source-runtime job.
         type: boolean
@@ -36,7 +40,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.ninja_only && '-ninja' || inputs.runtime_asan_only && '-runtime-asan' || inputs.runtime_sdk_development_only && '-runtime-sdk-development' || inputs.editor_only && '-editor' || '' }}
+  group: windows-direct3d12-${{ inputs.batch_sha || github.ref }}${{ inputs.reference_only && '-reference' || inputs.ninja_only && '-ninja' || inputs.runtime_asan_only && '-runtime-asan' || inputs.runtime_sdk_development_only && '-runtime-sdk-development' || inputs.editor_only && '-editor' || '' }}
   cancel-in-progress: false
 env:
   CI: "true"
@@ -55,18 +59,19 @@ jobs:
     # 50995707165), so it has 75 min.
     timeout-minutes: >-
       ${{ (matrix.generator == 'MSVC ASan' || matrix.generator == 'Editor ASan') && 120 ||
-      matrix.generator == 'Ninja' && 75 || 60 }}
+      matrix.generator == 'Reference' && 240 || matrix.generator == 'Ninja' && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
         # The full batch includes both editor modes and every installed runtime flavor.
         include: >-
           ${{ fromJSON(inputs.ninja_only && '[{"generator":"Ninja"}]' ||
+          inputs.reference_only && '[{"generator":"Reference"}]' ||
           inputs.runtime_asan_only && '[{"generator":"MSVC ASan"}]' ||
           inputs.runtime_sdk_development_only &&
           '[{"generator":"Runtime SDK","flavor":"Development","configuration":"RelWithDebInfo","preset":"windows-msvc-runtime-sdk"}]' ||
           inputs.editor_only && '[{"generator":"Editor"},{"generator":"Editor ASan"}]' ||
-          '[{"generator":"Ninja"},{"generator":"MSBuild"},{"generator":"MSVC ASan"},
+          '[{"generator":"Ninja"},{"generator":"MSBuild"},{"generator":"MSVC ASan"},{"generator":"Reference"},
           {"generator":"Editor"},{"generator":"Editor ASan"},
           {"generator":"Runtime SDK","flavor":"Debug","configuration":"Debug","preset":"windows-msvc-runtime-sdk-debug"},
           {"generator":"Runtime SDK","flavor":"Development","configuration":"RelWithDebInfo","preset":"windows-msvc-runtime-sdk"},
@@ -131,7 +136,7 @@ jobs:
         run: python scripts/shader-probe bootstrap
       - name: Prepare the Windows runtime dependencies
         id: windows-runtime-dependencies
-        if: matrix.generator == 'Ninja' || (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan') || matrix.generator == 'MSVC ASan'
+        if: matrix.generator == 'Ninja' || matrix.generator == 'Reference' || (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan') || matrix.generator == 'MSVC ASan'
         run: |
           $env:PATH = "$PWD/out/host-tools/venv/Scripts;$env:PATH"
           $env:LUDUS_WINDOWS_DEPENDENCIES = "$PWD/out/windows-msvc-probe/runtime-dependencies"
@@ -140,7 +145,7 @@ jobs:
           conan install --requires=harfbuzz/14.5.1 --requires=catch2/3.4.0 --lockfile conan.lock --lockfile-partial --profile:host config/conan/profiles/windows-msvc-probe-x86_64 --profile:build config/conan/profiles/windows-msvc-probe-x86_64 --settings:host build_type=RelWithDebInfo --settings:build build_type=Release --build=missing -o 'freetype/*:shared=False' -o 'freetype/*:with_png=False' -o 'freetype/*:with_zlib=False' -o 'freetype/*:with_brotli=False' -o 'freetype/*:with_bzip2=False' -g CMakeDeps --output-folder $env:LUDUS_WINDOWS_DEPENDENCIES
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime dependencies failed to install' }
       - name: Build and exercise the Windows source runtime on WARP
-        if: matrix.generator == 'Ninja' || matrix.generator == 'MSVC ASan'
+        if: matrix.generator == 'Ninja' || matrix.generator == 'Reference' || matrix.generator == 'MSVC ASan'
         run: |
           $env:PATH = "$PWD/out/host-tools/venv/Scripts;$env:PATH"
           $env:LUDUS_WINDOWS_DEPENDENCIES = "$PWD/out/windows-msvc-probe/runtime-dependencies"
@@ -151,7 +156,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Behavior fixture cook failed' }
           $preset = 'windows-msvc-runtime'
           if ($env:LUDUS_WINDOWS_GENERATOR -eq 'MSVC ASan') { $preset = 'windows-msvc-asan' }
-          python tests/build_contract/windows_qualification.py --candidate $env:LUDUS_CI_COMMIT_SHA --preset $preset --adapter warp --output out/windows-qualification/runtime-warp
+          $options = @()
+          if ($env:LUDUS_WINDOWS_GENERATOR -eq 'Reference') { $options += '--reference-only' }
+          python tests/build_contract/windows_qualification.py @options --candidate $env:LUDUS_CI_COMMIT_SHA --preset $preset --adapter warp --output out/windows-qualification/runtime-warp
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime qualification failed' }
       - name: Validate Windows editor process and lease ownership
         if: (matrix.generator == 'Editor' || matrix.generator == 'Editor ASan')
@@ -443,7 +450,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   windows:
-    if: ${{ !inputs.ninja_only && !inputs.runtime_asan_only && !inputs.runtime_sdk_development_only && !inputs.editor_only }}
+    if: ${{ !inputs.reference_only && !inputs.ninja_only && !inputs.runtime_asan_only && !inputs.runtime_sdk_development_only && !inputs.editor_only }}
     name: Windows Direct3D 12 bring-up
     runs-on: windows-2022
     timeout-minutes: 60

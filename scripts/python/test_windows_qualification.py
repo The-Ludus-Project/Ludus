@@ -20,6 +20,21 @@ class WindowsQualificationTests(unittest.TestCase):
             with self.subTest(actual=actual), self.assertRaisesRegex(RuntimeError, "inventory mismatch"):
                 qualification.require_inventory(["one", "two"], actual)
 
+    def test_reference_lane_requires_every_family_and_separates_distinct_kernels(self):
+        prefix = "ludus_dxil_reference: "
+        raw = "GPU-compute raw AOVs match the CPU oracle: "
+        names = [prefix + case for case in ("Hybrid shadows keep a shadow", "Raster shadows and RT1",
+                                            "RT2 raster fallback", raw + "permuted pixels diagnostic",
+                                            raw + "orthographic emitter")]
+        names.append("ludus_dxil_raw_oracles")
+        tests = [{"name": name} for name in names]
+        separate, grouped = qualification.reference_inventory(tests)
+        self.assertEqual((*names[:4], names[-1]), separate)
+        self.assertEqual((raw + "orthographic emitter",), grouped)
+        for index, name in enumerate(names):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "Missing DXIL"):
+                qualification.reference_inventory(tests[:index] + tests[index + 1:])
+
     def test_sharded_suites_must_register_every_catch2_shard(self):
         def shard(index, count=3, name=None):
             return {"name": name or f"suite_{index}",

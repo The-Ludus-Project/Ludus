@@ -1327,8 +1327,12 @@ have separate acceptance criteria.
 - **Compute traversal.** [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)
   admits `ComputeBvh` and `TriangleLoop` on the `dxil` profile. Ordered passes
   read World triangles, BVH nodes, materials, visibility and depth and share
-  persistent structured buffers. WARP coverage includes the nested-blocks room,
-  hybrid shadows and raw RT1 comparisons. Track physical-adapter qualification
+  persistent structured buffers. The WARP runtime lane checks the nested-blocks
+  room. The Reference lane runs the hybrid shadow fixtures and compares raw
+  RT1 captures to the CPU oracle. Its production cases reuse a device and
+  pipelines while starting a fresh capture for each test. Run this lane with
+  `gh workflow run windows-direct3d12.yml --ref <branch> -f reference_only=true`.
+  Track physical-adapter qualification
   separately in [#4730](https://github.com/The-Ludus-Project/Ludus/issues/4730).
 - **Inline ray queries.** [#3243](https://github.com/The-Ludus-Project/Ludus/issues/3243)
   builds on compute traversal and requires a physical DXR tier 1.1 adapter.
@@ -1372,7 +1376,7 @@ have separate acceptance criteria.
 | SDK / project setup / VS Code / Visual Studio | D0, D6b, D7 | Four runtime SDK flavor checks configured; IDE journeys in CI | Same-candidate SDK matrix results and interactive IDE sessions | [PR #1016](https://github.com/The-Ludus-Project/Ludus/pull/1016) | `29ea91b6`, [Windows lanes](https://github.com/The-Ludus-Project/Ludus/actions/runs/42164873456) |
 | Embedded/external shader/script authoring | D6c | Named-pipe DXIL worker and producer-to-renderer reload verified | Embedded editors with D6d | [PR #1018](https://github.com/The-Ludus-Project/Ludus/pull/1018) | `ludus_shader_compiler_tests`, `ludus_shader_worker_protocol` in the MSVC Ninja lane |
 | Editor / hosted viewport | D6d, D7 | native Direct3D 12 authoring and hosted Play passed on WARP | Complete both broad editor lanes and record physical desktop evidence | [PR #1135](https://github.com/The-Ludus-Project/Ludus/pull/1135), [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136) | `9d78c1745`, [Windows editor run](https://github.com/The-Ludus-Project/Ludus/actions/runs/42946350689) |
-| Compute ray traversal / RT1 | [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) | DXIL compute | Physical qualification in [#4730](https://github.com/The-Ludus-Project/Ludus/issues/4730) | #3242 | [GPU coverage ledger](../development/gpu-coverage-ledger.md) |
+| Compute ray traversal / RT1 | [#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242) | DXIL compute | Physical qualification in [#4730](https://github.com/The-Ludus-Project/Ludus/issues/4730) | [#4731](https://github.com/The-Ludus-Project/Ludus/pull/4731) | [GPU coverage ledger](../development/gpu-coverage-ledger.md) |
 | DXR / interop extensions / upscaling | [optional feature parity](#optional-feature-parity) | pending | Separate profiles and hardware acceptance. | pending | none |
 | Qualification / CI / documentation | D7 | Complete hosted matrix passed | Collect the [same-candidate qualification record](#qualification-record) | [PR #1136](https://github.com/The-Ludus-Project/Ludus/pull/1136), [PR #1163](https://github.com/The-Ludus-Project/Ludus/pull/1163) | [Hosted evidence](#hosted-evidence); physical results pending |
 | Packaging / distribution | D8 | Portable Release tooling and candidate CI implemented | D7, clean-machine/Editor journeys and public signing acceptance pending | pending | Archive/PDB regressions; Windows Release distribution workflow |

@@ -860,6 +860,7 @@ To submit a fix while develop is red:
    still needs the full dispatch, as do names the gate cannot map to one native
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
+   The WARP reference lane runs hybrid shadows and the RT1 comparisons with `-f reference_only=true`.
    The MSVC Ninja source-runtime lane uses `-f ninja_only=true`.
    The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
    The Windows Development runtime SDK lane uses `-f runtime_sdk_development_only=true`.
