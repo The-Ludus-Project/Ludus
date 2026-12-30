@@ -16,7 +16,6 @@ using animation::AnimationStatus;
 struct BodyMesh final
 {
     Array<Triangle> Faces;
-    Array<FaceNeighbors> Neighbors;
     Array<Vector3d> Normals;
     Array<uint32> Coverage;
 };
@@ -52,7 +51,7 @@ bool TryPrepareBody(const HumanSkinLevel& level, BodyMesh& outBody) noexcept
             normal = normal * (1 / length);
         }
     }
-    return TryFindNeighbors({outBody.Faces, level.SourceVertices}, outBody.Neighbors);
+    return true;
 }
 
 GenerationStatus TryBindPanels(const HumanSkinLevel& level,
@@ -261,7 +260,7 @@ GenerationStatus TryMeasurePose(const HumanRig& rig,
             return GenerationStatus::OutOfMemory;
         }
     }
-    if (TryPrepareSkin({body.Faces, level.SourceVertices}, body.Neighbors, posed.Points, posed.Surface) == false)
+    if (TryPrepareSkin(body.Faces, posed.Points, posed.Surface) == false)
     {
         return GenerationStatus::OutOfMemory;
     }

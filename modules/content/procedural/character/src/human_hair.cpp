@@ -17,7 +17,7 @@ using namespace human;
 using foundation::Array;
 using namespace foundation::math;
 
-constexpr uint32 HAIR_VERSION = 1;
+constexpr uint32 HAIR_VERSION = 2;
 constexpr uint32 FIT_OPERATOR = 0x48484654;        // HHFT
 constexpr uint32 CHECK_OPERATOR = 0x4848434B;      // HHCK
 constexpr uint32 STRAND_OPERATOR = 0x48485354;     // HHST
@@ -215,11 +215,7 @@ void WriteSubject(const HairSubject& subject, GenerationByteWriter& inoutWriter)
             inoutWriter.WriteUInt32(corner);
         }
     }
-    inoutWriter.WriteUInt32(static_cast<uint32>(subject.Groups.GetSize()));
-    for (uint32 group : subject.Groups)
-    {
-        inoutWriter.WriteUInt32(group);
-    }
+    inoutWriter.WriteUInt32(subject.VertexCount);
     inoutWriter.WriteUInt32(static_cast<uint32>(subject.Poses.GetSize()));
     for (const HairPose& pose : subject.Poses)
     {
@@ -254,16 +250,12 @@ bool TryReadSubject(GenerationByteReader& inoutReader, HairSubject& outSubject) 
         }
     }
     const uint32 vertexCount = inoutReader.ReadUInt32();
-    if (vertexCount > MAX_HUMAN_SURFACE_VERTICES || outSubject.Groups.TryResize(vertexCount) == false)
+    if (vertexCount > MAX_HUMAN_SURFACE_VERTICES)
     {
         return false;
     }
+    outSubject.VertexCount = vertexCount;
     bool isValid = true;
-    for (uint32& group : outSubject.Groups)
-    {
-        group = inoutReader.ReadUInt32();
-        isValid = isValid == true && group < vertexCount;
-    }
     for (const Triangle& triangle : outSubject.Triangles)
     {
         isValid =
@@ -695,8 +687,8 @@ bool TryAddPose(const HairInputs& parsed, const FaceSurface& shaped, HairSubject
 bool TryBeginSubject(const HairInputs& parsed, HairSubject& outSubject) noexcept
 {
     const SurfacePart& skin = parsed.Surface.Parts[SKIN_PART];
-    return outSubject.Triangles.TryAddRange({skin.Triangles.GetData(), skin.Triangles.GetSize()}) == true &&
-           TryGroupVertices(skin, outSubject.Groups) == true;
+    outSubject.VertexCount = static_cast<uint32>(skin.Vertices.GetSize());
+    return outSubject.Triangles.TryAddRange({skin.Triangles.GetData(), skin.Triangles.GetSize()});
 }
 
 // The neutral expression and every pose test of the face; false on allocation failure.

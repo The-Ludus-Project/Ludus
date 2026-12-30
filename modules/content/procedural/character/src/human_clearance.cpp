@@ -1,8 +1,10 @@
 // Thanks to J. Andreas Bærentzen and Henrik Aanæs, "Signed Distance Computation Using the Angle Weighted Pseudonormal",
 // IEEE Transactions on Visualization and Computer Graphics 11(3), 2005, pp. 243-253,
-// https://doi.org/10.1109/TVCG.2005.49. Their pseudonormals (the face normal, the sum of an edge's two face normals and
-// the angle-weighted sum at a vertex) give the sign of the distance to the closest skin feature here. They prove the
-// sign for closed meshes; the open edges inside the lids and lips use their one face instead.
+// https://doi.org/10.1109/TVCG.2005.49. Their pseudonormal, the sum of the normals of every face at the closest point,
+// each weighted by the angle it takes there, gives the sign of the distance here. They prove the sign for closed
+// meshes; the open edges inside the lids and lips use their one face instead. The faces are found by position, not
+// through shared vertices: closed lips are two sheets that touch, and the faces of only one of them can point the wrong
+// way.
 
 #include "internal/human_clearance.h"
 
@@ -16,81 +18,24 @@ namespace ludus::content::procedural::human
 using foundation::Array;
 using namespace foundation::math;
 
-bool TryFindNeighbors(const SkinTopology& subject, Array<FaceNeighbors>& outNeighbors) noexcept
+bool TryPrepareSkin(const Array<Triangle>& triangles, const Array<Vector3d>& skin, Array<SkinFace>& outFaces) noexcept
 {
-    if (outNeighbors.TryResize(subject.Triangles.GetSize(), FaceNeighbors{{NO_INDEX, NO_INDEX, NO_INDEX}}) == false)
-    {
-        return false;
-    }
-    const auto getGroup = [&subject](usize face, usize corner) noexcept -> uint32 {
-        return subject.Groups[subject.Triangles[face][corner % CORNERS]];
-    };
-    for (usize face = 0; face < subject.Triangles.GetSize(); ++face)
-    {
-        for (usize edge = 0; edge < CORNERS; ++edge)
-        {
-            for (usize other = 0; other < face * CORNERS && outNeighbors[face][edge] == NO_INDEX; ++other)
-            {
-                const usize otherFace = other / CORNERS;
-                const usize otherEdge = other % CORNERS;
-                // Two faces with the same winding cross a shared edge in opposite directions.
-                if (outNeighbors[otherFace][otherEdge] == NO_INDEX &&
-                    getGroup(otherFace, otherEdge) == getGroup(face, edge + 1) &&
-                    getGroup(otherFace, otherEdge + 1) == getGroup(face, edge))
-                {
-                    outNeighbors[face][edge] = static_cast<uint32>(otherFace);
-                    outNeighbors[otherFace][otherEdge] = static_cast<uint32>(face);
-                }
-            }
-        }
-    }
-    return true;
-}
-
-bool TryPrepareSkin(const SkinTopology& subject,
-                    const Array<FaceNeighbors>& neighbors,
-                    const Array<Vector3d>& skin,
-                    Array<SkinFace>& outFaces) noexcept
-{
-    const usize count = subject.Triangles.GetSize();
-    Array<Vector3d> normals;
-    Array<Vector3d> vertexNormals;
-    if (normals.TryResize(count) == false || vertexNormals.TryResize(skin.GetSize()) == false)
-    {
-        return false;
-    }
-    for (usize i = 0; i < count; ++i)
-    {
-        const Triangle& triangle = subject.Triangles[i];
-        normals[i] = ComputeNormal(skin, triangle);
-        const float64 length = Length(normals[i]);
-        if (length > 0)
-        {
-            normals[i] = normals[i] * (1 / length);
-        }
-        for (usize corner = 0; corner < CORNERS; ++corner)
-        {
-            Vector3d& total = vertexNormals[subject.Groups[triangle[corner]]];
-            total = total + (normals[i] * ComputeCornerAngle(skin, triangle, corner));
-        }
-    }
     outFaces.Clear();
-    for (usize i = 0; i < count; ++i)
+    for (const Triangle& triangle : triangles)
     {
+        SkinFace face;
+        face.Normal = ComputeNormal(skin, triangle);
+        const float64 length = Length(face.Normal);
         // A collapsed triangle has no side; its neighbours cover the same points.
-        if (Length(normals[i]) == 0)
+        if (length == 0)
         {
             continue;
         }
-        const Triangle& triangle = subject.Triangles[i];
-        SkinFace face;
-        face.Normal = normals[i];
+        face.Normal = face.Normal * (1 / length);
         for (usize corner = 0; corner < CORNERS; ++corner)
         {
             face.Points[corner] = skin[triangle[corner]];
-            face.VertexNormals[corner] = vertexNormals[subject.Groups[triangle[corner]]];
-            const uint32 neighbor = neighbors[i][corner];
-            face.EdgeNormals[corner] = neighbor == NO_INDEX ? normals[i] : normals[i] + normals[neighbor];
+            face.Angles[corner] = ComputeCornerAngle(skin, triangle, corner);
             face.Center = face.Center + (face.Points[corner] * (1.0 / static_cast<float64>(CORNERS)));
         }
         for (const Vector3d& point : face.Points)
@@ -108,26 +53,21 @@ bool TryPrepareSkin(const SkinTopology& subject,
 namespace
 {
 constexpr usize NO_FEATURE = CORNERS;
+/// Closest points nearer to each other than this are one point of the skin. Far above the rounding of positions in
+/// metres and far below any detail of a person.
+constexpr float64 SAME_POINT_METRES = 1e-6;
 
-/// The closest skin feature found so far.
-struct ClosestFeature final
+/// The closest skin point found so far, or the closest one of a face.
+struct ClosestPoint final
 {
     float64 Distance = MAX_COORDINATE_METRES;
     Vector3d Point;
+    /// Normals of the faces there, weighted by the angle each takes around the point.
     Vector3d Normal;
 };
 
-void Consider(Vector3d query, Vector3d point, Vector3d normal, ClosestFeature& inoutClosest) noexcept
-{
-    const float64 distance = Distance(query, point);
-    if (distance < inoutClosest.Distance)
-    {
-        inoutClosest = {distance, point, normal};
-    }
-}
-
 // The plane when the projection falls inside every edge, else the closest edge or corner.
-void VisitFace(const SkinFace& face, Vector3d query, ClosestFeature& inoutClosest) noexcept
+ClosestPoint FindClosestPoint(const SkinFace& face, Vector3d query) noexcept
 {
     usize outside = NO_FEATURE;
     for (usize corner = 0; corner < CORNERS && outside == NO_FEATURE; ++corner)
@@ -141,10 +81,10 @@ void VisitFace(const SkinFace& face, Vector3d query, ClosestFeature& inoutCloses
     }
     if (outside == NO_FEATURE)
     {
-        const float64 height = Dot(query - face.Points[0], face.Normal);
-        Consider(query, query - (face.Normal * height), face.Normal, inoutClosest);
-        return;
+        const Vector3d point = query - (face.Normal * Dot(query - face.Points[0], face.Normal));
+        return {Distance(query, point), point, face.Normal * (2 * kPi)};
     }
+    ClosestPoint closest;
     for (usize corner = 0; corner < CORNERS; ++corner)
     {
         const usize next = (corner + 1) % CORNERS;
@@ -152,35 +92,53 @@ void VisitFace(const SkinFace& face, Vector3d query, ClosestFeature& inoutCloses
         const Vector3d edge = face.Points[next] - start;
         const float64 square = Dot(edge, edge);
         const float64 fraction = square > 0 ? Dot(query - start, edge) / square : 0;
+        ClosestPoint candidate;
+        float64 angle = kPi;
         if (fraction <= 0)
         {
-            Consider(query, start, face.VertexNormals[corner], inoutClosest);
+            candidate.Point = start;
+            angle = face.Angles[corner];
         }
         else if (fraction >= 1)
         {
-            Consider(query, face.Points[next], face.VertexNormals[next], inoutClosest);
+            candidate.Point = face.Points[next];
+            angle = face.Angles[next];
         }
         else
         {
-            Consider(query, start + (edge * fraction), face.EdgeNormals[corner], inoutClosest);
+            candidate.Point = start + (edge * fraction);
+        }
+        candidate.Distance = Distance(query, candidate.Point);
+        candidate.Normal = face.Normal * angle;
+        if (candidate.Distance < closest.Distance)
+        {
+            closest = candidate;
         }
     }
+    return closest;
 }
-
 } // namespace
 
-// Signed distance to the skin; negative under it.
 float64 MeasureSkinDistance(const Array<SkinFace>& faces, Vector3d query) noexcept
 {
-    ClosestFeature closest;
+    ClosestPoint closest;
     for (const SkinFace& face : faces)
     {
-        if (Distance(query, face.Center) - face.Radius < closest.Distance)
+        if (Distance(query, face.Center) - face.Radius > closest.Distance + SAME_POINT_METRES)
         {
-            VisitFace(face, query, closest);
+            continue;
+        }
+        const ClosestPoint candidate = FindClosestPoint(face, query);
+        if (Distance(candidate.Point, closest.Point) <= SAME_POINT_METRES)
+        {
+            closest.Normal = closest.Normal + candidate.Normal;
+            closest.Distance = Min(closest.Distance, candidate.Distance);
+        }
+        else if (candidate.Distance < closest.Distance)
+        {
+            closest = candidate;
         }
     }
     return Dot(query - closest.Point, closest.Normal) < 0 ? -closest.Distance : closest.Distance;
 }
-
 } // namespace ludus::content::procedural::human
