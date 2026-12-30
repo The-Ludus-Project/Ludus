@@ -12,6 +12,7 @@ add_library(ludus_content_voxel STATIC
     src/voxel_mesh.cpp
     src/voxel_edit.cpp
     src/voxel_surface.cpp
+    src/voxel_material_mesh_cache.cpp
 )
 add_library(Ludus::ContentVoxel ALIAS ludus_content_voxel)
 set_target_properties(ludus_content_voxel PROPERTIES EXPORT_NAME ContentVoxel)
@@ -24,7 +25,8 @@ target_sources(ludus_content_voxel PUBLIC FILE_SET public_headers TYPE HEADERS B
         include/ludus/content/voxel/voxel_raycast.h
         include/ludus/content/voxel/voxel_mesh.h
         include/ludus/content/voxel/voxel_edit.h
-        include/ludus/content/voxel/voxel_surface.h)
+        include/ludus/content/voxel/voxel_surface.h
+        include/ludus/content/voxel/voxel_material_mesh_cache.h)
 target_link_libraries(ludus_content_voxel
     PUBLIC Ludus::VoxelFormat Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath
     PRIVATE Ludus::FoundationParsingJson)
@@ -56,8 +58,10 @@ if(LUDUS_BUILD_TESTS)
         tests/voxel_raycast_tests.cpp
         tests/voxel_mesh_tests.cpp
         tests/voxel_edit_tests.cpp
+        tests/voxel_material_mesh_cache_tests.cpp
         tests/voxel_golden_tests.cpp
     )
+    target_include_directories(ludus_content_voxel_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/support")
     target_link_libraries(ludus_content_voxel_tests
         PRIVATE ludus_voxel_golden_corpus Ludus::ContentVoxel Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_content_voxel_tests)

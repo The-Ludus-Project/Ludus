@@ -171,6 +171,10 @@ public:
     /// Surfaces of the staged edit's rebuilt colliders, in ascending chunk index. Empty when no edit is staged or
     /// only materials changed. The view expires at PublishEdit or DiscardEdit.
     [[nodiscard]] foundation::BorrowedView<const VoxelChunkSurface> GetStagedSurfaces() const noexcept;
+    /// Chunk meshes of the staged edit, or null when no edit is staged. Give them to a
+    /// content::voxel::VoxelMaterialMeshCache to draw the edit with the revision that PublishEdit publishes. The
+    /// pointer expires at PublishEdit or DiscardEdit.
+    [[nodiscard]] const content::voxel::VoxelChunkMeshUpdate* GetStagedMeshesOrNull() const noexcept;
     /// Publish the staged cells, meshes and colliders under the next revision.
     /// @return Success; InvalidPhase without a staged edit; or Faulted if a collision world is unusable.
     [[nodiscard]] VoxelSimulationStatus PublishEdit() noexcept;
