@@ -132,7 +132,7 @@ names only, because JSON values carry no line numbers.
 | Images | PNG and JPEG by URI, data URI or buffer view |
 | Cameras | the first perspective camera in scene order (`yfov`, `aspectRatio`, `znear`, `zfar`); orthographic is approximated |
 | Lights | `KHR_lights_punctual` directional (lux), point and spot (candela) with colour, intensity and cone angles; `range` reported |
-| Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. It also reports approximated texture transforms with `TEXTURE_APPROXIMATED`. |
+| Extensions | `KHR_lights_punctual`, `KHR_materials_emissive_strength` and `KHR_mesh_quantization` are implemented. [`KHR_texture_transform`](#gltf-texture-transforms) is implemented for one transform per material. The [scalar anisotropy profile](#gltf-anisotropy) admits an optional subset of `KHR_materials_anisotropy`. The importer rejects other required extensions with `EXTENSION_REQUIRED` and reports ignored optional extensions with `EXTENSION_IGNORED`. |
 | Not imported (reported) | ambient occlusion textures (`TEXTURE_DROPPED`), skins and animation (`ANIMATION_IGNORED`, undeformed mesh with static node transforms), morph targets, sparse accessors, Draco/meshopt without an uncompressed fallback, `KHR_texture_basisu`/WebP images, `KHR_materials_*` beyond emissive strength and the scalar anisotropy profile |
 
 For `ATTRIBUTE_IGNORED`, check the severity in the World import report.
@@ -194,6 +194,39 @@ material are duplicated to match, because they share its coordinates.
 - If another texture of the material clamps, the importer drops the reflection
   and names the material in a `TEXTURE_APPROXIMATED` warning. Use a repeating
   wrap mode for every texture of the material and export again.
+
+### glTF texture transforms
+
+`KHR_texture_transform` scales, turns or moves a texture on a surface, for
+example to repeat a floor tile many times or to select one part of an atlas.
+Cooked materials have no such field. The importer applies the transform to the
+texture coordinates of each mesh that uses the material, so the size of the
+cooked textures does not change.
+
+![The Khronos texture transform test imported twice. On the left the top row repeats one "not supported" quadrant and no arrow ends at its check mark. On the right the top row shows three different quadrants labelled U, V and UV, and every arrow ends at its check mark.](images/gltf-texture-transform.png)
+
+*The Khronos
+[TextureTransformTest](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/TextureTransformTest)
+model (Microsoft, CC0 1.0), imported without the transform (left) and with it
+(right). Unlit view of the cooked textures.*
+
+- All stored textures of a material share one set of coordinates. If their
+  transforms differ, every texture follows the first one present, in the order
+  base color, metallic-roughness, normal, emissive. A `TEXTURE_APPROXIMATED`
+  warning names the material. To keep each texture correct, export again with the
+  same transform on all of them. A texture without a transform counts as different.
+- The importer reads only `TEXCOORD_0`. If a transform selects another set and
+  the texture itself uses `TEXCOORD_0`, the importer keeps that untransformed
+  mapping, which exporters can supply as a fallback, and names the material in a
+  `TEXTURE_APPROXIMATED` warning.
+- A transform that turns or reflects a normal map also turns its lighting
+  direction. The importer then replaces the authored tangents of that mesh with
+  [generated ones](#tangents) and reports `TANGENTS_GENERATED`.
+  [Brushed metals](#gltf-anisotropy) need the authored tangents for their
+  highlight, so a brushed metal with such a normal map takes the isotropic
+  fallback and is named in a `MATERIAL_APPROXIMATED` warning.
+- [Mirrored cells](#gltf-mirrored-repeat) are baked from the transformed
+  coordinates.
 
 glTF is right-handed with +Y up and metres, matching the engine's world
 convention, so nodes are not converted. glTF texture coordinates already have a
@@ -284,7 +317,8 @@ describes the ray-traced appearance. Raster lighting uses the isotropic
 metallic-roughness approximation, as shown in the Import Report.
 
 Anisotropy textures, metallic-roughness textures on an anisotropic material,
-non-opaque materials, fractional metalness and missing tangents take the
+non-opaque materials, fractional metalness, missing tangents and a normal map
+that a [texture transform](#gltf-texture-transforms) turns or reflects take the
 isotropic fallback with `MATERIAL_APPROXIMATED`. Re-export with scalar inputs
 and authored normals and tangents to use directional GGX. Assets that declare
 the extension as required fail with `EXTENSION_REQUIRED`. The Khronos
