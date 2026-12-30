@@ -189,6 +189,13 @@ out/host-tools/bin/clang-tidy -p out/build/macos-clang-debug --warnings-as-error
           run=r"""out/host-tools/venv/bin/cmake --install out/build/macos-clang-development
 out/host-tools/venv/bin/python scripts/python/engine.py bundle-sdk-dependencies macos-clang-development --prefix "$PWD/out/install/macos-clang-development"
 """),
+    # One-off #4655 evidence on the validation branch, before any Release SDK is installed.
+    Check('first-world-package', 'Prepare and package a First Person project in the Cocoa Editor',
+          needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=100,
+          run=r"""export LUDUS_SDK_STORE="$(mktemp -d)"
+export LUDUS_FIRST_PACKAGE_CAPTURE="$RUNNER_TEMP/world-release-graph/first-package/metal"
+out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-first-package]'
+"""),
     Check('traversal-sdk', 'Verify installed first-person traversal and the native fixture window', needs=('sdk-install',),
           run=r"""out/host-tools/venv/bin/cmake -S tests/sdk_consumer/traversal -B out/sdk-traversal -G Ninja \
   -DCMAKE_CXX_COMPILER="$PWD/out/host-tools/bin/clang++" -DCMAKE_OBJCXX_COMPILER="$PWD/out/host-tools/bin/clang++" \
