@@ -99,6 +99,7 @@ struct PackageLocation final
 {
     std::string_view Directory;
     std::string_view File;
+    bool HasAnalyticQueries = true;
 };
 core::UniquePtr<renderer::RenderGraphPackage> LoadPackage(const PackageLocation& location)
 {
@@ -237,13 +238,26 @@ FixtureOutput RunFixture(const PackageLocation& location, const testing::MixedQu
         const renderer::RenderGraphPlan plan = package->GetPlan();
         const renderer::RenderGraphPrograms programs =
             package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
-        REQUIRE(programs.HasAnalyticQueries == true);
+        REQUIRE(programs.HasAnalyticQueries == location.HasAnalyticQueries);
         REQUIRE(Finish(graph, graph.Initialize(device, plan, programs)) == rhi::RasterStatus::Ready);
         renderer::RenderGraphReport report;
         const rhi::RasterStatus updated = Submit(graph, scene, scene.Inputs, 1, report);
         CAPTURE(graph.GetLastFailureStage(), report.SceneDiagnostics.AnalyticError, report.SceneDiagnostics.FieldError);
         REQUIRE(updated == rhi::RasterStatus::Ready);
         CHECK(report.UnrenderedWorldFeatures == 0);
+        namespace format = ludus::content::render_graph_format;
+        if (format::HasSceneCollection(plan.Passes[0].SceneIntent, format::SceneRole::Surface) == true &&
+            scene.Inputs.Fields.IsEmpty() == false)
+        {
+            StaticArray<renderer::SceneParticipationRecord, format::SCENE_ROLE_COUNT> records;
+            REQUIRE(graph.GetSceneParticipation(renderer::SceneExtraction::Drawing,
+                                                MIXED_QUERY_SOURCE_FIELD_ROOM,
+                                                records) == true);
+            CHECK(records[static_cast<usize>(format::SceneRole::Surface)].Status ==
+                  renderer::SceneParticipation::IntentionallyExcluded);
+            CHECK(records[static_cast<usize>(format::SceneRole::Blocker)].Status ==
+                  renderer::SceneParticipation::Covered);
+        }
         rhi::SubmissionToken completion;
         REQUIRE(graph.Render(surface, WIDTH, HEIGHT, completion) == rhi::RasterStatus::Ready);
         const uint64 beginning = time::NowTicks();
@@ -835,13 +849,13 @@ TEST_CASE("Transformed voxel records match V1 and mixed paths see emissive cells
     CheckPaths(source, job->Scene, output);
 }
 
-TEST_CASE("Bounded fields match the closed-form box and mixed paths cross meshes and planes with them",
-          "[render-graph][gpu][mixed-query][bounded-field][reference-compute]")
+namespace
+{
+void CheckFieldParity(const PackageLocation& location)
 {
     testing::MixedQueryScene source;
     source.UseFields();
-    const FixtureOutput output =
-        RunFixture({LUDUS_RG3_MIXED_QUERY_FIELD_DIRECTORY, "rg2_mixed_query_field.lurgrt"}, source);
+    const FixtureOutput output = RunFixture(location, source);
     renderer::RenderGraphSceneDescription description;
     description.Meshes = {source.Meshes.GetData(), source.Meshes.GetSize()};
     description.Items = {source.Items.GetData(), source.Items.GetSize()};
@@ -932,4 +946,63 @@ TEST_CASE("Bounded fields match the closed-form box and mixed paths cross meshes
         CHECK(record.GetUint(CaseHeader, 0) == 0);
     }
     CheckPaths(source, job->Scene, output);
+}
+} // namespace
+
+TEST_CASE("Bounded fields match the closed-form box and mixed paths cross meshes and planes with them",
+          "[render-graph][gpu][mixed-query][bounded-field][reference-compute]")
+{
+    CheckFieldParity({LUDUS_RG3_MIXED_QUERY_FIELD_DIRECTORY, "rg2_mixed_query_field.lurgrt"});
+}
+
+TEST_CASE("Reordered scene collections match the full scan and closed-form field oracle",
+          "[render-graph][gpu][mixed-query][collections][reference-compute]")
+{
+    CheckFieldParity({LUDUS_RG3_MIXED_QUERY_COLLECTION_DIRECTORY, "rg2_mixed_query_collection.lurgrt"});
+}
+
+TEST_CASE("Triangle scan collections match the full scan and closed-form field oracle",
+          "[render-graph][gpu][mixed-query][collections][reference-compute]")
+{
+    CheckFieldParity({LUDUS_RG3_MIXED_QUERY_SCAN_COLLECTION_DIRECTORY, "rg2_mixed_query_scan_collection.lurgrt"});
+}
+
+TEST_CASE("A blocker-only field casts an off-camera shadow but yields the primary hit to the mesh",
+          "[render-graph][gpu][mixed-query][collections][reference-compute]")
+{
+    testing::MixedQueryScene source;
+    source.UseFields();
+    const FixtureOutput output =
+        RunFixture({LUDUS_RG3_MIXED_QUERY_BLOCKER_FIELD_DIRECTORY, "rg2_mixed_query_blocker_field.lurgrt"}, source);
+    const RecordView closest = output.GetCase(MIXED_FIELD_OUTSIDE);
+    CHECK(closest.GetUint(CaseDiagnostics, 0) == RESULT_SURFACE);
+    CHECK(closest.GetUint(CaseSource, 0) == MIXED_QUERY_SOURCE_MASK);
+    CHECK(math::Abs(closest.GetFloat(CasePosition, 3) - 2) <= DISTANCE_TOLERANCE);
+    CHECK(output.GetCase(MIXED_FIELD_SHADOW_OFFSCREEN).GetUint(CaseDiagnostics, 0) == RESULT_SURFACE);
+    CHECK(output.GetCase(MIXED_FIELD_LIT).GetUint(CaseDiagnostics, 0) == RESULT_MISS);
+    CHECK(output.GetCase(MIXED_FIELD_EXHAUSTED_VISIBILITY).GetUint(CaseDiagnostics, 0) == RESULT_FAILURE);
+}
+
+TEST_CASE("Empty scene collections miss and leave segments clear even in a populated World",
+          "[render-graph][gpu][mixed-query][collections][reference-compute]")
+{
+    const testing::MixedQueryScene source;
+    const FixtureOutput output =
+        RunFixture({LUDUS_RG3_MIXED_QUERY_EMPTY_DIRECTORY, "rg2_mixed_query_empty.lurgrt", false}, source);
+    for (const uint32 index : {MIXED_QUERY_CASE_SPHERE_OUTSIDE,
+                               MIXED_QUERY_CASE_MASK_COVERED,
+                               MIXED_QUERY_CASE_BLOCKED_ANALYTIC,
+                               MIXED_QUERY_CASE_BLOCKED_MESH})
+    {
+        CAPTURE(index);
+        const RecordView record = output.GetCase(index);
+        CHECK(record.GetUint(CaseDiagnostics, 0) == RESULT_MISS);
+        CHECK(record.GetUint(CaseDiagnostics, 1) == MIXED_QUERY_NO_FAILURE);
+    }
+}
+
+TEST_CASE("Scene collections preserve masked holes, stable ties and exclusions",
+          "[render-graph][gpu][mixed-query][collections][reference-compute]")
+{
+    CheckMixedParity({LUDUS_RG3_MIXED_QUERY_TIES_DIRECTORY, "rg2_mixed_query_ties.lurgrt"});
 }

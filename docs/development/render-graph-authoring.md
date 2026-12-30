@@ -59,6 +59,39 @@ compatibility is never inferred from those labels.
    shader come from the same saved package. Closing a pane leaves its draft
    available through the [document well](editor-workspace.md#workspace-layout).
 
+### Change how the World is lit
+
+The **Default** configuration lights opaque surfaces in one shader,
+`main_shaders/lighting.lusl`. Choose it in the source picker above the code.
+`ResolveDeferredLighting` returns the lit pixel. Change the result before you
+return it:
+
+```lusl
+#include "graph_schemas.luslh"
+
+DeferredLightingOutput LightingMain(in DeferredVarying value)
+{
+    DeferredLightingOutput shaded = ResolveDeferredLighting(value);
+    // A flat warm fill light, easiest to see in shadow.
+    shaded.Color.xyz += float32x3(0.03, 0.024, 0.018);
+    return shaded;
+}
+```
+
+`Color` is scene-linear radiance before the graph's **ToneMap**. Return `Depth`
+unchanged. To keep the original for comparison, make the edit in a second graph
+from **File → New Render Graph...**, then
+[compare the two](editor-workspace.md#compare-an-edited-graph-with-the-original).
+
+**When the picture does not change:** the renderer uses its built-in lighting
+shader in place of yours when an **Atmosphere** lights the World. It does the
+same for clear glass, for skin diffusion and in the viewport's lighting views.
+The build still succeeds and the status lines do not mention it
+([#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766)). To see your
+shader, use a World without those features. For a sample such as
+[Light Court](../examples/light-court.md), delete the Atmosphere entity in a copy
+of the World.
+
 ## Follow, pin and return to a shader stage
 
 A pipeline pass can compile several programs. The visibility and secondary
@@ -7699,6 +7732,77 @@ record rejections. The installed SDK test `ludus_sdk_scene_shader_contract`
 cooks this fixture and decodes the unchanged v1 `scene_ray` package. It compares
 the v1 interface identity and compute shader with the generated header without
 requiring hardware ray queries.
+
+### Reduce mixed scene queries
+
+For Metal or SPIR-V scene compute with software traversal, set the shader
+manifest's top-level `version` to `2` and add these `operations`. In the ray
+technique's existing `scene_interface`, replace `scene_query_providers` with
+`"query_collections": {"surface":"Closest","blocker":"Visibility"}`.
+Keep the scene interface declaration at version 1. The operation version
+selects the [v2 query contract](#query-scenes-through-interface-v2).
+
+```json
+[
+  {"id":"Closest","version":2,"cardinality":"Collection","role":"surface",
+   "reducer":"NearestSurface","providers":["TriangleBvh","Analytic","Field"]},
+  {"id":"Visibility","version":2,"cardinality":"Collection","role":"blocker",
+   "reducer":"AnyBlocker","providers":["Field","Analytic","TriangleBvh"]}
+]
+```
+
+Use `TraceClosestInteraction` and `TestRayVisibility` or
+`TestInteractionVisibility` in the same estimator as before. Each call
+charges one logical query. Both reducers use closed world-distance intervals,
+generation-checked exclusions and the existing alpha-mask policy.
+
+| Role | Reduction | Empty | Unresolved traversal |
+| --- | --- | --- | --- |
+| Surface, including camera rays | Nearest accepted hit, breaking exact ties by source identity, instance and local feature | Miss | Fail if an unresolved interval could change the answer |
+| Blocker | Any certified blocker, even outside the camera view | Clear (Miss) | Fail unless a certified blocker decides the segment |
+
+Choose one triangle owner across both operations. Replace `TriangleBvh`
+with `TriangleScan` in both lists for a full scan. `Analytic`, `Voxel` and
+`Field` add independent representations. The compiler rejects repeated names,
+overlapping triangle owners and missing or incompatible reducers. It links
+the union once in canonical order and limits traversal separately for each
+role. The union counts once against `budgets.operation_specializations`
+alongside the scoped proposals. A supplied device inventory must include
+`compute-storage`. A surface hit can still be excluded on a shadow ray.
+
+To make the field cast shadows without returning field hits, remove it from
+`Closest` only and set `domains` on the graph's Scene node to
+`{"receiver":["Opaque","Analytic"],"surface":["Opaque","Analytic"]}`.
+Without an explicit [role exclusion](#declare-scene-domains-per-role), a
+missing blocker or surface provider for a linked class fails the build.
+Omitting triangles also requires explicit domains for the affected roles.
+For two empty provider lists use
+`{"receiver":[],"surface":[],"blocker":[]}`. A missing World resource or a
+failed query never establishes emptiness.
+
+Inspect `query_collections` in the build report and runtime resource names
+for reducers, member implementations, resources, distinct provider count,
+programs and per-target kernel keys. Object counts and list permutations
+do not specialize kernels. This profile covers engine providers on the
+shared scene compute technique. Project-defined reducers, native ray
+pipelines and custom traversal slots are outside this profile.
+
+The `[collections]` cases of `ludus_render_graph_ray_tests` run the
+`rg2/mixed_query` estimator against an independent float64 triangle scan,
+analytic intersections and closed-form rounded boxes. They compare identities,
+visibility and 3,072 raw linear paths per parity case. The mean tolerance is
+0.5% per channel. For paths with matching vertices and samples the tolerance
+is 0.4% relative plus 0.002 absolute. The test bounds silhouette
+divergence and coincident surfaces separately. The installed compiler check
+`test_render_graph_collections` also compares stage counts and cache misses
+against the original provider list.
+
+At `38fa59ee3` on an Apple M5, the three members shared the same eight
+stage keys as the original list. Both runtime files measured 2,016,748
+bytes. Separate cold Metal cooks took 37.5 seconds for the original list
+and 51.2 seconds for the collection on a busy host. These single samples
+include contention. Both permutations had zero stage misses when reusing
+the original build cache.
 
 ### Share primary interactions between hybrid visibility and ray-only paths
 
@@ -18415,6 +18519,76 @@ replacement light source.
   without a contributing light sample. Diffraction can redistribute power above
   one locally. Linear capture data retains that range; RGBA8 presentation clips
   values above one.
+
+### In-focus camera aperture diffraction
+
+The Wave Tracing graph keeps its default **Optical**, **Geometric** and
+**Transmission** outputs unchanged and adds an opt-in sensor stage
+(`CameraApertureGpuSession`, declared in
+`ludus/graphics/renderer/wave_camera_aperture.hpp`) for a single in-focus plane
+under monochromatic, spatially incoherent illumination (design
+[#3802](https://github.com/The-Ludus-Project/Ludus/issues/3802), implementation
+[#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)). Scene-side
+diffraction stays in the transport stage (`WT_OPTICAL_CONNECTION`).
+
+- **Physical camera inputs.** Populate `CameraApertureSettings` from
+  `CameraOptics` (via `MakeCameraApertureSettings` in the Editor), converting
+  millimetres to metres without declaring separate lens parameters.
+  `SensorWavelengthMetres` is always the physical sensor wavelength in metres
+  (100 nm–10 µm), recorded separately from any scaled
+  `SceneComparisonWavelengthMetres` used by scene edge diffraction.
+- **Admitted profile.** `CameraApertureMode::Bypass` (default, zero aperture
+  diameter) copies pre-exposure linear pixels through untouched. Active modes
+  admit circular (`BladeCount == 0`) and inscribed regular hexagonal
+  (`BladeCount == 6`, rotated by `BladeRotationRadians` from camera `+X` toward
+  `+Y`) pupils only. Unsupported blade counts, nonpositive focal length or gate
+  dimensions, out-of-range wavelengths, phase undersampling (pupil cell advance
+  exceeding π/2 at the kernel corner), sensor subpixel spacing exceeding the
+  optical intensity Nyquist limit (`λ * N / 2`), `PixelSubsamples > 1` with
+  ensemble or equal-phase modes, and scratch-budget overruns return an
+  explicit `CameraApertureProblem` with a concrete repair message while
+  `CameraApertureGpuSession` retains its prior accepted output intact.
+- **Radiometric measure and normalization.** Input pixels are pre-exposure,
+  pre-`ToneMap` scene-linear RGB radiance (for example from
+  `RenderGraphCapture::GetPixels()`). The PSF shader
+  (`wave_camera_aperture_psf.lusl`) integrates complex pupil amplitudes by
+  midpoint quadrature, squares the magnitude and divides by Parseval's exact
+  uncropped energy `PupilArea * (wavelength * focalLength)^2` before cropping.
+  Multiplying by the physical pixel area `PixelPitchX * PixelPitchY`
+  (`GateWidth / Width` by `GateHeight / Height`) produces dimensionless kernel
+  tap weights. Resizing changes pixel pitch against a fixed optical pattern;
+  changing the f-number changes the pattern itself.
+- **Linear convolution and edge loss.** `wave_camera_aperture_convolve.lusl`
+  applies zero-padded linear 2D convolution into a separate output buffer
+  without circular wraparound and records per-pixel energy falling outside the
+  frame (`FrameEdgeLossEnergy`, `FrameEdgeLossFraction`) alongside kernel
+  truncation loss (`KernelTruncatedEnergy`). Apply linear exposure and
+  `ToneMap` exactly once afterwards.
+- **Ensemble and negative control.** `wave_camera_aperture_ensemble.lusl`
+  propagates the identical frozen linear input through the complex amplitude PSF
+  using Philox4x32-10 (`SampleRandomFloat01`, matching the CPU oracle in
+  `EvaluateCameraApertureEnsembleCpu`). `RandomizedPhaseEnsemble` averages
+  squared magnitudes across independent random phases; `EqualPhaseControl`
+  assigns zero phase to verify that coherent addition fails incoherent
+  additivity.
+- **History reset and caching.** `ShouldResetCameraApertureHistory` compares
+  `CameraApertureHistoryKey` (settings, width and height). Any pupil edit,
+  rotation, wavelength, sampling change or resize invalidates and rebuilds the
+  GPU PSF cache; repeated runs with unchanged parameters reuse it.
+- **Shader recipes and SDK.** Compile `wave_camera_aperture_psf`,
+  `wave_camera_aperture_convolve` and `wave_camera_aperture_ensemble` through
+  `ludus_compile_renderer_shaders`. No CPU fallback is ever selected on GPU
+  failure.
+
+![In-focus camera aperture diffraction on Apple M5 Metal](../assets/renderer/camera-aperture-diffraction.png)
+
+*Apple M5 Metal output (`64×64`, `f = 50 mm`, `120 µm` gate, `550 nm` sensor
+wavelength, `log10` stretch over 4 decades): circular Airy responses at `f/8`
+and `f/16`, regular hexagonal spikes at `0°` and rotated `30°`, two unequal
+point sources under incoherent intensity mean, equal-phase negative control
+showing interference fringes, 256-realization Philox4x32-10 randomized-phase
+ensemble (`seed = 3803`), and the square-root magnitude of
+`|equal phase − mean|` (`max 2.8041e-2` versus `8.1841e-4` for the ensemble).*
 
 `WT_PATH_VERTICES` defaults to three surface scattering vertices, with a maximum
 of eight. Every vertex uses the current material's scattering model, including

@@ -1006,6 +1006,11 @@ launch settings, requires an engine selection, and commits the new descriptor an
 lock together. If a migration is interrupted, leftover `*.migrating` files mark an
 incomplete commit; rerun migration or discard them to recover.
 
+After migration, open the project in the Editor and choose **Project → Repair
+Project Setup**. If repair reports a missing base preset, add that preset to the
+project's `CMakePresets.json`; [Light Court](../../examples/light-court/CMakePresets.json)
+shows a set for Linux and macOS.
+
 ## Direct CMake (no Ludus CLI)
 
 ```bash

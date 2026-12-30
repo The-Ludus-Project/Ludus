@@ -221,7 +221,7 @@ def resolve(plans, operations, programs, package, snapshot, build, profiles, bud
     return table, programs_to_roots
 
 
-def _kernels(package, configuration, program):
+def kernels(package, configuration, program):
     """Target evidence comes from linked recipes, including PerProgram dispatch slots."""
     result = {}
     for recipe in package['recipes']:
@@ -241,7 +241,7 @@ def inventory(snapshot, package):
     """Expose the same bounded, versioned records to the offline loader and the Editor."""
     wrappers = {record['program']: record for record in snapshot.operation_bindings if 'roots' in record}
     callers = [{**row, 'root_configuration': plan['configuration'],
-                'kernels': _kernels(package, plan['configuration'], row['program'])}
+                'kernels': kernels(package, plan['configuration'], row['program'])}
                for plan in package['plans'] for row in plan.get('operation_plan', ())]
     return {'version': VERSION, 'specializations': snapshot.operation_specializations,
             'wrappers': wrappers, 'callers': callers}
@@ -285,7 +285,7 @@ def verify(package, build):
                 wrapper = wrappers[program]
                 role = wrapper['scene_role']
                 roots = row['roots']
-                keys = _kernels(package, configuration, program)
+                keys = kernels(package, configuration, program)
                 build.require(row['program'] == wrapper['program'] == program and row['scene_role'] == role and
                               row['source'] == item['source'] and row['configuration'] == item['asset_configuration'] and
                               role in domains.ROLES and wrapper['profiles'] == package['profiles'] and

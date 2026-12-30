@@ -26,7 +26,8 @@ public:
                              RenderPreview& inoutSource,
                              QSize size,
                              bool isStep,
-                             QString& outError);
+                             QString& outError,
+                             bool shouldValidateOnly = false);
     void Cancel();
     void Reset();
     [[nodiscard]] LUDUS_INLINE bool IsBusy() const noexcept
@@ -64,6 +65,8 @@ private:
     QSize mSize;
     foundation::uint64 mCamera = 0;
     foundation::uint64 mSequence = 0;
+    QJsonObject mExecution;
+    bool mShouldValidateOnly = false;
     bool mIsStep = false;
     bool mIsBusy = false;
 };
