@@ -843,6 +843,31 @@ TEST_CASE("A KHR_texture_transform texCoord selects the imported set or falls ba
     CHECK(report.find("Material: Tiled wall") != std::string::npos);
 }
 
+/// glTF of one triangle in the XY plane per material, given as JSON objects. Position (x, y) has texture
+/// coordinates (x, y), a +Z normal and the authored tangent +X with a negative sign; texture 0 is QUADRANT_IMAGE.
+std::string MakeTangentTriangles(std::string_view mapped, std::string_view flat)
+{
+    std::string source =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[
+                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":0},
+                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":1}]}],
+            "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAvwAAgD8AAAAAAAAAAAAAgL8AAIA/AAAAAAAAAAAAAIC/"}],
+            "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+                {"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteLength":36,"byteStride":12}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
+                {"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}],
+            "images":[)";
+    source += QUADRANT_IMAGE;
+    source += R"(],"textures":[{"source":0}],"materials":[)";
+    source += mapped;
+    source += ',';
+    source += flat;
+    source += "]}";
+    return source;
+}
+
 TEST_CASE("A turned KHR_texture_transform turns the tangents of a normal map only",
           "[scene_cook][gltf][texture_transform]")
 {
@@ -866,24 +891,13 @@ TEST_CASE("A turned KHR_texture_transform turns the tangents of a normal map onl
         CAPTURE(current.Transform);
         const std::string info =
             R"({"index":0,"extensions":{"KHR_texture_transform":{)" + std::string(current.Transform) + "}}}";
-        std::string source =
-            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[
-                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":0},
-                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":1}]}],
-            "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAvwAAgD8AAAAAAAAAAAAAgL8AAIA/AAAAAAAAAAAAAIC/"}],
-            "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
-                {"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteLength":36,"byteStride":12}],
-            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
-                {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
-                {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
-                {"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}],
-            "images":[)";
-        source += QUADRANT_IMAGE;
-        source += R"(],"textures":[{"source":0}],"materials":[{"normalTexture":)";
-        source += info;
-        source += R"(},{"pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":)";
-        source += info;
-        source += "}}]}";
+        std::string mapped = R"({"normalTexture":)";
+        mapped += info;
+        mapped += '}';
+        std::string flat = R"({"pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":)";
+        flat += info;
+        flat += "}}";
+        const std::string source = MakeTangentTriangles(mapped, flat);
         ludus::resources::SceneDefinition scene;
         std::string report;
         ImportTextured(source, scene, report);
@@ -901,6 +915,57 @@ TEST_CASE("A turned KHR_texture_transform turns the tangents of a normal map onl
             {
                 CAPTURE(tangent.X, tangent.Y, tangent.Z, tangent.W);
                 CHECK(math::Length(tangent - expected) < 1.0e-5F);
+            }
+        }
+    }
+}
+
+TEST_CASE("A turned normal map does not turn the brush of an anisotropic metal",
+          "[scene_cook][gltf][anisotropy][texture_transform]")
+{
+    namespace format = ludus::content::scene_format;
+    struct Case final
+    {
+        std::string_view Transform;
+        bool IsMappedBrushed = false;
+    };
+    const Case cases[] = {
+        { .Transform = R"("offset":[0.5,0],"scale":[2,3])", .IsMappedBrushed = true },
+        { .Transform = R"("rotation":1.5707963267948966)" },
+        { .Transform = R"("offset":[1,0],"scale":[-1,1])" },
+    };
+    constexpr std::string_view BRUSH = R"("extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5}}})";
+    for (const Case& current : cases)
+    {
+        CAPTURE(current.Transform);
+        std::string info = R"({"index":0,"extensions":{"KHR_texture_transform":{)";
+        info += current.Transform;
+        info += "}}}";
+        std::string mapped = R"({"name":"Mapped brush","normalTexture":)";
+        mapped += info;
+        mapped += ',';
+        mapped += BRUSH;
+        std::string flat = R"({"name":"Flat brush","pbrMetallicRoughness":{"baseColorTexture":)";
+        flat += info;
+        flat += "},";
+        flat += BRUSH;
+        ludus::resources::SceneDefinition scene;
+        std::string report;
+        ImportTextured(MakeTangentTriangles(mapped, flat), scene, report);
+        INFO(report);
+        CHECK((report.find("Mapped brush: KHR_materials_anisotropy uses the isotropic fallback") ==
+               std::string::npos) == current.IsMappedBrushed);
+        CHECK(report.find("Flat brush: KHR_materials_anisotropy") == std::string::npos);
+        REQUIRE(scene.Objects.GetSize() == 2);
+        for (const ludus::resources::SceneObject& object : scene.Objects)
+        {
+            const ludus::resources::SceneMaterial& material = scene.Materials[object.Material];
+            const bool isBrushed = material.SurfaceTexture == format::NO_TEXTURE || current.IsMappedBrushed == true;
+            CHECK((material.Scattering.Model == format::MaterialModel::AnisotropicMetal) == isBrushed);
+            // The brush direction is the authored tangent wherever the material keeps its anisotropy.
+            for (const math::Vector4& tangent : scene.Meshes[object.Mesh].Tangents)
+            {
+                CHECK((isBrushed == false || tangent == math::Vector4{1, 0, 0, -1}));
             }
         }
     }

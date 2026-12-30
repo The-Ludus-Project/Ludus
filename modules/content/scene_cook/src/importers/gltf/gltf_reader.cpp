@@ -1692,6 +1692,19 @@ Status GltfReader::loadMaterial(usize index, uint32& outMaterial) noexcept
     }
     TextureTransform transform;
     readTextureTransform(object, material, transform);
+    // A mesh stores one tangent. A turned normal map needs it regenerated, but the brush follows the authored one.
+    if (material.Scattering.Model == format::MaterialModel::AnisotropicMetal && material.NormalTexture != IR_NONE &&
+        IsTangentFrameTurned(transform) == true)
+    {
+        MessageBuilder message;
+        (void)message.Append(material.Name.GetView())
+            .Append(": KHR_materials_anisotropy uses the isotropic fallback because KHR_texture_transform turns or "
+                    "reflects the normal texture. Re-export with that turn applied to the texture coordinates and "
+                    "tangents.");
+        warn(codes::MATERIAL_APPROXIMATED, message.GetView());
+        material.Scattering = {};
+        material.IsApproximated = true;
+    }
     outMaterial = static_cast<uint32>(mScene.Materials.GetSize());
     return mScene.Materials.TryAdd(static_cast<IrMaterial&&>(material)) == true &&
                    mTextureTransforms.TryAdd(transform) == true

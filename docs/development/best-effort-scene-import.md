@@ -222,6 +222,9 @@ model (Microsoft, CC0 1.0), imported without the transform (left) and with it
 - A transform that turns or reflects a normal map also turns its lighting
   direction. The importer then replaces the authored tangents of that mesh with
   [generated ones](#tangents) and reports `TANGENTS_GENERATED`.
+  [Brushed metals](#gltf-anisotropy) need the authored tangents for their
+  highlight, so a brushed metal with such a normal map takes the isotropic
+  fallback and is named in a `MATERIAL_APPROXIMATED` warning.
 - [Mirrored cells](#gltf-mirrored-repeat) are baked from the transformed
   coordinates.
 
@@ -314,7 +317,8 @@ describes the ray-traced appearance. Raster lighting uses the isotropic
 metallic-roughness approximation, as shown in the Import Report.
 
 Anisotropy textures, metallic-roughness textures on an anisotropic material,
-non-opaque materials, fractional metalness and missing tangents take the
+non-opaque materials, fractional metalness, missing tangents and a normal map
+that a [texture transform](#gltf-texture-transforms) turns or reflects take the
 isotropic fallback with `MATERIAL_APPROXIMATED`. Re-export with scalar inputs
 and authored normals and tangents to use directional GGX. Assets that declare
 the extension as required fail with `EXTENSION_REQUIRED`. The Khronos
