@@ -14734,6 +14734,9 @@ is missing, the picture is wrong. Meshes with `MaterialSlots` or a baked surface
 are still compared by their bytes. Do not give a height-field terrain an identity,
 because an identified mesh gets no terrain levels.
 
+The GPU test `Meshes updated in place draw the same pixels as meshes uploaded whole`
+checks both paths pixel by pixel after each of eight edits.
+
 `RejectIncomplete` is the shipping policy. `DiagnosticColor` can admit an editor
 marker route for unsupported material/layout inputs. Known static positions use
 magenta overlay geometry; an unknown vertex layout requires explicit finite
