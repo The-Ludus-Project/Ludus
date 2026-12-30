@@ -252,9 +252,9 @@ TEST_CASE("Selection outlines and picking follow the presented image camera, not
                                              view,
                                              error) == true);
     QSignalSpy changes(&interaction, &ViewportObjectInteraction::Changed);
-    interaction.SetPresentedView(view.WorldToClip);
+    interaction.SetPresentedView(view.WorldToClip, view.CameraPosition);
     CHECK(changes.count() == 1);
-    interaction.SetPresentedView(view.WorldToClip);
+    interaction.SetPresentedView(view.WorldToClip, view.CameraPosition);
     CHECK(changes.count() == 1);
     preview.Orbit(40, 15);
     ViewportObjectOverlay presented;
@@ -661,7 +661,7 @@ TEST_CASE("World viewport CPU fallback clips a perspective contour with Properti
         QImage image(width, fixture::HEIGHT_PIXELS, QImage::Format_ARGB32_Premultiplied);
         for (const fixture::Placement& placement : fixture::PLACEMENTS)
         {
-            interaction.SetPresentedView(fixture::MakeMeshToClip(placement, width));
+            interaction.SetPresentedView(fixture::MakeMeshToClip(placement, width), {});
             image.fill(Qt::transparent);
             {
                 QPainter painter(&image);

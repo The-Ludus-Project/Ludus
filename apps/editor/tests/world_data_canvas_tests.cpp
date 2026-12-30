@@ -5,14 +5,23 @@
 #include "internal/world_data_editor.h"
 #include "internal/world_data_graph_host.h"
 #include "internal/world_data_pages.h"
+#include "internal/world_document_screens.h"
+#include "internal/world_planar_screen.h"
+#include "internal/world_workspace.h"
+#include "planar_screen_fixture.h"
 #include "world_data_fixture.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -24,8 +33,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <functional>
+
 #if defined(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE)
+#    include "internal/preview_viewport.h"
 #    include "internal/render_graph_preview.h"
+#    include "internal/render_preview.h"
 #    include "internal/world_virtual_detector.h"
 #    include "virtual_detector_world.h"
 #    include <ludus/foundation/math/scalar.hpp>
@@ -238,7 +251,7 @@ struct CanvasDevice final
 };
 
 /// One triangle, because the compute pass needs a scene that packs for its queries.
-RenderGraphExtraction MakeTriangleExtraction(uint64 revision)
+RenderGraphExtraction MakeTriangleExtraction(uint64 revision, uint64 contentRevision)
 {
     RenderScene scene;
     scene.Identity = QByteArrayLiteral("world-data-canvas");
@@ -257,6 +270,7 @@ RenderGraphExtraction MakeTriangleExtraction(uint64 revision)
     QString error;
     REQUIRE(MakeRenderGraphExtraction(scene, {}, revision, extraction, error) == true);
     extraction.View.OrthographicCamera = true;
+    extraction.ContentRevision = contentRevision;
     return extraction;
 }
 
@@ -270,18 +284,87 @@ void CopyFiles(const QString& from, const QString& to)
     }
 }
 
+/// Copy the chosen edge graph and the shader helper that builds it.
+/// @return The graph package.
+QString CopyEdgeGraph(const QString& root, const QString& suffix = {})
+{
+    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
+    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE) + suffix;
+    CopyFiles(source, package);
+    CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
+              QDir(package).filePath(QStringLiteral("main_shaders")));
+    CopyFiles(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
+                  .filePath(QStringLiteral("helper")),
+              QDir(root).filePath(QStringLiteral("shader-helper")));
+    return package;
+}
+
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+/// Let the graph's rays intersect screens, which the triangle-only fixture does not declare.
+void AddAnalyticQueries(const QString& package)
+{
+    QFile file(QDir(package).filePath(QStringLiteral("main.lushader.json")));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    QJsonObject manifest = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonArray techniques = manifest.value(QStringLiteral("techniques")).toArray();
+    for (qsizetype index = 0; index < techniques.size(); ++index)
+    {
+        QJsonObject technique = techniques[index].toObject();
+        QJsonObject scene = technique.value(QStringLiteral("scene_interface")).toObject();
+        if (scene.isEmpty() == false)
+        {
+            scene.insert(QStringLiteral("scene_query_providers"),
+                         QJsonArray{QStringLiteral("TriangleBvh"), QStringLiteral("Analytic")});
+            technique.insert(QStringLiteral("scene_interface"), scene);
+            techniques[index] = technique;
+        }
+    }
+    manifest.insert(QStringLiteral("techniques"), techniques);
+    REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+    REQUIRE(file.write(QJsonDocument(manifest).toJson()) > 0);
+}
+#    endif
+
+void SetBuildTools(RendererWorkspace& inoutWorkspace, const QString& root)
+{
+    RenderGraphBuildSettings settings = inoutWorkspace.GetBuildSettings();
+    settings.ShouldOverrideTools = true;
+    settings.WorkerSocket.clear();
+    settings.Tools.Helper = QDir(root).filePath(QStringLiteral("shader-helper"));
+    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
+#    if defined(LUDUS_EDITOR_TEST_LUSLC)
+    // CTest names this tree's luslc. The macOS sanitizer job runs the native cases directly, without it.
+    if (qEnvironmentVariableIsEmpty("LUDUS_LUSLC") == true)
+    {
+        qputenv("LUDUS_LUSLC", QByteArrayLiteral(LUDUS_EDITOR_TEST_LUSLC));
+    }
+#    endif
+#    if defined(Q_OS_MACOS)
+    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
+#    else
+    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
+#    endif
+    inoutWorkspace.SetBuildSettings(settings);
+}
+
 const QString KNIFE_TAG = QStringLiteral("Optics.KnifeEdge");
 constexpr int32 KNIFE_COLUMNS = 65;
 constexpr int32 KNIFE_ROWS = 33;
 constexpr ludus::foundation::float64 HALF_WIDTH = 0.025;
+/// Long enough for several uploads and draws, to show that an image is held.
+constexpr int32 HELD_MILLISECONDS = 300;
 
-QString PrepareKnife(WorldDataTestWorld& inoutWorld)
+const QString SCREEN_TAG = QStringLiteral("DiffractionGeometry");
+const QString SCREEN_INPUT = QStringLiteral("VirtualDetector/diffractionEdges");
+
+QString PrepareKnife(WorldDataTestWorld& inoutWorld, const QString& tag)
 {
     QString error;
     WorldDocument& document = inoutWorld.Document;
     REQUIRE(document.RemoveEntities({inoutWorld.Right}, error) == true);
-    REQUIRE(document.AddProjectTag(KNIFE_TAG, error) == true);
-    REQUIRE(document.Attach(inoutWorld.Left, error, KNIFE_TAG) == true);
+    REQUIRE(document.AddProjectTag(tag, error) == true);
+    REQUIRE(document.Attach(inoutWorld.Left, error, tag) == true);
     const QString transform = QStringLiteral("transform");
     inoutWorld.SetProperty(inoutWorld.Left, transform, QStringLiteral("x"), 0);
     const QString light = inoutWorld.Create(QStringLiteral("Point Light"), 0);
@@ -312,7 +395,58 @@ RenderGraphExtraction ExtractKnife(const RenderScene& scene, uint64 revision)
     return extraction;
 }
 
-struct KnifeExperiment final
+void MapScreen(WorldDataEditor& inoutEditor)
+{
+    const auto choose = [&](const QString& name, const QString& value) {
+        QComboBox* boxOrNull = inoutEditor.findChild<QComboBox*>(name);
+        REQUIRE(boxOrNull != nullptr);
+        REQUIRE(QTest::qWaitFor([&]() { return boxOrNull->findText(value, Qt::MatchContains) >= 0; }) == true);
+        const int32 index = boxOrNull->findText(value, Qt::MatchContains);
+        boxOrNull->setCurrentIndex(index);
+        Q_EMIT boxOrNull->activated(index);
+    };
+    choose(QStringLiteral("worldDataOperation"), QStringLiteral("Evaluated Geometry · Enumerate Boundaries"));
+    // Changing space commits the current element limit. Wait for the operation's controls to populate first.
+    QComboBox* fieldsOrNull = inoutEditor.findChild<QComboBox*>(QStringLiteral("worldDataPredicateField"));
+    REQUIRE(fieldsOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([&]() { return fieldsOrNull->findData(QStringLiteral("Domain")) >= 0; }) == true);
+    choose(QStringLiteral("worldDataSpace"), QStringLiteral("World"));
+    choose(QStringLiteral("worldDataPredicateField"), QStringLiteral("Domain"));
+    QLineEdit* valueOrNull = inoutEditor.findChild<QLineEdit*>(QStringLiteral("worldDataPredicateValue"));
+    REQUIRE(valueOrNull != nullptr);
+    valueOrNull->setText(QStringLiteral("1"));
+    QTest::keyClick(valueOrNull, Qt::Key_Return);
+    REQUIRE(inoutEditor.GetCandidate().Entry.Extraction.Predicates.size() == 1);
+}
+
+void CheckScreenRows(WorldDataEditor& inoutEditor)
+{
+    QLabel* countsOrNull = inoutEditor.findChild<QLabel*>(QStringLiteral("worldDataRecordCounts"));
+    REQUIRE(countsOrNull != nullptr);
+    const bool hasRows =
+        QTest::qWaitFor([&]() { return countsOrNull->text().contains(QStringLiteral("Active records 4")); });
+    INFO(countsOrNull->text().toStdString());
+    REQUIRE(hasRows == true);
+    CHECK(countsOrNull->text().contains(QStringLiteral("Matched sources 1")) == true);
+    CHECK(countsOrNull->text().contains(QStringLiteral("Extracted elements 4")) == true);
+    CHECK(countsOrNull->text().contains(QStringLiteral("Capacity 8")) == true);
+    QTabWidget* tabsOrNull = inoutEditor.findChild<QTabWidget*>(QStringLiteral("worldDataTabs"));
+    REQUIRE(tabsOrNull != nullptr);
+    for (int32 index = 0; index < tabsOrNull->count(); ++index)
+    {
+        if (tabsOrNull->tabText(index) == QStringLiteral("Mapping"))
+        {
+            tabsOrNull->setCurrentIndex(index);
+        }
+    }
+    QTreeWidget* recordsOrNull = inoutEditor.findChild<QTreeWidget*>(QStringLiteral("worldDataRecords"));
+    REQUIRE(recordsOrNull != nullptr);
+    REQUIRE(recordsOrNull->topLevelItemCount() == 4);
+    recordsOrNull->setMinimumHeight(6 * recordsOrNull->sizeHintForRow(0));
+    Capture(inoutEditor, QStringLiteral("slit-boundaries.png"));
+}
+
+struct DetectorExperiment final
 {
     WorldDataTestWorld& World;
     const QString& Sensor;
@@ -322,11 +456,80 @@ struct KnifeExperiment final
     const RenderScene& Scene;
     uint64& Revision;
 
-    template <typename FollowWorld, typename Extract, typename WaitFor>
-    void Run(const FollowWorld& followWorld, const Extract& extract, const WaitFor& waitFor)
+    template <typename Measure>
+    void CheckScreen(const Measure& measure, const DetectorMeasurement& graph)
     {
         namespace renderer = ludus::graphics::renderer;
-        const auto getState = [&]() { return Preview.GetWorldDataState(QStringLiteral("Main/edges")); };
+        QString error;
+        const uint64 generation = Preview.GetPresentedGeneration();
+        const renderer::VirtualDetectorCell full = measure(4, false);
+        REQUIRE(full.IsDirectVisible == false);
+        CHECK(full.RelativePower > 0);
+        const DetectorMeasurement original = graph;
+        const QString directory = qEnvironmentVariable("LUDUS_WORLD_DATA_SCREENSHOTS");
+        if (directory.isEmpty() == false)
+        {
+            REQUIRE(Preview.GetImage().save(QDir(directory).filePath(QStringLiteral("slit-viewport.png"))) == true);
+        }
+
+        const WorldDataProject mapping = Document.GetDraft();
+        REQUIRE(mapping.Entries.size() == 1);
+        const WorldDataEntry& entry = mapping.Entries.first();
+        CHECK(entry.Selection.Tag == SCREEN_TAG);
+        CHECK(entry.Input == SCREEN_INPUT);
+        CHECK(entry.Extraction.Operation == QStringLiteral("Enumerate Boundaries"));
+        CHECK(entry.Extraction.Space == ludus::runtime::world_data::WorldElementSpace::World);
+        REQUIRE(entry.Extraction.Predicates.size() == 1);
+        CHECK(entry.Extraction.Predicates.first().Field == QStringLiteral("Domain"));
+        CHECK(entry.Extraction.Predicates.first().Value == 1);
+        REQUIRE(Document.Save() == true);
+        QFile worldFile(QDir(Document.GetProjectRoot()).filePath(QStringLiteral("slits.world.json")));
+        REQUIRE(worldFile.open(QIODevice::WriteOnly) == true);
+        const QByteArray saved = World.Document.Encode();
+        REQUIRE(worldFile.write(saved) == saved.size());
+        worldFile.close();
+        World.Document.AcknowledgeSave();
+        WorldDataProject partial = mapping;
+        partial.Entries.first().Extraction.Predicates.append(
+        {
+            .Field = QStringLiteral("BoundaryId"),
+            .Comparison = ludus::runtime::world_data::WorldElementComparison::NotEqual,
+            .Value = 1,
+        });
+        REQUIRE(Document.Edit(partial, "Omit the left inner boundary", error) == true);
+        const renderer::VirtualDetectorCell three = measure(3, true);
+        CHECK(three.RelativePower != full.RelativePower);
+        REQUIRE(Document.Undo() == true);
+        REQUIRE(World.Document.Detach(World.Left, error, SCREEN_TAG) == true);
+        const renderer::VirtualDetectorCell direct = measure(0, true);
+        CHECK(direct.RelativePower == 0);
+        for (qsizetype index = 0; index < graph.Cells.size(); ++index)
+        {
+            CHECK(graph.Cells.at(index).IsDirectVisible == original.Cells.at(index).IsDirectVisible);
+        }
+        REQUIRE(World.Document.Undo() == true);
+        World.SetProperty(World.Left, GetAnalyticSurfaceComponentId(), WORLD_PLANAR_SCREEN, MakeSlitConstruction(0.24));
+        const renderer::VirtualDetectorCell moved = measure(4, false);
+        CHECK(moved.RelativePower != full.RelativePower);
+        REQUIRE(World.Document.Undo() == true);
+        static_cast<void>(measure(4, false));
+        RequireEqualCells(original, graph);
+        REQUIRE(Document.Reload() == true);
+        REQUIRE(Document.GetDraft().Entries == mapping.Entries);
+        REQUIRE(worldFile.open(QIODevice::ReadOnly) == true);
+        REQUIRE(World.Document.Load(worldFile.readAll(), error) == true);
+        static_cast<void>(measure(4, false));
+        RequireEqualCells(original, graph);
+        CHECK(Preview.GetPresentedGeneration() == generation);
+    }
+
+    template <typename FollowWorld, typename Extract, typename WaitFor>
+    void Run(const FollowWorld& followWorld, const Extract& extract, const WaitFor& waitFor, bool isScreen)
+    {
+        namespace renderer = ludus::graphics::renderer;
+        const auto getState = [&]() {
+            return Preview.GetWorldDataState(isScreen == true ? SCREEN_INPUT : QStringLiteral("Main/edges"));
+        };
         DetectorMeasurement graph;
         QString error;
         const auto measure = [&](int32 count, bool hasOmittedEdges) {
@@ -370,6 +573,11 @@ struct KnifeExperiment final
             }
             return center;
         };
+        if (isScreen == true)
+        {
+            CheckScreen(measure, graph);
+            return;
+        }
         const renderer::VirtualDetectorCell knife = measure(1, false);
         CHECK(ludus::foundation::math::Abs(knife.RelativePower - 0.25) < 0.004);
         const uint64 initialVersion = getState().Version;
@@ -457,8 +665,19 @@ struct KnifeExperiment final
     }
 };
 
-void ExerciseCanvas(bool isKnife)
+enum class CanvasGraph : ludus::foundation::uint8
 {
+    Directions,
+    Knife,
+    Slits,
+};
+
+void ExerciseCanvas(CanvasGraph kind)
+{
+    const bool isScreen = kind == CanvasGraph::Slits;
+    const bool isDetector = kind != CanvasGraph::Directions;
+    const QString input = isScreen == true ? SCREEN_INPUT : QStringLiteral("Main/edges");
+    const QString tag = isScreen == true ? SCREEN_TAG : KNIFE_TAG;
     CanvasDevice device;
     if (device.IsAvailable == false)
     {
@@ -467,57 +686,84 @@ void ExerciseCanvas(bool isKnife)
     QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     const QString root = QDir(project.path()).canonicalPath();
-    const QString package = QDir(root).filePath(QStringLiteral("graphs/room"));
-    const QString source = QStringLiteral(LUDUS_EDITOR_EXTERNAL_INPUT_GRAPH_SOURCE) +
-                           (isKnife == true ? QStringLiteral("-knife") : QString());
-    CopyFiles(source, package);
-    CopyFiles(QDir(source).filePath(QStringLiteral("main_shaders")),
-              QDir(package).filePath(QStringLiteral("main_shaders")));
-    const QString helper = QDir(root).filePath(QStringLiteral("shader-helper"));
-    CopyFiles(QDir(QFileInfo(QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)).absolutePath())
-                  .filePath(QStringLiteral("helper")),
-              helper);
+    const QString package = CopyEdgeGraph(root,
+                                          isScreen == true     ? QStringLiteral("-slits")
+                                          : isDetector == true ? QStringLiteral("-knife")
+                                                               : QString());
 
-    WorldDataTestWorld world(isKnife == true ? QStringLiteral("Analytic Half-Plane") : QStringLiteral("Cube"));
-    const QString sensor = isKnife == true ? PrepareKnife(world) : QString();
+    WorldDataTestWorld world(isScreen == true     ? QStringLiteral("Analytic Planar Mask")
+                             : isDetector == true ? QStringLiteral("Analytic Half-Plane")
+                                                  : QStringLiteral("Cube"));
+    const QString sensor = isDetector == true ? PrepareKnife(world, tag) : QString();
+    WorldDocumentScreens screens(world.Data);
+    if (isScreen == true)
+    {
+        QString error;
+        REQUIRE(world.Document.RenameEntity(world.Left, error, QStringLiteral("Screen")) == true);
+        world.SetProperty(world.Left, GetAnalyticSurfaceComponentId(), WORLD_PLANAR_SCREEN, MakeSlitConstruction());
+    }
     WorldDataDocument document;
     document.SetProject(root);
     RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
     workspace.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
     workspace.SetWorldData(document);
+    if (isScreen == true)
+    {
+        REQUIRE(workspace.GetWorldDataHostOrNull() != nullptr);
+        REQUIRE(workspace.GetWorldDataHostOrNull()->AddProvider(
+        {
+            .Id = QStringLiteral("evaluatedGeometry"),
+            .Label = QStringLiteral("Evaluated Geometry"),
+            .ProviderOrNull = &screens.GetProvider(),
+        }) == true);
+    }
     const auto followWorld = [&]() { workspace.SetWorldDataWorld(&world.Data, QStringLiteral("room"), {}); };
     followWorld();
     workspace.SetProject(root, 1);
     REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
     workspace.SetLivePreview(false);
-    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
-    settings.ShouldOverrideTools = true;
-    settings.WorkerSocket.clear();
-    settings.Tools.Helper = helper;
-    settings.Tools.Compiler = QStringLiteral(LUDUS_EDITOR_TEST_SLANG);
-#    if defined(Q_OS_MACOS)
-    settings.Tools.SpirvCross = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_CROSS);
-#    else
-    settings.Tools.Validator = QStringLiteral(LUDUS_EDITOR_TEST_SPIRV_VALIDATOR);
-#    endif
-    workspace.SetBuildSettings(settings);
+    SetBuildTools(workspace, root);
     workspace.show();
     HideProperties(workspace);
     QApplication::processEvents();
 
     RenderGraphPreview& preview = *workspace.GetPreviewOrNull();
+    RenderPreview camera;
+    constexpr int32 VIEW_SIZE = 512;
+    if (isScreen == true)
+    {
+        const QString configuration = QStringLiteral("Default");
+        const QString from = QStringLiteral("diffractionEdges.buffer");
+        const QString to = QStringLiteral("measure.diffractionEdges");
+        RenderGraphDocument& graph = workspace.GetDocument();
+        REQUIRE(graph.Disconnect(ROOT_GRAPH, configuration, from, to) == RenderGraphDocumentStatus::Ok);
+        REQUIRE(graph.Connect(ROOT_GRAPH, configuration, from, to) == RenderGraphDocumentStatus::Ok);
+        QStringList files;
+        REQUIRE(graph.Save(files) == RenderGraphDocumentStatus::Ok);
+        preview.SetReferenceSize(QSize(VIEW_SIZE, VIEW_SIZE));
+        // The inspection camera looks along -Z from between the screen and the detector.
+        constexpr ludus::foundation::float32 CAMERA_Z_WORLD = -0.1F;
+        ShowScene(camera, LoadScene(world.Document), CAMERA_Z_WORLD);
+    }
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     uint64 revision = 1;
+    uint64 contentRevision = 1;
     RenderScene scene;
     const auto extract = [&]() {
-        if (isKnife == true)
+        if (isDetector == true)
         {
             scene = LoadScene(world.Document);
-            preview.SetExtraction(ExtractKnife(scene, revision));
+            RenderGraphExtraction extraction = ExtractKnife(scene, revision);
+            if (isScreen == true)
+            {
+                QString error;
+                REQUIRE(camera.DescribeConventionalView(VIEW_SIZE, VIEW_SIZE, extraction.View, error) == true);
+            }
+            preview.SetExtraction(extraction);
         }
         else
         {
-            preview.SetExtraction(MakeTriangleExtraction(revision));
+            preview.SetExtraction(MakeTriangleExtraction(revision, contentRevision));
         }
     };
     extract();
@@ -536,9 +782,20 @@ void ExerciseCanvas(bool isKnife)
         }
         INFO(preview.GetStatus().toStdString());
         INFO(preview.GetDisplayStatus().toStdString());
-        INFO(preview.GetWorldDataState(QStringLiteral("Main/edges")).Problem.toStdString());
+        INFO(preview.GetWorldDataState(input).Problem.toStdString());
         REQUIRE(isReady() == true);
     };
+    // Long enough to draw whatever is not held.
+    const auto settle = [&]() {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < HELD_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            preview.Tick();
+        }
+    };
+    std::function<void()> observeFrame;
     const auto build = [&]() {
         QSignalSpy finished(&workspace, &RendererWorkspace::JobFinished);
         const uint64 generation = preview.GetPresentedGeneration();
@@ -546,34 +803,44 @@ void ExerciseCanvas(bool isKnife)
         REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_WAIT_MILLISECONDS) == true));
         INFO(workspace.GetLastResult().Message.toStdString());
         REQUIRE(workspace.GetLastResult().IsSuccessful == true);
-        waitFor([&]() { return preview.GetPresentedGeneration() > generation; }, DRAW_WAIT_MILLISECONDS);
+        waitFor(
+            [&]() {
+                if (observeFrame != nullptr)
+                {
+                    observeFrame();
+                }
+                return preview.GetPresentedGeneration() > generation;
+            },
+            DRAW_WAIT_MILLISECONDS);
     };
     const auto getColumn = [&](int32 column) { return preview.GetImage().pixelColor(column * COLUMN_PIXELS, 0); };
     build();
-    if (isKnife == false)
+    if (isDetector == false)
     {
         CHECK(getColumn(0) == QColor(Qt::black));
     }
     else
     {
-        const QColor missing = getColumn(0);
+        const QColor missing =
+            isScreen == true ? preview.GetImage().pixelColor(preview.GetImage().rect().center()) : getColumn(0);
         CHECK(missing.red() > missing.green());
         CHECK(missing.blue() > missing.green());
     }
 
     // Map from the input's own node menu.
-    REQUIRE(workspace.SelectNode(ROOT_GRAPH,
-                                 isKnife == true ? QStringLiteral("Knife") : QStringLiteral("Directions"),
-                                 QStringLiteral("edges")) == true);
-    REQUIRE(UseCanvasMenu(workspace, QStringLiteral("edges"), QStringLiteral("worldDataMap:Main/edges")).WasTriggered ==
-            true);
+    const QString node = input.section(QLatin1Char('/'), 1);
+    const QString configuration = isScreen == true     ? QStringLiteral("Default")
+                                  : isDetector == true ? QStringLiteral("Knife")
+                                                       : QStringLiteral("Directions");
+    REQUIRE(workspace.SelectNode(ROOT_GRAPH, configuration, node) == true);
+    REQUIRE(UseCanvasMenu(workspace, node, QStringLiteral("worldDataMap:") + input).WasTriggered == true);
     WorldDataEditor& editor = *workspace.GetWorldDataEditorOrNull();
     QComboBox* componentOrNull = editor.findChild<QComboBox*>(QStringLiteral("worldDataComponent"));
     REQUIRE(componentOrNull != nullptr);
-    componentOrNull->setCurrentIndex(
-        componentOrNull->findText(isKnife == true ? QStringLiteral("Analytic Surface") : QStringLiteral("Renderable")));
+    componentOrNull->setCurrentIndex(componentOrNull->findText(isDetector == true ? QStringLiteral("Analytic Surface")
+                                                                                  : QStringLiteral("Renderable")));
     Q_EMIT componentOrNull->activated(componentOrNull->currentIndex());
-    if (isKnife == true)
+    if (isDetector == true)
     {
         const auto select = [&](const QString& name, const QString& value) {
             QComboBox* boxOrNull = editor.findChild<QComboBox*>(name);
@@ -584,8 +851,15 @@ void ExerciseCanvas(bool isKnife)
             boxOrNull->setCurrentIndex(index);
             Q_EMIT boxOrNull->activated(index);
         };
-        select(QStringLiteral("worldDataTag"), KNIFE_TAG);
-        select(QStringLiteral("worldDataKind"), QStringLiteral("halfPlane"));
+        select(QStringLiteral("worldDataTag"), tag);
+        if (isScreen == true)
+        {
+            MapScreen(editor);
+        }
+        else
+        {
+            select(QStringLiteral("worldDataKind"), QStringLiteral("halfPlane"));
+        }
         QComboBox* enabledOrNull = editor.findChild<QComboBox*>(QStringLiteral("worldDataEnabled"));
         REQUIRE(enabledOrNull != nullptr);
         enabledOrNull->setCurrentIndex(1);
@@ -597,19 +871,32 @@ void ExerciseCanvas(bool isKnife)
         QTest::qWaitFor([&]() { return fieldsOrNull->topLevelItemCount() == 3; }, BUILD_WAIT_MILLISECONDS);
     INFO(editor.findChild<QLabel*>(QStringLiteral("worldDataProblem"))->text().toStdString());
     REQUIRE(isReflected == true);
-    DropSource(*fieldsOrNull, QStringLiteral("OriginWorld"), QStringLiteral("pose.position"));
-    DropSource(*fieldsOrNull, QStringLiteral("DirectionWorld"), QStringLiteral("pose.axis-y"));
-    DropSource(*fieldsOrNull,
-               QStringLiteral("CoveredDirectionWorld"),
-               isKnife == true ? QStringLiteral("analyticSurface.coveredDirectionWorld")
-                               : QStringLiteral("pose.axis-x"));
+    if (isScreen == true)
+    {
+        DropSource(*fieldsOrNull, QStringLiteral("OriginWorld"), QStringLiteral("element.Origin"));
+        DropSource(*fieldsOrNull, QStringLiteral("DirectionWorld"), QStringLiteral("element.Direction"));
+        DropSource(*fieldsOrNull, QStringLiteral("CoveredDirectionWorld"), QStringLiteral("element.CoveredDirection"));
+        CheckScreenRows(editor);
+    }
+    else
+    {
+        DropSource(*fieldsOrNull, QStringLiteral("OriginWorld"), QStringLiteral("pose.position"));
+        DropSource(*fieldsOrNull, QStringLiteral("DirectionWorld"), QStringLiteral("pose.axis-y"));
+        DropSource(*fieldsOrNull,
+                   QStringLiteral("CoveredDirectionWorld"),
+                   isDetector == true ? QStringLiteral("analyticSurface.coveredDirectionWorld")
+                                      : QStringLiteral("pose.axis-x"));
+    }
     const bool isApplied = editor.Apply();
     INFO(editor.findChild<QLabel*>(QStringLiteral("worldDataProblem"))->text().toStdString());
     REQUIRE(isApplied == true);
-    const auto getState = [&]() { return preview.GetWorldDataState(QStringLiteral("Main/edges")); };
-    if (isKnife == true)
+    const auto getState = [&]() { return preview.GetWorldDataState(input); };
+    if (isDetector == true)
     {
-        KnifeExperiment{world, sensor, document, editor, preview, scene, revision}.Run(followWorld, extract, waitFor);
+        DetectorExperiment{world, sensor, document, editor, preview, scene, revision}.Run(followWorld,
+                                                                                          extract,
+                                                                                          waitFor,
+                                                                                          isScreen);
         preview.Detach();
         return;
     }
@@ -630,6 +917,41 @@ void ExerciseCanvas(bool isKnife)
     waitFor([&]() { return getColumn(0) != upright; }, DRAW_WAIT_MILLISECONDS);
     CHECK(getColumn(1) == upright);
 
+    // Every image of a changed World shows its own records, although their upload takes longer than the scene.
+    const auto changeWorld = [&]() {
+        followWorld();
+        QApplication::processEvents();
+        ++contentRevision;
+        ++revision;
+        extract();
+        return revision;
+    };
+    world.RotateHinge(0);
+    const uint64 changedRevision = changeWorld();
+    bool hasMismatch = false;
+    waitFor(
+        [&]() {
+            const bool isChanged = preview.GetPresentedRevision() >= changedRevision;
+            hasMismatch = hasMismatch == true || (isChanged == true && getColumn(0) != upright);
+            return isChanged;
+        },
+        DRAW_WAIT_MILLISECONDS);
+    CHECK(hasMismatch == false);
+
+    // A debugger step keeps the World and the records it started with. Both edits follow it together.
+    const QImage beforeStep = preview.GetImage();
+    preview.SetPaused(true);
+    REQUIRE(preview.Step() == true);
+    world.RotateHinge(QUARTER_TURN);
+    const uint64 parkedRevision = changeWorld();
+    waitFor([&]() { return preview.IsStepping() == false; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedRevision() < parkedRevision);
+    CHECK(preview.GetImage() == beforeStep);
+    preview.SetPaused(false);
+    waitFor([&]() { return preview.GetPresentedRevision() >= parkedRevision; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(0) != upright);
+    CHECK(getColumn(1) == upright);
+
     // A graph edit that changes the capacity keeps the drawn records until the graph is built again.
     const QImage drawn = preview.GetImage();
     WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
@@ -640,8 +962,43 @@ void ExerciseCanvas(bool isKnife)
     CHECK(getState().Problem.contains(QStringLiteral("capacity")) == true);
     CHECK(getState().IsAdmitted == true);
     CHECK(preview.GetImage() == drawn);
+    // Another view of the same World still draws. A changed World waits with its records for that build.
+    const uint64 viewRevision = ++revision;
+    extract();
+    waitFor([&]() { return preview.GetPresentedRevision() >= viewRevision; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetImage() == drawn);
+    world.RotateHinge(0);
+    const uint64 refusedRevision = changeWorld();
+    settle();
+    CHECK(preview.GetPresentedRevision() < refusedRevision);
+    CHECK(preview.GetImage() == drawn);
+    // The drawn graph never shows the changed World with the records that it can still read.
+    const uint64 refusingGeneration = preview.GetPresentedGeneration();
+    bool isHeld = true;
+    observeFrame = [&]() {
+        isHeld = isHeld == true && (preview.GetPresentedGeneration() != refusingGeneration ||
+                                    preview.GetPresentedRevision() < refusedRevision);
+    };
     build();
+    observeFrame = nullptr;
+    CHECK(isHeld == true);
     waitFor([&]() { return getState().ShouldBuild == false && getState().ActiveCount == 2; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedRevision() >= refusedRevision);
+    CHECK(getColumn(0) == upright);
+
+    // A World without valid records keeps the last complete image until its records are valid again.
+    const QImage complete = preview.GetImage();
+    WorldDataProject broken = document.GetDraft();
+    broken.Entries.first().Selection.Capacity = 1;
+    REQUIRE(document.Edit(broken, "Lower World Data capacity", error) == true);
+    world.RotateHinge(QUARTER_TURN);
+    const uint64 failedRevision = changeWorld();
+    settle();
+    CHECK(preview.GetPresentedRevision() < failedRevision);
+    CHECK(preview.GetImage() == complete);
+    REQUIRE(document.Undo() == true);
+    waitFor([&]() { return preview.GetPresentedRevision() >= failedRevision; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getColumn(0) != upright);
 
     // Without its last member the input reads an empty set, and nothing is painted.
     REQUIRE(world.Document.RemoveEntities({world.Left, world.Right}, error) == true);
@@ -652,15 +1009,230 @@ void ExerciseCanvas(bool isKnife)
 }
 } // namespace
 
+TEST_CASE("A tool change during layout reflection still reads the layout", "[editor][world-data]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = CopyEdgeGraph(root);
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.SetWorldData(document);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    SetBuildTools(workspace, root);
+    WorldDataGraphHost& host = *workspace.GetWorldDataHostOrNull();
+    const WorldDataInput input = host.ListInputs().first();
+    CHECK(host.GetLayout(input).Fields.isEmpty() == true);
+    QApplication::processEvents();
+
+    // The same helper under another path. Its job starts while the cancelled one still exits.
+    const QString helper = QDir(root).filePath(QStringLiteral("other-helper"));
+    REQUIRE(QFile::link(QDir(root).filePath(QStringLiteral("shader-helper")), helper) == true);
+    RenderGraphBuildSettings settings = workspace.GetBuildSettings();
+    settings.Tools.Helper = helper;
+    workspace.SetBuildSettings(settings);
+    // One request, as World Data makes. Asking again would hide a request that was dropped.
+    QSignalSpy changed(&host, &WorldDataHost::LayoutChanged);
+    CHECK(host.GetLayout(input).Fields.isEmpty() == true);
+    REQUIRE((changed.isEmpty() == false || changed.wait(BUILD_WAIT_MILLISECONDS) == true));
+    const WorldDataLayout layout = host.GetLayout(input);
+    INFO(layout.Problem.toStdString());
+    CHECK(layout.Fields.size() == 3);
+}
+
 TEST_CASE("Mapped World records are drawn by the graph, follow the World and wait for an incompatible build",
           "[editor][render-graph][preview][external-inputs][world-data]")
 {
-    ExerciseCanvas(false);
+    ExerciseCanvas(CanvasGraph::Directions);
 }
 
 TEST_CASE("A tagged knife becomes a slit on the live detector without rebuilding",
           "[editor][render-graph][preview][external-inputs][world-data][moving-knife]")
 {
-    ExerciseCanvas(true);
+    ExerciseCanvas(CanvasGraph::Knife);
 }
+
+TEST_CASE("A saved screen maps four boundaries into the Virtual detector graph",
+          "[editor][render-graph][preview][external-inputs][world-data][planar-csg][slit-detector]")
+{
+    ExerciseCanvas(CanvasGraph::Slits);
+}
+
+#    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+// Ordinary offscreen shards have no native presentation; the macOS batch runs this with the Cocoa platform.
+TEST_CASE("The World viewport sends the edges of a screen together with its scene",
+          "[.render-native][editor][world-data][planar-csg]")
+{
+    if (PreviewViewport::CanPresent() == false)
+    {
+        SKIP("Requires a native rendered World viewport.");
+    }
+    constexpr int32 CAPACITY = 4;
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QString root = QDir(project.path()).canonicalPath();
+    const QString package = CopyEdgeGraph(root);
+    AddAnalyticQueries(package);
+    WorldDataTestWorld authored(QStringLiteral("Analytic Planar Mask"));
+    const QString surface = GetAnalyticSurfaceComponentId();
+    authored.SetProperty(authored.Left, surface, WORLD_PLANAR_SCREEN, MakeSlitConstruction());
+    authored.SetProperty(authored.Right, surface, QStringLiteral("enabled"), false);
+    static_cast<void>(authored.Create(QStringLiteral("Cube"), 0));
+    const QString path = QDir(root).filePath(QStringLiteral("screen.world.json"));
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    REQUIRE(file.write(QJsonDocument(authored.Document.Draft()).toJson()) > 0);
+    file.close();
+
+    // The main window connects the same parts in setupWorldData.
+    WorldDataDocument document;
+    document.SetProject(root);
+    RendererWorkspace renderer({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    WorldWorkspace world;
+    renderer.SetWorldData(document);
+    WorldDocumentData data(world.Document());
+    WorldDocumentScreens screens(data);
+    REQUIRE(renderer.GetWorldDataHostOrNull()->AddProvider(
+    {
+        .Id = QStringLiteral("evaluatedGeometry"),
+        .Label = QStringLiteral("Evaluated Geometry"),
+        .ProviderOrNull = &screens.GetProvider(),
+    }) == true);
+    const auto followWorld = [&]() {
+        renderer.SetWorldDataWorld(world.Document().Loaded() == true ? &data : nullptr,
+                                   world.Path(),
+                                   world.GetSelectedEntities(),
+                                   data.IsShownBy(world.GetRenderPreview().Scene().SourceWorld));
+    };
+    QObject::connect(&world, &WorldWorkspace::DocumentChanged, &renderer, [&]() {
+        data.FollowDocument();
+        followWorld();
+    });
+    QObject::connect(&renderer, &RendererWorkspace::PreviewWorldChanged, &renderer, [&]() {
+        data.FollowScene(world.GetRenderPreview().Scene().SourceWorld);
+        followWorld();
+    });
+    world.UseProjectGraph(renderer);
+    renderer.SetPreviewSource(&world.GetRenderPreview());
+    renderer.EnableWorldRendering();
+    renderer.SetProject(root, 1);
+    world.SetProject(root, 1);
+    world.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    REQUIRE(world.SelectEntity(authored.Left) == true);
+
+    REQUIRE(renderer.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    renderer.SetLivePreview(false);
+    SetBuildTools(renderer, root);
+    WorldDataEntry entry = MakeSurfaceEntry();
+    entry.Selection.Capacity = CAPACITY;
+    entry.Extraction =
+    {
+        .Provider = QStringLiteral("evaluatedGeometry"),
+        .Operation = QStringLiteral("Enumerate Boundaries"),
+        .InputDomain = QStringLiteral("Evaluated Geometry"),
+        .ElementType = QStringLiteral("Boundary"),
+        .MaxElements = CAPACITY,
+        .Predicates = {},
+    };
+    const QString space = QStringLiteral("World");
+    entry.Mappings = {
+        {QStringLiteral("OriginWorld"), QStringLiteral("element.Origin"), {}, QStringLiteral("m"), space},
+        {QStringLiteral("DirectionWorld"), QStringLiteral("element.Direction"), {}, {}, space},
+        {QStringLiteral("CoveredDirectionWorld"), QStringLiteral("element.CoveredDirection"), {}, {}, space},
+    };
+    WorldDataProject declared;
+    declared.Entries = {entry};
+    QString error;
+    REQUIRE(document.Edit(declared, "Add World Data", error) == true);
+
+    RenderGraphPreview& preview = *renderer.GetPreviewOrNull();
+    const auto getState = [&]() { return preview.GetWorldDataState(entry.Input); };
+    const auto waitFor = [&](const auto& isReady, int32 timeout) {
+        const bool hasPassed = QTest::qWaitFor(
+            [&]() {
+                renderer.ServicePreview();
+                return isReady();
+            },
+            timeout);
+        INFO(preview.GetStatus().toStdString());
+        INFO(preview.GetDisplayStatus().toStdString());
+        INFO(renderer.GetScenePreparationProblem().toStdString());
+        INFO(getState().Problem.toStdString());
+        CAPTURE(getState().IsAdmitted, getState().ActiveCount, getState().Version);
+        REQUIRE(hasPassed == true);
+    };
+    QSignalSpy finished(&renderer, &RendererWorkspace::JobFinished);
+    REQUIRE(renderer.BuildAndPreview() == true);
+    REQUIRE((finished.isEmpty() == false || finished.wait(BUILD_WAIT_MILLISECONDS) == true));
+    INFO(renderer.GetLastResult().Message.toStdString());
+    REQUIRE(renderer.GetLastResult().IsSuccessful == true);
+    waitFor([&]() { return getState().IsAdmitted == true && getState().ActiveCount == CAPACITY; },
+            BUILD_WAIT_MILLISECONDS);
+
+    // A typed move reaches the drawn graph with its scene, without a build.
+    const uint64 generation = preview.GetPresentedGeneration();
+    const uint64 version = getState().Version;
+    const uint64 evaluations = screens.GetProvider().GetEvaluationCount();
+    QLineEdit* positionOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+    REQUIRE(positionOrNull != nullptr);
+    positionOrNull->selectAll();
+    QTest::keyClicks(positionOrNull, QStringLiteral("0.25"));
+    REQUIRE(world.Apply() == true);
+    waitFor([&]() { return getState().Version != version; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(getState().ActiveCount == CAPACITY);
+    CHECK(screens.GetProvider().GetEvaluationCount() == evaluations);
+
+    // Switching the screen off leaves an empty set, and Undo restores every edge.
+    QCheckBox* enabledOrNull = world.findChild<QCheckBox*>(QStringLiteral("worldField:analyticSurface/enabled"));
+    REQUIRE(enabledOrNull != nullptr);
+    enabledOrNull->click();
+    REQUIRE(world.Apply() == true);
+    waitFor([&]() { return getState().ActiveCount == 0; }, DRAW_WAIT_MILLISECONDS);
+    world.Undo();
+    waitFor([&]() { return getState().ActiveCount == CAPACITY; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedGeneration() == generation);
+    CHECK(getState().Problem.isEmpty() == true);
+
+    // Edits under one lasting failure keep the last complete scene. The repair draws the newest with its edges.
+    WorldDataProject broken = document.GetDraft();
+    broken.Entries.first().Extraction.MaxElements = 1;
+    REQUIRE(document.Edit(broken, "Lower element limit", error) == true);
+    const uint64 validVersion = getState().Version;
+    const auto settle = [&]() {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < HELD_MILLISECONDS)
+        {
+            QTest::qWait(1);
+            renderer.ServicePreview();
+        }
+    };
+    settle();
+    const uint64 heldRevision = preview.GetPresentedRevision();
+    for (const QString& x : {QStringLiteral("0.5"), QStringLiteral("0.75")})
+    {
+        // Undo built the fields again.
+        positionOrNull = world.findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+        REQUIRE(positionOrNull != nullptr);
+        positionOrNull->selectAll();
+        QTest::keyClicks(positionOrNull, x);
+        REQUIRE(world.Apply() == true);
+        settle();
+        CHECK(preview.GetPresentedRevision() == heldRevision);
+        CHECK(getState().Version == validVersion);
+    }
+    REQUIRE(document.Undo() == true);
+    waitFor([&]() { return getState().Version > validVersion; }, DRAW_WAIT_MILLISECONDS);
+    CHECK(preview.GetPresentedRevision() > heldRevision);
+    CHECK(getState().ActiveCount == CAPACITY);
+
+    world.StopPreview();
+    renderer.SetPreviewSource(nullptr);
+}
+#    endif
 #endif

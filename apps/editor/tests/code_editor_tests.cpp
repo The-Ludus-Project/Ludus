@@ -6,11 +6,13 @@
 #include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -21,16 +23,20 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPalette>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStringList>
 #include <QSysInfo>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolTip>
 
 using namespace ludus::editor;
@@ -58,10 +64,49 @@ void TriggerAction(CodeEditor& inoutEditor, const QString& label)
     FAIL("Missing code editor action");
 }
 
+// Open the source context menu over a document position, as the platform does for a right click or the
+// menu key, and run the enabled command labelled `label`. Returns whether the menu offered it.
+bool RunMenuCommandAt(CodeEditor& inoutEditor, int32 position, QContextMenuEvent::Reason reason, const QString& label)
+{
+    QTextCursor target(inoutEditor.document());
+    target.setPosition(position);
+    const QPoint point = inoutEditor.cursorRect(target).center();
+    bool hasRun = false;
+    QTimer::singleShot(0, &inoutEditor, [&hasRun, &label]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menuOrNull == nullptr)
+        {
+            return;
+        }
+        for (QAction* action : menuOrNull->actions())
+        {
+            if (action->text() == label && action->isEnabled() == true)
+            {
+                hasRun = true;
+                action->trigger();
+                break;
+            }
+        }
+        menuOrNull->close();
+    });
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mousePress(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    QContextMenuEvent event(reason, point, inoutEditor.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(inoutEditor.viewport(), &event);
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mouseRelease(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    return hasRun;
+}
+
 constexpr int32 CALLOUT_TEST_RED_EXCESS = 15;
 constexpr int32 WIDE_EDITOR_WIDTH = 1100;
 constexpr int32 NARROW_EDITOR_WIDTH = 320;
 constexpr int32 EDITOR_HEIGHT = 400;
+constexpr int32 FONT_TEST_POINTS = 17;
 
 void FinishHighlighting()
 {
@@ -845,6 +890,91 @@ TEST_CASE("presentation preferences preserve source selection and undo", "[edito
     editor->SetIndentGuidesVisible(true);
 }
 
+TEST_CASE("an installed fixed-width font is chosen from the strip and kept for later views", "[editor][text][font]")
+{
+    const QString preference = QStringLiteral("codeEditor/fontFamily");
+    QSettings().remove(preference);
+    CodeEditor* editor = new CodeEditor;
+    CodeEditorPanel panel(editor);
+    editor->setPlainText(QStringLiteral("\tfloat4 Color();"));
+    editor->SetFontPointSize(FONT_TEST_POINTS);
+    CHECK(editor->GetFontFamily().isEmpty() == true);
+    const QString systemFamily = editor->font().family();
+
+    const QToolButton* button = panel.findChild<QToolButton*>(QStringLiteral("codeEditorFont"));
+    REQUIRE(button != nullptr);
+    QMenu* menu = button->menu();
+    REQUIRE(menu != nullptr);
+    const auto findChoice = [menu](const QString& family) -> QAction* {
+        for (QAction* action : menu->actions())
+        {
+            if (action->isSeparator() == false && action->data().toString() == family)
+            {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+    Q_EMIT menu->aboutToShow();
+    REQUIRE(findChoice(QString()) != nullptr);
+    CHECK(findChoice(QString())->isChecked() == true);
+    const QStringList families = CodeEditor::GetFixedPitchFontFamilies();
+    for (const QString& family : families)
+    {
+        CHECK(QFontDatabase::isFixedPitch(family) == true);
+        CHECK(findChoice(family) != nullptr);
+    }
+
+    // Hosts without a second fixed-width font still check the default and the rejections below.
+    for (const QString& family : families)
+    {
+        if (family == systemFamily)
+        {
+            continue;
+        }
+        INFO("Chosen family: " << family.toStdString());
+        findChoice(family)->trigger();
+        CHECK(editor->GetFontFamily() == family);
+        CHECK(editor->font().family() == family);
+        CHECK(editor->font().pointSize() == FONT_TEST_POINTS);
+        CHECK(editor->toPlainText() == QStringLiteral("\tfloat4 Color();"));
+        CHECK(editor->CanUndo() == false);
+        CHECK(button->toolTip().contains(family) == true);
+        const CodeEditor reopened;
+        CHECK(reopened.GetFontFamily() == family);
+        CHECK(reopened.font().family() == family);
+        Q_EMIT menu->aboutToShow();
+        REQUIRE(findChoice(QString()) != nullptr);
+        CHECK(findChoice(family)->isChecked() == true);
+        findChoice(QString())->trigger();
+        CHECK(editor->font().family() == systemFamily);
+        CHECK(QSettings().contains(preference) == false);
+        break;
+    }
+
+    // A family that is not installed changes nothing, and a saved one waits for its return.
+    const QString missing = QStringLiteral("Ludus Missing Test Font");
+    CHECK(editor->SetFontFamily(missing) == false);
+    CHECK(editor->font().family() == systemFamily);
+    CHECK(QSettings().contains(preference) == false);
+    QSettings().setValue(preference, missing);
+    const CodeEditor fallback;
+    CHECK(fallback.GetFontFamily().isEmpty() == true);
+    CHECK(fallback.font().family() == systemFamily);
+    CHECK(QSettings().value(preference).toString() == missing);
+    // Columns align only when every advance is equal, so a proportional family is refused.
+    for (const QString& family : QFontDatabase::families())
+    {
+        if (QFontDatabase::isFixedPitch(family) == false && QFontDatabase::isPrivateFamily(family) == false)
+        {
+            CHECK(editor->SetFontFamily(family) == false);
+            break;
+        }
+    }
+    QSettings().remove(preference);
+    editor->SetFontPointSize(CodeEditor::DEFAULT_FONT_POINTS);
+}
+
 TEST_CASE("diagnostic navigation orders unsorted messages and wraps without changing text",
           "[editor][text][diagnostics]")
 {
@@ -909,4 +1039,47 @@ TEST_CASE("automatic bracket pairs respect comments strings and native undo", "[
     const QString before = editor.toPlainText();
     QTest::keyClicks(&editor, QStringLiteral("("));
     CHECK(editor.toPlainText() == before);
+}
+
+TEST_CASE("the source context menu acts on the text under the pointer", "[editor][text][context-menu]")
+{
+    const QString source = QStringLiteral("alpha beta\ngamma delta\n");
+    const int32 inBeta = static_cast<int32>(source.indexOf(QStringLiteral("beta"))) + 2;
+    const int32 inDelta = static_cast<int32>(source.indexOf(QStringLiteral("delta"))) + 2;
+    const QString duplicate = QStringLiteral("Duplicate Lines");
+    // The two menus are built separately: one for a document that owns the history, one for a plain view.
+    const bool hasDocumentHistory = GENERATE(false, true);
+    CAPTURE(hasDocumentHistory);
+    CodeEditor editor;
+    editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    editor.setPlainText(source);
+    editor.SetDocumentHistory(hasDocumentHistory);
+    editor.show();
+    editor.setFocus();
+    FinishHighlighting();
+    SelectText(editor, 0, 0);
+
+    SECTION("a right click moves the caret there first")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\ngamma delta\ngamma delta\n"));
+    }
+    SECTION("a right click inside the selection keeps it")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inBeta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().selectedText() == QStringLiteral("alpha beta"));
+    }
+    SECTION("a right click outside the selection replaces it with the caret")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().hasSelection() == false);
+        CHECK(editor.textCursor().position() == inDelta);
+    }
+    SECTION("the menu key keeps the caret and acts there")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Keyboard, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\nalpha beta\ngamma delta\n"));
+    }
 }

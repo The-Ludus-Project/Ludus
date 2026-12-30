@@ -142,9 +142,11 @@ targets exist:
 | `modules/content/procedural/core`, `Ludus::ProceduralCore` | Recipe IDs, stage plans, bounded views, execution, diagnostics and provenance; Foundation and the Content SHA-256 digest only |
 | `modules/content/procedural/spatial`, `Ludus::ProceduralSpatial` | Reusable sampled fields, spatial indices, candidates and socket assembly; Core and Math |
 | `modules/content/procedural/environment` | Terrain provider adapters, biome plans, ecology, scatter and regional road products; terrain keeps its own generation/cooking contract |
-| `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | Parcels, building/interior plans and module assembly |
+| `modules/content/procedural/architecture`, `Ludus::ProceduralArchitecture` | [Regional roads, parcels and assignments](#p5-regional-planning-and-streamed-execution), building/interior plans and module assembly |
+| `modules/content/plan_format`, `Ludus::PlanFormat` | Plan cells and the cooked regional tile layout, shared by planner and game |
+| `modules/content/region_tiles`, `Ludus::RegionTiles` | [Runtime reader of cooked regional tiles](#read-published-tiles-in-a-game) |
 | `modules/content/procedural/character`, `Ludus::ProceduralCharacter` | [Neutral human inspection](human-character-generation.md#inspect-the-neutral-adult), [body shapes](human-character-generation.md#shape-a-body), [facial identities](human-character-generation.md#shape-a-face) and [adapted rigs](human-character-generation.md#rig-a-body), then appearance and wardrobe selection |
-| `modules/content/procedural/garment` | Pattern assets, fitting and cooked garment bindings |
+| `Ludus::ProceduralGarment`, `Ludus::GarmentFormat`, `Ludus::PhysicsGarment` | [Storm collar](#p4-fitted-storm-collar) fitting, cooked format and cosmetic playback |
 | `modules/content/procedural/vehicle` | Chassis families, sockets, assembly and physical descriptors |
 | Shared procedural format | Header-only INTERFACE schema target depending only on FoundationBase; fixed-width field layouts, limits and versions shared by tools and runtime |
 | Content/tool adapters, including `modules/content/procedural/storage`, `Ludus::ProceduralStorage` | Catalog, file acquisition, importers, cache storage and cooking; use Content, the existing Resources coordinator and selected generators |
@@ -817,7 +819,7 @@ framework. Existing modules retain their contracts.
 | P2 | Tiled terrain, occupancy, modular building/room plan and candidate world adapter | Seam/LOD matrix, cross-layer exclusions, required routes and active/candidate budget handling |
 | P3 | Character/wardrobe families and chassis assembly | Rig/socket/clearance/physical validation and round-trip customization |
 | P4 | Offline parametric garment pipeline and selected dynamics integration | Envelope/pose fit, seams, render/simulation correspondence and safe reset/LOD transitions |
-| P5 | Regional planning/streaming, measured jobs and optional GPU stages | Residency-order independence, supported browser scheduling, end-to-end quality/cost comparisons |
+| P5 | [Regional planning/streaming](#p5-regional-planning-and-streamed-execution), measured jobs and optional GPU stages | Residency-order independence, supported browser scheduling, end-to-end quality/cost comparisons |
 
 P0/P1 establish headless correctness first. Presentation then consumes existing
 mesh/instance renderer profiles and qualified RHI compute through explicit
@@ -1630,3 +1632,258 @@ checks, and `ludus_editor_tests` for the interactive preview dialog. The clean
 installed-SDK native consumer builds `ludus_assembly_replay` under
 `gameplay_agents`: run `ludus_assembly_replay cook <directory>` followed by
 `ludus_assembly_replay play <directory>` in a fresh process.
+
+### P4 fitted storm collar
+
+In the native Editor, open a World-demo room and choose **Scatter → Inspect
+character & assembly trial… → Storm Collar**. Scrub from neutral through the
+reach at 500 ms to recovery at one second. The white yoke joins the shell and
+lining. The section at right exaggerates forward separation four times.
+The gold button and hem trim follow the shell without adding particles.
+Toggle **Distant LOD** at the reach to see the 20 mm rest opening. Return to
+dynamic playback to see the fold close to 3 mm. **Reset to neutral** rewinds
+the preview.
+
+![Storm collar at tick 60 with a local left pull. The red yoke segment exceeds the extension limit while the right side stays within it.](../assets/editor/assembly-collar-load.png)
+
+**Test a pull on the left yoke** applies a localized outward load to the first
+free row. The overlay compares each region's greatest longitudinal extension
+with an authored 4% limit. At tick 60 the left region reaches 11.29%, the
+right 1.10% and the mean over all 20 longitudinal edges 2.15%. The seam stays
+closed. Reduce the pull even though the mean passes. The control reach passes
+without the extra load.
+
+#### Cook and play
+
+1. Link the offline tool to `Ludus::ProceduralGarment`. Supply two rectangular
+   cuts with different nonzero panel IDs. Use the same nonzero seam ID on
+   both top edges, directed left to right on the lining and right to left on
+   the shell. Match both stitch spans to shoulder width plus ease. The supported
+   shoulder is 300–560 mm wide, ease 0–40 mm, total span at most 560 mm and
+   drop 160–320 mm. Both cuts have the same drop.
+2. Call `TryCookCollar(pattern, bytes)`. The lining starts 3–40 mm above a
+   curved shoulder proxy. For a low start, the cook translates the sewn pair
+   outward to 3 mm only within the requested placement budget (0–12 mm).
+   An offset of −2 mm needs 5 mm. A 4 mm budget rejects it and preserves
+   the previous bytes. The outer offset increases by 5 mm per row.
+3. Save `bytes.GetBytes()` on `CollarIssue::None`. The 268-byte LCOL v1 record
+   contains the fitted dimensions, identities, mass-normalized stiffness,
+   drag, paired rest offsets and an integrity digest. The format fixes the
+   two 5 × 5 grids, their triangle diagonals, the collision proxy and the
+   shared pinned row. A topology change requires a new version.
+4. Link playback to `Ludus::PhysicsGarment`. Load with `CollarPlayback::TryLoad`.
+   On each [fixed tick](frame-update.md), supply the accepted shoulder pose
+   after pose evaluation and call `TryStep` before presentation. The World
+   trial and native `ludus_collar_replay` loop use 1/120 s and four sweeps.
+   The slider replays from neutral to the requested tick. For a live LOD
+   change call `TryReset` at the current pose. Both directions discard
+   velocities, slip and contacts. Bound mode follows the joint rigidly.
+5. Bind each render vertex with the asset digest, panel ID and normalized
+   pattern coordinates. `TrySample` returns the triangle position and outward
+   face normal. World publishes two 9 × 9 render grids together. Reject stale
+   bindings, keep the last mesh on failure and rebuild from the accepted
+   asset. A failed load, reset or interval preserves playback state.
+
+The consumer models a supported cosmetic facing with implicit damped springs
+along the shoulder normal and one shared tangential displacement. Both
+surfaces share pattern coordinates. At a fixed time their axial separation
+is linear within each triangle. Along a linear step in the joint frame, the
+smallest gap at a vertex occurs at an endpoint. Clamping the lining to the
+body and then the shell to the lining enforces 3 mm at free samples, tapering
+to zero between layers at the stitch. Contact drag is viscous. At 40 per
+second the first loaded step slips 0.093 mm versus 0.119 mm without drag.
+The model excludes free tangential folding, arbitrary triangle contacts,
+additional layers, measured woven anisotropy and gameplay authority.
+
+#### Replay evidence
+
+Run `ludus_assembly_tests` and the Editor's `[collar]` case. Build
+`ludus_collar_replay` from the source tree or link the
+`tests/sdk_consumer/gameplay_agents` consumer against an installed SDK. Run `ludus_collar_replay cook
+<directory>` and then `ludus_collar_replay play <directory>` in a second
+process. The driver compares presentation cadences, checks the shoulder
+transform and a one-tick lag control, switches LODs and repeats after reset.
+The cost line measures integration through publication in nanoseconds,
+excluding the independent checks.
+
+The trial drives the same one-second reach and one-second settle, matching
+samples at 30 Hz against 960 Hz with 16 sweeps. Limits are 4 mm maximum
+shell position error, 0.1 nm pin and contact tolerance, 10% maximum
+longitudinal extension and 1 mm/s final normal speed. The local cost target
+is 0.25 ms per published step on average. Timing is evidence for review,
+not a portable CI threshold.
+
+| Stiffness (s⁻²) | Rate (Hz) | Error, one sweep (mm) | Error, four sweeps (mm) | Peak extension, four sweeps |
+| ---: | ---: | ---: | ---: | ---: |
+| 720 | 30 | 2.051 | 1.165 | 1.68% |
+| 720 | 60 | 1.186 | 0.647 | 1.76% |
+| 720 | 120 | 0.637 | 0.593 | 1.79% |
+| 1440 | 30 | 1.323 | 0.932 | 2.06% |
+| 1440 | 60 | 0.789 | 0.532 | 2.10% |
+| 1440 | 120 | 0.433 | 0.342 | 2.11% |
+
+On Linux x86-64 with Clang 23 in Development, the largest tested interval
+meeting these limits was 1/30 s. The preview uses 1/120 s to resolve the
+reach more closely. At that cadence the deliberately delayed proxy differs
+by up to 2.85 mm. The synchronized replay preserves the 3 mm gap.
+
+### P5: regional planning and streamed execution
+
+A region is a strip of up to four terrain tiles with one through road, one
+residential block and authored assignments. Tiles can arrive in any order.
+The accepted bytes always equal a serial plan of the whole strip.
+
+Open a World Demo room in the Editor. On **Scatter**, choose **Inspect regional
+crossing trial**. The trial has its own World and never edits the open room.
+The upper grid shows the candidate, the lower one the accepted World.
+
+![Tiles 0 and 1 have no common crossing. Closed ends are highlighted at column 15 of row 13 and column 16 of row 9. The accepted World keeps its road.](../assets/editor/region-boundary.png)
+
+1. Choose **Leave one common crossing**. The west alone would take crossing 1,
+   which the east cannot use. Both tiles agree on crossing 2 before either
+   road is refined.
+2. Choose **Leave no common crossing**. The status names the two tiles and what
+   each can use. The closed ends are highlighted. The accepted World stays.
+   **Restore** returns to the authored region.
+3. Turn on **East arrives first** or **Hold the second tile**. The order does not
+   change the candidate. A held tile leaves it waiting and unpublishable.
+4. Choose **Widen lots, landmark by selector**. The corner parcel gets a new
+   identity and the landmark follows its junction. **Landmark by lot** names the
+   old parcel, so it asks for a repair at anchor 7.
+5. Choose **Shorten the street** or **Draw a lot over the notch** to see the
+   parcel or cell that needs an edit.
+
+#### Plan a region
+
+Link `Ludus::ProceduralArchitecture` and include
+`<ludus/content/procedural/architecture/region_plan.h>`. Fill a `RegionInput`
+and call `TryPlanRegionSerial` for the baseline, or use `RegionPlanner`:
+
+1. `TryBegin` copies the input and starts a new revision.
+2. `TryArrive` takes each terrain tile once, in any order. It checks revision,
+   layout and the shared edge with neighbors already present.
+3. `Step` runs one bounded unit. Call it once per frame while `GetProgress`
+   reports `Working`. `Waiting` means that a tile is absent.
+4. `TryPublish` takes the revision from `GetRevision` and replaces the accepted
+   plan. A failed or superseded candidate cannot be published.
+
+Each arriving tile is surveyed at once. The survey records the road cost between
+every pair of its western and eastern interfaces. The planner keeps that survey, so
+a cache that refuses to store it never causes a second search. When all surveys exist, one
+stage chooses the cheapest legal interface for every boundary. Only then are
+tile roads refined. No tile is refined twice, so there is no backtracking.
+Equal costs resolve to the lowest interface ID, then to the first of east,
+south, west and north. The serial search applies the same rule to the strip.
+
+Lots are split along the authored street. A lot has at least the minimum
+frontage. A strip too short for another lot joins its neighbor. Cells
+without frontage are rejected unless the author marked them as an interior.
+An authored partition replaces the split but must pass the same coverage,
+overlap and frontage checks. Each authored lot must be connected, so
+land without access cannot hide behind another part's frontage. Lot identity uses the region, the block and the
+first frontage cell. A lot across a tile boundary belongs to the tile
+holding that cell.
+
+An assignment belongs to a named anchor on the street. `ExplicitLot` keeps one
+parcel. `Selector` accepts the only lot within `Reach` street cells that has
+`MinimumFrontage`. It never picks the nearest of several. Read
+`Resolutions` for the candidates and lots tested.
+
+| `RegionFailure` | Named input | Repair |
+| --- | --- | --- |
+| `Terrain` | Tile and row | Cook neighboring tiles from one revision |
+| `Corridor` | Tile, stop and cell | Open a path or move the stop |
+| `Boundary` | Boundary and the interfaces usable on each side | Open one interface on both sides |
+| `Overlap`, `Coverage` | Lot and cell | Redraw the authored lot |
+| `Frontage` | Street, parcel, cell and edges found | Extend the street, join the parcel or admit an interior |
+| `AnchorMissing`, `AnchorAmbiguous`, `AnchorContested` | Anchor and assignment | Rebind the assignment or change its selector |
+
+Limits: a strip runs along +X and has at most 32 columns. The street is straight
+and is not checked for climb. Each tile holds at most one stop. A plan uses no
+random seed, so equal inputs always give equal bytes. Stages run on the calling
+thread. There are no parallel jobs or GPU stages: the measurements below give
+no reason for them.
+
+#### Read published tiles in a game
+
+Link `Ludus::RegionTiles` and call `TryDecodeRegionTile` from
+`<ludus/content/region_tiles/region_tile.h>`. It links no planner, cache or terrain
+code. `Ludus::PlanFormat` owns the byte layout, limits and flags in
+`region_tile_format.h`. The planner writes through the same records. The reader checks
+the digest, the limits, the road's continuity and every parcel, and keeps the
+caller's tile on failure. A changed record needs a new `REGION_TILE_SCHEMA`.
+
+#### Resume an interrupted cook
+
+`ludus_region_replay` keeps stage products in a `FileGenerationCacheStore`. Each
+step below is a separate process:
+
+| Step | Result |
+| --- | --- |
+| `serial` | Writes the reference manifest of the edited region |
+| `publish` | Publishes the first revision |
+| `stop` | Begins the edited region and exits when tile 0 is cooked: 8 stages performed, nothing published |
+| `resume` | Plays the first revision, reuses those 8 stages and performs 3. The manifest bytes equal the serial reference |
+| `play` | Loads the result in both orders, walks to the goal and finds the landmark lot |
+
+Tiles are stored under their digest and the manifest is written last. Until then
+a player sees the previous revision. `RegionWorld` in the World demo rejects a
+tile that its manifest does not name, so two loaded tiles always share a crossing.
+
+#### Evidence
+
+Measured on 28 December 2026 on an Apple M5 with the
+`macos-clang-development` build. Times are the fastest of 1,001 runs because other
+jobs shared the machine.
+
+| Plan of the authored region | Search states | Largest unit | Stages run | Time | Longest call |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Serial | 806 | 806 | none | 0.17 ms | 0.17 ms |
+| Streamed, empty cache | 1,999 | 774 | 11 | 0.52 ms | 0.13 ms |
+| Streamed, all stages cached | 0 | 0 | 0 | 0.21 ms | 0.05 ms |
+
+Streaming settles 2.5 times the states because each tile is surveyed before
+its road is refined. The cooked tiles are the same 1,116 bytes with route cost
+692 in every row. With one common crossing, a cook that commits the west first
+must withdraw one choice. The agreement rules that interface out once and no
+tile runs twice. It costs 1,983 states against 798 for the serial plan.
+
+In 150 random obstacle sets, 117 regions had a road. Their cost equals the
+enumerated minimum. Committing the west first would have needed 39 retries in
+total. In Chrome 159 the page planned both arrival orders in 34 frames: 14 units
+and 20 frames waiting for a tile. The longest unit took 0.5 to 1.4 ms in two loads.
+Browser clocks are coarse, so read these as an upper range.
+
+Author effort in the fixture: the hand-drawn partition needed one correction,
+where a lot crossed the notch. The split rule needed none and gives the same
+bytes as the corrected drawing. After the lots widen, the selector keeps the
+landmark and its placement slot changes from 214 to 213. It tests five lots.
+The explicit binding is retained unchanged and reported missing until the author
+rebinds it.
+
+Reproduce the checks with these targets:
+
+- `ludus_region_tests` compares every arrival order with the serial plan and with
+  an independent enumeration in `region_oracle.h`. It includes 150 random obstacle
+  sets. Its hidden `[.report]` case prints the costs above.
+- `ctest -R ludus_region_` also runs the five replay steps.
+- `./scripts/install-sdk` builds and runs the replay from the installed SDK.
+- `tools/web-region-probe` runs the same tests in Wasm under Node. Its page
+  performs one unit per animation frame. Serve
+  `out/build/<preset>/tools/web-region-probe` over localhost to open it.
+
+The approach draws on published work. Karth and Smith describe wave function
+collapse as propagation plus a greedy solver that restarts on conflict
+(*WaveFunctionCollapse is Constraint Solving in the Wild*, FDG 2017,
+[sections 2.2 and 4](https://doi.org/10.1145/3102071.3110566)). Heese conditions
+each partition on those already fixed
+(*Quantum Wave Function Collapse for Procedural Content Generation*,
+[section 4.3](https://arxiv.org/abs/2312.13853)). Here each boundary is
+the variable and its interfaces are the domain. It is solved before any tile, so
+nothing restarts. Assignments kept apart from the layout with an anchor follow
+Lipp and others, *Interactive Modeling of City Layouts using Layers of
+Procedural Content*
+([2011, section 5](https://doi.org/10.1111/j.1467-8659.2011.01865.x)). The
+resumable replay follows Spinellis, *Engineering Data Processing Workflows*
+([2024, "Split Data and Tasks"](https://doi.org/10.1109/MS.2024.3385665)). Ludus
+decides what to reuse from content digests, not from files that exist.

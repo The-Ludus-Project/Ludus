@@ -20,6 +20,7 @@ struct RenderGraphCompletedRender final
     foundation::uint64 Generation = 0;
     foundation::uint64 Revision = 0; ///< World revision of the render.
     foundation::uint32 Samples = 0;  ///< Ray samples submitted for that revision.
+    /// The render submitted the last ray sample and the last shadow map of that revision.
     bool IsAccumulationComplete = false;
 };
 

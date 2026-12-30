@@ -7,6 +7,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/transform.hpp>
 
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -56,6 +57,9 @@ public:
                                  QString& outError,
                                  bool shouldPublishImmediately = true,
                                  foundation::uint64* outRequestedRevisionOrNull = nullptr);
+
+    /// Stage a history jump against a live player before the World commits its history cursor.
+    [[nodiscard]] bool ReplayEdits(const QVector<foundation::uint64>& revisions, bool isUndo, QString& outError);
 
     /// Publish a pending rebuild for candidateRevision into the active RenderScene.
     [[nodiscard]] bool
@@ -123,6 +127,8 @@ Q_SIGNALS:
     void PrivateCopyRequested();
 
 private:
+    [[nodiscard]] bool hasLiveCollider() const noexcept;
+    [[nodiscard]] bool acceptLiveEdit(VoxelEditSession&& candidate, QString& outError);
     void applyFromControls();
     void updateRegionVisibility();
     void refreshPalette();
@@ -132,6 +138,7 @@ private:
     void refreshInspection(const content::voxel::VoxelCellCoordinate& cell);
     [[nodiscard]] content::voxel::VoxelEditRequest readRequestFromControls() const;
 
+    QPointer<RenderPreview> mPreview;
     VoxelEditSession mSession;
     SaveFileWriter* mSaveWriter;
     foundation::uint64 mProjectEpoch = 0;

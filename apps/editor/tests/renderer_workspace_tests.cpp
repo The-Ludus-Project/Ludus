@@ -947,6 +947,10 @@ TEST_CASE("Code editor handoff cancellation retains unsaved source draft", "[edi
         QMessageBox* questionOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (questionOrNull != nullptr)
         {
+            // An edited project graph is saved first; only a built-in graph offers to create a copy.
+            const QPushButton* proceedOrNull =
+                questionOrNull->findChild<QPushButton*>(QStringLiteral("rendererOpenSourceConfirm"));
+            CHECK((proceedOrNull != nullptr && proceedOrNull->text() == QStringLiteral("Save and Open")));
             questionOrNull->done(QMessageBox::Cancel);
         }
     });
@@ -1572,6 +1576,47 @@ TEST_CASE("Shader source exposes draft input fields and named outputs", "[editor
 }
 
 #if !defined(Q_OS_WASM)
+TEST_CASE("Graph Save formats edited shaders as one undoable package revision",
+          "[editor][render-graph][automatic-format]")
+{
+    if (CodeFormatter::IsAvailable() == false || FindShaderFormatter().isEmpty() == true)
+    {
+        SKIP("Pinned native clang-format is unavailable");
+    }
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    const ToolingPaths tooling{FindPython(), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)};
+    RendererWorkspace workspace(tooling);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    QComboBox* selectorOrNull = workspace.findChild<QComboBox*>(QStringLiteral("renderGraphSourceFile"));
+    CodeEditor* sourceOrNull = workspace.findChild<CodeEditor*>(QStringLiteral("renderGraphSource"));
+    REQUIRE(selectorOrNull != nullptr);
+    REQUIRE(sourceOrNull != nullptr);
+    const QStringList files{QStringLiteral("main_shaders/color.slang"), QStringLiteral("main_shaders/depth.slang")};
+    const QString draft = QStringLiteral("float Half(float value){return value*0.5;}\n");
+    for (const QString& file : files)
+    {
+        selectorOrNull->setCurrentText(file);
+        sourceOrNull->setPlainText(draft);
+    }
+    QSettings settings;
+    const QString key = QStringLiteral("codeEditor/slang/formatOnSave");
+    settings.setValue(key, true);
+    const bool isSaved = workspace.Save();
+    settings.remove(key);
+    REQUIRE(isSaved == true);
+    for (const QString& file : files)
+    {
+        CHECK(ReadFile(QDir(package).filePath(file)).contains("return value * 0.5;") == true);
+    }
+    workspace.Undo();
+    for (const QString& file : files)
+    {
+        CHECK(workspace.GetDocument().GetDraft(file) == draft.toUtf8());
+    }
+}
+
 TEST_CASE("Format Document runs the shared Slang adapter with the project's shader style",
           "[editor][render-graph][source-editor][format]")
 {

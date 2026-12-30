@@ -308,6 +308,37 @@ TEST_CASE("Voxel inspection reports exact cell, block, chunk and material", "[vo
     CHECK(outOfRange.Cell.X == 17);
 }
 
+TEST_CASE("A prepared chunk update stays apart from the cache until it is committed", "[voxel][edit]")
+{
+    VoxelGrid grid = MakeSeamTestGrid();
+    VoxelChunkMeshCache cache;
+    REQUIRE(cache.TryBuild(grid).IsSuccess() == true);
+    VoxelGrid before = MakeSeamTestGrid();
+
+    VoxelEditPatch patch;
+    const VoxelEditRequest add
+    {
+        .Operation = VoxelEditOperation::Add,
+        .Box = VoxelCellBox::Single(15, 2, 5),
+        .Material = 3,
+    };
+    REQUIRE(TryApplyVoxelEdit(grid, add, patch).IsSuccess() == true);
+    const VoxelChunkCoordinate touched[]{{ .X = 0 }, { .X = 1 }};
+    VoxelChunkMeshUpdate update;
+    REQUIRE(cache.TryPrepareUpdate(grid, touched, update).IsSuccess() == true);
+    REQUIRE(update.Chunks.GetSize() == 2);
+    REQUIRE(update.Meshes.GetSize() == 2);
+    RequireCacheMatchesCleanCook(before, cache);
+
+    // A failed preparation keeps the update that was ready.
+    const VoxelChunkCoordinate outside[]{{ .X = 2 }};
+    CHECK(cache.TryPrepareUpdate(grid, outside, update).IsSuccess() == false);
+    REQUIRE(update.Chunks.GetSize() == 2);
+
+    cache.CommitUpdate(update);
+    RequireCacheMatchesCleanCook(grid, cache);
+}
+
 TEST_CASE("Stale chunk rebuilds cannot publish over newer revisions", "[voxel][edit]")
 {
     VoxelMeshRevisionState state;

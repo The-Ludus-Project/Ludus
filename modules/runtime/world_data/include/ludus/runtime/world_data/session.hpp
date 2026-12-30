@@ -9,6 +9,7 @@
 #include <ludus/foundation/base/pointer.hpp>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/math/transform.hpp>
 
 #include <ludus/content/content.h>
 #include <ludus/content/identity_records/world_query.h>
@@ -28,6 +29,15 @@ inline constexpr usize MAX_DECLARATIONS = 16;
 inline constexpr usize MAX_COLUMNS = 32;
 /// Scene ancestors followed from one entity before extraction reports Limit.
 inline constexpr usize MAX_PARENT_DEPTH = 1024;
+
+/// Local evaluation expected by a scene input that shares a World-space element projection.
+struct WorldElementSourceVersion final
+{
+    const WorldElementProvider& Provider; ///< Provider used by this declaration, borrowed for the lookup.
+    usize Operation = 0;                  ///< Operation index in Provider.GetOperations().
+    usize Member = 0;                     ///< Index in the current WorldDataRecords::Members.
+    content::Digest Revision{};           ///< Local revision returned by Inspect for this source.
+};
 
 /// Where one source column reads its lanes.
 enum class WorldDataColumnKind : uint8
@@ -390,6 +400,12 @@ public:
     /// Last complete version of one declaration, or an empty one with Version zero.
     /// @param declaration Index passed to Activate.
     [[nodiscard]] WorldDataRecords GetRecords(usize declaration) const noexcept;
+    /// Recover the exact presentation pose used by an expanded member, including when it has no active rows.
+    /// Call after Present on the owner thread. No World reads occur. Returns false and preserves outEntityToWorld
+    /// for an unknown, stale, pending, failed or nonspatial declaration or a mismatched provider, member or revision.
+    [[nodiscard]] bool TryGetElementPose(usize declaration,
+                                         const WorldElementSourceVersion& source,
+                                         foundation::math::Affine3& outEntityToWorld) const noexcept;
     /// Cause of the current failure. Ready after a successful extraction.
     /// @param declaration Index passed to Activate.
     [[nodiscard]] WorldDataError GetError(usize declaration) const noexcept;

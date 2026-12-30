@@ -225,6 +225,13 @@ TryApplyVoxelEdit(VoxelGrid& inoutGrid, const VoxelEditRequest& request, VoxelEd
 [[nodiscard]] std::string_view DescribeVoxelEditFailure(const VoxelResult& result,
                                                         VoxelEditOperation operation) noexcept;
 
+/// Chunk meshes built for one edit and not yet shown, from VoxelChunkMeshCache::TryPrepareUpdate.
+struct VoxelChunkMeshUpdate final
+{
+    foundation::Array<VoxelChunkCoordinate> Chunks; ///< Chunks the update replaces, each listed once.
+    foundation::Array<VoxelChunkMesh> Meshes;       ///< Replacement mesh of each entry of Chunks.
+};
+
 /// Per-chunk triangle mesh cache supporting atomic incremental updates on touched chunks.
 class VoxelChunkMeshCache final
 {
@@ -242,6 +249,21 @@ public:
                                               foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
                                               usize& outRebuiltChunkCount) noexcept;
 
+    /// Build the replacement meshes of `chunks` against `grid` without changing the cache.
+    ///
+    /// With CommitUpdate this splits TryUpdateChunks in two, so that a caller can prepare other products of the same
+    /// edit, such as colliders, and show all of them or none.
+    /// @param grid Valid grid whose chunk counts equal the cached ones.
+    /// @param chunks Chunks to rebuild, each listed once.
+    /// @param outUpdate Receives the meshes; unchanged on failure.
+    /// @return Success; InvalidArgument for a grid of another size or an empty cache; OutOfRange for a chunk outside
+    /// the grid; AllocationFailed; or a ValidateVoxelGrid failure.
+    [[nodiscard]] VoxelResult TryPrepareUpdate(const VoxelGrid& grid,
+                                               foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
+                                               VoxelChunkMeshUpdate& outUpdate) const noexcept;
+    /// Show a prepared update. Never allocates and cannot fail; `inoutUpdate` receives the replaced meshes.
+    /// @pre `inoutUpdate` came from TryPrepareUpdate on this cache, and the cache was not rebuilt since.
+    void CommitUpdate(VoxelChunkMeshUpdate& inoutUpdate) noexcept;
     /// Compute touched chunks (including seam neighbors) from patch and update only those chunks.
     /// On failure the cache and outReport are left unchanged.
     [[nodiscard]] VoxelResult

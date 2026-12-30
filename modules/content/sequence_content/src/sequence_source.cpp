@@ -777,13 +777,24 @@ bool SourceReader::readTrack(JsonValue value, const FieldPath& path) noexcept
     SequenceTrackRecord track{};
     foundation::uint8 channel = 0;
     JsonValue keys;
-    if (hasOnlyMembers(value, {"id", "label", "binding", "channel", "enabled", "keys"}, path) == false ||
+    if (hasOnlyMembers(value, {"id", "label", "binding", "channel", "enabled", "keys", "generation"}, path) == false ||
         readUint64(value, "id", path, track.TrackId) == false || readText(value, "label", path, track.Label) == false ||
         readUint64(value, "binding", path, track.BindingId) == false ||
         readTag(value, "channel", path, CHANNELS, channel) == false ||
         readBoolean(value, "enabled", path, track.IsEnabled) == false || readMember(value, "keys", path, keys) == false)
     {
         return false;
+    }
+    if (value.Get("generation").Valid() == true)
+    {
+        if (mVersion != SOURCE_VERSION_3)
+        {
+            return malformed(path.Member("generation"));
+        }
+        if (readText(value, "generation", path, track.Generation) == false)
+        {
+            return false;
+        }
     }
     track.Channel = static_cast<sequencer::SequenceChannel>(channel);
     if (mVersion == SOURCE_VERSION_1 && IsPhysicalChannel(track.Channel) == true)
@@ -864,7 +875,8 @@ SequenceContentStatus SourceReader::ReadRoot(JsonValue root) noexcept
         return mError.Status;
     }
     mVersion = version;
-    if (formatName != SOURCE_FORMAT || (version != SOURCE_VERSION_1 && version != SOURCE_VERSION_2))
+    if (formatName != SOURCE_FORMAT ||
+        (version != SOURCE_VERSION_1 && version != SOURCE_VERSION_2 && version != SOURCE_VERSION_3))
     {
         return Fail(mError,
                     SequenceContentStatus::UnsupportedVersion,
@@ -1232,7 +1244,16 @@ void WriteDocument(SourceWriter& inoutWriter, const SequenceDocument& document) 
     inoutWriter.Member("format");
     inoutWriter.String(SOURCE_FORMAT);
     inoutWriter.Member("version");
-    inoutWriter.Integer(HasPhysicalCameras(document) == true ? SOURCE_VERSION_2 : SOURCE_VERSION_1);
+    uint64 version = HasPhysicalCameras(document) == true ? SOURCE_VERSION_2 : SOURCE_VERSION_1;
+    for (const SequenceTrackRecord& track : document.Tracks)
+    {
+        if (track.Generation.View().empty() == false)
+        {
+            version = SOURCE_VERSION_3;
+            break;
+        }
+    }
+    inoutWriter.Integer(version);
     inoutWriter.Member("sequence");
     WriteUuid(inoutWriter, document.Sequence.Value);
     inoutWriter.Member("world");
@@ -1270,6 +1291,11 @@ void WriteDocument(SourceWriter& inoutWriter, const SequenceDocument& document) 
         inoutWriter.Integer(track.TrackId);
         inoutWriter.Member("label");
         inoutWriter.String(track.Label.View());
+        if (track.Generation.View().empty() == false)
+        {
+            inoutWriter.Member("generation");
+            inoutWriter.String(track.Generation.View());
+        }
         inoutWriter.Member("binding");
         inoutWriter.Integer(track.BindingId);
         inoutWriter.Member("channel");

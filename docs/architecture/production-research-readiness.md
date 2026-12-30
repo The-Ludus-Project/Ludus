@@ -13,6 +13,27 @@ The review follows selected paths through the Editor, runtime, renderer,
 host tools and installed consumers. It includes small host-side probes.
 It gives no engine-wide release verdict and changes no CI gates.
 
+## What remains
+
+As of 2026-12-29, fixes for all 13 follow-ups below (#4253 to #4265) are
+merged into `develop`. [#4259](https://github.com/The-Ludus-Project/Ludus/issues/4259)
+and [#4262](https://github.com/The-Ludus-Project/Ludus/issues/4262) still wait
+for validation evidence. The tables keep the original findings and acceptance
+as a record. Read the linked issues for current state.
+
+The production trial remains open. The rendering comparison has a decision.
+
+- **Production:** people new to Ludus going from **New Project** to a
+  standalone app, in [#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656).
+  The [starter and second-app evidence](playable-world-workflow.md#starter-and-second-app-evidence)
+  covers macOS on Metal without participants.
+- **Research:** [replayed Apple M5 measurements](renderer-systems.md#opacity-layout-decision)
+  for [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632) rejected
+  the speedup claim. The native preview returns to CPU BVH order.
+
+These are the [current outcomes](../wiki/contribute/index.md#current-outcomes)
+for choosing work.
+
 ## Where to spend the next review
 
 Before these follow-ups, [Ludus Kanban](https://github.com/orgs/The-Ludus-Project/projects/1)

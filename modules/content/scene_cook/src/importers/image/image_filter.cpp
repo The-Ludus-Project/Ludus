@@ -20,6 +20,13 @@ uint8 EncodeUnitChannel(float32 value) noexcept
     return static_cast<uint8>(
         math::Floor(static_cast<float64>(math::Clamp(value, 0.0F, 1.0F) * CHANNEL_MAXIMUM + 0.5F)));
 }
+
+/// Source coordinate that a coordinate of the repeated image shows.
+uint32 GetRepeatedSource(uint32 coordinate, uint32 extent, bool isMirrored) noexcept
+{
+    const uint32 offset = coordinate % extent;
+    return isMirrored == true && coordinate / extent % 2 == 1 ? extent - 1 - offset : offset;
+}
 } // namespace
 
 bool TryHalveImage(DecodedImage& inoutImage, ImageReductionProfile profile) noexcept
@@ -119,6 +126,48 @@ bool TryHalveImage(DecodedImage& inoutImage, ImageReductionProfile profile) noex
                 destination[0] = EncodeUnitChannel(normalTangent.X * 0.5F + 0.5F);
                 destination[1] = EncodeUnitChannel(normalTangent.Y * 0.5F + 0.5F);
             }
+        }
+    }
+    inoutImage.Texels.Swap(texels);
+    inoutImage.Width = width;
+    inoutImage.Height = height;
+    return true;
+}
+
+bool TryRepeatImage(DecodedImage& inoutImage, const ImageAxisCopies& columns, const ImageAxisCopies& rows) noexcept
+{
+    uint32 width = 0;
+    uint32 height = 0;
+    usize sourceBytes = 0;
+    usize bytes = 0;
+    if (inoutImage.Width == 0 || inoutImage.Height == 0 || columns.Count == 0 || rows.Count == 0 ||
+        foundation::TryMultiply(usize{inoutImage.Width}, usize{inoutImage.Height}, sourceBytes) == false ||
+        foundation::TryMultiply(sourceBytes, DECODED_IMAGE_CHANNEL_COUNT, sourceBytes) == false ||
+        sourceBytes != inoutImage.Texels.GetSize() ||
+        foundation::TryMultiply(inoutImage.Width, columns.Count, width) == false ||
+        foundation::TryMultiply(inoutImage.Height, rows.Count, height) == false ||
+        foundation::TryMultiply(usize{width}, usize{height}, bytes) == false ||
+        foundation::TryMultiply(bytes, DECODED_IMAGE_CHANNEL_COUNT, bytes) == false)
+    {
+        return false;
+    }
+    Array<uint8> texels;
+    if (texels.TryResize(bytes) == false)
+    {
+        return false;
+    }
+    uint8* destination = texels.GetData();
+    for (uint32 y = 0; y < height; ++y)
+    {
+        const usize sourceRow = usize{GetRepeatedSource(y, inoutImage.Height, rows.IsMirrored)} * inoutImage.Width;
+        for (uint32 x = 0; x < width; ++x)
+        {
+            const usize source = sourceRow + GetRepeatedSource(x, inoutImage.Width, columns.IsMirrored);
+            for (usize channel = 0; channel < DECODED_IMAGE_CHANNEL_COUNT; ++channel)
+            {
+                destination[channel] = inoutImage.Texels[source * DECODED_IMAGE_CHANNEL_COUNT + channel];
+            }
+            destination += DECODED_IMAGE_CHANNEL_COUNT;
         }
     }
     inoutImage.Texels.Swap(texels);

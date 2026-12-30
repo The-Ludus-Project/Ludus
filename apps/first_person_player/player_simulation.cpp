@@ -48,7 +48,7 @@ bool PlayerSimulation::AdvanceScriptedTick() noexcept
 
 bool PlayerSimulation::advanceTick() noexcept
 {
-    if (Fluids.AdvanceTick() == false)
+    if (Fluids.AdvanceTick() == false || Voxels.AdvanceTick() == false)
     {
         return false;
     }

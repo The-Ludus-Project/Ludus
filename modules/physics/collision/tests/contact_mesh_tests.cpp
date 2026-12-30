@@ -249,6 +249,40 @@ TEST_CASE("A shape under a surface contacts its back side", "[collision][contact
     REQUIRE(math::Abs(contacts.Points[0].SeparationMeters + 0.01) <= EXACT_TOLERANCE);
 }
 
+TEST_CASE("The top of a solid ledge does not push down a box that stands beside it", "[collision][contact][mesh]")
+{
+    // A 1 m ledge over x > 0. The box is 1 cm into its side, with its centre 10 cm below the top.
+    MeshData ledge;
+    ledge.Positions.Add({0.0f, 0.0f, -2.0f});
+    ledge.Positions.Add({0.0f, 0.0f, 2.0f});
+    ledge.Positions.Add({0.0f, 1.0f, -2.0f});
+    ledge.Positions.Add({0.0f, 1.0f, 2.0f});
+    ledge.Positions.Add({4.0f, 1.0f, -2.0f});
+    ledge.Positions.Add({4.0f, 1.0f, 2.0f});
+    const StaticArray<uint32, 2 * QUAD_INDEX_COUNT> indices{0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4};
+    for (const uint32 index : indices)
+    {
+        ledge.Indices.Add(index);
+    }
+    const PosedSpec box = At(MakeBoxSpec({0.5, 0.5, 0.5}), {-0.49, 0.9, 0.0});
+    const TriangleMeshCookSettings solid{ .Sidedness = TriangleSidedness::SolidBoundary };
+    const ContactPairContacts beside = GeneratePair(box, At(MakeMeshSpec(ledge, solid), {}));
+    RequireAllNormals(beside, {1.0, 0.0, 0.0}, EXACT_TOLERANCE);
+    // As a two-sided sheet the top pushes the box down as well.
+    const ContactPairContacts sheet = GeneratePair(box, At(MakeMeshSpec(ledge), {}));
+    bool isPushedDown = false;
+    for (uint32 patch = 0; patch < sheet.PatchCount; ++patch)
+    {
+        isPushedDown = isPushedDown == true || sheet.Patches[patch].NormalWorld.Y > 0.5;
+    }
+    REQUIRE(isPushedDown == true);
+    // On top of the ledge both agree, and inside the solid there is nothing to touch.
+    const PosedSpec resting = At(MakeBoxSpec({0.5, 0.5, 0.5}), {1.0, 1.49, 0.0});
+    RequireAllNormals(GeneratePair(resting, At(MakeMeshSpec(ledge, solid), {})), DOWN, EXACT_TOLERANCE);
+    const PosedSpec inside = At(MakeSphereSpec(0.5), {1.5, 0.51, 0.0});
+    REQUIRE(GeneratePair(inside, At(MakeMeshSpec(ledge, solid), {})).PatchCount == 0);
+}
+
 TEST_CASE("A pair with more normal groups than patches keeps the deepest and counts the rest",
           "[collision][contact][mesh]")
 {

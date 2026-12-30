@@ -1,0 +1,48 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+/// Cross the screen beside the midpoint, away from both endpoints.
+SceneQuery TraceSide(in SceneContext scene, inout RayQueryContext queries, in FiniteEdgeData edge, in float32 offsetWorld)
+{
+    const float32 halfLengthWorld = 0.01;
+    float32x3 midpointWorld = (edge.BeginWorld + edge.EndWorld) * 0.5;
+    Ray crossing = 0;
+    crossing.DirectionWorld = normalize(cross(edge.EndWorld - edge.BeginWorld, edge.CoveredDirectionWorld));
+    crossing.OriginWorld = midpointWorld + offsetWorld * edge.CoveredDirectionWorld - halfLengthWorld * crossing.DirectionWorld;
+    crossing.MaxDistanceWorld = 2.0 * halfLengthWorld;
+    return TestRayVisibility(scene = scene, queries <=> queries, segment = crossing, exclusions = MakeScenePrimitiveExclusions());
+}
+
+float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                            in CompareBoundariesResources resources)
+{
+    const uint32 index = launch.WorkItemIndex;
+    ContourProbe record = 0;
+    record.Counts = uint32x4(resources.Edges.GetActiveCount(), resources.Edges.GetCount(),
+                             resources.Corners.GetActiveCount(), resources.Corners.GetCount());
+    if (index < record.Counts.x)
+    {
+        const float32 offsetWorld = 0.001;
+        FiniteEdgeData edge = resources.Edges.Load(index);
+        record.Begin = uint32x4(asuint(edge.BeginWorld), uint32(TraceSide(scene = scene, queries <=> queries, edge = edge, offsetWorld = offsetWorld)));
+        record.End = uint32x4(asuint(edge.EndWorld), uint32(TraceSide(scene = scene, queries <=> queries, edge = edge, offsetWorld = -offsetWorld)));
+        record.Covered = uint32x4(asuint(edge.CoveredDirectionWorld), 0);
+    }
+    if (index < record.Counts.z)
+    {
+        CornerData corner = resources.Corners.Load(index);
+        record.Position = uint32x4(asuint(corner.PositionWorld), 0);
+        record.First = uint32x4(asuint(corner.FirstDirectionWorld), 0);
+        record.Second = uint32x4(asuint(corner.SecondDirectionWorld), 0);
+        record.Normal = uint32x4(asuint(corner.NormalWorld), 0);
+    }
+    resources.Probe.Store(index, record);
+    return float32x3(0.0);
+}
+
+float32x3 DrawBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                         in DrawBoundariesResources resources)
+{
+    ContourProbe record = resources.Probe.Load(launch.PositionPixel.x);
+    return float32x3(float32(record.Counts.x) / float32(record.Counts.y));
+}

@@ -1,4 +1,4 @@
-"""Ludus design tokens: one JSON source for the Editor, the init window and the browser editor.
+"""Ludus design tokens: one JSON source for the Editor, the init window, the browser editor and the wiki.
 
 ``config/design-tokens.json`` owns every colour, spacing, radius and size token and the
 contrast pairs that must hold. Consumers:
@@ -7,9 +7,12 @@ contrast pairs that must hold. Consumers:
   (``apps/editor/src/internal/design_tokens.h.in``);
 * ``init_theme`` builds its palettes from ``colour`` and ``spacing``;
 * the browser editor's ``editor.css`` carries a generated block of CSS custom
-  properties between the ``BEGIN``/``END`` markers below. Refresh it with
-  ``python3 scripts/python/design_tokens.py --write``; ``--check`` (and the unit
-  test) fails when it is stale.
+  properties between the ``BEGIN``/``END`` markers below;
+* the wiki's ``wiki.css`` carries a generated block with the accent colours of its
+  light and dark schemes.
+
+Refresh both stylesheets with ``python3 scripts/python/design_tokens.py --write``;
+``--check`` (and the unit test) fails when either is stale.
 
 Colour names are ``role.name`` (for example ``surface.workspace``); each has a
 ``dark`` and a ``light`` value as ``#rrggbb``. ``highContrast`` lists replacement
@@ -31,10 +34,17 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 TOKEN_FILE = REPOSITORY_ROOT / "config" / "design-tokens.json"
 BROWSER_STYLESHEET = REPOSITORY_ROOT / "apps" / "editor" / "browser" / "editor.css"
+WIKI_STYLESHEET = REPOSITORY_ROOT / "docs" / "wiki" / "assets" / "wiki.css"
 
 DARK = "dark"
 LIGHT = "light"
 APPEARANCES = (DARK, LIGHT)
+# Thanks to Rune Madsen, "What is a design system?", Programming Design Systems: define a design's rules once so
+# every product draws from them. https://programmingdesignsystems.com/what-is-a-design-system/
+# Ludus generates each consumer from the token file and checks it, where the chapter describes manuals and code.
+# The wiki keeps the Material theme's reading surfaces, so it takes only the accents and the text drawn on them.
+WIKI_COLOURS = ("accent.primary", "accent.primaryActive", "accent.onPrimary")
+WIKI_SCHEMES = ((LIGHT, "default"), (DARK, "slate"))
 
 BEGIN_MARKER = "/* BEGIN generated design tokens (scripts/python/design_tokens.py --write) */"
 END_MARKER = "/* END generated design tokens */"
@@ -148,7 +158,15 @@ def css_variable(name: str) -> str:
 
 
 def render_css(document: dict) -> str:
-    """The generated block, markers included, with dark values by default and light ones on request."""
+    """The generated block, markers included, with dark values by default and light ones on request.
+
+    Each high-contrast block names its colour scheme, so a colour replaced for one appearance keeps its
+    normal value in the other, as ``colour`` and the contrast pairs assume.
+    """
+    # Thanks to Patrick Clancey, "Mobile-First CSS: Is It Time for a Rethink?", A List Apart, "Closed media
+    # query ranges in practice": bound an exception to the range it is for instead of overriding it later.
+    # https://alistapart.com/article/mobile-first-css-is-it-time-for-a-rethink/
+    # Ludus applies the idea to colour schemes; the article discusses viewport widths.
     def declarations(appearance: str, indent: str, is_high_contrast: bool = False) -> list[str]:
         names = document["colours"]
         if is_high_contrast:
@@ -164,7 +182,7 @@ def render_css(document: dict) -> str:
     lines += [f"  --ludus-size-{key}: {value}px;" for key, value in document.get("size", {}).items()]
     lines += ["}", "@media (prefers-color-scheme: light) {", "  :root {"]
     lines += declarations(LIGHT, "    ")
-    lines += ["  }", "}", "@media (prefers-contrast: more) {", "  :root {"]
+    lines += ["  }", "}", "@media (prefers-contrast: more) and (prefers-color-scheme: dark) {", "  :root {"]
     lines += declarations(DARK, "    ", True)
     lines += ["  }", "}", "@media (prefers-contrast: more) and (prefers-color-scheme: light) {", "  :root {"]
     lines += declarations(LIGHT, "    ", True)
@@ -172,20 +190,42 @@ def render_css(document: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def stylesheet_is_current(document: dict, stylesheet: str) -> bool:
+def render_wiki_css(document: dict) -> str:
+    """The wiki's generated block, markers included: ``WIKI_COLOURS`` for each Material colour scheme."""
+    lines = [BEGIN_MARKER]
+    for is_high_contrast in (False, True):
+        indent = "  " if is_high_contrast else ""
+        if is_high_contrast:
+            lines.append("@media (prefers-contrast: more) {")
+        for appearance, scheme in WIKI_SCHEMES:
+            lines.append(f'{indent}[data-md-color-scheme="{scheme}"] {{')
+            lines += [f"{indent}  {css_variable(name)}: {colour(document, name, appearance, is_high_contrast)};"
+                      for name in WIKI_COLOURS]
+            lines.append(f"{indent}}}")
+        if is_high_contrast:
+            lines.append("}")
+    lines.append(END_MARKER)
+    return "\n".join(lines) + "\n"
+
+
+# Each stylesheet with a generated block and the function that renders it.
+STYLESHEETS = ((BROWSER_STYLESHEET, render_css), (WIKI_STYLESHEET, render_wiki_css))
+
+
+def stylesheet_is_current(block: str, stylesheet: str) -> bool:
+    """Whether ``stylesheet`` carries exactly the generated ``block``."""
     start = stylesheet.find(BEGIN_MARKER)
     end = stylesheet.find(END_MARKER)
     if start < 0 or end < start:
         return False
-    return stylesheet[start:end + len(END_MARKER)] + "\n" == render_css(document)
+    return stylesheet[start:end + len(END_MARKER)] + "\n" == block
 
 
-def write_stylesheet(document: dict, path: Path = BROWSER_STYLESHEET) -> bool:
-    """Replace the generated block in ``path``; return whether the file changed."""
+def write_stylesheet(block: str, path: Path) -> bool:
+    """Replace the generated block in ``path`` with ``block``; return whether the file changed."""
     stylesheet = path.read_text(encoding="utf-8")
     start = stylesheet.find(BEGIN_MARKER)
     end = stylesheet.find(END_MARKER)
-    block = render_css(document)
     if start < 0 or end < start:
         updated = block + stylesheet
     else:
@@ -197,16 +237,17 @@ def write_stylesheet(document: dict, path: Path = BROWSER_STYLESHEET) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--check", action="store_true", help="fail when contrast pairs or editor.css are out of date")
-    action.add_argument("--write", action="store_true", help="refresh the generated block in editor.css")
+    action.add_argument("--check", action="store_true", help="fail when a contrast pair or a stylesheet is out of date")
+    action.add_argument("--write", action="store_true", help="refresh the generated blocks in editor.css and wiki.css")
     arguments = parser.parse_args(argv)
     document = load()
     if arguments.write:
-        print("updated" if write_stylesheet(document) else "already current", BROWSER_STYLESHEET)
+        for path, render in STYLESHEETS:
+            print("updated" if write_stylesheet(render(document), path) else "already current", path)
         return 0
     problems = failing_pairs(document)
-    if not stylesheet_is_current(document, BROWSER_STYLESHEET.read_text(encoding="utf-8")):
-        problems.append(f"{BROWSER_STYLESHEET} is stale; run scripts/python/design_tokens.py --write")
+    problems += [f"{path} is stale; run scripts/python/design_tokens.py --write" for path, render in STYLESHEETS
+                 if stylesheet_is_current(render(document), path.read_text(encoding="utf-8")) is False]
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0

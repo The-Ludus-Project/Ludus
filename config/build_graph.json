@@ -49,7 +49,7 @@
     {
       "kind": "variant",
       "sources": ["modules/runtime/game_host/tests/world_trace_fixture.cpp"],
-      "reason": "Each supervised World trace module compiles the same source with its own light marker and first-extraction fault."
+      "reason": "Each supervised World trace module compiles the same source with its own light marker and extraction or checkpoint behavior."
     },
     {
       "kind": "variant",

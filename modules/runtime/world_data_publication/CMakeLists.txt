@@ -19,10 +19,11 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     # The RHI reference backend completes transfers and frames when a test says so. No GPU is needed.
     add_executable(ludus_world_data_publication_tests tests/publication_fixture.cpp tests/publisher_tests.cpp
         tests/publication_failure_tests.cpp tests/publication_sequence_tests.cpp tests/row_ranges_tests.cpp
-        tests/session_publication_tests.cpp)
+        tests/session_publication_tests.cpp tests/contour_publication_tests.cpp)
     target_include_directories(ludus_world_data_publication_tests PRIVATE src
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
         "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
-    target_link_libraries(ludus_world_data_publication_tests PRIVATE Ludus::WorldDataPublication
+    target_link_libraries(ludus_world_data_publication_tests PRIVATE Ludus::WorldDataPublication Ludus::WorldBoundaries
         ludus_rhi_reference_backend ludus_rhi_reference_device ludus_world_data_shared_tests Ludus::GameplayWorld
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_world_data_publication_tests)

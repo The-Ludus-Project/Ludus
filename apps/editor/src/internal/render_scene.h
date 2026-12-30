@@ -34,6 +34,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QSet>
+#include <QSharedPointer>
 #include <QVector>
 
 namespace ludus::graphics::renderer
@@ -117,6 +118,8 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Palette index whose faces a voxel chunk mesh object draws; zero for every other object.
+    foundation::uint16 VoxelPalette = 0;
     /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
     /// every other view keep using the mesh.
     bool IsSprite = false;
@@ -282,6 +285,7 @@ struct PreviewVoxel final
 {
     QString Id;
     foundation::SharedPtr<const graphics::renderer::VoxelAsset> Asset;
+    QByteArray AssetSha256; ///< Digest of the asset file's bytes; empty for a grid edited since it was read.
     graphics::renderer::VoxelInstance Instance;
     foundation::uint64 Revision = 1;
 };
@@ -345,6 +349,9 @@ struct RenderScene final
     // bake). The last holder to release it, on any thread, destroys it.
     foundation::SharedPtr<const resources::SceneDefinition> Definition;
     QString LogicalId;
+    /// World draft that this scene shows, or null for a scene without a World. World Data reads the same draft, so
+    /// records and visibility always describe one World state.
+    QSharedPointer<const WorldDocument> SourceWorld;
     /// Requested configuration first, followed by raster fallbacks in author preference order.
     QVector<PreviewBrowserGraphChoice> BrowserGraphChoices;
     QString BrowserGraphProblem;
@@ -520,6 +527,8 @@ struct RenderScene final
 /// The stable nonzero source identity RenderScene::Load gives the light, luminaire or object of World entity key
 /// entityKey (WorldDocument::GetEntityKey).
 [[nodiscard]] foundation::uint64 ComputeRenderSceneSourceId(const QString& entityKey);
+/// Source identity of one surface of a screen that needs several. The first keeps ComputeRenderSceneSourceId.
+[[nodiscard]] foundation::uint64 ComputeScreenIntervalSourceId(const QString& entityKey, qsizetype interval);
 /// Mesh-local positions of scene mesh meshIndex, from the cooked Definition when the scene has one and from the
 /// authored PreviewMesh otherwise. meshIndex must index scene.Meshes; the view borrows the scene's storage.
 [[nodiscard]] foundation::BorrowedView<const foundation::math::Vector3>

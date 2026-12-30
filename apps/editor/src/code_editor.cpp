@@ -5,6 +5,7 @@
 #include <ludus/foundation/profiling/profiling.hpp>
 
 #include "design_tokens.h"
+#include "internal/automatic_shader_format.h"
 #include "internal/code_edit_scope.h"
 #include "internal/code_keymap.h"
 #include "internal/code_language_registry.h"
@@ -98,6 +99,7 @@ constexpr int32 SIGNATURE_WIDTH = 680;
 constexpr int32 HOVER_DELAY_MILLISECONDS = 300;
 /// The QAction property that holds a language-service command's unavailable reason.
 constexpr const char* UNAVAILABLE_REASON_PROPERTY = "ludusUnavailableReason";
+constexpr const char* FONT_FAMILY_PREFERENCE = "codeEditor/fontFamily";
 constexpr int32 INDENT_GUIDE_ALPHA = 48;
 constexpr int32 GUTTER_MARGIN = 6;
 constexpr int32 CHANGE_MARKER_LANE_WIDTH = 6;
@@ -177,6 +179,32 @@ QString MakeToolTipImageHtml(const QImage& image)
         .arg(QString::fromLatin1(png.toBase64()))
         .arg(qRound(logical.width()))
         .arg(qRound(logical.height()));
+}
+
+QFont MakeSystemTextFont()
+{
+    QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    textFont.setStyleHint(QFont::Monospace);
+    textFont.setFixedPitch(true);
+    // Some hosts provide a proportional fallback for the system's fixed-font alias.
+    if (QFontInfo(textFont).fixedPitch() == false)
+    {
+        for (const QString& family : QFontDatabase::families())
+        {
+            if (QFontDatabase::isFixedPitch(family) == true)
+            {
+                textFont.setFamily(family);
+                break;
+            }
+        }
+    }
+    return textFont;
+}
+
+bool IsFixedPitchTextFamily(const QString& family)
+{
+    return QFontDatabase::hasFamily(family) == true && QFontDatabase::isPrivateFamily(family) == false &&
+           QFontDatabase::isFixedPitch(family) == true;
 }
 } // namespace
 
@@ -440,23 +468,12 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
             requestHover(mHoverPosition);
         }
     });
-    QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    textFont.setStyleHint(QFont::Monospace);
-    textFont.setFixedPitch(true);
-    // Some hosts provide a proportional fallback for the system's fixed-font alias.
-    if (QFontInfo(textFont).fixedPitch() == false)
-    {
-        for (const QString& family : QFontDatabase::families())
-        {
-            if (QFontDatabase::isFixedPitch(family) == true)
-            {
-                textFont.setFamily(family);
-                break;
-            }
-        }
-    }
-    setFont(textFont);
     QSettings preferences;
+    // A family that is no longer installed leaves the system font in use and stays saved for when it returns.
+    if (SetFontFamily(preferences.value(FONT_FAMILY_PREFERENCE).toString()) == false)
+    {
+        setFont(MakeSystemTextFont());
+    }
     SetFontPointSize(preferences.value(QStringLiteral("codeEditor/fontPoints"), DEFAULT_FONT_POINTS).toInt());
     SetWordWrap(preferences.value(QStringLiteral("codeEditor/wordWrap"), false).toBool());
     SetIndentGuidesVisible(preferences.value(QStringLiteral("codeEditor/indentGuides"), true).toBool());
@@ -604,6 +621,50 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     addAction(mPickColorAction);
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updatePickColorAction);
     viewport()->setMouseTracking(true);
+}
+
+QStringList CodeEditor::GetFixedPitchFontFamilies()
+{
+    QStringList families;
+    for (const QString& family : QFontDatabase::families())
+    {
+        if (IsFixedPitchTextFamily(family) == true)
+        {
+            families.append(family);
+        }
+    }
+    return families;
+}
+
+// Reference: David Jonathan Ross, "Input: Fonts for Code", Info page, https://input.djr.com/info/. Thanks for the case
+// that programmers should choose the face, width and letterforms they read code in. Ludus adapts it by offering the
+// author's own installed fonts. Unlike Input's proportional Sans and Serif, only fixed-pitch families are accepted:
+// column selection and aligned shader comments need equal advances.
+bool CodeEditor::SetFontFamily(const QString& family)
+{
+    if (family.isEmpty() == false && IsFixedPitchTextFamily(family) == false)
+    {
+        return false;
+    }
+    QFont textFont = MakeSystemTextFont();
+    if (family.isEmpty() == false)
+    {
+        textFont.setFamily(family);
+    }
+    textFont.setPointSize(font().pointSize());
+    mFontFamily = family;
+    setFont(textFont);
+    QSettings preferences;
+    if (family.isEmpty() == true)
+    {
+        preferences.remove(FONT_FAMILY_PREFERENCE);
+    }
+    else
+    {
+        preferences.setValue(FONT_FAMILY_PREFERENCE, family);
+    }
+    Q_EMIT PresentationChanged();
+    return true;
 }
 
 void CodeEditor::SetFontPointSize(int32 points)
@@ -1833,8 +1894,30 @@ void CodeEditor::EndEditOperation()
     Q_EMIT EditFinished();
 }
 
+// A menu opened at the pointer acts on the text there. Qt leaves the caret alone on a right click, so Go to
+// Definition, Rename Symbol or Toggle Breakpoint would act on a place the author is not looking at.
+// Thanks to Nick Moore, "PopClip User Guide: Basics" (https://www.popclip.app/guide/basics), whose actions
+// always apply to the text the pointer just chose. Ludus keeps the menu on right click instead of showing a bar
+// on every selection.
+void CodeEditor::placeCaretForMenu(const QContextMenuEvent& event)
+{
+    if (event.reason() != QContextMenuEvent::Mouse)
+    {
+        return;
+    }
+    const QTextCursor pointed = cursorForPosition(event.pos());
+    const QTextCursor current = textCursor();
+    if (current.hasSelection() == true && pointed.position() >= current.selectionStart() &&
+        pointed.position() <= current.selectionEnd())
+    {
+        return;
+    }
+    RevealTextCursor(pointed);
+}
+
 void CodeEditor::contextMenuEvent(QContextMenuEvent* event)
 {
+    placeCaretForMenu(*event);
     updatePickColorAction();
     if (mShouldUseDocumentHistory == false)
     {
@@ -1871,12 +1954,18 @@ void CodeEditor::contextMenuEvent(QContextMenuEvent* event)
     addCommand(QStringLiteral("Select All"), QKeySequence::SelectAll, true, [this]() { selectAll(); });
     menu.addSeparator();
     menu.addActions(actions());
+    PopulateShaderFormattingMenu(menu, mLanguage);
     menu.exec(event->globalPos());
 }
 
 void CodeEditor::inputMethodEvent(QInputMethodEvent* event)
 {
     const CodeEditScope operation(*this);
+    mIsComposing = event->preeditString().isEmpty() == false;
+    if (mIsComposing == true)
+    {
+        Q_EMIT ShaderCompositionStarted();
+    }
     QPlainTextEdit::inputMethodEvent(event);
 }
 
@@ -3460,12 +3549,23 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
     }
     LUDUS_PROFILE_SCOPE(CodeEditorKeyPress);
     const int32 revision = document()->revision();
+    const bool canTrigger = (mLanguage == CodeLanguage::Lusl || mLanguage == CodeLanguage::Slang) &&
+                            mIsComposing == false && mCompletionList->isVisible() == false && isReadOnly() == false &&
+                            mMultiCursor.HasSecondaryCursors() == false && event->text().size() == 1 &&
+                            (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier) &&
+                            (event->text().at(0) == QLatin1Char(';') || event->text().at(0) == QLatin1Char('}'));
+    const int32 previousPosition = canTrigger == true ? textCursor().position() : 0;
     handleKeyPress(event);
     const bool didChange = document()->revision() != revision;
     if (didChange == true)
     {
         // Measure keypress-to-paint only for edits that will repaint the view.
         mLatencyProbe.MarkKeyHandled();
+    }
+    if (canTrigger == true && (didChange == true || textCursor().position() == previousPosition + 1) &&
+        document()->characterAt(textCursor().position() - 1) == event->text().at(0))
+    {
+        Q_EMIT ShaderTerminatorTyped(event->text().at(0));
     }
     if (didChange == true && HasCodeLanguageService(mLanguage) == true && event->text().size() == 1 &&
         (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) == Qt::NoModifier)
@@ -3794,6 +3894,57 @@ void CodeEditor::handleKeyPress(QKeyEvent* event)
                     for (const CodeBracket& bracket : dataOrNull->Brackets)
                     {
                         shouldExpandPair = shouldExpandPair == true || bracket.Position == opening;
+                    }
+                }
+            }
+        }
+        if ((mLanguage == CodeLanguage::Lusl || mLanguage == CodeLanguage::Slang) && mIsComposing == false)
+        {
+            mHighlighter->ApplyBlock(cursor.block());
+            const CodeBlockData* dataOrNull = static_cast<CodeBlockData*>(cursor.block().userData());
+            if (trimmedPrefix.startsWith(QStringLiteral("///")) == true ||
+                trimmedPrefix.startsWith(QStringLiteral("//!")) == true)
+            {
+                constexpr int32 DOCUMENTATION_PREFIX_LENGTH = 3;
+                indentation = baseIndentation + trimmedPrefix.left(DOCUMENTATION_PREFIX_LENGTH) + QLatin1Char(' ');
+            }
+            else if (dataOrNull != nullptr)
+            {
+                for (const CodeExcludedRange& range : dataOrNull->ExcludedRanges)
+                {
+                    if (range.Start < prefix.size() &&
+                        (range.End > prefix.size() || (range.End == prefix.size() && range.IsOpenEnded == true)))
+                    {
+                        indentation = baseIndentation;
+                        shouldExpandPair = false;
+                    }
+                }
+                // Align a hanging call with its first argument. Subsequent lines inherit this prefix.
+                int32 depth = 0;
+                for (isize index = dataOrNull->Brackets.size(); index > 0; --index)
+                {
+                    const CodeBracket& bracket = dataOrNull->Brackets.at(index - 1);
+                    if (bracket.Position >= prefix.size())
+                    {
+                        continue;
+                    }
+                    if (bracket.Character == QLatin1Char(')'))
+                    {
+                        ++depth;
+                    }
+                    else if (bracket.Character == QLatin1Char('('))
+                    {
+                        if (depth == 0)
+                        {
+                            if (bracket.Position + 1 < prefix.size() &&
+                                trimmedPrefix.endsWith(QLatin1Char(',')) == true)
+                            {
+                                indentation = baseIndentation +
+                                              QString(bracket.Position + 1 - baseIndentation.size(), QLatin1Char(' '));
+                            }
+                            break;
+                        }
+                        --depth;
                     }
                 }
             }

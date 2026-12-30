@@ -1065,12 +1065,22 @@ lights intersect every cell. A rounding margin protects tangencies. Assignment
 never depends on opaque depth or normals, so it also covers painter recipients.
 
 Each cell stores up to 32 ascending light indices in a fixed stride. Zero
-terminates a partial list; byte 255 marks overflow. Overflow and samples outside
-the box evaluate **all** admitted lights in stable order, preserving lighting
-instead of reducing quality. The reference view also evaluates all lights. `DirectLighting` evaluates that same
+terminates a partial list; byte 255 marks overflow. The renderer can encode an
+exact 128-bit mask inside the same stride when an overflowing cell contains
+fewer than all the admitted lights. A second byte of 255 identifies the mask,
+which starts at the next RGBA8 texel and is traversed in ascending light order.
+Older shaders still read the first byte and evaluate the full list. New shaders
+do the same for older payloads, cells containing all lights, and samples outside
+the box. The public `BuildLightClusters` inspection still returns the original
+index-list payload. `Counts` and overflow counters describe compact-list capacity.
+Empty cells skip direct evaluation.
+
+The reference view evaluates all lights. `DirectLighting` evaluates that same
 full list while retaining optimized geometry packets, isolating shading cost.
-`Counts` reports written entries, never attempted append counts. Empty cells
-skip direct evaluation. Overflow costs are observable and must be measured.
+Thanks to Michal Drobot, [*Improved Culling for Tiled and Clustered Rendering*,
+SIGGRAPH 2017, PDF pp. 15–18](https://www.activision.com/cdn/research/2017_Sig_Improved_Culling_final.pdf),
+for flat bit arrays. The overflow encoding uses the existing 3D cell membership
+and needs neither a depth-bin lookup nor subgroup operations.
 
 The portable GPU representation is a 64×64 nearest-sampled RGBA8 index texture
 (16 KiB), plus an 8800-byte fragment uniform containing the lights, existing
@@ -1123,7 +1133,9 @@ either the projected texture-error budget or the per-vertex storage budget.
 ### Correctness and measurement
 
 The [shared SDK fixture](../../tests/sdk_consumer/l5_scene.h) contains 256 objects,
-128 spatial lights, overflow and outside-grid variants. Native and browser pixels
+128 spatial lights, overflow and outside-grid variants. A mixed variant combines
+directional, point and spot lights in descending `SourceId` order, overflows some
+cells with part of the list and leaves half the image outside the grid. Native and browser pixels
 compare clustered/optimized against full-list/direct images, with a nonblank
 check and a brightness check requiring all 128 directional lights. Pixel-aligned
 geometry avoids treating backend edge ownership differences as lighting error. Browser checks exercise WebGPU, WebGL 2, Auto and fallback, LDR/HDR and
@@ -1178,6 +1190,78 @@ The profile remains opt-in. Benchmark GPU bytes cover geometry, instances, light
 uniform/index texture and scene target only; presentation/driver/retirement and
 CPU workspace memory are excluded. Re-measure after changing lights every frame,
 resolution, layout, backend or adapter before choosing a shipping configuration.
+
+### Overflow mask GPU time, December 29, 2026
+
+This opt-in case draws each fixture at 1920×1080 with the Slang original, which
+evaluates the full list in an overflowing cell, and with the LUSL shader, which
+reads the mask. It alternates 12 blocks of 20 frames for each shader in one
+process and reads whole-frame GPU timestamps, so CPU work and readback are excluded:
+
+```sh
+ludus_renderer_render_tests "[.l5-gpu-timing]"
+LUDUS_L5_TIMING_CONTROL=1 ludus_renderer_render_tests "[.l5-gpu-timing]"
+```
+
+The second command draws the Slang original against itself. Its median paired
+differences on an Apple M5 (macOS 26.6), with other work on the computer, reached
+0.63 ms, so smaller differences below are not a change.
+
+| Fixture | Full list median / p95 (ms) | Mask median / p95 (ms) | Median paired difference (ms) |
+| --- | ---: | ---: | ---: |
+| localized | 15.02 / 19.87 | 8.05 / 13.66 | −6.24 |
+| all-directional | 14.73 / 18.40 | 15.26 / 18.96 | +0.49 |
+| outside-grid | 16.09 / 20.07 | 16.07 / 18.85 | −0.17 |
+| mixed overflow | 15.91 / 19.09 | 14.86 / 19.24 | −1.67 |
+
+The mask saves time where an overflowing cell excludes lights. All-directional
+cells hold every light, so they store no mask. Samples outside the grid have no
+cell and evaluate the full list with either shader: that cost comes from the
+number of lights, and the mask does not add to it. Fit
+the grid bounds to the receivers to avoid it. The two columns also differ in
+shader compiler; the unchanged fixtures bound that effect.
+
+### Overflow in the Editor and an installed SDK
+
+The Editor test `[light-overflow]` saves a World whose floor and cube lie under 40
+crowded lights, with 8 more in a far corner. It opens that World in the default
+Raster viewport, raises one crowded light from 0.05 to 2 cd in Properties, saves,
+then orbits the camera. At each of the three steps the clustered image equals
+full-list shading within one display code, and at most 1 in 200 viewport pixels
+differ from it by more than two. The lights cast no shadow maps, because the renderer fills
+at most 64 shadow faces per submission and a still view would otherwise depend on
+how many submissions it had drawn.
+
+![The same lit cube and floor three times, with identical highlights and falloff](../assets/renderer/light-overflow-editor.png)
+
+*The World after the light edit and camera move, on an Apple M5: the live viewport,
+a clustered capture and a full-list capture. The edited light makes the bright circle
+on the right; it and the falloff across the floor match in all three.*
+
+With `LUDUS_LIGHT_OVERFLOW_OUTPUT` naming an existing directory, the test also writes
+the World, its Play package, a Raster graph authored in the Editor and the compared
+images. `tests/sdk_consumer/light_overflow` cooks that graph with an installed SDK and
+draws the World with clustered lights and with the full list:
+
+```sh
+mkdir -p out/light-overflow out/light-overflow-run/clustered out/light-overflow-run/full-list
+LUDUS_LIGHT_OVERFLOW_OUTPUT=$PWD/out/light-overflow ludus_editor_tests "[light-overflow]"
+cmake -S tests/sdk_consumer/light_overflow -B out/sdk-light-overflow -G Ninja \
+  -DCMAKE_PREFIX_PATH="$PWD/out/install/macos-clang-development;$PWD/out/conan/macos-clang-development" \
+  -DLUDUS_LIGHT_OVERFLOW_GRAPH=$PWD/out/light-overflow/graphs/Main/main.lushader.json
+cmake --build out/sdk-light-overflow
+cd out/light-overflow-run
+../sdk-light-overflow/light_overflow ../light-overflow ../sdk-light-overflow authored.lurgrt
+```
+
+Pass the compiler, sysroot and shader-tool options that `scripts/ci/macos_native.py`
+uses for the other consumers. On an Apple M5, 119 of the 512 cells overflowed and no
+channel of the two 640×480 frames differed by more than one code. Two Raster packages
+cooked before masks existed drew the same World with the same result and no
+migration. Each variant also writes `timings.json` with per-pass GPU timestamps.
+Those runs are not paired: a package that ignores masks measured 1.35 ms in one
+variant and 3.05 ms in the other as the GPU clock changed, so use the paired
+measurement above to judge cost.
 
 ## L5.1: budgeted scene capacity
 
@@ -3581,7 +3665,7 @@ The incident sampler owns the draws within its assigned address range.
 | Chosen kind | Draws within the incident proposal |
 | --- | --- |
 | Directional, point or spot | Zero. Direction and falloff follow from the source and receiver. |
-| Environment | Two for the baseline sphere-direction proposal. |
+| Environment | Two: a uniform direction for a constant environment, or row and texel of an HDR map. |
 | Emissive mesh | Three for the baseline proposal: one for triangle selection and two for the surface point. |
 
 Use only the coordinates required by the selected proposal. Skipping a draw
@@ -6531,11 +6615,14 @@ CPU setup freezes the existing snapshot, retained normals/UVs/materials and one
 retained RGBA8 texture mip, builds the static binned-SAH BVH, and packs GPU buffers.
 Shared texture content is packed once, in a separate read-only buffer so the
 geometry/BVH and texel payload each respect the R4 storage-range limit. `BeginGpuPreview` then owns that immutable
-scene independently of caller snapshot/mesh/material owners. Native world-triangle
-BLAS construction groups triangles by authored opaque/masked alpha mode, with an
-opaque prefix and masked suffix represented by native geometry ranges inside one
-BLAS and one identity TLAS instance. Opaque-only and masked-only scenes retain one
-native geometry range; empty Worlds use an empty TLAS. `RayGeometryDescription`'s
+scene independently of caller snapshot/mesh/material owners.
+
+Native previews build one nonopaque geometry range in CPU BVH order (layout A)
+and one identity TLAS instance. Empty Worlds use an empty TLAS. Opaque-only
+scenes still force opaque traversal. The [opacity experiment](#opacity-layout-decision)
+can opt a test renderer into layout B, which groups triangles by authored alpha
+mode within the same BLAS. Only mixed scenes then have two geometry ranges,
+an opaque prefix and a masked suffix. `RayGeometryDescription`'s
 `OpaqueTriangleCount` declares that prefix; zero preserves ordinary alpha-filterable
 geometry. Native query results still expose the full geometry-local triangle index,
 independent of the driver's range-local primitive IDs. The matching SDK query shader
@@ -6548,7 +6635,7 @@ indirection's first word stores the masked range's primitive base. Each indirect
 component keeps the unpartitioned BVH leaf order, so compute traversal can share the packed scene
 with native opacity ranges. This is private preview kernel ABI version 8; recook preview and graph
 shaders with the matching runtime/SDK.
-Native geometry opacity bypasses opaque candidates for first-accepted-hit visibility
+In layout B, native geometry opacity bypasses opaque candidates for first-accepted-hit visibility
 queries. Mixed-scene closest-hit queries retain forced nonopaque traversal and
 commit opaque-range candidates directly without material/alpha lookups; masked
 candidates evaluate the same fixed-mip texture, tint, vertex alpha and inclusive
@@ -6600,8 +6687,10 @@ receipt from every preview and reference traversal. A skipped test cannot
 qualify a measurement. The timed runs use the same executable and compiled
 shader. A is the original single nonopaque BLAS in CPU-BVH primitive order
 with the original uniform traversal flags. B is the partitioned layout.
-Only test builds expose the A control. For standalone `[opacity]` tests,
-`LUDUS_OPACITY_BASELINE=1` selects A and `LUDUS_OPACITY_SCENE` selects
+Only the test fixture can enable B. Before recording a preview receipt it
+checks that the shader's mixed-range flag is set only for the mixed scene
+in B. Standalone `[opacity]` tests exercise both layouts by default.
+`LUDUS_OPACITY_BASELINE=1` selects A alone and `LUDUS_OPACITY_SCENE` selects
 `empty`, `opaque`, `masked` or `mixed`.
 
 Use an even number of paired runs per scene. Odd runs execute a repeat of A,
@@ -6699,6 +6788,67 @@ existing closest-hit traversal mode. Thin/near-edge native FP32 precision and
 arbitrary-scene convergence remain independent qualification limits below.
 The harness retains raw readbacks and individual timing samples under its chosen
 output directory; generated/machine-local evidence is not source-controlled.
+
+### Opacity layout decision
+
+**Use layout A.** In [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632),
+the partition failed to demonstrate a repeatable mixed-scene gain on the
+eight-core Apple M5 (Metal, macOS 26.6 build 25G72). These measurements
+establish neither a speedup nor a regression. They say nothing about other
+adapters or sub-triangle masks.
+
+On 2026-12-30 UTC, three independent captures used the same Development
+executable from [`fadbb3364`](https://github.com/The-Ludus-Project/Ludus/commit/fadbb33640a43394812ef7dacc9645c1537154ba)
+(Clang 23.1.3, Slang 2026.1.2) and the four-pair command above. The first
+capture caught more desktop activity. The next two started with the GPU
+idle in six of eight one-second samples each. Peak pre-run utilization was
+36%, 7% and 11% respectively. CPU builds continued in the background
+(4, 4 and 7 Ninja processes). Device clocks and scheduling were uncontrolled.
+Each capture used a fresh directory. Before each repeat, a separate terminal
+session ran `compare_ray_opacity.py` on the previous capture. All three
+offline replays matched their saved reports byte for byte.
+
+Both layouts passed the CPU oracle and GPU reference checks in every
+attempt. All four scenes had zero changed RGBA8 channels and zero maximum
+absolute linear RGB error in every A/A and A/B pair. Each timed pixel had
+48 committed samples. There were no failed captures.
+
+Each row below gives the mixed GPU A/B ratios in pair order (A/B, B/A,
+A/B, B/A). Each ratio must exceed both 1.05 and the largest control ratio
+in that attempt for that metric. The four pairs show the spread across
+runs. The 40 warm frames within a pair are correlated.
+
+| Session prefix | GPU statistic | Pair 1 | Pair 2 | Pair 3 | Pair 4 | Worst control |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `3c8fea03` | Median | 1.060 | 1.064 | 0.626 | 1.155 | 3.830 |
+| `3c8fea03` | p95 | 1.067 | 1.313 | 0.655 | 1.057 | 4.182 |
+| `62ec1520` | Median | 1.064 | 1.589 | 1.181 | 1.022 | 1.999 |
+| `62ec1520` | p95 | 1.068 | 2.121 | 1.231 | 0.982 | 2.312 |
+| `0feb78c7` | Median | 0.934 | 1.011 | 1.015 | 0.942 | 3.277 |
+| `0feb78c7` | p95 | 0.717 | 1.118 | 0.821 | 0.855 | 2.692 |
+
+The second attempt illustrates the risk of pooling. Its mixed GPU median
+fell from 7.163 to 6.537 ms, yet pair 4 missed 1.05 on both measures.
+In the third attempt every median ratio missed 1.05. The largest variation
+in each row came from a repeat of A itself.
+
+| Session prefix | Mixed GPU median A / B (ms) | GPU p95 A / B (ms) | Wall median A / B (ms) | Setup median A / B (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `3c8fea03` | 5.911 / 6.574 | 7.701 / 8.417 | 6.956 / 8.391 | 22.810 / 19.383 |
+| `62ec1520` | 7.163 / 6.537 | 10.975 / 8.816 | 8.573 / 7.449 | 27.296 / 26.963 |
+| `0feb78c7` | 7.002 / 7.368 | 10.552 / 10.607 | 8.321 / 8.680 | 20.303 / 24.663 |
+
+For these pooled summaries, GPU and wall times use 160 intervals per
+layout and attempt. Setup uses four observations. To check a saved
+attempt, set `attempt` to its directory and run the following in Bash.
+
+```bash
+python3 scripts/python/compare_ray_opacity.py \
+  --before "$attempt"/before-{1..4} --after "$attempt"/after-{1..4} > replay.json
+cmp "$attempt"/comparison.json replay.json
+```
+
+### Visibility queries and transport experiments
 
 Visibility queries use the same native traversal and candidate alpha acceptance as
 closest-hit queries, but consume only committed hit/miss status. They skip committed

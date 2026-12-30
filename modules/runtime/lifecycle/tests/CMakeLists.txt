@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.25)
+project(ForbiddenLifecycleEdge LANGUAGES NONE)
+include(../CheckDependencies.cmake)
+add_library(ludus_runtime_lifecycle INTERFACE)
+add_library(Ludus::GraphicsRhi INTERFACE IMPORTED)
+target_link_libraries(ludus_runtime_lifecycle INTERFACE Ludus::FoundationBase Ludus::GraphicsRhi)
+ludus_check_lifecycle_dependencies(ludus_runtime_lifecycle)

@@ -180,6 +180,10 @@ def record_capture(build, directory, manifest, variant, camera, sdk, elapsed, de
         if source_path is not None and source_path.is_file():
             relative = authored_source if keep_map else source_path.name
             source = record(f'{directory_name}/{relative}', 'source', source_path.read_bytes())
+            if authored_source.endswith('.lusl.slang'):
+                # Preserve the original LUSL alongside the lowered input named by the stage map.
+                original = source_path.with_suffix('')
+                record(f'{directory_name}/{original.name}', 'source', original.read_bytes())
         debug = None
         if keep_map:
             debug = record(f'{directory_name}/stage.json', 'debug', (stage_directory / 'stage.json').read_bytes())
@@ -339,7 +343,8 @@ def main():
                 directory = stage / name
                 manifests, duration = capture_run(installed, directory, variant, camera, args.launcher)
                 manifest, = manifests
-                record_capture(build, directory, manifest, variant, camera, sdk, duration, root / name)
+                record_capture(build, directory, manifest, variant, camera, sdk, duration, root / name,
+                               retain_resolve_map=True)
                 if name == 'center-low':
                     capture.pack(manifest, root / 'source-omitted')
         for trial in ('updated', 'unchanged'):

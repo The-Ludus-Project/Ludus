@@ -14,6 +14,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QDockWidget>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -126,7 +127,10 @@ TEST_CASE("The palette runs the chosen command and skips unavailable ones", "[ed
     CommandPalette* contextPalette = new CommandPalette(entries, true, &host);
     contextPalette->show();
     CHECK(contextPalette->GetShownIndices() == QList<int>{0, 2});
-    contextPalette->close();
+    list = contextPalette->findChild<QListWidget*>(QStringLiteral("commandPaletteList"));
+    REQUIRE(list != nullptr);
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, list->visualItemRect(list->item(0)).center());
+    CHECK(QTest::qWaitFor([&ranAlpha]() { return ranAlpha == 2; }) == true);
 }
 
 TEST_CASE("The palette fades in over 100 ms and appears at once under reduced motion", "[editor][palette][motion]")
@@ -251,6 +255,34 @@ TEST_CASE("Fuzzy match positions mark the matched letters in order", "[editor][p
     CHECK(FindFuzzyMatchPositions(QStringLiteral("a"), longLabel) == QList<int>{0});
 }
 
+TEST_CASE("Command search offers one way to open a dock and names the separate hide action", "[editor][palette]")
+{
+    QMainWindow window;
+    QDockWidget* dock = new QDockWidget(QStringLiteral("Shader Explorer"), &window);
+    window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+    QAction* reveal = window.menuBar()->addMenu(QStringLiteral("View"))->addAction(QStringLiteral("Shader Explorer"));
+    window.menuBar()->addMenu(QStringLiteral("Window"))->addAction(dock->toggleViewAction());
+    dock->hide();
+    window.show();
+    CHECK(CollectWindowPaletteEntries(window).size() == 1);
+    reveal->setEnabled(false);
+    const QList<PaletteEntry> fallback = CollectWindowPaletteEntries(window);
+    REQUIRE(fallback.size() == 2);
+    CHECK(fallback.last().Label == QStringLiteral("Show Shader Explorer"));
+    CHECK(fallback.last().Action == dock->toggleViewAction());
+    reveal->setEnabled(true);
+    dock->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
+    const QList<PaletteEntry> withShortcut = CollectWindowPaletteEntries(window);
+    REQUIRE(withShortcut.size() == 2);
+    CHECK(withShortcut.last().Shortcut.isEmpty() == false);
+    dock->toggleViewAction()->setShortcut(QKeySequence());
+    dock->show();
+    const QList<PaletteEntry> entries = CollectWindowPaletteEntries(window);
+    REQUIRE(entries.size() == 2);
+    CHECK(entries.last().Label == QStringLiteral("Hide Shader Explorer"));
+    CHECK(entries.last().Action == dock->toggleViewAction());
+}
+
 TEST_CASE("Commands only on a toolbar or the window are listed once, after the menus", "[editor][palette]")
 {
     QMainWindow window;
@@ -259,6 +291,7 @@ TEST_CASE("Commands only on a toolbar or the window are listed once, after the m
     QAction* palette = menu->addAction(QStringLiteral("&Command Palette..."));
     palette->setObjectName(QStringLiteral("tools.commandPalette"));
     QToolBar* toolbar = window.addToolBar(QStringLiteral("Game"));
+    window.menuBar()->addMenu(QStringLiteral("&Project"))->addAction(inMenu);
     toolbar->addAction(inMenu);
     toolbar->addSeparator();
     toolbar->addAction(QStringLiteral("Toolbar Only"));

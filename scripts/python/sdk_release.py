@@ -14,6 +14,7 @@ Commands, in workflow order:
 ``build``      build, install and archive one SDK flavor; record its identity.
 ``manifest``   check every archive and write ``ludus-sdk-release.json``.
 ``publish``    create release ``sdk-<commit>``: a draft, then archives, manifest, publication.
+``changes``    print what changed between two commits; the release notes use the same report.
 
 A published release is never replaced. See
 docs/development/project-sdk-workflow.md#prebuilt-sdks-for-promoted-main-commits.
@@ -253,20 +254,21 @@ def build_flavor(engine: Path, commit: str, platform: str, flavor: str, toolchai
     preset = published_sdk.preset_for(platform, flavor)
     environment = dict(os.environ, CI="true", LUDUS_DIAGNOSTIC_INTERACTIVE="0")
     cmake = engine / "out/host-tools/venv/bin/cmake"
-    # The recipe of the Sample "Ludus SDK snapshot" workflow, proven at Ludus c1247c053.
     runner(["./init.sh", "--cli", "--no-system-install", "--locked", "--preset-only", preset],
            cwd=engine, env=environment)
+    # The renderer embeds passes such as clear glass when the SDK itself is built.
+    # Compiling a consumer's graph later cannot add those passes to a minimal SDK.
+    runner(["./scripts/shader-probe", "bootstrap"], cwd=engine, env=environment)
+    runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
+    tools = engine / "out/shader-tools"
+    configure = [cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={tools}/slang/bin/slangc"]
     if platform.startswith("linux-"):
         # Shared game modules link the SDK's static libraries, and Ludus builds the
         # foundation libraries position-independent only with LUDUS_BUILD_BEHAVIOR=ON.
-        runner([cmake, "--preset", preset, "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"], cwd=engine, env=environment)
-    else:
-        runner(["./scripts/shader-probe", "bootstrap"], cwd=engine, env=environment)
-        # With Slang, the renderer also compiles recipes that Metal receives through SPIRV-Cross,
-        # which the macOS presets expect under out/shader-tools.
-        runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
-        runner([cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={engine}/out/shader-tools/slang/bin/slangc"],
-               cwd=engine, env=environment)
+        configure.extend(["-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                          f"-DLUDUS_SPIRV_VALIDATOR={tools}/spirv-tools/usr/bin/spirv-val",
+                          f"-DLUDUS_SPIRV_CROSS={tools}/spirv-cross/bin/spirv-cross"])
+    runner(configure, cwd=engine, env=environment)
     runner(["./scripts/install-sdk", preset], cwd=engine, env=environment)
     prefix = engine / "out/install" / preset
     manifest = json.loads((prefix / "share/Ludus/LudusSdkManifest.json").read_text(encoding="utf-8"))
@@ -329,6 +331,97 @@ def command_manifest(arguments) -> int:
     return 0
 
 
+# --- changes -----------------------------------------------------------------
+
+# Thanks to Linear, "Linear Method: Principles & Practices", section "Write a
+# changelog" (https://linear.app/method/introduction). Ludus writes one entry per
+# SDK publication instead of per week, and puts required project edits first.
+PROJECT_CHANGE = re.compile(r"^Project-Change:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
+MERGE_SUBJECT = re.compile(r"Merge pull request #(\d+) from \S+")
+SQUASH_SUBJECT = re.compile(r"(.+) \(#(\d+)\)")
+# GitHub refuses a release body over 125,000 characters; the rest holds the fixed text.
+MAX_CHANGES_CHARACTERS = 100_000
+
+
+def git_output(checkout: Path, *arguments: str, runner: Runner = subprocess.run) -> str:
+    result = runner(["git", "-C", str(checkout), *arguments], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise ReleaseError(f"git {arguments[0]} failed: {(result.stderr or '').strip()}")
+    return result.stdout
+
+
+def find_previous_release(checkout: Path, commit: str, runner: Runner = subprocess.run) -> Optional[str]:
+    """Return the closest earlier commit in ``commit``'s history that has a published SDK, or ``None``.
+
+    GitHub creates a release's tag when it publishes the draft, so a tag names a published release.
+    """
+    listed = git_output(checkout, "tag", "--list", published_sdk.TAG_PREFIX + "*", "--merged", commit, runner=runner)
+    earlier = {tag.removeprefix(published_sdk.TAG_PREFIX) for tag in listed.split()} - {commit}
+    if not earlier:
+        return None
+    # Children come before parents, so the first published commit is the closest one.
+    history = git_output(checkout, "rev-list", "--topo-order", commit, runner=runner).split()
+    return next((candidate for candidate in history if candidate in earlier), None)
+
+
+def describe_merge(message: str) -> Optional[str]:
+    """Return ``title (#number)`` for a merged or squashed pull request's commit message, else ``None``."""
+    lines = [line.strip() for line in message.strip().splitlines() if line.strip()]
+    if not lines:
+        return None
+    if (merge := MERGE_SUBJECT.match(lines[0])) is not None:
+        title = lines[1] if len(lines) > 1 else lines[0]
+        return f"{title} (#{merge[1]})"
+    return lines[0] if SQUASH_SUBJECT.fullmatch(lines[0]) is not None else None
+
+
+def describe_changes(checkout: Path, since: str, commit: str, repository: str,
+                     runner: Runner = subprocess.run) -> str:
+    """Return Markdown for ``since..commit``: recorded project edits, then merged pull requests."""
+    revisions = f"{since}..{commit}"
+    messages = git_output(checkout, "log", "--format=%B", revisions, runner=runner)
+    # A squash commit can repeat a line from the commits it replaced.
+    edits = list(dict.fromkeys(PROJECT_CHANGE.findall(messages)))
+    merged = [entry for message in git_output(checkout, "log", "--first-parent", "--format=%B%x00", revisions,
+                                              runner=runner).split("\0")
+              if (entry := describe_merge(message)) is not None]
+    compare = f"https://github.com/{repository}/compare/{since}...{commit}"
+    head = [f"## Changes since {since[:12]}", "", "### Edits existing projects need", ""]
+    head += [f"- {edit}" for edit in edits] or [
+        "No commit in this range records a required project edit. Build the project to check."]
+    head += ["", "### Merged pull requests", "", f"{len(merged)} merged. [Compare the commits]({compare}).", ""]
+    text = "\n".join(head)
+    for index, entry in enumerate(merged):
+        line = f"- {entry}\n"
+        if len(text) + len(line) > MAX_CHANGES_CHARACTERS:
+            return text + f"- {len(merged) - index} earlier pull requests are not listed.\n"
+        text += line
+    return text
+
+
+def describe_release_changes(checkout: Path, commit: str, repository: str, runner: Runner = subprocess.run) -> str:
+    """Return the change notes for a release. A failure is reported in them and never stops publication."""
+    try:
+        previous = find_previous_release(checkout, commit, runner)
+        if previous is None:
+            return "No earlier published SDK is in this commit's history, so no changes are listed."
+        return describe_changes(checkout, previous, commit, repository, runner)
+    except (ReleaseError, OSError) as error:
+        print(f"::warning title=SDK release notes::{error}", file=sys.stderr)
+        return "The changes since the previous published SDK could not be collected."
+
+
+def command_changes(arguments, runner: Runner = subprocess.run) -> int:
+    checkout = Path(arguments.checkout)
+    since, commit = (git_output(checkout, "rev-parse", "--verify", f"{name}^{{commit}}", runner=runner).strip()
+                     for name in (arguments.since, arguments.commit))
+    if is_main_commit(checkout, since, commit, runner) is False:
+        raise ReleaseError(f"{arguments.since} is not in {arguments.commit}'s history; pass the older commit "
+                           f"to --since")
+    print(describe_changes(checkout, since, commit, arguments.repository, runner))
+    return 0
+
+
 # --- publish -----------------------------------------------------------------
 
 def command_publish(arguments, runner: Runner = run, query: Runner = subprocess.run) -> int:
@@ -351,7 +444,8 @@ def command_publish(arguments, runner: Runner = run, query: Runner = subprocess.
     notes = (f"Prebuilt Ludus SDKs for promoted main commit {commit}, built by {arguments.run_url}.\n\n"
              f"Generated project CI that pins this commit in config/ludus-tools-revision.txt installs these "
              f"archives after checking the SHA-256 that {published_sdk.MANIFEST_NAME} records. "
-             f"Not a versioned engine release.")
+             f"Not a versioned engine release.\n\n"
+             f"{describe_release_changes(Path(arguments.checkout), commit, repository, query)}")
     runner(["gh", "release", "create", tag, "--repo", repository, "--target", commit, "--draft",
             "--prerelease", "--latest=false", "--title", f"Ludus SDKs for main@{commit[:12]}",
             "--notes", notes, *archives])
@@ -393,14 +487,20 @@ def parse_arguments(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     publish.add_argument("--commit", required=True)
     publish.add_argument("--directory", required=True)
     publish.add_argument("--run-url", required=True)
+    publish.add_argument("--checkout", default=".", help="full-history checkout the change notes are read from")
     publish.add_argument("--repository", default=published_sdk.PUBLISHING_REPOSITORY)
+    changes = commands.add_parser("changes")
+    changes.add_argument("--since", required=True, help="the older commit, such as the project's current pin")
+    changes.add_argument("--commit", default="HEAD")
+    changes.add_argument("--checkout", default=".")
+    changes.add_argument("--repository", default=published_sdk.PUBLISHING_REPOSITORY)
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     arguments = parse_arguments(argv)
     commands = {"plan": command_plan, "toolchain": command_toolchain, "build": command_build,
-                "manifest": command_manifest, "publish": command_publish}
+                "manifest": command_manifest, "publish": command_publish, "changes": command_changes}
     try:
         return commands[arguments.command](arguments)
     except (ReleaseError, subprocess.CalledProcessError) as error:

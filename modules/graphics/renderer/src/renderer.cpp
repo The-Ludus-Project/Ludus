@@ -32,6 +32,7 @@
 #include "internal/environment_data.h"
 #include "internal/foliage.h"
 #include "internal/gpu_preview_data.h"
+#include "internal/light_cluster_texture.h"
 #include "internal/ltc_table_data.h"
 #include "internal/mesh_ranges.h"
 #include "internal/motion_pass.h"
@@ -754,6 +755,16 @@ void PackTerrainLayers(const LitMaterialDescription& description, LitMaterialPar
                                    0};
 }
 } // namespace
+usize GetRigidVertexBytes() noexcept
+{
+    return sizeof(Vertex);
+}
+
+usize GetViewInstanceBytes() noexcept
+{
+    return sizeof(Instance);
+}
+
 struct Renderer::State final
 {
     struct MeshRecord final : SlotIdentity
@@ -4043,10 +4054,11 @@ Status Renderer::CreateMaterialData(MaterialProgram program,
     }
     if (Accepted(status) && clusters != nullptr)
     {
-        status = rhi::CreateTexture(s.Device,
-                                    {64, 64, rhi::RasterFormat::Rgba8Unorm},
-                                    {{clusters->Texels, sizeof(clusters->Texels)}, 256},
-                                    m.ClusterTexture);
+        status = rhi::CreateTexture(
+            s.Device,
+            {CLUSTER_TEXTURE_EXTENT, CLUSTER_TEXTURE_EXTENT, rhi::RasterFormat::Rgba8Unorm},
+            {{clusters->Texels, sizeof(clusters->Texels)}, usize{CLUSTER_TEXTURE_EXTENT} * CLUSTER_TEXEL_BYTES},
+            m.ClusterTexture);
     }
     if (Accepted(status) == false)
     {
@@ -6955,9 +6967,11 @@ Status Renderer::createLitMaterial(MaterialProgram program,
     selected.Dropped = 0;
     selected.OverflowCells = 0;
     selected.Assignments = 0;
-    auto status = clustered
-                      ? BuildLightClusters(*description.Clusters, description.Lights, description.LightCount, *clusters)
-                      : SelectDirectLights(description.Lights, description.LightCount, selected);
+    Status status = clustered == true ? internal::BuildLightClusterTexture(*description.Clusters,
+                                                                           description.Lights,
+                                                                           description.LightCount,
+                                                                           *clusters)
+                                      : SelectDirectLights(description.Lights, description.LightCount, selected);
     if (clustered && status == Status::Ready)
     {
         selected.Count = clusters->Count;
@@ -8310,6 +8324,37 @@ RenderGraphRayPass::GetAccumulation(Renderer& inoutRenderer, GpuPreview preview,
     return rhi::RasterStatus::Ready;
 }
 #if defined(LUDUS_RENDERER_TEST_READBACK)
+rhi::RasterStatus RenderGraphRayPass::EnableOpacityPartitioningForTesting(Renderer& inoutRenderer) noexcept
+{
+    if (inoutRenderer.mState.Get() == nullptr || inoutRenderer.mState->GpuPreview.Get() == nullptr)
+    {
+        return rhi::RasterStatus::InvalidState;
+    }
+    GpuPreviewState& state = *inoutRenderer.mState->GpuPreview;
+    if (state.HasNativeRayQueries == false)
+    {
+        return rhi::RasterStatus::Unsupported;
+    }
+    for (const GpuPreviewSceneRecord& scene : state.Scenes)
+    {
+        if (scene.References != 0)
+        {
+            return rhi::RasterStatus::InvalidState;
+        }
+    }
+    state.ShouldPartitionNativeOpacity = true;
+    return rhi::RasterStatus::Ready;
+}
+bool RenderGraphRayPass::HasMixedOpacityRangesForTesting(const Renderer& renderer, GpuPreview preview) noexcept
+{
+    if (renderer.mState.Get() == nullptr || renderer.mState->GpuPreview.Get() == nullptr)
+    {
+        return false;
+    }
+    const GpuPreviewRecord* recordOrNull =
+        Resolve(renderer.mState->GpuPreview->Jobs, GPU_PREVIEW_JOB_COUNT, renderer.mState->Owner, preview);
+    return recordOrNull != nullptr && (recordOrNull->Uniform.Sampling[2] & LUDUS_GPU_PREVIEW_MIXED_OPACITY_FLAG) != 0;
+}
 rhi::RasterStatus RenderGraphRayPass::GetAccumulationForTesting(Renderer& inoutRenderer,
                                                                 GpuPreview preview,
                                                                 rhi::BufferHandle& outBuffer) noexcept

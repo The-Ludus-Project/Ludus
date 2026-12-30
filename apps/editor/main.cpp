@@ -114,7 +114,22 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string_view(argv[1]) == "--prepare-world")
     {
         QCoreApplication application(argc, argv);
-        const QStringList arguments = application.arguments();
+        QStringList arguments = application.arguments();
+        QString draftPath;
+        const qsizetype draftOptionIndex = arguments.indexOf(QStringLiteral("--draft"));
+        if (draftOptionIndex >= 0)
+        {
+            if (draftOptionIndex + 1 >= arguments.size() || arguments[draftOptionIndex + 1].isEmpty() == true)
+            {
+                QTextStream(stderr) << QStringLiteral(
+                    "Usage: --prepare-world PROJECT_ROOT RELATIVE_WORLD raster OUTPUT.luplay [COOKED_BEHAVIOR.lupack] "
+                    "[--draft DRAFT.world.json]\n");
+                return 2;
+            }
+            draftPath = arguments[draftOptionIndex + 1];
+            arguments.removeAt(draftOptionIndex);
+            arguments.removeAt(draftOptionIndex);
+        }
         constexpr qsizetype COMMAND_ARGUMENTS = 6;
         constexpr qsizetype WORLD_ARGUMENT = 3;
         constexpr qsizetype RENDERER_ARGUMENT = 4;
@@ -122,7 +137,8 @@ int main(int argc, char** argv)
         if (arguments.size() != COMMAND_ARGUMENTS && arguments.size() != COMMAND_ARGUMENTS + 1)
         {
             QTextStream(stderr) << QStringLiteral(
-                "Usage: --prepare-world PROJECT_ROOT RELATIVE_WORLD raster OUTPUT.luplay [COOKED_BEHAVIOR.lupack]\n");
+                "Usage: --prepare-world PROJECT_ROOT RELATIVE_WORLD raster OUTPUT.luplay [COOKED_BEHAVIOR.lupack] "
+                "[--draft DRAFT.world.json]\n");
             return 2;
         }
         QByteArray behaviorPackage;
@@ -146,13 +162,24 @@ int main(int argc, char** argv)
         }
         QString error;
         QStringList warnings;
-        if (ludus::editor::PrepareSavedPlayableWorld(QFileInfo(arguments[2]).canonicalFilePath(),
-                                                     arguments[WORLD_ARGUMENT],
-                                                     arguments[RENDERER_ARGUMENT],
-                                                     arguments[DESTINATION_ARGUMENT],
-                                                     error,
-                                                     &warnings,
-                                                     behaviorPackage) == false)
+        const bool isPrepared =
+            draftPath.isEmpty() == true
+                ? ludus::editor::PrepareSavedPlayableWorld(QFileInfo(arguments[2]).canonicalFilePath(),
+                                                           arguments[WORLD_ARGUMENT],
+                                                           arguments[RENDERER_ARGUMENT],
+                                                           arguments[DESTINATION_ARGUMENT],
+                                                           error,
+                                                           &warnings,
+                                                           behaviorPackage)
+                : ludus::editor::PrepareDraftPlayableWorld(QFileInfo(arguments[2]).canonicalFilePath(),
+                                                           arguments[WORLD_ARGUMENT],
+                                                           draftPath,
+                                                           arguments[RENDERER_ARGUMENT],
+                                                           arguments[DESTINATION_ARGUMENT],
+                                                           error,
+                                                           &warnings,
+                                                           behaviorPackage);
+        if (isPrepared == false)
         {
             QTextStream(stderr) << arguments[WORLD_ARGUMENT] << QStringLiteral(": ") << error << Qt::endl;
             return 1;

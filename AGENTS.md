@@ -65,6 +65,8 @@ existing item that covers the work.
   step. Record the pending or failing check and its link on the issue or PR.
   Do not hold an issue there for hardware the project lacks: follow
   [GPU acceptance per backend and capability](#gpu-acceptance-per-backend-and-capability).
+  Do not hold a finished feature there for a trial with other people: give the trial
+  [its own card](docs/wiki/contribute/index.md#scope-a-card-so-it-can-finish).
 - After integration and verification of the issue's acceptance criteria, link
   the merged PR and evidence from the issue, close it as completed, and verify
   the card is **Done**. Set **Done** if project automation leaves the status
@@ -518,6 +520,17 @@ rejects the explicit `== true`/`== false` style.
 - An engine-shipped limit or default that its own built-in content cannot
   satisfy is an engine defect: fix the owner and add a regression that checks
   the built-in content against it, rather than asking users to work around it.
+
+### Record changes that projects must follow
+
+- When a change stops existing game projects from building or loading, or changes
+  their results until someone edits them, add a line to one of its commit messages:
+  `Project-Change: <what stops working and what to edit>`. Name the diagnostic or
+  setting, keep it on one line, and link the migration guide if there is one.
+- Published SDK release notes list these lines first
+  (`scripts/python/sdk_release.py changes`). Omit the line for changes that need no
+  project edit or that a tool migrates automatically. Whether one is needed is a
+  review decision; no check infers it.
 
 ### Public SDK documentation
 

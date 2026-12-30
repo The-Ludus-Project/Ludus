@@ -601,10 +601,30 @@ never passes the first contact. A query failure, which leaves the sweep unable
 to prove where the body may stop, faults the step with
 `FaultReason::ContinuousQueryFailed`.
 
-An obstacle the body already touches within the target gap at the start of
-the tick (`InitialOverlapCount`) is left to the discrete contacts while it
-stays that close, so a body resting on or sliding along a floor is not frozen
-by its own sweep.
+What the body already touches at the start of the tick (`InitialOverlapCount`)
+is left to the discrete contacts while it stays that close, so a body resting on
+or sliding along a floor is not frozen by its own sweep. Touching means within
+the gap a `Hit` can stop at, the target gap plus a quarter of it: with a
+narrower band, a tumbling body that a sweep stopped would be stopped again at
+the start of every later tick. Against a mesh the rule applies to each triangle,
+so a body sliding on a floor is still swept against a wall of the same mesh.
+
+A floor is often several meshes, such as one per voxel or terrain chunk, and the
+body does not touch the next one yet. The sweep therefore passes the poses of
+the rest of the tick to `MeasureSeparation`, which leaves out mesh triangles
+that the motion stays on one side of. Four limits follow:
+
+- A body may end the tick up to the target gap deep in such a triangle's plane.
+  The next tick's contacts push it out.
+- A body that turns more than one radian in a substep is swept against every
+  triangle, so a small, fast-rolling ball can still stop for a tick at a seam
+  between two meshes. A mesh that such a body touches is left to discrete
+  contacts as a whole.
+- The rule reads mesh triangles only. Neighbouring convex colliders, such as a
+  row of static boxes, can still stop a sliding body at their seams.
+- A convex collider or triangle that the body touches at the start of the tick
+  is left to discrete contacts for all of the body. The far end of a long body
+  can swing through the triangle that its near end stands on.
 
 ### Sweep export and diagnostics
 
@@ -981,19 +1001,21 @@ independent answers:
 Each run prints `rigid-replay` lines: samples every 15 ticks, the impulse
 timing, the rejection and a summary with the state hash and the stepping cost.
 `scripts/python/rigid_replay_compare.py` pairs two runs' samples tick by tick
-and reports unavailable samples:
+and reports unavailable samples. All bodies must agree within 1e-9 m in
+position and 1e-9 m/s in velocity per component. The report separates the
+stack from the two spheres so a change in contact behavior is easy to see.
 
-| Bodies | Tolerance | Native (Debug) against Wasm, macOS arm64 |
-| --- | --- | --- |
-| Free flight and bouncing: ball, high sphere | 1e-9 m, 1e-9 m/s | Bitwise equal |
-| Resting in contact: the stack | 5 mm, 5 cm/s (the settling evidence) | 1.2 mm and 2.5 cm/s at most |
+Before solver revision 5, rounding the world-space areas of two equal faces
+could switch the clipping reference and reverse the solve order (#2687).
+Revision 5 keeps the first face when both alignment and area tie, as described
+in [contact generation](physics-collision.md#from-a-normal-to-contact-points).
+In a Linux x86-64 Debug replay with fused multiply-add enabled in the SDK
+consumer, the maximum stack differences against Wasm over all 180 ticks
+were 7.59e-18 m and 8.41e-17 m/s. The feature order and signed separations
+matched at every tick.
+This comparison allows different state hashes across builds.
 
-The stack is compared as settling evidence because it starts exactly aligned.
-Its corner depths tie, and a rounding-level difference (native arm64 contracts
-multiply-adds, Wasm does not) changes the order its contact points are solved
-in. The runs differ by 1e-18 m at tick 15 and 1e-6 m at tick 30. Both still
-settle within the declared bounds. Issue #2687 tracks making that order
-independent of rounding, after which this tolerance should tighten.
+The original measurements below cover the replay on macOS arm64.
 
 | Run | Build | Size | Stepping cost per tick |
 | --- | --- | --- | --- |
@@ -1203,6 +1225,11 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
   every wall.
 - **Initial overlap:** a ball sunk 1 cm into a box or mesh floor and sliding at
   30 m/s is a `Miss` with one initial overlap, not frozen.
+- **Landing while turning:** a capsule that falls and tumbles onto a box or mesh
+  floor at 15 spin and speed combinations is never stopped at the start of a
+  tick, so no sweep holds it in the air.
+- **Wall of a touched mesh:** a ball that slides along a mesh floor at 20, 60 and
+  90 m/s stops at a wall of the same mesh.
 - **Angular contact:** a capsule of half height 1 m spinning 1.2 rad per tick
   passes a post between two clear endpoint poses. The sweep stops it between
   the analytic times its axis comes within the hit threshold and within the
@@ -1220,6 +1247,8 @@ The continuous suite, `rigid_continuous_tests.cpp`, checks:
   either creation order, within its analytic bracket.
 - **Budget:** budgets of one and two passes report `BudgetStop` at a fraction
   short of contact, with the body really there.
+- **Mesh seams:** a box and a ball slide from one coplanar mesh onto the next
+  without losing speed, and a wall beyond the seam still stops them.
 - **Capability matrix and settings:** every unsupported mode, the capacity and
   its release, a kinematic wall skipped and counted, and settings validation.
 
