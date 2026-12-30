@@ -423,15 +423,18 @@ Start with the two buttons under **High contrast** and **Default**. Both say
 string for no symbol. This fixture maps the two keys to text glyphs. It does
 not load image files. Keep the button's numeric `id` and earlier group
 `parent` together. The button ID is the command binding. Action 101 selects
-high contrast, 102 removes the player override. Changing the text or symbol
-never rebinds an action. A new command requires a game handler and an entry in
+high contrast, 102 the authored default. Both save the player's choice.
+Changing the text or symbol never rebinds an action. A new command requires a game handler and an entry in
 the admitted action list. This fixture accepts exactly the two pairs.
 
 Use Tab or the arrow keys to move, Return or Space to activate, or click.
 The player polls the source every 300 ms on the GUI thread. Save a new
 revision with the keyboard focus on 101. The selection and focus should
 survive. Quit and reopen with the same INI path, then activate 102. A
-different, empty profile starts with the authored default. Omit the profile
+different, empty profile belongs to a player who has not chosen yet. It starts
+in high contrast when the system asks for more contrast, and with the authored
+default otherwise. A saved choice always wins over the system. Reading the
+system request needs Qt 6.10 or later. Omit the profile
 for the user's Ludus/Sandbox settings location, or append `play de` after the
 profile to select the expanded translation. Keep the profile separate from
 the document.
