@@ -99,6 +99,7 @@ constexpr int32 SIGNATURE_WIDTH = 680;
 constexpr int32 HOVER_DELAY_MILLISECONDS = 300;
 /// The QAction property that holds a language-service command's unavailable reason.
 constexpr const char* UNAVAILABLE_REASON_PROPERTY = "ludusUnavailableReason";
+constexpr const char* FONT_FAMILY_PREFERENCE = "codeEditor/fontFamily";
 constexpr int32 INDENT_GUIDE_ALPHA = 48;
 constexpr int32 GUTTER_MARGIN = 6;
 constexpr int32 CHANGE_MARKER_LANE_WIDTH = 6;
@@ -178,6 +179,32 @@ QString MakeToolTipImageHtml(const QImage& image)
         .arg(QString::fromLatin1(png.toBase64()))
         .arg(qRound(logical.width()))
         .arg(qRound(logical.height()));
+}
+
+QFont MakeSystemTextFont()
+{
+    QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    textFont.setStyleHint(QFont::Monospace);
+    textFont.setFixedPitch(true);
+    // Some hosts provide a proportional fallback for the system's fixed-font alias.
+    if (QFontInfo(textFont).fixedPitch() == false)
+    {
+        for (const QString& family : QFontDatabase::families())
+        {
+            if (QFontDatabase::isFixedPitch(family) == true)
+            {
+                textFont.setFamily(family);
+                break;
+            }
+        }
+    }
+    return textFont;
+}
+
+bool IsFixedPitchTextFamily(const QString& family)
+{
+    return QFontDatabase::hasFamily(family) == true && QFontDatabase::isPrivateFamily(family) == false &&
+           QFontDatabase::isFixedPitch(family) == true;
 }
 } // namespace
 
@@ -441,23 +468,12 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
             requestHover(mHoverPosition);
         }
     });
-    QFont textFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    textFont.setStyleHint(QFont::Monospace);
-    textFont.setFixedPitch(true);
-    // Some hosts provide a proportional fallback for the system's fixed-font alias.
-    if (QFontInfo(textFont).fixedPitch() == false)
-    {
-        for (const QString& family : QFontDatabase::families())
-        {
-            if (QFontDatabase::isFixedPitch(family) == true)
-            {
-                textFont.setFamily(family);
-                break;
-            }
-        }
-    }
-    setFont(textFont);
     QSettings preferences;
+    // A family that is no longer installed leaves the system font in use and stays saved for when it returns.
+    if (SetFontFamily(preferences.value(FONT_FAMILY_PREFERENCE).toString()) == false)
+    {
+        setFont(MakeSystemTextFont());
+    }
     SetFontPointSize(preferences.value(QStringLiteral("codeEditor/fontPoints"), DEFAULT_FONT_POINTS).toInt());
     SetWordWrap(preferences.value(QStringLiteral("codeEditor/wordWrap"), false).toBool());
     SetIndentGuidesVisible(preferences.value(QStringLiteral("codeEditor/indentGuides"), true).toBool());
@@ -605,6 +621,50 @@ CodeEditor::CodeEditor(QWidget* parentOrNull)
     addAction(mPickColorAction);
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updatePickColorAction);
     viewport()->setMouseTracking(true);
+}
+
+QStringList CodeEditor::GetFixedPitchFontFamilies()
+{
+    QStringList families;
+    for (const QString& family : QFontDatabase::families())
+    {
+        if (IsFixedPitchTextFamily(family) == true)
+        {
+            families.append(family);
+        }
+    }
+    return families;
+}
+
+// Reference: David Jonathan Ross, "Input: Fonts for Code", Info page, https://input.djr.com/info/. Thanks for the case
+// that programmers should choose the face, width and letterforms they read code in. Ludus adapts it by offering the
+// author's own installed fonts. Unlike Input's proportional Sans and Serif, only fixed-pitch families are accepted:
+// column selection and aligned shader comments need equal advances.
+bool CodeEditor::SetFontFamily(const QString& family)
+{
+    if (family.isEmpty() == false && IsFixedPitchTextFamily(family) == false)
+    {
+        return false;
+    }
+    QFont textFont = MakeSystemTextFont();
+    if (family.isEmpty() == false)
+    {
+        textFont.setFamily(family);
+    }
+    textFont.setPointSize(font().pointSize());
+    mFontFamily = family;
+    setFont(textFont);
+    QSettings preferences;
+    if (family.isEmpty() == true)
+    {
+        preferences.remove(FONT_FAMILY_PREFERENCE);
+    }
+    else
+    {
+        preferences.setValue(FONT_FAMILY_PREFERENCE, family);
+    }
+    Q_EMIT PresentationChanged();
+    return true;
 }
 
 void CodeEditor::SetFontPointSize(int32 points)

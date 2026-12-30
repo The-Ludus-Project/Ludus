@@ -26,14 +26,17 @@
 #include <QMenu>
 #include <QPalette>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStringList>
 #include <QSysInfo>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolTip>
 
 using namespace ludus::editor;
@@ -103,6 +106,7 @@ constexpr int32 CALLOUT_TEST_RED_EXCESS = 15;
 constexpr int32 WIDE_EDITOR_WIDTH = 1100;
 constexpr int32 NARROW_EDITOR_WIDTH = 320;
 constexpr int32 EDITOR_HEIGHT = 400;
+constexpr int32 FONT_TEST_POINTS = 17;
 
 void FinishHighlighting()
 {
@@ -884,6 +888,91 @@ TEST_CASE("presentation preferences preserve source selection and undo", "[edito
     CHECK(editor->toPlainText() == QStringLiteral("    float4 Color();"));
     editor->SetWordWrap(false);
     editor->SetIndentGuidesVisible(true);
+}
+
+TEST_CASE("an installed fixed-width font is chosen from the strip and kept for later views", "[editor][text][font]")
+{
+    const QString preference = QStringLiteral("codeEditor/fontFamily");
+    QSettings().remove(preference);
+    CodeEditor* editor = new CodeEditor;
+    CodeEditorPanel panel(editor);
+    editor->setPlainText(QStringLiteral("\tfloat4 Color();"));
+    editor->SetFontPointSize(FONT_TEST_POINTS);
+    CHECK(editor->GetFontFamily().isEmpty() == true);
+    const QString systemFamily = editor->font().family();
+
+    const QToolButton* button = panel.findChild<QToolButton*>(QStringLiteral("codeEditorFont"));
+    REQUIRE(button != nullptr);
+    QMenu* menu = button->menu();
+    REQUIRE(menu != nullptr);
+    const auto findChoice = [menu](const QString& family) -> QAction* {
+        for (QAction* action : menu->actions())
+        {
+            if (action->isSeparator() == false && action->data().toString() == family)
+            {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+    Q_EMIT menu->aboutToShow();
+    REQUIRE(findChoice(QString()) != nullptr);
+    CHECK(findChoice(QString())->isChecked() == true);
+    const QStringList families = CodeEditor::GetFixedPitchFontFamilies();
+    for (const QString& family : families)
+    {
+        CHECK(QFontDatabase::isFixedPitch(family) == true);
+        CHECK(findChoice(family) != nullptr);
+    }
+
+    // Hosts without a second fixed-width font still check the default and the rejections below.
+    for (const QString& family : families)
+    {
+        if (family == systemFamily)
+        {
+            continue;
+        }
+        INFO("Chosen family: " << family.toStdString());
+        findChoice(family)->trigger();
+        CHECK(editor->GetFontFamily() == family);
+        CHECK(editor->font().family() == family);
+        CHECK(editor->font().pointSize() == FONT_TEST_POINTS);
+        CHECK(editor->toPlainText() == QStringLiteral("\tfloat4 Color();"));
+        CHECK(editor->CanUndo() == false);
+        CHECK(button->toolTip().contains(family) == true);
+        const CodeEditor reopened;
+        CHECK(reopened.GetFontFamily() == family);
+        CHECK(reopened.font().family() == family);
+        Q_EMIT menu->aboutToShow();
+        REQUIRE(findChoice(QString()) != nullptr);
+        CHECK(findChoice(family)->isChecked() == true);
+        findChoice(QString())->trigger();
+        CHECK(editor->font().family() == systemFamily);
+        CHECK(QSettings().contains(preference) == false);
+        break;
+    }
+
+    // A family that is not installed changes nothing, and a saved one waits for its return.
+    const QString missing = QStringLiteral("Ludus Missing Test Font");
+    CHECK(editor->SetFontFamily(missing) == false);
+    CHECK(editor->font().family() == systemFamily);
+    CHECK(QSettings().contains(preference) == false);
+    QSettings().setValue(preference, missing);
+    const CodeEditor fallback;
+    CHECK(fallback.GetFontFamily().isEmpty() == true);
+    CHECK(fallback.font().family() == systemFamily);
+    CHECK(QSettings().value(preference).toString() == missing);
+    // Columns align only when every advance is equal, so a proportional family is refused.
+    for (const QString& family : QFontDatabase::families())
+    {
+        if (QFontDatabase::isFixedPitch(family) == false && QFontDatabase::isPrivateFamily(family) == false)
+        {
+            CHECK(editor->SetFontFamily(family) == false);
+            break;
+        }
+    }
+    QSettings().remove(preference);
+    editor->SetFontPointSize(CodeEditor::DEFAULT_FONT_POINTS);
 }
 
 TEST_CASE("diagnostic navigation orders unsorted messages and wraps without changing text",
