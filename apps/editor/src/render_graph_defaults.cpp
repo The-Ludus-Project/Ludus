@@ -40,6 +40,23 @@ QString ResolveProjectRenderGraph(const QString& projectRoot)
     }
     return {};
 }
+
+QString GetProjectGraphLabel(const QString& projectGraphPath)
+{
+    const QFileInfo root(projectGraphPath);
+    const QFileInfo folder(root.path());
+    if (folder.filePath() == QStringLiteral("."))
+    {
+        return root.fileName();
+    }
+    if (folder.path() == QStringLiteral("graphs"))
+    {
+        return folder.fileName();
+    }
+    // Qualify even top-level packages so ./Main and graphs/Main remain distinct.
+    return folder.path() + QLatin1Char('/') + folder.fileName();
+}
+
 QString GetDefaultRenderGraphSource()
 {
     return QStringLiteral(":/render-graph/default");

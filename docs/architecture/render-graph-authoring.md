@@ -554,6 +554,94 @@ the order before replacing the schedule. A stale session or incompatible
 pin requires a new selection. Replan explicitly between frames, then
 rebind programs and copies for the accepted schedule.
 
+### Control and inspect execution
+
+Use `<ludus/graphics/renderer/graph_execution.hpp>` to inspect the same
+request that drives a frame. Select the live CPU and GPU sessions in
+`Allowed`, supply the frame, limits and pins in `Schedule`, and opt in to
+`GraphPlacement::Automatic` with `Costs` when desired. The default
+`GraphPlacement::Single` requires exactly one executor. An explicit
+request uses the default owner for unpinned passes. All three modes check
+the same admitted stages and versions before any submission.
+
+```cpp
+GraphExecutionRequest controls;
+controls.Placement = GraphPlacement::Explicit;
+controls.Allowed = allowed;
+controls.Schedule = request;
+controls.Schedule.CanOverlap = true;
+GraphPlacementReport decisions;
+GraphSchedule admitted;
+if (PlanGraphExecution(plan, topology, controls, admitted, decisions) == false)
+{
+    return GetGraphPlanRepair(decisions.Failure.Error);
+}
+```
+
+Stop here for validation, or bind the accepted schedule to
+`GraphFrameRunner`. Call `WriteGraphExecution` with the topology, controls,
+schedule, report, a writable byte view and an output length. Its JSON
+lists targets in executor order, the configuration and plan identity,
+ordered pass indices, hard assignments, direct waits, resident versions,
+incoming copy sources, logical and allocated bytes, and staging charges.
+The automatic report counts missing and estimated costs. A zero estimate
+with missing observations makes no timing prediction.
+
+For an exact replay, pin each exported pass to its owner, use explicit
+placement and set `Expected` to the exported digest. Reopen the required
+devices and supply matching inputs. The digest checks driver and adapter
+identity, limits, frame revisions, placement, overlap and resource layout.
+To advance an animation with new frame revisions use
+`ReplayGraphSchedule` instead.
+
+#### Run a trusted offscreen capture
+
+The installed host capture and [World inspector](../development/editor-workspace.md#pause-the-world-graph-and-inspect-a-pixel)
+use this planner through `GraphCapturePlacement`. Their native package
+supplies host raster and scene kernels. A GPU can own an offscreen Export
+of a supported image. The capture uploads the final bytes once per GPU
+replica and reads the assigned buffer back in bounded slices for the file
+or inspector. Concurrent mode permits independent device exports to
+progress together after host rendering. A host-only run opens no GPU
+session. For device shading, bind the admitted GPU programs and host
+callbacks directly through the SDK frame runner.
+
+Start with a trusted offscreen `secondary-ray-starter` and write this
+request to `controls.json` outside the asset tree.
+
+```json
+{
+  "placement": "explicit",
+  "allowed": ["cpu", "gpu:0"],
+  "schedule": "concurrent",
+  "default": "cpu",
+  "pins": [{"pass": "Main/output", "executor": "gpu:0"}]
+}
+```
+
+List `cpu` first and each desired RHI adapter catalog index once. Select
+`serial` to service one owner at a time. Choose `automatic` to search
+without relaxing pins. Use `group` in place of `pass` for a co-located
+group. For CPU only, keep just `cpu`, remove GPU pins and select `single`.
+The original `--executor cpu` path remains available without planning.
+
+```sh
+ludus render-graph run starter/main.lushader.json inspection \
+  --execution controls.json --validate-only --width 192 --height 128 \
+  --sdk "$SDK" --compiler "$SLANGC" --trust-source
+ludus render-graph run starter/main.lushader.json capture \
+  --execution inspection/execution.json --width 192 --height 128 \
+  --sdk "$SDK" --compiler "$SLANGC" --trust-source
+```
+
+Validation builds and authenticates the reviewed source in a private tree.
+It writes only `execution.json` and exits before loading stage libraries
+or submitting a frame. The second command freezes all assignments from
+that file. It publishes the report and raw frames together on success.
+A missing adapter or a changed digest rejects replay. Reconnect the
+original device or edit the external request and validate a new plan.
+A replay file never authorizes native code.
+
 ### Keep the first CPU delivery small
 
 Preserve the [selected dependency graph](#pipeline-readiness-and-execution)

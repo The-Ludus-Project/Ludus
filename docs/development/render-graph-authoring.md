@@ -12919,10 +12919,16 @@ centre in multiples of 32 texels (3 metres). The padded footprint contains all
 four perspective corners at 12 metres of forward depth, including the maximum
 snap displacement. The light-space depth interval intersects the extruded
 receiver column with the complete scene bounds so an offscreen ridge or roof
-can cast into the view. The near map uses two packed depth codes of bias plus
-the usual receiver uncertainty and slope adjustment. From 10 to 12 metres of
-forward depth the resolve smoothly blends the two visibility values. Beyond
-12 metres it samples the whole-scene map.
+can cast into the view. The near map allows two packed depth codes for
+quantization and up to four more for the difference between rasterized caster
+depth and reconstructed receiver depth. This difference can persist at a
+texel centre, where the slope rounding allowance vanishes. The extra bias
+along the light ray is capped at one eighth of a near texel (about 12 mm)
+to keep long depth intervals from pulling shadows away from their casters.
+The usual receiver uncertainty and slope adjustment still apply.
+
+From 10 to 12 metres of forward depth the resolve smoothly blends the two
+visibility values. Beyond 12 metres it samples the whole-scene map.
 
 The two near slots use free tiles in the 2048 × 2048 atlas. Mesh-light faces
 retain their assigned space. When two directional maps and both sky levels

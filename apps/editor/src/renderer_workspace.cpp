@@ -1728,7 +1728,15 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(mPreviewOrNull, &RenderGraphPreview::SubmissionRecorded, this, [this](const QByteArray& runtimeIdentity) {
         if (mPreviewSourceOrNull != nullptr)
         {
-            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity);
+            QJsonArray merged;
+            if (mPreviewSourceOrNull->IsRecordingGpu() == true &&
+                mPreviewOrNull->GetExecution() == graphics::renderer::RenderGraphExecution::MergedOrderedGraph)
+            {
+                merged = GetMergedGpuScopes(mPreviewOrNull->GetExecutionReport());
+            }
+            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity,
+                                                             mPreviewOrNull->GetTargetCatalogue().TimingPlan,
+                                                             merged);
         }
     });
     connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, [this]() {
@@ -7271,6 +7279,7 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
                                        : mConfiguration->currentText();
         provenance.InputIdentity = ComputeRenderGraphBuildIdentity(mDocument, provenance.Configuration, source);
         provenance.RootFile = mDocument.GetRootGraph();
+        provenance.ProjectGraphPath = GetProjectRootGraphPath();
         const QJsonObject runtimeResult = mLastResult.Payload.value(QStringLiteral("runtime")).toObject();
         if (QDir::cleanPath(runtimeResult.value(QStringLiteral("runtime_package")).toString()) ==
                 QDir::cleanPath(runtime) &&

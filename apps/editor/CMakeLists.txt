@@ -318,6 +318,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
         src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
+        src/internal/graph_execution_panel.h src/graph_execution_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
     list(APPEND editor_viewport_sources src/internal/play_viewport_source.h src/play_viewport_source.cpp)
@@ -686,6 +687,8 @@ set(editor_profiling_sources
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
+    src/internal/gpu_recording.h src/gpu_recording.cpp
+    src/internal/gpu_recording_dialog.h src/gpu_recording_dialog.cpp
     src/main_window_profiling.cpp)
 
 # The tree-sitter runtime and grammars for the syntax service (ADR 0026), built natively and for
@@ -2230,6 +2233,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/gpu_recording_tests.cpp
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
@@ -2262,6 +2266,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_renderable_material_tests.cpp
         tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp

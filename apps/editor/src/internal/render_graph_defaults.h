@@ -21,6 +21,9 @@ inline constexpr QLatin1String PROJECT_RENDER_GRAPH_DIRECTORY("graphs/Main");
 /// Returns empty when none exists; does not load, repair or write sources.
 [[nodiscard]] QString ResolveProjectRenderGraph(const QString& projectRoot);
 
+/// Name a project graph by its package folder. Keep the parent for packages outside graphs/.
+[[nodiscard]] QString GetProjectGraphLabel(const QString& projectGraphPath);
+
 /// Read-only Qt resource directory holding the default graph's authored sources.
 [[nodiscard]] QString GetDefaultRenderGraphSource();
 

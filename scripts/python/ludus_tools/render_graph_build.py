@@ -1739,6 +1739,17 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     return snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, ray_profiles
 
 
+def _program_source_map(program, authored):
+    """Keep the compiled source and a verified path back through LUSL lowering and renderer wrappers."""
+    result = {'source': program['source'], 'function': program['function'],
+              'input_schema': program['input'], 'output_schema': program['output']}
+    if authored and authored['source'] == program['source']:
+        path = authored.get('language_source', authored['source'])
+        if path != program['source'] or authored['function'] != program['function']:
+            result['authored'] = {'source': path, 'function': authored['function']}
+    return result
+
+
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
                   ray_path_capture=False, capture_profile=False, luslc=None, lusl_style=None, dxc=None,
                   trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False,
@@ -2086,8 +2097,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             payload['provenance'] = {p: digest(data) for p, data in sorted(snapshot.files.items())}
             payload['tools'] = tool_hashes
             payload['source_map'] = {'build_manifest': manifest_label, 'root_graph': library.label(graph_path),
-                                     'programs': {pid: {'source': p['source'], 'function': p['function'],
-                                                        'input_schema': p['input'], 'output_schema': p['output']}
+                                     'programs': {pid: _program_source_map(p, authored_programs_by_identity.get(pid))
                                                   for pid, p in sorted(programs.items())}}
             interface = techniques.get(ray.TECHNIQUE, {}).get('scene_interface', {})
             if collections.FIELD in interface:

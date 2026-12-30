@@ -118,6 +118,38 @@ class DeferredTests(unittest.TestCase):
         finally:
             fixture.tearDown()
 
+    def test_timing_uses_authored_lighting_for_color_and_excludes_it_from_depth(self):
+        root = fixtures.ROOT / 'modules/graphics/renderer/render_graphs/default'
+        plan = graph.compile_graph(root / 'main.lurender.json', configuration='ZPrepass')
+        manifest = json.loads((root / 'main.lushader.json.in').read_text().replace(
+            '@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal"]'))
+        programs = {}
+        hashes = {}
+        for authored in manifest['programs']:
+            path = authored['source']
+            hashes[path] = build.digest((root / path).read_bytes())
+            lowered = dict(authored, language_source=path, source=path + build.language.GENERATED_SUFFIX)
+            programs[authored['id']] = build._program_source_map(dict(lowered, function='rgEntry'), lowered)
+        artifacts = {('ForwardLit', 'vertex', 'metal'): {'program_id': 'Geometry'},
+                     ('ForwardLit', 'fragment', 'metal'): {'program_id': 'Color'},
+                     ('DepthOnly', 'fragment', 'metal'): {'program_id': 'Depth'},
+                     ('ForwardDepth', 'fragment', 'metal'): {'program_id': 'Depth'},
+                     ('DeferredLighting', 'fragment', 'metal'): {'program_id': 'DeferredLighting'}}
+        contents = {'package': {'source_map': {'programs': programs}, 'provenance': hashes},
+                    'plan': plan, 'passes': [{'Program': 'DepthOnly'}, {'Program': 'ColorAndDepth'}],
+                    'artifacts': artifacts}
+        contexts = execution._timing_context(contents)['contexts']
+        depth = contexts['Main/raster/prepass']['stages']
+        self.assertEqual(sorted(item['program'] for item in depth), ['Depth', 'Geometry'])
+        color = {item['program']: item for item in contexts['Main/raster/draw']['stages']}
+        self.assertEqual(set(color), {'Geometry', 'Color', 'DeferredLighting'})
+        self.assertEqual(color['DeferredLighting']['path'], 'main_shaders/lighting.lusl')
+        self.assertEqual(color['DeferredLighting']['function'], 'LightingMain')
+        self.assertEqual(color['DeferredLighting']['sha256'], hashes['main_shaders/lighting.lusl'])
+        del artifacts['DeferredLighting', 'fragment', 'metal']
+        stages = execution._timing_context(contents)['contexts']['Main/raster/draw']['stages']
+        self.assertNotIn('DeferredLighting', [item['program'] for item in stages])
+
     def test_deferred_roles_append_after_clustered_depth_without_renumbering(self):
         first = execution.FORWARD_DEPTH_STAGE_ROLE + 1
         # Version 31 appends the opaque G-buffer role after the original four.

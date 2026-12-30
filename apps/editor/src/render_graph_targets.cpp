@@ -92,6 +92,31 @@ void ReadUniformNames(const QJsonObject& root, RenderGraphTargetCatalogue& inout
     inoutCatalogue.HasUniformNames = true;
 }
 
+/// Check the entire scope list, including names that are hidden behind a leading merged pass.
+bool MatchesCookedPasses(const renderer::RenderGraphPlan& plan, const QJsonArray& scopes)
+{
+    QSet<qint64> assigned;
+    for (const QJsonValue& value : scopes)
+    {
+        const QJsonObject scope = value.toObject();
+        const qint64 identity = scope.value(QStringLiteral("scope_identity")).toInteger();
+        const QJsonArray operations = scope.value(QStringLiteral("operations")).toArray();
+        if (identity <= 0 || static_cast<usize>(identity) > plan.PassNames.GetSize() ||
+            assigned.contains(identity) == true || operations.size() != 1)
+        {
+            return false;
+        }
+        const BorrowedView<const char> name = plan.PassNames[static_cast<usize>(identity - 1)];
+        if (operations.first().toString() !=
+            QString::fromUtf8(name.GetDataOrNull(), static_cast<qsizetype>(name.GetSize())))
+        {
+            return false;
+        }
+        assigned.insert(identity);
+    }
+    return true;
+}
+
 /// Admit the sidecar only when it describes exactly this plan and generation.
 bool ReadNames(const renderer::RenderGraphPlan& plan,
                const QString& generation,
@@ -185,6 +210,17 @@ bool ReadNames(const renderer::RenderGraphPlan& plan,
         inoutCatalogue.SceneServices.append(
             ReadRenderGraphSceneService(value.toObject().value(QStringLiteral("roles")).toObject()));
     }
+    const QJsonValue scopes = root.value(QStringLiteral("gpu_scopes"));
+    if (inoutCatalogue.HasExactRuntimeNames == true && scopes.isArray() == true &&
+        MatchesCookedPasses(plan, scopes.toArray()) == true)
+    {
+        inoutCatalogue.TimingPlan = QJsonObject{
+            {QStringLiteral("runtime_sha256"), QString::fromLatin1(declaredRuntime)},
+            {QStringLiteral("generation"), generation},
+            {QStringLiteral("gpu_scopes"), root.value(QStringLiteral("gpu_scopes"))},
+            {QStringLiteral("timing_context"), root.value(QStringLiteral("timing_context"))},
+        };
+    }
     ReadUniformNames(root, inoutCatalogue);
     return true;
 }
@@ -261,6 +297,39 @@ qsizetype RenderGraphTargetCatalogue::Find(const QString& name) const noexcept
         }
     }
     return -1;
+}
+
+QJsonArray GetMergedGpuScopes(const renderer::RenderGraphExecutionReport& report)
+{
+    QJsonArray groups;
+    if (report.Execution != renderer::RenderGraphExecution::MergedOrderedGraph ||
+        report.Result != graphics::rhi::RasterStatus::Ready || report.MergedPasses == 0 ||
+        report.RasterPasses > format::MAX_PASSES)
+    {
+        return groups;
+    }
+    for (uint32 index = 0; index < report.RasterPasses; ++index)
+    {
+        const renderer::RenderGraphPhysicalPass& physical = report.PhysicalPasses[index];
+        if (physical.FirstPass > physical.LastPass || physical.LastPass >= format::MAX_PASSES)
+        {
+            return {};
+        }
+        if (physical.FirstPass == physical.LastPass)
+        {
+            continue;
+        }
+        QJsonArray group;
+        for (uint32 pass = physical.FirstPass; pass <= physical.LastPass; ++pass)
+        {
+            if (report.PhysicalPassOf[pass] == index)
+            {
+                group.append(static_cast<qint64>(report.GraphPasses[pass]) + 1);
+            }
+        }
+        groups.append(group);
+    }
+    return groups;
 }
 
 QString GetTargetNamesPath(const QString& runtimePackagePath)

@@ -34,6 +34,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QSet>
@@ -293,7 +294,13 @@ public:
     [[nodiscard]] bool HasGpuPassProfilingPending(foundation::uint64 throughTicks = ~foundation::uint64{
                                                       0}) const noexcept;
     void PrepareGpuProfileFrame() noexcept;
-    void NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity = {}) noexcept;
+    [[nodiscard]] LUDUS_INLINE bool IsRecordingGpu() const noexcept
+    {
+        return mIsGpuProfilingEnabled;
+    }
+    void NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity = {},
+                                    const QJsonObject& timingPlan = {},
+                                    const QJsonArray& mergedScopes = {}) noexcept;
     /// Next successful submission identity shared by CPU viewport spans and GPU samples.
     [[nodiscard]] LUDUS_INLINE foundation::uint64 GetNextProfileFrameId() const noexcept
     {
@@ -670,7 +677,9 @@ Q_SIGNALS:
     void StatisticsChanged();
     void GpuProfileSubmission(foundation::uint64 frameId,
                               foundation::uint64 deviceSession,
-                              const QByteArray& runtimeIdentity);
+                              const QByteArray& runtimeIdentity,
+                              const QJsonObject& timingPlan,
+                              const QJsonArray& mergedScopes);
     /// Direct GUI-thread notification; batch is borrowed only for the signal delivery.
     void GpuPassProfileBatch(foundation::uint64 frameId,
                              foundation::uint64 deviceSession,
