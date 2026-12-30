@@ -254,6 +254,7 @@ RenderScriptPanel::RenderScriptPanel(RenderScriptActions& inoutActions, QWidget*
     mList->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     mEmpty->setText(QStringLiteral("No scripts in this graph. A script can set a ToneMap exposure or an accumulation "
                                    "limit before a render, or read a Buffer or exported image after it."));
+    mEmpty->hide();
     mEditor->setObjectName(QStringLiteral("renderScriptCodeEditor"));
     mEditor->SetLanguage(CodeLanguage::Luau);
     mEditor->SetDocumentHistory(true);
@@ -266,6 +267,13 @@ RenderScriptPanel::RenderScriptPanel(RenderScriptActions& inoutActions, QWidget*
     scriptsLayout->addWidget(mSetup);
     scriptsLayout->addWidget(mCopySetup, 0, Qt::AlignLeft);
     scriptsLayout->addWidget(mEmpty);
+    QLabel* emptyState = new QLabel(scripts);
+    emptyState->setObjectName(QStringLiteral("renderScriptsEmptyState"));
+    emptyState->setAlignment(Qt::AlignCenter);
+    emptyState->setWordWrap(true);
+    emptyState->setText(QStringLiteral("No scripts in this graph. Add a render script to set a value "
+                                       "before a render or read a result after it."));
+    scriptsLayout->addWidget(emptyState, 1, Qt::AlignCenter);
     scriptsLayout->addWidget(mList, 1);
     scriptsLayout->addWidget(mCard);
     mList->setMinimumHeight(LIST_HEIGHT / 2);
@@ -273,6 +281,7 @@ RenderScriptPanel::RenderScriptPanel(RenderScriptActions& inoutActions, QWidget*
     mCard->setMaximumHeight(CARD_HEIGHT);
 
     QWidget* code = new QWidget(this);
+    code->setObjectName(QStringLiteral("renderScriptCodePane"));
     QVBoxLayout* codeLayout = new QVBoxLayout(code);
     codeLayout->setSpacing(design::SPACING_SMALL);
     codeLayout->addWidget(mCodeStatus);
@@ -424,7 +433,17 @@ void RenderScriptPanel::refresh()
     mList->setCurrentItem(currentOrNull);
     mIsRefreshing = false;
     mList->setVisible(rows.isEmpty() == false);
-    mEmpty->setVisible(rows.isEmpty());
+    mEmpty->setVisible(false);
+    if (QLabel* emptyStateOrNull = findChild<QLabel*>(QStringLiteral("renderScriptsEmptyState"));
+        emptyStateOrNull != nullptr)
+    {
+        emptyStateOrNull->setVisible(rows.isEmpty());
+    }
+    // With no scripts there is nothing to edit, so the callback editor stays away instead of a thin strip.
+    if (QWidget* codeOrNull = findChild<QWidget*>(QStringLiteral("renderScriptCodePane")); codeOrNull != nullptr)
+    {
+        codeOrNull->setVisible(rows.isEmpty() == false);
+    }
     const QString status = mProblem.isEmpty() == false                  ? mProblem
                            : controller.GetProblem().isEmpty() == false ? controller.GetProblem()
                            : controller.IsChecking() == true && rows.isEmpty() == false

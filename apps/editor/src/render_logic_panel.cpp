@@ -298,11 +298,27 @@ RenderLogicPanel::RenderLogicPanel(RenderLogicActions& inoutActions, QWidget* pa
     variables->setSpacing(design::SPACING_SMALL);
     variables->addWidget(mAddVariable, 0, Qt::AlignLeft);
     variables->addWidget(mVariablesEmpty);
+    mVariablesEmpty->hide();
+    QLabel* variablesEmpty = new QLabel(mVariablePage);
+    variablesEmpty->setObjectName(QStringLiteral("renderVariablesEmptyState"));
+    variablesEmpty->setAlignment(Qt::AlignCenter);
+    variablesEmpty->setWordWrap(true);
+    variablesEmpty->setText(QStringLiteral("No variables yet. A variable keeps a value that events share, "
+                                           "such as an exposure or the power a sensor measured."));
+    variables->addWidget(variablesEmpty, 1, Qt::AlignCenter);
     variables->addWidget(mVariableTree, 1);
     QVBoxLayout* events = new QVBoxLayout(mEventPage);
     events->setSpacing(design::SPACING_SMALL);
     events->addWidget(mAddEvent, 0, Qt::AlignLeft);
     events->addWidget(mEventsEmpty);
+    mEventsEmpty->hide();
+    QLabel* eventsEmpty = new QLabel(mEventPage);
+    eventsEmpty->setObjectName(QStringLiteral("renderEventsEmptyState"));
+    eventsEmpty->setAlignment(Qt::AlignCenter);
+    eventsEmpty->setWordWrap(true);
+    eventsEmpty->setText(QStringLiteral("No events yet. An event computes a variable, supplies a graph input, "
+                                        "or compares and logs results."));
+    events->addWidget(eventsEmpty, 1, Qt::AlignCenter);
     events->addWidget(mEventTree, 1);
     QFont bold = mTitle->font();
     bold.setBold(true);
@@ -535,9 +551,19 @@ void RenderLogicPanel::refreshLists()
     mVariableTree->Select(mIsEvent == true ? QString() : mSelected);
     mEventTree->Select(mIsEvent == true ? mSelected : QString());
     mIsRefreshing = false;
-    mVariablesEmpty->setVisible(mVariables.isEmpty());
+    mVariablesEmpty->setVisible(false);
+    if (QLabel* emptyOrNull = mVariablePage->findChild<QLabel*>(QStringLiteral("renderVariablesEmptyState"));
+        emptyOrNull != nullptr)
+    {
+        emptyOrNull->setVisible(mVariables.isEmpty());
+    }
     mVariableTree->setVisible(mVariables.isEmpty() == false);
-    mEventsEmpty->setVisible(mEvents.isEmpty());
+    mEventsEmpty->setVisible(false);
+    if (QLabel* emptyOrNull = mEventPage->findChild<QLabel*>(QStringLiteral("renderEventsEmptyState"));
+        emptyOrNull != nullptr)
+    {
+        emptyOrNull->setVisible(mEvents.isEmpty());
+    }
     mEventTree->setVisible(mEvents.isEmpty() == false);
 }
 

@@ -4174,9 +4174,11 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
             {
                 const QJsonObject node = nodeValue.toObject();
                 const QString nodeId = node.value(QStringLiteral("id")).toString();
-                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(
-                    configurationItem,
-                    {nodeId + QStringLiteral(" : ") + node.value(QStringLiteral("kind")).toString()});
+                // The node name leads and its kind follows as a dimmed qualifier, which is elided before the
+                // name, so a narrow outline still reads the name ("renderSize · RenderSize") instead of
+                // cutting it in the middle.
+                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(configurationItem, {nodeId});
+                nodeItem->setData(0, DOCUMENT_QUALIFIER_ROLE, node.value(QStringLiteral("kind")).toString());
                 nodeItem->setData(0, FILE_ROLE, file);
                 nodeItem->setData(0, CONFIGURATION_ROLE, configurationId);
                 nodeItem->setData(0, NODE_ROLE, nodeId);

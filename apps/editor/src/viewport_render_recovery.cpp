@@ -12,7 +12,7 @@
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -357,18 +357,23 @@ ViewportRenderRecoveryNotice::ViewportRenderRecoveryNotice(RendererWorkspace& in
     mPrimary->setProperty("visualRole", QStringLiteral("primary"));
     mDetails->setObjectName(QStringLiteral("viewportRenderRecoveryDetails"));
     mRaster->setObjectName(QStringLiteral("viewportRenderRecoveryRaster"));
-    QGridLayout* layout = new QGridLayout(this);
-    layout->setContentsMargins(design::SPACING_SMALL,
-                               design::SPACING_SMALL,
-                               design::SPACING_SMALL,
-                               design::SPACING_SMALL);
-    layout->setColumnStretch(2, 1);
-    constexpr foundation::int32 COLUMN_COUNT = 3;
-    layout->addWidget(mMessage, 0, 0, 1, COLUMN_COUNT);
-    layout->addWidget(mPrimary, 1, 0);
-    layout->addWidget(mDetails, 1, 1);
-    layout->addWidget(mRaster, 1, 2, Qt::AlignLeft);
-    layout->addWidget(mActionProblem, 2, 0, 1, COLUMN_COUNT);
+    // One compact row: the message leads, and its actions sit beside it instead of under it, so the
+    // notice takes one line of the document rather than a tall block.
+    QVBoxLayout* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(design::SPACING_SMALL,
+                              design::SPACING_SMALL,
+                              design::SPACING_SMALL,
+                              design::SPACING_SMALL);
+    outer->setSpacing(design::SPACING_EXTRA_SMALL);
+    QHBoxLayout* layout = new QHBoxLayout;
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(design::SPACING_SMALL);
+    layout->addWidget(mMessage, 1);
+    layout->addWidget(mPrimary);
+    layout->addWidget(mDetails);
+    layout->addWidget(mRaster);
+    outer->addLayout(layout);
+    outer->addWidget(mActionProblem);
 
     connect(mPrimary, &QPushButton::clicked, this, &ViewportRenderRecoveryNotice::activatePrimary);
     connect(mDetails, &QPushButton::clicked, this, &ViewportRenderRecoveryNotice::showDiagnostics);
@@ -415,7 +420,7 @@ void ViewportRenderRecoveryNotice::refresh()
     {
         mMessage->setText(mRecovery.Guidance.isEmpty() == true
                               ? mRecovery.Message
-                              : mRecovery.Message + QLatin1Char('\n') + mRecovery.Guidance);
+                              : mRecovery.Message + QLatin1Char(' ') + mRecovery.Guidance);
         mPrimary->setText(GetActionLabel(mRecovery.Action));
         mDetails->setVisible(mRecovery.Action != ViewportRenderAction::ShowDiagnostics);
         mRaster->setVisible(mRecovery.CanUseRaster);
@@ -472,7 +477,7 @@ void ViewportRenderRecoveryNotice::activatePrimary()
                 mRecovery.Message = QStringLiteral("The preview still couldn't start.");
                 mRecovery.Guidance = QStringLiteral("Close and reopen Ludus, then open this World again.");
                 mRecovery.Action = ViewportRenderAction::ShowDiagnostics;
-                mMessage->setText(mRecovery.Message + QLatin1Char('\n') + mRecovery.Guidance);
+                mMessage->setText(mRecovery.Message + QLatin1Char(' ') + mRecovery.Guidance);
                 mPrimary->setText(GetActionLabel(mRecovery.Action));
                 mDetails->hide();
                 mRaster->hide();

@@ -80,6 +80,10 @@ using namespace foundation;
 namespace
 {
 constexpr float64 NODE_BORDER_WIDTH = 1.5;
+/// The minimap shrinks when the viewport is narrower or shorter than this many full map widths or heights.
+constexpr int32 MINIMAP_SMALL_VIEWPORT_FACTOR = 4;
+/// Below this many full map widths or heights the minimap hides, because even a smaller map crowds the graph.
+constexpr int32 MINIMAP_HIDE_VIEWPORT_FACTOR = 2;
 constexpr float64 FOCUSED_EDGE_WIDTH = 3;
 constexpr float64 UNAVAILABLE_EDGE_WIDTH = 1.5;
 constexpr float64 UNRELATED_EDGE_OPACITY = 0.12;
@@ -1526,6 +1530,28 @@ void RenderGraphCanvas::placeMinimap()
     if (mMinimapOrNull == nullptr)
     {
         return;
+    }
+    // On a small canvas the full-size map covers much of the graph. Shrink it with the viewport, and
+    // hide it when even the smaller map would still crowd the corner. The user's own choice (M) stays.
+    const QSize full = mMinimapOrNull->sizeHint();
+    const int32 viewportWidth = viewport()->width();
+    const int32 viewportHeight = viewport()->height();
+    const bool wantsMinimap = mMinimapAction->isChecked() == true && mNodes.isEmpty() == false;
+    const bool isSmall = viewportHeight < full.height() * MINIMAP_SMALL_VIEWPORT_FACTOR ||
+                         viewportWidth < full.width() * MINIMAP_SMALL_VIEWPORT_FACTOR;
+    const bool isTooSmall = viewportHeight < full.height() * MINIMAP_HIDE_VIEWPORT_FACTOR ||
+                            viewportWidth < full.width() * MINIMAP_HIDE_VIEWPORT_FACTOR;
+    if (wantsMinimap == true)
+    {
+        mMinimapOrNull->setVisible(isTooSmall == false);
+    }
+    if (isSmall == true && isTooSmall == false)
+    {
+        mMinimapOrNull->setFixedSize(full.width() / 2, full.height() / 2);
+    }
+    else
+    {
+        mMinimapOrNull->setFixedSize(full);
     }
     mMinimapOrNull->move(viewport()->width() - mMinimapOrNull->width() - design::SPACING_MEDIUM,
                          viewport()->height() - mMinimapOrNull->height() - design::SPACING_MEDIUM);

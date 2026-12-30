@@ -1170,7 +1170,7 @@ TEST_CASE("Tree and canvas node menus navigate subgraphs and authored shaders", 
     REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("scene")) == true);
     // SelectNode rebuilds the tree, so resolve the item again by identity.
     const QList<QTreeWidgetItem*> matches =
-        treeOrNull->findItems(QStringLiteral("draw : Raster"), Qt::MatchExactly | Qt::MatchRecursive);
+        treeOrNull->findItems(QStringLiteral("draw"), Qt::MatchExactly | Qt::MatchRecursive);
     REQUIRE(matches.isEmpty() == false);
     QTimer::singleShot(0, &workspace, []() {
         QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());

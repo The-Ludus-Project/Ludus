@@ -28,6 +28,9 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
+/// Relative heights of the operations table and the selected operation's resource uses.
+constexpr int32 OPERATIONS_SHARE = 3;
+constexpr int32 OPERATION_USES_SHARE = 1;
 QString FormatOrders(const QVector<int32>& orders)
 {
     QStringList text;
@@ -89,19 +92,33 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
     views->setObjectName(QStringLiteral("renderGraphPlanViews"));
     QWidget* operationsPage = new QWidget(views);
     QSplitter* split = new QSplitter(Qt::Vertical, operationsPage);
+    split->setObjectName(QStringLiteral("renderGraphPlanOperationsSplit"));
     split->addWidget(mOperations);
     split->addWidget(mResourceUses->GetOperationUses());
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
+    // The operations are the plan: they take most of the height, and the selected operation's uses sit below.
+    split->setStretchFactor(0, OPERATIONS_SHARE);
+    split->setStretchFactor(1, OPERATION_USES_SHARE);
+    split->setSizes({OPERATIONS_SHARE, OPERATION_USES_SHARE});
     QVBoxLayout* operationsLayout = new QVBoxLayout(operationsPage);
     operationsLayout->addWidget(split, 1);
-    operationsLayout->addWidget(mReveal);
+    operationsLayout->addWidget(mReveal, 0, Qt::AlignLeft);
     views->addTab(operationsPage, QStringLiteral("Operations"));
     views->addTab(mResourceUses, QStringLiteral("Resources"));
     views->addTab(mRaw, QStringLiteral("Raw JSON"));
+    // The long description stays available to assistive technology and tests, but the page itself shows the
+    // plan. With no plan, one centred empty state replaces the empty table, its tabs and the disabled button.
+    mPageState->hide();
+    QLabel* empty = new QLabel(mPage);
+    empty->setObjectName(QStringLiteral("renderGraphPlanEmpty"));
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setWordWrap(true);
+    empty->setText(QStringLiteral("Plan unavailable. Validate the graph to see its operations in logical order."));
     QVBoxLayout* layout = new QVBoxLayout(mPage);
     layout->addWidget(mPageState);
     layout->addWidget(views, 1);
+    layout->addWidget(empty, 1);
     connect(mResourceUses, &RenderGraphPlanResourceUses::ResourceSelected, this, [this, views]() {
         views->setCurrentWidget(mResourceUses);
     });
@@ -492,6 +509,17 @@ void RenderGraphExecutionPlan::refreshControls()
     mState->setToolTip(text);
     mState->setVisible(IsEnabled());
     updatePageState();
+    const bool isUnavailable =
+        mFreshness == RenderGraphPlanFreshness::Unavailable && mOperations->topLevelItemCount() == 0;
+    if (QLabel* emptyOrNull = mPage->findChild<QLabel*>(QStringLiteral("renderGraphPlanEmpty")); emptyOrNull != nullptr)
+    {
+        emptyOrNull->setVisible(isUnavailable);
+    }
+    if (QTabWidget* viewsOrNull = mPage->findChild<QTabWidget*>(QStringLiteral("renderGraphPlanViews"));
+        viewsOrNull != nullptr)
+    {
+        viewsOrNull->setVisible(isUnavailable == false);
+    }
     const QString snapshot = describeSnapshot();
     mOperations->setAccessibleDescription(snapshot);
     mAvailableOrders.clear();

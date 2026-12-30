@@ -429,7 +429,7 @@ TEST_CASE("the canvas repairs an unavailable ray pass after confirmation with Pr
     bool hasGreyedNode = false;
     for (QTreeWidgetItemIterator item(treeOrNull); *item != nullptr; ++item)
     {
-        if ((*item)->text(0) == QStringLiteral("native : RayTracingPipeline"))
+        if ((*item)->text(0) == QStringLiteral("native"))
         {
             hasGreyedNode = (*item)->toolTip(0).contains(QStringLiteral("Needs RT hardware"));
         }
