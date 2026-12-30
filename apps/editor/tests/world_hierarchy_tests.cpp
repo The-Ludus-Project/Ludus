@@ -514,6 +514,11 @@ TEST_CASE("The World hierarchy reads at every window size with a dressed trail W
     CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     entities.clearSelection();
     shelfGroupOrNull->setExpanded(false);
+    // Select All takes the rows the list shows: a closed group's members stay out of it.
+    entities.selectAll();
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT - TRAIL_NAMES[0].Count);
+    CHECK(shelfGroupOrNull->isExpanded() == false);
+    entities.clearSelection();
     CaptureHierarchy(captures, QStringLiteral("trail-hierarchy-grouped"), workspace);
     // Selecting a member of a closed group opens it.
     REQUIRE(workspace.SelectEntity(
@@ -557,10 +562,20 @@ TEST_CASE("The World hierarchy reads at every window size with a dressed trail W
     CHECK(frameButtonOrNull->defaultAction() == frameOrNull);
     CHECK(frameButtonOrNull->toolTip().contains(QStringLiteral("(F)")) == true);
     Capture(captures, QStringLiteral("trail-context-menu"), *menuOrNull);
+    // Selecting everything is offered in the menu with its key, and takes the same rows as the list's own key.
+    QAction* selectAllOrNull = workspace.findChild<QAction*>(QStringLiteral("worldSelectAll"));
+    REQUIRE(selectAllOrNull != nullptr);
+    CHECK(menuOrNull->actions().contains(selectAllOrNull) == true);
+    CHECK(selectAllOrNull->isEnabled() == true);
+    CHECK(selectAllOrNull->shortcut() == QKeySequence(QKeySequence::SelectAll));
     menuOrNull->close();
-    entities.selectAll();
+    selectAllOrNull->trigger();
     QApplication::processEvents();
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     CHECK(frameOrNull->isEnabled() == false);
+    entities.clearSelection();
+    QTest::keySequence(&entities, QKeySequence(QKeySequence::SelectAll));
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     QApplication::setPalette(original);
     GetEditorStyleOrNull()->Refresh();
     workspace.StopPreview();

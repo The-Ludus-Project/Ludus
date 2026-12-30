@@ -846,7 +846,9 @@ together when the dock is too narrow for the widest field beside the column (a
 check box then carries its label), and texture, mesh and material references
 shorten in the middle (hover for the full text). Properties is never narrower
 than 224 pixels. Right-click the World viewport or
-entity list for **Add Entity**, **Duplicate**, and **Delete**. Right-click an
+entity list for **Select All**, **Add Entity**, **Duplicate**, and **Delete**.
+**Select All** (Ctrl+A / Command+A in the list) takes the rows the list shows, so
+a search narrows it and a closed group is left out. Right-click an
 entity to target it. Clicking a selected member of a group keeps the group
 selected, and clicking the background keeps the current selection. Right-drag
 still looks around, and holding the right button with the fly keys still moves

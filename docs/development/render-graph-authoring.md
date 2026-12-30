@@ -16421,8 +16421,9 @@ is not mapped, and a duplicated graph keeps the declaration for its copied
 configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
-Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
-select or clear the group. Pan with middle-drag, hold Space while left-dragging,
+Shift-click adds a node and Ctrl-click toggles one. **Select All Nodes** in the
+right-click menu, or its key (Command+A on macOS, Ctrl+A elsewhere), selects every
+node, and **Escape** clears the group. Pan with middle-drag, hold Space while left-dragging,
 or scroll with two fingers on a touchpad; pinch, the mouse wheel and
 Ctrl/Command+scroll zoom. Dragging a selected node moves
 the whole group in one undo step.
