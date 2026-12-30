@@ -936,7 +936,9 @@ brush**. Set the radius in terrain-local metres, then drag on the ground. The
 viewport reshapes the terrain while you drag, and the update rate follows how
 quickly the viewport can prepare the World. Release to keep the stroke as one
 undoable edit. The World document changes only on release. The brush has full
-strength in the inner half of the radius and fades to zero at the edge.
+strength in the inner half of the radius and fades to zero at the edge. The
+ring around the cursor lies on the ground at that edge, so on a slope it marks
+the same ground that a stroke reaches.
 
 - **Flatten** moves the surface toward an absolute local height. Enter the
   height or use **Pick from surface** to sample it.

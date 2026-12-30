@@ -2,6 +2,7 @@
 #include "design_tokens.h"
 #include "internal/builtin_world.h"
 #include "internal/render_preview.h"
+#include "internal/terrain_surface_sampler.h"
 #include "internal/viewport_gizmo_readout.h"
 #include "internal/viewport_overlay_layer.h"
 #include "internal/world_absorbing_medium.h"
@@ -55,6 +56,10 @@ constexpr usize MAX_OUTLINE_LINES = ViewportObjectOverlay::MAX_OUTLINE_LINES;
 constexpr usize LUMINAIRE_OUTLINE_CORNERS = 4;
 constexpr usize LUMINAIRE_OUTLINE_LINES = LUMINAIRE_OUTLINE_CORNERS + 3;
 constexpr float32 PROJECTION_EPSILON = 0.000001F;
+/// Segments of the terrain brush ring.
+constexpr int32 MINIMUM_BRUSH_SEGMENTS = 32;
+constexpr int32 MAXIMUM_BRUSH_SEGMENTS = AXIS_COUNT * ViewportObjectOverlay::RING_SEGMENTS;
+static_assert(static_cast<usize>(MAXIMUM_BRUSH_SEGMENTS) <= ViewportObjectOverlay::MAX_HANDLE_STROKES);
 constexpr float64 HANDLE_PIXELS = 80;
 constexpr float64 HANDLE_HIT_PIXELS = 9;
 constexpr float64 MINIMUM_AXIS_PIXELS = 8;
@@ -2785,14 +2790,33 @@ void ViewportObjectInteraction::appendTerrainBrush(ViewportObjectOverlay& inoutO
             inoutOverlay.ReadoutText =
                 QStringLiteral("Slope %1°").arg(static_cast<float64>(mTerrainSlopeDegrees), 0, 'f', 1);
         }
+        // Strokes weigh samples by horizontal distance, so the ring lies on the ground that far from the cursor.
+        const math::Vector2 centreMesh{mTerrainBrushHitMesh.X, mTerrainBrushHitMesh.Z};
         const float32 radius = mTerrainBrushRadius;
-        math::Vector3 previousMesh = mTerrainBrushHitMesh + math::Vector3{radius, 0, 0};
-        constexpr int32 BRUSH_SEGMENTS = 32;
-        for (int32 segment = 1; segment <= BRUSH_SEGMENTS; ++segment)
+        const RenderScene& scene = mPreviewOrNull->Scene();
+        const TerrainSurfaceSampler sampler(object.Mesh >= 0 && object.Mesh < scene.Meshes.size()
+                                                ? GetRenderSceneMeshPositions(scene, object.Mesh)
+                                                : BorrowedView<const math::Vector3>{});
+        const bool hasSurface = sampler.IsValid();
+        const auto findRingPoint = [&](int32 segment, int32 segmentCount) -> math::Vector3 {
+            const float32 angle = math::kTauF * static_cast<float32>(segment) / static_cast<float32>(segmentCount);
+            const math::Vector2 pointMesh = centreMesh + math::Vector2{math::Cos(angle), math::Sin(angle)} * radius;
+            return hasSurface == true ? sampler.Drape(pointMesh)
+                                      : math::Vector3{pointMesh.X, mTerrainBrushHitMesh.Y, pointMesh.Y};
+        };
+        // One segment per terrain cell follows the relief; the bounds keep small rings round and large ones cheap.
+        int32 segmentCount = MINIMUM_BRUSH_SEGMENTS;
+        if (hasSurface == true)
         {
-            const float32 angle = math::kTauF * static_cast<float32>(segment) / BRUSH_SEGMENTS;
-            const math::Vector3 nextMesh =
-                mTerrainBrushHitMesh + math::Vector3{radius * math::Cos(angle), 0, radius * math::Sin(angle)};
+            const float64 cells = math::Ceil(static_cast<float64>(math::kTauF * radius / sampler.GetSpacing()));
+            segmentCount = static_cast<int32>(math::Clamp(cells,
+                                                          static_cast<float64>(MINIMUM_BRUSH_SEGMENTS),
+                                                          static_cast<float64>(MAXIMUM_BRUSH_SEGMENTS)));
+        }
+        math::Vector3 previousMesh = findRingPoint(0, segmentCount);
+        for (int32 segment = 1; segment <= segmentCount; ++segment)
+        {
+            const math::Vector3 nextMesh = findRingPoint(segment, segmentCount);
             QLineF linePixel;
             const math::Vector3 previousWorld = math::TransformPoint(object.Transform, previousMesh);
             const math::Vector3 nextWorld = math::TransformPoint(object.Transform, nextMesh);
