@@ -380,7 +380,7 @@ def configuration_reads(snapshot, closure):
     return reads
 
 
-def _parse_report(text, build, source, configuration=None):
+def _parse_report(text, build, source, configuration=None, *, allow_bindings=True):
     """Read the configuration mask, specializations, groupshared clears and bounds checks.
 
     Graph program bindings come from the wrapper, so standalone layout records are skipped.
@@ -391,6 +391,8 @@ def _parse_report(text, build, source, configuration=None):
     for line in text.splitlines():
         fields = line.split('\t')
         if fields[0] in ('binding', 'vertex-input'):
+            build.require(allow_bindings, 'ShaderInterface', source,
+                          'undeclared binding in a pure operation. Move the binding to the caller')
             continue
         if fields[0] == 'configuration-read-mask':
             build.require(mask is None and len(fields) == 2 and len(fields[1]) == len(configuration) and
@@ -421,7 +423,7 @@ def _parse_report(text, build, source, configuration=None):
 
 
 def _lower(files, build, tool, source, style, specialization_budget, include_directories, configuration, bounds_checks,
-           byte_address_records=(), *, argument_rule=None):
+           byte_address_records=(), *, argument_rule=None, allow_bindings=True):
     with tempfile.TemporaryDirectory(prefix='ludus-lusl-') as directory:
         root = Path(directory) / 'source'
         for relative, data in files.items():
@@ -452,7 +454,8 @@ def _lower(files, build, tool, source, style, specialization_budget, include_dir
                              for match in LUSLC_ERROR.finditer(result.stderr) if match[1] in files), None)
             build.fail('Source', source, result.stderr.strip() or f'luslc failed with exit code {result.returncode}',
                        location=location)
-        return output.read_bytes(), _parse_report(report.read_text(encoding='utf-8'), build, source, configuration)
+        return output.read_bytes(), _parse_report(report.read_text(encoding='utf-8'), build, source, configuration,
+                                                  allow_bindings=allow_bindings)
 
 
 # Target macros that the stage compiler defines for some profiles only: compile_graph_stage.py defines LUDUS_DXIL for

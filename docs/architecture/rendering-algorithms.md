@@ -48,10 +48,14 @@ for the example of integrating light sampling and continuation in one loop.
 
 ## Stage 2 operation contracts
 
-**Proposed** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
+**Partly implemented** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
 · [Editor exercise](rendering-workflows.md#follow-a-stage-2-binding-from-the-world-to-lusl)
 
-The first test of extensibility is small. A researcher supplies a second
+The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
+is available for scene compute. Nested resolution, collections, measurement
+composition and Editor inspection below remain proposals.
+
+A researcher supplies a second
 direction proposal in an installed project. Selecting it replaces both sampling
 and density evaluation. The graph wiring, integrator source, geometry providers
 and engine stay unchanged. The second test adds an optical operation that
@@ -61,7 +65,7 @@ requires a different implementation for each boundary representation.
 
 | Available in the authoring guide | Stage 2 extends it to |
 | --- | --- |
-| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | Project-defined operations such as a direction proposal with paired density evaluation |
+| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
 | [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and conservative skipping of empty raster work in direct execution | Per-operation obligations and effect checks across nested and merged work |
 | [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
@@ -74,7 +78,8 @@ alone cannot introduce a new resource kind.
 ### Who decides what runs
 
 The following records describe information exchanged at each boundary.
-They are design notation. A new manifest version opts into these contracts.
+They are design notation. Shader manifest v2 implements the single proposal
+choice through an explicit program assignment.
 Readers preserve the meaning of existing packages.
 
 | Owner | Decision and output |

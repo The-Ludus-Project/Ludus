@@ -586,6 +586,7 @@ endif()
 if(NOT EMSCRIPTEN AND NOT WIN32)
     add_subdirectory(../world_records world-records)
     add_subdirectory(../external_inputs external-inputs)
+    add_subdirectory(../direction_proposals direction-proposals)
     add_subdirectory(../world_boundaries world-boundaries)
     # The shipped knife-edge and single-slit Worlds through the installed Virtual detector graph (issue 4165).
     add_subdirectory(../diffraction_worlds diffraction-worlds)
