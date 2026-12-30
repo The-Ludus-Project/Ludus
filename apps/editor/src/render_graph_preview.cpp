@@ -992,6 +992,7 @@ struct RenderGraphPreview::State final
     bool HasRenderedView = false;
     bool HasRenderedScreenSpaceDiffuse = false;
     bool HasRenderedDynamicDiffuse = false;
+    renderer::DeferredLightingSource LightingSource = renderer::DeferredLightingSource::None;
     WorldLightingFrame RenderedLighting;
     WorldLightingFrame PublishedLighting;
     [[nodiscard]] WorldLightingFrame DescribeOutputLighting() const
@@ -2922,6 +2923,7 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
         .TargetChoice = state.Active.IsDiagnostic == true && state.TargetChoice.isEmpty() == false
                             ? state.TargetChoice + QStringLiteral(" (Force raster diagnostic)")
                             : state.TargetChoice,
+        .LightingSource = state.LightingSource,
     };
     if (isGpuFrame == false)
     {
@@ -3477,6 +3479,14 @@ void RenderGraphPreview::submitFrame(renderer::RenderGraph& inoutGraph, uint64 g
     }
     state.RenderedLighting.ProbeReceiverDraws =
         state.RenderedLighting.BakeKey.isEmpty() == false ? inoutGraph.GetReport().Resources.ProbeReceiverDraws : 0;
+    // Capture the actual prepared route before a newer World or graph can replace it.
+    uint32 resource = state.Active.Resource;
+    if (state.OutputName.isEmpty() == false)
+    {
+        const qsizetype index = state.Active.Catalogue.Find(state.OutputName);
+        resource = index < 0 ? format::ABSENT : state.Active.Catalogue.Targets[index].Resource;
+    }
+    state.LightingSource = inoutGraph.GetDrawableLightingSource(resource);
     state.HasRenderedDynamicDiffuse = inoutGraph.HasDrawableDynamicDiffuse();
     state.HasRenderedScreenSpaceDiffuse =
         state.RenderedView.LightingView == renderer::DeferredLightingView::IndirectDiffuse &&

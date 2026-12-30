@@ -320,8 +320,23 @@ TEST_CASE("Atmosphere-lit views share one environment generation per evaluated i
     renderer::ViewDescription& camera = scene.GetCamera();
     CHECK(scene.GetReport().LiveGenerations == 0);
 
+    namespace format = ludus::content::render_graph_format;
+    uint32 color = format::ABSENT;
+    for (const format::Pass& pass : scene.Package->GetPlan().Passes)
+    {
+        if (pass.Program == format::Technique::ColorAndDepth)
+        {
+            color = pass.Color;
+        }
+    }
+    REQUIRE(color != format::ABSENT);
+    const renderer::RenderGraph& graph = scene.Fixture.Graph;
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::None);
+
     // First use builds and draws one generation; later frames read it without drawing.
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::Atmosphere);
+    CHECK(graph.GetDrawableLightingSource(format::ABSENT) == renderer::DeferredLightingSource::None);
     renderer::RenderGraphAtmosphereEnvironmentReport report = scene.GetReport();
     CHECK(report.Builds == 1);
     CHECK(report.LiveGenerations == 1);
@@ -440,6 +455,7 @@ TEST_CASE("Atmosphere-lit views share one environment generation per evaluated i
     camera.Atmosphere.ShouldLightScene = false;
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
     CHECK(scene.GetReport().LiveGenerations == 0);
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::Package);
     camera.Atmosphere.IsEnabled = false;
     const uint64 builds = scene.GetReport().Builds;
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);

@@ -1772,6 +1772,26 @@ Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
     const Status status = rhi::BeginRasterPass(program.mDevice, pass);
     return status == Status::Ready ? program.draw(mSkyVisibilityPipeline, mSkyVisibilityBindings) : status;
 }
+DeferredLightingSource RenderGraphDeferredPass::GetLightingSource() const noexcept
+{
+    if (mStatus != Status::Ready || mMaterial.HasMaterial == false)
+    {
+        return DeferredLightingSource::None;
+    }
+    if (mShouldDrawScreenSpaceGi == true)
+    {
+        return DeferredLightingSource::DiffuseBounce;
+    }
+    if (mHasSkin == true)
+    {
+        return DeferredLightingSource::Skin;
+    }
+    if (mCamera.LightingView != DeferredLightingView::Final)
+    {
+        return DeferredLightingSource::LightingView;
+    }
+    return mIsAtmosphereLit == true ? DeferredLightingSource::Atmosphere : DeferredLightingSource::Package;
+}
 bool RenderGraphDeferredPass::ShouldDrawScreenSpaceGi() const noexcept
 {
     return mStatus == Status::Ready && mShouldDrawScreenSpaceGi == true &&

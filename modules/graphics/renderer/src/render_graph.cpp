@@ -5908,6 +5908,24 @@ SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
     }
     return report;
 }
+DeferredLightingSource RenderGraph::GetDrawableLightingSource(uint32 resource) const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr || resource >= mState->Header.ResourceCount)
+    {
+        return DeferredLightingSource::None;
+    }
+    const State& state = *mState;
+    for (usize count = state.Header.PassCount; count > 0; --count)
+    {
+        const uint32 color = state.Passes[count - 1].Color;
+        if (color < state.Header.ResourceCount && state.Resources[color].Backing == state.Resources[resource].Backing)
+        {
+            const internal::RenderGraphDeferredPass* passOrNull = state.Current->DeferredPasses[count - 1].Get();
+            return passOrNull == nullptr ? DeferredLightingSource::None : passOrNull->GetLightingSource();
+        }
+    }
+    return DeferredLightingSource::None;
+}
 bool RenderGraph::HasDrawableScreenSpaceDiffuse() const noexcept
 {
     if (mState.Get() == nullptr || mState->Current.Get() == nullptr)

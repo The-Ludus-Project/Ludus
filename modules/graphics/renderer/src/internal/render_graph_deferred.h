@@ -274,6 +274,7 @@ public:
                                                const content::render_graph_format::Pass& operation,
                                                const DeferredResolveLights& lights) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    [[nodiscard]] DeferredLightingSource GetLightingSource() const noexcept;
     [[nodiscard]] bool ShouldDrawScreenSpaceGi() const noexcept;
     [[nodiscard]] bool ShouldDrawDynamicGi() const noexcept;
     [[nodiscard]] rhi::RasterStatus

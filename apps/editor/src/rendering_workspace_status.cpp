@@ -14,6 +14,30 @@
 
 namespace ludus::editor
 {
+namespace
+{
+QString DescribeLightingOverride(graphics::renderer::DeferredLightingSource source)
+{
+    using graphics::renderer::DeferredLightingSource;
+    switch (source)
+    {
+        case DeferredLightingSource::Atmosphere:
+            return QStringLiteral("Atmosphere hides lighting edits. Disable the Atmosphere entity.");
+        case DeferredLightingSource::Skin:
+            return QStringLiteral(
+                "Skin diffusion replaces graph lighting. Set scattering distance to zero to see edits.");
+        case DeferredLightingSource::LightingView:
+            return QStringLiteral("Lighting view hides graph lighting. Choose Final to see edits.");
+        case DeferredLightingSource::DiffuseBounce:
+            return QStringLiteral("GI replaces graph lighting. Choose Final and turn off the GI trial.");
+        case DeferredLightingSource::None:
+        case DeferredLightingSource::Package:
+            return {};
+    }
+    return {};
+}
+} // namespace
+
 RenderingWorkspaceStatus::RenderingWorkspaceStatus(RendererWorkspace& inoutWorkspace, QWidget* parent)
     : QLabel(parent), mWorkspaceOrNull(&inoutWorkspace)
 {
@@ -83,6 +107,7 @@ void RenderingWorkspaceStatus::refresh()
     const RenderGraphPreview& preview = *mWorkspaceOrNull->GetPreviewOrNull();
     const graphics::renderer::RenderGraphActivationReport report = preview.GetReport();
     const bool hasFrame = mIsShowingBuiltInView == false && mFrame.Generation != 0;
+    const QString lighting = hasFrame == true ? DescribeLightingOverride(mFrame.LightingSource) : QString{};
     QString state;
     if (workspace.IsBuildPending() == true)
     {
@@ -117,7 +142,7 @@ void RenderingWorkspaceStatus::refresh()
     }
     else
     {
-        state = QStringLiteral("Presented");
+        state = lighting.isEmpty() == true ? QStringLiteral("Presented") : QStringLiteral("Graph lighting bypassed");
     }
     const QString draft = QStringLiteral("%1 r%2 · %3")
                               .arg(mIsDirty == true ? QStringLiteral("Unsaved") : QStringLiteral("Saved"))
@@ -138,6 +163,10 @@ void RenderingWorkspaceStatus::refresh()
     if (hasFrame == true && mFrame.TargetChoice.isEmpty() == false)
     {
         origin.prepend(mFrame.TargetChoice + QStringLiteral(" · "));
+    }
+    if (lighting.isEmpty() == false)
+    {
+        origin.prepend(lighting + QStringLiteral(" · "));
     }
     const QString caption = draft + QLatin1Char('\n') + origin;
     if (text() != caption)

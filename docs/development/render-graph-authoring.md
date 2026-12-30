@@ -13405,6 +13405,23 @@ such as one an Editor recording submitted; see
 
 ### Lighting views
 
+When a lighting edit builds but the World looks unchanged, read the caption
+beside the viewport in the Rendering Workspace. It identifies which feature
+replaced the graph's lighting shader in the displayed frame. The caption stays
+with that image while a replacement builds or if the build fails.
+
+For the clustered deferred graph, choose **Final** and check these cases.
+
+- An Atmosphere lighting the scene uses the engine shader that reads sky
+  visibility and scattering tables. To test your edit, disable the Atmosphere
+  entity in a copy of the World. Use the same World for both comparisons.
+- Skin diffusion uses separate diffuse and radiance targets. Test with zero
+  scattering distance. Clear glass alone keeps the graph's lighting shader
+  and changes the render target format.
+- The screen-space GI and DDGI trials use their own composite. Turn the trial
+  off to check graph lighting. The diagnostic views below isolate lighting
+  terms using engine shaders.
+
 `ViewDescription::LightingView` makes the clustered deferred resolve draw one term
 of its lighting instead of the final colour, to see where the light at a pixel
 comes from. In the editor, choose them from the World viewport's output menu

@@ -1476,6 +1476,11 @@ public:
     /// False without a drawable scene or shadow maps. Accepted submissions count while their producer is pending.
     /// Owner-thread query that never waits or submits.
     [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
+    /// Identify the lighting shader used by the last colour writer of a logical resource.
+    /// Owner-thread query on the drawable scene. Pending or rejected replacements preserve its answer.
+    /// @param resource Logical resource index in the active plan.
+    /// @return None for an invalid index or a writer without a deferred surface resolve.
+    [[nodiscard]] DeferredLightingSource GetDrawableLightingSource(foundation::uint32 resource) const noexcept;
     /// Whether any clustered deferred pass of the currently drawable scene uses screen-space diffuse.
     /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
     /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.

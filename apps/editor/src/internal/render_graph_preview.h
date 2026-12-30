@@ -123,6 +123,7 @@ struct GraphFrameOrigin final
     QString Output;
     QByteArray InputIdentity;
     QString TargetChoice{}; ///< World or scene and selected renderer at submission, independent of later requests.
+    graphics::renderer::DeferredLightingSource LightingSource = graphics::renderer::DeferredLightingSource::None;
 };
 
 /// Result of an explicit request to preview a cooked runtime generation.

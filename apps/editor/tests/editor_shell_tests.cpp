@@ -23,6 +23,7 @@
 #include "internal/render_graph_shader_language.h"
 #if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
 #    include "internal/render_graph_preview.h"
+#    include "internal/rendering_workspace_status.h"
 #endif
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
@@ -1147,6 +1148,23 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
                caption->text().contains(shown) == false;
     });
     CHECK(previewOrNull->GetPresentedGeneration() > generation);
+    // A caption follows the accepted image, even if the active graph already serves a different view.
+    {
+        RenderingWorkspaceStatus retained(*renderer, viewport);
+        retained.show();
+        GraphFrameOrigin frame = previewOrNull->GetPublishedOrigin();
+        REQUIRE(frame.Generation != 0);
+        using ludus::graphics::renderer::DeferredLightingSource;
+        frame.LightingSource = DeferredLightingSource::Atmosphere;
+        retained.SetPresentedFrame(frame);
+        REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Disable the Atmosphere")); }) ==
+                true);
+        CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
+        frame.LightingSource = DeferredLightingSource::Package;
+        retained.SetPresentedFrame(frame);
+        REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Atmosphere")) == false; }) ==
+                true);
+    }
     renderer->AcceptResult(failed);
     CHECK(renderer->GetLastResult().IsSuccessful == true);
     CHECK(caption->text().contains(QStringLiteral("Preview failed")) == false);
