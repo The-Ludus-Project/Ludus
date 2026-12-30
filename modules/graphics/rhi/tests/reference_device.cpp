@@ -5,6 +5,7 @@
 #include "internal/presentation.h"
 #include "internal/resources.h"
 #include "internal/surface.h"
+#include "reference_raster.h"
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/graphics/rhi/render.h>
 
@@ -36,10 +37,11 @@ bool GetSelectedAdapter(AdapterInfo&) noexcept
 {
     return false;
 }
-// R14c: this reference device keeps one session.
-foundation::usize GetDeviceOwnerLimit(bool) noexcept
+// Tests may opt into extra facade owners to control independent submission completions.
+// Native resource data in this test backend is still shared.
+foundation::usize GetDeviceOwnerLimit(bool isNativeDevice) noexcept
 {
-    return 1;
+    return isNativeDevice == true ? 1 : reference::OwnerLimit;
 }
 // R14b: this reference device hosts only its primary surface.
 foundation::usize AdditionalSurfaceLimit() noexcept

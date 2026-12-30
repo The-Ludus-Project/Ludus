@@ -1,9 +1,9 @@
 # MIDI import, audition and playback
 
-**Desktop reader available.** Host tools can [inspect and time a score](#read-a-score-on-the-host).
-For playback today, [render MIDI to audio in a DAW](../examples/audio-content.md#composer-workflow).
-The [MIDI roadmap](audio-content-milestones.md#midi-delivery) tracks implementation
-and evidence. The editor controls, instrument rendering and import command below are planned.
+**Desktop reader and renderer available.** [Render a WAV](#render-a-wav-on-the-host)
+with the installed SDK or [inspect and time a score](#read-a-score-on-the-host)
+in a host application. The [MIDI roadmap](audio-content-milestones.md#midi-delivery)
+tracks the planned editor controls and catalog import command.
 
 A composer should be able to answer “What does this score sound like in my
 game?” before registering anything. A Standard MIDI File specifies events and
@@ -23,7 +23,113 @@ authoring, MIDI hardware, recording, a piano roll, DAW plug-ins, MIDI export and
 network generation are outside this delivery. Files from generators follow the
 same validation as any other file.
 
+## Render a WAV on the host
+
+Use the native SDK's `bin/ludus-midi` from a directory containing the score.
+All paths are relative to that working directory. Pick a **new** output
+name in an existing directory. A failed command returns nonzero and leaves
+existing files alone. No MIDI device, sound service, system bank, plug-in
+or network connection is required.
+
+```sh
+ludus-midi render cue.mid take.wav
+ludus-midi render cue.mid quieter.wav starter-v1 500
+ludus-midi render cue.mid custom.wav instruments.json
+```
+
+The optional last argument is linear gain in thousandths, from 0 to 1000
+(default). For clipping, retry with the reported lower gain. For an unmapped
+attack, check the channel, bank and program or drum key at the reported tick.
+Open the resulting stereo 48 kHz PCM16 WAV in a player or
+[import the audio](../examples/audio-content.md#composer-workflow). The command
+creates no catalog entry or Music definition.
+
+### Starter sounds and reuse
+
+The built-in `starter-v1` covers bank 0. Program 0 is a soft triangle,
+program 41 a brighter triangle and saw blend. Channel 10 key 36 is a short
+descending kick. These are original Ludus sample generators in
+`modules/audio/midi/src/bank.cpp`, with no recordings or General MIDI sound
+equivalence. The pitched samples loop eleven A3 cycles in 2,400 frames
+(root 57, 220 Hz). All have a 96-frame attack and unity patch gain. The
+pitched release lasts 4,800 frames. The kick ends after 7,200 frames.
+
+The starter sounds ship under the repository MIT license, copyright 2026
+Alegruz. You can use them in rendered game audio. Include the copyright
+and permission notice from `share/Ludus/licenses/starter-v1-LICENSE.txt`
+when distributing the bank or substantial portions of it. Clear rights
+to the composition and any project samples separately.
+
+### Project bank version 1
+
+For example, save this as `instruments.json` and supply your own mono
+48 kHz `samples/bell.wav` recorded at middle C. Replace the example
+credit and terms with the actual source and rights. Use a score with
+program 0 on a melodic channel.
+
+```json
+{
+  "version": 1,
+  "rate": 48000,
+  "origin": "Bell recorded by the project composer",
+  "terms": "Project use and game distribution permitted",
+  "patches": [
+    {
+      "sample": "samples/bell.wav",
+      "bank": 0, "channel": 0, "drum": false, "number": 0,
+      "root": 60, "gain": 800, "attack": 24, "release": 2400,
+      "begin": 0, "end": 0
+    }
+  ]
+}
+```
+
+All fields are required. Use 1–256 distinct rows. Origin and terms are
+nonempty strings of at most 255 bytes each. Each sample must be a regular
+`.wav` or `.flac` file under the project root. Content rejects traversal
+and symlinks below that root. Samples must decode to finite mono values
+in the range −1 through 1. Repeated references count once per row.
+
+- Use bank 0–16383 and program or drum number 0–127. Channel 0 is the
+  default map. Channels 1–16 override matching rows. Use `drum: true` for
+  percussion key numbers on channel 10. A project map replaces the starter.
+- Set the sample's root key (0–127) and gain (0–1000). Attack and release
+  are linear ramps in output frames, each 0–96,000. Set both loop endpoints
+  to zero for natural sample end or use an increasing half-open frame range
+  within the sample. The loop continues under the release envelope.
+- Drums play once at recorded pitch, up to 96,000 frames. Use zero loop
+  endpoints and zero release. Note-off does not stop a drum. CC 120 does.
+
+### Render from a worker
+
+Link the same `Ludus::Midi` component as the reader. Include
+`<ludus/audio/midi/render.h>` and call `MakeStarterBank` or `ReadBank`
+with a project root and captured manifest. Check the returned diagnostic
+before calling `RenderScore(score, bank, wav, options, cancellation)`.
+Only a successful call replaces the caller's `foundation::Array<uint8>` WAV.
+Keep the score and bank immutable through the call. Cancellation is cooperative
+between events, render blocks (128 frames by default, 1–4096 allowed) and
+sample decode chunks. File reads are synchronous.
+
+Set `HasLoop`, `BeginTick` and `EndTick` to request a loop check.
+`RenderReport` returns source frame boundaries and flags carried state just
+before events at either seam. Use `TryGetFrame` for other ruler positions.
+Inspect `UnmatchedReleases`, `Peak` and `Error` before offering playback.
+
+Renderer version 1 uses equal-tempered semitone ratios rounded to Q24,
+linear interpolation between adjacent ratios for bend, and linear sample
+interpolation with a 24-bit fractional phase. Velocity, CC 7 and CC 11 scale
+amplitude linearly (both controllers start at 127). Pan starts at 64 with
+both sides at unity and fades the opposite side linearly to zero at
+0 or 127. The first attack frame uses 1/attack. Release starts from the
+current attack level and ends at 1/release of that level. Voice gain uses 16 fractional
+bits with truncation. Accumulate in attack order in signed 64-bit integers,
+apply master gain and round to nearest PCM16, ties away from zero. No dither,
+normalization or voice stealing is applied.
+
 ## Hear a cue before saving
+
+The following editor workflow is planned.
 
 1. Choose **Content → Import audio** or **Audio → Import audio** and pick
    `.mid` or `.midi`. Both open the same draft. Show format, duration, tempo
@@ -257,13 +363,14 @@ including metadata and ends. It validates the entire capture and counts
 events, tempo segments and text before allocating, then decodes and sorts in
 place. See [measured reader boundaries](../development/audio-content-evidence.md#midi-reader-m1).
 
-The proposed renderer limits are 64 concurrent voices including releases,
+The renderer limits are 64 concurrent voices including releases,
 32 MiB of decoded bank data and two seconds of release per voice.
-Charge metadata, decoded samples, timeline, render scratch and output copies
-against a separate proposed 128 MiB job peak. Stream the render to staging.
-Check every length, extent and product before allocation. Bound work by the
-event, output frame and voice limits. Exercise each ceiling and its first
-rejected value before freezing it.
+The renderer stages frames in one
+reserved byte array. A compile-time 128 MiB payload budget covers the captured
+score and timeline, bank samples and rows, mixer, previous WAV and candidate.
+Bank preparation is a separate phase. The command releases JSON and encoded
+sample buffers before reading the score. See the
+[render measurements](../development/audio-content-evidence.md#midi-renderer-m2).
 
 Reuse Audio's `BROWSER_ENCODED_CAP_BYTES` for each encoded source and Content's
 [document and save limits](content-resources.md#limit-ownership) independently.

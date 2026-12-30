@@ -685,6 +685,7 @@ void MainWindow::BuildMenus()
     connect(Controller_, &EditorController::WorldGraphUnavailable, this, &MainWindow::onWorldGraphUnavailable);
     connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
     connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
+    connect(Controller_, &EditorController::ReleaseEngineOffered, this, &MainWindow::onReleaseEngineOffered);
     StopAction_ = buildMenu->addAction(QStringLiteral("&Stop"));
     StopAction_->setToolTip(QStringLiteral("Stop the running build, game or Live Play session."));
     // Render-graph commands: one QAction each, shared with the Render Graph toolbar.
@@ -3043,6 +3044,7 @@ void MainWindow::OnPackageRelease()
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("packageReleaseDialog"));
     dialog->setWindowTitle(QStringLiteral("Package Release"));
     auto* layout = new QFormLayout(dialog);
     auto* profile = new QComboBox(dialog);
@@ -3062,7 +3064,10 @@ void MainWindow::OnPackageRelease()
     profile->addItem(QStringLiteral("web-release"));
     auto* version = new QLineEdit(QStringLiteral("0.1.0"), dialog);
     auto* sdk = new QLineEdit(dialog);
-    sdk->setPlaceholderText(QStringLiteral("Optional Release SDK prefix"));
+    sdk->setObjectName(QStringLiteral("packageReleaseSdk"));
+    sdk->setPlaceholderText(QStringLiteral("Leave empty to use the project's Release engine"));
+    sdk->setToolTip(QStringLiteral("If the project has no Release engine, Ludus uses the one prepared for this "
+                                   "editor or offers to prepare it. Enter a folder to use another SDK."));
     auto* note = new QLabel(dialog);
     note->setWordWrap(true);
     const auto updateNote = [this, profile, note]() {

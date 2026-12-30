@@ -1,6 +1,6 @@
 # Virtual Camera
 
-**VC0 replay and proposed live tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
+**VC0 replay and VC1 Mac tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
 · [Delivery roadmap](#delivery-roadmap)
 
 An operator crouches behind a wall in the open World, rises to frame a
@@ -18,7 +18,7 @@ Compositing the room into the shot is outside this proposal.
 ## Replay a tracked shot
 
 Open the World you want to film in the native Editor. Wait for the project
-graph to draw, frame the subject, then choose **View → Virtual Camera replay…**
+graph to draw, frame the subject, then choose **View → Virtual Camera replay…** (on Mac, **View → Virtual Camera…**)
 in the World viewport. In the separate window the camera travels 1.5 metres
 right, returns through centre, moves left and returns home in eight seconds.
 It pans towards the subject by up to 0.25 radians. At one World unit per
@@ -26,7 +26,7 @@ metre, a subject six units ahead should stay near the middle of the shot.
 
 Orbit the main view to see the moving frustum. Its edges correspond to
 the last image displayed in the monitor. Changes applied to the World
-appear in the shot without saving. **Restart from current view** copies the
+appear in the shot without saving. **Restart from current view** (**Switch to replay from current view** on Mac) copies the
 current framing and lens. Closing the monitor removes the overlay. No camera
 entity, undo entry, player movement or recording is created.
 
@@ -44,6 +44,31 @@ The software renderer shows the same replay at the start and two seconds
 later. The left column shows the frustum in a fixed overview. The right
 column shows the shot extracted from that pose. The Editor monitor uses
 the project’s GPU raster graph.
+
+### Check the live replay
+
+These two views come from one World Demo session on an Apple M5 running
+Metal. After the monitor started updating, the test moved the World view
+back and to the side. The yellow frustum points at the board. The monitor
+kept its own head-on view of the red square and the green bar.
+
+![World viewport showing the replay frustum beside the board](../assets/editor/virtual-camera-world.png)
+
+![Virtual Camera monitor showing the board from the tracked pose](../assets/editor/virtual-camera-monitor.png)
+
+To repeat the capture on macOS, build `ludus_editor_tests` with World Demo
+and Editor render preview enabled. Run from the checkout in a desktop session.
+
+```sh
+mkdir -p out/replay
+QT_QPA_PLATFORM=cocoa LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE="$PWD/out/replay" \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[virtual-camera]'
+```
+
+Inspect `world.png` and `camera.png` together. The test checks all 12 frustum
+edges and verifies that closing the monitor removes the outline. For an
+offscreen Qt run, leave the capture variable unset. That platform can check
+the changing monitor image but disables the interactive World overlay.
 
 ### Use the installed camera library
 
@@ -74,9 +99,142 @@ uses the same `MakeTrackingReplaySample` source as the Editor.
   trace must match exactly at shared timestamps at 25 and 100 Hz, including
   the return to the start.
 
+## Drive the Mac view from an iPad
+
+Use an ARKit world-tracking iPad running iPadOS 17 or later and a Mac with
+the [native Editor prerequisites](../wiki/getting-started/install.md) and
+full Xcode with the iOS SDK. Both devices need the same local IPv4 network
+with peer traffic allowed. The Mac draws the shot. The iPad sends motion
+only. No viewer, video stream or recording is enabled in this version.
+
+### Build from a fresh checkout
+
+From the repository root, prepare the Editor with render preview, then
+generate the independent tracker project. Substitute a bundle identifier
+unique to your Apple development team.
+
+```sh
+./init.sh --cli macos-clang-development --preset-only --with-editor --with-tests --configure-editor-only
+./scripts/build macos-clang-development --target ludus_editor
+out/host-tools/venv/bin/cmake -S apps/pose_tracker -B out/tracker -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+  -DLUDUS_TRACKER_BUNDLE_ID=org.example.myteam.LudusTracker
+open out/tracker/LudusTracker.xcodeproj
+```
+
+In Xcode select **LudusTracker**, select your team under **Signing &
+Capabilities**, enable automatic signing and choose the physical iPad as
+the destination. Trust the Mac and enable Developer Mode on the test iPad
+if prompted. Run the app. Launch the Mac Editor with
+`./scripts/editor --preset macos-clang-development`.
+
+### Pair, calibrate and stop
+
+1. Open the desired World and frame a subject. To start from a particular
+   camera, look through it first. Choose **View → Virtual Camera…** in
+   the World viewport. **Pair iPad** switches from the moving replay to
+   a dedicated **Session Camera** at the current view. Authored cameras
+   remain unchanged. Only the paired iPad can drive this output.
+2. Allow Local Network access and incoming connections on the Mac. On iPad
+   enter the Mac’s LAN address and port together, for example
+   `192.168.1.8:51000`, and the one-use key shown below them. Keep the key
+   private. Tap **Pair with Mac**, allow Local Network access, then check
+   the requesting address on the Mac and choose **Approve**. If the offer
+   expires or a key is rejected, use **Pair iPad** again. Check firewall
+   and local network settings if the connection fails.
+3. On iPad check the Mac address, port and camera. Choose **Start sharing
+   pose** and allow Camera access. If refused, use **Open Settings**,
+   allow Camera and pair again. Images and maps stay on the iPad. When
+   tracking is ready, hold the device steady and choose **Calibrate from
+   current view** on the Mac. Move right, up and forward, then pan, tilt
+   and roll. One metre moves one World unit. Orbit the primary view to see
+   the frustum. An applied edit appears without saving.
+4. If the shot holds, uncover the camera and move slowly in a well-lit
+   space. **Reset tracking** on iPad starts a new origin. After tracking
+   recovers choose **Resume here** on the Mac to keep the last displayed
+   framing. **Calibrate from current view** instead takes the observer’s
+   framing. On disconnect, pair again and resume. Replacing the World
+   closes the monitor and requires a new selection.
+5. **Stop sharing** on iPad cancels locally even when disconnected.
+   Check for **Sharing stopped** before handing over the device. Leaving
+   the app during sharing also stops it. **Revoke**, switching to replay
+   or closing the monitor ends the Mac grant. A fresh key, Mac approval
+   and local Start are required to share again.
+
+| Sharing pose | Sharing stopped |
+| --- | --- |
+| ![Active sharing, Mac address, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state with an empty key and no active recipient](../assets/editor/virtual-camera-stopped.png) |
+
+These iPad Simulator layouts use synthetic state. Check that the recipient
+and **Stop sharing** appear together and that the stopped screen requires
+a fresh key. Physical tracking and the operator trial require a real iPad.
+
+### Check tracking and latency
+
+The one-writer listener uses Network.framework TLS with a random 128-bit
+pre-shared key. The offer expires after two minutes and the listener closes
+after authentication. Protocol v1 fixes the pose-only role and camera.
+Each length-prefixed JSON record is limited to 768 bytes. The Mac requests
+one pose at a time and waits at least 16 ms between replies and new requests.
+The iPad samples its latest AR frame only when asked. Silence expires the
+active link after three seconds on the host. No old link or pose queue
+survives Stop.
+
+The Mac maps the iPad send time to the midpoint of its request and reply,
+then subtracts the device’s frame age. Half the round trip bounds the clock
+error. Tracking holds above 25 ms uncertainty or 100 ms worst-case age.
+The monitor reports the distance and angle from the last calibration and
+the median and 95th percentile age at the last 300 tracked view extractions.
+A rebase starts a new measurement window.
+
+### Check the Mac tracker connection
+
+Run the [replay capture](#check-the-live-replay) with
+`LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
+sender over TLS. The test applies an unsaved edit, checks the moving view
+and frustum, undoes the edit and replaces the World. Run
+`out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
+for admission, refusal, expiry, malformed input, revoke and Stop cases.
+
+These views show the TLS loopback test on an Apple M5 running Metal.
+The test opens `room.world.json` directly, moves the player start to
+X = −3 and applies the change without saving. Look for the yellow frustum
+in the World overview and the yellow square to the left of the red square
+in the independent monitor. The age and displacement readouts describe
+synthetic motion on this Mac. They cannot establish physical tracking
+accuracy or motion-to-display latency.
+
+![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
+
+![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
+
+### Measure a physical run
+
+Use the following VC1 acceptance targets for a physical run. These are
+budgets awaiting device measurements.
+
+- Use synthetic names and an applied unsaved edit in a non-starting World.
+  Mark the iPad position and orientation. Slide 0.50 m right and return
+  ten times. Aim for at most 0.03 m travel error and 0.02 m and 2° drift
+  on return. Check the other five axes, occlusion, reset, suspension,
+  reconnect and World replacement. Capture the frustum and shot together.
+- Target sample age p50/p95 of 35/75 ms. Film the physical mark and Mac
+  monitor together at 120 fps or faster for at least 30 direction changes.
+  Divide the frame count between physical and displayed response by the
+  recording rate. Target motion-to-display p50/p95 of 100/180 ms. Report
+  both distributions, hardware, OS, revision, graph, network, resolution,
+  refresh rate, holds and discards. Never publish a pairing key.
+- Stop once while connected and once with the Mac unreachable. Move the
+  iPad, restore the network and suspend and resume the app. Verify that the
+  old session cannot send motion, even after host requests. Start a new
+  session and check that **Resume here** preserves framing. The
+  [first-time operator trial](https://github.com/The-Ludus-Project/Ludus/issues/4736)
+  checks whether someone unfamiliar with the UI can identify the recipient
+  and stop sharing unaided.
+
 ## Operate a shot
 
-The following workflow describes the planned live-device phases.
+The following workflow extends the iPad prototype into the planned live-device phases.
 
 1. Open a World and frame the starting shot. Choose **Virtual Camera**, create
    a session camera from the current view or bind an existing camera, and

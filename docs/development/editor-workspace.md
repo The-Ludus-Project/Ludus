@@ -173,10 +173,14 @@ The World entity list nests children under their imported scene parents or
 Expand or collapse a branch with its disclosure arrow. Selecting a child from
 the viewport expands its branch.
 
-Use **Search entities** to filter names, labels and stable IDs without changing
+Use **Search entities** to filter names, labels, stable IDs and
+[project tags](#create-a-project-tag-and-inspect-matches) without changing
 the document. Matching ignores case and surrounding spaces. The count shows
-how many entities match. Ancestors of matches stay visible for context and
-can be selected when they also match the query. Filtering and collapsing
+how many entities match. To select every entity with a tag, search for the
+tag's ID or part of it, then press Ctrl+A / Command+A in the entity list. A
+row's tooltip names its tags. Built-in components such as `light` are not
+searched; use the type filter for those. Ancestors of matches stay visible for
+context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
 selection. Search pauses while inspector edits need Apply or Reset.
@@ -870,7 +874,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Generated Human**](#place-a-generated-human), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1673,6 +1677,8 @@ rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
 and a local `angleDegrees`. Only the evaluated root reaches the renderer.
 At most 32 directed segments may survive, including the plate boundary.
 See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
+To inspect the directed sides and unique corners in a shader, follow the
+[saved aperture example](../architecture/rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).
 
 ### Place a voxel grid
 
@@ -1720,8 +1726,52 @@ color plus emission. Surfaces that the World's first directional light does not
 reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
-`VoxelGrids` natively). Play collision for edited voxels remains tracked in
-[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+`VoxelGrids` natively).
+
+To walk on the grid, select its entity, choose **Add Component** →
+**Static Collider** and put the First Person Player above a filled cell.
+In **Explore as Player**, removing the floor makes the player fall. An
+addition overlapping the player or the recovery spawn is rejected. Move
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
+
+### Place a generated human
+
+A generated human is cooked from a folder of face, surface and hair files. You
+choose the style and dye of each hair region in Properties.
+
+1. Copy a human's folder into the project. The Ludus sources have one in
+   `tests/scenes/characters/neutral-human`.
+2. Choose **Add World Preset → Generated Human**, then **Choose Human Folder…**
+   in the **Generated Human** section. The first human has the folder's neutral
+   face, plain appearance and first styles, without facial hair.
+3. Choose a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
+   **Brows**, **Lashes** and **Facial hair**, choose a style, or **None**, and a
+   dye. Each choice applies immediately and is one undo step.
+4. Select the lock beside a region to protect its style and dye. No other choice
+   changes a locked region. You can still change it yourself.
+5. Save the World. It stores the choices, so keep the human's folder with the
+   project.
+
+![The same generated human twice in the World viewport. The bob is dyed black on the left and auburn on the right, with the same strands. A yellow selection outline follows the body on the right.](../assets/editor/generated-human-dye.png)
+
+Some styles grow on the same skin. For example, the bob covers the sideburns
+that the full beard needs. The list marks such a style with the part that
+blocks it, and choosing it asks first:
+
+![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+If the human cannot be cooked, the view keeps the last one and Properties names
+the cause, such as a missing file. Play leaves generated humans out. See
+[Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
+for what is stored and which rules decide a conflict.
 
 ### Place a distance field
 
@@ -2532,6 +2582,10 @@ Stage → Marker**. To detach it, use **⋯ → Remove Component** on the tag.
 Undo and Redo change membership. **Save World** persists each attachment as
 `"Stage.Marker": {}` in that entity's components.
 
+To find the tagged entities or select them as a group, enter the tag in
+[Search entities](#selection-and-keyboard-shortcuts). Removing a tag works on
+one selected entity at a time.
+
 Open **Project → Components → World Query** alongside the World. Pick a
 component, optionally require a second tag and filter by **State** or **Kind
 or shape** when the component declares those fields. Select **Current
@@ -3225,8 +3279,15 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Shift+Home / **View → Go to start view** | Return to an imported scene's [start view](#scene-start-view) |
 | Escape, right-button release, focus loss or hiding the viewport | Stop fly movement and release mouse capture |
 
-Plain left-drag is reserved for selection/tools. Double-clicking empty space
-leaves the camera in place. An absent, hidden or non-renderable selection makes
+Plain left-drag is reserved for selection/tools. Selection, gizmo drags and
+terrain brushes work from distant cameras too; tests cover up to 5 km from the World
+origin. If the viewport cannot turn a click into a ray from the current camera, it says
+**Cannot pick from this camera position. Press Home to frame all.** at the pointer and
+keeps the selection.
+
+![The label at the pointer when a click cannot become a ray: Cannot pick from this camera position. Press Home to frame all.](../assets/editor/pick-ray-unavailable.png)
+
+Double-clicking empty space leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
 preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.

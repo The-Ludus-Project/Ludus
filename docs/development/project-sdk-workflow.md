@@ -383,6 +383,12 @@ source with the shader tools enabled before compiling the consumer.
 | `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
 | `ludus-sdk-release.json` | Schema `ludus.sdk-release/1`: the commit, the SHA-256, size and SDK identity of every archive, and the LLVM archive that built each platform. |
 
+The macOS Release SDK includes the built-in first-person player
+(`PlayableWorldRaster`), so it can [package a Raster World](game-packaging-publishing.md#package-a-built-in-raster-world-on-macos).
+It has no Behavior provider: a World that binds Luau still needs a Release SDK
+built with `LUDUS_BUILD_BEHAVIOR=ON`. Releases published before this change have
+no player. Publication stops if the player is missing.
+
 Generated CI downloads the manifest for the pinned commit and selects the
 archive for its platform and flavor. It verifies the archive's SHA-256 before
 installation. A missing release or variant selects the source build. A manifest

@@ -111,7 +111,7 @@
     "accent.primaryActive": {
       "dark": "#6fd8cd",
       "light": "#0f5f58",
-      "use": "Primary action while hovered or pressed"
+      "use": "Primary action, selected segment and lit switch while pressed"
     },
     "accent.onPrimary": {
       "dark": "#15191e",
@@ -419,7 +419,7 @@
       "graph.rayTracing": "#3a3a8c",
       "surface.input": "#000000",
       "surface.hover": "#26323a",
-      "surface.pressed": "#1c262c",
+      "surface.pressed": "#33424c",
       "scroll.thumb": "#9fb0b5",
       "scroll.thumbActive": "#d3dfe2"
     },
@@ -916,6 +916,13 @@
       "label": "Focus ring on a hovered surface",
       "foreground": "accent.primary",
       "background": "surface.hover",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Focus ring and checked edge on a pressed surface",
+      "foreground": "accent.primary",
+      "background": "surface.pressed",
       "minimum": 3,
       "highContrastMinimum": 4.5
     },

@@ -345,6 +345,21 @@ void ViewportStrip::projectGuides(const ViewportObjectInteraction& view,
     }
 }
 
+bool ViewportStrip::tryMakeUnprojection(const ViewportObjectInteraction& view,
+                                        ScreenUnprojection& outUnprojection) const
+{
+    const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
+    ScreenUnprojection unprojection;
+    if (TryMakeViewUnprojection(view.mWorldToClip, view.mCameraWorld, unprojection.View) == false ||
+        math::TryInverse(screenToWorld, unprojection.WorldToScreen) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    unprojection.ScreenOriginWorld = screenToWorld.Translation;
+    outUnprojection = unprojection;
+    return true;
+}
+
 void ViewportStrip::Build(const ViewportObjectInteraction& view, ViewportObjectOverlay& outOverlay) const
 {
     QList<QLineF> lines;
@@ -356,11 +371,9 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
 {
     if (mSelection.Mode == StripMode::Draw && mGuides.Strip != 0)
     {
-        const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
         mFramePixel = view.mFramePixel;
-        if (math::TryInverse(view.mWorldToClip * math::ToMatrix4(screenToWorld), mClipToScreen) ==
-                math::MathStatus::Success &&
-            TryGetScreenU(mClipToScreen, mFramePixel, positionPixel, mStartU) == true)
+        if (tryMakeUnprojection(view, mUnprojection) == true &&
+            TryGetScreenU(mUnprojection, mFramePixel, positionPixel, mStartU) == true)
         {
             mHandle = Handle::Draw;
             mDelta = 0;
@@ -422,12 +435,10 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
         {
             return true;
         }
-        const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
-        math::Matrix4 clipToScreen;
+        ScreenUnprojection unprojection;
         float64 u = 0;
-        if (math::TryInverse(view.mWorldToClip * math::ToMatrix4(screenToWorld), clipToScreen) ==
-                math::MathStatus::Success &&
-            TryGetScreenU(clipToScreen, view.mFramePixel, positionPixel, u) == true)
+        if (tryMakeUnprojection(view, unprojection) == true &&
+            TryGetScreenU(unprojection, view.mFramePixel, positionPixel, u) == true)
         {
             for (qsizetype index = 1; index < mGuides.Lines.size(); ++index)
             {
@@ -461,8 +472,8 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
     if (mGuides.IsContour == true)
     {
         mFramePixel = view.mFramePixel;
-        if (math::TryInverse(screenToClip, mClipToScreen) != math::MathStatus::Success ||
-            TryGetScreenPoint(mClipToScreen, mFramePixel, positionPixel, mStartLocal) == false)
+        if (tryMakeUnprojection(view, mUnprojection) == false ||
+            TryGetScreenPoint(mUnprojection, mFramePixel, positionPixel, mStartLocal) == false)
         {
             Cancel();
             return false;
@@ -499,7 +510,7 @@ void ViewportStrip::Move(QPointF positionPixel)
     if (mGuides.IsContour == true)
     {
         QPointF local;
-        if (TryGetScreenPoint(mClipToScreen, mFramePixel, positionPixel, local) == true)
+        if (TryGetScreenPoint(mUnprojection, mFramePixel, positionPixel, local) == true)
         {
             mDeltaLocal = local - mStartLocal;
         }
@@ -508,7 +519,7 @@ void ViewportStrip::Move(QPointF positionPixel)
     if (mHandle == Handle::Draw)
     {
         float64 u = 0;
-        if (TryGetScreenU(mClipToScreen, mFramePixel, positionPixel, u) == true)
+        if (TryGetScreenU(mUnprojection, mFramePixel, positionPixel, u) == true)
         {
             mDelta = u - mStartU;
         }

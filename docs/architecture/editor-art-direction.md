@@ -372,12 +372,21 @@ core roles; the file is authoritative.
 | Selection amber (viewport and graph canvas) | `#ffd25a` | `#ffd25a` |
 
 Hover and pressed feedback use their own surfaces, so the accent stays for
-keyboard focus, selection, the open tab and the primary action. Disabled text
+keyboard focus, selection, the open tab and the primary action. Holding any
+enabled button changes its fill before the release acts, including one that is
+already on: accent fills take `accent.primaryActive`, toolbar-style (ghost)
+buttons that are off take `accent.surface`, and the rest take
+`surface.pressed`. Disabled text
 has its own quieter token that still holds 3:1 on every surface, so a disabled
 command does not read as a label. The size tokens set the icon size (16, with
 20 for the main toolbars), the minimum height of fields and buttons (26), list
 and tree rows (22), and tab strips and dock headers (30); titles are semibold
 rather than bold.
+
+![Hovered and held editor buttons before and after they gained a held fill, in the dark, light and dark high-contrast appearances](../assets/editor/held-buttons.png)
+
+*Editor buttons with the pointer over them and while it holds them down. Before,
+a primary button and any button that was on looked the same in both rows.*
 
 The light appearance uses warm paper neutrals rather than mint-grey, while the
 mint/teal brand colours are unchanged. The viewport stays dark in both

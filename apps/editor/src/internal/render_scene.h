@@ -44,6 +44,7 @@ struct ViewDescription;
 namespace ludus::editor
 {
 class WorldDocument;
+class HumanCookSession;
 struct PreviewGroom;
 
 /// Where a World's render extraction comes from; one World has at most one source.
@@ -117,6 +118,15 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Skin, eye, mouth or hair of a Generated Human. The parts share the entity's Id; the mesh ID tells them apart.
+    bool IsHumanPart = false;
+    /// Whether Surface, not Tint, holds the authored material, and the mesh ID identifies the object.
+    [[nodiscard]] LUDUS_INLINE bool HasGeneratedSurface() const noexcept
+    {
+        return IsVoxelChunkMesh == true || IsHumanPart == true;
+    }
+    /// Palette index whose faces a voxel chunk mesh object draws; zero for every other object.
+    foundation::uint16 VoxelPalette = 0;
     /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
     /// every other view keep using the mesh.
     bool IsSprite = false;
@@ -280,6 +290,7 @@ struct PreviewVoxel final
 {
     QString Id;
     foundation::SharedPtr<const graphics::renderer::VoxelAsset> Asset;
+    QByteArray AssetSha256; ///< Digest of the asset file's bytes; empty for a grid edited since it was read.
     graphics::renderer::VoxelInstance Instance;
     foundation::uint64 Revision = 1;
 };
@@ -325,6 +336,18 @@ struct PreviewAnalyticSurface final
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
 };
 using TerrainMaterialCache = QHash<QString, TerrainMaterialLayers>;
+/// Cook caches of Generated Humans by entity, shared by successive extractions (internal/world_human_cook.h).
+using WorldHumanCache = QHash<QString, QSharedPointer<HumanCookSession>>;
+
+/// Read a bounded regular file inside a project folder.
+/// @param relative Project-relative path; parent folders and links are refused.
+/// @param outBytes Replaced on success.
+/// @param outError Names the file and what is wrong with it.
+[[nodiscard]] bool ReadProjectAsset(const QString& projectRoot,
+                                    const QString& relative,
+                                    QByteArray& outBytes,
+                                    QString& outError,
+                                    foundation::int64 maximumBytes);
 
 // Private extraction adapter: project bindings name existing World properties.
 // Load validates every file before replacing output; no game code is executed.
@@ -436,6 +459,8 @@ struct RenderScene final
     QHash<QString, QList<QList<foundation::math::Vector3>>> TerrainWaterLines;
     /// Cooked foliage by terrain entity, for the Paint Foliage dock and the next incremental cook.
     WorldFoliageCache Foliage;
+    /// Cook caches of the Generated Humans in this scene, for the next extraction.
+    WorldHumanCache Humans;
     /// Foliage page sets and the parts drawn from them, after every object.
     QVector<PreviewFoliageSet> FoliageSets;
     QVector<PreviewFoliagePart> FoliageParts;
@@ -482,7 +507,8 @@ struct RenderScene final
                                    QString& outError,
                                    bool shouldComposeLighting = true,
                                    const TerrainMaterialCache& previousMaterials = {},
-                                   const WorldFoliageCache& previousFoliage = {});
+                                   const WorldFoliageCache& previousFoliage = {},
+                                   const WorldHumanCache& previousHumans = {});
     /// Derive a private capture scene omitting one mesh instance by editor ID. Geometry and material bindings
     /// for the other objects and the original World are preserved. Failure leaves outScene unchanged.
     [[nodiscard]] bool TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const;

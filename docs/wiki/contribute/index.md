@@ -32,7 +32,7 @@ They are the next committed milestone that the rules below refer to.
 | Outcome | Why it matters | First step | What proves it |
 | --- | --- | --- | --- |
 | **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
-| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | One complete run on a physical GPU passes the quality checks. | A second, independent run settles the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier opacity timings disagreed. | Both layouts passed the quality checks on an Apple M5. | [Independent runs and offline replay](../../architecture/renderer-systems.md#opacity-layout-decision) ruled out claiming a speedup and settled the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that
@@ -81,6 +81,29 @@ value. Additions follow the table and can wait until an outcome needs them.
 This adapts "Prioritize enablers and blockers" in the
 [Linear Method](https://linear.app/method/prioritize-enablers-and-blockers), with
 thanks to Linear. Ludus adds the check from a clean start.
+
+#### Scope a card so it can finish
+
+Give each card one result that the person doing it can deliver and check. Put
+the smallest version that someone can use first. If the work has no smaller
+useful version, split it into stages, each with its own result, and order them
+with **Blocked by**. There is no fixed time limit.
+
+Do not make a finished feature wait for a trial with other people, such as a
+first-time author, a timed reviewer or an observed player. Put the trial in its
+own card with its question, who it needs and how many, and link the two. Rank it
+by the decision it informs. Close the feature when its other acceptance is met,
+and say there that the trial has not run, so nobody reads the closed card as proof
+that people can use it. When the trial is the result, as in
+[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656), it is already
+its own card.
+
+This adapts "Scope projects down" in the
+[Linear Method](https://linear.app/method/scope-projects), with thanks to Linear.
+Linear suggests one to three weeks for one to three people. On 2026-12-30, 695 of
+760 completed Ludus issues had closed within three weeks of the first merged pull
+request that named them. Of the 49 in **In Validation** that had taken longer, 15
+were waiting at least partly for people to try them.
 
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.

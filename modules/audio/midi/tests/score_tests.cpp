@@ -1,4 +1,5 @@
 #include "midi_fixture.h"
+#include "score_fixture.h"
 
 #include <ludus/audio/midi/score.h>
 #include <ludus/foundation/base/borrowed_view.hpp>
@@ -15,56 +16,6 @@ namespace
 using namespace ludus::audio::midi;
 using namespace ludus::foundation;
 using namespace midi_fixture;
-using Bytes = Array<uint8>;
-
-void Append(Bytes& inoutBytes, std::initializer_list<uint8> values)
-{
-    inoutBytes.AddRange({values.begin(), values.size()});
-}
-
-void AppendVariable(Bytes& inoutBytes, uint32 value)
-{
-    if (value >= 128)
-    {
-        AppendVariable(inoutBytes, value >> 7);
-        inoutBytes.GetLast() |= 128;
-    }
-    inoutBytes.Add(static_cast<uint8>(value & 127));
-}
-
-void AppendTrack(Bytes& inoutFile, const Bytes& track)
-{
-    const usize length = track.GetSize();
-    Append(inoutFile,
-           {'M',
-            'T',
-            'r',
-            'k',
-            static_cast<uint8>(length >> 24),
-            static_cast<uint8>(length >> 16),
-            static_cast<uint8>(length >> 8),
-            static_cast<uint8>(length)});
-    inoutFile.AddRange(track);
-}
-
-Bytes MakeFile(const Bytes& track, uint16 division = 480)
-{
-    Bytes file;
-    Append(
-        file,
-        {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, static_cast<uint8>(division >> 8), static_cast<uint8>(division)});
-    AppendTrack(file, track);
-    return file;
-}
-
-Bytes MakeTrack(std::initializer_list<uint8> events)
-{
-    Bytes track;
-    Append(track, events);
-    Append(track, {0, 0xff, 0x2f, 0});
-    return track;
-}
-
 Bytes MakeTracks(uint8 count, const Bytes& other)
 {
     Bytes file = MakeFile(MakeTrack({0, 0x91, 64, 100}));

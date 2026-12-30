@@ -85,9 +85,23 @@ try {
     } else {
       await page.locator('#pause').click();
       await page.waitForFunction(() => document.getElementById('status').dataset.state === 'paused');
+      const frames = () => page.locator('#status').evaluate(status => Number(status.dataset.frames));
+      const pausedFrames = await frames();
       const frozen = await shot(page, name + '-paused');
       await page.waitForTimeout(350);
       assert.deepEqual((await shot(page, name + '-still-paused')).pixel, frozen.pixel);
+      assert.equal(await frames(), pausedFrames, name + ' kept presenting while paused');
+
+      // A new backing size needs a fresh copy of the paused image, then presentation should stop again.
+      await page.setViewportSize({width: 800, height: 600});
+      await page.waitForFunction(before => {
+        const status = document.getElementById('status');
+        return status.dataset.state === 'paused' && Number(status.dataset.frames) > before;
+      }, pausedFrames);
+      const resizedFrames = await frames();
+      await page.waitForTimeout(350);
+      assert.deepEqual((await shot(page, name + '-resized-paused')).pixel, frozen.pixel);
+      assert.equal(await frames(), resizedFrames, name + ' kept presenting after resize');
       await page.locator('#pause').click();
       await page.waitForFunction(() => document.getElementById('status').dataset.state === 'playing');
       if (sample === 'scripted-game') {

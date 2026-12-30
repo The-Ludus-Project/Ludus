@@ -152,6 +152,9 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
                 mPendingPlatformDetails.clear();
                 Q_EMIT PlatformsChangeFinished(isSuccessful, text.isEmpty() == true ? State_.Result.Message : text);
             }
+            const bool shouldOfferReleaseEngine = mPackageJob != 0 && State_.Result.Kind == Outcome::Failed &&
+                                                  State_.Result.Code == ResultCode::ReleaseEngineMissing;
+            mPackageJob = 0;
             const bool prompt = PendingDebuggerPrompt_;
             PendingDebuggerPrompt_ = false;
             const bool shouldPromptWorldGraph = mShouldPromptWorldGraph;
@@ -160,6 +163,10 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
             if (shouldPromptWorldGraph == true && State_.Result.Code == ResultCode::GraphUnavailable)
             {
                 Q_EMIT WorldGraphUnavailable(mWorldTracePath, mPlayWorldGraph, State_.Result.Message);
+            }
+            if (shouldOfferReleaseEngine == true)
+            {
+                Q_EMIT ReleaseEngineOffered(mPackageProfile, mPackageVersion);
             }
             // A failed repair offers the move only when the project's pin check caused the failure.
             if (ciPinOffer.has_value() == true &&
@@ -769,7 +776,10 @@ void EditorController::ChangePlatforms(const QStringList& platforms)
     Q_EMIT PlatformsChangeFinished(false, State_.Result.Message);
 }
 
-void EditorController::PackageRelease(const QString& profile, const QString& version, const QString& sdk)
+void EditorController::PackageRelease(const QString& profile,
+                                      const QString& version,
+                                      const QString& sdk,
+                                      bool shouldPrepareEngine)
 {
     if (Caps().CanPackage == false)
     {
@@ -779,9 +789,16 @@ void EditorController::PackageRelease(const QString& profile, const QString& ver
     options.ReleaseProfile = profile;
     options.ReleaseVersion = version;
     options.ReleaseSdk = sdk;
+    options.PrepareEngine = shouldPrepareEngine;
     options.EditorExecutable = Tooling_.EditorExecutablePath.isEmpty() == true ? QCoreApplication::applicationFilePath()
                                                                                : Tooling_.EditorExecutablePath;
     StartJob(ActionKind::Package, ToolOperation::Package, options);
+    if (State_.ActiveAction == ActionKind::Package && State_.ActiveJob != 0)
+    {
+        mPackageJob = State_.ActiveJob;
+        mPackageProfile = profile;
+        mPackageVersion = version;
+    }
 }
 
 void EditorController::Stop()

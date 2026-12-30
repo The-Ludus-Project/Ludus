@@ -260,6 +260,7 @@ RayPathOverlay RayPathInspection::BuildOverlay(const math::Aabb3* sceneBoundsOrN
     const RayPathCapture& capture = mPreview->GetRayPathCapture();
     RayPathCamera camera;
     camera.WorldToClip = mPreview->GetRayPathFreeze().View.WorldToClip;
+    camera.CameraPositionWorld = mPreview->GetRayPathFreeze().View.CameraPosition;
     camera.LaunchExtent = capture.GetLaunchExtent();
     camera.PixelX = capture.GetPixelX();
     camera.PixelY = capture.GetPixelY();

@@ -3023,8 +3023,10 @@ TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 
                               QSize(WINDOW_WIDTH_QHD, WINDOW_HEIGHT_QHD)})
     {
         INFO("window " << size.width() << "x" << size.height());
-        window.resize(size);
+        // Windows holds a resizable window within the desktop, which is smaller than these sizes on a CI runner.
+        window.setFixedSize(size);
         Settle();
+        REQUIRE(window.size() == size);
         if (screenshotDirectory.isEmpty() == false)
         {
             REQUIRE(QDir().mkpath(screenshotDirectory) == true);
@@ -3034,6 +3036,20 @@ TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 
                           .filePath(QStringLiteral("shell-toolbars-%1x%2.png").arg(size.width()).arg(size.height()))) ==
                   true);
         }
+        QString row = QStringLiteral("window is %1 wide;").arg(window.width());
+        for (const QToolBar* toolbar : window.findChildren<QToolBar*>(Qt::FindDirectChildrenOnly))
+        {
+            if (toolbar->isVisible() == true)
+            {
+                row += QStringLiteral(" %1 at %2,%3 is %4 wide and wants %5;")
+                           .arg(toolbar->objectName())
+                           .arg(toolbar->x())
+                           .arg(toolbar->y())
+                           .arg(toolbar->width())
+                           .arg(toolbar->sizeHint().width());
+            }
+        }
+        INFO(row.toStdString());
         QList<QRect> placed;
         for (const char* name : {"standardToolbar", "gameToolbar", "renderGraphToolbar", "sessionToolbar"})
         {

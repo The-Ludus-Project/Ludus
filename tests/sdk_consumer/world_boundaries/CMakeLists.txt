@@ -31,9 +31,19 @@ target_link_libraries(ludus_sdk_world_boundaries PRIVATE Ludus::GraphicsRenderer
 ludus_compile_renderer_shaders(TARGET ludus_sdk_world_boundaries SHADERS renderer_composite)
 ludus_compile_render_graph(TARGET ludus_sdk_world_boundaries NAME world_boundaries
     MANIFEST "${graph}/main.lushader.json" RUNTIME_PACKAGE)
+set(contours "${CMAKE_CURRENT_BINARY_DIR}/contours")
+configure_file(contours.lurender.json "${contours}/main.lurender.json" COPYONLY)
+configure_file(main.lushader.json.in "${contours}/main.lushader.json" @ONLY)
+foreach(shader color.lusl depth.lusl geometry.lusl)
+    configure_file("${fixtures}/rg2/planar_mask/main_shaders/${shader}" "${contours}/main_shaders/${shader}" COPYONLY)
+endforeach()
+configure_file(main_shaders/contour_probe.lusl "${contours}/main_shaders/boundary_probe.lusl" COPYONLY)
+configure_file(main_shaders/contour_probe.luslh "${contours}/main_shaders/contour_probe.luslh" COPYONLY)
+ludus_compile_render_graph(TARGET ludus_sdk_world_boundaries NAME world_contours
+    MANIFEST "${contours}/main.lushader.json" RUNTIME_PACKAGE)
 # The renderer SDK jobs select ray_storage tests by name.
 add_test(NAME ludus_sdk_ray_storage_world_boundaries COMMAND ludus_sdk_world_boundaries
-    "${world_boundaries_RUNTIME_PACKAGE}")
+    "${world_boundaries_RUNTIME_PACKAGE}" "${world_contours_RUNTIME_PACKAGE}")
 # A machine without a graphics adapter skips with 77.
 set_tests_properties(ludus_sdk_ray_storage_world_boundaries PROPERTIES
     LABELS "renderer;gpu" TIMEOUT 210 SKIP_RETURN_CODE 77)

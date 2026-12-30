@@ -121,7 +121,8 @@ bool PlayerScene::SampleLightFlicker(float64 simulationSeconds) noexcept
 gameplay::traversal::WalkingController::StartStatus
 StartWalking(const PlayableSnapshot& snapshot,
              const PlayerSpawn& spawn,
-             gameplay::traversal::WalkingController& outController) noexcept
+             gameplay::traversal::WalkingController& outController,
+             BorrowedView<const gameplay::traversal::StaticColliderInstance> additional) noexcept
 {
     Array<gameplay::traversal::StaticColliderInstance> instances;
     for (const usize index : snapshot.ColliderObjects)
@@ -158,6 +159,10 @@ StartWalking(const PlayableSnapshot& snapshot,
         {
             return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;
         }
+    }
+    if (instances.TryAddRange(additional) == false)
+    {
+        return gameplay::traversal::WalkingController::StartStatus::GeometryUnavailable;
     }
     return outController.Start(instances.AsView(), spawn.Pose.Position);
 }

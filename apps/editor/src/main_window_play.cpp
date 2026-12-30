@@ -149,6 +149,7 @@ QString DescribeCollisionProblem(gameplay::traversal::WalkingController::StartSt
         case StartStatus::NoGeometry:
         case StartStatus::GeometryUnavailable:
         case StartStatus::SpawnObstructed:
+        case StartStatus::BodyObstructed:
             break;
     }
     return QStringLiteral("The World's collision geometry cannot be prepared. Remove Static Collider from unneeded "

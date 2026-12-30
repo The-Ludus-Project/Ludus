@@ -1,6 +1,6 @@
 # Rendering research and authoring in the Ludus Editor
 
-**Proposed Editor workflows** · [Design and implementation issues](https://github.com/The-Ludus-Project/Ludus/issues/3693)
+[Initial workflows #3693](https://github.com/The-Ludus-Project/Ludus/issues/3693) · [Proposed Stage 2 exercise](#follow-a-stage-2-binding-from-the-world-to-lusl)
 
 A geometry author adds a sphere. A transport researcher wants to rerun an
 unchanged tracer on it. A technical artist wants to know why its reflection
@@ -9,8 +9,8 @@ same graph connection and inspect the implementation that produced the
 displayed frame.
 
 This page defines that collaboration. **Today** links to delivered controls.
-**Proposed** describes the additions to qualify, including the Algorithm
-Library and Experiment Editor. The [composition design](rendering-algorithms.md)
+**Proposed** describes additions beyond the delivered controls.
+The [composition design](rendering-algorithms.md)
 owns resolution and [scene queries](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
 own mixed intersections. A persona describes a task. People can move between
 tasks without changing projects, permissions or editing modes.
@@ -176,9 +176,9 @@ diffraction terms. An empty **published** selection measures the direct
 path alone. A missing mapping produces `QueryFailure`. Check the tag,
 shape, mapping and admitted count before interpreting the result.
 
-The shader matches each row to a unique scene half-plane by its exact
-origin and its two unit directions (Euclidean tolerance 0.00001 for
-independent binary32 normalizations). The scene owns endpoint exclusions.
+The shader matches each row to a unique scene half-plane by its
+origin (within 1 µm) and its two unit directions (Euclidean tolerance
+0.00001 for independent binary32 normalizations). The scene owns endpoint exclusions.
 Duplicate, stale or ambiguous rows fail the measurement. Keep distinct
 rigid frames. The three vectors cannot disambiguate coincident frames.
 The four-edge limit includes unselected screens. The estimator evaluates
@@ -490,8 +490,7 @@ construction active. Four independent opaque half-planes close the openings.
 ### Send the double slit from CSG to LUSL
 
 The [boundary provider](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
-supplies the records of this section. The field estimator at its end is
-**proposed**, and [#4218](https://github.com/The-Ludus-Project/Ludus/issues/4218) qualifies the whole example.
+supplies one record per surviving line to the Virtual detector graph.
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
 Never add the four lines as independent half-plane blockers.
@@ -502,24 +501,33 @@ Plane − Array(Strip) → Screen ──→ scene visibility ──────�
                              Source + Sensor ─────────────────────┴→ Measure
 ```
 
+Stage the editable graph from the checkout in a fresh directory. Use
+`metal` in place of `spirv` on macOS. Copy the **contents** of
+`out/slits` into a new graph package in the project and open
+`main.lurender.json`. Keep the original Virtual detector template for
+comparisons without World Data.
+
+```sh
+python3 tests/sdk_consumer/external_inputs/prepare_slits.py out/slits \
+  modules/graphics/renderer/render_graphs/virtual_detector spirv
+```
+
 1. In **Project → Components → New Tag Component** create
    `DiffractionGeometry`. Attach it to the **Screen** root. Leave the
    cutter and its copies untagged. For the three-primitive alternative,
    tag both exterior half-planes and the opaque strip instead.
-2. In the graph package reuse `main_shaders/knife_edge.luslh`. If starting
-   here, choose [New Shared Shader File](../development/render-graph-authoring.md#create-a-shared-shader-file)
-   and declare `KnifeEdgeData` with the three `float32x3` fields below
-   in order. Keep the same declaration for all constructions.
-3. From the canvas menu choose **World Data → New World Data…**. Name the array
-   `DiffractionEdges`. In **Selection** match the **Analytic Surface** component
-   with the tag `DiffractionGeometry`. Under **Extraction** choose **Evaluated
-   Geometry → Enumerate Boundaries**, transform to **World** space and add the
-   condition **Domain** equal to 1, an infinite line. Require full coverage for
-   the control. An unsupported shape produces a diagnostic instead of vanishing
-   from the result.
-4. In **Output Layout** choose `KnifeEdgeData` under **Array of**.
-   In **Mapping** drag from the extracted **Boundary** element. The
-   Transform on the root cannot supply four different edge positions.
+2. In **Default** follow the wire from `diffractionEdges.buffer` to
+   `measure.diffractionEdges`. The package exposes **Measure** on the
+   canvas and supplies eight slots of type `KnifeEdgeData` from
+   `main_shaders/records.luslh`. Open the World Data mapping from the
+   buffer's context menu. The saved input is `VirtualDetector/diffractionEdges`.
+3. In **Selection** choose **Analytic Surface** with the tag
+   `DiffractionGeometry`. Under **Extraction** choose **Evaluated
+   Geometry → Enumerate Boundaries**, transform to **World** space and add
+   **Domain** equal to 1 for infinite lines. Require full coverage for
+   the control.
+4. In **Mapping** drag the three fields from **Boundary**. The root's
+   Transform alone cannot supply four different positions.
 
 | Record field | Source | Meaning |
 | --- | --- | --- |
@@ -538,83 +546,49 @@ unrotated centred array inspect the following rows in local X order.
 | 2 | Right, lower X | (+0.08, 0, 0) | (0, 1, 0) | (−1, 0, 0) |
 | 3 | Right, upper X | (+0.12, 0, 0) | (0, 1, 0) | (+1, 0, 0) |
 
+![Mapping preview before Apply, with the three World-space fields and four signed rows from one Screen.](../assets/editor/slit-boundaries.png)
+
 Pick rows 1 and 2. Their arrows point **into the same opaque strip**.
 With three tagged primitives expect 1 + 2 + 1 lines. Compare by physical
 position and orientation since source order and ownership can differ.
 
 #### Check the shader binding before measuring
 
-Apply and save. Connect the array to the read-only `diffractionEdges` port
-of a scene compute pass named `Measure`. Bind the light and passive plane
-as single inputs and connect the scene with its analytic visibility provider.
-Use [Shader API → Add Buffer Access](../development/render-graph-authoring.md#access-an-ordered-buffer-by-port-name)
-if the callback lacks `MeasureResources resources` and the generated
-`graph_resources.luslh` include. `GetActiveCount()` reports
-populated rows. `GetCount()` reports allocated capacity.
-
-For a temporary pixel dispatch at least five columns wide, compile this
-LUSL callback body. Read raw floating-point output before display conversion.
-
-```c
-uint32 row = launch.PositionPixel.x;
-if (row >= resources.DiffractionEdges.GetActiveCount())
-{
-    return float32x3(0.0);
-}
-KnifeEdgeData edge = resources.DiffractionEdges.Load(row);
-return float32x3(edge.OriginWorld.x, edge.DirectionWorld.y, edge.CoveredDirectionWorld.x);
-```
-
-Expect the first four columns to contain the signed X coordinates, a
-middle channel of 1 and signs −1, +1, −1, +1. Column five is zero even
-with spare capacity. A clamped display cannot verify negative values.
+Apply and save the mapping, graph and World. Reopen them and inspect the
+same four lines. With no Virtual Detector present, `main_shaders/measure.lusl`
+writes a diagnostic to the raw **Samples** buffer. Read its first three
+words as floats before display conversion. The columns hold the X origin,
+Y tangent and X occupied side from the table. Column five and the remaining
+spares are zero. The first two header words report
+`DiffractionEdges.GetActiveCount()` (4) and `GetCount()` (8). Restore the
+sensor for measurement.
 
 #### Accumulate one field per physical sample
 
-Switch to one work item per sensor sample. The proposed LUSL fragment
-below uses FoundationMath complex arithmetic. `directField` is the
-already checked relative direct field for this sample. The example
-project helper `TryEvaluateEdge` and failure path `UnresolvedSample`
-describe the measurement contract, not existing Shader API calls.
+`TrySelectDetectorKnife` resolves each active row to a unique oriented
+line in the frozen visibility scene. Mapping applies the screen and
+entity transforms in sequence, while visibility composes them first.
+Allow up to 1 µm of origin rounding and 0.00001 per unit axis in
+Euclidean distance. Two candidates within these tolerances are ambiguous,
+even if one matches exactly. A compacted row number cannot
+identify its owner. The SDK checks entity and boundary keys against the
+same generation before publishing. A missing provider, ambiguous match,
+duplicate line or failed visibility query makes a measurement unresolved.
 
-```c
-Complex32 field = directField;
-uint32 count = resources.DiffractionEdges.GetActiveCount();
-for (uint32 i = 0; i < count; ++i)
-{
-    KnifeEdgeData edge = resources.DiffractionEdges.Load(i);
-    Complex32 contribution;
-    if (TryEvaluateEdge(scene           = scene,
-                        sample          = sample,
-                        resources       = resources,
-                        row             = i,
-                        edge            = edge,
-                        queries         <=> queries,
-                        outContribution => contribution) == false)
-    {
-        return UnresolvedSample();
-    }
-    field = AddComplex32(field, contribution);
-}
-float32 relativePower = ComputeComplexSquaredMagnitude32(field);
-```
-
-Here `sample` holds the source and detector point and `queries` tracks
-the scene query budget. Resolve each row's checked owner in the same
-scene generation. Evaluate
-the stationary point and test both legs through the complete scene,
-excluding only the owned endpoint contact. A proved blocked path has zero
-contribution. A stale owner or failed query makes the sample unresolved.
-Keep the direct term once even with zero candidates. Store the complex
-field and relative power, then average **power** over a cell's footprint.
-At the centre of the double slit the direct term is zero. The measured
-power can still be positive.
+`MeasureSelectedDetectorPoint` tests the direct path against the entire
+screen, even for an empty selection. It adds this field once and tests
+both legs of every selected stationary path, excluding only its owned
+endpoint. A blocked leg contributes zero. At the centre of the double
+slit the direct path is blocked but diffraction still reaches the sensor.
+The graph applies the detector response and resolves the **power** of
+each complex sum over the footprint. Averaging the complex fields first
+would change the result.
 
 ### Animate, inspect and recover
 
-The following measurement and animation comparisons are qualification
-targets. The viewport edits and inspects the geometry independently of
-the graph's measurement limits.
+The eight-slot mapping can describe six lines. The detector accepts at
+most four and reports `EdgeCapacity` for six. Reduce the count to two
+to resume measurement.
 
 - Change **Count** to 1, 2 and then 3 with the pitch fixed. Expect 2, 4
   and 6 lines for disjoint openings. Count 1 retains the current 40 mm
@@ -634,16 +608,104 @@ the graph's measurement limits.
   accumulation. Use the [bench comparison](#compare-utd-experiments) to
   separate direct visibility from coherent power.
 
+#### Reproduce the mapped slit comparison
+
+For a standalone SDK build, copy the following fixtures to an empty
+directory outside the checkout. Preserve their paths. This includes
+the same independent point-source integrals as the plain diffraction
+Worlds. Neither the plain Worlds nor the knife example needs the mapped
+slit graph.
+
+```sh
+mkdir -p "$EXAMPLE"
+cp -R --parents tests/sdk_consumer/{external_inputs,world_records,rg2/native_edge_table} \
+  tests/sdk_consumer/{planar_screen_fixture.h,slit_world.hpp} \
+  modules/graphics/renderer/tests/{wave_screens_reference,wave_half_plane_point_reference,wave_fresnel_reference}.h \
+  "$EXAMPLE"
+cd "$EXAMPLE"
+cmake -S tests/sdk_consumer/external_inputs -B build -G Ninja \
+  -DCMAKE_PREFIX_PATH="$SDK;$DEPS" -DLUDUS_SLANG_COMPILER="$SLANGC" \
+  -DLUDUS_SPIRV_VALIDATOR="$SPIRV_VAL"
+cmake --build build --target ludus_sdk_slits
+ctest --test-dir build -V -R ludus_sdk_ray_storage_slits
+build/ludus_sdk_slits "$PWD/build/ludus-graphs/ludus_sdk_slits/slits/slits.lurgrt" --profile >slits.log
+python3 tests/sdk_consumer/external_inputs/plot_slits.py slits.log mapped-slits.png
+```
+
+The copy command uses Bash and GNU `cp`. On macOS preserve the same tree
+and supply `-DLUDUS_SPIRV_CROSS="$SPIRV_CROSS"` in place of the validator.
+The plot needs Matplotlib. The Editor regression is `[slit-detector]`
+in `ludus_editor_tests`. Set `LUDUS_WORLD_DATA_SCREENSHOTS` to an existing
+directory to capture the mapping and the graph viewport.
+
+The SDK reads 161 cell centres across 0.8 m at y = 0, z = −1 m.
+The clear bands end at ±75 mm for the single slit and span 240 to
+360 mm on either side for the double slit. These are projected edges,
+not power thresholds. The camera has no role in the cell coordinates.
+Compare the centre with the 65 × 33 Editor window at the same position.
+The Editor graph viewport below looks along −Z from between the screen
+and sensor. White represents a relative power of 1.5 before tone mapping.
+Use the raw records for comparisons.
+
+![Double-slit detector in the Editor graph viewport, showing two bright bands and weaker fringes in the geometrical shadow.](../assets/editor/slit-viewport.png)
+
+![Measured power for one and two openings. Shading marks clear direct paths. The coherent calculation follows the detector, while the incoherent control misses the fringes.](../assets/editor/mapped-slits.png)
+
+For each position require the same status, direct visibility, blocked
+path and omission flags as the CPU. Allow 1 µm in position, 0.0015
+absolute complex distance for the total and diffracted fields and
+0.004 absolute relative-power difference. These bounds allow float32
+path and transition rounding against binary64. Above amplitude 0.05,
+check the wrapped phase difference within 0.031 radians, consistent
+with that complex error. Near a null use complex distance alone.
+
+The independent check integrates each half-plane solution and combines
+the fields under the same single-diffraction model. It runs every eighth
+column or every column with `--profile`. The negative control drops
+interference and must miss by more than 0.1 somewhere on each row.
+On Intel UHD 620 Vulkan the largest absolute power differences from the
+independent calculation were 0.000227 and 0.000096 respectively. At the
+double-slit centre the measured relative power was 0.060956, compared
+with 0.018813 without interference.
+
+The off-axis case moves the source to (0.03, 0.05, 0.5) m and takes
+2 × 2 midpoint powers per footprint. A separate 5 mm radius sphere
+halfway to the leftmost edge removes that contribution at the centre.
+A spare invocation with an exhausted visibility budget checks
+`QueryFailure` outside the resolved samples. During animation the log
+reports publication latency in nanoseconds and resident World Data
+buffer bytes. These figures include the deliberately delayed visibility
+input and exclude the graph’s own sample and cell buffers. One Intel UHD 620
+run retained at most 1,200 bytes. The held publication took 14.26 ms
+and the other publications took 0.09 to 4.95 ms. These timings depend
+on the host load.
+
 ## Send a rectangular aperture from CSG to LUSL
 
-The Editor and installed analytic provider support the opening and
-[direct visibility](scene-source-format.md#rectangular-aperture-controls).
-The two World Data projections below are proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
-Use a plane minus a rectangle for a zero-thickness screen with one closed
-opening. The screen answers visibility queries. Two World Data nodes
-project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
-into independent read-only inputs. This walkthrough checks the geometry
-and binding before choosing a finite diffraction model.
+Use the [saved aperture example](https://github.com/The-Ludus-Project/Ludus/tree/develop/tests/sdk_consumer/world_boundaries)
+to check geometry, shader bindings and [direct visibility](scene-source-format.md#rectangular-aperture-controls)
+before choosing a finite diffraction model. **Measure** writes raw vectors and
+ray results. Its output has no wavelength-dependent field or power.
+
+Create a fresh project with the native Editor. Close the project. From the
+engine source root run the following command, replacing the path with the
+project directory. Use `spirv` for Vulkan and `metal` for Metal.
+
+```bash
+python3 tests/sdk_consumer/world_boundaries/prepare_aperture.py /path/to/project metal
+```
+
+Reopen the project, open `aperture.world.json`, then open
+`graphs/room/main.lurender.json` in Renderer. Choose **Build & Preview**.
+The two Buffer nodes use the mappings in `ludus.world-data.json`.
+Open each node's **Edit World Data** action to inspect its active rows.
+Both modes install the `DiffractionGeometry` tag in `authoring/world.tags.json`.
+The script refuses to replace existing tags, a saved aperture, World Data or
+a `graphs/room` package.
+
+To build the example yourself, use another fresh project and add `--blank`
+to the command. This supplies the pass, its unconnected read-only ports,
+the shared shader declarations and the display pass. Follow the steps below.
 
 ### Cut the opening in the viewport
 
@@ -655,8 +717,10 @@ and binding before choosing a finite diffraction model.
    and both angles at zero. The rectangle stays in screen coordinates.
 3. Choose **Inspect boundaries**. Expect one loop with four sides and
    four selectable corners. Pick A to identify its incident sides.
-   Only the evaluated screen blocks light. For the proposed projections,
-   apply the `DiffractionGeometry` tag only to **Screen**.
+   Name the root **Screen** and attach the project tag `DiffractionGeometry`
+   only to it. Save as `aperture.world.json`. Check that the point light is
+   at (0, 0, 0.5) m, the screen lies at z = 0 and the 0.8 m square Virtual
+   Detector is centred at (0, 0, −1) m. Only the evaluated screen blocks light.
 
 ```text
               +Y
@@ -670,53 +734,41 @@ and binding before choosing a finite diffraction model.
 
 ### Map two arrays on the canvas
 
-Create a graph with a scene compute pass named **Measure**. In **Code →
-Source → New Shared Shader File** create `main_shaders/diffraction_geometry.luslh`
-and include it in the pass. The layouts are project choices. The graph
-reflects the fields and stride from these declarations.
+Open the graph and hide Properties. The Editor reflects both project
+structs from `main_shaders/contour_probe.luslh`. Each node uses the same
+[evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings).
 
-```c
-#pragma once
+1. Right-click empty canvas space and choose **World Data → New World Data**.
+   Name the declaration `edges`. Set **Selection** to **Analytic Surface**,
+   **Required tag** to `DiffractionGeometry` and **State** to **Enabled**.
+2. In **Extraction** choose **Planar Contours · Enumerate Boundaries → Finite Segment**.
+   Keep **World** and **Complete**. This operation already selects the
+   finite domain. In **Output Layout**, select `FiniteEdgeData` and capacity 12.
+3. In **Mapping**, drag each Element field to its destination below. Check
+   **Matched sources 1 → Extracted elements 4 → Active records 4**. Apply.
+   Connect `edges.buffer` to `Measure.edges`.
+4. Create `corners` the same way. Choose **Planar Contours · Enumerate Corners → Corner**,
+   `CornerData` and capacity 8. Apply and connect `corners.buffer` to
+   `Measure.corners`. Save World Data and the graph, close and reopen.
+   Build the graph and inspect the two admitted counts. Use **Locate Source**
+   on a row to find the owning screen and element key.
 
-struct FiniteEdgeData
-{
-    float32x3 BeginWorld;
-    float32x3 EndWorld;
-    float32x3 CoveredDirectionWorld;
-};
+| Input | Shader field | Element field | Units |
+| --- | --- | --- | --- |
+| edges | `BeginWorld` | `Begin` | m |
+| edges | `EndWorld` | `End` | m |
+| edges | `CoveredDirectionWorld` | `CoveredDirection` | unit vector |
+| corners | `PositionWorld` | `Position` | m |
+| corners | `FirstDirectionWorld` | `FirstDirection` | unit vector |
+| corners | `SecondDirectionWorld` | `SecondDirection` | unit vector |
+| corners | `NormalWorld` | `SurfaceNormal` | unit vector |
 
-struct CornerData
-{
-    float32x3 PositionWorld;
-    float32x3 FirstDirectionWorld;
-    float32x3 SecondDirectionWorld;
-    float32x3 NormalWorld;
-};
-```
+![Two World Data buffers connect to the edges and corners ports of Measure with Properties hidden](../assets/editor/aperture-canvas.png)
 
-1. From the canvas menu choose **World Data → New World Data…**. Name it `DiffractionEdges`.
-   Select enabled geometry tagged `DiffractionGeometry`. Set **Extraction**
-   to **Evaluated Geometry → Enumerate Boundaries**, space to **World**
-   and filter to **Finite Segment**. In **Output Layout → From shader
-   struct**, choose `FiniteEdgeData`. Map the three fields below.
-2. Duplicate the node as a new World Data definition named
-   `DiffractionCorners`. Keep the selection and space. Change extraction
-   to **Enumerate Corners**, clear the segment filter, select `CornerData`
-   and replace the mapping. Keep **World → Inputs Changed** on both.
-3. Choose **Preview Records** on each. Expect one matched entity, four
-   extracted elements and four active rows per node. Use **Locate** to
-   compare a row with the viewport. Both nodes
-   [share one topology revision](render-graph-authoring.md#publish-related-projections-together).
-
-| Output | Destination | Extracted property |
-| --- | --- | --- |
-| Edges | `BeginWorld` | `Boundary.BeginWorld` |
-| Edges | `EndWorld` | `Boundary.EndWorld` |
-| Edges | `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` |
-| Corners | `PositionWorld` | `Corner.PositionWorld` |
-| Corners | `FirstDirectionWorld` | `Corner.FirstDirectionWorld` |
-| Corners | `SecondDirectionWorld` | `Corner.SecondDirectionWorld` |
-| Corners | `NormalWorld` | `Corner.SurfaceNormalWorld` |
+Follow the two wires into **Measure**. Inspect the [edge mapping and four rows](../assets/editor/aperture-edges.png)
+and the [corner mapping and four rows](../assets/editor/aperture-corners.png).
+The 48-byte edge records occupy 192 bytes. The 64-byte corner records occupy
+256 bytes. A change in one active count does not change the other.
 
 Read this table by **feature identity**. Each side ends at the next
 vertex, wrapping D back to A. Positions are in metres. Every corner
@@ -731,64 +783,57 @@ normal is +Z. Both corner directions point away from the vertex.
 
 ### Inspect the LUSL loads
 
-Connect the arrays to the read-only `diffractionEdges` and
-`diffractionCorners` ports of **Measure**. Connect the scene, source
-and sensor separately. Use **Shader API → Add Buffer Access** for each
-port to obtain `MeasureResources resources` and the generated
-`graph_resources.luslh` binding. Apply, save and reopen.
+Compare `Main/probe` before display conversion with the
+[raw Metal output](../development/evidence/rectangular-aperture-metal.txt). Each of 64 records holds
+nine `uint32x4` vectors. `Counts` is (active edges, edge capacity, active
+corners, corner capacity), initially **(4, 12, 4, 8)**. Interpret the first
+three words of `Begin`, `End`, `Covered`, `Position`, `First`, `Second` and
+`Normal` as signed float32 values. The last words of `Begin` and `End`
+are visibility results 1 and 0 at 1 mm into the covered and open sides
+of the midpoint. Each array uses its own active count. Every unused
+geometry vector, including both fifth columns, is zero.
 
-For a temporary 5 × 2 floating-point dispatch, use the following proposed
-callback body. Each scanline has its own active range. Spare capacity
-from `GetCount()` cannot authorize a read.
+The 9 × 2 preview maps covered directions to `0.5 + 0.5 × direction`
+and corner positions to `0.5 + 4 × position` for display. The ninth
+column stays black even on a plate. The two row orders are independent.
 
-```c
-uint32 index = launch.PositionPixel.x;
-if (launch.PositionPixel.y == 0)
-{
-    if (index >= resources.DiffractionEdges.GetActiveCount())
-    {
-        return float32x3(0.0);
-    }
-    FiniteEdgeData edge = resources.DiffractionEdges.Load(index);
-    return edge.CoveredDirectionWorld;
-}
-if (index >= resources.DiffractionCorners.GetActiveCount())
-{
-    return float32x3(0.0);
-}
-CornerData corner = resources.DiffractionCorners.Load(index);
-return corner.PositionWorld;
-```
+![Four active columns in each row and five black columns on the right](../assets/editor/aperture-rows.png)
 
-Inspect raw signed vectors before display conversion. The first scanline
-shows the four covered directions, the second the four corner positions.
-Both fifth columns are zero. Repeat with `edge.BeginWorld` and
-`edge.EndWorld`, then with the two corner directions and normal.
-Resolve each buffer's rows separately through **Locate**. Never infer a
-shared index from the equal counts.
+The reopened graph shows the four covered directions above the four corner
+positions. This enlarged preview is a geometry diagnostic. Use the raw words
+to check the signs and units.
+
+`Detector.xyz` encodes the detector probe position in metres.
+`Detector.w` is 0 for clear and 1 for blocked. The first eight positions
+in millimetres are (0, 0), (149, 89), (150, 0), (0, 90), (150, 90),
+(151, 0), (0, 91) and (330, 0). Expect **0 0 1 1 1 1 1 1**. The graph
+reflects the probes into four quadrants and repeats with exchanged axes.
+At the three projected ties on the centred bench, it crosses the screen
+perpendicularly at the exact float32 rim coordinates. This isolates the
+opaque rim rule from rounding when normalizing a sloping ray. The other
+probes follow the actual light-to-detector segment.
 
 ### Edit and check the result
 
-- Restore the detector dispatch. Compare direct visibility with the
-  [rectangular aperture controls](scene-source-format.md#rectangular-aperture-controls).
-  Use explicit point probes for exact limits that fall between cells.
-  Rotate the cutter 90° and undo. Move the entire screen, then move only
-  the sensor. Freeze a capture and check that it retains its old records.
-- In partial coverage mode keep E0 and E2. Expect two edges and four
-  corners. Clear the corner selection to get zero active corners. Repeat
-  the diagnostic and check every unused column. The direct shadow stays
-  fixed. Restore all features before requesting full coverage.
-- Try the finite plate and overlapping cuts in the controls. Widen the
-  diagnostic to include a spare column beyond the largest active count.
-  Use **Rebind** on a split selection or undo the cut. Save and reopen.
-- For a field measurement, check the model's
-  [finite and corner capabilities](rendering-algorithms.md#separate-finite-geometry-from-diffraction-support).
-  An infinite-line pass must reject these records. For a compatible
-  additive model, start with the direct field once per sample. Traverse
-  each active range independently, resolve ownership and test both legs.
-  Add only distinct terms the model defines, then compute power and
-  average over the footprint. A blocked leg contributes zero. A failed
-  query or missing required term leaves the sample unresolved.
+- Rotate the cutter by 90°. The projected limits exchange axes. Undo,
+  then reduce width to 80 mm. The projected half-width becomes 120 mm.
+  Move only the detector by 12 mm in X. Geometry stays fixed as probes move.
+- With the original hole, add `CoveredDirection.x = 0` to the edge
+  extraction. **Complete** rejects the edit. Choose **Partial** to retain
+  E0 and E2. On corners, choose **Partial** with `SurfaceNormal.z = 0`.
+  Expect (2, 12, 0, 8) and unchanged visibility. Remove the conditions
+  before restoring complete coverage.
+- Replace the plane with the 200 × 140 mm plate. Check eight sides and
+  eight distinct corners, opposite outer winding and a clear (330, 0)
+  probe. Compare the [annotated contours](../development/editor-workspace.md#cut-a-rectangle-in-a-screen).
+- Repeat with the [installed consumer](../development/render-graph-authoring.md#publish-finite-segments-and-corners).
+  It replays the frozen hole after rotating the live cutter and checks
+  both views. A failed replacement must retain the last complete pair.
+
+The built-in line estimator reports `UnmodelledGeometry` for a finite
+screen. A [compatible field model](rendering-algorithms.md#separate-finite-geometry-from-diffraction-support)
+would need its own finite-side and corner laws. Never clamp an
+infinite-line result to the endpoints or add implicit corner terms.
 
 ## Algorithm Library
 
@@ -828,6 +873,51 @@ rejection and repair in the initiating surface, including modal Details.
 Cancel a destructive repair without altering the draft. A confirmed repair
 is one undoable edit. Use the existing [Editor ownership and publication
 rules](editor-architecture.md#asynchronous-work-and-publication).
+
+## Follow a Stage 2 binding from the World to LUSL
+
+**Proposed** · [Algorithm Library extension #4714](https://github.com/The-Ludus-Project/Ludus/issues/4714)
+· [Installed comparison #4715](https://github.com/The-Ludus-Project/Ludus/issues/4715)
+
+Start with a saved mixed World, a full scan and a separate optical detector.
+Use the [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
+for the expected decisions. Keep Properties hidden for this exercise.
+The existing [Algorithm Library](#algorithm-library) supports traversal slots.
+The following exercise requires the additional operations and inspection
+paths in the proposal.
+
+1. **Transport and sampling.** Open the camera caller on the canvas. Follow
+   its continuation proposal to the Library. Copy a proposal into the project,
+   change its sampling and probability evaluation together and select it for
+   this caller. Inspect the other callers before applying. Check one recorded
+   vertex for the selected method, density, measure and MIS weight. A second
+   caller sharing the original proposal keeps its previous binding.
+2. **Geometry and waves.** Select the rounded field in the World. Follow
+   **Show Render Participation** to each blocker query and inspect its
+   reducer. Require field edges in the optical caller as a negative control.
+   The local diagnostic should identify the missing method, representation,
+   full program ID and nested caller. The previously accepted frame remains
+   visible and identifies its own revision.
+3. **Repair and inspect.** From modal Details, preview the effect of
+   excluding fields from the boundary role. Show every affected object and
+   caller that shares the declaration. Cancel first, then confirm the edit.
+   Verify both optical legs still see the blocker. Undo and redo the change,
+   save, reopen and compare the bindings with the CLI. An unsupported
+   method must remain discoverable with its rejection reason.
+4. **Visibility.** Move the field behind the camera while it still casts a
+   shadow. Inspect primary and blocker counts separately. Remove the field
+   and inspect the branch that disappeared and the clear that remained.
+   Reinsertion restores the original provider without shader compilation.
+5. **Materials and measurement.** Change only a material value. Check the
+   same specialization and the new response. Compare relative detector
+   power beside camera RGB. Inspect the reason a combined output is rejected,
+   then select the calibrated control and trace one event to its owner.
+6. **Review.** Save the experiment with both first-hit routes, fixed sample
+   addresses and independent stochastic repeats. Export the raw results,
+   binding table, World and graph revisions, candidate counts, ownership
+   decisions and costs. Reopen with the installed SDK and verify provider
+   identities and results against the recorded tolerances. Inspection stays
+   off during timing.
 
 ## Inspection and recovery
 

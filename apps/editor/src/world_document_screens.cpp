@@ -2,6 +2,7 @@
 
 #include "internal/builtin_world.h"
 #include "internal/render_scene.h"
+#include "internal/world_data_graph_host.h"
 #include "internal/world_document.h"
 #include "internal/world_document_data.h"
 #include "internal/world_planar_construction.h"
@@ -57,7 +58,9 @@ constexpr StaticArray<std::string_view, 1> SCREEN_COMPONENTS{{"analyticSurface"}
         {
             return WorldDataStatus::InvalidValue;
         }
-        inoutScreen.Kind = renderer::WorldScreenKind::Construction;
+        const bool isContour = screen.value(QStringLiteral("version")).toInt() == SCREEN_CONTOUR_VERSION;
+        inoutScreen.Kind =
+            isContour == true ? renderer::WorldScreenKind::Contours : renderer::WorldScreenKind::Construction;
         inoutScreen.ScreenToEntity = GetScreenToEntity(screen);
         inoutScreen.Root = authored.Root;
         inoutScreen.IsStrictSlitScreen = authored.IsStrictSlitScreen;
@@ -65,7 +68,8 @@ constexpr StaticArray<std::string_view, 1> SCREEN_COMPONENTS{{"analyticSurface"}
         inoutScreen.MaxBytes = authored.MaxBytes;
         // The scene draws one surface per opaque interval when one mask cannot hold the openings.
         WorldScreenMasks masks;
-        if (ReadWorldPlanarScreen(construction, accepted, masks, error) == true && masks.size() > 1)
+        if (isContour == false && ReadWorldPlanarScreen(construction, accepted, masks, error) == true &&
+            masks.size() > 1)
         {
             for (qsizetype interval = 0; interval < masks.size(); ++interval)
             {
@@ -81,7 +85,8 @@ constexpr StaticArray<std::string_view, 1> SCREEN_COMPONENTS{{"analyticSurface"}
 } // namespace
 
 WorldDocumentScreens::WorldDocumentScreens(const WorldDocumentData& world) noexcept
-    : mWorld(world), mProvider(*this, SCREEN_COMPONENTS)
+    : mWorld(world), mProvider(*this, SCREEN_COMPONENTS),
+      mContours(*this, SCREEN_COMPONENTS, renderer::WorldBoundaryDomain::FiniteSegment)
 {
 }
 
@@ -141,9 +146,29 @@ WorldDataStatus WorldDocumentScreens::ReadScreen(std::string_view entity, render
     return ReadShape(key, values, QJsonValue(QJsonValue::Undefined), document.GetPlanarScreens(), outScreen);
 }
 
+void WorldDocumentScreens::RegisterProviders(WorldDataGraphHost& inoutHost)
+{
+    const bool hasLines = inoutHost.AddProvider(
+    {
+        .Id = QStringLiteral("evaluatedGeometry"),
+        .Label = QStringLiteral("Evaluated Geometry"),
+        .ProviderOrNull = &mProvider,
+    });
+    LUDUS_REQUIRE(hasLines == true);
+    const bool hasContours = inoutHost.AddProvider(
+    {
+        .Id = QStringLiteral("planarContours"),
+        .Label = QStringLiteral("Planar Contours"),
+        .ProviderOrNull = &mContours,
+        .ShouldCountFilteredElements = true,
+    });
+    LUDUS_REQUIRE(hasContours == true);
+}
+
 void WorldDocumentScreens::Reset()
 {
     mProvider.Reset();
+    mContours.Reset();
     mEntities.clear();
     mDraft = {};
 }

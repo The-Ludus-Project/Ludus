@@ -1,8 +1,9 @@
 # Ludus
 
-Ludus is a C++23 engine and toolset in active development, with modular runtime
-systems, an installed SDK and CLI, and native desktop editor paths for Linux,
-macOS and Windows. A bounded editor preview also runs in the browser.
+Ludus is a C++23 engine and toolset in active development, built first for people
+who develop and test rendering methods. It has modular runtime systems, an
+installed SDK and CLI, and native desktop editor paths for Linux, macOS and
+Windows. A bounded editor preview also runs in the browser.
 
 [Read Ludus Wiki](https://the-ludus-project.github.io/Ludus/) or open
 [the same documentation locally](docs/README.md). The Markdown, local assets and

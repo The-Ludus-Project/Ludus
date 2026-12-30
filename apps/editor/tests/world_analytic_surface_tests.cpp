@@ -10,6 +10,7 @@
 #include "internal/render_scene.h"
 #include "internal/viewport_analytic_surface.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/viewport_overlay_layer.h"
 #include "internal/world_document.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
@@ -20,6 +21,7 @@
 #include "viewport_project_graph.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
@@ -697,7 +699,7 @@ TEST_CASE("Strip handles use the presented camera and commit one edit on release
     front.Columns[0].X = 5;
     front.Columns[2].Z = 1;
     front.Columns[3].Z = 0.5F;
-    interaction.SetPresentedView(front);
+    interaction.SetPresentedView(front, {});
     QJsonObject committed;
     foundation::int32 edits = 0;
     QObject::connect(&interaction,
@@ -770,7 +772,7 @@ TEST_CASE("Strip handles use the presented camera and commit one edit on release
     math::Matrix4 edgeOn = front;
     edgeOn.Columns[0] = {0, 0, 1, 0};
     edgeOn.Columns[2] = {1, 0, 0, 0};
-    interaction.SetPresentedView(edgeOn);
+    interaction.SetPresentedView(edgeOn, {});
     REQUIRE(interaction.Press(FRAME_PIXEL.center(), FRAME_PIXEL) == true);
     CHECK(owner == guides.Lines.first().Owners);
     selection.BoundaryKey = owner;
@@ -799,7 +801,7 @@ TEST_CASE("Rectangle handles, nudges and picks use the presented frame", "[edito
     front.Columns[0].X = 5;
     front.Columns[1].Y = 5;
     front.Columns[3].Z = 0.5F;
-    interaction.SetPresentedView(front);
+    interaction.SetPresentedView(front, {});
     QJsonObject committed;
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::StripCommitted,
@@ -968,9 +970,28 @@ static void CheckScreenWorkflow(bool isContour)
         // Annotate the captured widget only. Anchor the labels to its projected geometry.
         ViewportObjectOverlay overlay;
         viewport.GetObjectInteraction().BuildOverlay(viewport.GetInteractionFrame(), overlay);
+        // A native Metal surface is missing from QWidget::grab(). Read its presented frame and use
+        // the same logical frame and handle painter as the viewport before adding the review labels.
+        QImage surface;
+        if (isContour == true)
+        {
+            const QString path = directory.filePath(QStringLiteral("plate.png"));
+            const bool hasStarted = QTest::qWaitFor([&]() { return viewport.SaveScreenshot(path, error); }, 30000);
+            INFO(error.toStdString());
+            REQUIRE(hasStarted == true);
+            REQUIRE(QTest::qWaitFor([&]() { return viewport.IsTakingScreenshot() == false; }, 30000) == true);
+            INFO(viewport.GetScreenshotError().toStdString());
+            REQUIRE(viewport.GetScreenshotPath() == path);
+            REQUIRE(surface.load(path) == true);
+        }
         QPixmap shot = workspace.grab();
         QPainter painter(&shot);
         painter.translate(viewport.mapTo(&workspace, QPoint{}));
+        if (isContour == true)
+        {
+            painter.drawImage(overlay.FramePixel, surface);
+            PaintViewportObjectOverlay(painter, overlay);
+        }
         painter.setRenderHint(QPainter::Antialiasing);
         QFont font = painter.font();
         font.setPixelSize(16);
@@ -1104,7 +1125,7 @@ static void CheckScreenWorkflow(bool isContour)
         math::Matrix4 front = math::Matrix4::Identity();
         front.Columns[0].X = 5;
         front.Columns[3].Z = 0.5F;
-        interaction.SetPresentedView(front);
+        interaction.SetPresentedView(front, {});
         ViewportObjectOverlay overlay;
         interaction.BuildOverlay(FRAME_PIXEL, overlay);
         REQUIRE(overlay.HandleFills.GetSize() == 8);

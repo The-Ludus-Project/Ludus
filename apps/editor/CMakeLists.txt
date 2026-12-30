@@ -248,6 +248,8 @@ set(editor_viewport_sources
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
+    src/internal/view_unprojection.h
+    src/view_unprojection.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
     src/terrain_probe_overlay.cpp
@@ -478,6 +480,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/generated_human.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
@@ -1183,6 +1186,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
+    src/world_play_voxel.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_transform_parent.cpp
@@ -1203,6 +1207,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
     src/world_terrain_probe.cpp
+    src/internal/world_human.h
+    src/world_human.cpp
+    src/internal/world_human_cook.h
+    src/world_human_cook.cpp
+    src/internal/world_human_panel.h
+    src/world_human_panel.cpp
+    src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1326,6 +1337,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
     src/main_window_ci_pin.cpp
+    src/main_window_release_engine.cpp
     src/main_window_play.cpp
     src/internal/play_progress.h
     src/play_progress.cpp
@@ -1444,6 +1456,8 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayPlayableWorld
         Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
+        # Generated Human components cook in the preview, and Properties lists what their hair library offers.
+        Ludus::ProceduralCharacter
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
         Ludus::GameplayAmbience
@@ -1510,11 +1524,15 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/live_camera.h src/live_camera.cpp
         src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
     target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
+    if(APPLE)
+        include(cmake/EditorPoseTracker.cmake)
+    endif()
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
@@ -1914,10 +1932,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # (88% of 180 s) in batch 45442382423.
         set(graph_configuration_timeout 300)
     endif()
-    if(APPLE AND LUDUS_ENABLE_ASAN)
+    if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND LUDUS_ENABLE_ASAN)
         # With four Editor shards the slowest took 428 s on hosted macOS (batch 51922793372) and passed
-        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. Halve the
-        # cases per shard and keep declaration order.
+        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. On Linux it
+        # took 542 s and 572 s (batches 52566244722 and 52637780392). Halve the cases per shard and
+        # keep declaration order.
         set(editor_shard_count 8)
     endif()
     if(WIN32 AND LUDUS_ENABLE_ASAN)
@@ -2224,6 +2243,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
@@ -2269,6 +2289,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp
+        tests/viewport_far_camera_tests.cpp
         tests/mesh_silhouette_tests.cpp
         tests/orientation_widget_tests.cpp
         tests/design_token_tests.cpp
@@ -2360,6 +2381,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
+    if(TARGET ludus_pose_link_checks)
+        add_dependencies(ludus_editor_tests ludus_pose_link_checks)
+    endif()
     set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
     set_property(SOURCE tests/world_environment_tests.cpp tests/world_environment_comparison_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
@@ -2499,7 +2523,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -2623,6 +2647,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        set(editor_detector "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector")
+        file(GLOB_RECURSE editor_detector_inputs CONFIGURE_DEPENDS "${editor_detector}/*")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${editor_detector_inputs}
+            "${editor_external_inputs}/prepare_slits.py" "${editor_external_inputs}/slits.lusl")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare_slits.py"
+            "${editor_external_inputs_staged}-slits" "${editor_detector}" ${editor_external_inputs_profile}
+            COMMAND_ERROR_IS_FATAL ANY)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
             MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -3050,10 +3081,15 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${editor_world_graph_filter}" --durations yes)
         set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        set(editor_measurement_timeout 600)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
+            set(editor_measurement_timeout 900)
+        endif()
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         # Pull requests run the window's layout case too: twice a pull request added a tab and only a batch saw
         # this case expect the old ones (last in batch 51999880000). It takes well under a second, so the
         # measurements keep it as well.

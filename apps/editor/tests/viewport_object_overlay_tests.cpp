@@ -252,9 +252,9 @@ TEST_CASE("Selection outlines and picking follow the presented image camera, not
                                              view,
                                              error) == true);
     QSignalSpy changes(&interaction, &ViewportObjectInteraction::Changed);
-    interaction.SetPresentedView(view.WorldToClip);
+    interaction.SetPresentedView(view.WorldToClip, view.CameraPosition);
     CHECK(changes.count() == 1);
-    interaction.SetPresentedView(view.WorldToClip);
+    interaction.SetPresentedView(view.WorldToClip, view.CameraPosition);
     CHECK(changes.count() == 1);
     preview.Orbit(40, 15);
     ViewportObjectOverlay presented;
@@ -332,6 +332,43 @@ TEST_CASE("The GPU outline replaces the CPU silhouette and reports the selected 
     CHECK(gpu.OutlineLinesPixel.GetSize() == 3);
     CHECK(reports.count() == 1);
     CHECK(interaction.TryGetGpuOutlineRequest(request) == false);
+}
+TEST_CASE("The selection outline follows a generated human's skin, not its other parts",
+          "[editor][object-interaction][gpu-outline][human]")
+{
+    RenderScene scene;
+    scene.Identity = QByteArrayLiteral("human-outline-fixture");
+    PreviewMesh skin;
+    skin.Positions = {{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}};
+    skin.Indices = {0, 1, 2};
+    PreviewMesh lashes;
+    lashes.Positions = {{-0.1F, 0, 0}, {0.1F, 0, 0}, {0, 0.1F, 0}};
+    lashes.Indices = {0, 1, 2};
+    scene.Meshes = {skin, lashes};
+    for (int32 mesh = 0; mesh < 2; ++mesh)
+    {
+        PreviewObject part;
+        part.Id = QStringLiteral("human");
+        part.Mesh = mesh;
+        part.IsHumanPart = true;
+        scene.Objects.append(part);
+    }
+    RenderPreview preview;
+    REQUIRE(preview.SetScene(scene) == true);
+    WorldDocument document;
+    ViewportObjectInteraction interaction(preview, nullptr);
+    interaction.SetWorld(document, QStringLiteral("human"), false);
+    interaction.SetTool(ViewportObjectInteraction::Tool::Select);
+    const QRectF framePixel{0, 0, 800, 600};
+    ViewportObjectOverlay overlay;
+    interaction.BuildOverlay(framePixel, overlay);
+    CHECK(static_cast<qsizetype>(overlay.OutlineLinesPixel.GetSize()) == skin.Indices.size());
+
+    interaction.SetGpuOutlineEnabled(true);
+    interaction.BuildOverlay(framePixel, overlay);
+    SelectionOutlineRequest request;
+    REQUIRE(interaction.TryGetGpuOutlineRequest(request) == true);
+    CHECK(request.Mesh == 0);
 }
 
 TEST_CASE("Native selection highlighting renders without a full-viewport painted texture",
@@ -661,7 +698,7 @@ TEST_CASE("World viewport CPU fallback clips a perspective contour with Properti
         QImage image(width, fixture::HEIGHT_PIXELS, QImage::Format_ARGB32_Premultiplied);
         for (const fixture::Placement& placement : fixture::PLACEMENTS)
         {
-            interaction.SetPresentedView(fixture::MakeMeshToClip(placement, width));
+            interaction.SetPresentedView(fixture::MakeMeshToClip(placement, width), {});
             image.fill(Qt::transparent);
             {
                 QPainter painter(&image);

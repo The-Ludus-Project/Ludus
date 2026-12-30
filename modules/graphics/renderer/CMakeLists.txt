@@ -1,6 +1,6 @@
 # Private raw-accumulation access; no public SDK API and omitted when tests are off.
 if(LUDUS_BUILD_TESTS)
-    set_source_files_properties(src/renderer.cpp src/gpu_preview_ray.cpp src/render_graph.cpp src/render_graph_deferred.cpp
+    set_source_files_properties(src/renderer.cpp src/render_graph.cpp src/render_graph_deferred.cpp
         src/render_graph_atmosphere.cpp PROPERTIES COMPILE_DEFINITIONS LUDUS_RENDERER_TEST_READBACK=1)
 endif()
 # The LTC table (docs/development/ltc-table.md) is fitted offline by tools/ltc-fit into data/ltc_table.bin with its
@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -135,6 +135,8 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/cpu_graph.hpp
     include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/graph_schedule.hpp
+    include/ludus/graphics/renderer/graph_transfer.hpp
+    include/ludus/graphics/renderer/graph_frame.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -209,7 +211,7 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
 # Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
-add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp src/world_contours.cpp)
 add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
 set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
 target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
@@ -320,6 +322,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     if(LUDUS_SLANG_COMPILER AND TARGET luslc AND TARGET ludus_render_script_staging AND NOT WIN32 AND
        (LUDUS_SPIRV_CROSS OR NOT APPLE))
         add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/external_inputs" external_inputs)
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/direction_proposals" direction_proposals)
     endif()
 endif()
 install(FILES shaders/wave_scene_layout.h shaders/wave_scene_queries.slang shaders/wave_connection_layout.h
@@ -534,6 +537,8 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_renderer_tests
         tests/graph_executors_tests.cpp
         tests/graph_schedule_tests.cpp
+        tests/graph_transfer_tests.cpp
+        tests/graph_frame_tests.cpp
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
@@ -657,6 +662,22 @@ if(LUDUS_BUILD_TESTS)
     endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
+    if(NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+        add_executable(ludus_graph_transfer_device_tests tests/graph_transfer_device_tests.cpp)
+        target_link_libraries(ludus_graph_transfer_device_tests PRIVATE
+            Ludus::GraphicsRenderer Ludus::FoundationTime Ludus::FoundationThreading Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_graph_transfer_device_tests)
+        ludus_enable_test_exceptions(ludus_graph_transfer_device_tests)
+        ludus_add_software_vulkan_thread_stack(ludus_graph_transfer_device_tests)
+        if(WIN32)
+            ludus_configure_win32_target(ludus_graph_transfer_device_tests)
+            ludus_attach_d3d12_agility(ludus_graph_transfer_device_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+                "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+        endif()
+        add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-transfer]")
+        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES
+            LABELS "gpu;renderer" TIMEOUT 120 SKIP_RETURN_CODE 4)
+    endif()
     # Native captures of every admitted optical combination, decoded by the offline tools.
     set(reference_hdr_tools reference-hdr compare-render)
     if(EMSCRIPTEN)
@@ -740,6 +761,21 @@ if(LUDUS_BUILD_TESTS AND LUDUS_SLANG_COMPILER AND
     add_test(NAME ludus_native_float64 COMMAND ludus_native_float64_tests "[reference-compute]")
     set_tests_properties(ludus_native_float64 PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
+endif()
+if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET luslc AND
+   ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS) OR
+    (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
+    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp)
+    target_compile_definitions(ludus_graph_transfer_device_tests PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+    foreach(kernel IN ITEMS graph_visibility graph_output)
+        ludus_compile_shader(TARGET ludus_graph_transfer_device_tests NAME ${kernel}
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/${kernel}.lusl" COMPUTE ComputeMain)
+    endforeach()
+    add_test(NAME ludus_graph_frame_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-frame]")
+    add_test(NAME ludus_graph_fork_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-fork]")
+    set_tests_properties(ludus_graph_frame_device_tests ludus_graph_fork_device_tests PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
 if(TARGET ludus_reference_fiber_tests AND LUDUS_SLANG_COMPILER AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS)))
@@ -1252,8 +1288,11 @@ if(TARGET ludus_rhi_render_tests AND NOT WIN32)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (LUDUS_ENABLE_ASAN OR LUDUS_ENABLE_UBSAN))
         # Batch 47478164690 reached 180 s in this group after passing the atmosphere parity and several skin cases.
         # Give the combined cold lavapipe graph cases their own bounded deadline under sanitizers.
-        set_property(TEST ludus_renderer_graph_pixels ludus_renderer_cloud_layer_pixels
-            ludus_renderer_atmosphere_pixels ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
+        # Skin parity passed in 179.2 s and then exceeded 180 s (batches 52566244722 and 52673266554);
+        # the renderer pixels took 160.7 s in the first.
+        set_property(TEST ludus_renderer_pixels ludus_renderer_skin_parity ludus_renderer_graph_pixels
+            ludus_renderer_cloud_layer_pixels ludus_renderer_atmosphere_pixels
+            ludus_renderer_clustered_deferred_pixels PROPERTY TIMEOUT 300)
     endif()
     set_tests_properties(ludus_renderer_physical_optics_parity
         PROPERTIES LABELS "renderer;gpu" TIMEOUT 60)
@@ -1670,6 +1709,13 @@ function(ludus_add_cpu_parity_tests)
             ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${captures}")
     endforeach()
     set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Mesa 25.2.8's llvmpipe loses the fraction of a large float64 at its 256-bit width on processors without
+        # AVX-512: x - float64(int32(x)) is 0 for the graph's 116 million wavelengths. On 20 hosted machines every run
+        # failed without AVX-512 and passed with it, and every run passed at 128 bits (run 52736232375). Other Vulkan
+        # drivers ignore the variable.
+        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128")
+    endif()
 endfunction()
 
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into
