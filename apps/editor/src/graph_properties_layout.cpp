@@ -69,7 +69,14 @@ public:
             {
                 continue;
             }
-            form->setRowWrapPolicy(isStacked == true ? QFormLayout::WrapAllRows : QFormLayout::DontWrapRows);
+            bool hasChanged = false;
+            const QFormLayout::RowWrapPolicy wrapPolicy =
+                isStacked == true ? QFormLayout::WrapAllRows : QFormLayout::DontWrapRows;
+            if (form->rowWrapPolicy() != wrapPolicy)
+            {
+                form->setRowWrapPolicy(wrapPolicy);
+                hasChanged = true;
+            }
             for (int32 row = 0; row < form->rowCount(); ++row)
             {
                 const QLayoutItem* itemOrNull = form->itemAt(row, QFormLayout::LabelRole);
@@ -80,17 +87,45 @@ public:
                 }
                 if (labelOrNull->property(HELP_SPACER_PROPERTY).toBool() == true)
                 {
-                    labelOrNull->setVisible(isStacked == false);
+                    if (labelOrNull->isHidden() != (isStacked == true))
+                    {
+                        labelOrNull->setVisible(isStacked == false);
+                        hasChanged = true;
+                    }
                 }
                 labelOrNull->setWordWrap(true);
                 if (isStacked == true)
                 {
-                    labelOrNull->setMinimumWidth(0);
-                    labelOrNull->setMaximumWidth(QWIDGETSIZE_MAX);
+                    if (labelOrNull->minimumWidth() != 0 || labelOrNull->maximumWidth() != QWIDGETSIZE_MAX)
+                    {
+                        labelOrNull->setMinimumWidth(0);
+                        labelOrNull->setMaximumWidth(QWIDGETSIZE_MAX);
+                        hasChanged = true;
+                    }
                 }
                 else if (labelOrNull->minimumWidth() != labelWidth || labelOrNull->maximumWidth() != labelWidth)
                 {
                     labelOrNull->setFixedWidth(labelWidth);
+                    hasChanged = true;
+                }
+            }
+            if (hasChanged == true)
+            {
+                // The enclosing Properties form caches its minimum width; discard it now so a narrower panel
+                // does not keep the wider panel's minimum and show a horizontal scrollbar.
+                form->invalidate();
+                for (QWidget* ancestorOrNull = form->parentWidget(); ancestorOrNull != nullptr;
+                     ancestorOrNull = ancestorOrNull->parentWidget())
+                {
+                    ancestorOrNull->updateGeometry();
+                    if (ancestorOrNull->layout() != nullptr)
+                    {
+                        ancestorOrNull->layout()->invalidate();
+                    }
+                    if (ancestorOrNull == &mRoot)
+                    {
+                        break;
+                    }
                 }
             }
         }
