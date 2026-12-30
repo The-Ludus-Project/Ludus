@@ -140,7 +140,6 @@ class ProjectSetupTests(unittest.TestCase):
             self.assertIn(detail, failure.exception.message)
         self.assertFalse((self.project / "CMakeUserPresets.json").exists())
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux SDK fixture")
     def test_repair_builds_and_tests_a_migrated_project(self):
         from ludus_tools.create import migrate_v1_to_v2
 
@@ -150,13 +149,24 @@ class ProjectSetupTests(unittest.TestCase):
         legacy = json.loads(path.read_text())
         del legacy["engine"], legacy["template"]
         legacy["version"] = 1
+        # Version 1 only admitted Linux profiles, even for projects opened on a Mac.
+        legacy["preset"] = "linux-clang-development"
         path.write_text(json.dumps(legacy))
         (self.project / "ludus.lock.json").unlink()
-        migrate_v1_to_v2(self.project, engine_version="0.1.0")
+        migrate_v1_to_v2(self.project, engine_version="0.1.0", preset=self.profile)
+        self.assertEqual(self.profile, json.loads(path.read_text())["preset"])
+
+        # Only the native Linux fixture has a real compiler and SDK headers for the target.
+        is_native_linux = sys.platform.startswith("linux") and self.profile.startswith("linux-")
+        runner = setup.run_command if is_native_linux else self.runner
         for _ in range(2):
-            setup.repair_project(self.project, tooling_root=self.tools, sdk=self.sdk)
-            setup.check_project(self.project, tooling_root=self.tools)
-        self.assertTrue((self.project / "out/build" / self.profile / legacy["target"]).is_file())
+            setup.repair_project(self.project, tooling_root=self.tools, sdk=self.sdk, runner=runner)
+            setup.check_project(self.project, tooling_root=self.tools, runner=runner)
+        if is_native_linux:
+            self.assertTrue((self.project / "out/build" / self.profile / legacy["target"]).is_file())
+        else:
+            self.assertTrue(any("--build" in command for command in self.calls))
+            self.assertTrue(any(Path(command[0]).name == "ctest" for command in self.calls))
 
     def test_fresh_clone_missing_local_setup_and_open_are_read_only(self):
         before = self.snapshot()
