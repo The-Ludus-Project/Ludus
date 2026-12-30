@@ -3225,7 +3225,11 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Shift+Home / **View → Go to start view** | Return to an imported scene's [start view](#scene-start-view) |
 | Escape, right-button release, focus loss or hiding the viewport | Stop fly movement and release mouse capture |
 
-Plain left-drag is reserved for selection/tools. Double-clicking empty space
+Plain left-drag is reserved for selection/tools. Selection, gizmo drags and
+terrain brushes work from distant cameras too; tests cover up to 5 km from the World
+origin. If the viewport cannot turn a click into a ray from the current camera, it says
+**Cannot pick from this camera position. Press Home to frame all.** at the pointer and
+keeps the selection. Double-clicking empty space
 leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
 preserves orientation. Pan uses the current lens, orbit distance and drawable

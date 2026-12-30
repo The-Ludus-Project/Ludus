@@ -248,6 +248,8 @@ set(editor_viewport_sources
     src/internal/viewport_object_overlay.h
     src/internal/mesh_silhouette.h
     src/mesh_silhouette.cpp
+    src/internal/view_unprojection.h
+    src/view_unprojection.cpp
     src/internal/viewport_object_interaction.h
     src/viewport_object_interaction.cpp
     src/terrain_probe_overlay.cpp
@@ -2246,6 +2248,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/viewport_pacing.cpp
         tests/viewport_pacing_tests.cpp
         tests/viewport_object_overlay_tests.cpp
+        tests/viewport_far_camera_tests.cpp
         tests/mesh_silhouette_tests.cpp
         tests/orientation_widget_tests.cpp
         tests/design_token_tests.cpp

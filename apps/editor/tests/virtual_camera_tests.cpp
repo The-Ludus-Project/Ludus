@@ -35,12 +35,12 @@ TEST_CASE("Virtual camera samples the applied World independently before raster 
     const foundation::math::Matrix4 initial = view.WorldToClip;
     CHECK(view.CameraPosition.X == 0);
     CHECK(view.Depth == graphics::renderer::DepthConvention::Conventional);
-    const QList<QList<foundation::math::Vector3>> lines = MakeCameraFrustum(initial);
+    const QList<QList<foundation::math::Vector3>> lines = MakeCameraFrustum(view);
     REQUIRE(lines.size() == 12);
     REQUIRE(replay.Prepare(scene, extent, 2000000, view, error) == true);
     CHECK(view.CameraPosition.X == 1.5F);
     CHECK(view.CameraForward.X < 0);
-    CHECK(MakeCameraFrustum(view.WorldToClip) != lines);
+    CHECK(MakeCameraFrustum(view) != lines);
     CHECK(primary == original);
     CHECK(scene.Objects.front().Transform == object.Transform);
     CHECK(scene.Cameras.isEmpty() == true);
