@@ -187,12 +187,28 @@ The monitor reports the distance and angle from the last calibration and
 the median and 95th percentile age at the last 300 tracked view extractions.
 A rebase starts a new measurement window.
 
+### Check the Mac tracker connection
+
 Run the [replay capture](#check-the-live-replay) with
 `LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
 sender over TLS. The test applies an unsaved edit, checks the moving view
 and frustum, undoes the edit and replaces the World. Run
 `out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
 for admission, refusal, expiry, malformed input, revoke and Stop cases.
+
+These views show the TLS loopback test on an Apple M5 running Metal.
+The test opens `room.world.json` directly, moves the player start to
+X = −3 and applies the change without saving. Look for the yellow frustum
+in the World overview and the yellow square to the left of the red square
+in the independent monitor. The age and displacement readouts describe
+synthetic motion on this Mac. They cannot establish physical tracking
+accuracy or motion-to-display latency.
+
+![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
+
+![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
+
+### Measure a physical run
 
 Use the following VC1 acceptance targets for a physical run. These are
 budgets awaiting device measurements.
