@@ -205,7 +205,7 @@ private:
     QWidget* mAssetActions;
     /// Editor above, debugger and replay panels below.
     QSplitter* mSplitter;
-    /// Scroll area holding the debugger and replay panels, hidden while no script is chosen.
+    /// Tabs and scrolling pane holding the debugger and replay panels, hidden while no script is chosen.
     QWidget* mToolsPane;
     CodeDocumentController* SourceController_;
     ScriptLanguageService* Assistance_;

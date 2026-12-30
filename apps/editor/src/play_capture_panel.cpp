@@ -8,6 +8,7 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -55,11 +56,11 @@ public:
 
     [[nodiscard]] QSize sizeHint() const override
     {
-        return expanded(QSpinBox::sizeHint());
+        return expandHint(QSpinBox::sizeHint());
     }
     [[nodiscard]] QSize minimumSizeHint() const override
     {
-        return expanded(QSpinBox::minimumSizeHint());
+        return expandHint(QSpinBox::minimumSizeHint());
     }
 
 protected:
@@ -89,7 +90,7 @@ private:
         return fontMetrics().horizontalAdvance(specialValueText()) + chrome + margins.left() + margins.right() +
                design::SPACING_SMALL;
     }
-    [[nodiscard]] QSize expanded(const QSize& hint) const
+    [[nodiscard]] QSize expandHint(const QSize& hint) const
     {
         const foundation::int32 required = getRequiredWidth(hint);
         return QSize(hint.width() > required ? hint.width() : required, hint.height());
