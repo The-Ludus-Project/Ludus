@@ -1,0 +1,80 @@
+diff --git a/modules/graphics/renderer/src/render_graph.cpp b/modules/graphics/renderer/src/render_graph.cpp
+index 1c9cce563..90da975ba 100644
+--- a/modules/graphics/renderer/src/render_graph.cpp
++++ b/modules/graphics/renderer/src/render_graph.cpp
+@@ -5915,11 +5915,19 @@ DeferredLightingSource RenderGraph::GetDrawableLightingSource(uint32 resource) c
+         return DeferredLightingSource::None;
+     }
+     const State& state = *mState;
++    uint32 output = resource;
+     for (usize count = state.Header.PassCount; count > 0; --count)
+     {
+-        const uint32 color = state.Passes[count - 1].Color;
+-        if (color < state.Header.ResourceCount && state.Resources[color].Backing == state.Resources[resource].Backing)
++        const format::Pass& pass = state.Passes[count - 1];
++        const uint32 color = pass.Color;
++        if (color < state.Header.ResourceCount && state.Resources[color].Backing == state.Resources[output].Backing)
+         {
++            if (format::IsImageTechnique(pass.Program) == true && pass.SourceColor < state.Header.ResourceCount)
++            {
++                // An upscale only resamples an earlier pass's image. That pass chose the lighting shader.
++                output = pass.SourceColor;
++                continue;
++            }
+             const internal::RenderGraphDeferredPass* passOrNull = state.Current->DeferredPasses[count - 1].Get();
+             return passOrNull == nullptr ? DeferredLightingSource::None : passOrNull->GetLightingSource();
+         }
+diff --git a/modules/graphics/renderer/tests/render_graph_atmosphere_environment_tests.cpp b/modules/graphics/renderer/tests/render_graph_atmosphere_environment_tests.cpp
+index 63a004f92..aa54ea320 100644
+--- a/modules/graphics/renderer/tests/render_graph_atmosphere_environment_tests.cpp
++++ b/modules/graphics/renderer/tests/render_graph_atmosphere_environment_tests.cpp
+@@ -647,3 +647,49 @@ TEST_CASE("Atmosphere environment GPU cost for steady and changing skies", "[.be
+          << RECIPE_AB_FRAMES << " frames, " << changed.Builds << " builds, " << changed.Retirements
+          << " retirements, peak " << changed.PeakGenerations << " generations (" << changed.PeakBytes << " bytes)");
+ }
++
++TEST_CASE("An upscaled output reports the lighting source of the image it resamples", "[render-graph][atmosphere][gpu]")
++{
++    namespace format = ludus::content::render_graph_format;
++    EnvironmentScene scene;
++    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
++    renderer::RenderGraphPlan plan = scene.Package->GetPlan();
++    Array<format::Resource> resources;
++    Array<format::Pass> passes;
++    REQUIRE(resources.TryAddRange(plan.Resources) == true);
++    REQUIRE(passes.TryAddRange(plan.Passes) == true);
++    const uint32 source = passes[passes.GetSize() - 1].Color;
++    const uint32 copy = static_cast<uint32>(resources.GetSize());
++    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(source) == renderer::DeferredLightingSource::Atmosphere);
++    format::Resource destination = resources[source];
++    destination.Backing = copy;
++    destination.IsExported = 1;
++    format::Pass upscale{format::Technique::BilinearUpscale,
++                         passes[passes.GetSize() - 1].Camera,
++                         copy,
++                         format::ABSENT,
++                         format::Load::Clear,
++                         format::Store::Store,
++                         format::Load::Discard,
++                         format::Store::Discard,
++                         0};
++    upscale.SceneData = 0;
++    upscale.SourceColor = source;
++    REQUIRE(resources.TryAdd(destination) == true);
++    REQUIRE(passes.TryAdd(upscale) == true);
++    plan.Description.ResourceCount = static_cast<uint32>(resources.GetSize());
++    plan.Description.PassCount = static_cast<uint32>(passes.GetSize());
++    plan.Resources = {resources.GetData(), resources.GetSize()};
++    plan.Passes = {passes.GetData(), passes.GetSize()};
++    plan.PassNames = {};
++    const renderer::RenderGraphPrograms programs =
++        scene.Package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
++    scene.Fixture.Graph.Reset();
++    REQUIRE(PollAtmosphereGraph(
++                scene.Fixture,
++                scene.Fixture.Graph.Initialize(scene.Fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT)) ==
++            rhi::RasterStatus::Ready);
++    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
++    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(source) == renderer::DeferredLightingSource::Atmosphere);
++    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(copy) == renderer::DeferredLightingSource::Atmosphere);
++}
