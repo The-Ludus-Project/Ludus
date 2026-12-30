@@ -5,7 +5,6 @@
 #include "internal/editor_file_write.h"
 #include "internal/editor_icons.h"
 #include "internal/flow_layout.h"
-#include "internal/inspector_section.h"
 #include "internal/item_selection.h"
 #include "internal/luau_script_references.h"
 #include "internal/play_capture_panel.h"
@@ -43,6 +42,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTabBar>
 #include <QTableWidget>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -67,10 +67,11 @@ constexpr qsizetype SCRIPT_SIDECAR_FIELD_COUNT = 4;
 constexpr foundation::int32 EDITOR_PANE_MINIMUM_ROWS = 4;
 /// Rows of row height the call stack and variables keep, so their headers never collapse to a sliver.
 constexpr foundation::int32 DEBUG_INSPECTION_MINIMUM_ROWS = 8;
-/// Header rows that show both collapsed groups in full.
-constexpr foundation::int32 TOOLS_PANE_COLLAPSED_ROWS = 4;
-/// Header rows the expanded debugger and replay pane keeps before it scrolls.
+/// Control rows the expanded debugger and replay pane keeps before it scrolls.
 constexpr foundation::int32 TOOLS_PANE_EXPANDED_ROWS = 5;
+/// Indices of the lower pane's tabs.
+constexpr foundation::int32 DEBUGGER_TAB = 0;
+constexpr foundation::int32 REPLAY_TAB = 1;
 /// Shares of the splitter when a lower group is expanded: the editor keeps the larger share.
 constexpr foundation::int32 EDITOR_EXPANDED_SHARE = 3;
 constexpr foundation::int32 TOOLS_EXPANDED_SHARE = 2;
@@ -238,14 +239,36 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     editorLayout->addWidget(mShowGeneratedSource, 0, Qt::AlignLeft);
     editorPane->setMinimumHeight(design::SIZE_HEADER * EDITOR_PANE_MINIMUM_ROWS);
 
-    // Lower pane: the debugger and the replay controls, grouped under headings, scrolling when the pane is short.
-    QScrollArea* toolsScroll = new QScrollArea(mSplitter);
+    // Lower pane: the debugger and the replay controls share one tab bar, leaving the editor most of the height.
+    mToolsPane = new QWidget(mSplitter);
+    mToolsPane->setObjectName(QStringLiteral("scriptToolsPane"));
+    mSplitter->addWidget(mToolsPane);
+    QVBoxLayout* lowerLayout = new QVBoxLayout(mToolsPane);
+    lowerLayout->setContentsMargins(0, 0, 0, 0);
+    lowerLayout->setSpacing(design::SPACING_EXTRA_SMALL);
+    QHBoxLayout* tabsRow = new QHBoxLayout;
+    tabsRow->setContentsMargins(0, 0, 0, 0);
+    tabsRow->setSpacing(design::SPACING_EXTRA_SMALL);
+    mToolsToggle = new QToolButton(mToolsPane);
+    mToolsToggle->setObjectName(QStringLiteral("scriptToolsToggle"));
+    mToolsToggle->setAutoRaise(true);
+    tabsRow->addWidget(mToolsToggle);
+    mToolsTabs = new QTabBar(mToolsPane);
+    mToolsTabs->setObjectName(QStringLiteral("scriptToolsTabs"));
+    mToolsTabs->setExpanding(false);
+    mToolsTabs->setDrawBase(false);
+    mToolsTabs->addTab(GetEditorIcon(EditorIcon::Debug), QStringLiteral("Debugger"));
+    mToolsTabs->addTab(QStringLiteral("Replay and capture"));
+    tabsRow->addWidget(mToolsTabs);
+    tabsRow->addStretch();
+    lowerLayout->addLayout(tabsRow);
+    QScrollArea* toolsScroll = new QScrollArea(mToolsPane);
     toolsScroll->setObjectName(QStringLiteral("scriptToolsScroll"));
     toolsScroll->setWidgetResizable(true);
     toolsScroll->setFrameShape(QFrame::NoFrame);
     toolsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    mToolsPane = toolsScroll;
-    mSplitter->addWidget(toolsScroll);
+    mToolsScroll = toolsScroll;
+    lowerLayout->addWidget(toolsScroll, 1);
     QWidget* tools = new QWidget(toolsScroll);
     tools->setObjectName(QStringLiteral("scriptTools"));
     QVBoxLayout* toolsLayout = new QVBoxLayout(tools);
@@ -253,12 +276,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     toolsLayout->setSpacing(design::SPACING_SMALL);
     toolsScroll->setWidget(tools);
     connect(mShowGeneratedSource, &QPushButton::clicked, this, &ScriptWorkspace::showGeneratedSource);
-    mDebugger = new InspectorSection(QStringLiteral("Debugger"), {}, tools);
+    mDebugger = new QWidget(tools);
     mDebugger->setObjectName(QStringLiteral("scriptDebuggerSection"));
-    mDebugger->SetIcon(EditorIcon::Debug);
-    mDebugger->SetCollapsed(true);
     toolsLayout->addWidget(mDebugger);
-    QVBoxLayout* debugLayout = new QVBoxLayout(&mDebugger->GetFields());
+    QVBoxLayout* debugLayout = new QVBoxLayout(mDebugger);
     debugLayout->setContentsMargins(0, 0, 0, 0);
     debugLayout->setSpacing(design::SPACING_SMALL);
     // The debugger buttons wrap onto another row in a narrow pane instead of clipping their labels.
@@ -287,10 +308,8 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     ClearBreak_ = new QPushButton(QStringLiteral("Clear breakpoint"), this);
     debugActions->addWidget(ClearBreak_);
     connect(ClearBreak_, &QPushButton::clicked, this, [this]() { Breakpoint(false); });
-    FlowLayout* steps = new FlowLayout(nullptr, design::SPACING_SMALL);
-    steps->setContentsMargins(0, 0, 0, 0);
-    steps->SetKeepsNaturalWidths(true);
-    debugLayout->addLayout(steps);
+    // One wrapping row keeps the debugger compact in a wide window.
+    FlowLayout* steps = debugActions;
     for (const auto& pair : {std::pair{QStringLiteral("Continue"), QStringLiteral("continue")},
                              std::pair{QStringLiteral("Into"), QStringLiteral("into")},
                              std::pair{QStringLiteral("Over"), QStringLiteral("over")},
@@ -336,12 +355,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     connect(Text_, &CodeEditor::BreakpointLineRequested, this, &ScriptWorkspace::toggleSourceBreakpoint);
     debugLayout->addWidget(mDebugInspection);
     mDebugInspection->setMinimumHeight(design::SIZE_ROW * DEBUG_INSPECTION_MINIMUM_ROWS);
-    // Replay and capture get their own group beside the debugger, so each set of controls reads as one task.
-    mReplay = new InspectorSection(QStringLiteral("Replay and capture"), {}, tools);
+    mReplay = new QWidget(tools);
     mReplay->setObjectName(QStringLiteral("scriptReplaySection"));
-    mReplay->SetCollapsed(true);
     toolsLayout->addWidget(mReplay);
-    QVBoxLayout* replayLayout = new QVBoxLayout(&mReplay->GetFields());
+    QVBoxLayout* replayLayout = new QVBoxLayout(mReplay);
     replayLayout->setContentsMargins(0, 0, 0, 0);
     replayLayout->setSpacing(design::SPACING_SMALL);
     replayLayout->addWidget(mPlayCapture);
@@ -351,16 +368,13 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     Status_->setObjectName(QStringLiteral("scriptStatus"));
     Status_->setWordWrap(true);
     layout->addWidget(Status_);
+    showTools(DEBUGGER_TAB, false);
     arrangeTools(false);
-    const auto updateTools = [this]() {
-        const bool isExpanded = mDebugger->IsCollapsed() == false || mReplay->IsCollapsed() == false;
-        if (isExpanded != mAreToolsExpanded)
-        {
-            arrangeTools(isExpanded);
-        }
-    };
-    connect(mDebugger, &InspectorSection::CollapsedChanged, this, updateTools);
-    connect(mReplay, &InspectorSection::CollapsedChanged, this, updateTools);
+    connect(mToolsToggle, &QToolButton::clicked, this, [this]() {
+        showTools(mToolsTabs->currentIndex(), mAreToolsExpanded == false);
+    });
+    connect(mToolsTabs, &QTabBar::currentChanged, this, [this](foundation::int32 index) { showTools(index, true); });
+    connect(mToolsTabs, &QTabBar::tabBarClicked, this, [this](foundation::int32 index) { showTools(index, true); });
     connect(Assets_, &QComboBox::currentIndexChanged, this, [this]() {
         if (Rendering_ == false)
         {
@@ -862,25 +876,42 @@ void ScriptWorkspace::refreshCookDiagnostics()
 void ScriptWorkspace::EnableScriptCreation()
 {
     mCanCreateScript = true;
-    if (mEmptyState != nullptr)
+    renderEmptyState();
+}
+void ScriptWorkspace::showTools(foundation::int32 tab, bool isExpanded)
+{
     {
-        renderEmptyState();
+        const QSignalBlocker blocker(mToolsTabs);
+        mToolsTabs->setCurrentIndex(tab);
+    }
+    mDebugger->setVisible(tab == DEBUGGER_TAB);
+    mReplay->setVisible(tab == REPLAY_TAB);
+    mToolsScroll->setVisible(isExpanded == true);
+    mToolsToggle->setArrowType(isExpanded == true ? Qt::DownArrow : Qt::RightArrow);
+    const QString caption =
+        isExpanded == true ? QStringLiteral("Collapse script tools") : QStringLiteral("Expand script tools");
+    mToolsToggle->setToolTip(caption);
+    mToolsToggle->setAccessibleName(caption);
+    if (isExpanded != mAreToolsExpanded)
+    {
+        arrangeTools(isExpanded);
     }
 }
 void ScriptWorkspace::arrangeTools(bool isExpanded)
 {
     mAreToolsExpanded = isExpanded;
-    const foundation::int32 collapsedHeight = design::SIZE_CONTROL * TOOLS_PANE_COLLAPSED_ROWS;
     if (isExpanded == false)
     {
-        // Collapsed groups take only the height of their headers and give the rest to the editor.
+        // The collapsed pane takes only the height of its tab bar and gives the rest to the editor.
+        const foundation::int32 collapsedHeight =
+            qMax(design::SIZE_HEADER, qMax(mToolsTabs->sizeHint().height(), mToolsToggle->sizeHint().height()));
         mToolsPane->setFixedHeight(collapsedHeight);
         mSplitter->setStretchFactor(0, 1);
         mSplitter->setStretchFactor(1, 0);
         return;
     }
     mToolsPane->setMaximumHeight(QWIDGETSIZE_MAX);
-    const foundation::int32 minimumHeight = design::SIZE_HEADER * TOOLS_PANE_EXPANDED_ROWS;
+    const foundation::int32 minimumHeight = design::SIZE_CONTROL * TOOLS_PANE_EXPANDED_ROWS;
     mToolsPane->setMinimumHeight(minimumHeight);
     mSplitter->setStretchFactor(0, EDITOR_EXPANDED_SHARE);
     mSplitter->setStretchFactor(1, TOOLS_EXPANDED_SHARE);
@@ -961,15 +992,14 @@ void ScriptWorkspace::applyScriptAvailability()
     mDebugInspection->setEnabled(hasScript);
     mDebugInspection->setToolTip(tooltip);
     LanguageTools_->setVisible(hasScript == true && Graph_ == false);
-    mDebugger->setVisible(hasScript == true);
-    mReplay->setVisible(hasScript == true);
+    mToolsPane->setVisible(hasScript == true);
     // Reveal controls on entry to Play or a new stop. Refreshing a draft respects a manual collapse.
     const PlaySnapshot& play = Controller_->PlayState();
     const bool isPlaying = hasScript == true && (play.Phase == PlayPhase::Running || play.Phase == PlayPhase::Paused);
     const bool isPaused = isPlaying == true && play.ScriptPaused == true;
     if ((isPlaying == true && mWasPlaying == false) || (isPaused == true && mWasScriptPaused == false))
     {
-        mDebugger->SetCollapsed(false);
+        showTools(DEBUGGER_TAB, true);
     }
     mWasPlaying = isPlaying;
     mWasScriptPaused = isPaused;
