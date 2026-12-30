@@ -49,6 +49,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -524,25 +525,40 @@ TEST_CASE("Tint previews in the World while its picker is open and Cancel leaves
     // A project may name the mapped properties anything; the inspector shows a swatch only for r, g and b.
     const QString prefix = GENERATE(QString(), QStringLiteral("tint_"));
     CAPTURE(prefix.toStdString());
-    const auto rewrite = [&f](const QString& file, const QString& before, const QString& after) {
-        const QString path = f.Path(file);
-        QString text = QString::fromUtf8(Read(path));
-        REQUIRE(text.contains(before) == true);
-        Write(path, text.replace(before, after).toUtf8());
+    struct Replacement final
+    {
+        QString File;
+        QString Before;
+        QString After;
     };
     for (const QString& channel : {QStringLiteral("r"), QStringLiteral("g"), QStringLiteral("b")})
     {
         const QString id = prefix + channel;
         const float64 value = channel == QStringLiteral("g") ? AUTHORED_GREEN : 1.0;
-        rewrite(QStringLiteral("world.schema.json"),
-                QStringLiteral("\"id\": \"%1\"").arg(channel),
-                QStringLiteral("\"id\": \"%1\"").arg(id));
-        rewrite(QStringLiteral("render.preview.json"),
-                QStringLiteral("\"%1\": \"%1\"").arg(channel),
-                QStringLiteral("\"%1\": \"%2\"").arg(channel, id));
-        rewrite(QStringLiteral("rendering.world.json"),
-                QStringLiteral("\"%1\": 1").arg(channel),
-                QStringLiteral("\"%1\": %2").arg(id).arg(value));
+        const QVector<Replacement> replacements{
+            {
+                .File = QStringLiteral("world.schema.json"),
+                .Before = QStringLiteral("\"id\": \"%1\"").arg(channel),
+                .After = QStringLiteral("\"id\": \"%1\"").arg(id),
+            },
+            {
+                .File = QStringLiteral("render.preview.json"),
+                .Before = QStringLiteral("\"%1\": \"%1\"").arg(channel),
+                .After = QStringLiteral("\"%1\": \"%2\"").arg(channel, id),
+            },
+            {
+                .File = QStringLiteral("rendering.world.json"),
+                .Before = QStringLiteral("\"%1\": 1").arg(channel),
+                .After = QStringLiteral("\"%1\": %2").arg(id).arg(value),
+            },
+        };
+        for (const Replacement& replacement : replacements)
+        {
+            const QString path = f.Path(replacement.File);
+            QString text = QString::fromUtf8(Read(path));
+            REQUIRE(text.contains(replacement.Before) == true);
+            Write(path, text.replace(replacement.Before, replacement.After).toUtf8());
+        }
     }
     WorldWorkspace world;
     world.SetProject(f.Root, 1);
