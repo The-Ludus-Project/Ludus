@@ -74,13 +74,19 @@ enum class CubeAppearance
     White,
 };
 
-void CheckViewportImage(QQuickWindow& inoutSurface, CubeAppearance expected, const QString& fileName)
+void CheckViewportImage(CubeAppearance expected, const QString& fileName)
 {
     // Qt may still be compositing the previous graph after its replacement publishes.
     // Probe the moved cube's front face, away from the axes and the silhouette, at either scale.
     QImage frame;
-    REQUIRE(WaitForPresentation([&inoutSurface, &frame, expected]() {
-                frame = inoutSurface.grabWindow();
+    REQUIRE(WaitForPresentation([&frame, expected]() {
+                // UseProjectGraph stops the built-in preview and replaces its Qt window.
+                QQuickWindow* surfaceOrNull = FindGpuWindowOrNull();
+                if (surfaceOrNull == nullptr)
+                {
+                    return false;
+                }
+                frame = surfaceOrNull->grabWindow();
                 if (frame.isNull() == true)
                 {
                     return false;
@@ -259,12 +265,12 @@ TEST_CASE("Windows viewport presents the authored World and retains its frame th
     loadAndPresent(hybrid);
     CHECK(graphOrNull->GetActivePackagePath() == hybrid);
     CHECK(graphOrNull->GetStatus().contains(QStringLiteral("shader traversal")) == true);
-    CheckViewportImage(*surfaceOrNull, CubeAppearance::Textured, QStringLiteral("hybrid-compute-bvh.png"));
+    CheckViewportImage(CubeAppearance::Textured, QStringLiteral("hybrid-compute-bvh.png"));
 
     loadAndPresent(QStringLiteral(LUDUS_EDITOR_NATIVE_SELECTION_FIXTURE));
     CHECK(graphOrNull->GetActivePackagePath() == fixture);
     CHECK(graphOrNull->GetStatus().contains(QStringLiteral("NativeQuery requires inline ray queries")) == true);
-    CheckViewportImage(*surfaceOrNull, CubeAppearance::White, QStringLiteral("native-query-raster-fallback.png"));
+    CheckViewportImage(CubeAppearance::White, QStringLiteral("native-query-raster-fallback.png"));
     preview.Stop();
     CHECK(FindGpuWindowOrNull() == nullptr);
 }
