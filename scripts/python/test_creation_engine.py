@@ -141,6 +141,9 @@ class CreationEngineTests(unittest.TestCase):
             if "--install" in argv:
                 _write_sdk_prefix(Path(argv[argv.index("--prefix") + 1]), manifest())
 
+        machine = patch("ludus_tools.native.platform.machine", return_value="arm64")
+        machine.start()
+        self.addCleanup(machine.stop)
         # An engine prepared at this revision before the player was included, installed and published.
         old = _write_sdk_prefix(self.root / "out/install" / profile, manifest())
         engines.publish_tooling_sdk(self.root, old)
