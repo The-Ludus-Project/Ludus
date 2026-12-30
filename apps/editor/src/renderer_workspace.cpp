@@ -1728,7 +1728,15 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(mPreviewOrNull, &RenderGraphPreview::SubmissionRecorded, this, [this](const QByteArray& runtimeIdentity) {
         if (mPreviewSourceOrNull != nullptr)
         {
-            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity);
+            QJsonArray merged;
+            if (mPreviewSourceOrNull->IsRecordingGpu() == true &&
+                mPreviewOrNull->GetExecution() == graphics::renderer::RenderGraphExecution::MergedOrderedGraph)
+            {
+                merged = GetMergedGpuScopes(mPreviewOrNull->GetExecutionReport());
+            }
+            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity,
+                                                             mPreviewOrNull->GetTargetCatalogue().TimingPlan,
+                                                             merged);
         }
     });
     connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, [this]() {

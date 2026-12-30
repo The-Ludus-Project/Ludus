@@ -7,6 +7,7 @@
 #include "internal/viewport_trace.h"
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -106,6 +107,7 @@ private:
     foundation::profiling::GpuTraceCoverage mCoverage;
     ViewportTraceSnapshot mViewportSnapshot;
     QJsonArray mGraphFrames;
+    QJsonObject mGraphPlans;
     foundation::usize mCompletedSampleCount = 0;
     foundation::uint64 mStartedTicks = 0;
     foundation::uint64 mStoppedTicks = 0;
