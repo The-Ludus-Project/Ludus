@@ -87,7 +87,8 @@ class InstalledCaptureTests(unittest.TestCase):
             run(cli, 'render-graph', 'new', 'starter', '--template', 'secondary-ray-starter', '--renderer-static',
                 '--output', 'offscreen', '--profiles', 'spirv')
             # Load the SDK's own tools in an isolated interpreter. No imports from the source checkout.
-            run(sys.executable, '-I', '-c', """
+            # Optimized Python drops assert statements, so the script raises explicit errors.
+            run(sys.executable, '-O', '-I', '-c', """
 import os
 from pathlib import Path
 import sys
@@ -97,6 +98,9 @@ sys.path.insert(0, str(tools / 'render_graph'))
 from ludus_tools import render_graph_cpu as cpu, render_graph_executors as executors
 from ludus_tools.render_graph_cpu_run import select_frame
 from ludus_tools.errors import ToolingError
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
 manifest = Path('starter/main.lushader.json')
 options = dict(helper=tools / 'shaders', compiler=Path(sys.argv[2]),
                luslc=sdk / 'bin' / ('luslc.exe' if os.name == 'nt' else 'luslc'))
@@ -111,14 +115,15 @@ stage = cpu.build_cpu_package(manifest, Path('host'), stage_nodes=[node], **opti
 cpu.sign_cpu_package(stage, key_id='test', signing_key=key)
 subset = executors.describe_executor_plan(manifest, view=(32, 24), cpu_package=stage,
     trust_policy={'mode': 'authenticated', 'trusted_keys': {'test': key}}, **options)
-assert [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row] == [node]
-assert cpu.resolve_cpu_generation('host') == Path(generation).resolve()
+admitted = [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row]
+require(admitted == [node], f'stage package admitted {admitted} instead of {node}')
+require(cpu.resolve_cpu_generation('host') == Path(generation).resolve(), 'stage package replaced the CPU frame')
 try:
     select_frame(cpu.verify_cpu_package(stage), 32, 24)
 except ToolingError as error:
-    assert 'rebuild the selected CPU package' in str(error)
+    require('rebuild the selected CPU package' in str(error), f'unexpected rejection: {error}')
 else:
-    raise AssertionError('A partial stage set was accepted as a CPU frame')
+    raise SystemExit('A partial stage set was accepted as a CPU frame')
 """, str(sdk), compiler)
             (root / 'CMakeLists.txt').write_text("""cmake_minimum_required(VERSION 3.29)
 project(ExecutorConsumer LANGUAGES CXX)

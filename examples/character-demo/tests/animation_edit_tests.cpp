@@ -30,7 +30,7 @@ struct Fixture
         REQUIRE(inoutSampler.TrySample(Assets, time, sample) == true);
         return sample;
     }
-    uint32 Find(uint64 identity) const
+    [[nodiscard]] uint32 Find(uint64 identity) const
     {
         uint32 index = 0;
         REQUIRE(Assets.Rig.Skeleton.TryFindJointIndex(identity, index) == animation::AnimationStatus::Success);

@@ -42,6 +42,28 @@ void Settle(CharacterMotion& inoutMotion, const CharacterInput& input, Character
 }
 } // namespace
 
+TEST_CASE("Deferred presentation keeps a same-tick palette and invalidates history only across a gap",
+          "[character-demo]")
+{
+    CharacterMotion motion;
+    REQUIRE(motion.TryPresent() == false);
+    motion = Prepare();
+    const CharacterInput walk{ .IsMoving = true };
+    REQUIRE(motion.TryTick(walk, false) == true);
+    CHECK(motion.GetPalette(0).IsEmpty() == true);
+    REQUIRE(motion.TryPresent() == true);
+    CHECK(motion.GetPalette(0).IsEmpty() == false);
+    REQUIRE(motion.TryTick(walk) == true);
+    CHECK(motion.GetReport().LastSkippedTick == 0);
+    REQUIRE(motion.TryTick(walk, false) == true);
+    const uint64 hiddenTick = motion.GetReport().Tick;
+    REQUIRE(motion.TryTick(walk) == true);
+    CHECK(motion.GetReport().LastSkippedTick == hiddenTick);
+    REQUIRE(motion.TryTick(walk) == true);
+    CHECK(motion.GetReport().LastSkippedTick == hiddenTick);
+    CHECK(motion.GetPalette(0).IsEmpty() == false);
+}
+
 TEST_CASE("The scripted character keeps its feet, hands and palettes on every build", "[character-demo]")
 {
     const std::string_view build = GENERATE("builds/neutral.json", "builds/tall.json", "builds/short.json");

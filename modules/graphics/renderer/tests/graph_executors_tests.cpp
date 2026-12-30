@@ -1,4 +1,6 @@
+#include "../src/internal/gpu_denoiser.h"
 #include "../src/internal/graph_executors.hpp"
+#include "../src/internal/render_graph_deferred.h"
 #include "internal/lifecycle.h"
 #include "reference_raster.h"
 
@@ -121,6 +123,12 @@ TEST_CASE("Graph candidates require local features, complete artifacts, limits a
     device.Profile.Compute.MaxWorkgroupInvocations = 32;
     CHECK(check() == GraphExclusion::Limit);
     device.Profile.Compute.MaxWorkgroupInvocations = 64;
+    // A ray image needs 32 bytes of accumulation storage per pixel even without a graph Buffer.
+    pass.LaunchSize = {8, 8, 1};
+    constexpr foundation::usize IMAGE_STORAGE_BYTES = foundation::usize{8} * 8 * 32;
+    device.Profile.Compute.MaxStorageRange = IMAGE_STORAGE_BYTES - 1;
+    CHECK(check() == GraphExclusion::Limit);
+    device.Profile.Compute.MaxStorageRange = IMAGE_STORAGE_BYTES;
     CHECK(check() == GraphExclusion::None);
     pass.LaunchSize = {9, 1, 1};
     CHECK(check() == GraphExclusion::Limit);
@@ -157,6 +165,50 @@ TEST_CASE("Graph candidates require local features, complete artifacts, limits a
     CHECK(check() == GraphExclusion::Presentation);
     device.HasPresentation = true;
     CHECK(check() == GraphExclusion::None);
+}
+
+TEST_CASE("Raster candidates need the profile that the renderer admits", "[graph-executors]")
+{
+    GraphPassRequirements pass = RASTER;
+    pass.ArtifactMask = SPIRV;
+    GraphExecutor device;
+    device.Enabled.PortableRaster = true;
+    const auto check = [&]() { return internal::CheckGraphExecutor(PORTABLE, pass, device); };
+    rhi::FormatCapabilities& ldr =
+        device.Profile.Formats[static_cast<foundation::usize>(rhi::RasterFormat::Rgba8Unorm)];
+    rhi::FormatCapabilities& hdr =
+        device.Profile.Formats[static_cast<foundation::usize>(rhi::RasterFormat::Rgba16Float)];
+    REQUIRE(check() == GraphExclusion::None);
+
+    pass.Requirements.SampleCount = 4;
+    ldr.SampleCounts = 1;
+    CHECK(check() == GraphExclusion::Operation);
+    ldr.SampleCounts = 1 | 4;
+    CHECK(check() == GraphExclusion::None);
+    // Each format has its own sample counts.
+    pass.Requirements.IsHdrTargetRequired = true;
+    hdr.Uses.ColorAttachment = true;
+    CHECK(check() == GraphExclusion::Operation);
+    pass.Requirements.SampleCount = 1;
+    CHECK(check() == GraphExclusion::None);
+    hdr.Uses.ColorAttachment = false;
+    CHECK(check() == GraphExclusion::Operation);
+
+    pass.Requirements.IsHdrTargetRequired = false;
+    pass.Requirements.IsDeferredRequired = true;
+    CHECK(check() == GraphExclusion::Operation);
+    device.Profile.Interface.MaxColorAttachments = DEFERRED_TARGET_COUNT;
+    device.Profile.Interface.MaxBindings = DEFERRED_BINDING_COUNT;
+    device.Profile.Compute.MaxStorageBindings = 2;
+    device.Profile.Compute.MaxStorageRange = static_cast<uint32>(-1);
+    hdr.DepthSampled = true;
+    hdr.AttachmentViews = true;
+    CHECK(check() == GraphExclusion::Operation);
+    hdr.Uses.ColorAttachment = true;
+    CHECK(check() == GraphExclusion::None);
+
+    pass.Requirements.IsDenoisingRequired = true;
+    CHECK(check() == (internal::IsGpuDenoisingAvailable() == true ? GraphExclusion::None : GraphExclusion::Operation));
 }
 
 TEST_CASE("Graph inventory freezes allowed owner generations and rejects stale handles", "[graph-executors]")

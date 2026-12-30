@@ -154,13 +154,15 @@ bool TryEvaluateFace(const FaceModel& model, const FaceValues& values, FaceSurfa
 HumanFaceMeasurements MeasureFace(const FaceModel& model, const FaceSurface& surface) noexcept;
 /// Check a shaped face against the declared tolerances and the expected lid and lip states, reporting the first
 /// failure. neutralPairs are the intersecting triangle pairs of the neutral mesh. False on allocation failure.
+/// Optional turned points have the same vertex order and size as the local surface.
 bool TryCheckFace(const FaceModel& model,
                   const FaceSurface& surface,
                   const foundation::Array<uint64>& neutralPairs,
                   FaceOpening lids,
                   FaceOpening lips,
                   HumanFaceQuality& outQuality,
-                  FaceFailure& outFailure) noexcept;
+                  FaceFailure& outFailure,
+                  const foundation::Array<Vector3d>* turnedPointsOrNull = nullptr) noexcept;
 /// The two controls or expressions whose weighted displacements contribute most to a failed element, or NO_INDEX.
 void RankFaceContributions(const FaceModel& model,
                            const FaceSurface& surface,

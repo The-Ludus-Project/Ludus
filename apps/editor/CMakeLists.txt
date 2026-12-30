@@ -1445,7 +1445,7 @@ target_link_libraries(ludus_editor_application
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
-    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
     target_sources(ludus_editor_application PRIVATE
         src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
@@ -1498,6 +1498,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
@@ -2468,7 +2469,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -2486,7 +2487,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
-            tests/large_world_sky_tests.cpp
+            tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE

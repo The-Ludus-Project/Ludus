@@ -116,6 +116,14 @@ class LogParsingTests(unittest.TestCase):
         self.assertEqual([(row.backend, row.capability, row.status, row.adapter) for row in rows],
                          [("D3D12", "compute-storage", gpu_coverage.PASSED, "software")])
 
+    def test_layered_terrain_attributes_raster_to_the_tested_adapter(self) -> None:
+        log = "1/1 Test #1: ludus_renderer_terrain_layer_pixels ... Passed  2.00 sec"
+        for identity in (load_identity("metal_device.json"), dict(self.IDENTITY, backend="D3D12", adapter="software",
+                         device="WARP", driver="1.0.23", os="Windows", source="hosted-ci")):
+            rows, _ = rows_for(log, identity)
+            self.assertEqual([(row.backend, row.capability, row.status, row.adapter) for row in rows],
+                             [(identity["backend"], "portable-raster", gpu_coverage.PASSED, identity["adapter"])])
+
     def test_catch2_skip_inside_a_passing_test_is_a_gap(self) -> None:
         log = "\n".join([
             "Test project /build",

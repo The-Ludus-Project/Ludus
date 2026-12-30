@@ -7,9 +7,91 @@ live connection or companion app must never be required for that shot.
 
 Today the [character demo](../examples/character-demo.md) plays skinned
 motion and corrects grips and foot plants. The [example human face](human-character-generation.md#shape-a-face)
-has blink and jaw opening as its two expressions. [Sequencer](sequencer-cinematics.md#scope-and-selected-decisions)
-samples cameras and objects. Capturing acting, driving an expressive face
-and playing synchronized character and voice tracks are new work.
+supports [authored dialogue curves](#preview-authored-hesitation) offline. [Sequencer](sequencer-cinematics.md#scope-and-selected-decisions)
+samples cameras and objects. Recording an actor and playing synchronized character and voice tracks remain planned.
+
+## Preview authored hesitation
+
+Take 0 runs offline on the MIT-licensed Ludus mannequin. It needs no camera,
+recording or tracking provider. From a configured Linux checkout, build the
+inspector and sample the same two-second performance on two saved identities.
+Use new relative output names each time. The inspector leaves existing files
+alone. The optional contact sheet and GIF need Python 3.10+ and Pillow 10.1+
+(`python3 -m pip install "Pillow>=10.1"` in a virtual environment).
+
+```bash
+cmake --build --preset linux-clang-development --target ludus_inspect_human
+inspect=out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human
+family=tests/scenes/characters/neutral-human
+"$inspect" "$family" --dialogue faces/a.json poses/hesitation.json out/a.json
+"$inspect" "$family" --dialogue faces/b.json poses/hesitation.json out/b.json
+python3 tools/preview_dialogue.py out/a.json out/b.json out/hesitation.png
+python3 tools/preview_dialogue.py out/a.json out/b.json out/hesitation.gif
+```
+
+![Two rows showing the same neutral pose, downward gaze, blink, pressed lips and asymmetric smile on faces A and B](../assets/characters/dialogue-rig.png)
+
+The rows use `faces/a.json` and `faces/b.json` with the same frontal
+orthographic projection, light and frame numbers. Watch the gaze drop at
+frame 8, both lids close at 16 and the lips meet at 29 while the jaw stays
+open. The character's left corner (image right) rises more at 46. The
+preview draws the sampled head triangles with projected feature guides.
+Eyes, brows and lips are landmarks on this low-poly head. The guides do
+not model skin folds, tooth surfaces or occlusion by detailed facial geometry.
+
+### Edit the curves
+
+Copy `poses/hesitation.json` beside the original and pass the new relative
+path to the inspector. Mapping 1 targets `ludus/neutral-adult/face` revision 1.
+At zero every channel preserves the saved H2 neutral pose, with gaze forward,
+brows resting and no turn. Left and right belong to the character.
+
+| Curve | Inclusive range | Effect |
+| --- | --- | --- |
+| `left-lid`, `right-lid` | 0 to 1 | Close each upper lid onto its own lower margin |
+| `left-brow`, `right-brow` | −1 to 1 | Move each brow up to 6 mm from rest, 19 mm above its globe |
+| `aim-x`, `aim-y` | −1 to 1 | Aim both irises up to 20° toward +X (left) or +Y (up) for positive values |
+| `left-corner`, `right-corner` | −1 to 1 | Raise each corner by up to 5 mm and pull it outward by 2 mm, or reverse |
+| `lip-seal` | 0 to 1 | Bring both margins to their midpoint without moving the teeth |
+| `round` | 0 to 1 | Pull each corner inward by up to 4 mm and project both lips up to 3 mm |
+| `jaw-open` | 0 to 1 | Apply H2 jaw travel to the chin, lower teeth, lip and corners |
+| `yaw-degrees` | −10 to 10 | Turn about +Y at the neck centre, with half displacement on the transition ring |
+
+A clip of up to 16 KiB has an inclusive `lastFrame` from 0 to 300 at 30 fps.
+Each curve lists strictly increasing integer frame numbers with finite values.
+Missing curves stay neutral. Samples hold the first and last keys outside
+their span and interpolate linearly between keys. For example, try a wink.
+
+```json
+{"mapping":1,"lastFrame":30,"curves":{"left-lid":[[0,0],[12,1],[16,1],[30,0]]}}
+```
+
+`TrySampleHumanDialogue` also accepts fractional frames within the clip.
+It verifies the H2 mesh and landmarks, applies expressions in head space,
+then turns the result once. The entire mapping and the sampled geometry
+must pass before the output changes. A failed edit such as a `sneer` track
+reports `UnknownExpression` and the track name. Replace it with supported
+corner curves. The previous pose and accepted generation survive. Extreme
+combinations can still fail the H2 geometry checks. Reduce the offending
+weights toward zero. The inspector writes all integer frames as a single
+JSON file with a 16 MiB budget, including family-space points in mesh order,
+named features in metres and quality measurements.
+
+### Check the landmarks
+
+The native character tests sample every frame and half-frame, including
+the exact neutral return at 60. They require no crossing, exact lid contact
+at frames 15–17, exact lip contact at 26–34, at least 3 mm dental clearance,
+a stationary seam, at most 35% transition edge stretch and no new intersections.
+The `ludus_human_dialogue` test separately compares nine exported landmarks
+per identity with hand-derived targets using a 0.000001 mm tolerance.
+These are arithmetic checks against authored targets. They measure no
+tracking or acting accuracy.
+
+| Linux Clang 23 inspector | Maximum landmark error | Minimum dental clearance | Maximum edge stretch | Seam displacement |
+| --- | ---: | ---: | ---: | ---: |
+| A | 1.56 × 10⁻¹⁴ mm or less | 9.9787 mm | 15.1622% | 0 mm |
+| B | 2.80 × 10⁻¹⁴ mm or less | 7.2787 mm | 16.9706% | 0 mm |
 
 ## Direct the first shot
 
