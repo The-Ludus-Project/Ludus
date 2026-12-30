@@ -1,5 +1,7 @@
 #include "internal/configuration_workspace.h"
+#include "design_tokens.h"
 #include "internal/editor_files.h"
+#include "internal/flow_layout.h"
 #include "internal/item_selection.h"
 
 #include <ludus/foundation/base/core.h>
@@ -14,6 +16,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHeaderView>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
@@ -107,6 +110,9 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
             mSchemaSelectorOrNull->setCurrentIndex(mSchemaSelectorOrNull->findData(Text(GetSchemaIdentity())));
         }
     });
+    FlowLayout* files = new FlowLayout(nullptr, design::SPACING_SMALL);
+    files->SetKeepsNaturalWidths(true);
+    layout->addLayout(files);
     Table_ = new QTableWidget(0, 6, this);
     Table_->setObjectName(QStringLiteral("configurationSettings"));
     Table_->setHorizontalHeaderLabels({QStringLiteral("Setting"),
@@ -123,29 +129,38 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
     Value_ = new QLineEdit(this);
     Value_->setObjectName(QStringLiteral("configurationValue"));
     Value_->setAccessibleName(QStringLiteral("Configuration value"));
-    layout->addWidget(Value_);
-    auto button = [&](const QString& label, const char* name, auto action) {
-        auto* control = new QPushButton(label, this);
+    Value_->setPlaceholderText(QStringLiteral("Select a setting above to edit its value"));
+    FlowLayout* edits = new FlowLayout(nullptr, design::SPACING_SMALL);
+    edits->SetKeepsNaturalWidths(true);
+    edits->SetCentresItemsVertically(true);
+    layout->addLayout(edits);
+    QLabel* valueLabel = new QLabel(QStringLiteral("&Value"), this);
+    valueLabel->setBuddy(Value_);
+    edits->addWidget(valueLabel);
+    edits->addWidget(Value_);
+    edits->SetFlexibleWidget(Value_);
+    const auto button = [this](FlowLayout& inoutRow, const QString& label, const char* name, auto action) {
+        QPushButton* control = new QPushButton(label, this);
         control->setObjectName(QString::fromLatin1(name));
-        layout->addWidget(control);
+        inoutRow.addWidget(control);
         connect(control, &QPushButton::clicked, this, action);
         return control;
     };
-    button(QStringLiteral("Apply preference"), "configurationApply", [this]() {
+    QPushButton* apply = button(*edits, QStringLiteral("Apply preference"), "configurationApply", [this]() {
         if (Context_ == nullptr || Table_->currentRow() < 0)
         {
             return;
         }
         (void)Edit(Context_->Schema()[static_cast<foundation::usize>(Table_->currentRow())].Name, Value_->text());
     });
-    button(QStringLiteral("Reset to inherited value"), "configurationReset", [this]() {
+    QPushButton* reset = button(*edits, QStringLiteral("Reset to inherited value"), "configurationReset", [this]() {
         if (Context_ == nullptr || Table_->currentRow() < 0)
         {
             return;
         }
         (void)Edit(Context_->Schema()[static_cast<foundation::usize>(Table_->currentRow())].Name, {}, true);
     });
-    mLoadProjectOrNull = button(QStringLiteral("Load project bundle…"), "configurationLoadProject", [this]() {
+    mLoadProjectOrNull = button(*files, QStringLiteral("Load project bundle…"), "configurationLoadProject", [this]() {
         OpenEditorDocument(this,
                            {
                                .Title = QStringLiteral("Load cooked project configuration"),
@@ -154,28 +169,40 @@ ConfigurationWorkspace::ConfigurationWorkspace(QWidget* parent) : QWidget(parent
                            },
                            [this](const QString& path) { (void)Load(path, Layer::Project); });
     });
-    mLoadPreferencesOrNull = button(QStringLiteral("Load preferences…"), "configurationLoadPreferences", [this]() {
-        OpenEditorDocument(this,
-                           {
-                               .Title = QStringLiteral("Load preferences"),
-                               .Directory = {},
-                               .Filter = QStringLiteral("JSON (*.json)"),
-                           },
-                           [this](const QString& path) {
-                               if (ConfirmDiscard())
+    mLoadPreferencesOrNull =
+        button(*files, QStringLiteral("Load preferences…"), "configurationLoadPreferences", [this]() {
+            OpenEditorDocument(this,
                                {
-                                   (void)Load(path, Layer::Preference);
-                               }
-                           });
-    });
-    mSaveOrNull = button(QStringLiteral("Save sparse preferences…"), "configurationSave", [this]() { Save(true); });
+                                   .Title = QStringLiteral("Load preferences"),
+                                   .Directory = {},
+                                   .Filter = QStringLiteral("JSON (*.json)"),
+                               },
+                               [this](const QString& path) {
+                                   if (ConfirmDiscard())
+                                   {
+                                       (void)Load(path, Layer::Preference);
+                                   }
+                               });
+        });
+    mSaveOrNull =
+        button(*files, QStringLiteral("Save sparse preferences…"), "configurationSave", [this]() { Save(true); });
     Status_ = new QLabel(this);
     Status_->setObjectName(QStringLiteral("configurationStatus"));
     Status_->setWordWrap(true);
     layout->addWidget(Status_);
-    connect(Table_, &QTableWidget::itemSelectionChanged, this, [this]() {
-        if (Context_ == nullptr || Table_->currentRow() < 0)
+    apply->setEnabled(false);
+    reset->setEnabled(false);
+    Value_->setEnabled(false);
+    connect(Value_, &QLineEdit::returnPressed, apply, &QPushButton::click);
+    connect(Table_, &QTableWidget::itemSelectionChanged, this, [this, apply, reset]() {
+        const bool hasSelection =
+            Context_ != nullptr && Table_->currentRow() >= 0 && Table_->selectionModel()->hasSelection() == true;
+        Value_->setEnabled(hasSelection);
+        apply->setEnabled(hasSelection);
+        reset->setEnabled(hasSelection);
+        if (hasSelection == false)
         {
+            Value_->clear();
             return;
         }
         Binding binding;

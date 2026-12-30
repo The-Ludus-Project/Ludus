@@ -5,6 +5,7 @@
 #include "internal/code_editor_area.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/inspector_section.h"
 #include "internal/main_window.h"
 #include "internal/native_debug_workspace.h"
 #include "internal/play_capture.h"
@@ -276,6 +277,8 @@ TEST_CASE("scripts tab with no script says so and greys the controls that need o
     }
     CHECK(workspace.findChild<QSpinBox*>()->isEnabled() == false);
     CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptDebug"))->isEnabled() == false);
+    CHECK(workspace.findChild<QWidget*>(QStringLiteral("scriptDebuggerSection"))->isHidden() == true);
+    CHECK(Button(workspace, QStringLiteral("Save asset"))->isHidden() == true);
 }
 TEST_CASE("scripts tab hands the controls back once a script is chosen", "[editor][scripts]")
 {
@@ -318,6 +321,21 @@ TEST_CASE("scripts tab hands the controls back once a script is chosen", "[edito
     REQUIRE(inspect != nullptr);
     CHECK(inspect->isEnabled() == false);
     CHECK(inspect->toolTip().isEmpty() == true);
+    InspectorSection* debugger = workspace.findChild<InspectorSection*>(QStringLiteral("scriptDebuggerSection"));
+    REQUIRE(debugger != nullptr);
+    REQUIRE(debugger->isVisible() == true);
+    CHECK(inspect->isVisible() == false);
+    const QString capture = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        CHECK(workspace.grab().save(capture + QStringLiteral("-scripts.png")) == true);
+    }
+    debugger->SetCollapsed(false);
+    workspace.Refresh();
+    CHECK(inspect->isVisible() == true);
+    debugger->SetCollapsed(true);
+    workspace.Refresh();
+    CHECK(inspect->isVisible() == false);
 }
 TEST_CASE("script document actions save pending graph cells and route history", "[editor][scripts]")
 {

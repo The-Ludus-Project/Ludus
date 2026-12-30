@@ -82,7 +82,7 @@ CodeKeymap::CodeKeymap()
     }
     else
     {
-        // A fresh install: default to Ludus until the first-use choice is made.
+        // New installations use Ludus until a different profile is selected in Options.
         mActiveProfile = CodeKeymapProfile::Ludus;
         mHasStoredProfile = false;
     }
