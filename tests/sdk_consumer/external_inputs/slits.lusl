@@ -1,0 +1,69 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// One invocation per physical sample. The Virtual detector's unmodified resolve averages the midpoint powers.
+float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                                in MeasureDetectorSampleResources resources)
+{
+    uint32 index = launch.WorkItemIndex;
+    uint32 count = resources.DiffractionEdges.GetActiveCount();
+    DetectorSampleRecord record = 0;
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == false)
+    {
+        // Without a sensor, inspect the signed columns in the sample buffer before display conversion.
+        if (index < count)
+        {
+            KnifeEdgeData edge = resources.DiffractionEdges.Load(index);
+            record.Fields = asuint(float32x4(edge.OriginWorld.x, edge.DirectionWorld.y, edge.CoveredDirectionWorld.x, 0));
+        }
+        record.Header.xy = uint32x2(count, resources.DiffractionEdges.GetCount());
+    }
+    else
+    {
+        uint32 samples = GetSceneDetectorCellSampleCount(detector);
+        uint32 cell = index / samples;
+        // One spare invocation probes a real visibility failure outside the range read by Resolve.
+        // Its private budget must leave every physical sample unaffected.
+        bool isProbe = index == GetSceneDetectorCellCount(detector) * samples;
+        if (isProbe == true || cell < GetSceneDetectorCellCount(detector))
+        {
+            RayQueryContext budget = queries;
+            if (isProbe == true)
+            {
+                cell = 0;
+                budget.VisibilityQueries = budget.MaximumVisibilityQueries;
+            }
+            uint32 mask = 0;
+            bool isValid = resources.DiffractionEdges.HasProvider();
+            for (uint32 row = 0; row < count; ++row)
+            {
+                KnifeEdgeData edge = resources.DiffractionEdges.Load(row);
+                if (TrySelectDetectorKnife(scene                 = scene, originWorld = edge.OriginWorld,
+                                           directionWorld        = edge.DirectionWorld,
+                                           coveredDirectionWorld = edge.CoveredDirectionWorld, inoutEdgeMask <=> mask) == false)
+                {
+                    isValid = false;
+                }
+            }
+            if (isValid == false && detector.Status == SceneDetectorStatus::Measured)
+            {
+                detector.Status = SceneDetectorStatus::QueryFailure;
+            }
+            uint32 sample = index % samples;
+            float32x3 positionWorld = GetSceneDetectorSamplePosition(detector, cell, sample);
+            SceneDetectorSample measured = MeasureSelectedDetectorPoint(scene         = scene, queries <=> budget,
+                                                                        detector      = detector,
+                                                                        receiverWorld = positionWorld, edgeMask = mask);
+            if (isProbe == false)
+            {
+                queries = budget;
+            }
+            ApplySceneDetectorResponse(detector = detector, cellIndex = cell, cellSample = sample, inoutSample <=> measured);
+            record.Fields = asuint(measured.Fields);
+            record.Header = measured.Header;
+        }
+    }
+    resources.Samples.Store(index, record);
+    return float32x3(0);
+}

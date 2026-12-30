@@ -302,9 +302,9 @@ bool TrySelectDetectorKnife(SceneContext scene, float3 originWorld, float3 direc
         {
             return false;
         }
-        if (surface.Kind == SceneAnalyticKind::HalfPlane)
+        for (uint local = 0u; local < surface.Mask.BoundaryCount; local++)
         {
-            SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, 0u);
+            SceneScreenEdge edge = MakeSceneScreenEdge(surface, index, local);
             if ((((edge.IsValid == true) && (all(edge.PointWorld == originWorld) == true)) && (length(edge.TangentWorld - directionWorld) <= axisTolerance)) && (length(edge.OpaqueSideWorld - coveredDirectionWorld) <= axisTolerance))
             {
 #line 386 "scene_detector.lusl"
@@ -312,7 +312,7 @@ bool TrySelectDetectorKnife(SceneContext scene, float3 originWorld, float3 direc
                 {
                     return false;
                 }
-                selected = 1u << (offset & 31u);
+                selected = 1u << ((offset + local) & 31u);
             }
         }
         offset += surface.Mask.BoundaryCount;
