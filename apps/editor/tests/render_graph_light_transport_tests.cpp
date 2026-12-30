@@ -543,11 +543,11 @@ TEST_CASE("Graph properties headers keep their position and chevron side when ex
         // Render the chevron region and the corresponding region at the far right before and after expanding.
         const QImage before = RenderWidgetAtLogicalSize(header);
         const QColor background = before.pixelColor(before.width() - 2, before.height() / 2);
-        const auto countInk = [&](const QImage& image, int32 left, int32 right) {
+        const auto countInk = [&](const QImage& image, const QRect& region) {
             int32 count = 0;
             for (int32 y = 0; y < image.height(); ++y)
             {
-                for (int32 x = std::max(0, left); x < std::min(image.width(), right); ++x)
+                for (int32 x = std::max(0, region.x()); x < std::min(image.width(), region.x() + region.width()); ++x)
                 {
                     if (image.pixelColor(x, y) != background)
                     {
@@ -560,8 +560,8 @@ TEST_CASE("Graph properties headers keep their position and chevron side when ex
         const int32 chevronWidth = design::SPACING_LARGE + design::SPACING_EXTRA_SMALL;
         const int32 titleEnd = chevronWidth + design::SPACING_EXTRA_SMALL +
                                header.fontMetrics().horizontalAdvance(header.text()) + design::SPACING_SMALL;
-        CHECK(countInk(before, 0, chevronWidth) > 0);
-        CHECK(countInk(before, titleEnd, before.width()) == 0);
+        CHECK(countInk(before, QRect(0, 0, chevronWidth, before.height())) > 0);
+        CHECK(countInk(before, QRect(titleEnd, 0, before.width() - titleEnd, before.height())) == 0);
 
         header.setFocus(Qt::TabFocusReason);
         QTest::keyClick(&header, Qt::Key_Space);
@@ -575,8 +575,8 @@ TEST_CASE("Graph properties headers keep their position and chevron side when ex
         settle();
 
         const QImage after = RenderWidgetAtLogicalSize(header);
-        CHECK(countInk(after, 0, chevronWidth) > 0);
-        CHECK(countInk(after, titleEnd, after.width()) == 0);
+        CHECK(countInk(after, QRect(0, 0, chevronWidth, after.height())) > 0);
+        CHECK(countInk(after, QRect(titleEnd, 0, after.width() - titleEnd, after.height())) == 0);
         const QRect chevronArea(0, 0, chevronWidth, before.height());
         CHECK(before.copy(chevronArea) != after.copy(chevronArea));
         const QRect titleArea(chevronWidth, 0, before.width() - chevronWidth, before.height());
