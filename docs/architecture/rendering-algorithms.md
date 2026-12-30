@@ -53,8 +53,8 @@ for the example of integrating light sampling and continuation in one loop.
 
 The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
 supports [nested role and class resolution](../development/render-graph-authoring.md#resolve-proposals-by-scene-role)
-for scene compute. Collections, measurement
-composition and Editor inspection below remain proposals.
+for scene compute. [Mixed query collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+bind the built-in surface and blocker reducers. Editor inspection below remains proposed.
 
 A researcher supplies a second
 direction proposal in an installed project. Selecting it replaces both sampling
@@ -283,9 +283,10 @@ triangles. A finite explicit tuple, or the slot default, binds one provider and
 its `Component` dependencies. The build generates and lowers one concrete LUSL
 entry per binding and checks conformance, role, stage, profiles, declared
 resources against reflected engine calls, and the specialization budget. The
-pass cooks as a `Custom` traversal, so the runtime format is unchanged. Collections with
-reducers and other stages remain proposed. Engine-owned providers for analytic
-spheres, planes and half-planes use a separate manifest list, `scene_query_providers`
+pass cooks as a `Custom` traversal, so the runtime format is unchanged.
+[Scene compute collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+bind engine-owned representations per role in manifest v2. Projects can also
+keep the shared manifest list `scene_query_providers`
 ([Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)).
 
 Here is a proposed slot binding for the worked example. The names are local

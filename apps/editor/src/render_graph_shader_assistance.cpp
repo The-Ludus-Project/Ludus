@@ -3,7 +3,9 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "design_tokens.h"
 #include "internal/code_text.h"
+#include "internal/flow_layout.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_lusl_context.h"
 #include "internal/render_graph_shader_includes.h"
@@ -78,6 +80,10 @@ protected:
 };
 
 constexpr int32 PREPARATION_TIMEOUT_MILLISECONDS = 15000;
+/// Characters of context text kept readable before shader actions move into the overflow menu.
+constexpr int32 CONTEXT_READABLE_CHARACTERS = 16;
+/// The selector may shrink to this many characters before the assistance row wraps.
+constexpr int32 CONTEXT_MINIMUM_CHARACTERS = 8;
 /// Coalesce edits before capturing and staging a new package for each consumer.
 constexpr int32 DEPENDENCY_DELAY_MILLISECONDS = 250;
 /// A target compile runs the real build stage compiler, which takes longer than preparing a
@@ -111,8 +117,14 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mAssistance.SetWorkspaceEditHost(this);
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    QHBoxLayout* row = new QHBoxLayout;
+    layout->setSpacing(0);
+    FlowLayout* row = new FlowLayout(nullptr, design::SPACING_EXTRA_SMALL);
+    row->SetKeepsNaturalWidths(true);
+    row->SetCentresItemsVertically(true);
+    row->SetFlexibleWidget(mContexts);
     QLabel* label = new QLabel(QStringLiteral("Shader context"), this);
+    mContextLabelOrNull = label;
+    label->setObjectName(QStringLiteral("shaderProgramContextLabel"));
     label->setBuddy(mContexts);
     row->addWidget(label);
     mContexts->setObjectName(QStringLiteral("shaderProgramContext"));
@@ -120,8 +132,9 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     mContexts->setEditable(true);
     mContexts->setLineEdit(new ContextLineEdit(mContexts));
     mContexts->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mContexts->setMinimumWidth(fontMetrics().averageCharWidth() * CONTEXT_MINIMUM_CHARACTERS);
     mContexts->setPlaceholderText(QStringLiteral("Ctrl+Space: complete · Ctrl+Shift+Space: signature help"));
-    row->addWidget(mContexts, 1);
+    row->addWidget(mContexts);
     mRetry->setToolTip(
         QStringLiteral("Recreate the current draft's compiler context and restart failed shader assistance."));
     row->addWidget(mRetry);
@@ -200,6 +213,15 @@ RenderGraphShaderAssistance::RenderGraphShaderAssistance(RenderGraphDocument& in
     // No server process, so no log of one.
     log->setEnabled(false);
 #endif
+}
+
+foundation::int32 RenderGraphShaderAssistance::GetContextControlsWidth() const
+{
+    const foundation::int32 labelWidth =
+        mContextLabelOrNull != nullptr ? mContextLabelOrNull->sizeHint().width() + design::SPACING_EXTRA_SMALL : 0;
+    const foundation::int32 contextWidth =
+        qMax(mContexts->minimumSizeHint().width(), fontMetrics().averageCharWidth() * CONTEXT_READABLE_CHARACTERS);
+    return labelWidth + contextWidth;
 }
 
 void RenderGraphShaderAssistance::cancelPreparation()

@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/graphics/renderer/cpu_graph.hpp>
+#include <ludus/graphics/renderer/graph_capture_placement.hpp>
 
 #include "internal/render_graph_extraction.h"
 #include "internal/texture_inspection.h"
@@ -41,6 +42,7 @@ class CpuGraphSession final : public QObject
 public:
     explicit CpuGraphSession(const QSharedPointer<QTemporaryDir>& directory);
     ~CpuGraphSession() override;
+    [[nodiscard]] QString Plan(const QJsonObject& request, QJsonObject& outReport);
     [[nodiscard]] QString
     Prepare(const QJsonObject& frame, const RenderGraphExtraction& extraction, const QString& output);
     [[nodiscard]] QString Execute(const graphics::renderer::CpuGraphFrame& frame,
@@ -63,5 +65,6 @@ private:
     foundation::int32 mSelected = -1;
     foundation::uint32 mSamples = 0;
     graphics::renderer::CpuRenderGraph mGraph;
+    graphics::renderer::GraphCapturePlacement mPlacement;
 };
 } // namespace ludus::editor
