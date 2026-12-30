@@ -4697,6 +4697,13 @@ can total up to 100%. Any remaining chance uses full brightness. Ludus draws
 one brightness every 100 ms and holds it until the next draw. **Seed** changes
 the sequence, and **Play preview** shows it without advancing the World.
 
+The inspector cautions when the first minute of a random pattern has more than
+three flashes in any second, the [WCAG 2.2 limit](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold)
+for flashing that can trigger seizures. Lower the chances or raise the lower
+brightness levels. The check covers this light's own brightness. It does not
+measure the lit area on screen or several lights flickering together, so look
+at the finished scene too. You can still apply the pattern.
+
 With **Random intensity** off, use **Apply Faulty Fixture Preset** to restore
 the intermittent dip controls.
 Set minimum intensity as a percentage of the light's intensity, choose dips per
