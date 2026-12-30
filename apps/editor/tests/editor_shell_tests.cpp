@@ -1971,6 +1971,30 @@ TEST_CASE("Live Preview and Cancel are shell commands over the Renderer document
     REQUIRE(renderer->GetDocument().IsLoaded() == true);
     CHECK(live->isEnabled() == true);
     CHECK(cancel->isEnabled() == false);
+    QToolButton* cancelButtonOrNull = window.findChild<QToolButton*>(QStringLiteral("renderGraphCancelButton"));
+    REQUIRE(cancelButtonOrNull != nullptr);
+    CHECK(cancelButtonOrNull->defaultAction() == cancel);
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
+    CHECK(cancelButtonOrNull->accessibleName() == QStringLiteral("Cancel Render Graph Job"));
+    CHECK(cancelButtonOrNull->toolTip().startsWith(QStringLiteral("Cancel Render Graph Job")) == true);
+
+    // The toolbar offers Cancel while the command is enabled and hides it again afterwards; the shared command and
+    // its menu entry stay.
+    cancel->setEnabled(true);
+    Settle();
+    CHECK(cancelButtonOrNull->isVisible() == true);
+    CHECK(cancelButtonOrNull->accessibleName() == QStringLiteral("Cancel Render Graph Job"));
+    const QSignalSpy triggered(cancel, &QAction::triggered);
+    const bool wasLive = renderer->IsLivePreviewEnabled();
+    cancelButtonOrNull->click();
+    CHECK(triggered.size() == 1);
+    renderer->SetLivePreview(wasLive);
+    cancel->setEnabled(false);
+    window.resize(window.width() - 1, window.height());
+    Settle();
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
     // Native World rendering starts live automatically; the command can pause and resume it.
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     CHECK(renderer->IsLivePreviewEnabled() == true);

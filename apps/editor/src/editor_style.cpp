@@ -976,6 +976,31 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                             isRingShown == true ? ringWidth : edgeWidth);
             return;
         }
+        case PE_FrameTabBarBase: {
+            const QStyleOptionTabBarBase* baseOrNull = qstyleoption_cast<const QStyleOptionTabBarBase*>(option);
+            if (baseOrNull == nullptr)
+            {
+                break;
+            }
+            const bool isHorizontalBase =
+                baseOrNull->shape == QTabBar::RoundedNorth || baseOrNull->shape == QTabBar::TriangularNorth ||
+                baseOrNull->shape == QTabBar::RoundedSouth || baseOrNull->shape == QTabBar::TriangularSouth;
+            if (isHorizontalBase == false)
+            {
+                break;
+            }
+            // A framed tab widget already paints the whole strip and its frame behind the tab bar.
+            if (FindFramedTabWidgetOrNull(widgetOrNull) != nullptr)
+            {
+                return;
+            }
+            // The room after the last tab continues the strip in the editor's colours. The native base (macOS fills
+            // document strips with its own grey and rules; for dock tabs it calls back with a bordered panel) would
+            // leave a different strip there.
+            const QTabBar* barOrNull = qobject_cast<const QTabBar*>(widgetOrNull);
+            painter->fillRect(barOrNull != nullptr ? barOrNull->rect() : baseOrNull->rect, mColours.Workspace);
+            return;
+        }
         case PE_FrameTabWidget: {
             // The frame round a tab widget groups its pages; like a divider it stays quiet outside high contrast.
             const QColor frameEdge = getRestingEdge(false);

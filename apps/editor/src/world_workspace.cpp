@@ -1172,11 +1172,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                     WorldGraphBindingCommand::Show);
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
-    // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
-    // only with it does not shorten the viewport, and redraw the World, at the start and end of each edit.
-    QSizePolicy cancelPolicy = CancelScene_->sizePolicy();
-    cancelPolicy.setRetainSizeWhenHidden(true);
-    CancelScene_->setSizePolicy(cancelPolicy);
+    // It shows for the length of every scene operation. While it is hidden it takes no room, so the viewport keeps
+    // the height; the row wraps only while the command itself needs another row.
     files->addWidget(CancelScene_);
     connect(CancelScene_, &QPushButton::clicked, this, [this]() {
         Scene_->CancelOperation();

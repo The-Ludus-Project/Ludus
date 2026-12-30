@@ -914,12 +914,23 @@ void MainWindow::BuildMenus()
     buildButton->setMenu(buildSplitMenu);
     mRenderGraphToolbar->addWidget(buildButton);
     mRenderGraphToolbar->addAction(mLivePreviewGraphAction);
-    mRenderGraphToolbar->addAction(mCancelGraphAction);
-    // Cancel is enabled only while a graph job runs, so it is a quiet icon; its tooltip names it and its shortcut.
-    QToolButton* cancelGraphButton =
-        qobject_cast<QToolButton*>(mRenderGraphToolbar->widgetForAction(mCancelGraphAction));
-    LUDUS_REQUIRE(cancelGraphButton != nullptr);
+    // Cancel shows only while a graph job runs or a build is pending. Its own toolbar item hides it without hiding
+    // the shared command from the Build menu or disabling the command's shortcut.
+    QToolButton* cancelGraphButton = new QToolButton(mRenderGraphToolbar);
+    cancelGraphButton->setObjectName(QStringLiteral("renderGraphCancelButton"));
+    cancelGraphButton->setAutoRaise(true);
+    cancelGraphButton->setFocusPolicy(Qt::NoFocus);
+    cancelGraphButton->setIconSize(mRenderGraphToolbar->iconSize());
+    connect(mRenderGraphToolbar, &QToolBar::iconSizeChanged, cancelGraphButton, &QToolButton::setIconSize);
+    mCancelGraphAction->setToolTip(QStringLiteral("Cancel Render Graph Job. ") + mCancelGraphAction->toolTip());
+    cancelGraphButton->setDefaultAction(mCancelGraphAction);
     cancelGraphButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    cancelGraphButton->setAccessibleName(QStringLiteral("Cancel Render Graph Job"));
+    QAction* cancelToolbarItem = mRenderGraphToolbar->addWidget(cancelGraphButton);
+    cancelToolbarItem->setVisible(mCancelGraphAction->isEnabled());
+    connect(mCancelGraphAction, &QAction::enabledChanged, cancelToolbarItem, [cancelToolbarItem](bool isEnabled) {
+        cancelToolbarItem->setVisible(isEnabled);
+    });
 
     // The Live Play session's commands only mean something while a session runs or is paused, so their toolbar
     // shows only then (RenderCapabilities). It sits after every global group, so appearing moves nothing.
