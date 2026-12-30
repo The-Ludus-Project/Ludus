@@ -3635,7 +3635,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     target_compile_definitions(ludus_render_graph_ray_path_tests PRIVATE
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
     # The estimator cases render two more software-traversal graphs. They run as their own test so that their
-    # cold first frames do not share the capture cases' 60 s deadline: on the Linux ASan build the capture cases
+    # cold first frames do not share the capture cases' deadline: on the Linux ASan build the capture cases
     # took 21.8 s and the estimator cases more than 65 s (run 50411349087).
     add_test(NAME ludus_render_graph_ray_path_capture COMMAND ludus_render_graph_ray_path_tests "~[estimator]")
     add_test(NAME ludus_render_graph_ray_path_estimators COMMAND ludus_render_graph_ray_path_tests "[estimator]")
@@ -3644,8 +3644,9 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     # Thanks to Catch2, Session::runInternal (v3.4.0 src/catch2/catch_session.cpp), and
     # CMake 3.29 SKIP_RETURN_CODE for reporting that as Skipped rather than Failed:
     # https://cmake.org/cmake/help/v3.29/prop_test/SKIP_RETURN_CODE.html
+    # The capture cases later took 17.4, 22.5 and 45.4 s there (run 52745120222).
     set_tests_properties(ludus_render_graph_ray_path_capture PROPERTIES
-        LABELS "renderer;gpu;ray" TIMEOUT 60 SKIP_RETURN_CODE 4)
+        LABELS "renderer;gpu;ray" TIMEOUT 120 SKIP_RETURN_CODE 4)
     set_tests_properties(ludus_render_graph_ray_path_estimators PROPERTIES
         LABELS "renderer;gpu;ray" TIMEOUT "${renderer_test_case_timeout_seconds}" SKIP_RETURN_CODE 4)
 endif()

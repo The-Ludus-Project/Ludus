@@ -1899,8 +1899,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # and hosted macOS runs it about 1.6 times slower than a local M-series Mac.
     # Hosted macOS exceeded 60 s on 2026-11-24 and took 90 to 100 s of the next
     # limit, 120 s, on 2026-12-28 (108 s with ASan). Hosted Windows took 84 s.
+    # On macOS ASan it then took 125 to 149 s in five runs up to 2026-12-30.
     # Individual performance assertions still enforce their own limits.
-    set(code_editor_timeout 180)
+    set(code_editor_timeout 240)
     if(WIN32)
         set(editor_test_environment "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1;LUDUS_EDITOR_VIEWPORT=disabled")
     endif()
@@ -3077,15 +3078,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_world_fog COMMAND ludus_editor_tests "[world-fog]" --durations yes)
         set_tests_properties(ludus_editor_world_fog PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
-            "${editor_world_graph_filter}" --durations yes)
-        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s for the measurements (the last in batch
+        # 52673266554) and 414, 419 and 474 s for the World graphs.
         set(editor_measurement_timeout 600)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
             set(editor_measurement_timeout 900)
         endif()
+        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
+            "${editor_world_graph_filter}" --durations yes)
+        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
