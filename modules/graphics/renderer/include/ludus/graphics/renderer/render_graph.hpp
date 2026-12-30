@@ -902,7 +902,7 @@ struct RenderGraphReport final
         content::render_graph_format::Technique::ColorAndDepth;
     /// Mesh-light shadow faces of the drawable scene not yet drawn into its atlas; each Render draws some within its
     /// per-frame budgets, and receivers of an undrawn face read as unoccluded. Zero without a drawable scene or
-    /// casters; a candidate's faces count only once it is published.
+    /// casters; a candidate's faces count only once it is published. HasPendingShadowMaps says whether to render again.
     foundation::uint32 PendingMeshLightShadowFaces = 0;
     /// Extraction size rejected by the visibility codec, including reserved indices of excluded items.
     /// Compare with VISIBILITY_MAX_INSTANCE_COUNT. Zero for other published candidate results.
@@ -1466,6 +1466,14 @@ public:
     /// Inspect the current drawable sky atlas on the graph owner thread. An empty report precedes publication.
     /// Counts advance on submission. Pending and failed replacement scenes preserve the current report.
     [[nodiscard]] SkyVisibilityReport GetSkyVisibilityReport() const noexcept;
+    /// Whether another Render of the drawable scene can draw shadow maps that are still missing: directional, sky
+    /// visibility or cube faces. Each frame draws some within its budgets, and a receiver of an undrawn map reads as
+    /// unoccluded, so a host that shows or captures a still scene keeps rendering while this is true.
+    /// False once every map is drawn, and after a submission that drew none, because a map too large for the frame's
+    /// draw budget never draws; RenderGraphReport::PendingMeshLightShadowFaces still counts faces left that way.
+    /// False without a drawable scene or shadow maps. Accepted submissions count while their producer is pending.
+    /// Owner-thread query that never waits or submits.
+    [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
     /// Whether any clustered deferred pass of the currently drawable scene uses screen-space diffuse.
     /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
     /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.

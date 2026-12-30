@@ -325,6 +325,9 @@ public:
     /// Select shared-device GPU snapshots; CPU readback remains the explicit offscreen fallback.
     void SetDirectPresentation(bool shouldPresentDirectly) noexcept;
     [[nodiscard]] bool HasPendingWork() const noexcept;
+    /// Whether the presented scene needs more frames to draw its shadow maps; shadows are missing from the shown image
+    /// until then. False without an active graph, and once a frame draws no more of them or is rejected.
+    [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
     /// True when the last published frame is a GPU snapshot; false for depth/readback display.
     [[nodiscard]] bool HasGpuFrame() const noexcept;
     [[nodiscard]] GraphDisplayFrames& GetDisplayFrames() noexcept;

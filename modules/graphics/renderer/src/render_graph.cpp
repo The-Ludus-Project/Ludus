@@ -12,6 +12,7 @@
 #include "internal/gpu_preview_graph.h"
 #include "internal/light_transformer_graph.h"
 #include "internal/ltc_table_data.h"
+#include "internal/raster_mesh_light_shadows.h"
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_failure_words.h"
 #include "internal/render_graph_metalfx.h"
@@ -2601,11 +2602,12 @@ struct RenderGraph::State final
     }
     void CommitShadowRecording() noexcept
     {
-        if (HasRecordedShadowAtlas == true)
+        internal::DeferredShadowAtlas* atlasOrNull =
+            Current->ForwardGeneration.Get() != nullptr ? Current->ForwardGeneration->GetShadowAtlasOrNull() : nullptr;
+        LUDUS_ASSERT(HasRecordedShadowAtlas == false || atlasOrNull != nullptr);
+        if (atlasOrNull != nullptr)
         {
-            internal::DeferredShadowAtlas* atlasOrNull = Current->ForwardGeneration->GetShadowAtlasOrNull();
-            LUDUS_ASSERT(atlasOrNull != nullptr);
-            atlasOrNull->Submitted = atlasOrNull->Recording;
+            internal::CommitShadowAtlasFrame(*atlasOrNull, HasRecordedShadowAtlas);
         }
     }
     Status FinishFrame(rhi::SubmissionToken& outCompletion) noexcept
@@ -5860,6 +5862,16 @@ RenderGraphReport RenderGraph::GetReport() const noexcept
         }
     }
     return report;
+}
+bool RenderGraph::HasPendingShadowMaps() const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr ||
+        mState->Current->ForwardGeneration.Get() == nullptr)
+    {
+        return false;
+    }
+    const internal::DeferredShadowAtlas* atlasOrNull = mState->Current->ForwardGeneration->GetShadowAtlasOrNull();
+    return atlasOrNull != nullptr && internal::HasDrawableShadowMaps(*atlasOrNull);
 }
 SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
 {
