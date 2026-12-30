@@ -66,10 +66,13 @@ constexpr float32 DETAIL_SPEED_SLOPE = 0.1F;
     return depth <= 0 ? 0.0F : layer.Weight * ComputeSmoothWeight(depth, layer.FeatherMetres);
 }
 
-void ResolveWindLayers(const FoliageWindDescription& wind,
-                       math::Vector3 offset,
-                       math::Vector3& outGround,
-                       math::Vector3& outCloud) noexcept
+struct WindLayerTotals final
+{
+    math::Vector3 Ground{};
+    math::Vector3 Cloud{};
+};
+
+WindLayerTotals ResolveWindLayers(const FoliageWindDescription& wind, math::Vector3 offset) noexcept
 {
     math::Vector3 underlyingGround{};
     math::Vector3 underlyingCloud{};
@@ -101,8 +104,11 @@ void ResolveWindLayers(const FoliageWindDescription& wind,
             cloud = cloud + layer.CloudWindWorld * weight;
         }
     }
-    outGround = ground + underlyingGround * remainingGround;
-    outCloud = cloud + underlyingCloud * remainingCloud;
+    return
+    {
+        .Ground = ground + underlyingGround * remainingGround,
+        .Cloud = cloud + underlyingCloud * remainingCloud,
+    };
 }
 
 [[nodiscard]] float32 EvaluateWindGust(const FoliageWindDescription& wind, math::Vector3 offset) noexcept
@@ -260,9 +266,9 @@ math::Vector3 SampleFoliageWind(const FoliageWindDescription& wind, math::Vector
     {
         return {};
     }
-    math::Vector3 ground;
-    math::Vector3 cloud;
-    ResolveWindLayers(wind, offsetFromOrigin, ground, cloud);
+    const WindLayerTotals layers = ResolveWindLayers(wind, offsetFromOrigin);
+    const math::Vector3 ground = layers.Ground;
+    const math::Vector3 cloud = layers.Cloud;
     const float32 height =
         (offsetFromOrigin.Y - wind.GroundHeightMetres) / (wind.CloudHeightMetres - wind.GroundHeightMetres);
     const math::Vector3 mean = ground + (cloud - ground) * math::Clamp(height, 0.0F, 1.0F);
@@ -396,9 +402,7 @@ void EvaluateFoliageWindVertex(const FoliageWindInstance& instance,
                                const math::Vector3& positionMesh,
                                const math::Vector3& normalMesh,
                                const math::Vector4& tangentMesh,
-                               math::Vector3& outPositionMesh,
-                               math::Vector3& outNormalMesh,
-                               math::Vector4& outTangentMesh) noexcept
+                               FoliageWindVertex& outVertex) noexcept
 {
     const float32 bendX = instance.BendAndHeight.X;
     const float32 bendZ = instance.BendAndHeight.Y;
@@ -408,9 +412,12 @@ void EvaluateFoliageWindVertex(const FoliageWindInstance& instance,
     const bool hasDetailBend = detailAmplitude > 0;
     if ((hasMainBend == false && hasDetailBend == false) || referenceHeight <= 0 || positionMesh.Y <= 0)
     {
-        outPositionMesh = positionMesh;
-        outNormalMesh = normalMesh;
-        outTangentMesh = tangentMesh;
+        outVertex =
+        {
+            .PositionMesh = positionMesh,
+            .NormalMesh = normalMesh,
+            .TangentMesh = tangentMesh,
+        };
         return;
     }
 
@@ -462,7 +469,7 @@ void EvaluateFoliageWindVertex(const FoliageWindInstance& instance,
         }
     }
 
-    outPositionMesh = positionMesh + displacement;
+    outVertex.PositionMesh = positionMesh + displacement;
 
     // Exact cofactor (inverse-transpose) normal transform; preserves unit length and matches centered finite
     // differences.
@@ -475,17 +482,17 @@ void EvaluateFoliageWindVertex(const FoliageWindInstance& instance,
         const float32 orientation = determinant < 0 ? -1.0F : 1.0F;
         const math::Vector3 transformedNormal =
             (cofactor0 * normalMesh.X + cofactor1 * normalMesh.Y + cofactor2 * normalMesh.Z) * orientation;
-        outNormalMesh = SafeNormalize(transformedNormal, normalMesh);
+        outVertex.NormalMesh = SafeNormalize(transformedNormal, normalMesh);
         const math::Vector3 transformedTangent =
             column0 * tangentMesh.X + column1 * tangentMesh.Y + column2 * tangentMesh.Z;
         const math::Vector3 unitTangent =
             SafeNormalize(transformedTangent, {tangentMesh.X, tangentMesh.Y, tangentMesh.Z});
-        outTangentMesh = {unitTangent.X, unitTangent.Y, unitTangent.Z, tangentMesh.W * orientation};
+        outVertex.TangentMesh = {unitTangent.X, unitTangent.Y, unitTangent.Z, tangentMesh.W * orientation};
     }
     else
     {
-        outNormalMesh = normalMesh;
-        outTangentMesh = tangentMesh;
+        outVertex.NormalMesh = normalMesh;
+        outVertex.TangentMesh = tangentMesh;
     }
 }
 } // namespace ludus::graphics::renderer

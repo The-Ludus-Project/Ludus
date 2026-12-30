@@ -270,7 +270,7 @@ Status BuildViewDescription(const ProjectionDescription& projection,
     {
         return Status::InvalidDescription;
     }
-    output = result;
+    output = foundation::Move(result);
     return Status::Ready;
 }
 } // namespace ludus::graphics::renderer

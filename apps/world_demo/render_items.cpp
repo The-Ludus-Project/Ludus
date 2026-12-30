@@ -127,7 +127,7 @@ TryBuildFrameView(const RenderFrame& frame, uint32 width, uint32 height, rr::Vie
     candidate.CameraForward = math::Rotate(frame.Camera.Pose.Orientation, math::Vector3{0, 0, -1});
     // TryBuildCameraView bounded the eye by MAX_RELATIVE_CAMERA_DISTANCE, so it narrows exactly enough.
     candidate.CameraPosition = {static_cast<float32>(eye.X), static_cast<float32>(eye.Y), static_cast<float32>(eye.Z)};
-    outView = candidate;
+    outView = foundation::Move(candidate);
     return rhi::RasterStatus::Ready;
 }
 } // namespace ludus::world_demo

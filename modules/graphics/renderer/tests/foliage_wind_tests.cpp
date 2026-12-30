@@ -88,13 +88,11 @@ TEST_CASE("Foliage wind defaults to calm and preserves anchored trunks and roots
     const math::Vector3 tip{0.0F, 1.5F, 0.1F};
     const math::Vector3 restNormal{1.0F, 0.0F, 0.0F};
     const math::Vector4 restTangent{0.0F, 1.0F, 0.0F, 1.0F};
-    math::Vector3 outPosition{};
-    math::Vector3 outNormal{};
-    math::Vector4 outTangent{};
-    rr::EvaluateFoliageWindVertex(calmInstance, tip, restNormal, restTangent, outPosition, outNormal, outTangent);
-    CHECK(outPosition == tip);
-    CHECK(outNormal == restNormal);
-    CHECK(outTangent == restTangent);
+    rr::FoliageWindVertex outVertex;
+    rr::EvaluateFoliageWindVertex(calmInstance, tip, restNormal, restTangent, outVertex);
+    CHECK(outVertex.PositionMesh == tip);
+    CHECK(outVertex.NormalMesh == restNormal);
+    CHECK(outVertex.TangentMesh == restTangent);
 
     const rr::FoliageWindDescription gale = MakeSteadyWind({25.0F, 0.0F, 10.0F}, 40.0F);
     rr::FoliageWindDescription fallback = gale;
@@ -121,16 +119,10 @@ TEST_CASE("Foliage wind defaults to calm and preserves anchored trunks and roots
     for (const float32 y : {0.0F, -0.25F})
     {
         const math::Vector3 root{0.12F, y, -0.08F};
-        rr::EvaluateFoliageWindVertex(activeInstance,
-                                      root,
-                                      restNormal,
-                                      restTangent,
-                                      outPosition,
-                                      outNormal,
-                                      outTangent);
-        CHECK(outPosition == root);
-        CHECK(outNormal == restNormal);
-        CHECK(outTangent == restTangent);
+        rr::EvaluateFoliageWindVertex(activeInstance, root, restNormal, restTangent, outVertex);
+        CHECK(outVertex.PositionMesh == root);
+        CHECK(outVertex.NormalMesh == restNormal);
+        CHECK(outVertex.TangentMesh == restTangent);
     }
 }
 
@@ -147,40 +139,24 @@ TEST_CASE("Foliage wind analytic normal matches quadratic lit ribbon and finite 
 
     for (const float32 y : {0.0F, 0.25F, 0.5F, 0.75F, 1.0F})
     {
-        math::Vector3 deformedPosition{};
-        math::Vector3 deformedNormal{};
-        math::Vector4 deformedTangent{};
-        rr::EvaluateFoliageWindVertex(quadratic,
-                                      {0.0F, y, 0.0F},
-                                      restNormal,
-                                      restTangent,
-                                      deformedPosition,
-                                      deformedNormal,
-                                      deformedTangent);
+        rr::FoliageWindVertex deformed;
+        rr::EvaluateFoliageWindVertex(quadratic, {0.0F, y, 0.0F}, restNormal, restTangent, deformed);
         const math::Vector3 expectedPos{0.5F * y * y, y, 0.0F};
-        CHECK(deformedPosition.X == Approx(expectedPos.X).margin(1.0e-6F));
-        CHECK(deformedPosition.Y == Approx(expectedPos.Y).margin(1.0e-6F));
-        CHECK(deformedPosition.Z == Approx(expectedPos.Z).margin(1.0e-6F));
+        CHECK(deformed.PositionMesh.X == Approx(expectedPos.X).margin(1.0e-6F));
+        CHECK(deformed.PositionMesh.Y == Approx(expectedPos.Y).margin(1.0e-6F));
+        CHECK(deformed.PositionMesh.Z == Approx(expectedPos.Z).margin(1.0e-6F));
 
         const math::Vector3 analytic = NormalizeVector({1.0F, -y, 0.0F});
-        CHECK(math::Length(deformedNormal) == Approx(1.0F).margin(1.0e-6F));
-        CHECK(AngleDegrees(deformedNormal, analytic) < 0.01);
-        CHECK(math::IsFinite(deformedNormal) == true);
-        CHECK(deformedTangent.W == Approx(1.0F).margin(1.0e-6F));
+        CHECK(math::Length(deformed.NormalMesh) == Approx(1.0F).margin(1.0e-6F));
+        CHECK(AngleDegrees(deformed.NormalMesh, analytic) < 0.01);
+        CHECK(math::IsFinite(deformed.NormalMesh) == true);
+        CHECK(deformed.TangentMesh.W == Approx(1.0F).margin(1.0e-6F));
     }
 
     // At y = 1 m, rest normal (1, 0, 0) is off by 45 deg; forward differences converge (~1.736 deg, ~0.881 deg).
-    math::Vector3 tipPos{};
-    math::Vector3 tipNormal{};
-    math::Vector4 tipTangent{};
-    rr::EvaluateFoliageWindVertex(quadratic,
-                                  {0.0F, 1.0F, 0.0F},
-                                  restNormal,
-                                  restTangent,
-                                  tipPos,
-                                  tipNormal,
-                                  tipTangent);
-    CHECK(AngleDegrees(tipNormal, restNormal) == Approx(45.0F).margin(0.01F));
+    rr::FoliageWindVertex tipVertex;
+    rr::EvaluateFoliageWindVertex(quadratic, {0.0F, 1.0F, 0.0F}, restNormal, restTangent, tipVertex);
+    CHECK(AngleDegrees(tipVertex.NormalMesh, restNormal) == Approx(45.0F).margin(0.01F));
 
     const auto forwardNormal = [&](float64 step) {
         const auto unconstrained = [](float64 x, float64 y, float64 z) {
@@ -203,17 +179,13 @@ TEST_CASE("Foliage wind analytic normal matches quadratic lit ribbon and finite 
     withDetail.DetailWaveAndLimit = {2.32F, 3.33F, 2.58F, 1.0F};
     const math::Vector3 probe{0.1F, 1.0F, -0.2F};
     const math::Vector3 probeNormal = NormalizeVector({0.8F, 0.2F, 0.56F});
-    math::Vector3 p{};
-    math::Vector3 n{};
-    math::Vector4 t{};
-    rr::EvaluateFoliageWindVertex(withDetail, probe, probeNormal, restTangent, p, n, t);
+    rr::FoliageWindVertex probeVertex;
+    rr::EvaluateFoliageWindVertex(withDetail, probe, probeNormal, restTangent, probeVertex);
     constexpr float32 STEP = 1.0e-3F;
     const auto evalOnlyPos = [&](math::Vector3 pt) {
-        math::Vector3 dp{};
-        math::Vector3 dn{};
-        math::Vector4 dt{};
-        rr::EvaluateFoliageWindVertex(withDetail, pt, probeNormal, restTangent, dp, dn, dt);
-        return dp;
+        rr::FoliageWindVertex displaced;
+        rr::EvaluateFoliageWindVertex(withDetail, pt, probeNormal, restTangent, displaced);
+        return displaced.PositionMesh;
     };
     const math::Vector3 dX =
         (evalOnlyPos(probe + math::Vector3{STEP, 0, 0}) - evalOnlyPos(probe - math::Vector3{STEP, 0, 0})) *
@@ -228,7 +200,7 @@ TEST_CASE("Foliage wind analytic normal matches quadratic lit ribbon and finite 
     const math::Vector3 c1 = math::Cross(dZ, dX);
     const math::Vector3 c2 = math::Cross(dX, dY);
     const math::Vector3 fdNormal = NormalizeVector(c0 * probeNormal.X + c1 * probeNormal.Y + c2 * probeNormal.Z);
-    CHECK(AngleDegrees(n, fdNormal) < 0.25);
+    CHECK(AngleDegrees(probeVertex.NormalMesh, fdNormal) < 0.25);
 }
 
 TEST_CASE("Foliage wind preserves spatial phase across origin rebases and long clocks", "[renderer][foliage][wind]")
@@ -299,14 +271,12 @@ TEST_CASE("Foliage wind stays continuous across LOD switch during a traveling gu
         CHECK(nearInstance.BendAndHeight.W > 0.0F);
         CHECK(farInstance.BendAndHeight.W == 0.0F);
         // Root position stays exact in both representations.
-        math::Vector3 nearRoot{};
-        math::Vector3 farRoot{};
-        math::Vector3 unusedN{};
-        math::Vector4 unusedT{};
-        rr::EvaluateFoliageWindVertex(nearInstance, {0, 0, 0}, {0, 1, 0}, {1, 0, 0, 1}, nearRoot, unusedN, unusedT);
-        rr::EvaluateFoliageWindVertex(farInstance, {0, 0, 0}, {0, 1, 0}, {1, 0, 0, 1}, farRoot, unusedN, unusedT);
-        CHECK(nearRoot == farRoot);
-        CHECK(nearRoot == math::Vector3{0, 0, 0});
+        rr::FoliageWindVertex nearRoot;
+        rr::FoliageWindVertex farRoot;
+        rr::EvaluateFoliageWindVertex(nearInstance, {0, 0, 0}, {0, 1, 0}, {1, 0, 0, 1}, nearRoot);
+        rr::EvaluateFoliageWindVertex(farInstance, {0, 0, 0}, {0, 1, 0}, {1, 0, 0, 1}, farRoot);
+        CHECK(nearRoot.PositionMesh == farRoot.PositionMesh);
+        CHECK(nearRoot.PositionMesh == math::Vector3{0, 0, 0});
     }
 }
 
@@ -322,18 +292,10 @@ TEST_CASE("Foliage wind stays within conservative bounds and measures CPU cost",
     const rr::FoliageKey key{7, -10, 15, 0, 3};
     const rr::FoliageWindInstance instance =
         rr::ComputeFoliageInstanceWind(extreme, profile, math::Affine3::Identity(), key, 1.0F);
-    math::Vector3 deformedPosition{};
-    math::Vector3 deformedNormal{};
-    math::Vector4 deformedTangent{};
+    rr::FoliageWindVertex deformed;
     const math::Vector3 tip{0.2F, 2.5F, -0.15F};
-    rr::EvaluateFoliageWindVertex(instance,
-                                  tip,
-                                  {1, 0, 0},
-                                  {0, 1, 0, 1},
-                                  deformedPosition,
-                                  deformedNormal,
-                                  deformedTangent);
-    CHECK(math::Length(deformedPosition - tip) <= margin + 1.0e-5F);
+    rr::EvaluateFoliageWindVertex(instance, tip, {1, 0, 0}, {0, 1, 0, 1}, deformed);
+    CHECK(math::Length(deformed.PositionMesh - tip) <= margin + 1.0e-5F);
 
     constexpr usize ITERATIONS = 10000;
     const uint64 startNs = time::Now().Nanoseconds;

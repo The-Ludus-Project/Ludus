@@ -42,38 +42,59 @@ enum class FoliageWindMode : foundation::uint8
 /// Shape of one local wind source inside FoliageWindDescription.
 enum class FoliageWindSourceKind : foundation::uint8
 {
+    /// Constant velocity field within the source radius.
     Directional,
+    /// Outward radial velocity field centered at FoliageWindSource::Center.
     Radial,
 };
 
 /// One climate or override layer relative to FoliageWindDescription::OriginWorld.
 struct FoliageWindLayer final
 {
+    /// Mean wind velocity at GroundHeightMetres, in metres per second.
     foundation::math::Vector3 GroundWindWorld{};
+    /// Mean wind velocity at CloudHeightMetres, in metres per second.
     foundation::math::Vector3 CloudWindWorld{};
+    /// Minimum local X bound of the layer footprint, in metres relative to OriginWorld.
     foundation::float32 MinimumX = 0;
+    /// Minimum local Z bound of the layer footprint, in metres relative to OriginWorld.
     foundation::float32 MinimumZ = 0;
+    /// Maximum local X bound of the layer footprint, in metres relative to OriginWorld.
     foundation::float32 MaximumX = 0;
+    /// Maximum local Z bound of the layer footprint, in metres relative to OriginWorld.
     foundation::float32 MaximumZ = 0;
+    /// Smoothstep edge feather width around the layer rectangle, in metres.
     foundation::float32 FeatherMetres = 0;
+    /// Layer blend weight in [0, 1].
     foundation::float32 Weight = 1;
+    /// When true, applies across the full world regardless of the XZ bounds.
     bool IsUnbounded = false;
+    /// When true, GroundWindWorld contributes to sampling.
     bool HasGroundWind = true;
+    /// When true, CloudWindWorld contributes to sampling.
     bool HasCloudWind = true;
 
+    /// Compare all fields of two foliage wind layers.
     [[nodiscard]] friend constexpr bool operator==(const FoliageWindLayer&, const FoliageWindLayer&) noexcept = default;
 };
 
 /// One bounded directional or radial wind source relative to FoliageWindDescription::OriginWorld.
 struct FoliageWindSource final
 {
+    /// Distribution shape of this local wind source.
     FoliageWindSourceKind Kind = FoliageWindSourceKind::Directional;
+    /// Source center offset in metres relative to OriginWorld.
     foundation::math::Vector3 Center{};
+    /// Outer influence radius of the source, in metres.
     foundation::float32 RadiusMetres = 0;
+    /// Smoothstep falloff width inside RadiusMetres, in metres.
     foundation::float32 FalloffMetres = 0;
+    /// Directional velocity contribution in metres per second (used when Kind is Directional).
     foundation::math::Vector3 VelocityWorld{};
+    /// Outward radial speed at peak influence in metres per second (used when Kind is Radial).
     foundation::float32 RadialSpeedMetresPerSecond = 0;
 
+    /// Compare all fields of two local foliage wind sources.
     [[nodiscard]] friend constexpr bool operator==(const FoliageWindSource&,
                                                    const FoliageWindSource&) noexcept = default;
 };
@@ -82,22 +103,33 @@ struct FoliageWindSource final
 /// Default state is calm (exact rest pose, zero displacement, zero extra GPU storage).
 struct FoliageWindDescription final
 {
+    /// Evaluation policy (defaults to Calm).
     FoliageWindMode Mode = FoliageWindMode::Calm;
+    /// Authoritative simulation tick corresponding to this snapshot.
     foundation::uint64 Tick = 0;
     /// Bounded elapsed time in seconds for near-field detail oscillation; wrap before large values lose precision.
     foundation::float32 TimeSeconds = 0;
     /// World anchor position in metres matching the snapshot offsets.
     foundation::math::Vector3d OriginWorld{};
+    /// Climate wind layers (regions plus default schedule).
     foundation::FixedArray<FoliageWindLayer, MAX_FOLIAGE_WIND_LAYERS> ClimateLayers;
+    /// Active override wind layers applied above climate layers.
     foundation::FixedArray<FoliageWindLayer, MAX_FOLIAGE_WIND_OVERRIDES> OverrideLayers;
+    /// Bounded local directional and radial wind sources.
     foundation::FixedArray<FoliageWindSource, MAX_FOLIAGE_WIND_SOURCES> Sources;
+    /// Height in metres where GroundWindWorld applies.
     foundation::float32 GroundHeightMetres = 0;
+    /// Height in metres where CloudWindWorld applies.
     foundation::float32 CloudHeightMetres = 0;
+    /// Upper clamp on sampled wind speed in metres per second.
     foundation::float32 MaximumSpeedMetresPerSecond = 0;
+    /// Normalized traveling gust modulation strength.
     foundation::float32 GustStrength = 0;
     /// Gust phase at OriginWorld, in turns in [0, 1). Zero is the lull and 0.5 is the peak.
     foundation::float32 GustPhaseTurns = 0;
+    /// Traveling gust spatial frequency along +X, in turns per metre.
     foundation::float32 GustWaveXTurnsPerMetre = 0;
+    /// Traveling gust spatial frequency along +Z, in turns per metre.
     foundation::float32 GustWaveZTurnsPerMetre = 0;
     /// Permit optional near-field detail flutter when the species profile enables it.
     bool IsDetailBendEnabled = true;
@@ -130,9 +162,13 @@ struct FoliageWindProfile final
     /// Distance from camera where near-field detail flutter reaches zero. Zero disables distance fade.
     foundation::float32 DetailFadeEndMetres = 0;
 
+    /// Compare all fields of two foliage wind profiles.
     [[nodiscard]] friend constexpr bool operator==(const FoliageWindProfile&,
                                                    const FoliageWindProfile&) noexcept = default;
 };
+
+/// Number of float4 words in one FoliageWindInstance GPU record.
+inline constexpr foundation::usize FOLIAGE_WIND_INSTANCE_WORDS = 3;
 
 /// GPU/CPU per-instance wind payload matching foliage_wind_layout.h (3 x float4 = 48 bytes).
 struct FoliageWindInstance final
@@ -144,7 +180,18 @@ struct FoliageWindInstance final
     /// xyz: mesh-local detail spatial wave frequencies (rad/m); w: maximum allowed displacement magnitude (m).
     foundation::math::Vector4 DetailWaveAndLimit{};
 };
-static_assert(sizeof(FoliageWindInstance) == 3 * sizeof(foundation::math::Vector4));
+static_assert(sizeof(FoliageWindInstance) == FOLIAGE_WIND_INSTANCE_WORDS * sizeof(foundation::math::Vector4));
+
+/// Deformed mesh-local vertex returned by EvaluateFoliageWindVertex.
+struct FoliageWindVertex final
+{
+    /// Deformed mesh-local position, in metres.
+    foundation::math::Vector3 PositionMesh{};
+    /// Deformed unit mesh-local shading normal.
+    foundation::math::Vector3 NormalMesh{};
+    /// Deformed unit mesh-local tangent with handedness in W.
+    foundation::math::Vector4 TangentMesh{};
+};
 
 /// True when the profile's parameters are finite, nonnegative and self-consistent.
 [[nodiscard]] bool IsValidFoliageWindProfile(const FoliageWindProfile& profile) noexcept;
@@ -186,7 +233,5 @@ void EvaluateFoliageWindVertex(const FoliageWindInstance& instance,
                                const foundation::math::Vector3& positionMesh,
                                const foundation::math::Vector3& normalMesh,
                                const foundation::math::Vector4& tangentMesh,
-                               foundation::math::Vector3& outPositionMesh,
-                               foundation::math::Vector3& outNormalMesh,
-                               foundation::math::Vector4& outTangentMesh) noexcept;
+                               FoliageWindVertex& outVertex) noexcept;
 } // namespace ludus::graphics::renderer

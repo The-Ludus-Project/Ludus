@@ -94,7 +94,7 @@ Status TryBuildSequenceView(const camera::CameraSample& sample,
     view.CameraPosition = pose.Translation;
     view.CameraForward = math::Rotate(pose.Rotation, {0, 0, -1});
     view.OrthographicCamera = projection.Kind == rr::ProjectionKind::Orthographic;
-    outView = view;
+    outView = foundation::Move(view);
     return Status::Ready;
 }
 
@@ -292,7 +292,7 @@ RasterSequenceFrameRenderer::Begin(const SequenceCaptureFrame& frame,
         mHeight = height;
         mRowsPerBand = rowsPerBand;
     }
-    mView = view;
+    mView = foundation::Move(view);
     mCompletion = {};
     mNextBandRow = 0;
     mDelayPolls = 0;

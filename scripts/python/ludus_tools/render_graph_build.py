@@ -76,7 +76,7 @@ MAX_BYTES = 4 * 1024 * 1024
 MAX_GENERATED_BYTES = 8 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
 # Keep its aggregate bound separate from the native compiler's per-request bound.
-MAX_FILES = 512
+MAX_FILES = 640
 MAX_SHADER_INCLUDE_DEPTH = 16
 MAX_PACKAGE_FILES = 8192
 MAX_PACKAGE_INDEX_BYTES = 2 * 1024 * 1024
