@@ -87,10 +87,11 @@ enum class EditorIcon : foundation::uint8
     Maximize,
     /// Diagonal arrows pointing in: return the viewport to its place among the panels.
     Minimize,
+    Search,
 };
 
 /// Number of icons in EditorIcon.
-inline constexpr foundation::usize EDITOR_ICON_COUNT = 61;
+inline constexpr foundation::usize EDITOR_ICON_COUNT = 62;
 
 /// Side of the grid every icon is drawn on, in SVG units.
 inline constexpr qreal EDITOR_ICON_GRID = 24.0;
@@ -105,8 +106,9 @@ inline constexpr int EDITOR_ICON_SIZE = 20;
 /// Returns false and leaves outPath empty when the data is malformed.
 [[nodiscard]] bool TryParseIconPathData(QStringView pathData, QPainterPath& outPath);
 
-/// Parse a Lucide style SVG document (24 by 24 viewBox with path, circle and rect elements) into outPath.
-/// Returns false and leaves outPath empty when the document is malformed or uses anything else.
+/// Parse a Lucide style SVG document (24 by 24 viewBox, one unfilled round stroke, path, circle and rect elements)
+/// into outPath. Returns false and leaves outPath empty when the document is malformed or uses anything else,
+/// including attributes the outline cannot carry: dashes, transforms, styles and per-shape strokes or fills.
 [[nodiscard]] bool TryParseIconSvg(const QByteArray& document, QPainterPath& outPath);
 
 /// The outline of icon on EDITOR_ICON_GRID, or an empty path when its resource cannot be parsed.

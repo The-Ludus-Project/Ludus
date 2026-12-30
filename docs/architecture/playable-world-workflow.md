@@ -2233,6 +2233,26 @@ out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py
   --native-sdk <SDK without Behavior> --workspace <new directory>
 ```
 
+To run just the [repeat edit from #1609](https://github.com/The-Ludus-Project/Ludus/issues/1609),
+build the macOS Development Editor and Release SDK with
+`-DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_BUILD_SHADER_WORKER=ON` so both include
+the script-capable player. Also set `-DLUDUS_COMPILED_LOG_LEVEL=2` on Release
+to retain door events.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --only door --editor <ludus_editor> --sdk <SDK with Behavior> --workspace <new directory>
+```
+
+The fixture keeps the original two-press control, then saves three and four
+presses in the same project. For each edit it starts separate walks with one
+press too few and with exactly the required count. The first must stop at the
+door. The second must open it once and reach the marker. Play and the moved
+app must agree on the tick count and final eye position within 1 mm.
+Check `report.json` in the workspace for the walks and the World, script package
+and archive hashes. Each edit must change the script package and archive.
+The creator trial still measures whether someone can repeat the edit unaided.
+
 These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
 Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not
 measure performance. In every pair, Play and the moved Release app gave the same

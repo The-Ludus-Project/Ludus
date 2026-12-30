@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -121,6 +122,19 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual(viewport["dark"], viewport["light"])
 
 
+def displayed_variables(css: str, appearance: str, is_high_contrast: bool) -> dict[str, str]:
+    """Custom properties a browser applies from the generated ``css``: later matching blocks win."""
+    matching = {f"(prefers-color-scheme: {appearance})"}
+    if is_high_contrast:
+        matching.add("(prefers-contrast: more)")
+    variables = {}
+    blocks = re.findall(r"(?:@media ([^{]+) \{\s*)?:root \{([^}]*)\}", css)
+    for query, body in blocks:
+        if all(condition in matching for condition in query.split(" and ") if condition):
+            variables.update(re.findall(r"(--[\w-]+): ([^;]+);", body))
+    return variables
+
+
 class ConsumerTests(unittest.TestCase):
     def setUp(self):
         self.document = design_tokens.load()
@@ -174,6 +188,23 @@ class ConsumerTests(unittest.TestCase):
     def test_css_variable_names(self):
         self.assertEqual(design_tokens.css_variable("surface.workspace"), "--ludus-surface-workspace")
         self.assertEqual(design_tokens.css_variable("accent.onPrimary"), "--ludus-accent-on-primary")
+
+    def test_browser_displays_the_colours_that_contrast_checks_use(self):
+        for replaced in design_tokens.APPEARANCES:
+            # A colour replaced in one appearance only must not reach the other one.
+            document = json.loads(json.dumps(self.document))
+            name = "selection.amber"
+            document["highContrast"][replaced][name] = "#123456"
+            for source in (self.document, document):
+                css = design_tokens.render_css(source)
+                for appearance in design_tokens.APPEARANCES:
+                    for is_high_contrast in (False, True):
+                        with self.subTest(replaced=replaced, appearance=appearance, high=is_high_contrast):
+                            displayed = displayed_variables(css, appearance, is_high_contrast)
+                            expected = {design_tokens.css_variable(key):
+                                        design_tokens.colour(source, key, appearance, is_high_contrast)
+                                        for key in source["colours"]}
+                            self.assertEqual({key: displayed.get(key) for key in expected}, expected)
 
     def test_init_palettes_come_from_the_tokens(self):
         for appearance, palette in init_theme.PALETTES.items():

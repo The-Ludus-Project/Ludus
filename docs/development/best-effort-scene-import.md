@@ -128,7 +128,7 @@ names only, because JSON values carry no line numbers.
 | Nodes | hierarchy of `matrix` or TRS (unit quaternion) transforms, default `scene` (or all root nodes without scenes); cycles, multiple parents and non-finite transforms fail |
 | Instancing | a mesh placed by several nodes stays one IR object with one instance per node; mirrored placements flip winding |
 | Materials | `baseColorFactor`/`baseColorTexture`, metallic/roughness factors and `metallicRoughnessTexture` (blue/green, repacked into the surface map), `emissiveFactor` (+ `KHR_materials_emissive_strength`), `normalTexture`, `emissiveTexture`, `alphaMode`, `alphaCutoff`, `doubleSided`; the glTF default material (white, metallic 1, roughness 1) |
-| Samplers | repeat or clamp; mirrored repeat and per-axis modes approximated (`TEXTURE_APPROXIMATED`) |
+| Samplers | repeat, clamp and [mirrored repeat](#gltf-mirrored-repeat); a clamp on one axis only, or beside a mirrored texture, is approximated (`TEXTURE_APPROXIMATED`) |
 | Images | PNG and JPEG by URI, data URI or buffer view |
 | Cameras | the first perspective camera in scene order (`yfov`, `aspectRatio`, `znear`, `zfar`); orthographic is approximated |
 | Lights | `KHR_lights_punctual` directional (lux), point and spot (candela) with colour, intensity and cone angles; `range` reported |
@@ -168,6 +168,33 @@ Draco is optional, the importer uses ordinary accessors. It skips a
 Draco-tagged primitive whose POSITION accessor lacks an uncompressed buffer
 view and reports `PRIMITIVE_SKIPPED` with the same repair.
 
+### glTF mirrored repeat
+
+A mirrored-repeat sampler reflects every second copy of a texture, so one cell of
+a symmetric tile, panel or ornament can cover a surface without broken joints.
+Cooked materials store only repeat or clamp. When a material's `TEXCOORD_0`
+leaves the 0 to 1 tile, the importer bakes the cell and its reflection into the
+cooked texture, halves that coordinate in the material's meshes and repeats the
+result. It does this only on the mirrored axis. The other textures of the
+material are duplicated to match, because they share its coordinates.
+
+![The same tiled panel imported twice. On the left every cell repeats unreflected and the stars break at each joint. On the right the reflected cells join into complete stars.](images/gltf-mirrored-repeat.png)
+
+*One quarter-star cell with mirrored repeat on both axes, imported as plain repeat
+(left) and with the reflection baked in (right).*
+
+- Each mirrored axis doubles the cooked texture. A 1024 x 1024 cell mirrored on
+  both axes cooks as 2048 x 2048, the largest square texture a bundle stores. A
+  larger cell is halved to fit and reported as `TEXTURE_DOWNSCALED`.
+- Coordinates inside the tile never show the reflection. That texture keeps its
+  size and cooks as repeat, which can blend opposite borders in the outermost
+  half texel.
+- A replacement for a baked texture must also hold the cell and its reflection.
+  To change one cell, edit the source image and import again.
+- If another texture of the material clamps, the importer drops the reflection
+  and names the material in a `TEXTURE_APPROXIMATED` warning. Use a repeating
+  wrap mode for every texture of the material and export again.
+
 glTF is right-handed with +Y up and metres, matching the engine's world
 convention, so nodes are not converted. glTF texture coordinates already have a
 top-left origin.
@@ -178,6 +205,15 @@ viewport and apps that load the cooked scene shade the material without that
 map. Check the cooked appearance under the project's lighting before packaging.
 Storing the map, and an optional direct-light micro-shadow derived from it,
 is tracked in [#3738](https://github.com/The-Ludus-Project/Ludus/issues/3738).
+
+A model can name its creator in
+[`asset.copyright`](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-asset).
+Import keeps that text as the `author` in the scene manifest. If no `LICENSE.txt`
+or `LICENSE.md` sits beside the file, the cooked licence record also contains the
+credit and says that no licence file was found. A credit names the creator but
+does not grant permission to use the model. Before you ship it, check its licence,
+put the licence file beside the source and reimport. A licence file you supply is
+kept word for word.
 
 For a file without a `scenes` array, Ludus imports every root node. A cyclic
 group of nodes cannot reach a root, so the import fails with `MALFORMED_INPUT`

@@ -10,6 +10,7 @@ class QPlainTextEdit;
 
 namespace ludus::editor
 {
+class CpuGraphRun;
 class RendererWorkspace;
 class RenderGraphPreview;
 
@@ -28,6 +29,9 @@ private:
     RenderGraphPreview& mPreview;
     QAction* mPause;
     QAction* mStep;
+    QAction* mCpuStep;
+    QAction* mCancel;
+    CpuGraphRun* mCpu;
     QAction* mResume;
     QAction* mInspect;
     QPlainTextEdit* mValues;

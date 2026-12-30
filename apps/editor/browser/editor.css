@@ -166,7 +166,7 @@
     --ludus-diff-deleted: #b42318;
   }
 }
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root {
     --ludus-surface-workspace: #000000;
     --ludus-surface-panel: #0b0f12;

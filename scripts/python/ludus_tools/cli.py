@@ -861,6 +861,21 @@ def cmd_render_graph(args) -> int:
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
+    elif args.graph_action == "prepare-cpu-frame":
+        from .render_graph_cpu_run import prepare_editor_frame
+        options = dict(helper=args.helper, compiler=args.compiler)
+        if args.project:
+            from .render_graph_project import resolve_build_tools
+            options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest,
+                                             **options, assistance_only=True, store=_store(args))
+        if not options['helper'] or not options['compiler']:
+            raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
+        payload = {"frame": prepare_editor_frame(args.manifest, args.output, width=args.width, height=args.height,
+                                                 configuration=args.configuration, trust_source=args.trust_source,
+                                                 **options)}
+        if args.project:
+            options['cancel']()
+        human = _json.dumps(payload, indent=2)
     elif args.graph_action == "run":
         from .render_graph_cpu_run import run_graph
         payload = {"run": run_graph(args.manifest, args.output, executor=args.executor, sdk=args.sdk,
@@ -1546,6 +1561,18 @@ def build_parser() -> argparse.ArgumentParser:
     verify_graph = graphs.add_parser("verify-package", help="verify complete generation inventory without shader tools")
     verify_graph.add_argument("package")
     verify_graph.set_defaults(func=cmd_render_graph)
+    frame = graphs.add_parser("prepare-cpu-frame", help="prepare a private native Editor graph from trusted source")
+    frame.add_argument("manifest")
+    frame.add_argument("output")
+    frame.add_argument("--project")
+    frame.add_argument("--tooling-root")
+    frame.add_argument("--helper")
+    frame.add_argument("--compiler")
+    frame.add_argument("--configuration", required=True)
+    frame.add_argument("--width", type=int, required=True)
+    frame.add_argument("--height", type=int, required=True)
+    frame.add_argument("--trust-source", action="store_true")
+    frame.set_defaults(func=cmd_render_graph)
     run_graph = graphs.add_parser("run", help="run a trusted configuration headlessly and export raw frames")
     run_graph.add_argument("manifest", help="trusted .lushader.json with a sibling .lurender.json")
     run_graph.add_argument("output", help="new directory for the complete capture")

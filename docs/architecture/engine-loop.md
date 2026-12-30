@@ -34,8 +34,8 @@ ordinary function calls define phase order.
 | Draw a world snapshot | `Ludus::Renderer` | Viewport raster and render-graph paths |
 
 World Demo owns its level session and gameplay phases. The
-[lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) remains
-private to smoke.
+[lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) is shared by
+smoke and GameHost.
 
 ## One frame in the reference order
 
@@ -178,7 +178,7 @@ runs inside a dispatched command, serialized with stepping. See
 ### Smoke application
 
 The smoke loop proves startup, browser input and the RHI frame. Startup runs
-through the private [lifecycle runner](../../apps/smoke/internal/lifecycle.h)
+through the shared [lifecycle runner](../../modules/runtime/lifecycle/src/ludus/runtime/lifecycle/runner.h)
 (window → RHI → renderer, reverse-order stop), polled from `Tick` while
 `Loading`. Simulation is a variable step of the clamped frame interval.
 
@@ -245,10 +245,10 @@ the named API under its own schedule. The table lists representative callers.
 
 [Module lifecycle](module-lifecycle.md) describes an authored start plan,
 polled startup, reverse attempted-start journal and cleanup quarantine.
-Only [smoke](../../apps/smoke/internal/lifecycle.h) uses this runner.
-[World Demo](../../apps/world_demo/application.cpp) and
-[GameHost](../../modules/runtime/game_host/src/frame_presenter.cpp) order
-their own startup and rollback. World Demo begins shutdown with
+[Smoke](../../apps/smoke/application.cpp) and the
+[GameHost presenter](../../modules/runtime/game_host/src/presenter_lifecycle.cpp)
+use separate plans. [World Demo](../../apps/world_demo/application.cpp) orders
+its own startup and rollback. World Demo begins shutdown with
 [`Session::Shutdown`](../../apps/world_demo/world.cpp), cancelling any
 pending candidate and releasing level leases before renderer teardown.
 
@@ -295,7 +295,7 @@ decision can leave implementation or qualification work in a follow-up.
 | 6 | [GameHost responsibilities](#6-hostsession-concentrates-five-responsibilities) | Command, reload and reply handling split | [#1788](https://github.com/The-Ludus-Project/Ludus/issues/1788) |
 | 7 | [Frame bookkeeping](#7-frame-bookkeeping-is-repeated-above-the-rhi) | Shared by the renderer and Editor producers | [#1789](https://github.com/The-Ludus-Project/Ludus/issues/1789) |
 | 8 | [Pacing policies](#8-two-pacing-policies-over-one-pacer) | Shared Platform pacer | [#1790](https://github.com/The-Ludus-Project/Ludus/issues/1790) |
-| 9 | [Lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) | Open for comparison with GameHost | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
+| 9 | [Lifecycle runner](#9-the-lifecycle-runner-has-one-consumer) | Shared by smoke and GameHost | [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791) |
 | 10 | [RHI entry points](#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api) | Synchronous facade removed | [#1792](https://github.com/The-Ludus-Project/Ludus/issues/1792) |
 | 11 | [Input step](#11-the-input-step-contract-names-the-wrong-unit) | Presentation frame documented | [#1793](https://github.com/The-Ludus-Project/Ludus/issues/1793) |
 | 12 | [Shared helpers and constants](#12-repeated-helpers-and-constants-in-the-loop-path) | Owners established | [#1794](https://github.com/The-Ludus-Project/Ludus/issues/1794) |
@@ -554,25 +554,13 @@ World counts those waits under `Other` and reports presentation-paced frames
 separately. The shared [clock trace](../../tests/support/loop_pacing_trace.h)
 checks both schedules through a duplicate hide, a reveal and a late wake.
 
-#### 9. The lifecycle runner has one consumer
+#### 9. Lifecycle runner adoption {#9-the-lifecycle-runner-has-one-consumer}
 
-The [smoke runner](../../apps/smoke/internal/lifecycle.h) journals each
-attempted start. [GameHost](../../modules/runtime/game_host/src/frame_presenter.cpp)
-now has a renderer on the World path, so [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791)
-can compare actual ownership before deciding whether to share the runner.
-
-| Profile | Current startup dependencies | Cleanup to preserve |
-| --- | --- | --- |
-| Smoke | Window → RHI → renderer, polled by the authored plan | Clean attempted stages once in reverse order and retain the first failure. |
-| Windowed GameHost with World | Window and keyboard sink → explicit device and primary surface → frame tracking → World renderer on first submission | Detach the sink, stop renderer state while the device is alive, reset tracking, destroy the device and release the window. |
-| Headless GameHost | Input and optional prepared content, with no graphics acquisition | Discard admitted snapshots, release content and avoid graphics startup and teardown requirements. |
-
-**Proposed comparison.** Inject a failure after device acquisition and before
-renderer readiness. Record attempted starts, the first error, cleanup order
-and release counts under the current paths and a candidate shared plan.
-Check repeated Stop and the headless control. Use that evidence to decide
-whether a shared runner preserves the [lifecycle contract](module-lifecycle.md)
-without adding graphics dependencies to headless sessions.
+Only smoke used the runner at assessment time. Once GameHost gained World
+rendering, [#1791](https://github.com/The-Ludus-Project/Ludus/issues/1791)
+compared startup rollback, headless Play and gameplay replacement. Both hosts
+now share the attempted-start journal. The [ownership table and traces](module-lifecycle.md#implementation-boundary-and-migration)
+explain why checkpoint rejection leaves the presenter running.
 
 #### 10. RHI entry points {#10-two-rhi-frame-entry-points-and-an-unused-synchronous-api}
 

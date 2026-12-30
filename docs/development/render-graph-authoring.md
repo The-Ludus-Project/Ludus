@@ -1318,7 +1318,7 @@ the open package and the selected SDK. Open it in one of these ways:
   **Choose Query Provider...**. Properties can stay hidden.
 - In Properties or modal Details, press **Choose from Library…** in the
   Invocation part.
-- Choose **View → Algorithm Library** for a tool window that stays open, or run
+- Choose **View → Shader Tools → Algorithm Library** for a tool window that stays open, or run
   **Show in Algorithm Library** in the Code tab of a provider source.
 
 Bind a provider from a clean project:
@@ -14720,9 +14720,9 @@ package lies outside the project.
 
 **Tools → Options... → Render Graph** holds the render-graph build settings and
 shows the paths the last automatic build resolved. Its **Override detected shader
-tools (advanced)** checkbox explicitly enables manual paths for an exceptional tool
-setup; an override needs at least the SDK shader helper and the Slang compiler, and
-the dialog refuses OK until both are set. Turning the override off keeps the paths
+tools (advanced)** checkbox reveals manual path fields. Supply both the SDK
+shader helper and Slang compiler. If either is missing, **OK** returns to
+this page and focuses the missing field. Turning the override off keeps the paths
 for later but builds detect tools again. Old editor-wide path preferences do not
 override project detection, and switching projects clears these overrides.
 Each automatic build resolves selection again, so SDK switches and repairs take
@@ -15159,10 +15159,15 @@ when a definition opens generated source. It remembers its visibility and split
 width across focus and source changes.
 External editor and reload actions are grouped under the **Source** menu.
 
-The compact editor strip exposes **Edit**, text size in points, **Wrap** and
-indentation **Guides**, plus the caret's line/Unicode-scalar column and a
-clickable diagnostic count. Text defaults to 13 points; size (8–32 points),
-wrapping and guides persist for subsequently opened editor views. These are
+The compact editor strip exposes **Edit**, **Font**, text size in points, **Wrap**
+and indentation **Guides**, plus the caret's line/Unicode-scalar column and a
+clickable diagnostic count. Text defaults to the system monospace font at 13
+points; font, size (8–32 points), wrapping and guides persist for subsequently
+opened editor views. **Font** lists the fixed-width fonts installed on the
+computer; proportional fonts are left out because column selection and aligned
+comments need equal character widths. If a chosen font is later uninstalled, the
+Editor uses the system font until it returns. Ludus ships no code font, so
+install one under its own license. These are
 presentation preferences: they never alter source bytes or undo history.
 Wrapping is visual; it does not insert newlines. The Edit menu lists commands
 with their shortcuts, and the context menu offers the same editing commands.
@@ -15905,6 +15910,11 @@ plain-text notes and a colour using **Choose Colour…** or an RGB `#RRGGBB` val
 Cancel leaves the draft and undo history unchanged. These controls work in Focus
 Viewport mode with Properties hidden.
 
+The title, and the rows of a collapsed stage, turn black on a light frame colour
+and white on a dark one, so any colour keeps them readable.
+
+![One comment frame in blue, yellow and teal, open above and collapsed below. The text is white on blue and black on yellow and teal.](../assets/editor/comment-frame-colours.png)
+
 Double-click the frame header, or right-click its header and choose **Edit Comment
 Frame…**, to edit its title, notes and colour. Notes appear as a compact plain-text
 preview; hover for the complete text. The frame's context menu also offers
@@ -16421,8 +16431,9 @@ is not mapped, and a duplicated graph keeps the declaration for its copied
 configurations.
 
 Left-drag empty canvas space to box-select nodes. Shift-drag adds to the selection;
-Shift-click adds a node and Ctrl-click toggles one. **Select All** and **Escape**
-select or clear the group. Pan with middle-drag, hold Space while left-dragging,
+Shift-click adds a node and Ctrl-click toggles one. **Select All Nodes** in the
+right-click menu, or its key (Command+A on macOS, Ctrl+A elsewhere), selects every
+node, and **Escape** clears the group. Pan with middle-drag, hold Space while left-dragging,
 or scroll with two fingers on a touchpad; pinch, the mouse wheel and
 Ctrl/Command+scroll zoom. Dragging a selected node moves
 the whole group in one undo step.

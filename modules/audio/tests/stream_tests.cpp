@@ -13,6 +13,63 @@ using namespace ludus::audio;
 using namespace ludus::foundation;
 namespace threading = ludus::foundation::threading;
 namespace timing = ludus::foundation::time;
+
+namespace
+{
+// A RIFF/WAVE file whose format chunk claims 0xFFFFFFFF bytes. miniaudio before 0.11.26 converted the
+// remainder to a negative seek and parsed the same chunks forever (CVE-2026-150624). Thanks to the
+// reporter of mackron/miniaudio issue 1151, "Infinite loop in ma_dr_wav_init__internal from a 69-byte
+// WAV with a forged chunk size", for the sample: https://github.com/mackron/miniaudio/issues/1151
+constexpr uint8 FORGED_FORMAT_SIZE_WAV[] = {
+    0x52, 0x49, 0x46, 0x46, 0x24, 0x77, 0x01, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x27, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x10, 0x20, 0x64, 0x61, 0x74, 0x61, 0x00, 0x56, 0x56, 0x56, 0x56,
+    0x2F, 0xFF, 0xFF, 0xFF, 0x6F, 0x2D, 0x00, 0x80, 0x58, 0xAD, 0xFF, 0xA6, 0x60, 0x04, 0x00,
+};
+
+// 192 mono frames of a constant 0.5 at 48 kHz. The padding block after STREAMINFO makes the decoder
+// walk the metadata, where miniaudio 0.11.26 probes the file size with an end-relative seek.
+constexpr uint8 CONSTANT_FLAC[] = {
+    0x66, 0x4C, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22, 0x00, 0xC0, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x0B, 0xB8, 0x00, 0xF0, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x81, 0x00, 0x00, 0x04, 0x00, 0x00,
+    0x00, 0x00, 0xFF, 0xF8, 0x6A, 0x08, 0x00, 0xBF, 0x13, 0x00, 0x40, 0x00, 0xFE, 0x03,
+};
+constexpr uint64 CONSTANT_FLAC_FRAMES = 192;
+
+/// Borrowed bytes behind the callback decoder path that file-backed streams use.
+class MemoryInput final : public StreamInput
+{
+public:
+    explicit MemoryInput(std::span<const uint8> bytes) noexcept : mBytes(bytes) {}
+    [[nodiscard]] Status Read(std::span<uint8> outBytes, usize& outCount) noexcept override
+    {
+        const usize remaining = mBytes.size() - mOffset;
+        outCount = outBytes.size() < remaining ? outBytes.size() : remaining;
+        if (outCount != 0)
+        {
+            std::memcpy(outBytes.data(), mBytes.data() + mOffset, outCount);
+        }
+        mOffset += outCount;
+        return Status::Ok;
+    }
+    [[nodiscard]] Status Seek(int64 offset, bool isRelative) noexcept override
+    {
+        const int64 target = isRelative == true ? static_cast<int64>(mOffset) + offset : offset;
+        if (target < 0 || target > static_cast<int64>(mBytes.size()))
+        {
+            return Status::InvalidArgument;
+        }
+        mOffset = static_cast<usize>(target);
+        return Status::Ok;
+    }
+
+private:
+    std::span<const uint8> mBytes;
+    usize mOffset = 0;
+};
+} // namespace
+
 TEST_CASE("Streaming instances refill concurrently, replay and retire independently",
           "[audio][stream][concurrency][native-audio-worker]")
 {
@@ -67,6 +124,49 @@ TEST_CASE("Streaming instances refill concurrently, replay and retire independen
     REQUIRE(system.BeginShutdown() == Status::Ok);
     PlayParams params;
     REQUIRE(system.PlayClip(params, replay) == Status::NotReady);
+}
+TEST_CASE("A WAV with a forged format chunk size is rejected instead of hanging the decoder", "[audio][source]")
+{
+    // A decoder that loops here never returns, so the regression is the CTest deadline.
+    PreparedClip clip;
+    REQUIRE(clip.Decode(FORGED_FORMAT_SIZE_WAV, {}, 48000) == Status::DecodeError);
+    REQUIRE(clip.Bytes() == 0);
+
+    SourceInfo info;
+    REQUIRE(InspectSource(FORGED_FORMAT_SIZE_WAV, SourceFormat::Wav, info) == Status::DecodeError);
+
+    MemoryInput malformed(FORGED_FORMAT_SIZE_WAV);
+    REQUIRE(InspectSource(malformed, SourceFormat::Wav, info) == Status::DecodeError);
+
+    const Array<uint8> wav = test::MakeSineWav(44100, 1, 4410, 440, 0.4);
+    MemoryInput valid(wav);
+    REQUIRE(InspectSource(valid, SourceFormat::Wav, info) == Status::Ok);
+    REQUIRE(info.Frames == 4410);
+}
+TEST_CASE("Streamed WAV with an unknown data size measures only its samples", "[audio][source]")
+{
+    // Live recorders leave 0xFFFFFFFF in the data chunk, and the decoder then counts the remaining bytes.
+    constexpr usize DATA_SIZE_OFFSET = 40;
+    Array<uint8> wav = test::MakeSineWav(44100, 1, 4410, 440, 0.4);
+    std::memset(wav.GetData() + DATA_SIZE_OFFSET, 0xFF, sizeof(uint32));
+    SourceInfo resident;
+    REQUIRE(InspectSource(wav, SourceFormat::Wav, resident) == Status::Ok);
+    MemoryInput input(wav);
+    SourceInfo streamed;
+    REQUIRE(InspectSource(input, SourceFormat::Wav, streamed) == Status::Ok);
+    REQUIRE(streamed.Frames == 4410);
+    REQUIRE(streamed.Frames == resident.Frames);
+}
+TEST_CASE("Streamed FLAC metadata decodes without an end-relative seek", "[audio][source]")
+{
+    MemoryInput input(CONSTANT_FLAC);
+    SourceInfo info;
+    float32 peak[1]{};
+    REQUIRE(InspectSource(input, SourceFormat::Flac, info, peak) == Status::Ok);
+    REQUIRE(info.Frames == CONSTANT_FLAC_FRAMES);
+    REQUIRE(info.SampleRate == 48000);
+    REQUIRE(info.Channels == 1);
+    REQUIRE(info.Peak == 0.5F);
 }
 TEST_CASE("Source metadata and direct loop conversion reject invalid bounds", "[audio][source]")
 {
