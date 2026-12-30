@@ -323,7 +323,7 @@ TEST_CASE("CPU traversals agree with the oracle on hits, misses and visibility",
     }
     INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", occluded=" << occluded);
     // Watertight and Moller-Trumbore intersection may pick different neighbors where a ray grazes a shared edge.
-    constexpr usize MAX_DIFFERENCES = PIXEL_COUNT / testing::traversal::DIFFERING_PIXEL_DIVISOR;
+    constexpr usize MAX_DIFFERENCES = PIXEL_COUNT / testing::traversal::TRAVERSAL_DIFFERING_PIXEL_DIVISOR;
     CHECK(traversalDifferences <= MAX_DIFFERENCES);
     CHECK(oracleDifferences <= MAX_DIFFERENCES);
     if (itemCount == 0)

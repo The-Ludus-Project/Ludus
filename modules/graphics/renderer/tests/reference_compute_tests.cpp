@@ -165,18 +165,15 @@ enum class TraceKernels : uint8
 /// every other backend, adapter and uninstrumented run still prepares the kernel.
 void SkipOpticalKernelsOnInstrumentedLavapipe(rhi::DeviceHandle device)
 {
-#if defined(LUDUS_IS_SANITIZED_BUILD)
-    constexpr bool IS_SANITIZED_BUILD = true;
-#else
-    constexpr bool IS_SANITIZED_BUILD = false;
-#endif
+#if !defined(LUDUS_IS_SANITIZED_BUILD)
     const char* layersOrNull = std::getenv("VK_INSTANCE_LAYERS");
     const bool hasValidationLayer =
         layersOrNull != nullptr && std::strstr(layersOrNull, "VK_LAYER_KHRONOS_validation") != nullptr;
-    if (IS_SANITIZED_BUILD == false && hasValidationLayer == false)
+    if (hasValidationLayer == false)
     {
         return;
     }
+#endif
     rhi::DeviceInfo info;
     if (rhi::GetDeviceInfo(device, info) != rhi::DeviceStatus::Ready)
     {

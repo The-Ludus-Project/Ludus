@@ -115,6 +115,9 @@ struct TraversalScene final
             blocker.Triangle == SCENE_QUERY_ORACLE_NO_TRIANGLE ? 1.0F : OCCLUDED_VALUE};
 }
 
+/// Allow one pixel per thousand for grazing edges and exact-distance ties across intersection algorithms.
+constexpr usize TRAVERSAL_DIFFERING_PIXEL_DIVISOR = 1000;
+
 /// Number of RGBA8 pixels showing the renderer's magenta shader-failure color.
 template <typename Image>
 usize CountFailurePixels(const Image& pixels)
@@ -194,9 +197,7 @@ void CheckTraversalPixels(const TraversalScene& source,
     INFO("primary hits=" << primaryHits << ", secondary hits=" << secondaryHits << ", visible=" << visible
                          << ", occluded=" << occluded << ", different pixels=" << differences);
     const usize pixelCount = pixels.GetSize() / 4;
-    // Allow one pixel per thousand for grazing edges and exact-distance ties across intersection algorithms.
-    constexpr usize DIFFERING_PIXEL_DIVISOR = 1000;
-    const usize maximumDifferences = itemCount == 0 ? 0 : pixelCount / DIFFERING_PIXEL_DIVISOR;
+    const usize maximumDifferences = itemCount == 0 ? 0 : pixelCount / TRAVERSAL_DIFFERING_PIXEL_DIVISOR;
     CHECK(oracleDifferences <= maximumDifferences);
     CHECK(baselineOracleDifferences <= maximumDifferences);
     CHECK(differences <= maximumDifferences);
