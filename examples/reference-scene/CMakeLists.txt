@@ -82,7 +82,7 @@ option(LUDUS_SCENE_CLEAR_GLASS_TRIAL "Build and package the native clear-glass r
 if(LUDUS_SCENE_CLEAR_GLASS_TRIAL)
     add_executable(clear_glass_scene src/clear_glass.cpp)
     target_link_libraries(clear_glass_scene PRIVATE Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
-        Ludus::FoundationTime Ludus::FoundationLogging)
+        Ludus::FoundationTime Ludus::FoundationLogging Ludus::FoundationParsingJson)
     ludus_apply_app_policy(clear_glass_scene)
     target_compile_options(clear_glass_scene PRIVATE -Wall -Wextra -Wpedantic -Werror)
     ludus_compile_renderer_shaders(TARGET clear_glass_scene SHADERS renderer_composite)
@@ -95,4 +95,9 @@ if(LUDUS_SCENE_CLEAR_GLASS_TRIAL)
     install(TARGETS clear_glass_scene RUNTIME DESTINATION .)
     install(FILES "${clear_glass_default_RUNTIME_PACKAGE}" DESTINATION . RENAME default.lurgrt)
     ludus_install_denoiser_runtime(TARGET clear_glass_scene DESTINATION .)
+    if(BUILD_TESTING)
+        add_test(NAME scene_clear_glass_overlap COMMAND "${Python3_EXECUTABLE}" -O
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_clear_glass.py" "${CMAKE_COMMAND}" "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(scene_clear_glass_overlap PROPERTIES TIMEOUT 180)
+    endif()
 endif()
