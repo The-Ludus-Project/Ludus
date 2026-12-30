@@ -38,6 +38,11 @@ func markPoseHost(_ handle: UnsafeMutableRawPointer) {
     hostQueue.sync { Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().calibrate() }
 }
 
+@_cdecl("LudusPublishPoseHost")
+func publishPoseHost(_ handle: UnsafeMutableRawPointer) {
+    hostQueue.sync { Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue().guide.publish() }
+}
+
 @_cdecl("LudusBeginPoseCheck")
 func beginPoseCheck(_ handle: UnsafeMutableRawPointer, _ travel: Bool) {
     hostQueue.sync {
