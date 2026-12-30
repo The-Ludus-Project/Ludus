@@ -33,7 +33,9 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/ui-settings/" DESTINATION "${C
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.cpp" PATTERN "*.json" PATTERN "CMakeLists.txt")
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
-    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp tests/document_tests.cpp tests/virtual_list_tests.cpp)
+    add_executable(ludus_ui_tests tests/context_tests.cpp tests/interaction_tests.cpp tests/document_tests.cpp tests/virtual_list_tests.cpp
+        tests/scroll_headers_tests.cpp)
+    target_include_directories(ludus_ui_tests PRIVATE "${PROJECT_SOURCE_DIR}/tools/ui-scroll-trials" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_dependencies(ludus_ui_tests ludus_localization_fixture)
     target_include_directories(ludus_ui_tests PRIVATE "${PROJECT_BINARY_DIR}/modules/localization/generated")
     target_link_libraries(ludus_ui_tests PRIVATE Ludus::UiAuthoring Catch2::Catch2WithMain)
