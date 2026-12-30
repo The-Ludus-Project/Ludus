@@ -107,6 +107,20 @@ input::FocusBaseline CurrentBaseline(bool focused) noexcept
     }
     return baseline;
 }
+
+/// The running game's own name: its bundle's, or the executable's when it runs without a bundle.
+NSString* GetApplicationName() noexcept
+{
+    for (NSString* key in @[ @"CFBundleDisplayName", @"CFBundleName" ])
+    {
+        id name = [NSBundle.mainBundle objectForInfoDictionaryKey:key];
+        if ([name isKindOfClass:[NSString class]] == YES && [name length] != 0)
+        {
+            return name;
+        }
+    }
+    return NSProcessInfo.processInfo.processName;
+}
 } // namespace
 
 class CocoaWindow final : public WindowBase
@@ -284,10 +298,11 @@ bool Initialize([[maybe_unused]] const WindowManager::InitializeInfo& info) noex
                 return false;
             }
             application.delegate = gApplicationDelegate;
-            NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Ludus"];
-            NSMenuItem* applicationItem = [[NSMenuItem alloc] initWithTitle:@"Ludus" action:nullptr keyEquivalent:@""];
-            NSMenu* applicationMenu = [[NSMenu alloc] initWithTitle:@"Ludus"];
-            NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:@"Quit Ludus"
+            NSString* name = GetApplicationName();
+            NSMenu* menu = [[NSMenu alloc] initWithTitle:name];
+            NSMenuItem* applicationItem = [[NSMenuItem alloc] initWithTitle:name action:nullptr keyEquivalent:@""];
+            NSMenu* applicationMenu = [[NSMenu alloc] initWithTitle:name];
+            NSMenuItem* quit = [[NSMenuItem alloc] initWithTitle:[@"Quit " stringByAppendingString:name]
                                                           action:@selector(requestQuit:)
                                                    keyEquivalent:@"q"];
             if (menu == nil || applicationItem == nil || applicationMenu == nil || quit == nil)
