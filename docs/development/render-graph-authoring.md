@@ -1168,6 +1168,80 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Bind a direction proposal
+
+A scene compute program can select a project sampler and its probability
+density together. Use shader manifest version 2 for this feature. Existing
+version 1 manifests, traversal slots, graph files and runtime package formats
+keep their meaning. Selection happens during the offline build.
+
+The example in `tests/sdk_consumer/rg2/direction_proposals` integrates
+$\cos(\theta)/\pi$ over the upper hemisphere. Its `Uniform` and `Cosine`
+graph configurations assign different compute program IDs to the same node.
+Both program declarations name `main_shaders/estimate.luslh` and the function
+`Estimate`. The following fragment shows the second program's complete choice.
+
+```json
+"operation": {"id": "Bounce", "version": 1, "provider": "Cosine"}
+```
+
+In the manifest's `operations` array declare the allowed providers. For
+example, a Metal build of this graph uses the following record.
+
+```json
+{
+  "id": "Bounce", "interface": "BounceProposal", "version": 1,
+  "role": "DirectionProposal", "cardinality": "Exclusive", "stage": "compute",
+  "space": "Tangent", "measure": "SolidAngle", "units": "InverseSteradian",
+  "resources": [], "effects": [], "capabilities": ["compute-storage"],
+  "profiles": ["metal"],
+  "providers": [
+    {"id": "Uniform", "type": "UniformHemisphere", "source": "main_shaders/uniform.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]},
+    {"id": "Cosine", "type": "CosineHemisphere", "source": "main_shaders/cosine.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]}
+  ]
+}
+```
+
+The project owns the local operation ID, interface name, provider types and
+headers. The SDK's `render_graph_operations.py` owns the v1 signature. It
+generates the named LUSL interface and checks the selected struct against it.
+Implement both methods in one self-contained header, for example
+`struct CosineHemisphere : BounceProposal`.
+
+| Method | Contract |
+| --- | --- |
+| `DirectionSample Sample(in float32x2 unitSample)` | Map two uniform coordinates in [0, 1) to a unit `DirectionTangent` above the positive tangent Z hemisphere and a positive `Density` per steradian. A null draw returns the zero record and contributes zero without resampling. |
+| `float32 EvaluateDensity(in float32x3 directionTangent)` | Replay the unconditional density at any unit direction, including the probability of selecting this event. Return zero outside support. |
+
+Call `SampleDirection(unitSample)` and `EvaluateDirectionDensity(directionTangent)`
+in the estimator. It owns the random dimensions, weighting, null handling and
+any scene access. Only continuous proposals are supported. Keep material
+values and runtime settings out of the binding. A provider uses arithmetic
+and the supplied FoundationMath imports. Move extra includes, resource access
+and observable effects to the caller. The compiler checks signatures and
+declarations. Test normalization and replay numerically for each new provider.
+
+The operation admits Metal and Vulkan (`spirv`) scene compute with
+`compute-storage`. Each chosen provider must cover every package profile.
+Use an explicit tuple for each program. There is no discovery order or
+implicit default. A missing method, resource binding or incompatible declaration
+rejects the build before it changes `current.json`. Correct the named provider
+or select a compatible one. Look in `build-report.json` under
+`operation_bindings` for the package-qualified implementation, source revision,
+estimator, program, generated entry and profiles. Each entry becomes an ordinary
+compute kernel through the existing graph linker.
+
+The `ludus_sdk_ray_storage_direction_proposals` test runs both configurations
+from source or the installed SDK. It checks one sample per pixel at 16 stratum
+centers. Raw accumulation holds half the importance weight, sampled density
+and replayed density. For horizontal coordinate $u$, uniform sampling gives
+$1-u$ and $1/(2\pi)$, while cosine sampling gives $1/2$ and
+$\sqrt{1-u}/\pi$. Each channel must agree with the CPU formula within
+$2\times10^{-6}$ absolute error. This checks a graph extension and leaves
+the reference path tracers unchanged.
+
 ### Bind triangle query providers
 
 A **query slot** names a typed LUSL interface in the build manifest. A
