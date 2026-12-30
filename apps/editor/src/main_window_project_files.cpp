@@ -10,6 +10,7 @@
 #include "internal/main_window.h"
 #include "internal/project_explorer.h"
 #include "internal/project_files.h"
+#include "internal/project_restore.h"
 #include "internal/render_graph_document.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
@@ -91,6 +92,34 @@ void MainWindow::changeProjectItem(ProjectItemAction action, ProjectItemKind kin
         return root == ProjectLayoutRoot_ && epoch == Controller_->State().ProjectEpoch &&
                Controller_->Caps().CanEdit == true && Content_->Busy() == false && AudioClosing_ == false;
     };
+    if (action == ProjectItemAction::Restore)
+    {
+        ProjectRestoreDialog dialog(root, this);
+        if (dialog.exec() != QDialog::Accepted || isCurrent() == false)
+        {
+            return;
+        }
+        QString error;
+        const bool isRestored = ProjectFiles::Restore(root, dialog.GetRemoval(), error);
+        mProjectExplorer->Refresh();
+        if (isRestored == false)
+        {
+            QMessageBox warning(QMessageBox::Warning,
+                                QStringLiteral("Cannot restore project files"),
+                                error,
+                                QMessageBox::Ok,
+                                this);
+            warning.setTextFormat(Qt::PlainText);
+            warning.exec();
+            return;
+        }
+#if defined(Q_OS_WASM)
+        MarkBrowserEdited();
+#endif
+        statusBar()->showMessage(QStringLiteral("Restored the removed files to their original paths."),
+                                 FILE_MESSAGE_MILLISECONDS);
+        return;
+    }
     if (kind == ProjectItemKind::Audio || kind == ProjectItemKind::Content)
     {
         // Content publication is catalog-aware, bounded and asynchronous; never raw-copy resource files.
@@ -418,20 +447,21 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
         return;
     }
     const bool shouldSaveGraph = getLoadedGraphFiles().isEmpty() == false && Renderer_->CanSave() == true;
-    QString explanation = QStringLiteral("Files can be restored from .ludus-trash. References in other files keep "
-                                         "their original paths.");
-    QString question = paths.size() == 1 ? QStringLiteral("Move %1 to recovery?").arg(relativePaths.first())
-                                         : QStringLiteral("Move %1 render graphs to recovery?").arg(paths.size());
+    QString explanation =
+        QStringLiteral("Use Restore Removed Files in Project Explorer to bring them back. References keep "
+                       "their original paths.");
+    QString question = paths.size() == 1 ? QStringLiteral("Remove %1?").arg(relativePaths.first())
+                                         : QStringLiteral("Remove %1 render graphs?").arg(paths.size());
     if (shouldRemoveFolder == true)
     {
-        question = QStringLiteral("Move the entire folder %1 to recovery?").arg(QDir(root).relativeFilePath(folder));
+        question = QStringLiteral("Remove the entire folder %1?").arg(QDir(root).relativeFilePath(folder));
         explanation.prepend(QStringLiteral(
-            "This moves every graph, shader, subfolder and other file inside, including hidden files. "));
+            "This removes every graph, shader, subfolder and other file inside, including hidden files. "));
     }
     if (shouldSaveGraph == true)
     {
         explanation +=
-            QStringLiteral("\n\nThe editor will save pending changes to the open graph package before the move.");
+            QStringLiteral("\n\nThe editor will save pending changes to the open graph package before removal.");
     }
     QMessageBox confirmation(QMessageBox::Question,
                              shouldRemoveFolder == true ? QStringLiteral("Remove Render Graph Folder")
@@ -445,12 +475,12 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
     {
         confirmation.setDetailedText(relativePaths.join(QLatin1Char('\n')));
     }
-    const QPushButton* move = confirmation.addButton(shouldSaveGraph == true ? QStringLiteral("Save and Move to Trash")
-                                                                             : QStringLiteral("Move to Trash"),
-                                                     QMessageBox::AcceptRole);
+    const QPushButton* remove =
+        confirmation.addButton(shouldSaveGraph == true ? QStringLiteral("Save and Remove") : QStringLiteral("Remove"),
+                               QMessageBox::AcceptRole);
     confirmation.setDefaultButton(QMessageBox::Cancel);
     confirmation.exec();
-    if (confirmation.clickedButton() != move || canRemove() == false || isOtherDocumentOpen() == true)
+    if (confirmation.clickedButton() != remove || canRemove() == false || isOtherDocumentOpen() == true)
     {
         return;
     }
@@ -466,7 +496,7 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
             if (draft.contains(relative) == false)
             {
                 QMessageBox::warning(this,
-                                     QStringLiteral("Cannot move graph to recovery"),
+                                     QStringLiteral("Cannot remove graph"),
                                      QStringLiteral("Saving the current draft would delete %1. Use graph edit history "
                                                     "to restore it to the draft, then remove it from Project Explorer.")
                                          .arg(relative));
@@ -513,7 +543,8 @@ void MainWindow::removeProjectItems(ProjectItemKind kind, const QStringList& pat
 #if defined(Q_OS_WASM)
     MarkBrowserEdited();
 #endif
-    statusBar()->showMessage(QStringLiteral("Moved to %1.").arg(QDir::toNativeSeparators(result.Path)),
-                             FILE_MESSAGE_MILLISECONDS);
+    statusBar()->showMessage(
+        QStringLiteral("Removed. Right-click in Project Explorer and choose Restore Removed Files to undo."),
+        FILE_MESSAGE_MILLISECONDS);
 }
 } // namespace ludus::editor
