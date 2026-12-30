@@ -2184,7 +2184,7 @@ TEST_CASE("Render Graph Cancel button shows only when available and receives its
     QTest::mouseClick(handleOrNull, Qt::LeftButton, Qt::NoModifier, cancelCentre);
     Settle();
     CHECK(cancelled.size() == 1);
-    CHECK(liveTriggered.size() == 0);
+    CHECK(liveTriggered.isEmpty() == true);
     // The Cancel command itself stops Live Preview, and the idle command hides its button.
     CHECK(renderer->IsLivePreviewEnabled() == false);
     CHECK(live->isChecked() == false);
