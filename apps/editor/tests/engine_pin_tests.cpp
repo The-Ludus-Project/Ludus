@@ -742,3 +742,87 @@ print(json.dumps(dict(protocol=1, type='result', job=request['job'],
     CHECK(controller.CloseProject());
     CHECK_FALSE(notice->isVisible());
 }
+
+TEST_CASE("Package Release offers to prepare a missing Release engine and then packages", "[editor][release][engine]")
+{
+    QTemporaryDir dir;
+    QFile fixture(QStringLiteral(LUDUS_EDITOR_SOURCE_DIR) + QStringLiteral("/tests/fixtures/valid_v2_cmake.json"));
+    REQUIRE(fixture.open(QIODevice::ReadOnly));
+    const QString descriptor = dir.filePath(QStringLiteral("ludus.project.json"));
+    WriteFile(descriptor, fixture.readAll());
+    WriteFile(dir.filePath(QStringLiteral("CMakeLists.txt")),
+              QByteArrayLiteral("cmake_minimum_required(VERSION 3.29)\n"));
+    // Like a project fresh from New Project: packaging finds no Release engine until a request prepares one.
+    const QString adapter = dir.filePath(QStringLiteral("package_adapter.py"));
+    WriteFile(adapter, QByteArrayLiteral(R"py(import json, sys
+from pathlib import Path
+def send(kind, **fields):
+    fields.update(protocol=1, type=kind)
+    if kind != 'ready': fields['job'] = request['job']
+    print(json.dumps(fields), flush=True)
+def finish(outcome, code, message):
+    send('result', outcome=outcome, stage='configuring', code=code, message=message, cleanup_confirmed=True,
+         exit_code=None, signal=None)
+send('ready')
+request = json.loads(sys.stdin.readline())
+if request['operation'] != 'package':
+    finish('success', 'Ok', 'Setup checked')
+elif request['prepare_engine']:
+    Path(request['project']).with_name('package_request.json').write_text(json.dumps(request))
+    finish('success', 'Ok', 'release package verified')
+else:
+    finish('failed', 'ReleaseEngineMissing', 'Packaging needs a Release engine')
+)py"));
+    ToolingPaths tooling;
+    tooling.PythonPath = QString::fromUtf8(LUDUS_TEST_PYTHON);
+    tooling.AdapterPath = adapter;
+    tooling.ToolingRoot = dir.path();
+    EditorController controller(tooling);
+    MainWindow window(&controller);
+    controller.OpenProject(descriptor);
+    const auto package = [&window, &controller]() {
+        REQUIRE(QTest::qWaitFor([&]() { return controller.Caps().CanPackage; }, SETUP_CHECK_TIMEOUT_MILLISECONDS) ==
+                true);
+        controller.PackageRelease(QStringLiteral("macos-release"), QStringLiteral("0.4.0"), QString());
+        QMessageBox* dialogOrNull = nullptr;
+        const bool hasOffer = QTest::qWaitFor(
+            [&]() {
+                dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("releaseEngineDialog"));
+                return dialogOrNull != nullptr && dialogOrNull->isVisible();
+            },
+            SETUP_CHECK_TIMEOUT_MILLISECONDS);
+        INFO(controller.State().Result.Message.toStdString());
+        REQUIRE(hasOffer == true);
+        return dialogOrNull;
+    };
+    const QString requestPath = dir.filePath(QStringLiteral("package_request.json"));
+
+    // The question says that the build is long and what stays unchanged; Cancel is the default and starts nothing.
+    QMessageBox* dialog = package();
+    CHECK(dialog->informativeText().contains(QStringLiteral("half an hour")) == true);
+    CHECK(dialog->informativeText().contains(QStringLiteral("0.4.0")) == true);
+    CHECK(dialog->defaultButton() == dialog->button(QMessageBox::Cancel));
+    dialog->button(QMessageBox::Cancel)->click();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QTest::qWait(SHORT_SETTLE_MILLISECONDS);
+    CHECK(QFile::exists(requestPath) == false);
+    CHECK(controller.State().Busy() == false);
+
+    // Confirming repeats the same package request, now preparing the engine first.
+    dialog = package();
+    QPushButton* prepareOrNull = dialog->findChild<QPushButton*>(QStringLiteral("releaseEnginePrepareButton"));
+    REQUIRE(prepareOrNull != nullptr);
+    prepareOrNull->click();
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    return controller.State().Busy() == false && controller.State().Result.Kind == Outcome::Success &&
+                           QFile::exists(requestPath) == true;
+                },
+                SETUP_CHECK_TIMEOUT_MILLISECONDS) == true);
+    QFile requestFile(requestPath);
+    REQUIRE(requestFile.open(QIODevice::ReadOnly) == true);
+    const QJsonObject request = QJsonDocument::fromJson(requestFile.readAll()).object();
+    CHECK(request.value(QStringLiteral("profile")).toString() == QStringLiteral("macos-release"));
+    CHECK(request.value(QStringLiteral("version")).toString() == QStringLiteral("0.4.0"));
+    CHECK(request.value(QStringLiteral("sdk")).toString().isEmpty() == true);
+}

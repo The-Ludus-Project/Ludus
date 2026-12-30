@@ -623,7 +623,7 @@ TEST_CASE("A rectangular opening has finite opaque rims and no hidden operands",
     for (const bool isPlate : {false, true})
     {
         REQUIRE(ludus::testing::screens::BuildRectangle(isPlate, screen.Mask) == true);
-        REQUIRE(screen.Mask.SegmentCount == (isPlate == true ? 8 : 4));
+        REQUIRE(screen.Mask.SegmentCount == (isPlate == true ? 8U : 4U));
         CHECK(renderer::GetAnalyticEdgeCount(screen) == 0);
         for (const float32 normal : {-1.0F, 1.0F})
         {

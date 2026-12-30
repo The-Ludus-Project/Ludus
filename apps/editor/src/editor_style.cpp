@@ -696,6 +696,7 @@ void EditorStyle::Refresh()
     mColours.Border = Token(design::ThemeColour::BorderControl, isDark, isHighContrast);
     mColours.SubtleBorder = Token(design::ThemeColour::BorderSubtle, isDark, isHighContrast);
     mColours.Accent = Token(design::ThemeColour::AccentPrimary, isDark, isHighContrast);
+    mColours.AccentActive = Token(design::ThemeColour::AccentPrimaryActive, isDark, isHighContrast);
     mColours.AccentText = Token(design::ThemeColour::AccentOnPrimary, isDark, isHighContrast);
     mColours.Selected = Token(design::ThemeColour::AccentSurface, isDark, isHighContrast);
     mColours.Disabled = Token(design::ThemeColour::TextDisabled, isDark, isHighContrast);
@@ -900,16 +901,22 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
 #endif
         case PE_PanelButtonCommand: {
             const QStyleOptionButton* button = qstyleoption_cast<const QStyleOptionButton*>(option);
+            // A held button changes its fill before the release acts, also when it is already on or already filled
+            // with the accent. Thanks to Design Spells, "Animation when liking videos on YouTube" (Spell 027, 1.44 to
+            // 1.58 s, https://designspells.com/spells/animation-when-liking-videos-on-youtube), whose button darkens
+            // before its icon reacts. The icon's burst and color cycle are left out.
+            const bool isHeld = isEnabled == true && option->state.testFlag(State_Sunken) == true;
+            const bool isOn = option->state.testFlag(State_On) == true;
             if (IsGhostControl(widgetOrNull) == true)
             {
-                const bool isPressed =
-                    option->state.testFlag(State_Sunken) == true || option->state.testFlag(State_On) == true;
+                const bool isPressed = isHeld == true || isOn == true;
+                const QColor pressedFill = isHeld == true && isOn == true ? mColours.Pressed : mColours.Selected;
                 if (isFocused == true && isEnabled == true)
                 {
                     DrawControlBody(painter,
                                     option->rect,
                                     {
-                                        .Fill = isPressed == true ? mColours.Selected : mColours.Raised,
+                                        .Fill = isPressed == true ? pressedFill : mColours.Raised,
                                         .Edge = mColours.Accent,
                                     },
                                     ringWidth);
@@ -919,7 +926,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
                     DrawControlBody(painter,
                                     option->rect,
                                     {
-                                        .Fill = isPressed == true ? mColours.Selected : mColours.Hover,
+                                        .Fill = isPressed == true ? pressedFill : mColours.Hover,
                                         .Edge = mColours.Border,
                                     },
                                     edgeWidth);
@@ -928,11 +935,12 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             }
             if (HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "segment") == true)
             {
-                const bool isSelected = option->state.testFlag(State_On);
-                const QColor fill = isEnabled == false   ? mColours.Workspace
-                                    : isSelected == true ? mColours.Accent
-                                    : isHovered == true  ? mColours.Hover
-                                                         : mColours.Raised;
+                const QColor fill = isEnabled == false               ? mColours.Workspace
+                                    : isOn == true && isHeld == true ? mColours.AccentActive
+                                    : isOn == true                   ? mColours.Accent
+                                    : isHeld == true                 ? mColours.Pressed
+                                    : isHovered == true              ? mColours.Hover
+                                                                     : mColours.Raised;
                 const QColor edge = isFocused == true && isEnabled == true ? mColours.Accent : mColours.Border;
                 DrawSegmentBody(painter,
                                 option->rect,
@@ -953,16 +961,16 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             }
             else if (isPrimary == true)
             {
-                fill = mColours.Accent;
-                edge = mColours.Accent;
+                fill = isHeld == true ? mColours.AccentActive : mColours.Accent;
+                edge = fill;
             }
-            else if (option->state.testFlag(State_On) == true)
-            {
-                fill = mColours.Selected;
-            }
-            else if (option->state.testFlag(State_Sunken) == true)
+            else if (isHeld == true)
             {
                 fill = mColours.Pressed;
+            }
+            else if (isOn == true)
+            {
+                fill = mColours.Selected;
             }
             else if (isHovered == true)
             {
@@ -1071,18 +1079,23 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             // segment, so its state reads at a glance. Disclosure buttons (Advanced, Details) keep the edge only:
             // being open is not a mode that changes what the editor does.
             const bool isSwitch = HasProperty(widgetOrNull, VISUAL_ROLE_PROPERTY, "toggle") == true;
+            const bool isHeld = isEnabled == true && option->state.testFlag(State_Sunken) == true;
             if (isEnabled == true && option->state.testFlag(State_On) == true && isSwitch == true)
             {
-                DrawControlBody(painter, option->rect, { .Fill = mColours.Accent, .Edge = mColours.Accent }, edgeWidth);
+                const QColor fill = isHeld == true ? mColours.AccentActive : mColours.Accent;
+                DrawControlBody(painter, option->rect, { .Fill = fill, .Edge = fill }, edgeWidth);
             }
             // A switch that is off keeps the control edge, so it reads as something to press rather than as a
             // label beside the switches that are on (Work Light next to a lit Stats).
             else if (isSwitch == true && option->state.testFlag(State_On) == false)
             {
+                const QColor fill = isHeld == true                           ? mColours.Pressed
+                                    : isHovered == true && isEnabled == true ? mColours.Hover
+                                                                             : QColor(Qt::transparent);
                 DrawControlBody(painter,
                                 option->rect,
                                 {
-                                    .Fill = isHovered == true && isEnabled == true ? mColours.Hover : Qt::transparent,
+                                    .Fill = fill,
                                     .Edge = isEnabled == true ? mColours.Border : mColours.SubtleBorder,
                                 },
                                 edgeWidth);
@@ -1092,10 +1105,13 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             {
                 DrawControlBody(painter,
                                 option->rect,
-                                { .Fill = mColours.Raised, .Edge = mColours.Accent },
+                                {
+                                    .Fill = isHeld == true ? mColours.Pressed : mColours.Raised,
+                                    .Edge = mColours.Accent,
+                                },
                                 CONTROL_EDGE_WIDTH);
             }
-            else if (isEnabled == true && option->state.testFlag(State_Sunken) == true)
+            else if (isHeld == true)
             {
                 DrawControlBody(painter, option->rect, { .Fill = mColours.Pressed, .Edge = Qt::transparent }, 0);
             }

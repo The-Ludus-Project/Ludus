@@ -1,6 +1,6 @@
 # Private raw-accumulation access; no public SDK API and omitted when tests are off.
 if(LUDUS_BUILD_TESTS)
-    set_source_files_properties(src/renderer.cpp src/gpu_preview_ray.cpp src/render_graph.cpp src/render_graph_deferred.cpp
+    set_source_files_properties(src/renderer.cpp src/render_graph.cpp src/render_graph_deferred.cpp
         src/render_graph_atmosphere.cpp PROPERTIES COMPILE_DEFINITIONS LUDUS_RENDERER_TEST_READBACK=1)
 endif()
 # The LTC table (docs/development/ltc-table.md) is fitted offline by tools/ltc-fit into data/ltc_table.bin with its
@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -134,6 +134,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/cpu_graph.hpp
     include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/graph_schedule.hpp
+    include/ludus/graphics/renderer/graph_transfer.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
@@ -206,7 +207,7 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
 # Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
-add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp src/world_contours.cpp)
 add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
 set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
 target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
@@ -527,6 +528,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_renderer_tests
         tests/graph_executors_tests.cpp
         tests/graph_schedule_tests.cpp
+        tests/graph_transfer_tests.cpp
         tests/renderer_tests.cpp
         tests/world_grid_tests.cpp
         tests/tone_mapping_tests.cpp
@@ -649,6 +651,21 @@ if(LUDUS_BUILD_TESTS)
     endif()
     add_test(NAME ludus_renderer_tests COMMAND ludus_renderer_tests)
     set_tests_properties(ludus_renderer_tests PROPERTIES LABELS "unit;renderer;build-contract")
+    if(NOT EMSCRIPTEN AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+        add_executable(ludus_graph_transfer_device_tests tests/graph_transfer_device_tests.cpp)
+        target_link_libraries(ludus_graph_transfer_device_tests PRIVATE
+            Ludus::GraphicsRenderer Ludus::FoundationTime Ludus::FoundationThreading Catch2::Catch2WithMain)
+        ludus_apply_project_defaults(ludus_graph_transfer_device_tests)
+        ludus_enable_test_exceptions(ludus_graph_transfer_device_tests)
+        ludus_add_software_vulkan_thread_stack(ludus_graph_transfer_device_tests)
+        if(WIN32)
+            ludus_configure_win32_target(ludus_graph_transfer_device_tests)
+            ludus_attach_d3d12_agility(ludus_graph_transfer_device_tests "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+                "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+        endif()
+        add_test(NAME ludus_graph_transfer_device_tests COMMAND ludus_graph_transfer_device_tests)
+        set_tests_properties(ludus_graph_transfer_device_tests PROPERTIES LABELS "gpu;renderer" TIMEOUT 120)
+    endif()
     # Native captures of every admitted optical combination, decoded by the offline tools.
     set(reference_hdr_tools reference-hdr compare-render)
     if(EMSCRIPTEN)

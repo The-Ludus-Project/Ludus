@@ -971,6 +971,7 @@ bool LoadVoxel(const QString& root,
     PreviewVoxel voxel;
     voxel.Id = id;
     voxel.Asset = asset;
+    voxel.AssetSha256 = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     voxel.Instance.SourceId = ComputeRenderSceneSourceId(id);
     voxel.Instance.AssetOrNull = asset.Get();
     math::Matrix3 normal;
@@ -992,7 +993,7 @@ bool LoadVoxel(const QString& root,
         return false;
     }
     inoutScene.Voxels.append(voxel);
-    inoutAssetsIdentity += QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    inoutAssetsIdentity += voxel.AssetSha256;
     return true;
 }
 

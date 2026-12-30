@@ -14,6 +14,7 @@
 #include "internal/world_renderable.h"
 #include "internal/world_switch_inspector.h"
 #include "scene_fixture.h"
+#include "voxel_edit_fixture.h"
 #include "world_climate_fixture.h"
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 
@@ -70,6 +71,52 @@ first_person::PlayableSnapshotDiagnostic DecodeDiagnostic(const QByteArray& byte
     return diagnostic;
 }
 } // namespace
+TEST_CASE("Play collides with the cells of a saved voxel grid and not with its drawn mesh", "[editor][play][voxel]")
+{
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    const QDir project(QFileInfo(temporary.path()).canonicalFilePath());
+    const QString asset = project.filePath("grid.luvox"_L1);
+    voxel_fixture::WriteSeamLuvox(asset);
+    QString key;
+    const QString path = voxel_fixture::WriteVoxelWorld(project, QStringLiteral("grid.luvox"), key);
+    QString error;
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(voxel_fixture::ReadSchema(), error) == true);
+    REQUIRE(world.Load(ReadBytes(path), error) == true);
+    REQUIRE(CanAttachWorldStaticCollider(world.Entity(key)) == true);
+    REQUIRE(world.Attach(key, error, GetStaticColliderComponentId()) == true);
+    QString spawn;
+    REQUIRE(CreateWorldObject(world,
+                              platform::GetSystemEntropySource(),
+                              QStringLiteral("First Person Player"),
+                              spawn,
+                              error) == true);
+    voxel_fixture::WriteBytes(path, world.Encode());
+    const QString output = project.filePath("grid.luplay"_L1);
+    const bool isPrepared = PreparePlayableWorld(project.path(),
+                                                 QFileInfo(path).fileName(),
+                                                 world,
+                                                 QStringLiteral("raster"),
+                                                 output,
+                                                 nullptr,
+                                                 error);
+    INFO(error.toStdString());
+    REQUIRE(isPrepared == true);
+    first_person::PlayableSnapshot snapshot;
+    REQUIRE(Decode(ReadBytes(output), snapshot) == true);
+    // A second collider from the drawn mesh would keep blocking after an edit removes the cells.
+    CHECK(snapshot.ColliderObjects.IsEmpty() == true);
+    REQUIRE(snapshot.VoxelGrids.GetSize() == 1);
+    // Every solid cell arrives, on both sides of the chunk seams at 16.
+    const content::voxel::VoxelGrid& grid = snapshot.VoxelGrids[0].Grid;
+    CHECK(content::voxel::GetVoxelCell(grid, 12, 12, 4) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 15, 16, 5) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 16, 15, 5) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 19, 19, 9) == 1);
+    CHECK(content::voxel::GetVoxelCell(grid, 20, 19, 9) == 0);
+}
+
 TEST_CASE("Hosted Play confirms only a visible frame in its own control directory", "[world][ambience]")
 {
     PlaySkyControls controls(nullptr);

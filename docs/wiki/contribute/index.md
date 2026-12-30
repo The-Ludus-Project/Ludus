@@ -32,7 +32,7 @@ They are the next committed milestone that the rules below refer to.
 | Outcome | Why it matters | First step | What proves it |
 | --- | --- | --- | --- |
 | **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
-| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | One complete run on a physical GPU passes the quality checks. | A second, independent run settles the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier opacity timings disagreed. | Both layouts passed the quality checks on an Apple M5. | [Independent runs and offline replay](../../architecture/renderer-systems.md#opacity-layout-decision) ruled out claiming a speedup and settled the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that

@@ -1,6 +1,6 @@
 # Rendering research and authoring in the Ludus Editor
 
-**Proposed Editor workflows** · [Design and implementation issues](https://github.com/The-Ludus-Project/Ludus/issues/3693)
+[Initial workflows #3693](https://github.com/The-Ludus-Project/Ludus/issues/3693) · [Proposed Stage 2 exercise](#follow-a-stage-2-binding-from-the-world-to-lusl)
 
 A geometry author adds a sphere. A transport researcher wants to rerun an
 unchanged tracer on it. A technical artist wants to know why its reflection
@@ -9,8 +9,8 @@ same graph connection and inspect the implementation that produced the
 displayed frame.
 
 This page defines that collaboration. **Today** links to delivered controls.
-**Proposed** describes the additions to qualify, including the Algorithm
-Library and Experiment Editor. The [composition design](rendering-algorithms.md)
+**Proposed** describes additions beyond the delivered controls.
+The [composition design](rendering-algorithms.md)
 owns resolution and [scene queries](shared-scene-shader-contract.md#mixed-geometry-queries-proposed-v2)
 own mixed intersections. A persona describes a task. People can move between
 tasks without changing projects, permissions or editing modes.
@@ -638,7 +638,8 @@ the graph's measurement limits.
 
 The Editor and installed analytic provider support the opening and
 [direct visibility](scene-source-format.md#rectangular-aperture-controls).
-The two World Data projections below are proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
+The [installed host](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+can publish both World Data projections. Canvas authoring for them is proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
 Use a plane minus a rectangle for a zero-thickness screen with one closed
 opening. The screen answers visibility queries. Two World Data nodes
 project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
@@ -828,6 +829,51 @@ rejection and repair in the initiating surface, including modal Details.
 Cancel a destructive repair without altering the draft. A confirmed repair
 is one undoable edit. Use the existing [Editor ownership and publication
 rules](editor-architecture.md#asynchronous-work-and-publication).
+
+## Follow a Stage 2 binding from the World to LUSL
+
+**Proposed** · [Algorithm Library extension #4714](https://github.com/The-Ludus-Project/Ludus/issues/4714)
+· [Installed comparison #4715](https://github.com/The-Ludus-Project/Ludus/issues/4715)
+
+Start with a saved mixed World, a full scan and a separate optical detector.
+Use the [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
+for the expected decisions. Keep Properties hidden for this exercise.
+The existing [Algorithm Library](#algorithm-library) supports traversal slots.
+The following exercise requires the additional operations and inspection
+paths in the proposal.
+
+1. **Transport and sampling.** Open the camera caller on the canvas. Follow
+   its continuation proposal to the Library. Copy a proposal into the project,
+   change its sampling and probability evaluation together and select it for
+   this caller. Inspect the other callers before applying. Check one recorded
+   vertex for the selected method, density, measure and MIS weight. A second
+   caller sharing the original proposal keeps its previous binding.
+2. **Geometry and waves.** Select the rounded field in the World. Follow
+   **Show Render Participation** to each blocker query and inspect its
+   reducer. Require field edges in the optical caller as a negative control.
+   The local diagnostic should identify the missing method, representation,
+   full program ID and nested caller. The previously accepted frame remains
+   visible and identifies its own revision.
+3. **Repair and inspect.** From modal Details, preview the effect of
+   excluding fields from the boundary role. Show every affected object and
+   caller that shares the declaration. Cancel first, then confirm the edit.
+   Verify both optical legs still see the blocker. Undo and redo the change,
+   save, reopen and compare the bindings with the CLI. An unsupported
+   method must remain discoverable with its rejection reason.
+4. **Visibility.** Move the field behind the camera while it still casts a
+   shadow. Inspect primary and blocker counts separately. Remove the field
+   and inspect the branch that disappeared and the clear that remained.
+   Reinsertion restores the original provider without shader compilation.
+5. **Materials and measurement.** Change only a material value. Check the
+   same specialization and the new response. Compare relative detector
+   power beside camera RGB. Inspect the reason a combined output is rejected,
+   then select the calibrated control and trace one event to its owner.
+6. **Review.** Save the experiment with both first-hit routes, fixed sample
+   addresses and independent stochastic repeats. Export the raw results,
+   binding table, World and graph revisions, candidate counts, ownership
+   decisions and costs. Reopen with the installed SDK and verify provider
+   identities and results against the recorded tolerances. Inspection stays
+   off during timing.
 
 ## Inspection and recovery
 

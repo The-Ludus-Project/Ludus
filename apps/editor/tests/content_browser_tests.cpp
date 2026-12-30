@@ -1246,6 +1246,8 @@ TEST_CASE("A failed import stays marked in a dock too narrow for the Status colu
     }
     workspace.DismissFailure(QStringLiteral("source/bad"));
     workspace.Shutdown();
+    // Showing the table can start a refresh; shutting down cancels it, and a slow build is still finishing.
+    Wait(workspace);
     CHECK(workspace.Finished());
 }
 

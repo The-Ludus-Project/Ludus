@@ -2,6 +2,7 @@
 
 #include "player_cloud_weather.h"
 #include "player_fluid_surface.h"
+#include "player_voxels.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -14,8 +15,8 @@
 
 namespace ludus::first_person
 {
-/// One fixed clock for a Play World. The simulation thread advances the mounted climate and fluid surfaces
-/// together, before the frame samples the celestial instant and publishes the resulting view.
+/// One fixed clock for a Play World. The simulation thread advances the mounted climate, fluid surfaces
+/// and voxel grids together, before the frame samples the celestial instant and publishes the resulting view.
 class PlayerSimulation final
 {
 public:
@@ -44,6 +45,13 @@ public:
     [[nodiscard]] foundation::math::Vector3d
     SamplePresentedWind(const foundation::math::Vector3d& positionWorld) const noexcept;
 
+    /// Generation of every surface this session changes, consumed by the render graph.
+    [[nodiscard]] LUDUS_INLINE foundation::uint64 GetGeometryRevision() const noexcept
+    {
+        // Both parts only grow, so the sum is new whenever either one changes.
+        return Fluids.GetRevision() + Voxels.GetRevision();
+    }
+
     /// Accepted events in tick order, borrowed until the next frame or single step.
     [[nodiscard]] LUDUS_INLINE foundation::BorrowedView<const gameplay::weather::WeatherEvent>
     GetWeatherEvents() const noexcept
@@ -61,6 +69,7 @@ public:
     gameplay::weather::WeatherSimulation Weather;
     PlayerCloudWeather Clouds;
     PlayerFluidSurfaces Fluids;
+    PlayerVoxels Voxels;
 
 private:
     static gameplay::world::Status tick(void* contextOrNull, gameplay::world::TickInput input) noexcept;

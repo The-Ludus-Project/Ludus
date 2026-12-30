@@ -1644,7 +1644,8 @@ TEST_CASE("Editor import keeps the creator credit a glTF embeds", "[scene_assets
         const std::string author = "\"author\":\"" + std::string(expected.Author) + "\"";
         usize recordCount = 0;
         usize manifestCount = 0;
-        const std::map<std::string, std::string> files = ReadTree(project);
+        // The import cache keeps its own copy of both; it is never packaged.
+        const std::map<std::string, std::string> files = ReadTree(project, true);
         for (const std::pair<const std::string, std::string>& file : files)
         {
             recordCount += file.second == expected.Record ? 1 : 0;

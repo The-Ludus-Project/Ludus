@@ -1224,7 +1224,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Named for what it plays: this open World, with its applied edits. The main toolbar's Play plays the project's
     // Starting World instead, and Build and Launch runs the built game outside the editor.
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
@@ -9042,7 +9042,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
     const bool hasWorldChange = candidate.Draft() != Document_.Draft();
     QString error;
     VoxelEditSession& session = mVoxelPanelOrNull->GetSession();
-    if (revisions.isEmpty() == false && session.Replay(revisions, isUndo, error) == false)
+    if (revisions.isEmpty() == false && mVoxelPanelOrNull->ReplayEdits(revisions, isUndo, error) == false)
     {
         mVoxelPanelOrNull->ShowError(error);
         return false;
@@ -9054,7 +9054,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
         Render();
         Snapshot();
     }
-    if (revisions.isEmpty() == false)
+    if (revisions.isEmpty() == false && session.GetRequestedRevision() != session.GetPublishedRevision())
     {
         static_cast<void>(mVoxelPanelOrNull->TryPublishRebuild(session.GetRequestedRevision(), error));
     }

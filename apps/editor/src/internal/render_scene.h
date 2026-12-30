@@ -125,6 +125,8 @@ struct PreviewObject final
     {
         return IsVoxelChunkMesh == true || IsHumanPart == true;
     }
+    /// Palette index whose faces a voxel chunk mesh object draws; zero for every other object.
+    foundation::uint16 VoxelPalette = 0;
     /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
     /// every other view keep using the mesh.
     bool IsSprite = false;
@@ -288,6 +290,7 @@ struct PreviewVoxel final
 {
     QString Id;
     foundation::SharedPtr<const graphics::renderer::VoxelAsset> Asset;
+    QByteArray AssetSha256; ///< Digest of the asset file's bytes; empty for a grid edited since it was read.
     graphics::renderer::VoxelInstance Instance;
     foundation::uint64 Revision = 1;
 };

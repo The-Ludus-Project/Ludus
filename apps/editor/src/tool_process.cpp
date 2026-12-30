@@ -298,6 +298,7 @@ void ToolProcess::SendRequest()
         request.insert(QStringLiteral("profile"), Launch_.ReleaseProfile);
         request.insert(QStringLiteral("version"), Launch_.ReleaseVersion);
         request.insert(QStringLiteral("sdk"), Launch_.ReleaseSdk);
+        request.insert(QStringLiteral("prepare_engine"), Launch_.PrepareEngine);
     }
     const QByteArray line = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     Process_.write(line);

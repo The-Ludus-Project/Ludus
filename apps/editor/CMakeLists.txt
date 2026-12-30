@@ -1184,6 +1184,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_play_behavior.cpp
     src/world_switch_inspector.cpp
     src/world_play_sequence.cpp
+    src/world_play_voxel.cpp
     src/world_parent_conflict.cpp
     src/world_document.cpp
     src/world_transform_parent.cpp
@@ -1334,6 +1335,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
     src/main_window_ci_pin.cpp
+    src/main_window_release_engine.cpp
     src/main_window_play.cpp
     src/internal/play_progress.h
     src/play_progress.cpp

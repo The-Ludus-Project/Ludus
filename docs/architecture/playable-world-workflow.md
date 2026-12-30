@@ -187,19 +187,29 @@ the same start, session, behavior and package contracts as they qualify.
 For a built-in Raster World on macOS, use a saved version-2 project and choose
 **Release → Package Release → macos-world-release**. The package needs a macOS
 Release SDK with `PlayableWorldRaster`. **New Project** selects a Development SDK
-only, so prepare a Release one before the first package. The first run builds
-the engine.
+only. Leave **SDK** empty, and the first package finds the Release one:
+
+- If this editor's Release engine is already prepared, the project selects it
+  and packaging continues.
+- Otherwise the Editor asks before it builds one. **Prepare and Package** builds
+  the engine and then the package. The first build can take half an hour or
+  more. **Output** shows the progress, and **Stop** cancels it. **Cancel** is the
+  default and changes nothing.
+
+The project keeps its Development SDK, and later packages reuse the Release one.
+A stopped or failed build leaves both selections and earlier packages unchanged.
+Enter a folder in **SDK** to use another Release SDK. An SDK that you selected
+for the project yourself is never replaced.
+
+To prepare the engine from the command line instead:
 
 ```sh
 ludus project repair /path/to/MyRoom --tools /path/to/Ludus --profile macos-clang-release
 ```
 
-This saves the Release SDK in the project's local settings and keeps the
-Development one. Leave **SDK** empty in the dialog to use it, or enter another
-Release SDK's folder. If `ludus` is not installed, see
+This also configures, builds and tests the project with that engine. If `ludus`
+is not installed, see
 [Equivalent CLI creation](../wiki/getting-started/first-project.md#equivalent-cli-creation).
-[#4655](https://github.com/The-Ludus-Project/Ludus/issues/4655) tracks preparing
-it from the dialog.
 
 A World with Interact Behavior also needs the SDK's
 optional Behavior provider. The dialog shows the saved Starting World and
@@ -769,6 +779,25 @@ unsupported renderer from an unreadable file: when the manifest is well-formed b
 is a renderer the player cannot draw (the player draws only `raster`), the decoder reports the
 rejected renderer by name so the player can tell the author to select Raster in the Editor and
 prepare the World again, rather than emitting the generic "Cannot read the cooked World" message.
+
+### Voxel grids
+
+A World with a colliding [Voxel Grid](voxel-worlds.md#collide-in-play) is written as
+version 16. It has every member of version 15, with `null` for those the World does
+not use, and adds `voxelGrids`. `sceneBytes` always gives the size of the LUSCN
+payload. The cooked LUVOX assets follow it, one after another, up to the end of the
+file. Each record names one grid:
+
+| Member | Value |
+| --- | --- |
+| `entity` | Stable key of the Voxel Grid entity |
+| `objectToWorld` | Twelve numbers: the three basis columns, then the translation in metres |
+| `bytes`, `sha256` | Size and digest of the grid's LUVOX asset |
+| `palette` | The palette index drawn by each of the entity's scene objects, in object order |
+
+The entity's scene objects have `staticCollider: false`, because the cells collide
+instead. A snapshot holds at most 16 grids and 128 MiB of cells, and no cooked
+lighting. Without a colliding grid, the snapshot keeps its earlier version.
 
 The redistributable acceptance fixture uses SceneCook's CC0 `gltf/maps` source. It checks a
 moved instance, mapped material textures, lighting, spawn identity and collider membership
@@ -1844,8 +1873,9 @@ Write the route as steps, in World metres:
 ]}
 ```
 
-A plan has at most 128 steps. `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
-that many times, released between presses. Add the plan and an existing empty
+`walkTo` is an X and Z destination with an arrival distance. `interact` presses E
+that many times, released between presses. `waitTicks` stands still for that many
+60 Hz ticks. A plan holds up to 128 steps in at most 16 KiB. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
 ```sh
@@ -1868,6 +1898,29 @@ final eye position and sampled path:
 In a World with ambience zones, the walk also saves `result/ambience.json` with the cues,
 events, gains and voice counts it accepted. See
 [Compare Play with an exported app](world-building.md#compare-play-with-an-exported-app).
+
+In a World with a [colliding Voxel Grid](voxel-worlds.md#collide-in-play), a plan can
+also change its cells and drop boxes onto them. `grid` counts the colliding grids in
+World order, `minimum` and `maximum` are inclusive cells, and lengths are in metres:
+
+```json
+{"version": 1, "steps": [
+  {"dropBox": [4, 1.2, 1], "grid": 0, "halfExtents": [0.2, 0.2, 0.2]},
+  {"waitTicks": 60},
+  {"editVoxels": "remove", "grid": 0, "minimum": [14, 0, 2], "maximum": [17, 1, 5]},
+  {"editVoxels": "add", "grid": 0, "minimum": [30, 2, 7], "maximum": [30, 2, 7], "material": 3},
+  {"waitTicks": 30}
+]}
+```
+
+A box starts at rest unless the step adds a `velocity` in metres per second.
+`editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
+with each edit's status, revision, rebuilt chunks and times, and the final position
+of every box. A refused edit, such as one that would fill the player's cells, is
+recorded there and does not end the walk.
+
+Add `--raster-trial <empty directory>` after the walk arguments to time the view where
+the walk ends and save it as `frame.rgba`.
 
 A stall is reported and never worked around, because a blocked route is the
 result the check looks for. The rule is the one in
