@@ -1,0 +1,235 @@
+import Foundation
+import Network
+import simd
+
+struct TimedPose {
+    let measurement: PoseMeasurement
+    let sequence: UInt64
+    let captureUs: UInt64
+    let uncertaintyUs: UInt64
+}
+
+// A reply timestamps the device at send. That instant lies between the two
+// host timestamps. Map to the midpoint, carrying half the interval as error.
+struct PoseAdmission {
+    enum Result {
+        case accepted(TimedPose), repeated, lost, rejected
+    }
+
+    private var origin: UInt64 = 0
+    private var captureUs: UInt64 = 0
+    private var mappedUs: UInt64 = 0
+    private var sequence: UInt64 = 0
+
+    mutating func admit(_ reply: PoseReply, for request: PoseRequest, now: UInt64, maxAge: UInt64) -> Result {
+        guard reply.request == request, request.sequence > sequence, now >= request.sentUs else { return .rejected }
+        sequence = request.sequence
+        guard let sample = reply.measurement else { return .lost }
+        guard sample.isValid, sample.origin >= origin, sample.captureUs <= reply.deviceUs,
+              sample.captureUs >= captureUs else { return .rejected }
+        let roundTrip = now - request.sentUs
+        let localAge = reply.deviceUs - sample.captureUs
+        guard roundTrip <= 2 * PosePolicy.maximumUncertaintyUs, roundTrip <= maxAge,
+              localAge <= maxAge - roundTrip, localAge <= request.sentUs else { return .lost }
+        if sample.captureUs == captureUs { return .repeated }
+        let time = request.sentUs + roundTrip / 2 - localAge
+        guard time > mappedUs else { return .rejected }
+        origin = sample.origin
+        captureUs = sample.captureUs
+        mappedUs = time
+        return .accepted(TimedPose(measurement: sample, sequence: sequence,
+                                   captureUs: time, uncertaintyUs: (roundTrip + 1) / 2))
+    }
+}
+
+final class PoseHost {
+    enum Phase { case listening, approval, waiting, sharing, ended }
+    private(set) var phase = Phase.listening
+    private var status = "Preparing pairing…"
+    var message: String {
+        if phase == .sharing && pose == nil {
+            return status + " · Held. Uncover the camera, move slowly or reset tracking, then calibrate or resume."
+        }
+        return status
+    }
+    private(set) var pose: TimedPose?
+    private(set) var holds: UInt64 = 0
+    private(set) var discarded: UInt64 = 0
+    private(set) var key = ""
+    private(set) var port: UInt16?
+    let generation = UInt64.random(in: 1...UInt64.max)
+    private let queue: DispatchQueue
+    private let maximumAge: UInt64
+    private var lastRead: PoseMeasurement?
+    private var mark: PoseMeasurement?
+    private var ages: [UInt64] = []
+    private var nextAge = 0
+    private static let capacity = 300
+    private(set) var statistics = ""
+
+    // The next network reply can arrive between the GUI reading the
+    // calibration pose and confirming that the camera accepted it.
+    func readPose() -> TimedPose? {
+        lastRead = pose?.measurement
+        return pose
+    }
+
+    func calibrate() {
+        mark = lastRead
+        ages.removeAll(keepingCapacity: true)
+        nextAge = 0
+        statistics = ""
+    }
+
+    // Count only the samples used at view extraction. Arrival times do not
+    // include time spent servicing another viewport's pending submission.
+    func measure(now: UInt64) {
+        guard let pose, let mark, mark.origin == pose.measurement.origin else { return }
+        if ages.count < Self.capacity {
+            ages.append(now - pose.captureUs)
+        } else {
+            ages[nextAge] = now - pose.captureUs
+        }
+        nextAge = (nextAge + 1) % Self.capacity
+        let sorted = ages.sorted()
+        let median = sorted[(sorted.count - 1) / 2]
+        let high = sorted[(95 * sorted.count - 1) / 100]
+        let distance = simd_distance(mark.position, pose.measurement.position)
+        let rotation = simd_quatf(vector: mark.rotation).inverse * simd_quatf(vector: pose.measurement.rotation)
+        let degrees = 2 * atan2(simd_length(rotation.imag), abs(rotation.real)) * 180 / Float.pi
+        statistics = String(format: " · %.3f m · %.2f° · age p50/p95 %.1f/%.1f ms (%d)",
+                            distance, degrees, Double(median) / 1000, Double(high) / 1000, ages.count)
+    }
+
+    private var admission = PoseAdmission()
+    private var listener: NWListener?
+    private var link: PoseLink?
+    private var deadline: ContinuousClock.Instant
+    private var sequence: UInt64 = 0
+    private var peer = ""
+
+    init(maximumAge: UInt64, queue: DispatchQueue = .main) {
+        self.queue = queue
+        self.maximumAge = maximumAge
+        deadline = .now + .seconds(PosePolicy.pairingSeconds)
+        key = (0..<PosePolicy.keyBytes).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+        guard let parameters = PosePolicy.parameters(key: key),
+              let listener = try? NWListener(using: parameters) else {
+            end("Cannot listen. Check Local Network access.")
+            return
+        }
+        self.listener = listener
+        listener.stateUpdateHandler = { [weak self] state in
+            guard let self, self.phase == .listening else { return }
+            switch state {
+            case .ready:
+                self.port = self.listener?.port?.rawValue
+            case .failed, .waiting:
+                self.end("Allow Local Network access in System Settings.")
+            default: break
+            }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self, self.phase == .listening, self.link == nil,
+                  self.checkDeadline() else { connection.forceCancel(); return }
+            self.accept(connection)
+        }
+        listener.start(queue: queue)
+        checkTimer()
+    }
+
+    private func accept(_ connection: NWConnection) {
+        let candidate = PoseLink(connection)
+        link = candidate
+        candidate.onEnd = { [weak self] in self?.end("Tracker disconnected or key rejected.") }
+        candidate.onReady = { [weak self] in
+            guard let self, self.checkDeadline() else { return }
+            self.listener?.cancel()
+            self.listener = nil
+            self.key = ""
+            self.peer = String(describing: connection.endpoint)
+            self.phase = .approval
+            self.status = "iPad request from \(self.peer) · Approve only your tracker."
+        }
+        candidate.start(on: queue)
+    }
+
+    @discardableResult
+    func checkDeadline(at time: ContinuousClock.Instant = .now) -> Bool {
+        guard phase != .ended else { return false }
+        guard time < deadline else {
+            end(phase == .sharing ? "Tracker unreachable." : "Pairing expired.")
+            return false
+        }
+        return true
+    }
+
+    private func checkTimer() {
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if self?.checkDeadline() == true { self?.checkTimer() }
+        }
+    }
+
+    func approve() {
+        guard phase == .approval, checkDeadline() else { return }
+        phase = .waiting
+        status = "\(peer) · Choose Start sharing on iPad."
+        poll()
+    }
+
+    private func poll() {
+        guard let link, checkDeadline() else { return }
+        let request = PoseRequest(generation: generation, sequence: sequence, sentUs: PosePolicy.now())
+        link.send(request)
+        link.receive(PoseReply.self) { [weak self] reply in
+            guard let self, self.checkDeadline() else { return }
+            let now = PosePolicy.now()
+            if self.phase == .waiting {
+                guard reply.request == request, reply.measurement == nil else {
+                    self.end("Invalid start acknowledgement.")
+                    return
+                }
+                self.phase = .sharing
+                self.status = "Sharing · \(self.peer)"
+            } else {
+                self.expireSample(now: now)
+                switch self.admission.admit(reply, for: request, now: now, maxAge: self.maximumAge) {
+                case .accepted(let value):
+                    if let old = self.pose, old.measurement.origin != value.measurement.origin { self.holds += 1 }
+                    self.pose = value
+                case .lost:
+                    self.hold()
+                    self.discarded += 1
+                case .rejected: self.discarded += 1
+                case .repeated: break
+                }
+            }
+            self.deadline = .now + .seconds(PosePolicy.idleSeconds)
+            self.sequence += 1
+            self.queue.asyncAfter(deadline: .now() + .milliseconds(PosePolicy.pollMilliseconds)) { [weak self] in
+                self?.poll()
+            }
+        }
+    }
+
+    func expireSample(now: UInt64) {
+        if let pose, now - pose.captureUs > maximumAge - pose.uncertaintyUs { hold() }
+    }
+
+    private func hold() {
+        if pose != nil { holds += 1 }
+        pose = nil
+    }
+
+    func end(_ reason: String) {
+        guard phase != .ended else { return }
+        phase = .ended
+        listener?.cancel()
+        listener = nil
+        link?.close()
+        link = nil
+        key = ""
+        hold()
+        status = reason + " Choose Pair iPad for a new session."
+    }
+}

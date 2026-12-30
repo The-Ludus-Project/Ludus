@@ -41,9 +41,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QList>
 #include <QPushButton>
 #include <QRectF>
+#include <QSignalSpy>
 #include <QString>
 #include <QTemporaryDir>
 #include <QTest>
@@ -85,6 +87,13 @@ constexpr qsizetype DEFAULT_TERRAIN_PAGES = 16;
 /// lies within half a quantum (1/1024 m) of its source, so a central difference over two metres moves the slope by
 /// at most one quantum / 2 m, about 4.9e-4 rad; 1 - cos of that is about 1.2e-7. The bound leaves room for binary32.
 constexpr float64 MINIMUM_NORMAL_COSINE = 1 - 1e-6;
+/// Radius of the brush whose ring is measured, wide enough to cross the hills of the default terrain.
+constexpr float64 RING_RADIUS_METRES = 5;
+/// Relief that gives the default terrain slopes a brush ring must follow.
+constexpr float64 RING_RELIEF_METRES = 6;
+/// Reading a ring point back by clicking it is this exact: the 32-bit pick ray steps by up to 7 cm on the ground at the
+/// default view's distance and grazing angle. A level ring misses by 2.8 m.
+constexpr float64 RING_TOLERANCE_METRES = 0.15;
 
 /// Normals of a decoded height field and the samples that have one.
 struct FieldNormals final
@@ -556,6 +565,73 @@ TEST_CASE("A seam-crossing stroke through the World viewport recooks only its pa
         },
         TERRAIN_WAIT_MILLISECONDS));
     CheckViewportMesh(preview, strokedRecipe, *redoneOrNull);
+}
+
+TEST_CASE("The terrain brush ring marks the ground at its radius on slopes", "[editor][world][terrain][terrain-brush]")
+{
+#if defined(Q_OS_WIN)
+    const tests::ScopedViewportMode viewportMode(QByteArrayLiteral("native"));
+#endif
+    QTemporaryDir directory;
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    WorldWorkspace workspace;
+    workspace.SetEntropySource(tests::MakeFixedEntropySource());
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(QDir(root).filePath(QStringLiteral("terrain.world.json"))) == true);
+    QWidget properties;
+    workspace.TakePropertiesPanel(&properties)->hide();
+    workspace.show();
+    RenderPanel* renderOrNull = workspace.findChild<RenderPanel*>();
+    REQUIRE(renderOrNull != nullptr);
+    PreviewViewport& viewport = renderOrNull->GetViewport();
+    const TerrainPanelControls controls = FindTerrainPanelControls(workspace);
+    QLineEdit* reliefOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldTerrainField:relief"));
+    REQUIRE(reliefOrNull != nullptr);
+    viewport.GetAddTerrainAction().trigger();
+    REQUIRE(QTest::qWaitFor([&controls]() { return controls.CommitOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS));
+    reliefOrNull->setText(QString::number(RING_RELIEF_METRES));
+    REQUIRE(QTest::qWaitFor([&controls]() { return controls.CommitOrNull->isEnabled(); }, TERRAIN_WAIT_MILLISECONDS));
+    const QString key = renderOrNull->Preview().Scene().Objects.first().Id;
+    controls.CommitOrNull->click();
+    REQUIRE(workspace.SelectEntity(key) == true);
+
+    // Drive the brush itself, with the default perspective camera that looks down at the terrain at an angle.
+    ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();
+    interaction.SetActive(true);
+    interaction.ClearPresentedView();
+    interaction.SetTerrainBrush(key, static_cast<foundation::float32>(RING_RADIUS_METRES), true, false, true);
+    QSignalSpy picks(&interaction, &ViewportObjectInteraction::TerrainPointPicked);
+    const QRectF framePixel(0, 0, FRAME_WIDTH_PIXELS, FRAME_HEIGHT_PIXELS);
+    const auto pickGround = [&](QPointF positionPixel) -> math::Vector3 {
+        picks.clear();
+        interaction.SetTerrainBrush(key, static_cast<foundation::float32>(RING_RADIUS_METRES), true, false, true);
+        REQUIRE(interaction.Press(positionPixel, framePixel) == true);
+        REQUIRE(picks.size() == 1);
+        return picks.first().first().value<math::Vector3>();
+    };
+    const math::Vector3 centreMesh = pickGround(framePixel.center());
+    ViewportObjectOverlay overlay;
+    interaction.SetTerrainBrush(key, static_cast<foundation::float32>(RING_RADIUS_METRES), true, false, true);
+    REQUIRE(interaction.Hover(framePixel.center(), framePixel) == true);
+    interaction.BuildOverlay(framePixel, overlay);
+    REQUIRE(overlay.HandleStrokes.IsEmpty() == false);
+    REQUIRE(overlay.HandleStrokes.GetSize() <= ViewportObjectOverlay::MAX_HANDLE_STROKES);
+    float64 largestErrorMetres = 0;
+    float64 lowestMetres = static_cast<float64>(centreMesh.Y);
+    float64 highestMetres = lowestMetres;
+    for (const ViewportHandleStroke& stroke : overlay.HandleStrokes)
+    {
+        const math::Vector3 groundMesh = pickGround(stroke.LinePixel.p1());
+        const math::Vector2 offsetMesh{groundMesh.X - centreMesh.X, groundMesh.Z - centreMesh.Z};
+        largestErrorMetres = math::Max(largestErrorMetres,
+                                       math::Abs(static_cast<float64>(math::Length(offsetMesh)) - RING_RADIUS_METRES));
+        lowestMetres = math::Min(lowestMetres, static_cast<float64>(groundMesh.Y));
+        highestMetres = math::Max(highestMetres, static_cast<float64>(groundMesh.Y));
+    }
+    CAPTURE(largestErrorMetres, lowestMetres, highestMetres);
+    // The fixture must slope, or a level ring would pass too.
+    CHECK(highestMetres - lowestMetres > 1);
+    CHECK(largestErrorMetres <= RING_TOLERANCE_METRES);
 }
 
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)

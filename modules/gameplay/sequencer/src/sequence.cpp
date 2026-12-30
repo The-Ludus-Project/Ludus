@@ -528,19 +528,6 @@ math::Vector3 BlendVector(math::Vector3 left, math::Vector3 right, float64 alpha
     return math::Lerp(left, right, static_cast<float32>(alpha));
 }
 
-math::Quaternion BlendRotation(math::Quaternion left, math::Quaternion right, float64 alpha) noexcept
-{
-    // Thanks to Epic Games, "Cinematics and Sequencer", Tracks and Cameras,
-    // https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine:
-    // separate typed object/camera channels inform this sampler. Quaternion
-    // interpolation itself reuses FoundationMath; the exact half-turn tie is
-    // Ludus policy. See docs/architecture/sequencer-cinematics.md.
-    // Thanks to Ken Shoemake, "Animating Rotation with Quaternion Curves",
-    // SIGGRAPH '85, §3.3, https://www.cs.cmu.edu/~kiranb/animation/p245-shoemake.pdf,
-    // for distinguishing shortest-arc orientation continuity from angular-velocity continuity.
-    return math::SlerpShortest(left, ChooseRotationEndpoint(left, right), static_cast<float32>(alpha));
-}
-
 math::Vector3d BlendPosition(math::Vector3d left, math::Vector3d right, float64 alpha) noexcept
 {
     return {math::Lerp(left.X, right.X, alpha), math::Lerp(left.Y, right.Y, alpha), math::Lerp(left.Z, right.Z, alpha)};
@@ -703,6 +690,19 @@ TryPrepareSequence(const SequenceSource& source, const SequenceLimits& limits, P
     return SequenceStatus::Success;
 }
 
+math::Quaternion InterpolateSequenceRotation(math::Quaternion left, math::Quaternion right, float64 alpha) noexcept
+{
+    // Thanks to Epic Games, "Cinematics and Sequencer", Tracks and Cameras,
+    // https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine:
+    // separate typed object/camera channels inform this sampler. Quaternion
+    // interpolation itself reuses FoundationMath; the exact half-turn tie is
+    // Ludus policy. See docs/architecture/sequencer-cinematics.md.
+    // Thanks to Ken Shoemake, "Animating Rotation with Quaternion Curves",
+    // SIGGRAPH '85, §3.3, https://www.cs.cmu.edu/~kiranb/animation/p245-shoemake.pdf,
+    // for distinguishing shortest-arc orientation continuity from angular-velocity continuity.
+    return math::SlerpShortest(left, ChooseRotationEndpoint(left, right), static_cast<float32>(alpha));
+}
+
 SequenceStatus TryEvaluateSequenceObject(const PreparedSequence& sequence,
                                          uint64 bindingId,
                                          SequenceTime time,
@@ -731,7 +731,7 @@ SequenceStatus TryEvaluateSequenceObject(const PreparedSequence& sequence,
         candidate.TransformLocal.Translation =
             EvaluateKeys(track.TranslationKeys, time, track.BaseTransformLocal.Translation, BlendVector);
         candidate.TransformLocal.Rotation =
-            EvaluateKeys(track.RotationKeys, time, track.BaseTransformLocal.Rotation, BlendRotation);
+            EvaluateKeys(track.RotationKeys, time, track.BaseTransformLocal.Rotation, InterpolateSequenceRotation);
         candidate.TransformLocal.Scale =
             EvaluateKeys(track.ScaleKeys, time, track.BaseTransformLocal.Scale, BlendVector);
         const auto holdVisibility = [](bool isLeftVisible, bool, float64) noexcept { return isLeftVisible; };
@@ -773,7 +773,7 @@ SequenceStatus TryEvaluateSequenceCamera(const PreparedSequence& sequence,
         camera::CameraSample candidate = track.BaseSample;
         candidate.Pose.Position = EvaluateKeys(track.PositionKeys, time, track.BaseSample.Pose.Position, BlendPosition);
         candidate.Pose.Orientation =
-            EvaluateKeys(track.RotationKeys, time, track.BaseSample.Pose.Orientation, BlendRotation);
+            EvaluateKeys(track.RotationKeys, time, track.BaseSample.Pose.Orientation, InterpolateSequenceRotation);
         candidate.Lens = EvaluateKeys(track.LensKeys, time, track.BaseSample.Lens, BlendLens);
         if (track.HasPhysicalSettings == true)
         {

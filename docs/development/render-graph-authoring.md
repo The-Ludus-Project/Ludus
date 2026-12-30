@@ -1178,6 +1178,156 @@ them through a compute encoder, so physical encoder type alone does not identify
 the traversal or callback execution model. The final image copy remains raster. Any-hit, procedural intersection and callable stages
 remain outside this triangle callback profile.
 
+### Bind a direction proposal
+
+A scene compute program can select a project sampler and its probability
+density together. Use shader manifest version 2 for this feature. Existing
+version 1 manifests, traversal slots, graph files and runtime package formats
+keep their meaning. Selection happens during the offline build.
+
+The example in `tests/sdk_consumer/rg2/direction_proposals` integrates
+$\cos(\theta)/\pi$ over the upper hemisphere. Its `Uniform` and `Cosine`
+graph configurations assign different compute program IDs to the same node.
+Both program declarations name `main_shaders/estimate.luslh` and the function
+`Estimate`. The following fragment shows the second program's complete choice.
+
+```json
+"operation": {"id": "Bounce", "version": 1, "provider": "Cosine"}
+```
+
+In the manifest's `operations` array declare the allowed providers. For
+example, a Metal build of this graph uses the following record.
+
+```json
+{
+  "id": "Bounce", "interface": "BounceProposal", "version": 1,
+  "role": "DirectionProposal", "cardinality": "Exclusive", "stage": "compute",
+  "space": "Tangent", "measure": "SolidAngle", "units": "InverseSteradian",
+  "resources": [], "effects": [], "capabilities": ["compute-storage"],
+  "profiles": ["metal"],
+  "providers": [
+    {"id": "Uniform", "type": "UniformHemisphere", "source": "main_shaders/uniform.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]},
+    {"id": "Cosine", "type": "CosineHemisphere", "source": "main_shaders/cosine.luslh",
+     "measure": "SolidAngle", "profiles": ["metal"]}
+  ]
+}
+```
+
+The project owns the local operation ID, interface name, provider types and
+headers. The SDK's `render_graph_operations.py` owns the v1 signature. It
+generates the named LUSL interface and checks the selected struct against it.
+Implement both methods in one self-contained header, for example
+`struct CosineHemisphere : BounceProposal`.
+
+| Method | Contract |
+| --- | --- |
+| `DirectionSample Sample(in float32x2 unitSample)` | Map two uniform coordinates in [0, 1) to a unit `DirectionTangent` above the positive tangent Z hemisphere and a positive `Density` per steradian. A null draw returns the zero record and contributes zero without resampling. |
+| `float32 EvaluateDensity(in float32x3 directionTangent)` | Replay the unconditional density at any unit direction, including the probability of selecting this event. Return zero outside support. |
+
+Call `SampleDirection(unitSample)` and `EvaluateDirectionDensity(directionTangent)`
+in the estimator. It owns the random dimensions, weighting, null handling and
+any scene access. Only continuous proposals are supported. Keep material
+values and runtime settings out of the binding. A provider uses arithmetic
+and the supplied FoundationMath imports. Move extra includes, resource access
+and observable effects to the caller. The compiler checks signatures and
+declarations. Test normalization and replay numerically for each new provider.
+
+The operation admits Metal and Vulkan (`spirv`) scene compute with
+`compute-storage`. Each chosen provider must cover every package profile.
+Use an explicit tuple for each program. There is no discovery order or
+implicit default. A missing method, resource binding or incompatible declaration
+rejects the build before it changes `current.json`. Correct the named provider
+or select a compatible one. Look in `build-report.json` under
+`operation_bindings` for the package-qualified implementation, source revision,
+estimator, program, generated entry and profiles. Each entry becomes an ordinary
+compute kernel through the existing graph linker.
+
+The `ludus_sdk_ray_storage_direction_proposals` test runs both configurations
+from source or the installed SDK. It checks one sample per pixel at 16 stratum
+centers. Raw accumulation holds half the importance weight, sampled density
+and replayed density. For horizontal coordinate $u$, uniform sampling gives
+$1-u$ and $1/(2\pi)$, while cosine sampling gives $1/2$ and
+$\sqrt{1-u}/\pi$. Each channel must agree with the CPU formula within
+$2\times10^{-6}$ absolute error. This checks a graph extension and leaves
+the reference path tracers unchanged.
+
+### Resolve proposals by scene role
+
+Use this form in a manifest v2 compute program when the implementation depends
+on the [declared Scene classes](#declare-scene-domains-per-role). For example,
+admit `Opaque` and `Analytic` receivers and give the program this binding.
+
+```json
+{
+  "operation": {
+    "id": "Project",
+    "version": 1,
+    "scene_role": "receiver",
+    "selections": [
+      { "id": "Bounce", "class": "Analytic", "provider": "Cosine" }
+    ]
+  }
+}
+```
+
+Declare `Project` and `Bounce` as exclusive direction proposals. Give
+`Project` a provider with `"requires": [{"id":"Bounce","version":1}]`.
+Inside its header, initialize `PROPOSAL_Bounce child = 0;` and delegate
+both methods to that concrete type. Set `"default": "Uniform"` on the
+`Bounce` operation. This makes the analytic receiver use cosine sampling
+and the opaque receiver use uniform sampling.
+
+In the estimator call `SampleDirectionForAnalytic` and
+`EvaluateDirectionDensityForAnalytic` together. The compiler emits the
+same pair for each class. Unsuffixed calls are available when every
+class binds the same specialization. The estimator supplies the dispatch
+logic. One program ID has one static class map across configurations.
+
+- A provider may narrow its scope with `"domains": {"receiver": ["Opaque"]}`.
+  Requirements inherit the role and class. An explicit selection wins over
+  the operation default. A program-level `provider` selects the root for all
+  classes. With neither choice, exactly one provider must cover the domain.
+  A bad choice fails even if another provider would work.
+- Every binding must support all package profiles. Provider `capabilities`
+  can only name capabilities already supplied by the operation. Even an
+  empty class retains its `compute-storage` requirement. Supply
+  `available_capabilities` to Python `cook_runtime` to check a known device
+  before publishing. Runtime admission still checks the actual device.
+- Each operation admits eight providers and each provider four direct
+  dependencies in a manifest of up to eight operations. Set
+  `budgets.operation_specializations` to limit distinct concrete providers
+  including their dependencies (default and maximum 128). The compiler
+  shares identical bindings across callers and configurations. Changing
+  counts or the camera leaves the bindings alone. Changing a header or
+  child binding changes its parent key. The linked stage cache also
+  includes layouts, compiler inputs and target.
+- On failure follow the shortest reported path from configuration and
+  nested pass through role, class and provider requirements. Repair the
+  named edge or choice and rebuild. A rejected build keeps the published
+  generation. Inspect `operation_inventory` in the build report or verified
+  offline package for caller paths, per-class roots, resource and capability
+  obligations, source revisions, generated wrappers and target kernel keys.
+  The runtime resource names file carries the selected subset.
+
+To reproduce the two nested configurations, build the installed SDK
+consumer in `tests/sdk_consumer/direction_proposals`. Put the SDK's
+`lib/cmake/Ludus/render_graph` and the checkout's `scripts/python` on
+`PYTHONPATH` in that order. Set `LUDUS_RG1_HELPER` to the SDK's
+`lib/cmake/Ludus/shaders`, `LUDUS_RG1_SLANG` to the pinned compiler and
+`LUDUS_RG1_CROSS` to the pinned Metal translator. From the consumer build
+directory use a fresh output path.
+
+```sh
+python -c "from test_render_graph_operation_plan import cook_study; cook_study('study', 'metal')"
+./ludus_sdk_direction_proposals study/Uniform.lurgrt study/Cosine.lurgrt
+```
+
+The consumer also moves the camera, inserts one analytic sphere and removes
+it, checking that all three draws reuse the active generation.
+For Linux Vulkan use `spirv` and set `LUDUS_RG1_VALIDATOR` to the pinned
+validator. Both runs use the raw controls and tolerance above.
+
 ### Bind triangle query providers
 
 A **query slot** names a typed LUSL interface in the build manifest. A
@@ -8278,6 +8428,82 @@ dimensionless powers for the saved World with the partial blocker.
 
 Dropping the interference term raised CPU midpoint power to 0.40502495.
 See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
+
+#### Audit measurement ownership
+
+Use `<ludus/graphics/renderer/measurement.hpp>` to check a finite set of
+raw estimates on the host before accepting a replacement. Call
+`ComposeMeasurement` once per linear channel or separate detector output.
+It returns a `MeasurementStatus` and updates the scalar output only on
+`Ready`. Keep the accepted camera estimate and sampling routes until all
+requested channels pass. This audit leaves the reference tracers unchanged.
+
+1. Declare one `MeasurementDomain` for the output. Give the spatial
+   footprint, exposure interval, response and coherence partition nonzero
+   identities. Change an identity when the normalization, calibration,
+   spectral weights or group membership changes. These are experiment
+   contracts supplied by the caller. The audit cannot infer them from
+   pixels or reconstruct missing phases.
+2. Enumerate the required connections independently of the observed draws.
+   Use one `MeasurementAssignment` per receiver, emitter, path event and
+   scattering vertex. A continuation hit refers back to the vertex that
+   launched it. Keep different lobes or supports in distinct events.
+3. Supply `MeasurementContribution` rows with their actual domain, event,
+   route, raw estimate and weight. Estimates include the proposal density
+   correction. Include zero draws. For each pair evaluate both MIS weights
+   on the **same connection**. They must be finite, in [0, 1] and sum to
+   one within an absolute tolerance of 1e-12 at that vertex.
+4. Publish the returned sum only after success. The bounded check accepts
+   up to `MAX_MEASUREMENT_ROWS` connections and three routes per connection.
+   Input views are borrowed for the call. It performs no tracing or allocation.
+
+| Owner | Camera fraction | Required routes |
+| --- | --- | --- |
+| `Camera` | 1 | Next event and continuation, combined with their MIS weights |
+| `Replacement` | 0 | One complete independent estimate of weight one, both camera routes removed |
+| `Mixture` | Strictly between 0 and 1 | Both camera routes and one independent estimate. Apply the fraction to the complete camera estimate and its complement to the independent estimate. |
+
+A missing route is a `Gap`. A duplicate event, duplicate route or surviving
+camera route under a replacement is an `Overlap`. Correct the partition
+before changing weights. For `OutsideSupport` check event identities and
+vertex numbering. Match the integration domains or keep separate outputs
+on `IncompatibleDomain`. The [knife-edge slice](#qualify-an-incoherent-source-at-a-knife-edge)
+reports `RelativePower`. Passing it to a `LinearChannel` returns
+`IncompatibleUnits` even when ownership is disjoint. A single
+`BandPower` needs a sensor integration (`MissingConversion`).
+
+For a calibrated replacement call `IntegrateSensorChannel` with a linear
+target, an event, one `SensorBand` per wavelength and all `SensorField`
+terms for that event. Both tables have the same row limit as the partition.
+For each wavelength, sum complex amplitudes within each group, square the
+magnitude, then add powers across independent groups. Multiply once by the
+positive field-to-power scale and the response times quadrature weight.
+The resulting independent contribution can enter the partition. A measured
+relative power with unknown phase or calibration cannot supply these terms.
+
+The renderer `[measurement]` cases use unit power scales and effective
+weights 0.25 at 450 nm and 0.75 at 650 nm. Two independent fields +1 and
+−1 in the first band always give power 2. The values below are exact
+before any display conversion.
+
+| Second band | Power at 650 nm | Linear channel |
+| --- | ---: | ---: |
+| Two matching unit amplitudes | 4 | 3.5 |
+| Opposite phases in the same group | 0 | 0.5 |
+| Opposite phases in independent groups | 2 | 2 |
+
+The paired camera estimates at vertex zero are 2 and 4 with weights
+0.25 and 0.75. At vertex one they are 8 and 4 with weights 0.75 and
+0.25. Replacing only the first pair with the calibrated 3.5 preserves
+the total 10.5. A separate mixture control gives 4.5 from one quarter of
+the camera estimate 3 and three quarters of the independent estimate 5.
+The installed `ludus_sdk_diffraction_optical_slice` test also checks that
+the measured relative power remains available separately and rejection
+leaves the calibrated camera value at 3.5. On Apple M5 Metal at `389b24ffa`,
+the slice returned 0.25589874 on CPU and 0.25589901 on GPU. The largest
+absolute difference across all three power estimates was below 5e-7
+against the 0.004 limit. See the [backend ledger](gpu-coverage-ledger.md)
+for the remaining physical adapter gaps.
 
 #### Evidence for the virtual detector
 
@@ -16500,9 +16726,12 @@ compatible pre-check or red for a rejection. A nearby text hint gives the reason
 including type, cycle or attachment-contract mismatches. For a valid drop on an
 occupied input, the hint names the current source, proposed source and destination.
 A dashed stroke follows the wire that will be removed, including its reroute
-points. Moving off the canvas clears the cue. Drop commits the replacement in
-one edit. Undo restores the previous connection and route. Rejection or Escape
-preserves the draft and history. Hovering never saves or starts a build.
+points. Scrolling while you hold a wire updates the hint and stroke for whatever
+moves under the pointer. Moving off the canvas clears the cue. Drop commits the
+replacement in one edit. Undo restores the previous connection and route.
+Rejection or Escape preserves the draft and history. After a rejected drop, the
+canvas shows the reason until you start another wire, make a connection or change
+the selection. Hovering never saves or starts a build.
 
 ### Add configurations and reuse node groups
 
@@ -18197,6 +18426,76 @@ replacement light source.
   without a contributing light sample. Diffraction can redistribute power above
   one locally. Linear capture data retains that range; RGBA8 presentation clips
   values above one.
+
+### In-focus camera aperture diffraction
+
+The Wave Tracing graph keeps its default **Optical**, **Geometric** and
+**Transmission** outputs unchanged and adds an opt-in sensor stage
+(`CameraApertureGpuSession`, declared in
+`ludus/graphics/renderer/wave_camera_aperture.hpp`) for a single in-focus plane
+under monochromatic, spatially incoherent illumination (design
+[#3802](https://github.com/The-Ludus-Project/Ludus/issues/3802), implementation
+[#3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)). Scene-side
+diffraction stays in the transport stage (`WT_OPTICAL_CONNECTION`).
+
+- **Physical camera inputs.** Populate `CameraApertureSettings` from
+  `CameraOptics` (via `MakeCameraApertureSettings` in the Editor), converting
+  millimetres to metres without declaring separate lens parameters.
+  `SensorWavelengthMetres` is always the physical sensor wavelength in metres
+  (100 nm–10 µm), recorded separately from any scaled
+  `SceneComparisonWavelengthMetres` used by scene edge diffraction.
+- **Admitted profile.** `CameraApertureMode::Bypass` (default, zero aperture
+  diameter) copies pre-exposure linear pixels through untouched. Active modes
+  admit circular (`BladeCount == 0`) and inscribed regular hexagonal
+  (`BladeCount == 6`, rotated by `BladeRotationRadians` from camera `+X` toward
+  `+Y`) pupils only. Unsupported blade counts, nonpositive focal length or gate
+  dimensions, out-of-range wavelengths, phase undersampling (pupil cell advance
+  exceeding π/2 at the kernel corner), sensor subpixel spacing exceeding the
+  optical intensity Nyquist limit (`λ * N / 2`), `PixelSubsamples > 1` with
+  ensemble or equal-phase modes, and scratch-budget overruns return an
+  explicit `CameraApertureProblem` with a concrete repair message while
+  `CameraApertureGpuSession` retains its prior accepted output intact.
+- **Radiometric measure and normalization.** Input pixels are pre-exposure,
+  pre-`ToneMap` scene-linear RGB radiance (for example from
+  `RenderGraphCapture::GetPixels()`). The PSF shader
+  (`wave_camera_aperture_psf.lusl`) integrates complex pupil amplitudes by
+  midpoint quadrature, squares the magnitude and divides by Parseval's exact
+  uncropped energy `PupilArea * (wavelength * focalLength)^2` before cropping.
+  Multiplying by the physical pixel area `PixelPitchX * PixelPitchY`
+  (`GateWidth / Width` by `GateHeight / Height`) produces dimensionless kernel
+  tap weights. Resizing changes pixel pitch against a fixed optical pattern;
+  changing the f-number changes the pattern itself.
+- **Linear convolution and edge loss.** `wave_camera_aperture_convolve.lusl`
+  applies zero-padded linear 2D convolution into a separate output buffer
+  without circular wraparound and records per-pixel energy falling outside the
+  frame (`FrameEdgeLossEnergy`, `FrameEdgeLossFraction`) alongside kernel
+  truncation loss (`KernelTruncatedEnergy`). Apply linear exposure and
+  `ToneMap` exactly once afterwards.
+- **Ensemble and negative control.** `wave_camera_aperture_ensemble.lusl`
+  propagates the identical frozen linear input through the complex amplitude PSF
+  using Philox4x32-10 (`SampleRandomFloat01`, matching the CPU oracle in
+  `EvaluateCameraApertureEnsembleCpu`). `RandomizedPhaseEnsemble` averages
+  squared magnitudes across independent random phases; `EqualPhaseControl`
+  assigns zero phase to verify that coherent addition fails incoherent
+  additivity.
+- **History reset and caching.** `ShouldResetCameraApertureHistory` compares
+  `CameraApertureHistoryKey` (settings, width and height). Any pupil edit,
+  rotation, wavelength, sampling change or resize invalidates and rebuilds the
+  GPU PSF cache; repeated runs with unchanged parameters reuse it.
+- **Shader recipes and SDK.** Compile `wave_camera_aperture_psf`,
+  `wave_camera_aperture_convolve` and `wave_camera_aperture_ensemble` through
+  `ludus_compile_renderer_shaders`. No CPU fallback is ever selected on GPU
+  failure.
+
+![In-focus camera aperture diffraction on Apple M5 Metal](../assets/renderer/camera-aperture-diffraction.png)
+
+*Apple M5 Metal output (`64×64`, `f = 50 mm`, `120 µm` gate, `550 nm` sensor
+wavelength, `log10` stretch over 4 decades): circular Airy responses at `f/8`
+and `f/16`, regular hexagonal spikes at `0°` and rotated `30°`, two unequal
+point sources under incoherent intensity mean, equal-phase negative control
+showing interference fringes, 256-realization Philox4x32-10 randomized-phase
+ensemble (`seed = 3803`), and the square-root magnitude of
+`|equal phase − mean|` (`max 2.8041e-2` versus `8.1841e-4` for the ensemble).*
 
 `WT_PATH_VERTICES` defaults to three surface scattering vertices, with a maximum
 of eight. Every vertex uses the current material's scattering model, including

@@ -401,6 +401,8 @@ TEST_CASE("An edit publishes cells, meshes and colliders together or not at all"
     REQUIRE(staged.ChangedCellCount == 1);
     REQUIRE(staged.RebuiltColliderCount == 2);
     REQUIRE(simulation.GetStagedSurfaces().GetSize() == 2);
+    REQUIRE(simulation.GetStagedMeshesOrNull() != nullptr);
+    REQUIRE(simulation.GetStagedMeshesOrNull()->Chunks.GetSize() == staged.RebuiltMeshCount);
     REQUIRE(simulation.GetRevision() == 1);
     REQUIRE(simulation.GetMeshes().GetChunkMeshOrNull({1, 0, 0})->Indices.GetSize() == meshIndices);
     REQUIRE(simulation.TryStep() == Status::InvalidPhase);
@@ -417,6 +419,7 @@ TEST_CASE("An edit publishes cells, meshes and colliders together or not at all"
     REQUIRE(simulation.GetMeshes().GetChunkMeshOrNull({1, 0, 0})->Indices.GetSize() > meshIndices);
     REQUIRE(getHitY() == 5);
     REQUIRE(simulation.GetStagedSurfaces().GetSize() == 0);
+    REQUIRE(simulation.GetStagedMeshesOrNull() == nullptr);
     REQUIRE(simulation.PublishEdit() == Status::InvalidPhase);
 
     const VoxelEditOutcome unchanged = simulation.TryEdit(add);

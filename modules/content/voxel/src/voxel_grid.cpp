@@ -71,11 +71,10 @@ bool TryFindFirstEqualBlocks(foundation::BorrowedView<const uint16> cells,
     }
     return true;
 }
-} // namespace detail
 
-VoxelResult ValidateVoxelGrid(const VoxelGrid& grid) noexcept
+VoxelResult ValidateGridLayout(const VoxelGrid& grid) noexcept
 {
-    const VoxelResult sizeResult = detail::ValidateGridSize(grid.SizeX, grid.SizeY, grid.SizeZ, "size");
+    const VoxelResult sizeResult = ValidateGridSize(grid.SizeX, grid.SizeY, grid.SizeZ, "size");
     if (sizeResult.IsSuccess() == false)
     {
         return sizeResult;
@@ -83,12 +82,12 @@ VoxelResult ValidateVoxelGrid(const VoxelGrid& grid) noexcept
     if (grid.CellSizeMicrometres < voxel_format::MIN_CELL_SIZE_MICROMETRES ||
         grid.CellSizeMicrometres > voxel_format::MAX_CELL_SIZE_MICROMETRES)
     {
-        return detail::MakeFailure(VoxelStatus::OutOfRange, "cellSize");
+        return MakeFailure(VoxelStatus::OutOfRange, "cellSize");
     }
     const usize paletteCount = grid.Palette.GetSize();
     if (paletteCount > voxel_format::MAX_PALETTE_ENTRIES)
     {
-        return detail::MakeFailure(VoxelStatus::CapacityExceeded, "palette");
+        return MakeFailure(VoxelStatus::CapacityExceeded, "palette");
     }
     for (usize i = 0; i < paletteCount; ++i)
     {
@@ -96,15 +95,27 @@ VoxelResult ValidateVoxelGrid(const VoxelGrid& grid) noexcept
         if (foundation::math::IsFinite(emission) == false || emission < 0.0F ||
             emission > voxel_format::MAX_EMISSION_NITS)
         {
-            return detail::MakeFailure(VoxelStatus::OutOfRange, "palette.emission", VOXEL_UNKNOWN_OFFSET, i);
+            return MakeFailure(VoxelStatus::OutOfRange, "palette.emission", VOXEL_UNKNOWN_OFFSET, i);
         }
     }
     const usize cellCount = usize{grid.SizeX} * grid.SizeY * grid.SizeZ;
     if (grid.Cells.GetSize() != cellCount)
     {
-        return detail::MakeFailure(VoxelStatus::InvalidArgument, "cells");
+        return MakeFailure(VoxelStatus::InvalidArgument, "cells");
     }
-    for (usize i = 0; i < cellCount; ++i)
+    return VoxelResult{};
+}
+} // namespace detail
+
+VoxelResult ValidateVoxelGrid(const VoxelGrid& grid) noexcept
+{
+    const VoxelResult layoutResult = detail::ValidateGridLayout(grid);
+    if (layoutResult.IsSuccess() == false)
+    {
+        return layoutResult;
+    }
+    const usize paletteCount = grid.Palette.GetSize();
+    for (usize i = 0; i < grid.Cells.GetSize(); ++i)
     {
         if (grid.Cells[i] > paletteCount)
         {

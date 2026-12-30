@@ -18,6 +18,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <voxel_face_lists.h>
+
 #include <span>
 #include <string>
 #include <string_view>
@@ -108,6 +110,31 @@ PlayerVoxelEdit Edit(Course& inoutCourse, const voxel::VoxelEditRequest& request
                                               request,
                                               inoutCourse.Walk,
                                               inoutCourse.Scene);
+}
+
+/// Require that the scene draws exactly the faces of the simulation's published cells.
+void RequireDrawnCells(Course& inoutCourse)
+{
+    Array<voxel::VoxelMaterialMesh> drawn;
+    for (usize index = 0; index < SPARE_MATERIAL; ++index)
+    {
+        // The three used materials come first, then the item that Open added for the spare one.
+        const renderer::RenderGraphItem& item = inoutCourse.Scene.Items[index];
+        if (item.IsIntentionallyExcluded == true)
+        {
+            continue;
+        }
+        const renderer::MeshDescription& geometry = inoutCourse.Scene.Meshes[item.MeshIndex].Geometry;
+        voxel::VoxelMaterialMesh mesh;
+        mesh.Material = index < inoutCourse.Meshes.GetSize() ? inoutCourse.Meshes[index].Material
+                                                             : static_cast<uint16>(SPARE_MATERIAL);
+        REQUIRE(mesh.PositionGrid.TryAddRange({geometry.Positions, geometry.VertexCount}) == true);
+        REQUIRE(mesh.NormalGrid.TryAddRange({geometry.Normals, geometry.VertexCount}) == true);
+        REQUIRE(mesh.Uv.TryAddRange({geometry.Texcoords, geometry.VertexCount}) == true);
+        REQUIRE(mesh.Indices.TryAddRange({geometry.Indices, geometry.IndexCount}) == true);
+        REQUIRE(drawn.TryAdd(Move(mesh)) == true);
+    }
+    voxel::tests::RequireSameFaces(drawn.AsView(), inoutCourse.Session.Voxels.GetSimulationOrNull(0)->GetMeshes());
 }
 
 float64 GetBoxHeight(const Course& course, usize box)
@@ -239,6 +266,55 @@ TEST_CASE("Play rejects a voxel edit that would fill the player or a box", "[pla
                                              .Material = SPARE_MATERIAL + 1,
                                          });
     CHECK(unknown.Edit.Status == VoxelSimulationStatus::InvalidArgument);
+}
+
+TEST_CASE("Play draws exactly the published cells after edits across chunk seams", "[playable-world][voxel]")
+{
+    Course play;
+    OpenCourse(play, {3, course::FLOOR_METRES + EYE_HEIGHT_METRES, LANE_Z});
+    PlayerVoxels& voxels = play.Session.Voxels;
+    RequireDrawnCells(play);
+    // Cells on both sides of the seam at cell 32, in the step and above it.
+    const voxel::VoxelCellBox above
+    {
+        .Minimum = { .X = 30, .Y = 3, .Z = 1 },
+        .Maximum = { .X = 33, .Y = 4, .Z = 4 },
+    };
+    const voxel::VoxelCellBox step
+    {
+        .Minimum = { .X = 31, .Y = 1, .Z = 2 },
+        .Maximum = { .X = 32, .Y = 2, .Z = 3 },
+    };
+    const auto requireEdit = [&](const voxel::VoxelEditRequest& request) {
+        const uint64 revision = voxels.GetRevision();
+        const PlayerVoxelEdit edit = Edit(play, request);
+        REQUIRE(edit.Edit.Status == VoxelSimulationStatus::Success);
+        REQUIRE(edit.Edit.RebuiltMeshCount == 2);
+        CHECK(voxels.GetRevision() == revision + 1);
+        RequireDrawnCells(play);
+    };
+    requireEdit({ .Operation = voxel::VoxelEditOperation::Add, .Box = above, .Material = SPARE_MATERIAL });
+    requireEdit({ .Operation = voxel::VoxelEditOperation::Paint, .Box = step, .Material = SPARE_MATERIAL });
+    requireEdit({ .Operation = voxel::VoxelEditOperation::Remove, .Box = step });
+    requireEdit({ .Operation = voxel::VoxelEditOperation::Add, .Box = step, .Material = course::WALL_MATERIAL });
+
+    // Refused by the simulation, and refused by the player whose feet are in the cells.
+    const uint64 revision = voxels.GetRevision();
+    CHECK(Edit(play, { .Operation = voxel::VoxelEditOperation::Add, .Box = above, .Material = SPARE_MATERIAL })
+              .Edit.Status == VoxelSimulationStatus::InvalidEdit);
+    const voxel::VoxelCellBox feet
+    {
+        .Minimum = { .X = 11, .Y = 2, .Z = 7 },
+        .Maximum = { .X = 12, .Y = 3, .Z = 8 },
+    };
+    CHECK(Edit(play, { .Operation = voxel::VoxelEditOperation::Add, .Box = feet, .Material = SPARE_MATERIAL })
+              .Edit.Status == VoxelSimulationStatus::Occupied);
+    CHECK(voxels.GetRevision() == revision);
+    RequireDrawnCells(play);
+
+    // The spare material's last faces are gone, so its item hides again.
+    requireEdit({ .Operation = voxel::VoxelEditOperation::Remove, .Box = above });
+    CHECK(play.Scene.Items[play.Meshes.GetSize()].IsIntentionallyExcluded == true);
 }
 
 TEST_CASE("A walk plan edits voxels and drops boxes, and the record keeps what they did", "[playable-world][voxel]")

@@ -1240,6 +1240,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_layers.h
     src/world_terrain_layers.cpp
     src/internal/world_terrain_repair.h
+    src/internal/terrain_surface_sampler.h
     src/internal/world_terrain_landforms.h
     src/world_terrain_landforms.cpp
     src/internal/world_terrain_landform_editor.h
@@ -1520,11 +1521,15 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/live_camera.h src/live_camera.cpp
         src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
     target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
+    if(APPLE)
+        include(cmake/EditorPoseTracker.cmake)
+    endif()
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
@@ -1891,8 +1896,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # and hosted macOS runs it about 1.6 times slower than a local M-series Mac.
     # Hosted macOS exceeded 60 s on 2026-11-24 and took 90 to 100 s of the next
     # limit, 120 s, on 2026-12-28 (108 s with ASan). Hosted Windows took 84 s.
+    # On macOS ASan it then took 125 to 149 s in five runs up to 2026-12-30.
     # Individual performance assertions still enforce their own limits.
-    set(code_editor_timeout 180)
+    set(code_editor_timeout 240)
     if(WIN32)
         set(editor_test_environment "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1;LUDUS_EDITOR_VIEWPORT=disabled")
     endif()
@@ -2373,6 +2379,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
+    if(TARGET ludus_pose_link_checks)
+        add_dependencies(ludus_editor_tests ludus_pose_link_checks)
+    endif()
     set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
     set_property(SOURCE tests/world_environment_tests.cpp tests/world_environment_comparison_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
@@ -2512,7 +2521,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -3066,15 +3075,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_world_fog COMMAND ludus_editor_tests "[world-fog]" --durations yes)
         set_tests_properties(ludus_editor_world_fog PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
-            "${editor_world_graph_filter}" --durations yes)
-        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s for the measurements (the last in batch
+        # 52673266554) and 414, 419 and 474 s for the World graphs.
         set(editor_measurement_timeout 600)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
             set(editor_measurement_timeout 900)
         endif()
+        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
+            "${editor_world_graph_filter}" --durations yes)
+        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
@@ -3223,6 +3233,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_scene_domains_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
         tests/render_graph_availability_tests.cpp
         tests/render_graph_focused_wire_study_tests.cpp
+        tests/render_graph_wire_replacement_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp src/renderer_workspace_scene_domains.cpp

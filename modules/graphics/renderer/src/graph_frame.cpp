@@ -1,9 +1,11 @@
+#include "internal/graph_frame_worker.hpp"
 #include "internal/graph_transfer.hpp"
 #include <ludus/graphics/renderer/graph_frame.hpp>
 
 #include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/compute_workload.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -189,6 +191,7 @@ struct Operation final
 
 struct Submission final
 {
+    uint32 Pass = GRAPH_ABSENT;
     rhi::DeviceHandle Device{};
     rhi::ComputeWorkload Workload;
     rhi::OrderedGraph Graph{};
@@ -261,13 +264,17 @@ struct Submission final
         return IsPending(status) == true ? DeviceResult::InvalidState : status;
     }
 
-    DeviceResult Advance(const Operation& operation, const GraphFramePass& pass, GraphFrameReport& inoutReport) noexcept
+    DeviceResult Advance(const Operation& operation,
+                         const GraphFramePass& pass,
+                         GraphFrameInterval& inoutInterval,
+                         GraphFrameReport& inoutReport) noexcept
     {
         if (Token.IsNull() == false)
         {
             const DeviceResult result = rhi::GetStatus(Device, Token);
             if (result == DeviceResult::Ready)
             {
+                inoutInterval.EndNanoseconds = time::NowTicks();
                 Token = {};
             }
             return result;
@@ -289,10 +296,12 @@ struct Submission final
         {
             return DeviceResult::InvalidState;
         }
+        const uint64 start = time::NowTicks();
         const DeviceResult status = rhi::ExecuteOrderedGraph(Device, program.Surface, Graph, Token);
         if (Token.IsNull() == false)
         {
             HasGraph = false;
+            inoutInterval = {GraphFrameActivity::Queue, pass.Owner, start};
             ++inoutReport.Submissions;
         }
         if (status != DeviceResult::Ready)
@@ -311,7 +320,11 @@ struct GraphFrameRunner::Attempt final
     Array<GraphPublishedCopy> Publication;
     Array<GraphTransferBinding> Bindings;
     GraphTransferQueue Transfers;
-    Submission Active;
+    StaticArray<Submission, MAX_GRAPH_EXECUTORS> Active{};
+    uint32 InFlight = 0;
+    internal::GraphFrameWorker* WorkerOrNull = nullptr;
+    BorrowedView<GraphFrameInterval> Intervals{nullptr, 0};
+    rhi::DeviceHandle SeedDevice{};
     Status Failure = Status::Idle;
     bool IsAdvancing = false;
     usize SeedIndex = 0;
@@ -326,7 +339,7 @@ struct GraphFrameRunner::Attempt final
     {
         if (SeedBytes != 0)
         {
-            static_cast<void>(rhi::Release(Active.Device, Clear));
+            static_cast<void>(rhi::Release(SeedDevice, Clear));
         }
     }
 
@@ -403,18 +416,18 @@ struct GraphFrameRunner::Attempt final
         return Status::Pending;
     }
 
-    Status Prepare(const GraphFrameRunner& runner,
+    Status Prepare(GraphFrameRunner& inoutRunner,
                    BorrowedView<const GraphFrameProgram> programs,
                    BorrowedView<const GraphTransferBinding> bindings,
                    GraphFrameReport& inoutReport) noexcept
     {
-        if (Plan.CanOverlap == true || Plan.Digest == Sha256Digest{} || Plan.Order.IsEmpty() == true ||
-            programs.IsValid() == false || programs.GetSize() != Plan.Passes.GetSize() || bindings.IsValid() == false ||
+        if (Plan.Digest == Sha256Digest{} || Plan.Order.IsEmpty() == true || programs.IsValid() == false ||
+            programs.GetSize() != Plan.Passes.GetSize() || bindings.IsValid() == false ||
             bindings.GetSize() != Plan.Copies.GetSize())
         {
             return Status::Invalid;
         }
-        if (Plan.Frame.Frame <= runner.mLastAttempt)
+        if (Plan.Frame.Frame <= inoutRunner.mLastAttempt)
         {
             return Status::Stale;
         }
@@ -426,7 +439,7 @@ struct GraphFrameRunner::Attempt final
         {
             return Status::Capacity;
         }
-        const Status checked = CheckCopies(runner, inoutReport);
+        const Status checked = CheckCopies(inoutRunner, inoutReport);
         if (checked != Status::Pending)
         {
             return checked;
@@ -442,10 +455,15 @@ struct GraphFrameRunner::Attempt final
                 return Status::Capacity;
             }
         }
+        bool hasWorkerPass = false;
         for (uint32 index : Plan.Order)
         {
             Operation& operation = Operations[index];
             operation.Program = programs[index];
+            if (Plan.CanOverlap == true && operation.Program.RunOrNull != nullptr)
+            {
+                hasWorkerPass = true;
+            }
             const DeviceResult result = operation.Prepare(Plan, index);
             if (result != DeviceResult::Ready)
             {
@@ -454,6 +472,29 @@ struct GraphFrameRunner::Attempt final
                 return result == DeviceResult::OutOfMemory ? Status::Capacity : Status::Invalid;
             }
         }
+        if (hasWorkerPass == true)
+        {
+            if (inoutRunner.mWorker.Get() == nullptr)
+            {
+                internal::GraphFrameWorker* allocationOrNull = new (std::nothrow) internal::GraphFrameWorker;
+                core::UniquePtr<internal::GraphFrameWorker> worker{allocationOrNull};
+                if (worker.Get() == nullptr)
+                {
+                    return Status::Capacity;
+                }
+                if (worker->Initialize() == false)
+                {
+                    return Status::WorkerUnavailable;
+                }
+                inoutRunner.mWorker.Swap(worker);
+            }
+            WorkerOrNull = inoutRunner.mWorker.Get();
+        }
+        if (inoutRunner.mIntervals.TryResize(Plan.Passes.GetSize()) == false)
+        {
+            return Status::Capacity;
+        }
+        Intervals = {inoutRunner.mIntervals.GetData(), inoutRunner.mIntervals.GetSize()};
         const GraphTransferStatus started = Transfers.Begin(Plan, bindings);
         inoutReport.Transfers = Transfers.GetReport();
         if (started == GraphTransferStatus::Ready || started == GraphTransferStatus::Pending)
@@ -483,15 +524,15 @@ struct GraphFrameRunner::Attempt final
                 ++SeedIndex;
                 continue;
             }
-            Active.Device = Plan.Inventory.Executors[copy.Owner].Device;
+            SeedDevice = Plan.Inventory.Executors[copy.Owner].Device;
             if (SeedBytes != 0)
             {
-                const DeviceResult result = rhi::GetStatus(Active.Device, Clear);
+                const DeviceResult result = rhi::GetStatus(SeedDevice, Clear);
                 if (result != DeviceResult::Ready)
                 {
                     return result;
                 }
-                const DeviceResult released = rhi::Release(Active.Device, Clear);
+                const DeviceResult released = rhi::Release(SeedDevice, Clear);
                 SeedOffset += SeedBytes;
                 SeedBytes = 0;
                 if (released != DeviceResult::Ready)
@@ -508,7 +549,7 @@ struct GraphFrameRunner::Attempt final
             }
             const usize count = remaining < ZEROS.GetSize() ? remaining : ZEROS.GetSize();
             const DeviceResult started =
-                rhi::RequestBufferUpdate(Active.Device, binding.Buffer, SeedOffset, ZEROS.GetData(), count, Clear);
+                rhi::RequestBufferUpdate(SeedDevice, binding.Buffer, SeedOffset, ZEROS.GetData(), count, Clear);
             if (started == DeviceResult::Pending)
             {
                 SeedBytes = count;
@@ -520,15 +561,169 @@ struct GraphFrameRunner::Attempt final
 
     bool Drain() noexcept
     {
-        if (Active.Token.IsNull() == false && IsPending(rhi::GetStatus(Active.Device, Active.Token)) == true)
+        bool isDone = Transfers.Drain();
+        if (SeedBytes != 0 && IsPending(rhi::GetStatus(SeedDevice, Clear)) == true)
         {
-            return false;
+            isDone = false;
         }
-        if (SeedBytes != 0 && IsPending(rhi::GetStatus(Active.Device, Clear)) == true)
+        for (Submission& active : Active)
         {
-            return false;
+            if (active.Pass == GRAPH_ABSENT)
+            {
+                continue;
+            }
+            GraphFrameInterval& interval = Intervals[active.Pass];
+            if (Operations[active.Pass].Program.RunOrNull != nullptr && WorkerOrNull != nullptr &&
+                WorkerOrNull->Collect(true, interval) == threading::JobOutcome::Pending)
+            {
+                isDone = false;
+                continue;
+            }
+            if (active.Token.IsNull() == false)
+            {
+                const DeviceResult result = rhi::GetStatus(active.Device, active.Token);
+                if (IsPending(result) == true)
+                {
+                    isDone = false;
+                    continue;
+                }
+                if (result == DeviceResult::Ready)
+                {
+                    interval.EndNanoseconds = time::NowTicks();
+                }
+            }
+            active.Pass = GRAPH_ABSENT;
         }
-        return Transfers.Drain();
+        return isDone;
+    }
+
+    threading::JobOutcome RunHost(const GraphFramePass& pass, GraphHostKernel kernel, bool isStarting) noexcept
+    {
+        GraphFrameInterval& interval = Intervals[pass.Pass];
+        if (Plan.CanOverlap == false)
+        {
+            interval = {GraphFrameActivity::Host, pass.Owner, time::NowTicks()};
+            const bool hasSucceeded = kernel(pass);
+            interval.EndNanoseconds = time::NowTicks();
+            return hasSucceeded == true ? threading::JobOutcome::Succeeded : threading::JobOutcome::Failed;
+        }
+        LUDUS_ASSERT(WorkerOrNull != nullptr);
+        if (isStarting == true)
+        {
+            return WorkerOrNull->Submit(kernel, pass) == true ? threading::JobOutcome::Pending
+                                                              : threading::JobOutcome::Failed;
+        }
+        return WorkerOrNull->Collect(false, interval);
+    }
+
+    Status AdvancePass(uint32 index, GraphFrameReport& inoutReport) noexcept
+    {
+        inoutReport.Pass = index;
+        const uint32 owner = Plan.Passes[index].Owner;
+        const GraphExecutor& executor = Plan.Inventory.Executors[owner];
+        const Operation& operation = Operations[index];
+        const GraphFrameProgram& program = operation.Program;
+        const GraphFramePass pass{Plan.Frame,
+                                  index,
+                                  owner,
+                                  executor.Device,
+                                  {operation.Slots.GetData(), operation.Slots.GetSize()},
+                                  program.ContextOrNull};
+        Submission& active = Active[owner];
+        const bool isStarting = active.Pass == GRAPH_ABSENT;
+        if (isStarting == true)
+        {
+            active.Pass = index;
+            ++InFlight;
+            if (InFlight > inoutReport.PeakInFlight)
+            {
+                inoutReport.PeakInFlight = InFlight;
+            }
+        }
+        if (program.RunOrNull != nullptr)
+        {
+            const threading::JobOutcome result = RunHost(pass, program.RunOrNull, isStarting);
+            if (result != threading::JobOutcome::Succeeded)
+            {
+                return result == threading::JobOutcome::Pending ? Status::Pending : Status::Failed;
+            }
+        }
+        else if (program.ComputeOrNull != nullptr || program.EncodeOrNull != nullptr)
+        {
+            const DeviceResult result = active.Advance(operation, pass, Intervals[index], inoutReport);
+            if (IsPending(result) == true && inoutReport.Status != Status::Draining)
+            {
+                return Status::Pending;
+            }
+            if (result != DeviceResult::Ready)
+            {
+                return inoutReport.Status == Status::Draining ? Status::Cancelled : RecordError(result, inoutReport);
+            }
+        }
+        if (inoutReport.Status == Status::Draining)
+        {
+            return Status::Cancelled;
+        }
+        const GraphCompletion completion{Plan.Frame.Frame,
+                                         owner,
+                                         Plan.Generations[owner],
+                                         Transfers.GetLastOrdinal(owner) + 1};
+        if (Transfers.CompletePass(index, completion) == false)
+        {
+            return Status::Failed;
+        }
+        ++inoutReport.Completed;
+        active.Pass = GRAPH_ABSENT;
+        --InFlight;
+        return Status::Pending;
+    }
+
+    Status AdvanceConcurrent(GraphFrameReport& inoutReport) noexcept
+    {
+        // Retire each active owner once. No worker waits on an RHI token or executes a join early.
+        for (Submission& active : Active)
+        {
+            if (active.Pass != GRAPH_ABSENT)
+            {
+                const Status result = AdvancePass(active.Pass, inoutReport);
+                if (result != Status::Pending)
+                {
+                    return result;
+                }
+            }
+        }
+        const GraphTransferStatus transfer = Transfers.Poll();
+        inoutReport.Transfers = Transfers.GetReport();
+        if (transfer != GraphTransferStatus::Ready && transfer != GraphTransferStatus::Pending &&
+            transfer != GraphTransferStatus::Busy)
+        {
+            return RecordError(inoutReport.Transfers.DeviceStatus, inoutReport);
+        }
+        if (inoutReport.Completed == Plan.Order.GetSize())
+        {
+            inoutReport.Pass = GRAPH_ABSENT;
+            return Transfers.CanPublish(Plan.Frame) == true ? Status::Committed : Status::Failed;
+        }
+
+        // A slow route does not hold back unrelated owners. Use plan order for ties,
+        // and reserve irreversible presentation until every other pass has joined.
+        for (uint32 index : Plan.Order)
+        {
+            const uint32 owner = Plan.Passes[index].Owner;
+            if (Active[owner].Pass != GRAPH_ABSENT ||
+                (Plan.Inventory.Operations[index] == GraphOperation::Present &&
+                 inoutReport.Completed + 1 != Plan.Order.GetSize()) ||
+                Transfers.IsReady(index) == false)
+            {
+                continue;
+            }
+            const Status result = AdvancePass(index, inoutReport);
+            if (result != Status::Pending)
+            {
+                return result;
+            }
+        }
+        return Status::Pending;
     }
 
     Status Advance(GraphFrameReport& inoutReport) noexcept
@@ -537,6 +732,10 @@ struct GraphFrameRunner::Attempt final
         if (cleared != DeviceResult::Ready)
         {
             return IsPending(cleared) == true ? Status::Pending : RecordError(cleared, inoutReport);
+        }
+        if (Plan.CanOverlap == true)
+        {
+            return AdvanceConcurrent(inoutReport);
         }
         const bool isFinished = inoutReport.Completed == Plan.Order.GetSize();
         const uint32 index = isFinished == true ? GRAPH_ABSENT : Plan.Order[inoutReport.Completed];
@@ -562,49 +761,7 @@ struct GraphFrameRunner::Attempt final
                 return Status::Invalid;
             }
         }
-        const uint32 owner = Plan.Passes[index].Owner;
-        const GraphExecutor& executor = Plan.Inventory.Executors[owner];
-        const Operation& operation = Operations[index];
-        const GraphFrameProgram& program = operation.Program;
-        const GraphFramePass pass{Plan.Frame,
-                                  index,
-                                  owner,
-                                  executor.Device,
-                                  {operation.Slots.GetData(), operation.Slots.GetSize()},
-                                  program.ContextOrNull};
-        if (program.RunOrNull != nullptr)
-        {
-            if (program.RunOrNull(pass) == false)
-            {
-                return Status::Failed;
-            }
-        }
-        else if (program.ComputeOrNull != nullptr || program.EncodeOrNull != nullptr)
-        {
-            const DeviceResult result = Active.Advance(operation, pass, inoutReport);
-            if (IsPending(result) == true)
-            {
-                return Status::Pending;
-            }
-            if (result != DeviceResult::Ready)
-            {
-                return RecordError(result, inoutReport);
-            }
-        }
-        if (inoutReport.Status == Status::Draining)
-        {
-            return Status::Cancelled;
-        }
-        const GraphCompletion completion{Plan.Frame.Frame,
-                                         owner,
-                                         Plan.Generations[owner],
-                                         Transfers.GetLastOrdinal(owner) + 1};
-        if (Transfers.CompletePass(index, completion) == false)
-        {
-            return Status::Failed;
-        }
-        ++inoutReport.Completed;
-        return Status::Pending;
+        return AdvancePass(index, inoutReport);
     }
 };
 
@@ -621,7 +778,11 @@ GraphInputVersion GraphPublishedCopy::DescribeInput() const noexcept
 }
 
 GraphFrameRunner::GraphFrameRunner() noexcept = default;
-GraphFrameRunner::~GraphFrameRunner() noexcept = default;
+GraphFrameRunner::~GraphFrameRunner() noexcept
+{
+    // Cancel queued callbacks before the worker joins, while the attempt still owns all slots.
+    static_cast<void>(Cancel());
+}
 
 GraphFrameStatus GraphFrameRunner::Begin(const GraphSchedule& schedule,
                                          BorrowedView<const GraphFrameProgram> programs,
@@ -632,6 +793,7 @@ GraphFrameStatus GraphFrameRunner::Begin(const GraphSchedule& schedule,
         return Status::Invalid;
     }
     mReport = {};
+    mIntervals.Clear();
     Attempt* allocationOrNull = new (std::nothrow) Attempt(schedule);
     core::UniquePtr<Attempt> candidate{allocationOrNull};
     mReport.Status =
@@ -716,6 +878,11 @@ GraphFrameStatus GraphFrameRunner::Cancel() noexcept
 GraphFrameReport GraphFrameRunner::GetReport() const noexcept
 {
     return mReport;
+}
+
+BorrowedView<const GraphFrameInterval> GraphFrameRunner::GetIntervals() const noexcept
+{
+    return {mIntervals.GetData(), mIntervals.GetSize()};
 }
 
 GraphFrameIdentity GraphFrameRunner::GetCommittedFrame() const noexcept

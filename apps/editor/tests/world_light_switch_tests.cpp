@@ -281,6 +281,83 @@ TEST_CASE("Imported emitters with a generated or missing object name read as num
     CHECK(GetEmitterLabel(QStringLiteral("Imported object 3 north"), 4) == QStringLiteral("Imported object 3 north"));
 }
 
+TEST_CASE("A substitute light keeps the brightness of the image part its lamp shows",
+          "[editor][world][lighting][substitute-light]")
+{
+    // A one-metre square whose texture coordinates stay inside the red half of a red and black image.
+    constexpr const char* LAMP = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"mesh":0,"name":"Lamp"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
+        "materials":[{"name":"Shade","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}}],
+        "textures":[{"source":0}],
+        "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAABCAIAAABsYngUAAAAD0lEQVR42mP4z8AAR8gAAE3LA/36LRsxAAAAAElFTkSuQmCC"}],
+        "buffers":[{"byteLength":92,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAPgAAAD8AAMA+AAAAPwAAwD4AAAA/AAAAPgAAAD8AAAEAAgAAAAIAAwA="}],
+        "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},
+            {"buffer":0,"byteOffset":80,"byteLength":12}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"},
+            {"bufferView":1,"componentType":5126,"count":4,"type":"VEC2"},
+            {"bufferView":2,"componentType":5123,"count":6,"type":"SCALAR"}]})";
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString projectPath = directory.filePath(QStringLiteral("project"));
+    REQUIRE(QDir().mkpath(projectPath) == true);
+    const QString project = QFileInfo(projectPath).canonicalFilePath();
+    const QString source = directory.filePath(QStringLiteral("source/scene.gltf"));
+    WriteFixtureFile(source, QByteArray(LAMP));
+    const QString path = QDir(project).filePath(QStringLiteral("lamp.world.json"));
+    CreateImportedWorld(project, path, source);
+
+    WorldWorkspace workspace(MakeSceneTools(), nullptr);
+    workspace.SetProject(project, 1);
+    REQUIRE(workspace.Open(path) == true);
+    WaitForWorld(workspace);
+    WorldLightsPanel* lightsOrNull = workspace.findChild<WorldLightsPanel*>();
+    REQUIRE(lightsOrNull != nullptr);
+    const qsizetype emitterIndex = FindRow(*lightsOrNull, WorldLightOrigin::ImportedEmitter);
+    REQUIRE(emitterIndex >= 0);
+    constexpr double INTENSITY_TOLERANCE = 1e-4;
+    const LevelWorkspace* levelOrNull = workspace.findChild<LevelWorkspace*>();
+    REQUIRE(levelOrNull != nullptr);
+    const RenderScene& lit = levelOrNull->PreviewScene();
+    preview_lighting::Inputs raster;
+    REQUIRE(preview_lighting::BuildInputs(lit, preview_lighting::MakeKey(lit), raster) == rhi::RasterStatus::Ready);
+    // The Raster preview stands area lights in for the lamp. Their intensities, in nits times square metres, add up to
+    // one square metre at one nit.
+    double red = 0;
+    double green = 0;
+    for (ludus::foundation::usize i = 0; i < raster.Lights.Count; ++i)
+    {
+        const ludus::graphics::renderer::DirectLight& proxy = raster.Lights.Lights[i];
+        red += static_cast<double>(proxy.Color.X * proxy.Intensity);
+        green += static_cast<double>(proxy.Color.Y * proxy.Intensity);
+    }
+    CHECK(math::Abs(red - 1) < INTENSITY_TOLERANCE);
+    CHECK(green == 0);
+
+    REQUIRE(workspace.SelectEntity(lightsOrNull->GetRows()[emitterIndex].EntityKeys.value(0)) == true);
+    QPushButton* addOrNull = workspace.findChild<QPushButton*>(QStringLiteral("worldAddSubstituteLight"));
+    REQUIRE(addOrNull != nullptr);
+    REQUIRE(addOrNull->menu() != nullptr);
+    REQUIRE(addOrNull->menu()->actions().size() == 2);
+    addOrNull->menu()->actions()[0]->trigger();
+    WaitForWorld(workspace);
+    const qsizetype lightIndex = FindRow(*lightsOrNull, WorldLightOrigin::WorldLight);
+    REQUIRE(lightIndex >= 0);
+    const QJsonObject light = workspace.Document()
+                                  .Entity(lightsOrNull->GetRows()[lightIndex].EntityKeys.value(0))
+                                  .value(QStringLiteral("components"))
+                                  .toObject()
+                                  .value(QStringLiteral("light"))
+                                  .toObject();
+    // One square metre at one nit emits pi lumens from one side, which a point light spreads over 4 pi steradians.
+    // Averaging the whole image would halve it.
+    constexpr double EXPECTED_CANDELA = 0.25;
+    CHECK(math::Abs(light.value(QStringLiteral("intensity")).toDouble() - EXPECTED_CANDELA) < INTENSITY_TOLERANCE);
+    CHECK(light.value(QStringLiteral("r")).toDouble() == 1);
+    CHECK(light.value(QStringLiteral("g")).toDouble() == 0);
+    CHECK(light.value(QStringLiteral("b")).toDouble() == 0);
+}
+
 TEST_CASE("World creates a substitute light and keeps its pose attached to the emissive mesh",
           "[editor][world][lighting][substitute-light]")
 {

@@ -1,0 +1,168 @@
+// Fraunhofer in-focus camera aperture point-spread function (design #3802, #3803).
+// Evaluates complex pupil amplitude H(x, y) by midpoint quadrature over [-R, +R]^2,
+// squares its magnitude for intensity, and normalizes with Parseval's exact uncropped
+// energy PupilArea * (wavelength * focalLength)^2 so throughput is accounted for once.
+// Sub-pixel quadrature integrates intensity over each sensor pixel footprint.
+//
+// parameters[0] = (apertureRadiusMetres, bladeRotationRadians, invWavelengthFocalMetres, pupilStepMetres)
+// parameters[1] = (pixelPitchXMetres, pixelPitchYMetres, parsevalEnergyScale, invSqrtParsevalEnergyScale)
+// parameters[2] = asfloat(uint32x4(pupilResolution, kernelRadius, pixelSubsamples, bladeCount))
+// parameters[3] = asfloat(uint32x4(kernelSide, kernelCount, 0, 0))
+// psfOut[ky * kernelSide + kx] = (amplitudeReal, amplitudeImag, pixelIntegratedIntensity, 0)
+//
+// Thanks to Yuxiang Sun, Gladimir V. G. Baranoski, Frank Fan and Scott Steinfield,
+// "A Phasor-based Camera-Space Construction for Making Radiometric Accumulation Assumptions Explicit",
+// EGSR 2026, https://doi.org/10.2312/sr.20261012, sections 3.4, 4.3 and Fig. 10.
+#include "foundation_math.luslh"
+#include "wave_camera_aperture_layout.luslh"
+
+StructuredBuffer<float32x4> parameters;
+RWStructuredBuffer<float32x4> psfOut;
+
+bool IsInsidePupil(float32 positionXMetres,
+                   float32 positionYMetres,
+                   float32 radiusMetres,
+                   uint32 bladeCount,
+                   float32 bladeRotationRadians)
+{
+    float32 radiusSquared = positionXMetres * positionXMetres + positionYMetres * positionYMetres;
+    if (radiusSquared > radiusMetres * radiusMetres)
+    {
+        return false;
+    }
+    if (bladeCount < LUDUS_CAMERA_APERTURE_MIN_POLYGON_BLADES)
+    {
+        return true;
+    }
+    // Rotate into the inscribed polygon's canonical frame (first vertex on +X).
+    float32 cosRotation = cos(bladeRotationRadians);
+    float32 sinRotation = sin(bladeRotationRadians);
+    float32 localX = positionXMetres * cosRotation + positionYMetres * sinRotation;
+    float32 localY = -positionXMetres * sinRotation + positionYMetres * cosRotation;
+    float32 sectorAngle = TAU / float32(bladeCount);
+    float32 apothem = radiusMetres * cos(0.5 * sectorAngle);
+    for (uint32 edgeIndex = 0; edgeIndex < bladeCount; ++edgeIndex)
+    {
+        float32 normalAngle = (float32(edgeIndex) + 0.5) * sectorAngle;
+        float32 distance = localX * cos(normalAngle) + localY * sin(normalAngle);
+        if (distance > apothem)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+float32x2 EvaluatePupilAmplitude(float32 sensorXMetres,
+                                 float32 sensorYMetres,
+                                 float32 radiusMetres,
+                                 float32 bladeRotationRadians,
+                                 float32 invWavelengthFocal,
+                                 float32 pupilStepMetres,
+                                 uint32 pupilResolution,
+                                 uint32 bladeCount)
+{
+    float32 phaseFactor = -TAU * invWavelengthFocal;
+    float32 cellArea = pupilStepMetres * pupilStepMetres;
+    float32 sumReal = 0.0;
+    float32 sumImag = 0.0;
+    for (uint32 pupilY = 0; pupilY < pupilResolution; ++pupilY)
+    {
+        float32 etaMetres = (float32(pupilY) + 0.5) * pupilStepMetres - radiusMetres;
+        for (uint32 pupilX = 0; pupilX < pupilResolution; ++pupilX)
+        {
+            float32 xiMetres = (float32(pupilX) + 0.5) * pupilStepMetres - radiusMetres;
+            if (IsInsidePupil(xiMetres, etaMetres, radiusMetres, bladeCount, bladeRotationRadians) == false)
+            {
+                continue;
+            }
+            float32 phase = phaseFactor * (sensorXMetres * xiMetres + sensorYMetres * etaMetres);
+            sumReal += cos(phase);
+            sumImag += sin(phase);
+        }
+    }
+    return float32x2(sumReal * cellArea, sumImag * cellArea);
+}
+
+[stage(compute), threads(LUDUS_CAMERA_APERTURE_KERNEL_GROUP_SIZE, LUDUS_CAMERA_APERTURE_KERNEL_GROUP_SIZE, 1)]
+void ComputeMain(in uint32x3 dispatchThreadId : DispatchThreadId)
+{
+    float32x4 geometry = parameters[0];
+    float32x4 scaling = parameters[1];
+    uint32x4 counts = asuint(parameters[2]);
+    uint32x4 kernelInfo = asuint(parameters[3]);
+
+    uint32 kernelSide = kernelInfo.x;
+    uint32 kx = dispatchThreadId.x;
+    uint32 ky = dispatchThreadId.y;
+    if (kx >= kernelSide || ky >= kernelSide)
+    {
+        return;
+    }
+
+    float32 radiusMetres = geometry.x;
+    float32 bladeRotationRadians = geometry.y;
+    float32 invWavelengthFocal = geometry.z;
+    float32 pupilStepMetres = geometry.w;
+
+    float32 pixelPitchXMetres = scaling.x;
+    float32 pixelPitchYMetres = scaling.y;
+    float32 parsevalEnergyScale = scaling.z;
+    float32 invSqrtParseval = scaling.w;
+
+    uint32 pupilResolution = counts.x;
+    uint32 kernelRadius = counts.y;
+    uint32 pixelSubsamples = counts.z;
+    uint32 bladeCount = counts.w;
+
+    float32 pixelAreaMetresSquared = pixelPitchXMetres * pixelPitchYMetres;
+    float32 sqrtPixelArea = sqrt(pixelAreaMetresSquared);
+    float32 offsetX = float32(int32(kx) - int32(kernelRadius));
+    float32 offsetY = float32(int32(ky) - int32(kernelRadius));
+
+    float32 centerXMetres = offsetX * pixelPitchXMetres;
+    float32 centerYMetres = offsetY * pixelPitchYMetres;
+    float32x2 centerField = EvaluatePupilAmplitude(centerXMetres,
+                                                   centerYMetres,
+                                                   radiusMetres,
+                                                   bladeRotationRadians,
+                                                   invWavelengthFocal,
+                                                   pupilStepMetres,
+                                                   pupilResolution,
+                                                   bladeCount);
+    float32x2 normalizedField = centerField * (sqrtPixelArea * invSqrtParseval);
+
+    float32 intensity = 0.0;
+    if (pixelSubsamples <= 1)
+    {
+        intensity = dot(normalizedField, normalizedField);
+    }
+    else
+    {
+        float32 invSubsamples = 1.0 / float32(pixelSubsamples);
+        float32 intensitySum = 0.0;
+        for (uint32 sy = 0; sy < pixelSubsamples; ++sy)
+        {
+            float32 fracY = (float32(sy) + 0.5) * invSubsamples - 0.5;
+            float32 sampleYMetres = (offsetY + fracY) * pixelPitchYMetres;
+            for (uint32 sx = 0; sx < pixelSubsamples; ++sx)
+            {
+                float32 fracX = (float32(sx) + 0.5) * invSubsamples - 0.5;
+                float32 sampleXMetres = (offsetX + fracX) * pixelPitchXMetres;
+                float32x2 sampleField = EvaluatePupilAmplitude(sampleXMetres,
+                                                               sampleYMetres,
+                                                               radiusMetres,
+                                                               bladeRotationRadians,
+                                                               invWavelengthFocal,
+                                                               pupilStepMetres,
+                                                               pupilResolution,
+                                                               bladeCount);
+                intensitySum += dot(sampleField, sampleField);
+            }
+        }
+        float32 sampleCount = float32(pixelSubsamples * pixelSubsamples);
+        intensity = (intensitySum / sampleCount) * (pixelAreaMetresSquared / parsevalEnergyScale);
+    }
+
+    psfOut[ky * kernelSide + kx] = float32x4(normalizedField.x, normalizedField.y, intensity, 0.0);
+}

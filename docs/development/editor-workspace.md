@@ -173,10 +173,14 @@ The World entity list nests children under their imported scene parents or
 Expand or collapse a branch with its disclosure arrow. Selecting a child from
 the viewport expands its branch.
 
-Use **Search entities** to filter names, labels and stable IDs without changing
+Use **Search entities** to filter names, labels, stable IDs and
+[project tags](#create-a-project-tag-and-inspect-matches) without changing
 the document. Matching ignores case and surrounding spaces. The count shows
-how many entities match. Ancestors of matches stay visible for context and
-can be selected when they also match the query. Filtering and collapsing
+how many entities match. To select every entity with a tag, search for the
+tag's ID or part of it, then press Ctrl+A / Command+A in the entity list. A
+row's tooltip names its tags. Built-in components such as `light` are not
+searched; use the type filter for those. Ancestors of matches stay visible for
+context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
 selection. Search pauses while inspector edits need Apply or Reset.
@@ -938,7 +942,11 @@ brush**. Set the radius in terrain-local metres, then drag on the ground. The
 viewport reshapes the terrain while you drag, and the update rate follows how
 quickly the viewport can prepare the World. Release to keep the stroke as one
 undoable edit. The World document changes only on release. The brush has full
-strength in the inner half of the radius and fades to zero at the edge.
+strength in the inner half of the radius and fades to zero at the edge. The
+ring around the cursor lies on the ground at that edge, so on a slope it marks
+the same ground that a stroke reaches.
+
+![Terrain brush ring before and after on a slope: the ring now follows the ground around the orange area that a stroke reaches](../assets/editor/terrain-brush-ring.png)
 
 - **Flatten** moves the surface toward an absolute local height. Enter the
   height or use **Pick from surface** to sample it.
@@ -2579,6 +2587,10 @@ To attach the tag, select one or more entities and choose **Add Component →
 Stage → Marker**. To detach it, use **⋯ → Remove Component** on the tag.
 Undo and Redo change membership. **Save World** persists each attachment as
 `"Stage.Marker": {}` in that entity's components.
+
+To find the tagged entities or select them as a group, enter the tag in
+[Search entities](#selection-and-keyboard-shortcuts). Removing a tag works on
+one selected entity at a time.
 
 Open **Project → Components → World Query** alongside the World. Pick a
 component, optionally require a second tag and filter by **State** or **Kind
@@ -4322,7 +4334,8 @@ parent preserves the light's world position and aim.
 
 The initial point uses an area-weighted centre and an isotropic estimate of the
 mesh's luminous flux. The initial spot uses the largest triangle's centre and
-normal, an estimated on-axis intensity, and the default Light cone. Tune these
+normal, an estimated on-axis intensity, and the default Light cone. For a mesh with
+an emission map, both use the average of the image parts that the mesh shows. Tune these
 starting values in the viewport for the desired beam, coverage and shadows.
 Keep movement and aim in the fixture's transform. To delete the mesh or restore
 its physical emission, clear the light's **Fixture mesh** assignment first.
@@ -6634,8 +6647,10 @@ the reference and waits while they are busy instead of failing. Otherwise one ra
 frames for an accumulating graph, and the summary says why. The reference covers exactly the graph's output pixels.
 A graph that renders at a scaled resolution sets the extent, which can differ
 from **Long side**. The comparison measures the scheme the viewport actually
-uses. It is not the built-in Lit renderer. The editor's default graph draws
-flat colours, so compare a project graph to measure lighting. The browser editor
+uses. It is not the built-in Lit renderer. The editor's default graph shades the
+World's lights, environment and emissive meshes, with
+[live diffuse bounce off](render-graph-authoring.md#default-clustered-deferred-lighting),
+so indirect light is a difference to expect. The browser editor
 has no project graph viewport and offers only the reference.
 
 The preview shows the baseline and graph output in **Side by side**, and

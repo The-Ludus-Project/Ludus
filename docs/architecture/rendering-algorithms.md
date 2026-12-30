@@ -48,10 +48,15 @@ for the example of integrating light sampling and continuation in one loop.
 
 ## Stage 2 operation contracts
 
-**Proposed** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
+**Partly implemented** · [Implementation milestone #4707](https://github.com/The-Ludus-Project/Ludus/issues/4707)
 · [Editor exercise](rendering-workflows.md#follow-a-stage-2-binding-from-the-world-to-lusl)
 
-The first test of extensibility is small. A researcher supplies a second
+The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
+supports [nested role and class resolution](../development/render-graph-authoring.md#resolve-proposals-by-scene-role)
+for scene compute. Collections, measurement
+composition and Editor inspection below remain proposals.
+
+A researcher supplies a second
 direction proposal in an installed project. Selecting it replaces both sampling
 and density evaluation. The graph wiring, integrator source, geometry providers
 and engine stay unchanged. The second test adds an optical operation that
@@ -61,7 +66,7 @@ requires a different implementation for each boundary representation.
 
 | Available in the authoring guide | Stage 2 extends it to |
 | --- | --- |
-| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | Project-defined operations such as a direction proposal with paired density evaluation |
+| [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
 | [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and conservative skipping of empty raster work in direct execution | Per-operation obligations and effect checks across nested and merged work |
 | [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
@@ -74,7 +79,8 @@ alone cannot introduce a new resource kind.
 ### Who decides what runs
 
 The following records describe information exchanged at each boundary.
-They are design notation. A new manifest version opts into these contracts.
+They are design notation. Shader manifest v2 implements exclusive proposals
+through a program assignment or a class map with versioned dependencies.
 Readers preserve the meaning of existing packages.
 
 | Owner | Decision and output |
@@ -155,6 +161,10 @@ missing geometry.
    Compare to an unpruned plan with the same inputs.
 
 ### Test contribution ownership
+
+The [host measurement audit](../development/render-graph-authoring.md#audit-measurement-ownership)
+checks finite partitions and calibrated channels in the SDK. Automatic
+graph composition and Editor controls remain proposed.
 
 Use two outputs initially. The camera estimates linear RGB. A virtual detector
 reports relative power. Restrict the optical calculation to its selected
@@ -490,8 +500,9 @@ The camera keeps all its paths and the experiment exports power separately.
 
 ### Camera aperture diffraction in Wave Tracing
 
-**Proposed** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
+**Implemented on Apple M5 Metal** · [Design #3802](https://github.com/The-Ludus-Project/Ludus/issues/3802)
 · [First implementation #3803](https://github.com/The-Ludus-Project/Ludus/issues/3803)
+· [Vulkan, D3D12 and WebGPU follow-up #4699](https://github.com/The-Ludus-Project/Ludus/issues/4699)
 
 What changes when the camera pupil turns while the scene stays still?
 Keep diffraction by scene edges in Wave Tracing. Give the camera a separate,

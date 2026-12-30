@@ -225,10 +225,11 @@ An executor running the same shader cannot replace the independent CPU reference
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
-The SDK can report eligible executors, preflight explicit placement and track
-versioned copies and execute a serial frame across independent owners.
-Concurrent submission and automatic placement remain proposed. Existing
-single-device entry points still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+The SDK reports eligible executors, preflights explicit or automatic placement,
+tracks versioned copies and executes serial or concurrent frames across
+independent owners. Existing single-device entry
+points still select one executor. The graph, configuration, settings and
+shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -380,9 +381,10 @@ Inspect `GetReport` for the rejected or blocked copy and the RHI result.
 `LogicalBytes` counts delivered payload once per destination.
 `StagedBytes` counts accepted device requests including both legs of a
 GPU copy and native texture row alignment. A cancellation preserves these
-counters. Call `Cancel` before tearing down devices, discard unpublished
-storage and drain submitted work before reuse. Start a fresh frame after
-loss or cancellation.
+counters. On failure or cancellation, call `Drain` until it returns true
+before reusing storage. Another route may still be running. Use `Cancel`
+to drop the tickets when abandoning the storage before teardown. Start a
+fresh frame after loss or cancellation.
 
 ### Run a serial frame
 
@@ -442,6 +444,115 @@ resolve accumulates binary64 increments of 2⁻⁴⁰ or 2⁻³⁹, and a GPU
 dispatch packs the resolved low bits into RGBA8 for CPU export. The test
 compares every raw history and image byte with the CPU-only run, including
 the second accumulated frame, a reset and a resize.
+
+### Overlap independent passes
+
+Set `GraphScheduleRequest::CanOverlap` before planning. Keep the same
+placement, programs and frame inputs as the serial control. The planner
+reserves simultaneous storage and checks aliases against dependency paths.
+Changing the flag on an existing schedule invalidates that proof.
+
+Call the same `GraphFrameRunner` methods on the device owner thread.
+Each poll collects active passes, advances transfers, then scans the
+stable plan order for ready work. There is one active pass slot per
+executor. A pass needs every predecessor and its exact local versions.
+A delayed upload holds back its readers while unrelated branches can
+proceed. A join reads slots in authored use order regardless of which
+branch finished first. Present also waits for every other pass to finish,
+even when it has no data edge from an independent branch.
+
+The runner starts a reusable Foundation worker on first admission of a
+concurrent host kernel. `WorkerUnavailable` means no work was submitted.
+Choose a native host with a worker or explicitly plan a serial run. The
+kernel must finish without calling the runner, touching an RHI session,
+or waiting for another pass. Give it immutable inputs and private writable
+state. GPU encoding and completion polling stay on the owner thread.
+Cancellation stops dispatch. Keep the context and all backing alive
+through `Draining`, including while a running host kernel returns.
+
+Read `GetIntervals()` by original pass index and `GetReport().PeakInFlight`
+to inspect progress. Worker intervals bound callback execution. Queue
+intervals include submission overhead, scheduling and observation latency.
+Overlapping queue intervals establish concurrent requests only.
+
+`ludus_graph_fork_device_tests` checks four frames of history against
+serial execution with identical assignments. One case also runs a CPU-only
+control. The second binds two independent GPU owners, which may share a
+physical adapter. For a separate timing experiment run
+`ludus_graph_transfer_device_tests "[.graph-fork-timing]" -s` on a host
+with GPU timing enabled. The test requires a positive RHI frame sample
+with both submission and observed retirement inside the independent host
+kernel's interval. This establishes GPU execution during that invocation
+without comparing clock origins. It does not measure simultaneous busy
+cycles, prove a speedup or qualify two physical GPUs.
+
+### Choose and replay a placement
+
+Include `<ludus/graphics/renderer/graph_placement.hpp>` to opt in. Supply the
+same topology, eligibility inventory, limits, inputs and hard pins as for
+explicit planning. The search ignores `DefaultOwner`. Keep `CanOverlap` fixed
+when comparing layouts. Only admit owners for which you can bind the selected
+programs and storage.
+
+```cpp
+GraphPlacementCosts costs{};
+costs.Identity = result.Identity;
+costs.Passes = observations; // One GraphPassCosts row per original pass.
+costs.Links[host][gpu] = upload;
+costs.Links[gpu][host] = readback;
+GraphPlacementReport report;
+GraphSchedule schedule;
+if (PlanAutomaticGraphSchedule(topology, result, request, costs, schedule, report) == false)
+{
+    return GetGraphPlanRepair(report.Failure.Error);
+}
+const GraphPlacementTrial& choice = report.Trials[report.Selected];
+```
+
+Use measurements for the same graph digest, workload, owner order and
+sessions. Each pass row uses the executor ordinal as its column. For an
+[identified GPU scope](graphics-debugging.md#scope-placement-and-pairing),
+match the capture, plan, frame, generation and qualified pass first. For one
+physical operation use `GetGraphPassCost(sample, scopeIdentity)`. Leave
+unavailable observations missing. Never split a merged duration among
+members. Host callback intervals measure execution. Mark GPU queue envelopes
+and between-kernel transfer gaps as estimates because they include polling.
+
+For each directed link provide a sample size in padded bytes and its time in
+nanoseconds. The model scales that duration to each replica, rounds up to
+whole nanoseconds and adds fixed latency and synchronization once. For GPU
+pairs include both staged legs. Count any given overhead once. Supply
+`QueueDelays` for initial owner backlogs. With no profile, pass an empty
+`GraphPlacementCosts` and inspect `Missing` before relying on the selection.
+
+The search intersects eligibility and pins across named groups and users of
+owner-local storage. It prefers each owner in turn, then tries the fastest
+groups, a spread across owners and stable permutations, up to 64 distinct
+assignments. Every feasible single-owner control is included. Inspect
+`SingleOwner`, the per-pass `Owners` and each trial's `Failure`. A truncated
+search can miss a cheaper or feasible combination. If no trial succeeds,
+check the rejection details, adjust the limits or pin a known layout and
+preflight again. Failure preserves the previous schedule.
+
+For concurrent execution the model advances one queue per owner in stable
+topological order. Dependencies and queues gate start times. A transfer
+reserves both endpoints at its first consumer and subsequent readers reuse
+that copy. Serial execution also waits for the previous pass. The model
+prefers fewer missing terms, then earlier completion, smaller summed owner
+and staging peaks, fewer transferred bytes and finally the first trial.
+Shared heaps remain hard admission limits. `Estimated` counts approximate
+terms. `CriticalPath` excludes missing durations and unmodeled host work.
+Compare the prediction with observations using
+`ludus_graph_transfer_device_tests "[graph-placement]" -s`. The test reports
+the selected estimate, observed kernel span and total wall time separately.
+Timing varies with load and polling. No speedup is assumed.
+
+After the frame retires, call
+`ReplayGraphSchedule(topology, result, nextRequest, schedule, failure)`
+with current imports and budgets. It rebuilds the fixed owners and checks
+the order before replacing the schedule. A stale session or incompatible
+pin requires a new selection. Replan explicitly between frames, then
+rebind programs and copies for the accepted schedule.
 
 ### Keep the first CPU delivery small
 
