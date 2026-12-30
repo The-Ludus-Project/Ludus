@@ -669,6 +669,7 @@ add_subdirectory(modules/runtime/resources)
 # so it is available to both native and browser configures; the native GameHost
 # runtime library and the loader live under the native branch below.
 add_subdirectory(modules/runtime/game_api)
+add_subdirectory(modules/runtime/lifecycle)
 add_subdirectory(modules/runtime/property_binding)
 add_subdirectory(modules/runtime/render_variables)
 add_subdirectory(modules/runtime/render_callbacks)
