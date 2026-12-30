@@ -27,6 +27,18 @@ class SelectedFrameTests(unittest.TestCase):
                 self.assertEqual(executors._limits(plan, operation, view), (0, expected))
                 self.assertEqual(_resource('hits', resource, view)['buffer_bytes'], expected)
 
+    def test_schedule_separates_persistent_slots_from_host_imports(self):
+        operation = {'id': 'trace', 'kind': 'RayTracing', 'dependencies': [],
+                     'persistent_buffers': [{'resource': 'history', 'input_version': 0, 'output_version': 1}],
+                     'external_inputs': [{'resource': 'scene'}]}
+        resource = {'type': 'Buffer', 'format': 'Bytes', 'extent': [512, 1], 'initialized': True}
+        plan = {'configuration': 'Default', 'roots': [], 'passes': [operation],
+                'resources': {'history': resource, 'scene': dict(resource, imported=True)}}
+        description = {'view': (4, 4), 'passes': [{'node': 'trace'}], 'plan': plan}
+        lines = list(executors._topology(description, {}))
+        self.assertIn('true, false, true, GRAPH_ABSENT', next(line for line in lines if '"history"' in line))
+        self.assertIn('true, true, false, GRAPH_ABSENT', next(line for line in lines if '"scene"' in line))
+
     def test_no_implicit_executor_or_native_trust(self):
         for executor, trusted in [('auto', True), ('cpu', False)]:
             with self.assertRaises(ToolingError):
@@ -151,10 +163,28 @@ int main()
     using namespace ludus::graphics::renderer;
     GraphEligibility result;
     const GraphEligibilityStatus status = DescribeGraphExecutors(selected_graph::PLAN, {.IsCpuAllowed = true}, result);
-    return status == GraphEligibilityStatus::Ready && result.ExecutorCount == 1 &&
-                   result.Executors[0].IsCpu == true && result.PassCount == selected_graph::PASS_COUNT
-               ? 0
-               : 1;
+    if (status != GraphEligibilityStatus::Ready || result.ExecutorCount != 1 ||
+        result.Executors[0].IsCpu == false || result.PassCount != selected_graph::PASS_COUNT)
+    {
+        return 1;
+    }
+    const GraphOwnerLimits owner{.Generation = 1, .Bytes = 1024 * 1024 * 1024};
+    const GraphScheduleRequest request{.Frame = {1, 1, 1, true}, .DefaultOwner = 0, .Owners = {&owner, 1}};
+    GraphSchedule schedule;
+    GraphPlanFailure failure;
+    if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false ||
+        schedule.Peak.Staging != 0 || schedule.Order.GetSize() != result.PassCount)
+    {
+        return 2;
+    }
+    for (ludus::foundation::usize index = 0; index < result.PassCount; ++index)
+    {
+        if (schedule.Order[index] != index || schedule.Passes[index].Owner != 0)
+        {
+            return 3;
+        }
+    }
+    return 0;
 }
 """, encoding='utf-8')
             run(*_configure_command('.', sdk / 'lib/cmake/Ludus', build='build'))

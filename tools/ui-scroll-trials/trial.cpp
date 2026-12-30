@@ -59,7 +59,7 @@ void Trial::advance(uint64 now) noexcept
     mLast = now;
 }
 
-Sample Trial::Scroll(float64 inputMilliseconds, float64 raw, int unit, float64 pixels) noexcept
+Sample Trial::Scroll(const WheelInput& input) noexcept
 {
     const uint64 now = timing::Now().Nanoseconds;
     advance(now);
@@ -67,23 +67,27 @@ Sample Trial::Scroll(float64 inputMilliseconds, float64 raw, int unit, float64 p
     if (mIsDirect == true)
     {
         // Platform already converted the units. Never multiply a line or page delta twice.
-        mList.ApplyWheelScroll(static_cast<int64>(now - mStart), pixels, WheelDeltaMode::Pixels, mFrame + 1, &trace);
+        mList.ApplyWheelScroll(static_cast<int64>(now - mStart),
+                               input.Pixels,
+                               WheelDeltaMode::Pixels,
+                               mFrame + 1,
+                               &trace);
     }
     else
     {
         // A damped impulse integrates to the input distance in the continuous baseline.
         // Reverse immediately instead of making the player fight residual coasting.
         const float64 velocity = mList.GetKineticVelocity();
-        const float64 residual = velocity * pixels < 0 ? 0 : velocity;
-        mList.SetKineticVelocity(residual + pixels * DEFAULT_KINETIC_FRICTION);
+        const float64 residual = velocity * input.Pixels < 0 ? 0 : velocity;
+        mList.SetKineticVelocity(residual + input.Pixels * DEFAULT_KINETIC_FRICTION);
         trace.PreviousOffset = mList.GetScrollOffset();
         trace.NextOffset = trace.PreviousOffset;
-        trace.CssPixels = pixels;
+        trace.CssPixels = input.Pixels;
     }
-    trace.RawDelta = raw;
-    Sample sample = measure(false, now, trace, unit, 0);
+    trace.RawDelta = input.RawDelta;
+    Sample sample = measure(false, now, trace, input.Unit, 0);
     constexpr usize INPUT_TIME_COLUMN = 3;
-    sample[INPUT_TIME_COLUMN] = inputMilliseconds;
+    sample[INPUT_TIME_COLUMN] = input.Milliseconds;
     return sample;
 }
 

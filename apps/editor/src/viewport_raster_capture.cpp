@@ -214,7 +214,8 @@ ViewportRasterPhase ViewportRasterCapture::Service() noexcept
         return mPhase;
     }
     const bool isIdle = graph.HasPendingWork() == false;
-    if (isIdle == true || mFrameCount >= RASTER_CAPTURE_MAXIMUM_FRAMES)
+    // Every further frame draws at least one missing shadow map, so waiting for those is bounded without the limit.
+    if (isIdle == true || (mFrameCount >= RASTER_CAPTURE_MAXIMUM_FRAMES && graph.HasPendingShadowMaps() == false))
     {
         if (graph.GetOutputTexture().Encoding == TexelEncoding::Depth32Float)
         {

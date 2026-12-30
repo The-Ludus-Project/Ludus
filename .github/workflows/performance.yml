@@ -284,9 +284,11 @@ jobs:
       github.repository == 'The-Ludus-Project/Ludus' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # checks: read tells why GitHub cancelled a lane.
     permissions:
       contents: write
       actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -300,3 +302,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: python3 scripts/python/runtime_profile_history.py
+      - name: Name lanes that found no runner
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/python/performance_retry.py report

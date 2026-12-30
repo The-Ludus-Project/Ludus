@@ -120,6 +120,9 @@ public:
 
     /// Whether the published version represents a World revision.
     [[nodiscard]] bool Represents(uint64 revision, uint64 newestRevision) const noexcept;
+    /// Read only after Represents confirms the declaration is current.
+    [[nodiscard]] bool TryGetElementPose(const WorldElementSourceVersion& source,
+                                         foundation::math::Affine3& outEntityToWorld) const noexcept;
     [[nodiscard]] WorldDataRecords GetRecords(uint64 newestRevision) const noexcept;
 
     [[nodiscard]] WorldDataStatus EncodeSnapshot(Array<uint8>& outBytes) noexcept;

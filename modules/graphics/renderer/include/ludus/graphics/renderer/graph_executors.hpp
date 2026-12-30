@@ -144,6 +144,7 @@ struct GraphEligibility final
     foundation::usize ExecutorCount = 0;                                          ///< Length of Executors and each row.
     foundation::usize PassCount = 0;                                              ///< Number of decision rows.
     foundation::StaticArray<GraphExecutor, MAX_GRAPH_EXECUTORS> Executors{};      ///< Frozen profiles.
+    foundation::StaticArray<GraphOperation, MAX_GRAPH_OPERATIONS> Operations{};   ///< Selected operation per pass.
     foundation::StaticArray<GraphCandidateRow, MAX_GRAPH_OPERATIONS> Decisions{}; ///< Indexed by pass then executor.
 };
 

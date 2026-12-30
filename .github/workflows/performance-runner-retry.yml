@@ -1,0 +1,48 @@
+name: Performance runner retry
+
+# Hosted macOS ARM capacity can run out: GitHub then cancels a queued job with
+# "The job was not acquired by Runner of type hosted even after multiple attempts",
+# and that night has no viewport, presentation, startup or GPU measurements. This
+# workflow re-runs only the scheduled profiling lanes that never got a runner, a
+# bounded number of times. A lane that started and failed is never repeated.
+# Guide: docs/development/runtime-profiling.md#lanes-that-found-no-runner.
+# Thanks to GitHub, "Events that trigger workflows", workflow_run: it runs the
+# default branch's definition after the profiling run completes.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
+on:
+  workflow_run:
+    workflows: [performance]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-runner-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry lanes that found no runner
+    # One job per nightly: its own loop covers every later attempt.
+    if: >-
+      github.repository == 'The-Ludus-Project/Ludus' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Re-run lanes GitHub cancelled before a runner accepted them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERFORMANCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/python/performance_retry.py retry

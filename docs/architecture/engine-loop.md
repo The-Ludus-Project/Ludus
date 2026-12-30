@@ -136,7 +136,8 @@ is a separate opt-in route. World Demo integration is optional through
 ### First-person player
 
 [`PlayerSimulation`](../../apps/first_person_player/player_simulation.h)
-owns a GameplayWorld driver for real-time weather and fluid ticks. Scripted
+owns a GameplayWorld driver for real-time weather, fluid and
+[voxel grid](voxel-worlds.md#collide-in-play) ticks. Scripted
 ticks and paused steps are explicit. The [player loop](../../apps/first_person_player/main.cpp)
 advances the control view before motion and supplies elapsed time separately
 to [`WalkingController`](../../modules/gameplay/traversal/src/walking_controller.cpp).
@@ -461,6 +462,12 @@ now provides three pieces of that contract.
   submits through `ExecuteOrderedGraph`, which opens and closes the frame itself.
   It records the accepted submission for the slot it wrote, and `PollSubmission`
   publishes that image when the submission completes.
+
+A producer whose frame is one self-contained pass does not need a recording.
+The Editor's [depth readback](../../apps/editor/src/render_target_reader.cpp)
+compiles its packing pass as an ordered graph. `rhi::ExecuteOrderedGraph`
+reserves the submission before it opens a frame, so a refusal keeps the
+compiled graph for the next poll and leaves the device free for other producers.
 
 The Editor preview's
 [standalone shadow frame](../../apps/editor/src/internal/preview_shadow_frame.h)

@@ -153,7 +153,8 @@ WorldTerrainFoliageEditor::WorldTerrainFoliageEditor(QWidget* parent)
     mDensity->setSingleStep(DENSITY_STEP);
     mForm->addRow(QStringLiteral("Density (plants/m²)"), mDensity);
     mCoverage->setSingleStep(SHARE_STEP);
-    mCoverage->setToolTip(QStringLiteral("Coverage of ground no stroke has touched. 1 plants the whole terrain."));
+    mCoverage->setToolTip(QStringLiteral(
+        "Coverage before strokes. Highland restricts each layer to its biome mask and keeps clearings empty."));
     mForm->addRow(QStringLiteral("Coverage without strokes"), mCoverage);
     mMaximumRise->setSingleStep(SHARE_STEP);
     mMaximumRise->setToolTip(QStringLiteral("Steepest ground the layer grows on, as rise over run. 1 is a 45° slope."));

@@ -187,4 +187,16 @@ struct RotationExtractionPolicy
 [[nodiscard]] MathStatus TryInverse(const Matrix4& m, InversePolicy policy, Matrix4& out) noexcept;
 [[nodiscard]] MathStatus TryInverse(const Matrix3& m, Matrix3& out) noexcept;
 [[nodiscard]] MathStatus TryInverse(const Matrix4& m, Matrix4& out) noexcept;
+
+/// @brief Invert m about a point of its source space, for a transform whose translation dominates its other entries.
+///
+/// A world-to-clip matrix far from the world origin fails TryInverse as IllConditioned although the same projection
+/// is well-conditioned about its camera. This inverts m * T(originSource), accumulating the moved translation in
+/// float64, under the default InversePolicy. outToOffset therefore maps m's destination space to homogeneous offsets
+/// from originSource. Divide by W before adding originSource, so nearby offsets keep their precision.
+/// @param m Transform applied to column vectors, such as world-to-clip.
+/// @param originSource Point near which the inverse is wanted, in m's source space; the camera for a projection.
+/// @param outToOffset Destination-to-offset matrix; unchanged on failure. May alias m.
+/// @return Success, NonFiniteInput for a non-finite point or matrix, or the TryInverse failure of the moved matrix.
+[[nodiscard]] MathStatus TryInverseAboutPoint(const Matrix4& m, Vector3 originSource, Matrix4& outToOffset) noexcept;
 } // namespace ludus::foundation::math

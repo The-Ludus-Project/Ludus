@@ -45,6 +45,7 @@ UNSUPPORTED_VERSION = "UnsupportedVersion"
 CONFLICT = "Conflict"
 BUSY = "Busy"
 MISSING_TOOLS = "MissingTools"
+RELEASE_ENGINE_MISSING = "ReleaseEngineMissing"
 BOOTSTRAP_STALE = "BootstrapStale"
 
 # SDK / store codes.

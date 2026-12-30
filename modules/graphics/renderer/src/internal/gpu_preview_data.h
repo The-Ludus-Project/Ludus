@@ -486,6 +486,8 @@ struct GpuPreviewState final
     bool HasFailureSummary = false;
     bool IsGraphRayScene = false;
     bool HasNativeRayQueries = true;
+    /// Layout B is an opt-in experiment. Keep layout A for ordinary previews (#4632).
+    bool ShouldPartitionNativeOpacity = false;
     bool HasVisibilityBuffer = false;
     uint32 SampledTextureCount = 0;
     rhi::TextureHandle DefaultColorInput{};

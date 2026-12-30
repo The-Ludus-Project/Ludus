@@ -60,7 +60,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int RecordWheel(float64 timestamp, float64 raw, 
     {
         if (event.Kind == browser::EventKind::Wheel)
         {
-            const Sample sample = gTrial.Scroll(timestamp, raw, mode, event.WheelY);
+            const Sample sample = gTrial.Scroll({timestamp, raw, mode, event.WheelY});
             AppendSample(sample.GetData(), sample.GetSize());
             return 1;
         }
