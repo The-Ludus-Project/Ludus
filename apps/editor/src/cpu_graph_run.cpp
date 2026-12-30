@@ -24,6 +24,7 @@ struct Selection final
     RenderGraphDocument Saved;
     const RenderGraphDocument* DocumentOrNull = nullptr;
     QString Configuration;
+    QString ProjectGraphPath;
     QString Output;
     QByteArray Identity;
 
@@ -48,6 +49,11 @@ struct Selection final
             }
             DocumentOrNull = &Saved;
             Configuration = bindingOrNull->GetConfiguration();
+            ProjectGraphPath = bindingOrNull->GetProjectRootGraphPath();
+        }
+        else
+        {
+            ProjectGraphPath = inoutWorkspace.GetProjectRootGraphPath();
         }
         if (DocumentOrNull->IsLoaded() == false || Configuration.isEmpty() == true)
         {
@@ -180,6 +186,7 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
     mOrigin.Configuration = selected.Configuration;
     mOrigin.Output = selected.Output;
     mOrigin.Graph = document.GetRootGraph();
+    mOrigin.ProjectGraphPath = selected.ProjectGraphPath;
     mOrigin.InputIdentity = selected.Identity;
     mOrigin.TargetChoice = QStringLiteral("CPU");
     graphics::renderer::ViewDescription view;
