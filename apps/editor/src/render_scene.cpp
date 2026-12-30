@@ -2700,6 +2700,136 @@ BorrowedView<const uint32> GetRenderSceneMeshIndices(const RenderScene& scene, i
     const PreviewMesh& mesh = scene.Meshes[meshIndex];
     return {mesh.Indices.constData(), static_cast<usize>(mesh.Indices.size())};
 }
+BorrowedView<const math::Vector2> GetRenderSceneMeshUvs(const RenderScene& scene, int32 meshIndex) noexcept
+{
+    if (scene.Definition != nullptr)
+    {
+        const resources::SceneMesh& mesh = scene.Definition->Meshes[static_cast<usize>(meshIndex)];
+        return {mesh.Texcoords.GetData(), mesh.Texcoords.GetSize()};
+    }
+    const PreviewMesh& mesh = scene.Meshes[meshIndex];
+    return {mesh.Uvs.constData(), static_cast<usize>(mesh.Uvs.size())};
+}
+namespace
+{
+/// Emission-map lookups for one object, shared by its triangles. Each triangle keeps at least one.
+constexpr usize EMISSION_MEAN_SAMPLE_BUDGET = usize{8} * 1024;
+
+/// Texel index of a texture coordinate under nearest filtering, repeated or clamped at the borders.
+[[nodiscard]] int32 GetTexelIndex(float64 coordinate, int32 extent, bool shouldRepeat) noexcept
+{
+    const float64 wrapped =
+        shouldRepeat == true ? coordinate - math::Floor(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
+    return math::Min(static_cast<int32>(wrapped * static_cast<float64>(extent)), extent - 1);
+}
+} // namespace
+math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObject& object) noexcept
+{
+    constexpr math::Vector3 UNSCALED{1, 1, 1};
+    if (object.Surface < 0 || object.Surface >= scene.Surfaces.size() || object.Mesh < 0 ||
+        object.Mesh >= scene.Meshes.size())
+    {
+        return UNSCALED;
+    }
+    const PreviewSurface& surface = scene.Surfaces[object.Surface];
+    if (surface.EmissionTexture < 0 || surface.EmissionTexture >= scene.Textures.size())
+    {
+        return UNSCALED;
+    }
+    const PreviewTexture& texture = scene.Textures[surface.EmissionTexture];
+    const BorrowedView<const math::Vector3> positions = GetRenderSceneMeshPositions(scene, object.Mesh);
+    const BorrowedView<const uint32> indices = GetRenderSceneMeshIndices(scene, object.Mesh);
+    const BorrowedView<const math::Vector2> uvs = GetRenderSceneMeshUvs(scene, object.Mesh);
+    const usize triangleCount = indices.GetSize() / TRIANGLE_INDEX_COUNT;
+    if (texture.Pixels.isNull() == true || texture.Pixels.format() != QImage::Format_RGBA8888 || triangleCount == 0 ||
+        uvs.GetSize() != positions.GetSize())
+    {
+        return UNSCALED;
+    }
+    StaticArray<float64, CHANNEL_CODES> decoded{};
+    for (usize code = 0; code < CHANNEL_CODES; ++code)
+    {
+        const float32 value = static_cast<float32>(code) / MAX_CHANNEL_CODE;
+        decoded[code] = static_cast<float64>(texture.IsLinear == true ? value : math::DecodeSrgb(value));
+    }
+    const int32 width = texture.Pixels.width();
+    const int32 height = texture.Pixels.height();
+    const float64 divisionLimit =
+        math::Max(1.0, math::Floor(math::Sqrt(static_cast<float64>(EMISSION_MEAN_SAMPLE_BUDGET / triangleCount))));
+    math::Vector3d weighted{};
+    float64 totalAreaWorld = 0;
+    for (usize triangle = 0; triangle < triangleCount; ++triangle)
+    {
+        const uint32 a = indices[triangle * TRIANGLE_INDEX_COUNT];
+        const uint32 b = indices[triangle * TRIANGLE_INDEX_COUNT + 1];
+        const uint32 c = indices[triangle * TRIANGLE_INDEX_COUNT + 2];
+        if (a >= positions.GetSize() || b >= positions.GetSize() || c >= positions.GetSize())
+        {
+            continue; // Mesh consumers reject this mesh; never read outside its vertices here.
+        }
+        const math::Vector3 originWorld = math::TransformPoint(object.Transform, positions[a]);
+        const float64 areaWorld =
+            0.5 * static_cast<float64>(
+                      math::Length(math::Cross(math::TransformPoint(object.Transform, positions[b]) - originWorld,
+                                               math::TransformPoint(object.Transform, positions[c]) - originWorld)));
+        if (areaWorld <= 0 || math::IsFinite(areaWorld) == false)
+        {
+            continue;
+        }
+        const math::Vector2 uvA = uvs[a];
+        const math::Vector2 uvAb = uvs[b] - uvA;
+        const math::Vector2 uvAc = uvs[c] - uvA;
+        const float64 extentTexels =
+            math::Max(math::Max(math::Abs(static_cast<float64>(uvAb.X)), math::Abs(static_cast<float64>(uvAc.X))) *
+                          static_cast<float64>(width),
+                      math::Max(math::Abs(static_cast<float64>(uvAb.Y)), math::Abs(static_cast<float64>(uvAc.Y))) *
+                          static_cast<float64>(height));
+        if (math::IsFinite(uvA) == false || math::IsFinite(uvAb) == false || math::IsFinite(uvAc) == false)
+        {
+            continue; // A non-finite coordinate names no texel.
+        }
+        const usize divisions = static_cast<usize>(math::Clamp(math::Ceil(extentTexels), 1.0, divisionLimit));
+        // Split each edge into divisions equal parts. The triangle becomes divisions squared congruent patches, and
+        // each is sampled at its centroid: row + column < divisions points up, and the rest fill the gaps between.
+        const float64 step = 1.0 / static_cast<float64>(divisions);
+        constexpr float64 UPRIGHT_CENTROID = 1.0 / 3.0;
+        constexpr float64 INVERTED_CENTROID = 2.0 / 3.0;
+        math::Vector3d sum{};
+        const auto addSample = [&](float64 alongAb, float64 alongAc) {
+            const int32 x = GetTexelIndex(static_cast<float64>(uvA.X) + static_cast<float64>(uvAb.X) * alongAb +
+                                              static_cast<float64>(uvAc.X) * alongAc,
+                                          width,
+                                          surface.Repeat);
+            const int32 y = GetTexelIndex(static_cast<float64>(uvA.Y) + static_cast<float64>(uvAb.Y) * alongAb +
+                                              static_cast<float64>(uvAc.Y) * alongAc,
+                                          height,
+                                          surface.Repeat);
+            const uint8* texel = texture.Pixels.constScanLine(y) + static_cast<usize>(x) * format::TEXEL_BYTES;
+            sum = sum + math::Vector3d{decoded[texel[0]], decoded[texel[1]], decoded[texel[2]]};
+        };
+        for (usize row = 0; row < divisions; ++row)
+        {
+            for (usize column = 0; row + column < divisions; ++column)
+            {
+                const float64 alongAb = static_cast<float64>(column);
+                const float64 alongAc = static_cast<float64>(row);
+                addSample((alongAb + UPRIGHT_CENTROID) * step, (alongAc + UPRIGHT_CENTROID) * step);
+                if (row + column + 1 < divisions)
+                {
+                    addSample((alongAb + INVERTED_CENTROID) * step, (alongAc + INVERTED_CENTROID) * step);
+                }
+            }
+        }
+        weighted = weighted + sum * (areaWorld * step * step);
+        totalAreaWorld += areaWorld;
+    }
+    if (totalAreaWorld <= 0)
+    {
+        return UNSCALED;
+    }
+    const math::Vector3d mean = weighted * (1 / totalAreaWorld);
+    return {static_cast<float32>(mean.X), static_cast<float32>(mean.Y), static_cast<float32>(mean.Z)};
+}
 bool IntersectRenderSceneTriangle(const math::Ray3& rayMesh,
                                   math::Vector3 positionMeshA,
                                   math::Vector3 positionMeshB,
@@ -4097,10 +4227,6 @@ bool RenderScene::LoadCooked(const QByteArray& bytes,
             surface.TerrainColorAtlas = static_cast<int32>(source.TerrainColorAtlas);
             surface.TerrainSurfaceAtlas = static_cast<int32>(source.TerrainSurfaceAtlas);
             surface.TerrainControl = static_cast<int32>(source.TerrainControl);
-        }
-        if (surface.EmissionTexture >= 0)
-        {
-            surface.EmissionMapMean = textureMeans[surface.EmissionTexture];
         }
         if (source.Scattering.Model == format::MaterialModel::Unresolved)
         {

@@ -115,9 +115,7 @@ WorldLightingSummary SummarizeWorldLighting(const RenderScene& scene, bool canRe
             world.EmittedLumens += static_cast<float64>(surface.EmissionPower);
             continue;
         }
-        const math::Vector3 mean{emission.X * surface.EmissionMapMean.X,
-                                 emission.Y * surface.EmissionMapMean.Y,
-                                 emission.Z * surface.EmissionMapMean.Z};
+        const math::Vector3 mean = math::Hadamard(emission, ComputeEmissionMapMean(scene, object));
         const float64 sides = surface.IsEmissionTwoSided == true ? 2 : 1;
         world.EmittedLumens += math::kPi * ComputeLuminance(mean) * sides * areaWorld;
     }

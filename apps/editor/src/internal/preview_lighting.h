@@ -400,17 +400,16 @@ inline rhi::RasterStatus BuildInputs(const RenderScene& scene,
                 return resolved;
             }
         }
-        // A texture-modulated emitter emits its map's mean on average; the proxy uses that.
-        const math::Vector3 proxyEmission{overrideSurface.Emission.X * surface.EmissionMapMean.X,
-                                          overrideSurface.Emission.Y * surface.EmissionMapMean.Y,
-                                          overrideSurface.Emission.Z * surface.EmissionMapMean.Z};
-        if (proxyEmission.X == 0 && proxyEmission.Y == 0 && proxyEmission.Z == 0)
-        {
-            continue; // A black emission map emits nothing to approximate.
-        }
         if (target == InputsTarget::Reference)
         {
             continue;
+        }
+        // The proxy of a texture-modulated emitter uses the map's average over the surface that emits it.
+        const math::Vector3 proxyEmission =
+            math::Hadamard(overrideSurface.Emission, ComputeEmissionMapMean(scene, object));
+        if (proxyEmission.X == 0 && proxyEmission.Y == 0 && proxyEmission.Z == 0)
+        {
+            continue; // A black emission map emits nothing to approximate.
         }
         uint32 added = 0;
         const rhi::RasterStatus status = AppendPreviewAreaLights(mesh,
