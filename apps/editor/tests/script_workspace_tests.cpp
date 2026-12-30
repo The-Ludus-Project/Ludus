@@ -64,6 +64,17 @@ bool Await(Predicate&& predicate)
     }
     return predicate();
 }
+// The workspace also inspects by itself once Play runs, so a status alone does not mean this request finished.
+// Requests sent while another is outstanding are dropped.
+void InspectScripts(ScriptWorkspace& inoutWorkspace, const EditorController& controller)
+{
+    REQUIRE(Await([&]() { return controller.PlayState().ScriptBusy == false; }) == true);
+    inoutWorkspace.Send(QStringLiteral("inspect"));
+    REQUIRE(Await([&]() {
+                return controller.PlayState().ScriptBusy == false &&
+                       controller.PlayState().ScriptStatus.isEmpty() == false;
+            }) == true);
+}
 struct PlayCleanup
 {
     EditorController& Controller;
@@ -459,8 +470,7 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     INFO(controller.Log().Text().toStdString());
     REQUIRE(running);
     REQUIRE(controller.PlayState().Phase == PlayPhase::Running);
-    workspace.Send(QStringLiteral("inspect"));
-    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.isEmpty() == false; }));
+    InspectScripts(workspace, controller);
     auto* nodes = workspace.findChild<QTableWidget*>(QStringLiteral("scriptNodes"));
     REQUIRE(nodes != nullptr);
     ludus::foundation::int32 row = -1;
@@ -617,8 +627,7 @@ TEST_CASE("editor cooks debugs and reloads installed SDK behavior generations", 
     INFO(controller.JobDetails().toStdString());
     INFO(controller.Log().Text().toStdString());
     REQUIRE(reloaded);
-    workspace.Send(QStringLiteral("inspect"));
-    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.isEmpty() == false; }));
+    InspectScripts(workspace, controller);
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("execution")) != execution);
     REQUIRE(controller.PlayState().ScriptStatus.value(QStringLiteral("interactions")).toInt() == 1);
     REQUIRE(Button(workspace, QStringLiteral("Set breakpoint"))->isEnabled());
@@ -909,8 +918,7 @@ TEST_CASE("editor captures Play and returns to its debugger bookmark", "[.script
     REQUIRE(controller.State().Result.Kind == Outcome::Success);
     controller.Play();
     REQUIRE(Await([&]() { return controller.PlayState().Phase == PlayPhase::Running; }));
-    workspace.Send(QStringLiteral("inspect"));
-    REQUIRE(Await([&]() { return controller.PlayState().ScriptStatus.isEmpty() == false; }));
+    InspectScripts(workspace, controller);
 
     const auto getStatus = [&controller]() { return controller.PlayState().ScriptStatus; };
     auto* nodes = workspace.findChild<QTableWidget*>(QStringLiteral("scriptNodes"));

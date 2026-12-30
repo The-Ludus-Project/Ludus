@@ -8,7 +8,7 @@
 namespace ludus::gameplay::foliage::sample
 {
 inline constexpr foundation::uint32 CELLS = 2;
-inline constexpr foundation::uint64 DOMAIN = 11;
+inline constexpr foundation::uint64 TREE_DOMAIN = 11;
 inline constexpr foundation::uint64 SPECIES = 7;
 inline constexpr foundation::usize LIMIT = 16384;
 inline constexpr FoliageStreamBudget BUDGET{LIMIT, LIMIT, LIMIT, LIMIT};

@@ -3023,8 +3023,10 @@ TEST_CASE("The global toolbars keep every command whole and apart from 1280x720 
                               QSize(WINDOW_WIDTH_QHD, WINDOW_HEIGHT_QHD)})
     {
         INFO("window " << size.width() << "x" << size.height());
-        window.resize(size);
+        // Windows holds a resizable window within the desktop, which is smaller than these sizes on a CI runner.
+        window.setFixedSize(size);
         Settle();
+        REQUIRE(window.size() == size);
         if (screenshotDirectory.isEmpty() == false)
         {
             REQUIRE(QDir().mkpath(screenshotDirectory) == true);
