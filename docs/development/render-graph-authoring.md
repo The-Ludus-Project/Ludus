@@ -8342,6 +8342,82 @@ dimensionless powers for the saved World with the partial blocker.
 Dropping the interference term raised CPU midpoint power to 0.40502495.
 See the [GPU coverage ledger](gpu-coverage-ledger.md) for physical backend gaps.
 
+#### Audit measurement ownership
+
+Use `<ludus/graphics/renderer/measurement.hpp>` to check a finite set of
+raw estimates on the host before accepting a replacement. Call
+`ComposeMeasurement` once per linear channel or separate detector output.
+It returns a `MeasurementStatus` and updates the scalar output only on
+`Ready`. Keep the accepted camera estimate and sampling routes until all
+requested channels pass. This audit leaves the reference tracers unchanged.
+
+1. Declare one `MeasurementDomain` for the output. Give the spatial
+   footprint, exposure interval, response and coherence partition nonzero
+   identities. Change an identity when the normalization, calibration,
+   spectral weights or group membership changes. These are experiment
+   contracts supplied by the caller. The audit cannot infer them from
+   pixels or reconstruct missing phases.
+2. Enumerate the required connections independently of the observed draws.
+   Use one `MeasurementAssignment` per receiver, emitter, path event and
+   scattering vertex. A continuation hit refers back to the vertex that
+   launched it. Keep different lobes or supports in distinct events.
+3. Supply `MeasurementContribution` rows with their actual domain, event,
+   route, raw estimate and weight. Estimates include the proposal density
+   correction. Include zero draws. For each pair evaluate both MIS weights
+   on the **same connection**. They must be finite, in [0, 1] and sum to
+   one within an absolute tolerance of 1e-12 at that vertex.
+4. Publish the returned sum only after success. The bounded check accepts
+   up to `MAX_MEASUREMENT_ROWS` connections and three routes per connection.
+   Input views are borrowed for the call. It performs no tracing or allocation.
+
+| Owner | Camera fraction | Required routes |
+| --- | --- | --- |
+| `Camera` | 1 | Next event and continuation, combined with their MIS weights |
+| `Replacement` | 0 | One complete independent estimate of weight one, both camera routes removed |
+| `Mixture` | Strictly between 0 and 1 | Both camera routes and one independent estimate. Apply the fraction to the complete camera estimate and its complement to the independent estimate. |
+
+A missing route is a `Gap`. A duplicate event, duplicate route or surviving
+camera route under a replacement is an `Overlap`. Correct the partition
+before changing weights. For `OutsideSupport` check event identities and
+vertex numbering. Match the integration domains or keep separate outputs
+on `IncompatibleDomain`. The [knife-edge slice](#qualify-an-incoherent-source-at-a-knife-edge)
+reports `RelativePower`. Passing it to a `LinearChannel` returns
+`IncompatibleUnits` even when ownership is disjoint. A single
+`BandPower` needs a sensor integration (`MissingConversion`).
+
+For a calibrated replacement call `IntegrateSensorChannel` with a linear
+target, an event, one `SensorBand` per wavelength and all `SensorField`
+terms for that event. Both tables have the same row limit as the partition.
+For each wavelength, sum complex amplitudes within each group, square the
+magnitude, then add powers across independent groups. Multiply once by the
+positive field-to-power scale and the response times quadrature weight.
+The resulting independent contribution can enter the partition. A measured
+relative power with unknown phase or calibration cannot supply these terms.
+
+The renderer `[measurement]` cases use unit power scales and effective
+weights 0.25 at 450 nm and 0.75 at 650 nm. Two independent fields +1 and
+−1 in the first band always give power 2. The values below are exact
+before any display conversion.
+
+| Second band | Power at 650 nm | Linear channel |
+| --- | ---: | ---: |
+| Two matching unit amplitudes | 4 | 3.5 |
+| Opposite phases in the same group | 0 | 0.5 |
+| Opposite phases in independent groups | 2 | 2 |
+
+The paired camera estimates at vertex zero are 2 and 4 with weights
+0.25 and 0.75. At vertex one they are 8 and 4 with weights 0.75 and
+0.25. Replacing only the first pair with the calibrated 3.5 preserves
+the total 10.5. A separate mixture control gives 4.5 from one quarter of
+the camera estimate 3 and three quarters of the independent estimate 5.
+The installed `ludus_sdk_diffraction_optical_slice` test also checks that
+the measured relative power remains available separately and rejection
+leaves the calibrated camera value at 3.5. On Apple M5 Metal at `389b24ffa`,
+the slice returned 0.25589874 on CPU and 0.25589901 on GPU. The largest
+absolute difference across all three power estimates was below 5e-7
+against the 0.004 limit. See the [backend ledger](gpu-coverage-ledger.md)
+for the remaining physical adapter gaps.
+
 #### Evidence for the virtual detector
 
 The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
