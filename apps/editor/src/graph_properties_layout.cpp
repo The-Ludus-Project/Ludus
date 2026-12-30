@@ -5,6 +5,7 @@
 #include "internal/theme_fonts.h"
 
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include <QEvent>
 #include <QFormLayout>
@@ -17,8 +18,6 @@
 #include <QToolButton>
 #include <QVariant>
 #include <QWidget>
-
-#include <algorithm>
 
 namespace ludus::editor
 {
@@ -58,9 +57,9 @@ public:
             width -= margins.left() + margins.right();
         }
         const int32 character = mRoot.fontMetrics().averageCharWidth();
-        const int32 labelWidth = std::clamp(width * LABEL_COLUMN_PERCENT / PERCENT,
-                                            character * LABEL_MINIMUM_CHARACTERS,
-                                            character * LABEL_MAXIMUM_CHARACTERS);
+        const int32 labelWidth = foundation::math::Clamp(width * LABEL_COLUMN_PERCENT / PERCENT,
+                                                         character * LABEL_MINIMUM_CHARACTERS,
+                                                         character * LABEL_MAXIMUM_CHARACTERS);
         const bool isStacked =
             width > 0 && width - labelWidth - design::SPACING_MEDIUM < character * FIELD_MINIMUM_CHARACTERS;
         for (QFormLayout* form : mRoot.findChildren<QFormLayout*>())
