@@ -193,7 +193,7 @@ out/host-tools/venv/bin/python scripts/python/engine.py bundle-sdk-dependencies 
     Check('first-world-package', 'Prepare and package a First Person project in the Cocoa Editor',
           needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=100,
           run=r"""export LUDUS_SDK_STORE="$(mktemp -d)"
-export LUDUS_FIRST_PACKAGE_CAPTURE="$RUNNER_TEMP/world-release-graph/first-package/metal"
+export LUDUS_FIRST_PACKAGE_CAPTURE="$RUNNER_TEMP/first-package-captures"
 out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.macos-first-package]'
 """),
     Check('traversal-sdk', 'Verify installed first-person traversal and the native fixture window', needs=('sdk-install',),
@@ -407,6 +407,13 @@ python3 apps/first_person_player/tests/flashlight_fixture.py \
   --editor out/build/macos-clang-development/apps/editor/ludus_editor.app/Contents/MacOS/ludus_editor \
   --sdk out/install/flashlight-release --compiler out/shader-tools/slang/bin/slangc \
   --workspace "$RUNNER_TEMP/world-release-graph"
+"""),
+    # The graph fixture creates its own empty directory. Collect the UI evidence only after it has run.
+    Check('first-package-captures', 'Collect the Cocoa Editor screenshots for #4655',
+          run=r"""if [[ -d "$RUNNER_TEMP/first-package-captures" ]]; then
+  mkdir -p "$RUNNER_TEMP/world-release-graph/first-package"
+  mv "$RUNNER_TEMP/first-package-captures" "$RUNNER_TEMP/world-release-graph/first-package/metal"
+fi
 """),
     Check('lighting-room', 'Qualify Lighting Room in hosted Play and relocated Release', needs=('sdk-install',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=10,
           run=r"""export PATH="$PWD/out/host-tools/venv/bin:$PWD/out/host-tools/bin:$PATH"
