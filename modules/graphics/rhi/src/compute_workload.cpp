@@ -243,6 +243,12 @@ RasterStatus Prepare(ComputeWorkloadState& inoutState) noexcept
     return RasterStatus::Ready;
 }
 } // namespace
+RasterStatus ValidateComputeWorkload(DeviceHandle device, const ComputeWorkloadDescription& description) noexcept
+{
+    usize bytes = 0;
+    return ValidateDescription(device, description, bytes);
+}
+
 ComputeWorkload::ComputeWorkload() noexcept = default;
 ComputeWorkload::~ComputeWorkload() noexcept = default;
 ComputeWorkload::ComputeWorkload(ComputeWorkload&& other) noexcept = default;

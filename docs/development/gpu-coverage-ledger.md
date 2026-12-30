@@ -43,6 +43,7 @@ checks it.
 | --- | --- |
 | `portable-raster` | `DeviceCapabilities::PortableRaster`: the runtime raster profile renders and reads back |
 | `graph-transfers` | Byte-exact staged graph transfers between two independent RHI owners, including padded textures and binary64 records |
+| `serial-graph` | A GPU visibility pass, CPU binary64 resolve and GPU image pass match a single-owner control across frames |
 | `upload-ring-accounting` | Native SDK upload lifetime, padding, backing and readback checks pass |
 | `rgba16float-color-attachment` | `DeviceProfile::Formats[Rgba16Float].Uses.ColorAttachment` |
 | `inline-ray-queries` | `rhi::GetRayCapabilities` returns Ready (`RayCapabilities::InlineQueries`, `DeviceCapabilities::RayQueries`) |

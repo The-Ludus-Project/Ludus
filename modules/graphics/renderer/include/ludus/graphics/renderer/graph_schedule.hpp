@@ -215,6 +215,8 @@ struct GraphResidentCopy final
     GraphPassSet Readers;                       ///< Every local consumer.
     GraphPassSet RemoteReaders;                 ///< Readers served by outbound transfers.
     bool IsRetained = false;                    ///< Remains live through frame publication.
+    bool IsHistory = false;                     ///< Persistent storage, including a reset seed or pending update.
+    bool IsPublished = false;                   ///< Current history or externally visible output after frame commit.
     bool IsPriorHistory = false;                ///< Committed history, including storage held across reset.
     bool IsDefined = true;                      ///< A discarded output cannot be read.
 };
@@ -223,6 +225,7 @@ struct GraphResidentCopy final
 struct GraphScheduledPass final
 {
     foundation::uint32 Owner = GRAPH_ABSENT; ///< Allowed executor index.
+    bool IsOutput = false;                   ///< Consumes a final version for export or presentation.
     GraphPassSet Waits;                      ///< Direct predecessors, including storage hazards.
     foundation::uint64 Scratch = 0;          ///< Working storage in bytes.
 };
