@@ -2,7 +2,6 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/geometry.hpp>
-#include <ludus/foundation/math/matrix.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/camera/tracking.hpp>
 
@@ -45,7 +44,8 @@ private:
 };
 
 /// World lines for the actual published conventional-depth shot, without a traced pixel.
-[[nodiscard]] QList<QList<foundation::math::Vector3>> MakeCameraFrustum(const foundation::math::Matrix4& worldToClip);
+[[nodiscard]] QList<QList<foundation::math::Vector3>>
+MakeCameraFrustum(const graphics::renderer::ViewDescription& view);
 
 /// Create one modeless, viewport-owned raster monitor. Its graph retires before the primary device.
 [[nodiscard]] QDialog* CreateVirtualCamera(PreviewViewport& inoutViewport,

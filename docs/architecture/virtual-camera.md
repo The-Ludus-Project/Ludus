@@ -45,6 +45,31 @@ later. The left column shows the frustum in a fixed overview. The right
 column shows the shot extracted from that pose. The Editor monitor uses
 the project’s GPU raster graph.
 
+### Check the live replay
+
+These two views come from one World Demo session on an Apple M5 running
+Metal. After the monitor started updating, the test moved the World view
+back and to the side. The yellow frustum points at the board. The monitor
+kept its own head-on view of the red square and the green bar.
+
+![World viewport showing the replay frustum beside the board](../assets/editor/virtual-camera-world.png)
+
+![Virtual Camera monitor showing the board from the tracked pose](../assets/editor/virtual-camera-monitor.png)
+
+To repeat the capture on macOS, build `ludus_editor_tests` with World Demo
+and Editor render preview enabled. Run from the checkout in a desktop session.
+
+```sh
+mkdir -p out/replay
+QT_QPA_PLATFORM=cocoa LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE="$PWD/out/replay" \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[virtual-camera]'
+```
+
+Inspect `world.png` and `camera.png` together. The test checks all 12 frustum
+edges and verifies that closing the monitor removes the outline. For an
+offscreen Qt run, leave the capture variable unset. That platform can check
+the changing monitor image but disables the interactive World overlay.
+
 ### Use the installed camera library
 
 Link `Ludus::GameplayCamera` and include

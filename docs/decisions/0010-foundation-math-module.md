@@ -135,7 +135,8 @@ Headers under `include/ludus/foundation/math/`:
   `operator*`, `Conjugate`, `Rotate`, `TryRotationBetween`,
   `NlerpShortest`/`SlerpShortest`, `SameRotation`.
 - `matrix.hpp` — `Matrix3/4`, `Identity`/`Zero`, action, multiply, `Transpose`,
-  `TryInverse` with `InversePolicy`, `Matrix3` from a unit quaternion,
+  `TryInverse` with `InversePolicy`, `TryInverseAboutPoint` for a world-to-clip
+  matrix whose camera is far from the world origin, `Matrix3` from a unit quaternion,
   `TryToRotation`.
 - `transform.hpp` — `Affine2/3`, `TransformTRS`, point/vector/normal transforms,
   compose, `TryInverse`, `TryTransformNormal`, TRS→affine conversion,

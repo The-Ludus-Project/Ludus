@@ -58,6 +58,8 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_graph_binding.h"
 #include "internal/viewport_graph_capture.h"
+#include "internal/viewport_object_interaction.h"
+#include "internal/viewport_object_overlay.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
@@ -8404,22 +8406,43 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     workspace.EnableWorldRendering();
     workspace.SetProject(project.path(), 1);
     world.SetProject(project.path(), 1);
-    world.resize(1000, 700);
+    world.resize(1440, 760);
     world.show();
     REQUIRE(world.Open(path) == true);
     world.ResumePreview();
-    QWidget* viewportOrNull = world.findChild<QWidget*>(QStringLiteral("worldViewport"));
+    PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
     REQUIRE(viewportOrNull != nullptr);
-    WorldGraphView* graphViewOrNull = viewportOrNull->findChild<WorldGraphView*>();
-    REQUIRE(graphViewOrNull != nullptr);
-    QElapsedTimer timer;
-    timer.start();
-    while (graphViewOrNull->GetImage().isNull() == true && timer.elapsed() < TIMEOUT_MILLISECONDS)
-    {
-        QTest::qWait(1);
-        workspace.ServicePreview();
-    }
-    REQUIRE(graphViewOrNull->GetImage().isNull() == false);
+    RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    // Shared-device viewports present textures directly and never populate WorldGraphView's CPU image.
+    const auto waitForFrame = [&](uint64 afterRevision) {
+        return QTest::qWaitFor(
+            [&]() {
+                workspace.ServicePreview();
+                if (graphOrNull->GetPresentedRevision() <= afterRevision)
+                {
+                    return false;
+                }
+                if (graphOrNull->HasGpuFrame() == true)
+                {
+                    // A covered window may not get a display tick until the test requests a draw.
+                    QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+                    if (windowOrNull != nullptr)
+                    {
+                        static_cast<void>(windowOrNull->grabWindow());
+                    }
+                    const uint64 serial = graphOrNull->GetDisplayFrames().GetLatestSerial();
+                    return serial != 0 && viewportOrNull->GetPresentedGraphFrameSerial() == serial;
+                }
+                return viewportOrNull->HasRetainedGraphFrame();
+            },
+            TIMEOUT_MILLISECONDS);
+    };
+    REQUIRE(waitForFrame(0) == true);
+    const uint64 beforePerspective = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().SetOrthographic(false);
+    world.GetRenderPreview().Zoom(-5);
+    REQUIRE(waitForFrame(beforePerspective) == true);
     const QJsonObject navigation = world.GetRenderPreview().Navigation();
     const bool isInitiallyDirty = world.Dirty();
     const uint64 revision = world.GetRenderPreview().GetWorldRevision();
@@ -8438,24 +8461,45 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     CHECK(world.GetRenderPreview().Navigation() == navigation);
     CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
     CHECK(world.Dirty() == isInitiallyDirty);
+    // Move only the observer back and to one side so the monitor's frustum fits in the World view.
+    const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().Orbit(215, 95);
+    world.GetRenderPreview().Zoom(-7);
+    world.GetRenderPreview().Pan(-100, -25);
+    REQUIRE(waitForFrame(beforeOrbit) == true);
+    // This World has no selection, so the camera is the only source of outline segments.
+    const auto countOutlineLines = [&]() {
+        ViewportObjectOverlay overlay;
+        viewportOrNull->GetObjectInteraction().BuildOverlay(viewportOrNull->GetInteractionFrame(), overlay);
+        return overlay.OutlineLinesPixel.GetSize();
+    };
+    if (PreviewViewport::CanPresent() == true)
+    {
+        constexpr usize FRUSTUM_EDGES = 12;
+        REQUIRE(countOutlineLines() == FRUSTUM_EDGES);
+    }
     const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
     if (captureDirectory.isEmpty() == false)
     {
-        RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
-        REQUIRE(graphOrNull != nullptr);
-        const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
-        world.GetRenderPreview().Orbit(45, 15);
-        REQUIRE(QTest::qWaitFor(
-                    [&]() {
-                        workspace.ServicePreview();
-                        return graphOrNull->GetPresentedRevision() > beforeOrbit;
-                    },
-                    TIMEOUT_MILLISECONDS) == true);
-        REQUIRE(viewportOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
+        INFO("Use a native display for the World overlay. Qt's offscreen platform disables interaction.");
+        REQUIRE(PreviewViewport::CanPresent() == true);
+        QImage overview;
+        if (graphOrNull->HasGpuFrame() == true)
+        {
+            QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+            REQUIRE(windowOrNull != nullptr);
+            overview = windowOrNull->grabWindow();
+        }
+        else
+        {
+            overview = viewportOrNull->grab().toImage();
+        }
+        REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
         REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
     }
     monitorOrNull->close();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(countOutlineLines() == 0);
     CHECK(viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
 }
 

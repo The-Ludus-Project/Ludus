@@ -1,4 +1,5 @@
 #pragma once
+#include "view_unprojection.h"
 #include "world_strip.h"
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/math/transform.hpp>
@@ -13,11 +14,19 @@ namespace ludus::editor
 {
 class ViewportObjectInteraction;
 [[nodiscard]] foundation::float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept;
-[[nodiscard]] bool TryGetScreenPoint(const foundation::math::Matrix4& clipToScreen,
+/// Maps viewport pixels to the plane of a placed screen, whose local z is zero.
+struct ScreenUnprojection final
+{
+    ViewUnprojection View;
+    foundation::math::Affine3 WorldToScreen{};
+    /// Position of the screen's local origin, in World metres.
+    foundation::math::Vector3 ScreenOriginWorld{};
+};
+[[nodiscard]] bool TryGetScreenPoint(const ScreenUnprojection& unprojection,
                                      const QRectF& framePixel,
                                      QPointF positionPixel,
                                      QPointF& outPoint);
-[[nodiscard]] bool TryGetScreenU(const foundation::math::Matrix4& clipToScreen,
+[[nodiscard]] bool TryGetScreenU(const ScreenUnprojection& unprojection,
                                  const QRectF& framePixel,
                                  QPointF positionPixel,
                                  foundation::float64& outU);
@@ -60,6 +69,10 @@ private:
         Draw
     };
     [[nodiscard]] bool isCornerVisible(const ViewportObjectInteraction& view, const ContourGuide& guide) const;
+    /// Unprojection of the shown view onto this screen. False for a degenerate camera or placement; outUnprojection is
+    /// then unchanged.
+    [[nodiscard]] bool tryMakeUnprojection(const ViewportObjectInteraction& view,
+                                           ScreenUnprojection& outUnprojection) const;
     void projectRectangle(const ViewportObjectInteraction& view,
                           const foundation::math::Matrix4& screenToClip,
                           ViewportObjectOverlay* inoutOverlayOrNull,
@@ -74,7 +87,7 @@ private:
     ScreenGuides mGuides;
     foundation::math::Affine3 mScreenToEntity{};
     Handle mHandle = Handle::None;
-    foundation::math::Matrix4 mClipToScreen{};
+    ScreenUnprojection mUnprojection;
     QRectF mFramePixel;
     foundation::float64 mStartU = 0;
     QPointF mStartLocal;
