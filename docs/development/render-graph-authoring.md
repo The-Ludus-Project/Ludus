@@ -2565,8 +2565,8 @@ edges, and turning them on again restores the same keys. After **Lost** or
 
 Limits:
 
-- Edges are infinite lines on parallel strips. Finite segments and corners are
-  [#4223](https://github.com/The-Ludus-Project/Ludus/issues/4223).
+- The default provider accepts infinite lines on parallel strips. For rectangles,
+  use the [finite provider](#publish-finite-segments-and-corners).
 - A scene surface holds two openings. The Editor gives every opaque interval of a
   larger version 2 construction its own surface, and `Surface` names the one that
   has the edge. A host does the same by filling `WorldScreen::IntervalSourceIds`.
@@ -2580,6 +2580,67 @@ Limits:
 the shader's loads with the packed bytes and traces both sides of every edge.
 They compare edits, motion, failures and repairs with a full extraction.
 The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
+
+### Publish finite segments and corners
+
+A host can expose a plane with a rectangular hole or a plate with clipped
+cuts through two graph inputs. Link `Ludus::WorldBoundaries` and
+`Ludus::WorldDataPublication`. Return `WorldScreenKind::Contours` from
+`ReadScreen` and supply the node table, root, stable surface ID and byte
+budget. The provider evaluates the local construction once per shape
+revision and packs the visibility mask from the same directed segments.
+An empty region contributes no surface. A full plane blocks rays even
+though both arrays have zero rows.
+
+```cpp
+renderer::WorldBoundaryProvider provider(screens, components,
+                                         renderer::WorldBoundaryDomain::FiniteSegment);
+renderer::WorldContourDeclarations pair = provider.MakeContourDeclarations();
+pair[0].Query = selection;
+pair[1].Query = selection;
+pair[0].Layout = edgeLayout;
+pair[1].Layout = cornerLayout;
+pair[0].Elements.MaxElements = maxSegments;
+pair[1].Elements.MaxElements = maxCorners;
+```
+
+Use the [two shader structs](../architecture/rendering-workflows.md#map-two-arrays-on-the-canvas)
+and their reflected layouts for the active target. Keep the provider alive
+through session use. The bounds above apply before filtering. Each layout
+has its own row capacity and active count.
+
+| Operation | What it returns |
+| --- | --- |
+| Enumerate Boundaries, Finite Segment | Ordered endpoints in metres and the direction into the occupied side |
+| Enumerate Corners | Turning vertices, outgoing and reverse-incoming directions and supporting normal |
+| Enumerate Vertices | Every vertex including straight subdivisions, with incident segment and loop indices |
+| Enumerate Boundary Loops | First segment, segment and corner counts, and opening flag |
+
+The last two operations index the original local topology. To follow a
+filtered row use its entity and construction key. Never use a row number
+as an incidence index. Rebind a missing selection after a split or removal.
+Ambiguous repeated provenance fails evaluation. A rigid pose change keeps
+the topology and transforms both projections.
+
+1. Activate the pair in one session. After a ready `Present`, call
+   `provider.PrepareContours(session, consumer, coverage, scene)`. Declare
+   finite sides and corner terms explicitly. An infinite-line consumer is
+   unsupported. Complete coverage rejects filtered rows. Use partial coverage
+   for intentional subsets. Filtering one array preserves the other and
+   the entire visibility mask.
+2. Submit both records and a required `WorldSceneInput::Visibility` at
+   `scene.Revision` to a single publisher. Keep the scene and row owners in
+   the visibility resource. Preparation checks the provider revision and
+   recovers each member's extracted pose with `TryGetElementPose`.
+3. Import both streams from the same ready snapshot. Bind its surfaces and
+   both inputs in one graph update. Keep the previous snapshot during a
+   pending or failed replacement. A frozen view holds its own snapshot.
+
+The installed `world_boundaries` consumer compares raw LUSL loads with
+packed host records and checks both sides of the segments in two views.
+This checks geometry and visibility. It supplies no finite diffraction
+estimator. See [paired publication](../architecture/render-graph-authoring.md#publish-related-projections-together)
+for the revision rules.
 
 ### Publish World Data across frames in flight
 

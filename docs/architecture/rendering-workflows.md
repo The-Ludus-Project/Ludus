@@ -638,7 +638,8 @@ the graph's measurement limits.
 
 The Editor and installed analytic provider support the opening and
 [direct visibility](scene-source-format.md#rectangular-aperture-controls).
-The two World Data projections below are proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
+The [installed host](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+can publish both World Data projections. Canvas authoring for them is proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
 Use a plane minus a rectangle for a zero-thickness screen with one closed
 opening. The screen answers visibility queries. Two World Data nodes
 project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
