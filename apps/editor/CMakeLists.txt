@@ -2599,6 +2599,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/world_records/records.luslh")
         execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare.py"
             "${editor_external_inputs_staged}" ${editor_external_inputs_profile} COMMAND_ERROR_IS_FATAL ANY)
+        set(editor_detector "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector")
+        file(GLOB_RECURSE editor_detector_inputs CONFIGURE_DEPENDS "${editor_detector}/*")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${editor_detector_inputs}
+            "${editor_external_inputs}/prepare_slits.py" "${editor_external_inputs}/slits.lusl")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${editor_external_inputs}/prepare_slits.py"
+            "${editor_external_inputs_staged}-slits" "${editor_detector}" ${editor_external_inputs_profile}
+            COMMAND_ERROR_IS_FATAL ANY)
         ludus_compile_render_graph(TARGET ludus_editor_tests NAME editor_external_inputs
             MANIFEST "${editor_external_inputs_staged}/main.lushader.json" CONFIGURATION Directions RUNTIME_PACKAGE)
         target_compile_definitions(ludus_editor_tests PRIVATE
