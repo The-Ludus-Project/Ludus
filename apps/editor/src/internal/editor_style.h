@@ -130,6 +130,7 @@ private:
         QColor Border;
         QColor SubtleBorder;
         QColor Accent;
+        QColor AccentActive;
         QColor AccentText;
         QColor Selected;
         QColor Disabled;
