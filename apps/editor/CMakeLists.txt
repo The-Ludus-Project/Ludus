@@ -1445,7 +1445,7 @@ target_link_libraries(ludus_editor_application
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
 if(NOT EMSCRIPTEN)
-    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent)
+    target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
     target_sources(ludus_editor_application PRIVATE
         src/internal/world_cells_dialog.h src/world_cells_dialog.cpp)
