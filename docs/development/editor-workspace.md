@@ -6919,8 +6919,10 @@ one-output comparison.
 
 #### Reopen a saved graph comparison
 
-Choose **Tools → Open saved comparison…** and select the `comparison.json` from
-a saved comparison results folder. Keep the manifest and its PNGs together.
+Choose **Tools → Open saved comparison…**. For one output compared with RT1,
+select `<name>.comparison.json`. Keep `<name>.png`, `<name>.raster.png` and
+`<name>.difference.png` beside it with their original names. For several outputs,
+select `comparison.json` in the saved results folder and keep its PNGs there.
 The viewer keeps the shared baseline beside the scrollable series, with every
 candidate's render, saved difference, error metrics and status in run order. A
 graph output baseline is the first row of the series, and a run without a
