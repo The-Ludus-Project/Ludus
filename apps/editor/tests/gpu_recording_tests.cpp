@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QTemporaryDir>
 #include <QTest>
@@ -125,6 +126,26 @@ TEST_CASE("GPU costs apply physical grouping only to the submitting frame", "[pr
     frames = ReadRecordedFrames(trace);
     CHECK(frames.last().Problem.contains(QStringLiteral("Stale")) == true);
     CHECK(frames.last().Scopes.isEmpty() == true);
+}
+
+TEST_CASE("CPU-only recordings do not imply unsupported device timing", "[profiling][editor]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString trace = directory.filePath(QStringLiteral("coverage.json"));
+    GpuRecordingDialog dialog(nullptr);
+    QLabel* status = dialog.findChild<QLabel*>(QStringLiteral("recordedStatus"));
+    REQUIRE(status != nullptr);
+    QJsonObject coverage{{QStringLiteral("gpuRequested"), false}, {QStringLiteral("passTimingSupported"), false}};
+    QJsonObject recording{{QStringLiteral("traceEvents"), QJsonArray{}}, {QStringLiteral("ludusGpuTiming"), coverage}};
+    WriteFixture(trace, QJsonDocument(recording).toJson());
+    dialog.Load(trace);
+    CHECK(status->text().contains(QStringLiteral("Record GPU or Both")) == true);
+    coverage.insert(QStringLiteral("gpuRequested"), true);
+    recording.insert(QStringLiteral("ludusGpuTiming"), coverage);
+    WriteFixture(trace, QJsonDocument(recording).toJson());
+    dialog.Load(trace);
+    CHECK(status->text().contains(QStringLiteral("unsupported")) == true);
 }
 
 TEST_CASE("GPU cost navigation pins the trace and opens only matching read-only source", "[profiling][editor]")

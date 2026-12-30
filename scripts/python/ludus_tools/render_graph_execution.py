@@ -1618,6 +1618,18 @@ def resource_names_path(runtime_package):
     return runtime_package.with_name(runtime_package.name + RESOURCE_NAMES_SUFFIX)
 
 
+def _is_timing_stage(program, role, stage):
+    # Forward and deferred recipes share their support table across the selected configuration.
+    # The depth prepass binds the material vertex and depth fragment, without the color resolve.
+    if program == role:
+        return True
+    if (role, stage) not in forward.ROLE_KEYS:
+        return False
+    if program == 'DepthOnly':
+        return (role, stage) in (('ForwardLit', 'vertex'), ('ForwardDepth', 'fragment'))
+    return program == 'ColorAndDepth' and role != 'ForwardDepth'
+
+
 def _timing_context(contents):
     """Describe only the stage artifacts lowered for each mapped raster operation.
 
@@ -1633,13 +1645,19 @@ def _timing_context(contents):
         if operation['kind'] not in ('Raster', 'Upscale'):
             continue
         stages = []
+        seen = set()
         for (role, stage, profile), artifact in sorted(contents['artifacts'].items()):
-            if role != record['Program']:
+            if not _is_timing_stage(record['Program'], role, stage):
                 continue
             program = artifact['program_id']
-            source = source_map.get('programs', {}).get(program, {})
+            binding = program, stage, profile
+            if binding in seen:
+                continue
+            compiled = source_map.get('programs', {}).get(program, {})
+            source = compiled.get('authored', compiled)
             path = source.get('source')
             if path in hashes and source.get('function'):
+                seen.add(binding)
                 stages.append({'stage': stage, 'profile': profile, 'program': program, 'path': path,
                                'function': source['function'], 'sha256': hashes[path]})
         path = operation['source']

@@ -107,6 +107,7 @@ GpuRecordingDialog::GpuRecordingDialog(QWidget* parentOrNull)
     toolbar->addWidget(mCapture);
     layout->addLayout(toolbar);
     mMessage->setText(QStringLiteral("Open a saved Editor GPU or Both recording to inspect its World graph."));
+    mMessage->setObjectName(QStringLiteral("recordedStatus"));
     mMessage->setTextFormat(Qt::PlainText);
     mMessage->setWordWrap(true);
     layout->addWidget(mMessage);
@@ -212,10 +213,9 @@ void GpuRecordingDialog::Load(const QString& path)
         mFrame->setCurrentIndex(firstMeasured);
     }
     showFrame(mFrame->currentIndex());
-    if (mFrames.isEmpty() == true && trace.value(QStringLiteral("ludusGpuTiming"))
-                                             .toObject()
-                                             .value(QStringLiteral("passTimingSupported"))
-                                             .toBool(true) == false)
+    const QJsonObject coverage = trace.value(QStringLiteral("ludusGpuTiming")).toObject();
+    if (mFrames.isEmpty() == true && coverage.value(QStringLiteral("gpuRequested")).toBool() == true &&
+        coverage.value(QStringLiteral("passTimingSupported")).toBool(true) == false)
     {
         mMessage->setText(
             QStringLiteral("Pass timing unsupported on this device. Try a device with timestamp queries."));
