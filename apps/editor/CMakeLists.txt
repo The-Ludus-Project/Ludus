@@ -316,6 +316,8 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/render_graph_targets.h src/render_graph_targets.cpp
         src/internal/render_target_reader.h src/render_target_reader.cpp
         src/internal/graph_pixel_reader.h src/graph_pixel_reader.cpp
+        src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
+        src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
@@ -2489,6 +2491,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
             "LUDUS_EDITOR_RENDER_GRAPH_FIXTURE=\"${editor_renderer_static_RUNTIME_PACKAGE}\"")
+        # Keep real native shader compilation outside the shared widget shard deadline.
+        add_test(NAME ludus_editor_cpu_graph COMMAND ludus_editor_tests "[cpu-graph-editor]")
+        set_tests_properties(ludus_editor_cpu_graph PROPERTIES LABELS "editor;render-graph;cpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 600 RESOURCE_LOCK ludus_editor)
         if(TARGET ludus_light_transformer_preview_fixture)
             add_dependencies(ludus_editor_tests ludus_light_transformer_preview_fixture)
             set_property(SOURCE tests/render_graph_preview_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
@@ -2877,7 +2883,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
                 ENVIRONMENT "${editor_test_environment}" RESOURCE_LOCK ludus_editor)
         endforeach()
     endfunction()
-    set(editor_shard_filter "~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
+    set(editor_shard_filter "~[cpu-graph-editor]~[reference-compute]~[patch-seam-capture]~[property-transactions]~[shared-renderable]~[wave-fft-capture]")
     string(APPEND editor_shard_filter "~[scene-publication]")
     add_test(NAME ludus_editor_scene_publication COMMAND ludus_editor_tests "[scene-publication]")
     set_tests_properties(ludus_editor_scene_publication PROPERTIES LABELS "unit;editor"
