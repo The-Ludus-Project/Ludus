@@ -35,6 +35,8 @@ struct WorldDataPreviewInput final
     const QString& Target;
     /// Provider of the selected operation, or null.
     runtime::world_data::WorldElementProvider* ProviderOrNull = nullptr;
+    /// For geometry projections, Complete includes every extracted feature, even those excluded by a predicate.
+    bool ShouldCountFilteredElements = false;
     const WorldDataPoses& Poses;
 };
 

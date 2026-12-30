@@ -18,8 +18,8 @@
         },
         {
           "extent": [
-            8,
-            8
+            9,
+            2
           ],
           "format": "RGBA8Unorm",
           "id": "color",
@@ -71,7 +71,7 @@
           }
         },
         {
-          "id": "compare",
+          "id": "Measure",
           "kind": "ComputePipeline",
           "inputs": [
             {
@@ -188,19 +188,19 @@
         },
         {
           "from": "scene.scene",
-          "to": "compare.scene"
+          "to": "Measure.scene"
         },
         {
           "from": "edges.buffer",
-          "to": "compare.edges"
+          "to": "Measure.edges"
         },
         {
           "from": "corners.buffer",
-          "to": "compare.corners"
+          "to": "Measure.corners"
         },
         {
           "from": "probe.buffer",
-          "to": "compare.probe"
+          "to": "Measure.probe"
         },
         {
           "from": "scene.scene",
@@ -215,7 +215,7 @@
           "to": "draw.color"
         },
         {
-          "from": "compare.probe",
+          "from": "Measure.probe",
           "to": "draw.probe"
         },
         {

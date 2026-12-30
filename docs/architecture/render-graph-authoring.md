@@ -226,9 +226,10 @@ An executor running the same shader cannot replace the independent CPU reference
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
 The SDK can report eligible executors, preflight explicit placement and track
-versioned copies and execute a serial frame across independent owners.
-Concurrent submission and automatic placement remain proposed. Existing
-single-device entry points still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+versioned copies and execute serial or concurrent frames across independent
+owners. Automatic placement remains proposed. Existing single-device entry
+points still select one executor. The graph, configuration, settings and
+shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -380,9 +381,10 @@ Inspect `GetReport` for the rejected or blocked copy and the RHI result.
 `LogicalBytes` counts delivered payload once per destination.
 `StagedBytes` counts accepted device requests including both legs of a
 GPU copy and native texture row alignment. A cancellation preserves these
-counters. Call `Cancel` before tearing down devices, discard unpublished
-storage and drain submitted work before reuse. Start a fresh frame after
-loss or cancellation.
+counters. On failure or cancellation, call `Drain` until it returns true
+before reusing storage. Another route may still be running. Use `Cancel`
+to drop the tickets when abandoning the storage before teardown. Start a
+fresh frame after loss or cancellation.
 
 ### Run a serial frame
 
@@ -442,6 +444,47 @@ resolve accumulates binary64 increments of 2⁻⁴⁰ or 2⁻³⁹, and a GPU
 dispatch packs the resolved low bits into RGBA8 for CPU export. The test
 compares every raw history and image byte with the CPU-only run, including
 the second accumulated frame, a reset and a resize.
+
+### Overlap independent passes
+
+Set `GraphScheduleRequest::CanOverlap` before planning. Keep the same
+placement, programs and frame inputs as the serial control. The planner
+reserves simultaneous storage and checks aliases against dependency paths.
+Changing the flag on an existing schedule invalidates that proof.
+
+Call the same `GraphFrameRunner` methods on the device owner thread.
+Each poll collects active passes, advances transfers, then scans the
+stable plan order for ready work. There is one active pass slot per
+executor. A pass needs every predecessor and its exact local versions.
+A delayed upload holds back its readers while unrelated branches can
+proceed. A join reads slots in authored use order regardless of which
+branch finished first. Present also waits for every other pass to finish,
+even when it has no data edge from an independent branch.
+
+The runner starts a reusable Foundation worker on first admission of a
+concurrent host kernel. `WorkerUnavailable` means no work was submitted.
+Choose a native host with a worker or explicitly plan a serial run. The
+kernel must finish without calling the runner, touching an RHI session,
+or waiting for another pass. Give it immutable inputs and private writable
+state. GPU encoding and completion polling stay on the owner thread.
+Cancellation stops dispatch. Keep the context and all backing alive
+through `Draining`, including while a running host kernel returns.
+
+Read `GetIntervals()` by original pass index and `GetReport().PeakInFlight`
+to inspect progress. Worker intervals bound callback execution. Queue
+intervals include submission overhead, scheduling and observation latency.
+Overlapping queue intervals establish concurrent requests only.
+
+`ludus_graph_fork_device_tests` checks four frames of history against
+serial execution with identical assignments. One case also runs a CPU-only
+control. The second binds two independent GPU owners, which may share a
+physical adapter. For a separate timing experiment run
+`ludus_graph_transfer_device_tests "[.graph-fork-timing]" -s` on a host
+with GPU timing enabled. The test requires a positive RHI frame sample
+with both submission and observed retirement inside the independent host
+kernel's interval. This establishes GPU execution during that invocation
+without comparing clock origins. It does not measure simultaneous busy
+cycles, prove a speedup or qualify two physical GPUs.
 
 ### Keep the first CPU delivery small
 

@@ -84,6 +84,31 @@ QMap<QString, QByteArray> GetSources(const RenderGraphDocument& document)
 }
 } // namespace
 
+TEST_CASE("shader cleanup keeps proposal headers declared by version two manifests",
+          "[editor][render-graph][shader-cleanup]")
+{
+    QTemporaryDir directory;
+    WriteSource(directory, ROOT_GRAPH, R"json({"version":1,"configurations":[{"nodes":[
+        {"id":"pass","kind":"RayTracing","shaders":[{"program":"Estimate"}]}]}]})json");
+    WriteSource(directory, MANIFEST, R"json({"version":2,"techniques":[],"programs":[
+        {"id":"Estimate","source":"estimate.luslh","operation":{"id":"Bounce","version":1,"provider":"Cosine"}},
+        {"id":"Unused","source":"unused.lusl"}],
+        "operations":[{"id":"Bounce","providers":[{"id":"Cosine","source":"cosine.luslh"}]}]})json");
+    WriteSource(directory, QStringLiteral("estimate.luslh"), QByteArrayLiteral("// estimator"));
+    WriteSource(directory, QStringLiteral("unused.lusl"), QByteArrayLiteral("#include \"cosine.luslh\"\n"));
+    WriteSource(directory, QStringLiteral("cosine.luslh"), QByteArrayLiteral("// provider"));
+    RenderGraphDocument document;
+    REQUIRE(document.Load(directory.path(), ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    QStringList programs;
+    QStringList sources;
+    QString error;
+    REQUIRE(document.RemoveUnusedShaders(programs, sources, error) == RenderGraphDocumentStatus::Ok);
+    CHECK(programs == QStringList{MANIFEST + QStringLiteral("#Unused")});
+    CHECK(sources == QStringList{QStringLiteral("unused.lusl")});
+    CHECK(document.GetDraft(MANIFEST).contains("Bounce") == true);
+    CHECK(document.GetDraft(QStringLiteral("cosine.luslh")) == QByteArrayLiteral("// provider"));
+}
+
 TEST_CASE("shader cleanup scans every configuration subgraph and technique and preserves shared dependencies",
           "[editor][render-graph][shader-cleanup]")
 {
@@ -197,6 +222,11 @@ TEST_CASE("shader cleanup rejects incomplete reference data without changing his
     SECTION("malformed secondary manifest")
     {
         damaged = QStringLiteral("nested/other.lushader.json");
+    }
+    SECTION("missing version two operation table")
+    {
+        damaged = MANIFEST;
+        replacement = QByteArrayLiteral(R"({"version":2,"programs":[],"techniques":[]})");
     }
     SECTION("unsupported version")
     {

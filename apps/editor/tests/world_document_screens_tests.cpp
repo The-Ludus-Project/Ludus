@@ -1,6 +1,7 @@
 #include "internal/world_data_preview.h"
 #include "internal/world_document_screens.h"
 #include "internal/world_planar_screen.h"
+#include "internal/world_strip.h"
 #include "planar_screen_fixture.h"
 #include "virtual_detector_world.h"
 #include "world_data_fixture.h"
@@ -147,6 +148,28 @@ TEST_CASE("A saved construction gives World Data its surviving edges", "[editor]
     fixture.SetSurface(fixture.World.Left, u"enabled"_s, false);
     fixture.RequireRefresh();
     CHECK(snapshot.ActiveCount == 0);
+}
+
+TEST_CASE("The line provider rejects a rectangular aperture and recovers on a slit",
+          "[editor][world-data][planar-csg][rectangle]")
+{
+    ScreenFixture fixture;
+    fixture.SetSurface(fixture.World.Right, u"enabled"_s, false);
+    fixture.SetSurface(fixture.World.Left, WORLD_PLANAR_SCREEN, MakeSlitConstruction());
+    fixture.RequireRefresh();
+    const WorldDataSnapshot& snapshot = fixture.Preview.GetSnapshot();
+    const uint64 version = snapshot.Version;
+    const QByteArray records = snapshot.Bytes;
+    fixture.SetSurface(fixture.World.Left, WORLD_PLANAR_SCREEN, MakeRectangleScreen(false));
+    REQUIRE(fixture.Refresh() == false);
+    CHECK(snapshot.Place == WorldDataProblemPlace::Extraction);
+    CHECK(snapshot.ProblemEntity == fixture.World.Left);
+    CHECK(snapshot.Version == version);
+    CHECK(snapshot.Bytes == records);
+    fixture.SetSurface(fixture.World.Left, WORLD_PLANAR_SCREEN, MakeSlitConstruction());
+    fixture.RequireRefresh();
+    CHECK(snapshot.Problem.isEmpty() == true);
+    CHECK(snapshot.ActiveCount == DOUBLE_SLIT_EDGES);
 }
 
 TEST_CASE("A turned screen with three slits lists the edges of its scene surfaces", "[editor][world-data][planar-csg]")

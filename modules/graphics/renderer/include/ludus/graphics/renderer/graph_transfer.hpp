@@ -66,6 +66,7 @@ public:
     [[nodiscard]] GraphTransferStatus Begin(const GraphSchedule& schedule,
                                             foundation::BorrowedView<const GraphTransferBinding> bindings) noexcept;
     /// Advance each active route by at most one request or completion. Never waits.
+    /// After failure call Drain before reusing storage, as other routes may still be active.
     [[nodiscard]] GraphTransferStatus Poll() noexcept;
     /// Return whether dependencies and all incoming copies have completed.
     [[nodiscard]] bool IsReady(foundation::uint32 pass) const noexcept;

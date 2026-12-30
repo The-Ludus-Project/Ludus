@@ -1,7 +1,7 @@
 // Send the boundaries of evaluated World screens to an installed graph and compare them with the visibility of the same
 // frame (issue 4217). Two views share each publication and draw while a screen, its topology and the sensor change.
-#include "../contour_world.hpp"
 #include "../slit_world.hpp"
+#include "aperture.hpp"
 #include "renderer_composite.h"
 #include "world_boundaries.h"
 #include "world_contours.h"
@@ -66,11 +66,6 @@ constexpr float32 TOLERANCE_WORLD = 2e-6F;
 constexpr uint32 QUERY_MISS = 0;
 constexpr uint32 QUERY_SURFACE = 1;
 
-struct ProbeWord final
-{
-    StaticArray<uint32, VECTOR_WIDTH> Vector{};
-    uint32 Last = 0;
-};
 /// BoundaryProbeRecord of boundary_probe.luslh.
 struct ProbeRecord final
 {
@@ -82,15 +77,6 @@ struct ProbeRecord final
     math::Vector4 DirectionAndMaximumWorld;
 };
 using ProbeRecords = StaticArray<ProbeRecord, CELL_COUNT>;
-
-constexpr usize CORNER_VECTORS = 4;
-struct ContourProbe final
-{
-    ProbeWord Counts;
-    StaticArray<ProbeWord, BOUNDARY_COLUMN_COUNT> Segments;
-    StaticArray<ProbeWord, CORNER_VECTORS> Corners;
-};
-using ContourProbes = StaticArray<ContourProbe, CELL_COUNT>;
 
 bool Expect(bool isMet, std::string_view what) noexcept
 {
@@ -220,22 +206,23 @@ struct View final
                 return Expect(false, "binding both contour projections");
             }
         }
-        return draw(GetScene(snapshot).Surfaces) == true &&
+        return draw(GetScene(snapshot).Surfaces, true) == true &&
                read(packages::world_contours::RESOURCES.GetSize(), outProbe) == true;
     }
 
 private:
-    [[nodiscard]] bool draw(BorrowedView<const renderer::AnalyticSurface> surfaces) noexcept
+    [[nodiscard]] bool draw(BorrowedView<const renderer::AnalyticSurface> surfaces, bool isContour = false) noexcept
     {
         renderer::DirectLight light;
         light.SourceId = LIGHT_SOURCE_ID;
         light.Kind = renderer::LightKind::Point;
-        light.Position = {0, 0, LIGHT_Z_WORLD};
+        light.Position = {0, 0, isContour == true ? SOURCE_Z_WORLD : LIGHT_Z_WORLD};
         renderer::VirtualDetector detector;
         detector.SourceId = DETECTOR_SOURCE_ID;
-        detector.CenterWorld = {SensorX, 0, DETECTOR_Z_WORLD};
-        detector.WidthWorld = DETECTOR_WIDTH_WORLD;
-        detector.HeightWorld = DETECTOR_HEIGHT_WORLD;
+        detector.CenterWorld = {SensorX, 0, isContour == true ? SENSOR_Z_WORLD : DETECTOR_Z_WORLD};
+        constexpr float32 APERTURE_DETECTOR_SIZE_WORLD = 0.8F;
+        detector.WidthWorld = isContour == true ? APERTURE_DETECTOR_SIZE_WORLD : DETECTOR_WIDTH_WORLD;
+        detector.HeightWorld = isContour == true ? APERTURE_DETECTOR_SIZE_WORLD : DETECTOR_HEIGHT_WORLD;
         detector.WavelengthWorld = WAVELENGTH_WORLD;
         detector.Columns = CELL_COUNT;
         detector.Rows = 1;
@@ -243,6 +230,11 @@ private:
         scene.Lights = {&light, 1};
         scene.AnalyticSurfaces = surfaces;
         scene.DetectorOrNull = &detector;
+        if (isContour == true &&
+            renderer::ResolveVirtualDetectorSource(scene).Status != renderer::VirtualDetectorStatus::UnmodelledGeometry)
+        {
+            return Expect(false, "refusing an unbounded-line field estimate for a finite screen");
+        }
         renderer::ViewDescription camera;
         camera.OrthographicCamera = true;
         renderer::RenderGraphReport report;
@@ -721,20 +713,39 @@ bool RunWorlds(rhi::DeviceHandle device,
 bool CheckContourLoads(const Snapshot& snapshot, const Streams& records, const ContourProbes& probes) noexcept
 {
     const renderer::WorldContourScene& scene = GetScene(snapshot);
-    const ProbeWord& counts = probes[0].Counts;
-    if (counts.Vector[0] != records[0].GetActiveCount() || counts.Vector[1] != records[0].Capacity ||
-        counts.Vector[2] != records[1].GetActiveCount() || counts.Last != records[1].Capacity ||
-        scene.Revision != snapshot->GetRevision())
+    if (scene.Revision != snapshot->GetRevision())
     {
-        return Expect(false, "independent contour counts, bounds and visibility revision");
+        return Expect(false, "the visibility revision matches the frozen projections");
+    }
+    for (const ContourProbe& probe : probes)
+    {
+        const ProbeWord& counts = probe.Counts;
+        if (counts.Vector[0] != records[0].GetActiveCount() || counts.Vector[1] != records[0].Capacity ||
+            counts.Vector[2] != records[1].GetActiveCount() || counts.Last != records[1].Capacity)
+        {
+            return Expect(false, "independent contour counts and bounds in every diagnostic column");
+        }
     }
     for (usize stream = 0; stream < PROJECTIONS; ++stream)
     {
         const data::WorldDataRecords& source = records[stream];
         const Array<renderer::WorldBoundaryOwner>& owners = stream == 0 ? scene.Segments : scene.Corners;
-        if (owners.GetSize() != source.GetActiveCount() || source.GetActiveCount() > probes.GetSize())
+        if (source.Members.GetSize() != 1 || owners.GetSize() != source.GetActiveCount() ||
+            source.GetActiveCount() >= probes.GetSize())
         {
             return false;
+        }
+        for (usize row = owners.GetSize(); row < probes.GetSize(); ++row)
+        {
+            const usize fields = stream == 0 ? BOUNDARY_COLUMN_COUNT : CORNER_VECTORS;
+            for (usize field = 0; field < fields; ++field)
+            {
+                const ProbeWord& word = stream == 0 ? probes[row].Segments[field] : probes[row].Corners[field];
+                if (word.Last != 0 || word.Vector[0] != 0 || word.Vector[1] != 0 || word.Vector[2] != 0)
+                {
+                    return Expect(false, "zero diagnostic columns outside each active range");
+                }
+            }
         }
         for (usize row = 0; row < owners.GetSize(); ++row)
         {
@@ -754,6 +765,10 @@ bool CheckContourLoads(const Snapshot& snapshot, const Streams& records, const C
             for (usize field = 0; field < fields; ++field)
             {
                 const ProbeWord& word = stream == 0 ? probe.Segments[field] : probe.Corners[field];
+                if ((stream != 0 || field >= 2) && word.Last != 0)
+                {
+                    return Expect(false, "zero reserved diagnostic lanes");
+                }
                 for (usize lane = 0; lane < VECTOR_WIDTH; ++lane)
                 {
                     const usize offset = row * source.Stride + field * ROW_BYTES + lane * sizeof(uint32);
@@ -770,6 +785,44 @@ bool CheckContourLoads(const Snapshot& snapshot, const Streams& records, const C
         }
     }
     return true;
+}
+
+void LogApertureRows(const ContourProbes& probes) noexcept
+{
+    const ProbeWord& counts = probes[0].Counts;
+    LUDUS_LOG_INFO(LOG_BOUNDARIES,
+                   "Raw aperture edges {}/{}, corners {}/{}",
+                   counts.Vector[0],
+                   counts.Vector[1],
+                   counts.Vector[2],
+                   counts.Last);
+    for (usize row = 0; row <= SIDES; ++row)
+    {
+        const auto logVector = [row](std::string_view field, const ProbeWord& word) noexcept {
+            const math::Vector3 value = ReadVector(word);
+            LUDUS_LOG_INFO(LOG_BOUNDARIES, "{} {} ({}, {}, {})", field, row, value.X, value.Y, value.Z);
+        };
+        const ContourProbe& probe = probes[row];
+        logVector("Begin", probe.Segments[0]);
+        logVector("End", probe.Segments[1]);
+        logVector("Covered", probe.Segments[2]);
+        logVector("Position", probe.Corners[0]);
+        logVector("First", probe.Corners[1]);
+        logVector("Second", probe.Corners[2]);
+        logVector("Normal", probe.Corners[3]);
+    }
+    constexpr usize QUADRANT_SAMPLES = 8;
+    for (usize index = 0; index < QUADRANT_SAMPLES; ++index)
+    {
+        const ProbeWord& detector = probes[index].Detector;
+        const math::Vector3 pointWorld = ReadVector(detector);
+        LUDUS_LOG_INFO(LOG_BOUNDARIES,
+                       "Detector ({}, {}, {}) hit {}",
+                       pointWorld.X,
+                       pointWorld.Y,
+                       pointWorld.Z,
+                       detector.Last);
+    }
 }
 
 bool RunContours(rhi::DeviceHandle device,
@@ -809,7 +862,48 @@ bool RunContours(rhi::DeviceHandle device,
     {
         return Expect(false, "activating the finite declarations");
     }
-    const auto present = [&](usize edgeCount, usize cornerCount) noexcept {
+    bool shouldLogRows = true;
+    const auto replay = [&](const Snapshot& snapshot, const Streams& records, const Aperture* apertureOrNull) noexcept {
+        for (View& view : views)
+        {
+            ContourProbes probes{};
+            if (view.ProbeContours(snapshot, layouts, probes) == false ||
+                CheckContourLoads(snapshot, records, probes) == false)
+            {
+                return false;
+            }
+            if (shouldLogRows == true)
+            {
+                LogApertureRows(probes);
+                shouldLogRows = false;
+            }
+            if (apertureOrNull == nullptr)
+            {
+                continue;
+            }
+            if (CheckApertureRows(*apertureOrNull, probes) == false)
+            {
+                return Expect(false, "matching independently oriented sides and distinct incident corners");
+            }
+            for (usize index = 0; index < probes.GetSize(); ++index)
+            {
+                const ProbeWord& point = probes[index].Detector;
+                if (CheckDetectorProbe(*apertureOrNull, point, index, view.SensorX, GetScene(snapshot).Surfaces) ==
+                    false)
+                {
+                    LUDUS_LOG_ERROR(LOG_BOUNDARIES,
+                                    "Detector control {} at {}, {} returned {}",
+                                    index,
+                                    ReadVector(point).X,
+                                    ReadVector(point).Y,
+                                    point.Last);
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    const auto present = [&](usize edgeCount, usize cornerCount, const Aperture* apertureOrNull) noexcept {
         if (fixture.Session.Present(++fixture.Frame) != Progress::Ready)
         {
             return Expect(false, "extracting finite rows");
@@ -819,8 +913,17 @@ bool RunContours(rhi::DeviceHandle device,
         {
             return Expect(false, "CPU contour counts");
         }
-        Progress state =
-            fixture.Submit(edgeCount == 0 ? data::WorldElementCoverage::Partial : data::WorldElementCoverage::Complete);
+        const bool isPartial = edgeCount != records[0].ExtractedCount || cornerCount != records[1].ExtractedCount;
+        renderer::WorldContourScene refused;
+        if (isPartial == true && fixture.Provider.PrepareContours(fixture.Session,
+                                                                  FINITE_CONSUMER,
+                                                                  data::WorldElementCoverage::Complete,
+                                                                  refused) != data::WorldDataStatus::Incomplete)
+        {
+            return Expect(false, "partial projections cannot claim complete coverage");
+        }
+        Progress state = fixture.Submit(isPartial == true ? data::WorldElementCoverage::Partial
+                                                          : data::WorldElementCoverage::Complete);
         const uint64 start = time::NowTicks();
         while (state == Progress::Pending && time::NowTicks() - start < TIMEOUT)
         {
@@ -831,42 +934,92 @@ bool RunContours(rhi::DeviceHandle device,
         {
             return Expect(false, "publishing the finite pair");
         }
-        const Snapshot snapshot = fixture.Publisher.GetSnapshot();
-        for (View& view : views)
-        {
-            ContourProbes probes{};
-            if (view.ProbeContours(snapshot, layouts, probes) == false ||
-                CheckContourLoads(snapshot, records, probes) == false)
-            {
-                return false;
-            }
-        }
-        return true;
+        return replay(fixture.Publisher.GetSnapshot(), records, apertureOrNull);
     };
-    if (present(SLIT_EDGES, SLIT_EDGES) == false)
+    const Aperture hole;
+    if (present(SIDES, SIDES, &hole) == false)
     {
         return false;
     }
     renderer::WorldContourScene refused;
     if (fixture.Provider.PrepareContours(fixture.Session, {}, data::WorldElementCoverage::Complete, refused) !=
-        data::WorldDataStatus::Unsupported)
+            data::WorldDataStatus::Unsupported ||
+        fixture.Provider.PrepareContours(fixture.Session,
+                                         { .HasFiniteSides = true },
+                                         data::WorldElementCoverage::Complete,
+                                         refused) != data::WorldDataStatus::Unsupported)
     {
-        return Expect(false, "rejecting an infinite-line consumer");
+        return Expect(false, "rejecting line-only and missing corner capabilities");
     }
     ScreenEntity& screen = fixture.World.Entities[0];
-    SetAperture(screen, true);
-    if (fixture.Commit() == false || present(CAPACITY, CAPACITY) == false)
+    {
+        const Snapshot frozen = fixture.Publisher.GetSnapshot();
+        StaticArray<data::WorldDataCapture, PROJECTIONS> capture{};
+        for (usize stream = 0; stream < PROJECTIONS; ++stream)
+        {
+            if (capture[stream].TryCopy(fixture.Session.GetRecords(stream)) == false)
+            {
+                return false;
+            }
+        }
+        const Streams saved{{capture[0].GetRecords(), capture[1].GetRecords()}};
+        constexpr float32 SENSOR_MOVE_WORLD = 0.012F;
+        views[1].SensorX = SENSOR_MOVE_WORLD;
+        if (replay(frozen, saved, &hole) == false)
+        {
+            return false;
+        }
+        views[1].SensorX = 0;
+        constexpr float64 QUARTER_TURN_DEGREES = 90;
+        screen.Screen.Nodes[1].RotationRadians = math::DegreesToRadians(QUARTER_TURN_DEGREES);
+        const Aperture rotated{ .HalfWidthWorld = HALF_HEIGHT_WORLD, .HalfHeightWorld = HALF_WIDTH_WORLD };
+        if (fixture.Commit() == false || present(SIDES, SIDES, &rotated) == false ||
+            replay(frozen, saved, &hole) == false)
+        {
+            return false;
+        }
+    }
+    SetAperture(screen, false);
+    constexpr float32 RESIZED_HALF_WIDTH_WORLD = 0.04F;
+    screen.Screen.Nodes[1].Width = 2 * RESIZED_HALF_WIDTH_WORLD;
+    const Aperture resized{ .HalfWidthWorld = RESIZED_HALF_WIDTH_WORLD };
+    if (fixture.Commit() == false || present(SIDES, SIDES, &resized) == false)
     {
         return false;
     }
+    SetAperture(screen, false);
+    const data::WorldElementPredicate horizontal{ .Field = "CoveredDirection", .Value = 0 };
+    fixture.Declarations[0].Elements.Filter = { .Predicates = {&horizontal, 1} };
+    Aperture selected{ .HasHorizontalOnly = true };
+    if (fixture.Activate() != data::WorldDataStatus::Ready || present(2, SIDES, &selected) == false)
+    {
+        return false;
+    }
+    fixture.Declarations[1].Elements.Filter.HasSubset = true;
+    selected.HasNoCorners = true;
+    if (fixture.Activate() != data::WorldDataStatus::Ready || present(2, 0, &selected) == false)
+    {
+        return false;
+    }
+    fixture.Declarations[0].Elements.Filter = fixture.Provider.MakeContourDeclarations()[0].Elements.Filter;
+    fixture.Declarations[1].Elements.Filter = {};
+    SetAperture(screen, true);
+    const Aperture plate{ .IsPlate = true };
+    if (fixture.Activate() != data::WorldDataStatus::Ready || present(MAX_SIDES, MAX_SIDES, &plate) == false)
+    {
+        return false;
+    }
+    LUDUS_LOG_INFO(LOG_BOUNDARIES,
+                   "Aperture: raw vectors, spare columns, 64 detector probes, rotation, resize, partial coverage, "
+                   "replay and plate passed");
     constexpr float64 CLIPPED_CENTRE = 0.08;
     screen.Screen.Nodes[1].CentreU = CLIPPED_CENTRE;
-    if (fixture.Commit() == false || present(CAPACITY, CAPACITY) == false)
+    if (fixture.Commit() == false || present(CAPACITY, CAPACITY, nullptr) == false)
     {
         return false;
     }
     fixture.Declarations[0].Elements.Filter.HasSubset = true;
-    return fixture.Activate() == data::WorldDataStatus::Ready && present(0, CAPACITY) == true;
+    return fixture.Activate() == data::WorldDataStatus::Ready && present(0, CAPACITY, nullptr) == true;
 }
 
 int Run(std::string_view package, std::string_view contourPackage) noexcept

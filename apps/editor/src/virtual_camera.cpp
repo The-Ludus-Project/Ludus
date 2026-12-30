@@ -48,6 +48,16 @@ bool VirtualCameraReplay::Prepare(const RenderScene& scene,
         return false;
     }
     mLastUs = elapsedUs;
+    return PrepareCameraView(scene, extent, shot, outView, outError, boundsWorldOrNull);
+}
+
+bool PrepareCameraView(const RenderScene& scene,
+                       const QSize& extent,
+                       const camera::CameraSample& shot,
+                       graphics::renderer::ViewDescription& outView,
+                       QString& outError,
+                       const foundation::math::Aabb3* boundsWorldOrNull)
+{
     const PreviewViewOptions options
     {
         .Width = static_cast<uint32>(extent.width()),

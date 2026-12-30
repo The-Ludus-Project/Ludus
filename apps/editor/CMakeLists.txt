@@ -480,6 +480,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/generated_human.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
@@ -1206,6 +1207,13 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
     src/world_terrain_probe.cpp
+    src/internal/world_human.h
+    src/world_human.cpp
+    src/internal/world_human_cook.h
+    src/world_human_cook.cpp
+    src/internal/world_human_panel.h
+    src/world_human_panel.cpp
+    src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1448,6 +1456,8 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayPlayableWorld
         Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
+        # Generated Human components cook in the preview, and Properties lists what their hair library offers.
+        Ludus::ProceduralCharacter
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
         Ludus::GameplayAmbience
@@ -1514,11 +1524,15 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/live_camera.h src/live_camera.cpp
         src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
     target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
+    if(APPLE)
+        include(cmake/EditorPoseTracker.cmake)
+    endif()
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
@@ -2229,6 +2243,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
@@ -2366,6 +2381,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
+    if(TARGET ludus_pose_link_checks)
+        add_dependencies(ludus_editor_tests ludus_pose_link_checks)
+    endif()
     set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
     set_property(SOURCE tests/world_environment_tests.cpp tests/world_environment_comparison_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
@@ -2505,7 +2523,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp

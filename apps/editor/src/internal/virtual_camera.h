@@ -43,6 +43,14 @@ private:
     foundation::uint64 mLastUs = 0;
 };
 
+/// Resolve the same raster extraction for a replay or a live camera.
+[[nodiscard]] bool PrepareCameraView(const RenderScene& scene,
+                                     const QSize& extent,
+                                     const gameplay::camera::CameraSample& shot,
+                                     graphics::renderer::ViewDescription& outView,
+                                     QString& outError,
+                                     const foundation::math::Aabb3* boundsWorldOrNull);
+
 /// World lines for the actual published conventional-depth shot, without a traced pixel.
 [[nodiscard]] QList<QList<foundation::math::Vector3>>
 MakeCameraFrustum(const graphics::renderer::ViewDescription& view);
