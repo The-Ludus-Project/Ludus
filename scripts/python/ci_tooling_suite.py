@@ -34,11 +34,14 @@ TEST_MODULES = (
     "test_web_sdk",
     # GPU coverage ledger rows from ctest logs and the uniform capability skip.
     "test_gpu_coverage",
+    "test_terrain_layers_trial",
     "test_reference_targets",
     # The generated brushed surfaces and analytic response that qualify World and SDK anisotropy.
     "test_controlled_surfaces",
     # The open-world landscape budget baseline record (docs/architecture/world-budgets.md).
     "test_world_budget_baseline",
+    # The planetary terrain PC0 curvature measurement and decision tool (docs/architecture/planetary-terrain.md).
+    "test_planetary_curvature_study",
     # The advisory churn review pilot's history extraction and offline reports.
     "test_churn_pilot",
 )

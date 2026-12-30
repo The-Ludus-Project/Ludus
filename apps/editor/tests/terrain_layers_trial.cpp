@@ -1,12 +1,15 @@
-// Layered terrain in the live Vulkan viewport, the project graph and player snapshots. tests/sdk_consumer/cliff_world/
+// Layered terrain in the live viewport, the project graph and player snapshots. tests/sdk_consumer/cliff_world/
 // layers_trial.py runs it and times the snapshots. See docs/modules/graphics/terrain.md ("Measure layered terrain").
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
+#include "internal/graph_display_frames.h"
 #include "internal/playable_world.h"
 #include "internal/preview_shading.h"
 #include "internal/preview_viewport.h"
+#include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/renderer_workspace.h"
 #include "internal/world_document.h"
 #include "internal/world_terrain.h"
 #include "internal/world_terrain_layers.h"
@@ -18,6 +21,7 @@
 #include <ludus/content/scene_format/terrain_layer_layout.h>
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/rhi.h>
 
 #include <QDir>
@@ -28,6 +32,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QQuickWindow>
 #include <QTest>
 #include <QWindow>
@@ -145,11 +150,11 @@ QJsonObject MakeRecipe(const WorldDocument& world, const TrialWorld& trial)
     return recipe;
 }
 
-QQuickWindow* FindGpuWindow()
+QQuickWindow* FindGpuWindowOrNull()
 {
     for (QWindow* window : QGuiApplication::allWindows())
     {
-        if (window->objectName() == "LudusGpuViewport"_L1)
+        if (window->objectName() == "LudusGpuViewport"_L1 && window->isVisible() == true)
         {
             return static_cast<QQuickWindow*>(window);
         }
@@ -157,12 +162,125 @@ QQuickWindow* FindGpuWindow()
     return nullptr;
 }
 
+/// Profile the lit project graph. The built-in inspection views cap their longest edge at 1024 pixels.
+void MeasureViewport(const RenderScene& scene, const QDir& directory, const QString& name)
+{
+    constexpr int32 WIDTH = 1280;
+    constexpr int32 HEIGHT = 960;
+    constexpr qsizetype WARMUP = 10;
+    constexpr qsizetype SAMPLES = 100;
+    RendererWorkspace workspace({});
+    workspace.SetProject(directory.path(), 1);
+    RenderPreview preview;
+    PreviewViewport viewport(&preview);
+    viewport.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&preview);
+    REQUIRE(workspace.PreviewRuntime() == true);
+    RenderGraphPreview& graph = *workspace.GetPreviewOrNull();
+    viewport.resize(QSize(WIDTH, HEIGHT) / viewport.devicePixelRatioF());
+    viewport.show();
+    viewport.raise();
+    REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
+    REQUIRE(preview.SetScene(scene) == true);
+    REQUIRE(preview.Start() == true);
+    const bool hasFrame =
+        QTest::qWaitFor([&]() { return graph.HasGpuFrame() == true && viewport.HasRetainedGraphFrame() == true; },
+                        PRESENT_TIMEOUT_MILLISECONDS);
+    INFO(graph.GetStatus().toStdString());
+    REQUIRE(hasFrame == true);
+    // Account for the toolbar and graph status after Qt has laid out the first frame.
+    const QSize expected(WIDTH, HEIGHT);
+    const QSize adjustment = (expected - viewport.GetDrawableSize()) / viewport.devicePixelRatioF();
+    viewport.resize(viewport.size() + adjustment);
+    const bool hasExtent = QTest::qWaitFor(
+        [&]() { return graph.GetDisplayFrames().GetShownSize() == expected && viewport.GetDrawableSize() == expected; },
+        PRESENT_TIMEOUT_MILLISECONDS);
+    CAPTURE(viewport.GetDrawableSize().width(),
+            viewport.GetDrawableSize().height(),
+            graph.GetDisplayFrames().GetShownSize().width(),
+            graph.GetDisplayFrames().GetShownSize().height());
+    REQUIRE(hasExtent == true);
+
+    // The probes can finish on different ticks. Only count pairs from the same submission.
+    QMap<uint64, QJsonObject> pending;
+    QJsonArray samples;
+    const auto collect = [&](uint64 frame) {
+        if (pending[frame].contains("frameNs"_L1) == true && pending[frame].contains("rasterNs"_L1) == true)
+        {
+            samples.append(pending.take(frame));
+        }
+    };
+    const QMetaObject::Connection frames =
+        QObject::connect(&preview,
+                         &RenderPreview::GpuProfileSample,
+                         &preview,
+                         [&](uint64 frame, uint64, uint64, uint64 duration, bool isValid) {
+                             pending[frame].insert("frameNs"_L1, isValid == true ? static_cast<qint64>(duration) : 0);
+                             collect(frame);
+                         });
+    const QMetaObject::Connection passes = QObject::connect(
+        &preview,
+        &RenderPreview::GpuPassProfileBatch,
+        &preview,
+        [&](uint64 frame, uint64, uint64, const rhi::GpuPassTimings& batch) {
+            QJsonArray raster;
+            if (batch.State == rhi::GpuTimingState::Available && batch.DroppedPasses == 0)
+            {
+                for (usize i = 0; i < batch.Count; ++i)
+                {
+                    const rhi::GpuPassTiming& pass = batch.Passes[i];
+                    if (pass.Kind == rhi::GpuPassKind::Raster)
+                    {
+                        raster.append(QJsonArray{
+                            QString::fromUtf8(pass.Scope.Name.GetData()),
+                            pass.Timing.State == rhi::GpuTimingState::Available ? pass.Timing.DurationNanoseconds : 0});
+                    }
+                }
+            }
+            pending[frame].insert("passCount"_L1, static_cast<qint64>(batch.Count));
+            pending[frame].insert("rasterNs"_L1, raster);
+            collect(frame);
+        });
+    // An unchanged raster view normally idles. Step it without changing the camera or scene revision.
+    graph.SetPaused(true);
+    REQUIRE(preview.SetGpuProfilingEnabled(true) == true);
+    const bool hasSamples = QTest::qWaitFor(
+        [&]() {
+            if (graph.IsStepping() == false)
+            {
+                static_cast<void>(graph.Step());
+            }
+            preview.PollGpuProfiling();
+            return samples.size() >= WARMUP + SAMPLES;
+        },
+        PRESENT_TIMEOUT_MILLISECONDS);
+    QObject::disconnect(frames);
+    QObject::disconnect(passes);
+    static_cast<void>(preview.SetGpuProfilingEnabled(false));
+    CAPTURE(samples.size(), pending.size());
+    REQUIRE(hasSamples == true);
+    REQUIRE(graph.GetDisplayFrames().GetShownSize() == QSize(WIDTH, HEIGHT));
+    QJsonArray measured;
+    for (qsizetype i = WARMUP; i < WARMUP + SAMPLES; ++i)
+    {
+        measured.append(samples.at(i));
+    }
+    const QJsonObject report{{"width"_L1, WIDTH}, {"height"_L1, HEIGHT}, {"samples"_L1, measured}};
+    const QString base = directory.filePath(QStringLiteral("viewport-%1-project").arg(name));
+    WriteFile(base + ".json"_L1, QJsonDocument(report).toJson());
+    QQuickWindow* windowOrNull = FindGpuWindowOrNull();
+    REQUIRE(windowOrNull != nullptr);
+    REQUIRE(windowOrNull->grabWindow().save(base + ".png"_L1) == true);
+    preview.Stop();
+    workspace.SetPreviewSource(nullptr);
+}
+
 /// Present the scene in the live viewport and save what Qt Quick shows for each shading.
 void CaptureViewport(const RenderScene& scene, const QDir& directory, const QString& name)
 {
     RenderPreview preview;
     PreviewViewport viewport(&preview);
-    viewport.resize(640, 420);
+    viewport.resize(640, 480);
     viewport.show();
     REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
     REQUIRE(preview.SetScene(scene) == true);
@@ -185,10 +303,10 @@ void CaptureViewport(const RenderScene& scene, const QDir& directory, const QStr
         }
         INFO(preview.Status().toStdString());
         REQUIRE(viewport.PresentedFrames() >= target);
-        QQuickWindow* window = FindGpuWindow();
-        REQUIRE(window != nullptr);
+        QQuickWindow* windowOrNull = FindGpuWindowOrNull();
+        REQUIRE(windowOrNull != nullptr);
         const QString file = QStringLiteral("viewport-%1-%2.png").arg(name, GetPreviewShadingKey(shading));
-        REQUIRE(window->grabWindow().save(directory.filePath(file)) == true);
+        REQUIRE(windowOrNull->grabWindow().save(directory.filePath(file)) == true);
     }
     preview.Stop();
 }
@@ -225,6 +343,7 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         QString sun;
         QString player;
         REQUIRE(EditWorldTerrain(world, entropy, {}, MakeRecipe(world, trial), ground, error) == true);
+        REQUIRE(world.Attach(ground, error, GetStaticColliderComponentId()) == true);
         REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("First Person Player"), player, error) == true);
         REQUIRE(CreateWorldObject(world, entropy, QStringLiteral("Directional Light"), sun, error) == true);
         QJsonObject components = world.Entity(player).value("components"_L1).toObject();
@@ -255,6 +374,7 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
                                                           error);
         INFO(error.toStdString());
         REQUIRE(isPrepared == true);
+        WriteFile(directory.filePath(name + QStringLiteral("/spawn.txt")), player.toUtf8());
         RenderScene scene;
         const bool isLoaded = RenderScene::Load(root, saved, scene, error);
         INFO(error.toStdString());
@@ -288,7 +408,12 @@ TEST_CASE("Layered terrain in the live viewport, project graph and player snapsh
         }
         residency.insert(name, resident);
         const QString platform = QGuiApplication::platformName();
-        if (platform == "xcb"_L1 || platform.startsWith("wayland"_L1) == true)
+        if (platform == "cocoa"_L1)
+        {
+            MeasureViewport(scene, directory, name);
+            rhi::Shutdown();
+        }
+        if (platform == "cocoa"_L1 || platform == "xcb"_L1 || platform.startsWith("wayland"_L1) == true)
         {
             CaptureViewport(scene, directory, name);
             // Near to far across the painted seam, then along the ground, with the light and exposure unchanged.

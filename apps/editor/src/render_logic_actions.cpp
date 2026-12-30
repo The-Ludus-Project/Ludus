@@ -1,11 +1,14 @@
 #include "internal/render_logic_actions.h"
 
 #include "internal/render_logic_dialogs.h"
+#include "internal/render_result_dialogs.h"
 
 #include <QAction>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -342,6 +345,80 @@ void RenderLogicActions::Repair(QWidget& inoutSurface, const QJsonObject& proble
     });
 }
 
+QString RenderLogicActions::SaveBaseline(QWidget& inoutSurface, const QString& id)
+{
+    RenderResultOffer offer;
+    QVector<RenderVariable> variables;
+    QVector<RenderEvent> events;
+    QString error;
+    // Freeze first: a render that completes while the form is open belongs to the next baseline.
+    const QSharedPointer<RenderResultCapture> capture(new RenderResultCapture);
+    if (ReadDraft(variables, events, error) == false || GetController().CaptureResult(*capture, error) == false)
+    {
+        Q_EMIT Failed(error);
+        return {};
+    }
+    offer.Selected = id;
+    for (const RenderLogicValue& value : GetController().GetLogic().GetVariables())
+    {
+        for (const RenderVariable& variable : variables)
+        {
+            if (variable.Id == value.Id)
+            {
+                offer.Variables.append(variable);
+                offer.Texts.append(value.Text);
+            }
+        }
+    }
+    for (const RenderEvent& event : events)
+    {
+        if (event.IsCompletion() == true)
+        {
+            offer.Sampled.append(event.GetVariables(RenderVariableAccess::Write));
+        }
+    }
+    for (const RenderVariable& variable : offer.Variables)
+    {
+        if (variable.Writer.isEmpty() == true && variable.CarryFrom.isEmpty() == true)
+        {
+            offer.Inputs.append({ .Id = variable.Id, .Label = variable.GetTitle(), .IsSetting = false });
+        }
+    }
+    const RenderGraphDocument& document = mScripts.GetDocument();
+    QString manifest = document.GetRootGraph();
+    manifest.chop(static_cast<qsizetype>(QStringLiteral(".lurender.json").size()));
+    const QJsonArray settings = QJsonDocument::fromJson(document.GetDraft(manifest + QStringLiteral(".lushader.json")))
+                                    .object()
+                                    .value(QStringLiteral("settings"))
+                                    .toArray();
+    for (const QJsonValueConstRef value : settings)
+    {
+        const QJsonObject setting = value.toObject();
+        offer.Inputs.append(
+        {
+            .Id = setting.value(QStringLiteral("id")).toString(),
+            .Label = QStringLiteral("Graph setting · %1").arg(setting.value(QStringLiteral("label")).toString()),
+            .IsSetting = true,
+        });
+    }
+    RenderResultSaveDialog dialog(GetController().GetTooling(), capture, offer, inoutSurface.window());
+    static_cast<void>(dialog.exec());
+    return dialog.GetPath();
+}
+
+void RenderLogicActions::CompareBaseline(QWidget& inoutSurface, const QString& id)
+{
+    QString error;
+    const QSharedPointer<RenderResultCapture> capture(new RenderResultCapture);
+    if (GetController().CaptureResult(*capture, error) == false)
+    {
+        Q_EMIT Failed(error);
+        return;
+    }
+    RenderResultCompareDialog dialog(GetController().GetTooling(), capture, id, inoutSurface.window());
+    static_cast<void>(dialog.exec());
+}
+
 void RenderLogicActions::AddMenu(QMenu& inoutMenu, QWidget& inoutSurface, const QString& producer)
 {
     if (GetController().GetContext().Root.isEmpty() == true)
@@ -364,6 +441,20 @@ void RenderLogicActions::AddMenu(QMenu& inoutMenu, QWidget& inoutSurface, const 
         QAction* event = menu->addAction(QStringLiteral("New Event..."));
         event->setObjectName(QStringLiteral("renderLogicAddEvent"));
         connect(event, &QAction::triggered, this, [this, surfaceAddress]() { AddEvent(*surfaceAddress); });
+        if (variables.isEmpty() == false)
+        {
+            menu->addSeparator();
+            QAction* save = menu->addAction(QStringLiteral("Save as Baseline..."));
+            save->setObjectName(QStringLiteral("renderLogicSaveBaseline"));
+            connect(save, &QAction::triggered, this, [this, surfaceAddress]() {
+                static_cast<void>(SaveBaseline(*surfaceAddress, {}));
+            });
+            QAction* compare = menu->addAction(QStringLiteral("Compare with Baseline..."));
+            compare->setObjectName(QStringLiteral("renderLogicCompareBaseline"));
+            connect(compare, &QAction::triggered, this, [this, surfaceAddress]() {
+                CompareBaseline(*surfaceAddress, {});
+            });
+        }
     }
     else
     {

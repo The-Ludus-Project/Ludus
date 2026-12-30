@@ -17,7 +17,9 @@
 #include "internal/viewport_statistics.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/rendering_workspace_status.h"
+#    include "internal/virtual_camera.h"
 #    include "internal/world_workspace.h"
+#    include <QDialog>
 #endif
 
 #include <ludus/foundation/base/core.h>
@@ -1131,6 +1133,7 @@ struct PreviewViewport::State final
     QPointer<ReferenceCaptureWindow> ReferenceWindow;
 #    if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     QPointer<WorldWorkspace> World;
+    QPointer<QDialog> VirtualCamera;
 #    endif
 #endif
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
@@ -2461,6 +2464,30 @@ PreviewViewport::PreviewViewport(RenderPreview* preview,
     goToStartView->setToolTip(QStringLiteral("Look from the viewpoint the World opens at: the imported scene's own "
                                              "camera, or the view saved with \"Set start view\"."));
     connect(goToStartView, &QAction::triggered, preview, [preview]() { static_cast<void>(preview->GoToStartView()); });
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    QAction* replay = viewMenu->addAction(QStringLiteral("Virtual Camera replay…"));
+    replay->setObjectName(QStringLiteral("viewportVirtualCamera"));
+    replay->setToolTip(
+        QStringLiteral("Frame a shot and open a separate looping camera view. Orbit here to see its frustum."));
+    connect(viewMenu, &QMenu::aboutToShow, replay, [this, replay]() {
+        replay->setVisible(mState->World.isNull() == false);
+        replay->setEnabled(mState->ProjectGraph.isNull() == false && Preview_->HasDevice() == true &&
+                           Preview_->Scene().Identity.isEmpty() == false);
+    });
+    connect(replay, &QAction::triggered, this, [this]() {
+        if (mState->World.isNull() == true || mState->ProjectGraph.isNull() == true)
+        {
+            return;
+        }
+        if (mState->VirtualCamera.isNull() == true)
+        {
+            mState->VirtualCamera = CreateVirtualCamera(*this, *Preview_, *mState->World, *mState->ProjectGraph);
+        }
+        mState->VirtualCamera->show();
+        mState->VirtualCamera->raise();
+        mState->VirtualCamera->activateWindow();
+    });
+#endif
     QAction* saveStartView = viewMenu->addAction(QStringLiteral("Set start view from this view"));
     saveStartView->setObjectName(QStringLiteral("viewportSaveStartView"));
     saveStartView->setToolTip(QStringLiteral("Open this World at the current perspective view from now on. "
@@ -3061,6 +3088,7 @@ bool PreviewViewport::CanImportHostedImages() const noexcept
 }
 PreviewViewport::~PreviewViewport()
 {
+    CloseCameraCompositionPreview(*this);
     stopNavigation();
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     delete mState->BrowserOrNull;

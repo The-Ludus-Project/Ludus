@@ -372,6 +372,12 @@ published. [ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the
 contract; [continuous integration](continuous-integration.md#publish-prebuilt-sdks-after-promotion)
 describes the publishing workflow.
 
+Both native publishers build the renderer with the pinned offline shader tools.
+Older Linux archives, including `8c76e8cfb`, omit passes such as
+[clear glass](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
+Published archives are immutable. To keep such a revision, build its SDK from
+source with the shader tools enabled before compiling the consumer.
+
 | Asset | Contents |
 | --- | --- |
 | `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
@@ -467,6 +473,19 @@ each file it changes. **Cancel** is the default and leaves CI unchanged. **Move 
 generated workflow. It leaves an edited workflow unchanged, and the dialog says so.
 The result explains whether CI will install published SDKs or build the SDK from
 source.
+
+Before you move, read what changed. The release `sdk-<commit>` lists the
+edits existing projects need, then the pull requests merged since the
+previous published SDK. If you skip releases, read each one in between. For
+commits without a release, ask a Ludus checkout that contains both:
+
+```bash
+python3 scripts/python/sdk_release.py changes --since <current pin> --commit <new commit>
+```
+
+The edits come from `Project-Change:` lines that contributors write in their
+commits, so an unrecorded change can still break a build. Build the project after
+the move.
 
 From the command line:
 

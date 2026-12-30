@@ -6,6 +6,7 @@
 #include "internal/code_file_document.h"
 #include "internal/code_navigation.h"
 #include "internal/native_code_workspace.h"
+#include "internal/shader_formatting.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -871,6 +872,25 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
         return false;
     }
     const bool hasDirtyDraft = host->IsDirty();
+    QString warning;
+    ShaderFormatting* formattingOrNull = tab->findChild<ShaderFormatting*>();
+    if (formattingOrNull != nullptr)
+    {
+        for (CodeDocumentTab* view : viewsOf(host))
+        {
+            ShaderFormatting* otherOrNull = view->findChild<ShaderFormatting*>();
+            if (view != tab && otherOrNull != nullptr)
+            {
+                otherOrNull->Cancel();
+            }
+        }
+        warning = formattingOrNull->PrepareSave(host->GetSavedBytes());
+        if (QFileInfo::exists(host->GetCanonicalPath()) == true && host->HasExternalChange() == true)
+        {
+            showConflict(host);
+            return false;
+        }
+    }
     QString error;
     if (host->Save(error) == false)
     {
@@ -883,6 +903,10 @@ bool CodeEditorArea::SaveTab(CodeDocumentTab* tab)
         view->MakePermanent();
         view->GetBanner().Dismiss();
         updateTabDecoration(view);
+    }
+    if (warning.isEmpty() == false)
+    {
+        tab->GetBanner().ShowExplanation(warning);
     }
     // The buffer is clean: remove its journal file now rather than after the
     // idle debounce, so a crash right after Save cannot offer stale text.

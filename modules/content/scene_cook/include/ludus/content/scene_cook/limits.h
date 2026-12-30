@@ -4,6 +4,7 @@
 
 namespace ludus::content::scene_cook
 {
+using foundation::uint64;
 using foundation::usize;
 
 /// Largest source file admitted by the cooker (bundles are bounded by scene_format::BundleLimits).
@@ -37,5 +38,12 @@ inline constexpr usize MAX_METADATA_BYTES = usize{1024} * 1024;
 /// of ~800-file pbrt scenes already pass 1 MiB. Matches the artifact limit rather
 /// than the small-document limit.
 inline constexpr usize MAX_CATALOG_BYTES = usize{64} * 1024 * 1024;
+/// Default size bound of the local scene-import derived-data cache (`.cache/scene-imports`).
+/// Fits several large imported scenes (such as Intel Sponza or Bistro) while bounding disk growth.
+inline constexpr uint64 DEFAULT_IMPORT_CACHE_MAX_BYTES = uint64{2} * 1024 * 1024 * 1024;
+/// Maximum number of content-addressed entries retained in the scene-import derived-data cache.
+inline constexpr usize DEFAULT_IMPORT_CACHE_MAX_ENTRIES = 256;
+/// Maximum number of origin-index records retained in the scene-import derived-data cache.
+inline constexpr usize DEFAULT_IMPORT_CACHE_MAX_ORIGINS = 512;
 
 } // namespace ludus::content::scene_cook

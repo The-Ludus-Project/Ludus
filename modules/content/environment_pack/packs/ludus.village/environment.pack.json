@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "id": "ludus.village",
+  "version": "1.0.0",
+  "name": "Ludus village and route kit",
+  "profiles": ["native-desktop-1080p60"],
+  "dependencies": [],
+  "kits": ["village.kit.json"],
+  "assemblies": ["assemblies/valley.kitassembly.json", "assemblies/valley.abandoned.kitassembly.json"],
+  "lods": [
+    {
+      "mesh": "mesh/ca37f150-4e9b-5e94-86da-5807afdb74fc",
+      "levels": [
+        {"mesh": "mesh/6b91f0d9-8bca-55c0-a24d-ada111a274d2", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/58cbe859-2b75-5e99-aca1-6b3c9814795f",
+      "levels": [
+        {"mesh": "mesh/8dac1894-7eb6-5d2b-8b47-61cfefd2e911", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/f3473ead-4720-5e2e-bad5-3ecc96acddfb",
+      "levels": [
+        {"mesh": "mesh/14159dff-990a-5bb6-9806-8682fbef42c2", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/fb899f61-a49d-5358-8a1e-f8a260460bbc",
+      "levels": [
+        {"mesh": "mesh/4ca6e9b8-4c08-5b6f-b550-7a8f9c368071", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/f709efce-2297-574b-998e-652e13db57d4",
+      "levels": [
+        {"mesh": "mesh/7207a177-05a6-5d29-ac13-1327c9dfbb1d", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/f4d8c8b3-e7e0-5ffb-9b73-6c28f431d3d8",
+      "levels": [
+        {"mesh": "mesh/918f1049-9266-500c-82a6-50962eb8fe9f", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/03252abb-3236-5822-9e79-a3ed4c6e0faf",
+      "levels": [
+        {"mesh": "mesh/7787acd7-d75d-5386-b5c5-1550869e628f", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/5272d0d2-1ad9-5187-8184-4692f7a8a7fb",
+      "levels": [
+        {"mesh": "mesh/0f3b3926-8089-595d-a73c-8d9bbb0692a3", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/f643dc6d-08d9-5205-88ff-e1f011f07c30",
+      "levels": [
+        {"mesh": "mesh/cb8b088c-bfc3-5493-a9d3-ca495b3b6ab2", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/28602570-e8c7-5a1f-83dc-653a65df238e",
+      "levels": [
+        {"mesh": "mesh/6705e091-aa70-5a36-9ebe-e2e970cddc7a", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/24b8e45c-eaae-51db-82e1-105334872680",
+      "levels": [
+        {"mesh": "mesh/7052a39e-15e3-5832-b697-71a1871c0981", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/165e0611-d991-5a94-ad7a-81dcbbe2ddfd",
+      "levels": [
+        {"mesh": "mesh/39e6f358-1ab4-528e-b28a-8f8c5bcd9ef3", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/012fb01b-49cf-51ea-9dc0-2e5bd4c0b00b",
+      "levels": [
+        {"mesh": "mesh/c7de71d6-5d83-56a8-b5a8-7a733f7c96b2", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/5fbc8d49-2aae-566a-968a-36bef748cfa3",
+      "levels": [
+        {"mesh": "mesh/7a451701-de23-5cb6-939a-483ea3801094", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/7f635bb7-5401-57c8-8cd9-b0ee2b20dd2d",
+      "levels": [
+        {"mesh": "mesh/70b62e9b-46ed-52b3-8c34-29a48bcf0c41", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/6121d3fb-f0c8-50bd-94c8-cc678c60a617",
+      "levels": [
+        {"mesh": "mesh/365d355c-ebda-5ab4-90e8-70a19d1423d6", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/c78e7ae0-80a1-5ab1-8d26-d21b60feb0ce",
+      "levels": [
+        {"mesh": "mesh/c6cd4237-8db2-530d-8a86-914857f05397", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/84094606-7821-54aa-afc3-39af5592bb39",
+      "levels": [
+        {"mesh": "mesh/9c3d43d7-9321-5adc-804d-d757ffd92924", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/f0ba3bdd-3fbe-5dfc-8af7-410a92872072",
+      "levels": [
+        {"mesh": "mesh/b57e9cbd-e03e-543a-9295-034dac80585d", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/532b1dc6-56f2-5dbc-b6e6-bc2449e53baf",
+      "levels": [
+        {"mesh": "mesh/ad016fe1-ee9f-59df-91b0-e8cc8417a0fd", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/bbd60357-1717-52ed-92f0-aff088f7b9c2",
+      "levels": [
+        {"mesh": "mesh/c9d263af-42a2-5038-8901-2648df90e51f", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/46a9dff5-475a-542b-af6c-5375f16e10a2",
+      "levels": [
+        {"mesh": "mesh/b85096a2-ec06-5a09-97b2-21f46aa4e6e9", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/16febc20-9869-5c8c-9007-e9efcb0bf03c",
+      "levels": [
+        {"mesh": "mesh/7a5e1d97-8b5d-55bf-ac9e-cd69be9a78e1", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/023aa941-0959-5fe4-96f2-92f6cde65177",
+      "levels": [
+        {"mesh": "mesh/804965ac-2c00-5096-b58e-52a0402e4149", "distance_metres": 60.0}
+      ]
+    },
+    {
+      "mesh": "mesh/e9a57ef9-4cb5-507b-9547-876cb1e81f54",
+      "levels": [
+        {"mesh": "mesh/05a8fb26-f037-5120-992a-b3aaafbb7259", "distance_metres": 60.0}
+      ]
+    }
+  ],
+  "credits": [
+    {
+      "id": "ludus",
+      "title": "Village and route construction kit",
+      "attribution": "The Ludus Project",
+      "source": "https://github.com/The-Ludus-Project/Ludus",
+      "license": "MIT",
+      "redistribution": "with_notice",
+      "notice": "notices/LICENSE.txt"
+    }
+  ]
+}

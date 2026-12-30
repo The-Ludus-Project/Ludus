@@ -87,6 +87,54 @@ to `LUDUS_SDK_PREFIX`, separated by a semicolon. The project has presets for
 Linux and macOS. The macOS presets also read `LUDUS_OSX_SYSROOT` and
 `LUDUS_LIBCXX_INCLUDE`. The macOS and Windows builds have not been run.
 
+## Measure repeated vertex skinning
+
+Use the installed sample's Release build on Linux x64 with a physical Vulkan
+adapter. From the copied sample directory, with the SDK variables set as above,
+run the following commands. The Python 3.10+ driver uses a fresh temporary
+directory for each run.
+
+```bash
+cmake --preset linux-clang-release
+cmake --build --preset linux-clang-release --target character_demo
+python3 profile_skinning.py out/build/linux-clang-release/character_demo --output run-1.json
+```
+
+The executable also accepts `--profile-skinning DIRECTORY` directly. A successful
+run writes `skinning.json` there. Exit 77 means the adapter or timestamp queries
+are unavailable. Check the exit code before reading an existing report.
+
+The **A5 neutral run** holds scripted tick 300 at 960 × 720 with the full body,
+tool and floor. The single-pass control draws the lit view with its existing
+shadow map. The multipass case also renders the 1024 × 1024 directional shadow
+atlas. Both include the same final presentation pass. Holding the pose fixed
+makes the candidate shadow and the previously published lit view use the same
+vertices despite the demo's one-frame publication delay.
+
+For each case, compare A5 vertex skinning with a rigid copy posed once by
+`TrySkinVertex` before timing. At most 0.1% of pixels may differ by more than
+two 8-bit codes in any RGB channel. The benchmark reverses measurement order,
+warms up eight pairs and records 32 pairs per case. Each frame retires before
+the next sample. The report keeps the frame probe separate from the overlapping
+pass intervals and includes vertex invocations where available. Counts cover
+all draws in a pass. CPU preparation, readback and display latency are excluded.
+
+Subtract the paired frame times (raster minus baked), then subtract the single
+median from the multipass median. This estimates the additional cost of the
+skinned shadow path, including its bindings and shader variant. The rigid
+shadow uses the flat depth pipeline. The difference cannot isolate shader
+arithmetic or predict a compute speedup.
+
+For [#1715](https://github.com/The-Ludus-Project/Ludus/issues/1715), record the
+revision, OS, adapter and driver for three separate runs. Investigate compute
+when that estimate exceeds both 0.10 ms and 5% of median multipass GPU frame
+time in all three runs, with a positive paired shadow-pass delta. Treat software
+and virtual adapters as correctness checks only. For a subsequent compute trial,
+budget 16.67 ms per GPU frame at p95 and 16 MiB of additional peak vertex and
+history storage including overlapping frames. Require a repeatable 5% median
+multipass frame improvement before changing the default. The frozen control
+measures neither that storage nor moving-pose history.
+
 ## Follow one frame
 
 | File | Responsibility |
@@ -132,7 +180,39 @@ ctest --test-dir out/build/linux-clang-development -R '^character_demo' --output
 
 `character_demo_tests` checks the simulation on three builds and needs no GPU.
 `character_demo_capture` runs the scripted capture and skips when the adapter
-cannot draw skinned meshes. An SDK project has only the capture test.
+cannot draw skinned meshes. Both builds also include the CPU comparison below.
+
+## Compare animation updates
+
+Build `character_demo_qualification` in a native engine build with tests enabled.
+The installed SDK can also run it without a window, GPU or shader compiler.
+From the copied sample directory, with `LUDUS_SDK_PREFIX` set as above, run
+
+```bash
+cmake -S . -B out/qualification -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_SDK_PREFIX" -DLUDUS_CHARACTER_HEADLESS=ON
+cmake --build out/qualification --target character_demo_qualification
+ctest --test-dir out/qualification -R '^character_demo_qualification$' -V
+```
+
+Run on an idle machine with info logging enabled. Save the console output with
+the SDK revision, build flavor, processor and available CPUs. Each line reports
+nanoseconds, including the slowest range per update for parallel pose and
+palette work. Timings vary by machine and never determine test success.
+A nonzero exit signals a failed fixture, parity, history or allocation check.
+See [animation qualification](../architecture/skeletal-animation.md#native-animation-qualification)
+for the inputs and policy numbers.
+
+Scripted capture builds palettes for the requested tick and its predecessor
+to seed motion history. It logs the last skipped tick. Adjacent captures
+reuse the previous frame, including the switch between mesh levels.
+
+The interactive demo still builds every palette by default. A caller that
+knows when a character is hidden can pass `false` to `TryTick`, test the
+**current** mesh transform, then call `TryPresent` before drawing a visible
+character. During deferral, `GetPalette` returns an empty view. Never submit
+that view to the renderer. Skipping the palette keeps the motor, events,
+contacts, tool and gameplay joints current.
 
 ## Limits
 

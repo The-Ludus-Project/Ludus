@@ -815,4 +815,25 @@ float32 DecodeRasterMeshLightShadowDepth(uint32 code) noexcept
 {
     return static_cast<float32>(code) / DEPTH_CODE_MAXIMUM;
 }
+
+bool HasCompletedShadowAtlas(const DeferredShadowAtlas& atlas) noexcept
+{
+    const uint32 leadingCount = atlas.DirectionalCount + atlas.NearCount + atlas.SkyCount + atlas.LocalSkyCount;
+    return atlas.Submitted.IsCleared == true && atlas.Submitted.DrawnDirectional == leadingCount &&
+           atlas.Submitted.NextFace == atlas.Faces.GetSize();
+}
+
+bool HasDrawableShadowMaps(const DeferredShadowAtlas& atlas) noexcept
+{
+    return atlas.IsStalled == false && HasCompletedShadowAtlas(atlas) == false;
+}
+
+void CommitShadowAtlasFrame(DeferredShadowAtlas& inoutAtlas, bool hasRecordedAtlas) noexcept
+{
+    inoutAtlas.IsStalled = hasRecordedAtlas == false || inoutAtlas.Recording == inoutAtlas.Submitted;
+    if (hasRecordedAtlas == true)
+    {
+        inoutAtlas.Submitted = inoutAtlas.Recording;
+    }
+}
 } // namespace ludus::graphics::renderer::internal

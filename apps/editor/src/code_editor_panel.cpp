@@ -5,6 +5,8 @@
 #include "internal/code_editor.h"
 #include "internal/code_find_overlay.h"
 
+#include <QAction>
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -13,6 +15,7 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QString>
+#include <QStringList>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QToolButton>
@@ -21,6 +24,31 @@
 namespace ludus::editor
 {
 using namespace foundation;
+namespace
+{
+/// List the installed fixed-pitch families when the menu opens, so opening a source never waits for the font database.
+void PopulateFontMenu(QMenu* menu, CodeEditor* editor)
+{
+    menu->clear();
+    QActionGroup* families = new QActionGroup(menu);
+    QObject::connect(menu, &QMenu::aboutToHide, families, &QObject::deleteLater);
+    const auto addFamily = [menu, editor, families](const QString& label, const QString& family) {
+        // An ampersand in a family name is text, not a mnemonic.
+        QAction* action = menu->addAction(QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        action->setData(family);
+        action->setCheckable(true);
+        action->setChecked(editor->GetFontFamily() == family);
+        families->addAction(action);
+        QObject::connect(action, &QAction::triggered, editor, [editor, family]() { editor->SetFontFamily(family); });
+    };
+    addFamily(QStringLiteral("System Monospace"), {});
+    menu->addSeparator();
+    for (const QString& family : CodeEditor::GetFixedPitchFontFamilies())
+    {
+        addFamily(family, family);
+    }
+}
+} // namespace
 
 CodeEditorPanel::CodeEditorPanel(CodeEditor* editor, CodeDocumentController* controllerOrNull, QWidget* parentOrNull)
     : QWidget(parentOrNull)
@@ -40,6 +68,16 @@ CodeEditorPanel::CodeEditorPanel(CodeEditor* editor, CodeDocumentController* con
     commandMenu->addActions(editor->actions());
     commands->setMenu(commandMenu);
     tools->addWidget(commands);
+    QToolButton* textFont = new QToolButton(this);
+    textFont->setText(QStringLiteral("Font"));
+    textFont->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    textFont->setObjectName(QStringLiteral("codeEditorFont"));
+    textFont->setAccessibleName(QStringLiteral("Editor text font"));
+    textFont->setPopupMode(QToolButton::InstantPopup);
+    QMenu* fontMenu = new QMenu(textFont);
+    connect(fontMenu, &QMenu::aboutToShow, editor, [fontMenu, editor]() { PopulateFontMenu(fontMenu, editor); });
+    textFont->setMenu(fontMenu);
+    tools->addWidget(textFont);
     QSpinBox* textSize = new QSpinBox(this);
     textSize->setObjectName(QStringLiteral("codeEditorTextSize"));
     textSize->setAccessibleName(QStringLiteral("Editor text size in points"));
@@ -92,10 +130,13 @@ CodeEditorPanel::CodeEditorPanel(CodeEditor* editor, CodeDocumentController* con
     connect(diagnostics, &QPushButton::clicked, editor, [editor]() { editor->GoToDiagnostic(); });
     updateDiagnostics();
     tools->addWidget(diagnostics);
-    const auto updatePresentation = [editor, textSize, wrap, guides]() {
+    const auto updatePresentation = [editor, textFont, textSize, wrap, guides]() {
         const QSignalBlocker sizeBlocker(textSize);
         const QSignalBlocker wrapBlocker(wrap);
         const QSignalBlocker guidesBlocker(guides);
+        const QString family = editor->GetFontFamily();
+        textFont->setToolTip(QStringLiteral("Text font: %1. Lists installed fixed-width fonts.")
+                                 .arg(family.isEmpty() == true ? QStringLiteral("System Monospace") : family));
         textSize->setValue(editor->font().pointSize());
         wrap->setChecked(editor->lineWrapMode() == QPlainTextEdit::WidgetWidth);
         guides->setChecked(editor->property("indentGuidesVisible").toBool());

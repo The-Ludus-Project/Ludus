@@ -357,6 +357,42 @@ TEST_CASE("Version-1 Worlds keep opening, editing and saving as version 1", "[ed
         CHECK(entity.contains(QStringLiteral("label")) == false);
     }
 }
+TEST_CASE("Entities that share a name read as different choices in both document versions", "[editor][world][identity]")
+{
+    for (const bool hasUuidRecords : {true, false})
+    {
+        INFO(hasUuidRecords);
+        QTemporaryDir directory;
+        const QString path =
+            WriteStarterProject(directory, hasUuidRecords == true ? StarterVersion2() : StarterVersion1());
+        WorldWorkspace view;
+        view.SetProject(directory.path(), 1);
+        REQUIRE(view.Open(path));
+        QAction* addOrNull = view.findChild<QAction*>(QStringLiteral("worldAdd"));
+        REQUIRE(addOrNull != nullptr);
+        addOrNull->trigger();
+        const QString first = view.GetSelectedEntity();
+        addOrNull->trigger();
+        const QString second = view.GetSelectedEntity();
+        REQUIRE(first != second);
+        Select(view, hasUuidRecords == true ? QLatin1String(STARTER_TARGET) : QStringLiteral("starter.target"));
+        const QComboBox* referenceOrNull = view.findChild<QComboBox*>(QStringLiteral("worldField:behavior/target"));
+        REQUIRE(referenceOrNull != nullptr);
+        for (const QString& key : {first, second})
+        {
+            const ludus::foundation::int32 row = referenceOrNull->findData(key);
+            REQUIRE(row >= 0);
+            const QString label = view.Document().GetEntityLabel(view.Document().Entity(key));
+            CHECK(referenceOrNull->itemText(row) == QStringLiteral("Entity (%1)").arg(label));
+        }
+        // An unnamed entity shows its label instead of an empty row.
+        QJsonObject unnamed = view.Document().Entity(first);
+        unnamed.insert(QStringLiteral("name"), QString{});
+        CHECK(view.Document().GetEntityChoiceNames({unnamed}) == QStringList{view.Document().GetEntityLabel(unnamed)});
+        // A name nothing else has stands alone.
+        CHECK(referenceOrNull->currentText().contains(QLatin1Char('(')) == false);
+    }
+}
 TEST_CASE("World workspace saves version-2 and version-1 documents in their own versions", "[editor][world][identity]")
 {
     for (const bool hasUuidRecords : {true, false})

@@ -82,6 +82,12 @@ public:
     [[nodiscard]] TerrainStreamStatus TryBegin(foundation::BorrowedView<const foundation::uint8> manifestBytes,
                                                TerrainDemand demand,
                                                foundation::uint64& outGeneration) noexcept;
+    /// Borrow the validated candidate layout until cancel, commit or another accepted demand.
+    /// Null when there is no outstanding request.
+    [[nodiscard]] LUDUS_INLINE const content::terrain::TerrainRevisionLayout* GetPendingLayoutOrNull() const noexcept
+    {
+        return mPending.IsEmpty() == true ? nullptr : &mPending.GetLayout();
+    }
     /// Pending writes the next exact read. Success means all requested data is prepared.
     [[nodiscard]] TerrainStreamStatus GetNext(TerrainPageRequest& outRequest) const noexcept;
     /// Consume one outstanding range. A failed read can be retried or cancelled. Bytes are never retained.

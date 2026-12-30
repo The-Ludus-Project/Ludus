@@ -36,7 +36,27 @@ async function shot(page, name) {
   const offset = (Math.floor(png.height / 2) * png.width + Math.floor(png.width / 2)) * 4;
   return {png, pixel: [...png.data.slice(offset, offset + 3)]};
 }
+// The whole canvas stays on the page when the controls and instructions wrap in a narrow window.
+async function checkLayout(sample) {
+  const page = await browser.newPage();
+  // Layout does not need the game; without it the check takes no GPU time.
+  await page.route('**/game.js', route => route.abort());
+  await page.goto(`http://127.0.0.1:${server.address().port}/players/${sample}/index.html`, {waitUntil: 'load', timeout: 60000});
+  await page.evaluate(() => { document.getElementById('pause').hidden = false; });
+  for (const [width, height] of [[320, 568], [375, 667], [640, 720], [1000, 760]]) {
+    await page.setViewportSize({width, height});
+    const layout = await page.evaluate(() => ({
+      hidden: document.documentElement.scrollHeight - innerHeight,
+      canvas: document.getElementById('canvas').getBoundingClientRect().height,
+    }));
+    assert.ok(layout.hidden <= 0, `${sample} hides ${layout.hidden} px at ${width}x${height}`);
+    assert.ok(layout.canvas >= height / 2, `${sample} canvas is only ${layout.canvas} px tall at ${width}x${height}`);
+  }
+  await page.close();
+  console.log('PASS', sample, 'layout');
+}
 try {
+  for (const sample of samples) await checkLayout(sample);
   for (const sample of samples) for (const backend of ['auto', 'webgl']) {
     // Cornell's direct-light shader is deliberately expensive. Keep software
     // GPU qualification bounded while still checking the actual lit scene.

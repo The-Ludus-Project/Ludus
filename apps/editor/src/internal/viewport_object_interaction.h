@@ -109,6 +109,8 @@ public:
     /// @param climate The Environment tool's draft climate member.
     /// @param windLinesWorld Solid polylines of the climate's wind, in World metres (WorldWindPreview::LinesWorld).
     void SetClimateOverlay(const QJsonValue& climate, const QList<QList<foundation::math::Vector3>>& windLinesWorld);
+    /// Presentation only. An empty list removes the secondary view's frustum.
+    void SetCameraFrustum(const QList<QList<foundation::math::Vector3>>& linesWorld);
     /// Draw the World's named map areas as dashed outlines on the World ground plane (Y = 0), beside any climate
     /// outlines. An empty list removes them.
     /// @param boundsPlan Area bounds in plan metres: x is World X and y is World Z (internal/world_map.h).
@@ -192,7 +194,7 @@ public:
     void SetTerrainPointDragging(bool isDraggingPoint);
     void SetTool(Tool tool);
     void SetStrip(const QJsonObject& screen, const StripSelection& selection, const ScreenGuides& guides);
-    [[nodiscard]] bool NudgeStrip(foundation::int32 key);
+    [[nodiscard]] bool NudgeStrip(foundation::int32 key, bool shouldResize = false);
     /// Project and pick eligible authored lights by stable identity while assigning a World rule.
     void SetLightPickTargets(const QHash<foundation::uint64, QString>& targets);
     [[nodiscard]] LUDUS_INLINE Tool GetTool() const noexcept
@@ -469,6 +471,7 @@ private:
         foundation::float32 MaximumZ = 0;
         bool operator==(const ClimateOutline&) const = default;
     };
+    QList<QList<foundation::math::Vector3>> mCameraFrustum;
     QList<ClimateOutline> mClimateOutlines;
     QList<QList<foundation::math::Vector3>> mClimateWindLinesWorld;
     /// The World Map's named areas, drawn like climate outlines.

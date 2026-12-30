@@ -1,6 +1,7 @@
 """Document ownership, closed metadata and all-or-none edits."""
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -99,7 +100,6 @@ class PlayDocumentsTests(unittest.TestCase):
         self.assertTrue(doc.dirty)
         doc.discard()
         self.assertFalse(doc.dirty)
-        self.assertFalse(doc.can_undo)
         self.assertFalse(doc.can_redo)
         doc.apply([self.edit()], expected_digest=documents.digest(doc.encoded()))
         doc.save()
@@ -108,6 +108,55 @@ class PlayDocumentsTests(unittest.TestCase):
         self.assertTrue(doc.undo())
         self.assertTrue(doc.dirty)
         self.assertEqual(json.loads(self.path.read_bytes())["objects"][0]["properties"][0]["value"], 2)
+
+    def test_undo_restores_a_discarded_draft_and_its_earlier_edits(self):
+        doc = documents.TuningDocument(self.path)
+        original = self.path.read_bytes()
+        for value in (2.0, 3.0):
+            doc.apply([self.edit(value)], expected_digest=documents.digest(doc.encoded()))
+        draft = doc.encoded()
+        doc.discard()
+        self.assertFalse(doc.dirty)
+        self.assertTrue(doc.can_undo)
+        self.assertTrue(doc.undo())
+        self.assertEqual(doc.encoded(), draft)
+        self.assertTrue(doc.undo())
+        self.assertEqual(doc.draft["objects"][0]["properties"][0]["value"], 2.0)
+        self.assertTrue(doc.redo())
+        self.assertTrue(doc.redo())
+        self.assertFalse(doc.dirty)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_discard_of_a_clean_document_keeps_its_history(self):
+        doc = documents.TuningDocument(self.path)
+        doc.apply([self.edit()], expected_digest=documents.digest(doc.encoded()))
+        self.assertTrue(doc.undo())
+        doc.discard()
+        self.assertFalse(doc.can_undo)
+        self.assertTrue(doc.can_redo)
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX pipes")
+    def test_the_editor_can_undo_a_discard_command(self):
+        import play_tool
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        self.addCleanup(os.close, write_fd)
+        supervisor = play_tool.PlaySupervisor(None, read_fd, write_fd)
+        doc = supervisor.tuning_document = documents.TuningDocument(self.path)
+
+        def send(number, **command):
+            request = f"{number:016x}"
+            supervisor.command({"protocol": 1, "type": "command", "epoch": supervisor.epoch,
+                                "request": request, "command": command})
+            return supervisor.pending[request]["result"]
+
+        applied = send(1, command="ApplyToDocument", expected_digest=documents.digest(doc.encoded()),
+                       edits=[self.edit()])
+        discarded = send(2, command="DiscardDocument")
+        self.assertEqual((discarded["status"], discarded["document_dirty"], discarded["can_undo"]), ("Ok", False, True))
+        restored = send(3, command="UndoDocument")
+        self.assertEqual((restored["status"], restored["document_dirty"]), ("Ok", True))
+        self.assertEqual(restored["document_digest"], applied["document_digest"])
 
     def test_stale_revision_rejected_batch_and_external_save_conflict(self):
         doc = documents.TuningDocument(self.path)

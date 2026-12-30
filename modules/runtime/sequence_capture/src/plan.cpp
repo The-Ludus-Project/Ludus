@@ -262,6 +262,47 @@ TryGetSequenceCaptureFrame(const SequenceCapturePlan& plan, uint64 ordinal, Sequ
     return SequenceCaptureStatus::Success;
 }
 
+SequenceCaptureStatus TrySelectSequenceProof(const SequenceCapturePlan& plan,
+                                             foundation::Array<uint64>& outOrdinals) noexcept
+{
+    if (plan.IsPrepared() == false)
+    {
+        return SequenceCaptureStatus::InvalidArgument;
+    }
+    const uint64 first = plan.GetFirstOrdinal();
+    const uint64 end = plan.GetEndOrdinal();
+    uint64 cut = end;
+    usize interval = 0;
+    for (uint64 ordinal = first; ordinal < end; ++ordinal)
+    {
+        SequenceCaptureFrame frame;
+        const SequenceCaptureStatus sampled = TryGetSequenceCaptureFrame(plan, ordinal, frame);
+        if (sampled != SequenceCaptureStatus::Success)
+        {
+            return sampled;
+        }
+        if (ordinal != first && interval != frame.CameraIntervalIndex)
+        {
+            cut = ordinal;
+            break;
+        }
+        interval = frame.CameraIntervalIndex;
+    }
+    foundation::Array<uint64> proof;
+    for (uint64 ordinal = first; ordinal < end; ++ordinal)
+    {
+        const bool isNeighbor = cut < end && (ordinal < cut ? cut - ordinal <= 2 : ordinal - cut <= 1);
+        if ((ordinal == first || ordinal == first + plan.GetFrameCount() / 2 || ordinal == end - 1 ||
+             isNeighbor == true) &&
+            proof.TryAdd(ordinal) == false)
+        {
+            return SequenceCaptureStatus::OutOfMemory;
+        }
+    }
+    outOrdinals = foundation::Move(proof);
+    return SequenceCaptureStatus::Success;
+}
+
 SequenceCaptureStatus
 TryExtractSequenceCaptureOverrides(const SequenceCapturePlan& plan,
                                    uint64 ordinal,

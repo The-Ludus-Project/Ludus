@@ -1,5 +1,6 @@
 #include "internal/render_target_reader.h"
 
+#include <ludus/foundation/base/core.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
@@ -23,6 +24,8 @@ constexpr usize STREAM_COUNT = 1;
 constexpr usize ATTRIBUTE_COUNT = 1;
 constexpr float32 FULLSCREEN_EXTENT = 3.0F;
 constexpr usize PACKED_TEXEL_BYTES = 4;
+/// Uses of the packing pass: its vertices, indices, sampled source and written snapshot.
+constexpr usize PACKING_USE_COUNT = 4;
 /// The LUSL compiler assigns the pack shader's slot and input location in declaration order
 /// (apps/editor/shaders/texture_depth_pack.lusl); the host binds by the generated names.
 namespace depth_pack = shaders::editor_texture_depth_pack;
@@ -79,8 +82,16 @@ RenderTargetReadStatus RenderTargetReader::Begin(rhi::DeviceHandle device,
 
     if (isDepth == true)
     {
-        if (preparePacking(width, height) == false || encodePacking(surface, texture) == false)
+        if (preparePacking(width, height) == false || buildPackingGraph(texture) == false)
         {
+            Cancel();
+            return RenderTargetReadStatus::Failed;
+        }
+        mSurface = surface;
+        const rhi::RasterStatus submitted = submitPacking();
+        if (submitted != rhi::RasterStatus::Ready && submitted != rhi::RasterStatus::Pending)
+        {
+            Cancel();
             return RenderTargetReadStatus::Failed;
         }
     }
@@ -125,9 +136,8 @@ RenderTargetReadStatus RenderTargetReader::Poll(bool shouldRequestBands) noexcep
     }
     if (mIsSnapshotPending == true)
     {
-        const rhi::RasterStatus captured = mEncoding == TexelEncoding::Depth32Float
-                                               ? rhi::GetStatus(mDevice, mPackingProducer)
-                                               : rhi::GetStatus(mDevice, mSnapshotCopy);
+        const rhi::RasterStatus captured =
+            mEncoding == TexelEncoding::Depth32Float ? pollPacking() : rhi::GetStatus(mDevice, mSnapshotCopy);
         if (captured == rhi::RasterStatus::Pending)
         {
             ++mPendingPolls;
@@ -163,14 +173,15 @@ RenderTargetReadStatus RenderTargetReader::Poll(bool shouldRequestBands) noexcep
     texture.Height = mRegion.Height;
     // Packed depth bytes are already the little-endian binary32 words InspectedTexture stores.
     const usize rowBytes = static_cast<usize>(mRegion.Width) * PACKED_TEXEL_BYTES;
-    texture.Bytes.resize(static_cast<qsizetype>(rowBytes * mRegion.Height));
+    const usize textureBytes = rowBytes * mRegion.Height;
+    texture.Bytes.resize(static_cast<qsizetype>(textureBytes));
     for (uint32 y = 0; y < mRegion.Height; ++y)
     {
         std::memcpy(texture.Bytes.data() + static_cast<qsizetype>(rowBytes * y),
                     image.constScanLine(static_cast<int32>(y)),
                     rowBytes);
     }
-    mTexture = texture;
+    mTexture = Move(texture);
     mIsComplete = true;
     return RenderTargetReadStatus::Complete;
 }
@@ -195,9 +206,11 @@ void RenderTargetReader::Cancel() noexcept
     {
         static_cast<void>(rhi::Release(mDevice, mSnapshotCopy));
         mSnapshotCopy = {};
+        releasePackingInputs();
         DestroyHandle(mDevice, mSnapshot);
     }
     mPackingProducer = {};
+    mIsPackingSubmitted = false;
     mIsSnapshotPending = false;
     mIsBorrowingSource = false;
     mSnapshotWidth = 0;
@@ -286,42 +299,111 @@ bool RenderTargetReader::preparePacking(uint32 width, uint32 height) noexcept
     return true;
 }
 
-bool RenderTargetReader::encodePacking(rhi::SurfaceHandle surface, rhi::TextureHandle texture) noexcept
+bool RenderTargetReader::buildPackingGraph(rhi::TextureHandle texture) noexcept
 {
-    rhi::TextureViewHandle depth;
-    if (rhi::CreateTextureView(mDevice, texture, { .Aspect = rhi::TextureAspect::Depth }, depth) !=
+    if (rhi::CreateTextureView(mDevice, texture, { .Aspect = rhi::TextureAspect::Depth }, mPackingSource) !=
         rhi::RasterStatus::Ready)
     {
         return false;
     }
-    const rhi::RasterBindingResource resource{ .Binding = depth_pack::slots::DEPTH_IMAGE, .Texture = depth };
-    rhi::BindingSetHandle set;
-    if (rhi::CreateBindingSet(mDevice, mLayout, {&resource, 1}, set) != rhi::RasterStatus::Ready)
+    const rhi::RasterBindingResource resource{ .Binding = depth_pack::slots::DEPTH_IMAGE, .Texture = mPackingSource };
+    if (rhi::CreateBindingSet(mDevice, mLayout, {&resource, 1}, mPackingBinding) != rhi::RasterStatus::Ready)
     {
-        DestroyHandle(mDevice, depth);
+        return false;
+    }
+    rhi::RasterTextureState sourceState;
+    rhi::RasterTextureState snapshotState;
+    rhi::GraphVersion vertices;
+    rhi::GraphVersion indices;
+    rhi::GraphVersion source;
+    rhi::GraphVersion snapshot;
+    rhi::GraphVersion packed;
+    if (rhi::GetTextureState(mDevice, texture, sourceState) != rhi::RasterStatus::Ready ||
+        rhi::GetTextureState(mDevice, mSnapshot, snapshotState) != rhi::RasterStatus::Ready ||
+        rhi::CreateOrderedGraph(mDevice, mPackingGraph) != rhi::RasterStatus::Ready ||
+        rhi::ImportGraphBuffer(mDevice, mPackingGraph, mVertices, vertices) != rhi::RasterStatus::Ready ||
+        rhi::ImportGraphBuffer(mDevice, mPackingGraph, mIndices, indices) != rhi::RasterStatus::Ready ||
+        rhi::ImportGraphTexture(mDevice,
+                                mPackingGraph,
+                                texture,
+                                sourceState,
+                                rhi::RasterTextureUse::SampledFragment,
+                                source) != rhi::RasterStatus::Ready ||
+        rhi::ImportGraphTexture(mDevice,
+                                mPackingGraph,
+                                mSnapshot,
+                                snapshotState,
+                                rhi::RasterTextureUse::SampledFragment,
+                                snapshot) != rhi::RasterStatus::Ready ||
+        rhi::NextGraphVersion(mDevice, mPackingGraph, snapshot, packed) != rhi::RasterStatus::Ready)
+    {
         return false;
     }
     const rhi::RasterVertexSlice slice{mVertices, 0, sizeof(math::Vector4) * VERTEX_COUNT};
     rhi::RasterDraw drawing;
     drawing.Pipeline = mPipeline;
-    drawing.Bindings = set;
+    drawing.Bindings = mPackingBinding;
     drawing.Vertices = {&slice, 1};
     drawing.Indices = mIndices;
     drawing.IndexCount = VERTEX_COUNT;
     drawing.VertexCount = VERTEX_COUNT;
-    rhi::RasterPassDescription pass;
-    pass.Color = mSnapshot;
-    bool isEncoded = rhi::BeginFrame(mDevice, surface) == rhi::DeviceStatus::Ready;
-    if (isEncoded == true)
+    const StaticArray<rhi::GraphUse, PACKING_USE_COUNT> uses{{
+        { .Resource = vertices, .Access = rhi::GraphAccessMode::Vertex, .Size = sizeof(math::Vector4) * VERTEX_COUNT },
+        { .Resource = indices, .Access = rhi::GraphAccessMode::Index, .Size = sizeof(uint32) * VERTEX_COUNT },
+        { .Resource = source, .Access = rhi::GraphAccessMode::Sampled, .Visibility = rhi::RasterVisibility::Fragment },
+        { .Resource = packed, .Access = rhi::GraphAccessMode::ColorWrite },
+    }};
+    const rhi::GraphPassDescription pass
     {
-        isEncoded = rhi::BeginRasterPass(mDevice, pass) == rhi::RasterStatus::Ready &&
-                    rhi::DrawIndexed(mDevice, drawing) == rhi::RasterStatus::Ready;
-        // The frame always closes, even after a rejected draw; nothing waits for its completion.
-        isEncoded = rhi::EndFrame(mDevice, mPackingProducer) == rhi::RasterStatus::Ready && isEncoded == true;
+        .Name = "Editor depth readback pack",
+        .Attachment = { .Color = mSnapshot },
+        .Uses = uses.GetData(),
+        .UseCount = uses.GetSize(),
+        .Draws = &drawing,
+        .DrawCount = 1,
+    };
+    rhi::GraphReport report;
+    return rhi::AddGraphPass(mDevice, mPackingGraph, pass) == rhi::RasterStatus::Ready &&
+           rhi::AddGraphRoot(mDevice, mPackingGraph, packed, rhi::GraphRoot::Readback) == rhi::RasterStatus::Ready &&
+           rhi::CompileOrderedGraph(mDevice, mPackingGraph, report) == rhi::RasterStatus::Ready;
+}
+
+rhi::RasterStatus RenderTargetReader::submitPacking() noexcept
+{
+    // Ordered execution reserves the submission before it opens a frame, so a refusal leaves no open frame on the
+    // shared device. The compiled graph is kept and a later poll submits it.
+    const rhi::RasterStatus submitted = rhi::ExecuteOrderedGraph(mDevice, mSurface, mPackingGraph, mPackingProducer);
+    if (submitted == rhi::RasterStatus::NotReady || submitted == rhi::RasterStatus::CapacityExceeded)
+    {
+        return rhi::RasterStatus::Pending;
     }
-    // Submitted frames retain their bindings until GPU completion.
-    DestroyHandle(mDevice, set);
-    DestroyHandle(mDevice, depth);
-    return isEncoded;
+    if (submitted == rhi::RasterStatus::Ready)
+    {
+        mIsPackingSubmitted = true;
+        // Submitted frames retain their bindings until GPU completion.
+        releasePackingInputs();
+    }
+    return submitted;
+}
+
+rhi::RasterStatus RenderTargetReader::pollPacking() noexcept
+{
+    if (mIsPackingSubmitted == false)
+    {
+        const rhi::RasterStatus submitted = submitPacking();
+        if (submitted != rhi::RasterStatus::Ready)
+        {
+            return submitted;
+        }
+    }
+    return rhi::GetStatus(mDevice, mPackingProducer);
+}
+
+void RenderTargetReader::releasePackingInputs() noexcept
+{
+    static_cast<void>(rhi::DiscardOrderedGraph(mDevice, mPackingGraph));
+    mPackingGraph = {};
+    DestroyHandle(mDevice, mPackingBinding);
+    DestroyHandle(mDevice, mPackingSource);
 }
 } // namespace ludus::editor

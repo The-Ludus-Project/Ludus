@@ -8,6 +8,7 @@
 #include "renderer_terrain_static.h"
 #include "terrain_motion_precision.h"
 #include "terrain_static_scenes.h"
+#include "terrain_test_device.h"
 #include "terrain_test_fixtures.h"
 #include <ludus/graphics/renderer/renderer.hpp>
 
@@ -43,46 +44,6 @@ constexpr usize CHANNELS = SCENE_CHANNELS;
 constexpr uint32 LAGAZUOI_PATCH_CELLS = 15;
 constexpr usize LAGAZUOI_PATCHES = 16;
 constexpr usize LAGAZUOI_PAGES = 4;
-
-struct DeviceOwner final
-{
-    rhi::DeviceHandle Device;
-    rhi::SurfaceHandle Surface;
-    bool IsReady = false;
-
-    DeviceOwner()
-    {
-        rhi::Shutdown();
-        rhi::DeviceDescription description;
-        description.Required.PortableRaster = true;
-        description.EnableGpuTiming = true;
-        rhi::StartupInfo failure;
-        const rhi::DeviceStatus status =
-            rhi::CreateDevice({}, { .Width = WIDTH, .Height = HEIGHT }, description, Device, Surface, &failure);
-        if (status != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
-        {
-            return;
-        }
-        REQUIRE(status == rhi::DeviceStatus::Ready);
-        IsReady = true;
-    }
-    ~DeviceOwner()
-    {
-        rhi::Shutdown();
-    }
-    DeviceOwner(const DeviceOwner&) = delete;
-    DeviceOwner& operator=(const DeviceOwner&) = delete;
-};
-
-/// Skip with the ledger capability tag when the host exposes no adapter with the portable raster profile.
-#define REQUIRE_PORTABLE_RASTER(owner)                                                                                 \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if ((owner).IsReady == false)                                                                                  \
-        {                                                                                                              \
-            SKIP("[capability-unavailable:portable-raster] no adapter with the portable raster profile");              \
-        }                                                                                                              \
-    } while (false)
 
 template <typename Handle>
 void WaitReady(rhi::DeviceHandle device, Handle handle, rhi::RasterStatus status)
@@ -147,6 +108,15 @@ void CreateRenderer(rhi::DeviceHandle device, TerrainStaticRenderer& outRenderer
     REQUIRE(outRenderer.TryCreate(device, description) == TerrainRenderStatus::Success);
 }
 
+/// How a frame records the published cut.
+enum class Recording : uint8
+{
+    /// TerrainStaticRenderer::Record.
+    Grouped,
+    /// One direct draw per patch, the reference for grouped draws.
+    Patches,
+};
+
 /// Draw the loaded revision into a cleared offscreen attachment and read it back top-row first.
 Array<uint8> RenderAndReadExtent(const DeviceOwner& owner,
                                  const TerrainStaticRenderer& renderer,
@@ -154,7 +124,8 @@ Array<uint8> RenderAndReadExtent(const DeviceOwner& owner,
                                  uint32 height,
                                  const TerrainCutReplay* replayOrNull = nullptr,
                                  float32 clearDepth = 0,
-                                 bool shouldMeasure = false)
+                                 bool shouldMeasure = false,
+                                 Recording recording = Recording::Grouped)
 {
     const usize rowBytes = usize{width} * CHANNELS;
     const usize imageBytes = rowBytes * height;
@@ -170,8 +141,10 @@ Array<uint8> RenderAndReadExtent(const DeviceOwner& owner,
     pass.ClearDepth = clearDepth;
     REQUIRE(rhi::BeginRasterPass(owner.Device, pass) == rhi::RasterStatus::Ready);
     const uint64 start = timing::NowTicks();
-    const TerrainRenderStatus recorded =
-        replayOrNull == nullptr ? renderer.Record(owner.Device) : replayOrNull->Record(owner.Device, renderer);
+    const TerrainRenderStatus recorded = replayOrNull != nullptr ? replayOrNull->Record(owner.Device, renderer)
+                                         : recording == Recording::Patches
+                                             ? TerrainCutReplay::RecordPatches(owner.Device, renderer)
+                                             : renderer.Record(owner.Device);
     const uint64 recordTicks = timing::NowTicks() - start;
     REQUIRE(recorded == TerrainRenderStatus::Success);
     REQUIRE(rhi::EndFrame(owner.Device) == rhi::DeviceStatus::Ready);
@@ -190,7 +163,7 @@ Array<uint8> RenderAndReadExtent(const DeviceOwner& owner,
         rhi::GpuTiming gpu;
         const bool hasTiming = isArmed == true && rhi::GetGpuTiming(owner.Device, gpu) == rhi::RasterStatus::Ready &&
                                gpu.State == rhi::GpuTimingState::Available;
-        UNSCOPED_INFO("packets=" << (replayOrNull == nullptr ? renderer.GetStatistics().Patches : 1) << " record_ns="
+        UNSCOPED_INFO("packets=" << (replayOrNull == nullptr ? renderer.GetStatistics().Draws : 1) << " record_ns="
                                  << recordTicks << " gpu_ns=" << (hasTiming == true ? gpu.DurationNanoseconds : -1));
     }
     return pixels;
@@ -348,6 +321,161 @@ TEST_CASE("Static terrain draws the cooked Lagazuoi crop like a CPU ray cast", "
     CHECK(CompareLagazuoiImage(republished.AsView(), classes.AsView()).Mismatches == 0);
 
     renderer.Destroy(owner.Device);
+    for (SolidTexture& texture : textures)
+    {
+        DestroySolidTexture(owner.Device, texture);
+    }
+}
+
+TEST_CASE("Grouped terrain draws match one draw per patch", "[terrain][t3][gpu]")
+{
+    DeviceOwner owner;
+    REQUIRE_PORTABLE_RASTER(owner);
+    rhi::DeviceInfo device;
+    REQUIRE(rhi::GetDeviceInfo(owner.Device, device) == rhi::DeviceStatus::Ready);
+    const usize maximumCommands =
+        device.Profile.Indirect.HasDrawOffsets == true ? device.Profile.Indirect.MaxCommandsPerDraw : 0;
+    constexpr usize MATERIALS = 2;
+    constexpr usize GROUPS = LAGAZUOI_PAGES * MATERIALS;
+    /// Indices above which a patch keeps its own draw on a device without indirect draw offsets.
+    constexpr usize MERGED_INDICES = 256;
+    constexpr usize TRIANGLE_INDICES = 3;
+    /// How the patches of a layout merge on such a device.
+    enum class Merging : uint8
+    {
+        Every,
+        Some,
+        None,
+    };
+    struct Layout final
+    {
+        uint32 CellsPerPatch;
+        bool ShouldSelectDetail;
+        Merging Merged;
+    };
+    constexpr StaticArray<Layout, 5> LAYOUTS{{
+        {2, false, Merging::Every}, // 900 patches: several command draws per group.
+        {2, true, Merging::Every},
+        {10, true, Merging::Some},  // 36 patches of up to 600 indices.
+        {30, false, Merging::None}, // Four patches of 5,400 indices.
+        {6, false, Merging::Every}, // 100 patches.
+    }};
+    StaticArray<SolidTexture, MATERIALS> textures{};
+    StaticArray<TerrainMaterialTexture, MATERIALS> materials{};
+    TerrainScene scene;
+    REQUIRE(TryBuildLagazuoiScene(scene) == true);
+    CreateMaterials(owner.Device, BLEND_MATERIAL_COLORS, BLEND_MATERIAL_IDS, scene.RepeatMetres, textures, materials);
+    // The first pass uses the device's own path, the second the path of a device without indirect draw offsets.
+    for (const bool shouldMerge : {false, true})
+    {
+        RendererOwner rendererOwner(owner.Device);
+        TerrainStaticRenderer& renderer = rendererOwner.Renderer;
+        CreateRenderer(owner.Device, renderer);
+        const bool isMerged = shouldMerge == true || maximumCommands == 0;
+        if (shouldMerge == true)
+        {
+            TerrainCutReplay::DisableCommands(renderer);
+        }
+        for (const Layout& layout : LAYOUTS)
+        {
+            CAPTURE(shouldMerge, layout.CellsPerPatch, layout.ShouldSelectDetail);
+            TerrainPatchMeshLayout mesh = scene.Mesh;
+            mesh.CellsPerPatch = layout.CellsPerPatch;
+            TerrainPatchGrid grid;
+            REQUIRE(TryGetTerrainPatchGrid(scene.Fixture.Manifest.GetLayout(), mesh, grid) ==
+                    TerrainRenderStatus::Success);
+            const usize patches = usize{grid.PatchesX} * grid.PatchesZ;
+            content_terrain::TerrainMaterialWeights solid;
+            solid.Channels[0] = content_terrain::TERRAIN_MATERIAL_WEIGHT_ONE;
+            Array<content_terrain::TerrainPatchPalette> palettes;
+            Array<content_terrain::TerrainMaterialWeights> weights;
+            REQUIRE(palettes.TryResize(patches) == true);
+            REQUIRE(weights.TryResize(patches * grid.VerticesPerPatch, solid) == true);
+            for (usize patch = 0; patch < patches; ++patch)
+            {
+                // A checkerboard interleaves the two palettes of each page.
+                palettes[patch].MaterialIds[0] =
+                    BLEND_MATERIAL_IDS[(patch / grid.PatchesX + patch % grid.PatchesX) % MATERIALS];
+                palettes[patch].Count = 1;
+            }
+            REQUIRE(renderer.TryLoadRevision(owner.Device,
+                                             {
+                                                 .ManifestBytes = scene.Fixture.Revision.GetManifestBytes(),
+                                                 .PagePackBytes = scene.Fixture.Revision.GetPagePackBytes(),
+                                                 .Anchor = scene.Anchor,
+                                                 .Mesh = mesh,
+                                                 .Materials = materials,
+                                                 .Palettes = palettes.AsView(),
+                                                 .SampleWeights = weights.AsView(),
+                                                 .ShouldSelectDetail = layout.ShouldSelectDetail,
+                                             }) == TerrainRenderStatus::Success);
+            // The second view tightens the error target, so a detail cut changes over the same revision.
+            for (const float64 refinePixels : {8.0, 1.0})
+            {
+                CAPTURE(refinePixels);
+                REQUIRE(renderer.TrySetView(owner.Device,
+                                            {
+                                                .AnchorToClip = scene.AnchorToClip,
+                                                .SunDirectionWorld = {0.6F, 0.8F, 0},
+                                                .SunColor = {0.7F, 0.7F, 0.7F},
+                                                .AmbientColor = {0.2F, 0.2F, 0.2F},
+                                                .Lod =
+                                                {
+                                                    .HeightPixels = SCENE_HEIGHT,
+                                                    .RefinePixels = refinePixels,
+                                                    .MergePixels = refinePixels / 2,
+                                                },
+                                            }) == TerrainRenderStatus::Success);
+                PollUntilReady(owner.Device, renderer);
+                const TerrainRenderStatistics& statistics = renderer.GetStatistics();
+                REQUIRE(statistics.Patches != 0);
+                if (layout.ShouldSelectDetail == false)
+                {
+                    CHECK(statistics.Patches == patches);
+                }
+                if (isMerged == false)
+                {
+                    CHECK(statistics.Draws <= GROUPS + statistics.Patches / maximumCommands);
+                    CHECK(statistics.DrawBytes == statistics.Patches * sizeof(rhi::IndexedIndirectArguments));
+                }
+                else if (layout.Merged == Merging::None)
+                {
+                    CHECK(statistics.Draws == statistics.Patches);
+                    CHECK(statistics.DrawBytes == 0);
+                }
+                else if (layout.Merged == Merging::Some)
+                {
+                    const usize indices = statistics.Triangles * TRIANGLE_INDICES;
+                    CHECK(statistics.Draws <= GROUPS + indices / MERGED_INDICES);
+                    CHECK(statistics.DrawBytes <= indices * sizeof(uint32));
+                }
+                else
+                {
+                    // The draws depend on pages and palettes, not on how many patches cover them.
+                    CHECK(statistics.Draws <= GROUPS);
+                    CHECK(statistics.DrawBytes == statistics.Triangles * TRIANGLE_INDICES * sizeof(uint32));
+                }
+                const Array<uint8> grouped = RenderAndRead(owner, renderer);
+                const Array<uint8> reference =
+                    RenderAndReadExtent(owner, renderer, WIDTH, HEIGHT, nullptr, 0, false, Recording::Patches);
+                CHECK(std::memcmp(grouped.GetData(), reference.GetData(), SCENE_IMAGE_BYTES) == 0);
+                usize covered = 0;
+                for (usize pixel = 0; pixel < SCENE_IMAGE_BYTES; pixel += CHANNELS)
+                {
+                    covered += grouped[pixel] != 0 || grouped[pixel + 2] != 0 ? 1 : 0;
+                }
+                CHECK(covered > usize{WIDTH} * HEIGHT / 3);
+            }
+        }
+        // A staged view stays a candidate until Poll: the published draws and their image do not change.
+        const usize draws = renderer.GetStatistics().Draws;
+        const Array<uint8> before = RenderAndRead(owner, renderer);
+        REQUIRE(renderer.TrySetView(owner.Device, { .AnchorToClip = scene.AnchorToClip }) ==
+                TerrainRenderStatus::Success);
+        const Array<uint8> pending = RenderAndRead(owner, renderer);
+        CHECK(renderer.GetStatistics().Draws == draws);
+        CHECK(std::memcmp(before.GetData(), pending.GetData(), SCENE_IMAGE_BYTES) == 0);
+    }
     for (SolidTexture& texture : textures)
     {
         DestroySolidTexture(owner.Device, texture);

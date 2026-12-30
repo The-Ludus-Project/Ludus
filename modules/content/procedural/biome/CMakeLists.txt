@@ -5,13 +5,14 @@
 # (docs/architecture/environment-generation.md#biome-classification-eg2-implemented),
 # and WB08 habitat suitability, refuges and corridors over the same fields
 # (docs/architecture/environment-generation.md#wildlife-habitat-and-corridors-wb08-implemented).
-# Holds no placement; the foliage cooker keeps it. Native and web.
+# EG3 projects biome weights to visual rules and masks for the foliage cooker. Native and web.
 add_library(ludus_procedural_biome STATIC
     src/biome_definition.cpp
     src/biome_validation.cpp
     src/biome_source.cpp
     src/biome_catalog.cpp
     src/biome_recipe.cpp
+    src/biome_dressing.cpp
     src/biome_classification.cpp
     src/habitat_recipe.cpp
     src/habitat_validation.cpp
@@ -25,6 +26,7 @@ target_sources(ludus_procedural_biome PUBLIC FILE_SET public_headers TYPE HEADER
     FILES
         include/ludus/content/procedural/biome/biome_classification.h
         include/ludus/content/procedural/biome/biome_definition.h
+        include/ludus/content/procedural/biome/biome_dressing.h
         include/ludus/content/procedural/biome/biome_source.h
         include/ludus/content/procedural/biome/habitat_plan.h
         include/ludus/content/procedural/biome/habitat_recipe.h)
@@ -35,6 +37,8 @@ target_link_libraries(ludus_procedural_biome
         Ludus::FoundationStrings
         Ludus::Content
         Ludus::ProceduralCore
+        Ludus::ContentTerrain
+        Ludus::FoliageCook
         Ludus::ProceduralEnvironment
     PRIVATE
         Ludus::FoundationMath
@@ -42,6 +46,7 @@ target_link_libraries(ludus_procedural_biome
 ludus_apply_project_defaults(ludus_procedural_biome)
 # Keep scores and distances unfused, so tiles and clean cooks round identically on every inlining decision.
 set_property(SOURCE
+    src/biome_dressing.cpp
     src/biome_classification.cpp
     src/biome_definition.cpp
     src/habitat_movement.cpp

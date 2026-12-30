@@ -489,9 +489,9 @@ construction active. Four independent opaque half-planes close the openings.
 
 ### Send the double slit from CSG to LUSL
 
-**Proposed.** [Element expansion](../development/render-graph-authoring.md#expand-entities-into-elements)
-works on host records. The evaluated screen adapter in this example is
-[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217).
+The [boundary provider](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+supplies the records of this section. The field estimator at its end is
+**proposed**, and [#4218](https://github.com/The-Ludus-Project/Ludus/issues/4218) qualifies the whole example.
 Use two outputs of the same evaluated screen. The scene provider tests
 the opaque region. The named buffer supplies diffraction candidates.
 Never add the four lines as independent half-plane blockers.
@@ -511,20 +511,21 @@ Plane − Array(Strip) → Screen ──→ scene visibility ──────�
    and declare `KnifeEdgeData` with the three `float32x3` fields below
    in order. Keep the same declaration for all constructions.
 3. From the canvas menu choose **World Data → New World Data…**. Name the array
-   `DiffractionEdges`. In **Selection** match enabled geometry with
-   `DiffractionGeometry`. Under **Extraction** choose **Evaluated Geometry →
-   Enumerate Boundaries**, transform to **World** space and filter for
-   **Infinite Lines**. Require full coverage for the control. An unsupported
-   boundary must produce a diagnostic instead of vanishing from the result.
+   `DiffractionEdges`. In **Selection** match the **Analytic Surface** component
+   with the tag `DiffractionGeometry`. Under **Extraction** choose **Evaluated
+   Geometry → Enumerate Boundaries**, transform to **World** space and add the
+   condition **Domain** equal to 1, an infinite line. Require full coverage for
+   the control. An unsupported shape produces a diagnostic instead of vanishing
+   from the result.
 4. In **Output Layout** choose `KnifeEdgeData` under **Array of**.
    In **Mapping** drag from the extracted **Boundary** element. The
    Transform on the root cannot supply four different edge positions.
 
 | Record field | Source | Meaning |
 | --- | --- | --- |
-| `OriginWorld` | `Boundary.OriginWorld` | Point at local slit coordinate v = 0, in metres |
-| `DirectionWorld` | `Boundary.DirectionWorld` | Unit vector along the common slit axis |
-| `CoveredDirectionWorld` | `Boundary.CoveredDirectionWorld` | Unit vector from the edge into the opaque region |
+| `OriginWorld` | `Origin` | Point at local slit coordinate v = 0, in metres |
+| `DirectionWorld` | `Direction` | Unit vector along the common slit axis |
+| `CoveredDirectionWorld` | `CoveredDirection` | Unit vector from the edge into the opaque region |
 
 Keep **World → Inputs Changed** in **Scheduling**. In the packed records below the
 tabs expect one match, four extracted lines and four active records. For the
@@ -635,7 +636,9 @@ the graph's measurement limits.
 
 ## Send a rectangular aperture from CSG to LUSL
 
-**Proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).**
+The Editor and installed analytic provider support the opening and
+[direct visibility](scene-source-format.md#rectangular-aperture-controls).
+The two World Data projections below are proposed in [#4224](https://github.com/The-Ludus-Project/Ludus/issues/4224).
 Use a plane minus a rectangle for a zero-thickness screen with one closed
 opening. The screen answers visibility queries. Two World Data nodes
 project its [evaluated topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
@@ -647,16 +650,13 @@ and binding before choosing a finite diffraction model.
 1. [Set up the bench](#set-up-the-bench-once) with the isotropic source,
    passive plane and inspection camera. Start with a fresh screen at the
    origin facing +Z. Remove any old slit blockers from this World.
-2. Select the plane **Screen**. Choose **Add Modifier → Boolean →
-   Difference → Create Operand → Rectangle**. In **Edit operands**, draw
-   the opening on the screen. Drag the centre and side handles, then set
-   **Centre** to (0, 0), **Width** to 100 mm, **Height** to 60 mm and
-   the in-plane rotation to zero. The rectangle stays in screen coordinates.
-3. Choose **Project → Components → New Tag Component** and create or reuse
-   `DiffractionGeometry`. Apply it only to **Screen**. Switch to
-   **Evaluated Geometry → Inspect Boundaries**. Expect one loop with
-   four sides and four selectable corners. Pick A to highlight its two
-   incident sides. The cutter itself must never block the opening.
+2. [Cut a rectangle](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+   with **Cut rectangle in plane**. Keep the centred 100 × 60 mm opening
+   and both angles at zero. The rectangle stays in screen coordinates.
+3. Choose **Inspect boundaries**. Expect one loop with four sides and
+   four selectable corners. Pick A to identify its incident sides.
+   Only the evaluated screen blocks light. For the proposed projections,
+   apply the `DiffractionGeometry` tag only to **Screen**.
 
 ```text
               +Y
