@@ -46,7 +46,7 @@ MakePicture(const QString& projectRoot, const HumanPictureRequest& request, cons
 
 QByteArray HumanPictureRequest::MakeKey() const
 {
-    return QByteArray::number(static_cast<int32>(Region)) +
+    return Files + QByteArray::number(static_cast<int32>(Region)) +
            QJsonDocument(MakeHumanComponent(Recipe)).toJson(QJsonDocument::Compact);
 }
 

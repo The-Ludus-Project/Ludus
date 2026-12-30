@@ -80,6 +80,8 @@ Q_SIGNALS:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /// Files may have been edited in another program while the picker was not active.
+    void changeEvent(QEvent* event) override;
 
 private:
     /// A style of the shown region; the first one is None.
@@ -90,6 +92,8 @@ private:
         HumanPictureRequest Picture;
         QString PictureNote;
     };
+    /// Read the library again when a file of the human changed since the pictures were asked for.
+    void refreshFiles();
     void showRegion();
     void showEntry(foundation::int32 row);
     void showDetails();
@@ -109,6 +113,8 @@ private:
     HumanRecipe mRecipe;
     HumanHairLibrary mLibrary;
     bool mHasLibrary = false;
+    /// DescribeHumanFiles when mLibrary was read.
+    QByteArray mFiles;
     QList<Entry> mEntries;
     HumanPictures mPictures;
     QTabBar* mRegions;

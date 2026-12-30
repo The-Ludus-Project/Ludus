@@ -1,5 +1,6 @@
 #include "internal/game_controller.h"
 
+#include <ludus/foundation/base/config.h>
 #include <ludus/foundation/containers/static_array.hpp>
 
 namespace ludus::editor
@@ -61,7 +62,7 @@ void ControllerPresses::Reset() noexcept
     mHasReading = false;
 }
 
-#if !defined(__APPLE__)
+#if !defined(LUDUS_PLATFORM_MACOS)
 ControllerState ReadGameController()
 {
     return {};

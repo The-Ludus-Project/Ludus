@@ -28,6 +28,9 @@ struct HumanPictureRequest final
     /// The person as the picture shows it (MakeHumanPictureRecipe).
     HumanRecipe Recipe;
     content::procedural::HumanHairRegion Region = content::procedural::HumanHairRegion::Scalp;
+    /// DescribeHumanFiles, taken before the request. A cook that started before an edit then finishes under a key that
+    /// nobody shows any more.
+    QByteArray Files;
     /// Identifies the picture: requests with equal keys look the same.
     [[nodiscard]] QByteArray MakeKey() const;
 };

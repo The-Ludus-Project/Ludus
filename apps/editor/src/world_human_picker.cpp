@@ -1,11 +1,13 @@
 #include "internal/world_human_picker.h"
 #include "internal/editor_icons.h"
+#include "internal/world_human_cook.h"
 #include "internal/world_human_panel.h"
 
 #include <QAbstractButton>
 #include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -194,6 +196,7 @@ WorldHumanPicker::WorldHumanPicker(QWidget& inoutParent, const QString& projectR
 
     connect(mRegions, &QTabBar::currentChanged, this, [this]() {
         ShowError({});
+        refreshFiles();
         showRegion();
     });
     connect(mStyles, &QListWidget::currentRowChanged, this, &WorldHumanPicker::showDetails);
@@ -224,10 +227,39 @@ WorldHumanPicker::WorldHumanPicker(QWidget& inoutParent, const QString& projectR
 void WorldHumanPicker::SetHuman(const QJsonObject& human)
 {
     mRecipe = ReadHumanRecipe(human);
+    ShowError({});
+    mFiles.clear();
+    refreshFiles();
+    showRegion();
+}
+
+void WorldHumanPicker::refreshFiles()
+{
+    // Described before it is read, so that an edit in between is found the next time.
+    const QByteArray files = DescribeHumanFiles(mProjectRoot, mRecipe);
+    if (files == mFiles)
+    {
+        return;
+    }
+    mFiles = files;
     QString error;
     mHasLibrary = HumanHairLibrary::Load(mProjectRoot, mRecipe.Folder, mLibrary, error);
     ShowError(error);
-    showRegion();
+}
+
+void WorldHumanPicker::changeEvent(QEvent* event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() != QEvent::ActivationChange || isActiveWindow() == false)
+    {
+        return;
+    }
+    const QByteArray shown = mFiles;
+    refreshFiles();
+    if (mFiles != shown)
+    {
+        showRegion();
+    }
 }
 
 void WorldHumanPicker::ShowError(const QString& message)
@@ -275,7 +307,7 @@ void WorldHumanPicker::showRegion()
         {
             .Style = style,
             .Proposal = ProposeHumanStyle(mLibrary, mRecipe, region, style),
-            .Picture = { .Recipe = picture.Recipe, .Region = region },
+            .Picture = { .Recipe = picture.Recipe, .Region = region, .Files = mFiles },
             .PictureNote = picture.Note,
         };
         mEntries.append(entry);

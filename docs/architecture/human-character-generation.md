@@ -1290,6 +1290,7 @@ camera, which is placed from the eyes alone. No style can move it.
 | A style that another part blocks | The blocking part is left out, and the picker says so: **Shown without Bob.** Choosing the style asks the same question as Properties. |
 | A style that the hairline leaves without skin | The picture uses a hairline that fits, and the picker names it. |
 | A style that cannot be cooked | There is no picture. The picker gives the cook's reason, such as the missing file. The style stays in the list. |
+| A file of the human that changed on disk | The region is drawn again when it is shown, after a choice, or when the window becomes active. |
 
 One background worker cooks the pictures in turn with caches of its own. The
 Editor and the viewport's cook do not wait for it. It cooks the face and skin

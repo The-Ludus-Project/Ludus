@@ -14,6 +14,7 @@
 #include <ludus/content/scene_format/material.h>
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -598,6 +599,60 @@ bool AppendHumanToScene(const QString& projectRoot,
     inoutScene.Humans.insert(placement.Id, session);
     inoutAssetsIdentity += identity;
     return true;
+}
+
+QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& recipe)
+{
+    const QDir root(projectRoot);
+    const QString surfaceFile = QStringLiteral("surface.json");
+    const QString libraryFile = QStringLiteral("hair.json");
+    QStringList files{QStringLiteral("family.json"),
+                      QStringLiteral("mesh.json"),
+                      QStringLiteral("face.json"),
+                      QStringLiteral("face-targets.json"),
+                      recipe.Face,
+                      surfaceFile,
+                      QStringLiteral("surface-mesh.json"),
+                      recipe.Appearance,
+                      libraryFile};
+    // A manifest that cannot be read names no files; its own entry still changes once it is repaired.
+    QString ignoredError;
+    QByteArray manifest;
+    Array<content::ResourcePath> names;
+    const auto appendNames = [&files, &names]() {
+        for (const content::ResourcePath& name : names)
+        {
+            files.append(ToText(name.View()));
+        }
+    };
+    HumanAppearanceReport appearanceReport;
+    if (ReadProjectAsset(projectRoot,
+                         GetHumanFilePath(recipe.Folder, surfaceFile),
+                         manifest,
+                         ignoredError,
+                         static_cast<int64>(MAX_HUMAN_SURFACE_BYTES)) == true &&
+        TryListHumanMaps(Borrow(manifest), names, appearanceReport) == GenerationStatus::Success)
+    {
+        appendNames();
+    }
+    HumanHairReport hairReport;
+    if (ReadProjectAsset(projectRoot,
+                         GetHumanFilePath(recipe.Folder, libraryFile),
+                         manifest,
+                         ignoredError,
+                         static_cast<int64>(MAX_HUMAN_HAIR_BYTES)) == true &&
+        TryListHumanHairFiles(Borrow(manifest), names, hairReport) == GenerationStatus::Success)
+    {
+        appendNames();
+    }
+    QCryptographicHash state(QCryptographicHash::Sha256);
+    for (const QString& file : files)
+    {
+        const QFileInfo info(root.absoluteFilePath(GetHumanFilePath(recipe.Folder, file)));
+        const int64 modified = info.exists() == true ? info.lastModified().toMSecsSinceEpoch() : -1;
+        state.addData(QStringLiteral("%1|%2|%3\n").arg(file).arg(info.size()).arg(modified).toUtf8());
+    }
+    return state.result();
 }
 
 uint32 GetExecutedHumanStages(HumanCookSession& inoutSession)

@@ -33,6 +33,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QJsonObject>
 #include <QLabel>
@@ -718,7 +719,11 @@ TEST_CASE("Every hair style is pictured on this human without waiting for it", "
         for (const QString& style : styles)
         {
             requests.append(
-                { .Recipe = MakeHumanPictureRecipe(library, recipe, region, style).Recipe, .Region = region });
+            {
+                .Recipe = MakeHumanPictureRecipe(library, recipe, region, style).Recipe,
+                .Region = region,
+                .Files = DescribeHumanFiles(project.Root, recipe),
+            });
         }
         pictures.Request(requests);
         // The cook runs elsewhere: the caller goes on before the first picture exists.
@@ -777,6 +782,40 @@ TEST_CASE("A style that cannot be cooked says why and the others are still pictu
     picker.Execute(HumanPickerCommand::PreviousRegion);
     REQUIRE(QTest::qWaitFor([&styles]() { return styles.item(2)->text() == u"Bob"_s; }, PICTURE_WAIT_MILLISECONDS) ==
             true);
+}
+
+TEST_CASE("Pictures are drawn again when a file of the human changes", "[editor][world][human]")
+{
+    const HumanProject project;
+    HumanJourney journey(project, MakeRecipe(project));
+    WorldHumanPicker& picker = journey.OpenPicker();
+    const QListWidget& styles = GetStyleList(picker);
+    HumanJourney::WaitForPictures(picker);
+    const auto getPicture = [&styles]() { return styles.item(0)->icon().pixmap(styles.iconSize()).toImage(); };
+    const QImage before = getPicture();
+    const auto replaceFace = [&project, face = project.GetPath(MakeRecipe(project).Face)](const QString& source) {
+        REQUIRE(QFile::remove(face) == true);
+        REQUIRE(QFile::copy(project.GetPath(source), face) == true);
+    };
+
+    // The component still names the same face file.
+    replaceFace(u"faces/asymmetric.json"_s);
+    picker.Execute(HumanPickerCommand::NextRegion);
+    picker.Execute(HumanPickerCommand::PreviousRegion);
+    CHECK(picker.HasEveryPicture() == false);
+    HumanJourney::WaitForPictures(picker);
+    const QImage changed = getPicture();
+    CHECK(changed != before);
+
+    // Coming back from another program is enough. A cook of the earlier file may still run.
+    replaceFace(u"faces/b.json"_s);
+    QEvent activation(QEvent::ActivationChange);
+    picker.activateWindow();
+    REQUIRE(QTest::qWaitForWindowActive(&picker) == true);
+    QCoreApplication::sendEvent(&picker, &activation);
+    CHECK(picker.HasEveryPicture() == false);
+    HumanJourney::WaitForPictures(picker);
+    CHECK(getPicture() != changed);
 }
 
 TEST_CASE("Hair is chosen from pictures with the keyboard", "[editor][world][human]")
