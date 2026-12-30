@@ -323,15 +323,27 @@ again for each edited draw mesh. Now an edit checks the cells it reads and repla
 faces of the chunks it rebuilt. After "Edit to collision" ends, only the publication of
 those faces is left, because they are staged before the colliders are published.
 
-**The renderer still depends on the size of the grid.** The table ends when the scene
-has its new draw geometry. For the next frame, the renderer compares each mesh with the
-ones it holds, byte for byte, computes the bounds of all vertices and uploads each
-changed mesh whole. A temporary timer around that step gave, for the same edits on the
-larger grid, a median of 30 ms and a 95th percentile of 43 to 44 ms in three runs. Before
-the change it was 28 ms and 39 to 40 ms. A profile puts most of it in bounds and in
-copies of whole meshes. An edit there therefore still delays a frame. A game with
-frequent edits should keep each grid near the size of the courtyard until the renderer
-follows the edited ranges too.
+**The renderer follows the edited faces too.** The table ends when the scene has its new
+draw geometry. For the next frame, the renderer used to compare each mesh byte for byte,
+compute the bounds of all vertices and upload each changed mesh whole. Now the grid gives
+each draw mesh an identity and reports the runs of vertices and indices that changed. The
+renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-authoring.md#change-part-of-a-mesh).
+
+The time of `Renderer.Update` for each edit, as median / 95th percentile in ms:
+
+| Grid and edits | Before | After |
+| --- | --- | --- |
+| Courtyard, repeating | 20.0 / 23.7 | 5.8 / 12.1 |
+| Courtyard, never repeating | 16.9 / 21.3 | 8.5 / 11.5 |
+| Tiled 2 × 2, repeating | 57.9 / 81.5 | 14.3 / 20.3 |
+| Tiled 2 × 2, never repeating | 55.5 / 89.7 | 13.9 / 17.8 |
+
+**These times are provisional.** They come from one alternating run on 2026-12-30 while
+other builds used the same Apple M5 (load average about 9), with an earlier build of the
+change. They are not comparable with the table above. On the larger grid, an edit can
+therefore still delay a frame. The mesh update itself is about 0.5 ms of each edit in a
+profile. Most of the rest prepares the scene again, such as its materials, and does not
+depend on the size of the meshes.
 
 [Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
 the table's measurement.
