@@ -520,6 +520,24 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.assertFalse(present['requirements']['IsFloat64Required'])
         self.assertEqual(self.compile_calls, [])
 
+    def test_executor_raster_targets_keep_their_format_and_samples(self):
+        prepare = build.prepare_sources
+        for changes, is_hdr, samples in (({}, False, 1), ({'format': 'RGBA16Float'}, True, 1),
+                                         ({'samples': 4}, False, 4)):
+            def prepare_target(*arguments, **options):
+                prepared = prepare(*arguments, **options)
+                resources = prepared[7][0]['resources'].values()
+                next(item for item in resources if item['type'] == 'ColorTexture').update(changes)
+                return prepared
+
+            with self.subTest(changes=changes), patch.object(build, 'prepare_sources', side_effect=prepare_target):
+                description = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(96, 64))
+                requirements = description['passes'][0]['requirements']
+                self.assertEqual((requirements['IsHdrTargetRequired'], requirements['SampleCount']), (is_hdr, samples))
+                self.assertEqual(requirements['CanRunOnCpu'], samples == 1)
+                self.assertFalse(requirements['IsDeferredRequired'])
+                self.assertFalse(requirements['IsDenoisingRequired'])
+
     def test_build_separates_portable_plan_and_caches_deterministically(self):
         first = self._run_build()
         self.assertEqual(first['cache_misses'], 2)
@@ -1391,6 +1409,24 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
                                        compiler=self.slangc, luslc=self.luslc, configuration=configuration)
         generation = Path(report['package'])
         return generation, json.loads((generation / 'plan.json').read_text(encoding='utf-8'))
+
+    def test_executor_requires_the_deferred_profile_of_the_default_graph(self):
+        if self.luslc is None:
+            self.skipTest('luslc is not available locally')
+        source = ROOT / 'modules/graphics/renderer/render_graphs/default'
+        package = self.root / 'default'
+        shutil.copytree(source, package)
+        manifest = package / 'main.lushader.json'
+        manifest.write_text((package / 'main.lushader.json.in').read_text(encoding='utf-8').replace(
+            '@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal"]'), encoding='utf-8')
+        description = executors.describe_executor_plan(manifest, helper=self.helper, compiler=self.slangc,
+                                                       luslc=self.luslc, view=(64, 48))
+        rows = {row['node']: row for row in description['passes']}
+        # Tone mapping and the filter run inside the draw, so they need the same device.
+        for node in ('Main/raster/draw', 'Main/tonemap', 'Main/antialias'):
+            self.assertTrue(rows[node]['requirements']['IsDeferredRequired'])
+        self.assertFalse(rows['Main/output']['requirements']['IsDeferredRequired'])
+        self.assertIn('.IsDeferredRequired = true', executors.executor_header(description))
 
     def test_executor_inventory_keeps_native_queries_local_to_the_visibility_consumer(self):
         if self.luslc is None:

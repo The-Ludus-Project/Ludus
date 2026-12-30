@@ -16,6 +16,10 @@
 
 namespace ludus::graphics::renderer::internal
 {
+/// Whether an enabled profile can run the clustered deferred targets and lighting resolve.
+/// @param rgba16Float Capabilities of rhi::RasterFormat::Rgba16Float on the same device.
+[[nodiscard]] bool HasDeferredProfile(const rhi::DeviceProfile& profile,
+                                      const rhi::FormatCapabilities& rgba16Float) noexcept;
 /// Skin diffusion targets of one view: radiance without skin diffuse, skin diffuse and its horizontal blur.
 inline constexpr foundation::uint32 DEFERRED_SKIN_TARGET_COUNT = 3;
 /// Borrowed immutable resources from the graph's common scene-lighting material.
