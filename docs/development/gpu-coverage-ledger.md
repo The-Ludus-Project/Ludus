@@ -887,6 +887,13 @@ in `LightingMain`. The images contain the linear RGBA8 readbacks with tone mappi
 The unedited Atmosphere frame matched the built-in resolve byte for byte.
 The regression permits a difference of one code value per channel.
 
+The Linux Editor test `ludus_editor_rendering_workspace` selected **Lighting: Direct lights**
+on the viewport at `f378f0e1a` using Qt 6.8.2 offscreen and Vulkan lavapipe.
+The caption below the cube explains why the graph lighting is hidden. Selecting
+**Final output** restored **Presented** and cleared the warning.
+
+![Direct lights selected in the viewport with the graph lighting warning below the cube](../assets/renderer/project-lighting-view.png)
+
 ### GPU annotation capture routes
 
 `gpu-annotations` requires manual capture/viewer evidence. Generic raster tests
