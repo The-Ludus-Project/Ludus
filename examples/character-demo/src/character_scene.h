@@ -45,16 +45,22 @@ class CharacterScene final
 public:
     /// Create programs, meshes, targets and materials, waiting for each.
     /// @param device Ready device with portable raster and three vertex storage buffers; it must outlive the scene.
+    /// @param shouldCompute Force deformation on Vulkan compute. Unsupported hardware fails setup.
+    /// @param hasFormation Use the synchronized full-level benchmark with a shared pose.
     /// @param frozenPoseOrNull Benchmark control only. Bake both mesh levels with the CPU oracle at this tick.
     /// @return False after logging the step that failed.
     [[nodiscard]] bool TryInitialize(rhi::DeviceHandle device,
                                      const content::procedural::HumanRig& rig,
                                      uint32 width,
                                      uint32 height,
+                                     bool shouldCompute,
+                                     bool hasFormation = false,
                                      const CharacterMotion* frozenPoseOrNull = nullptr) noexcept;
     /// Between benchmark frames, finish the previous view and optionally stage the same pose for shadow drawing.
-    /// Requires all three visible items, the full character level and a valid shadow on each published view.
-    [[nodiscard]] bool TryPrepareReplay(const CharacterMotion& motion, bool shouldDrawShadow) noexcept;
+    /// Requires the entire draw list, the full character level and a valid shadow on each published view.
+    /// A compute comparison prepares fresh geometry for the single pass on both paths.
+    [[nodiscard]] bool
+    TryPrepareReplay(const CharacterMotion& motion, bool shouldDrawShadow, bool shouldCompareCompute = false) noexcept;
     /// Recreate the targets for a drawable extent. Unchanged and zero extents are accepted without work.
     /// @pre No open frame.
     [[nodiscard]] bool TryResize(uint32 width, uint32 height) noexcept;
@@ -64,7 +70,7 @@ public:
     [[nodiscard]] bool TryPrepare(const CharacterMotion& motion, const SceneCamera& camera) noexcept;
     /// Record the candidate's shadow atlas and the last Ready view into the open frame.
     /// @param target Null handle for the acquired surface, or an Rgba8Unorm attachment.
-    [[nodiscard]] bool TryDraw(rhi::TextureHandle target, SceneOutput output) noexcept;
+    [[nodiscard]] bool TryDraw(rhi::SurfaceHandle surface, rhi::TextureHandle target, SceneOutput output) noexcept;
     /// Continue the candidate after EndFrame accepted the frame TryDraw recorded into.
     [[nodiscard]] bool TryFinishFrame() noexcept;
     /// Forget the presented pose, as after a teleport or an asset swap: the next view has no usable motion history.
@@ -97,6 +103,10 @@ private:
         Count,
     };
     static constexpr usize ITEM_COUNT = static_cast<usize>(Item::Count);
+    static constexpr usize FORMATION_COLUMNS = 16;
+    static constexpr usize FORMATION_ROWS = 8;
+    static constexpr usize FORMATION_COUNT = FORMATION_COLUMNS * FORMATION_ROWS;
+    static constexpr uint32 FORMATION_DRAWS = FORMATION_COUNT * 2 + 1;
     using Items = foundation::StaticArray<rr::SceneItem, ITEM_COUNT>;
     struct Candidate final
     {
@@ -129,6 +139,8 @@ private:
     void releaseTargets() noexcept;
     void releaseCandidate(Candidate& inoutCandidate) noexcept;
     [[nodiscard]] bool beginCandidate(const CharacterMotion& motion, const SceneCamera& camera) noexcept;
+    [[nodiscard]] bool createSnapshot(rr::ShadowAtlas atlas, rr::Snapshot& outSnapshot) noexcept;
+    [[nodiscard]] bool encodePose(rhi::SurfaceHandle surface, const Candidate& candidate) noexcept;
     [[nodiscard]] bool prepareAtlas() noexcept;
     [[nodiscard]] bool beginView() noexcept;
     [[nodiscard]] bool advance() noexcept;
@@ -160,6 +172,9 @@ private:
     uint32 mWidth = 0;
     uint32 mHeight = 0;
     uint64 mFrozenTick = 0;
+    bool mHasCompute = false;
+    bool mHasFormation = false;
+    bool mIsSinglePass = false;
     Stage mStage = Stage::Idle;
     Candidate mCandidate;
     Candidate mPresented;

@@ -23,6 +23,9 @@ target_compile_options(ludus_animation PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleCl
 ludus_apply_project_defaults(ludus_animation)
 install(TARGETS ludus_animation EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 add_subdirectory(cook)
+if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/retarget" retarget)
+endif()
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)
     add_executable(ludus_animation_tests tests/skeleton_tests.cpp tests/pose_tests.cpp tests/pose_plan_tests.cpp tests/modifier_tests.cpp

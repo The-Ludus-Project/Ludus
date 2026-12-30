@@ -1373,12 +1373,14 @@ void RenderPreview::PrepareGpuProfileFrame() noexcept
     mPassTimingCandidateTicks = mIsPassTimingArmed == true ? foundation::time::NowTicks() : 0;
     mTimingCandidateTicks = mIsTimingArmed == true ? foundation::time::NowTicks() : 0;
 }
-void RenderPreview::NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity) noexcept
+void RenderPreview::NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity,
+                                               const QJsonObject& timingPlan,
+                                               const QJsonArray& mergedScopes) noexcept
 {
     ++mSubmittedFrameSequence;
     if (mIsGpuProfilingEnabled == true)
     {
-        Q_EMIT GpuProfileSubmission(mSubmittedFrameSequence, mDeviceSerial, runtimeIdentity);
+        Q_EMIT GpuProfileSubmission(mSubmittedFrameSequence, mDeviceSerial, runtimeIdentity, timingPlan, mergedScopes);
     }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     rhi::GpuPassTimings passes;

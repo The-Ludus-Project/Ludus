@@ -70,7 +70,7 @@ target_link_libraries(ludus_graphics_renderer PRIVATE Ludus::FoundationParsingJs
 target_sources(ludus_graphics_renderer PRIVATE src/graph_execution.cpp src/graph_capture_placement.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_placement.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/compute_skinning.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp
     src/mesh_upload.cpp src/mesh_changes.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
@@ -78,7 +78,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terra
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
     renderer_composite renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
     renderer_point_neighbors renderer_light_transformer_encoder renderer_light_transformer_decoder
-    renderer_light_transformer_encoded_queries renderer_script_writes renderer_script_sum
+    renderer_light_transformer_encoded_queries renderer_script_writes renderer_script_sum renderer_compute_skinning
     wave_camera_aperture_psf wave_camera_aperture_convolve wave_camera_aperture_ensemble)
 # Minimal SDK builds can omit offline shader tools and reject explicit atmosphere requests.
 if(LUDUS_SLANG_COMPILER)
@@ -268,6 +268,7 @@ install(FILES
     shaders/renderer_skinning_bindings.slang
     shaders/renderer_skinning_motion_bindings.slang
     shaders/renderer_lit_skinned.lusl
+    shaders/renderer_compute_skinning.lusl
     shaders/renderer_motion.lusl
     shaders/renderer_clear_glass_view.luslh
     shaders/renderer_clear_glass.lusl
@@ -3732,6 +3733,7 @@ if(TARGET ludus_rhi_render_tests)
     set_tests_properties(ludus_point_neighbors_render_tests PROPERTIES LABELS "renderer;gpu;compute")
     # Skeletal animation A5 (#1181): skinned lighting, shadows and motion vectors against CPU-posed geometry.
     add_executable(ludus_skinning_render_tests tests/skinning_render_tests.cpp)
+    target_include_directories(ludus_skinning_render_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(ludus_skinning_render_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_skinning_render_tests)
@@ -3741,7 +3743,7 @@ if(TARGET ludus_rhi_render_tests)
         renderer_output renderer_shadow renderer_clustered_authored renderer_clustered_authored_shadow
         renderer_clustered_authored_depth renderer_clustered_authored_skinned
         renderer_clustered_authored_skinned_shadow renderer_clustered_authored_skinned_depth renderer_lit_skinned
-        renderer_lit_skinned_shadow renderer_motion renderer_motion_skinned)
+        renderer_lit_skinned_shadow renderer_motion renderer_motion_skinned renderer_motion_computed renderer_compute_skinning)
     ludus_compile_shader(TARGET ludus_skinning_render_tests NAME motion_probe
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/motion_probe.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
     add_test(NAME ludus_skinning_render_tests COMMAND ludus_skinning_render_tests)

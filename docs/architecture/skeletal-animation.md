@@ -293,6 +293,93 @@ from final packing so a quality adjustment does not repeat unrelated expensive
 steps. Thanks to Søren Hannibal's compression chapter for this pipeline refinement;
 see the [chapter review](skeletal-animation-gems-review.md#compression-and-cooking).
 
+### Bake a step for a second rig
+
+Use `ludus::animation::cook::TryRetargetStep` from
+`<ludus/animation/cook/retarget.hpp>` for a clamped step with one planted
+foot. The [Take 4](phone-performance-capture.md#delivery-plan) workflow
+needs to transfer a step to a second build. This trial isolates its leg
+motion using two original seven-joint rigs distributed with the SDK test.
+The hand pin, recorded actor and interactive editing belong to Take 4.
+
+1. Prepare the source and target skeletons in metres. Supply a source clip
+   with planar travel and an explicit final key. Use unit scale and rotate
+   the limbs about their rest joints. Only the pelvis may translate relative
+   to rest.
+2. Set the two compatibility fingerprints in `StepProfile`. Supply a source
+   ID for every target joint in target order. Keep the same parents. The
+   joint axes must correspond in their respective rest frames. The cooker
+   computes `targetRest * (inverse(sourceRest) * sourceLocal)` for rotations,
+   keeps target bone offsets and scales root travel and pelvis displacement
+   once. Give the profile and output clip their own IDs and revisions.
+3. Choose the target ankle, sole offset, inclusive key interval, knee
+   direction and anchor in the initial trajectory frame. A new footprint
+   can move along the floor to suit the target stride. It stays fixed
+   throughout stance. Set `ShouldPlant` to false to measure direct transfer,
+   then enable it and revise the profile to solve the hip, knee and ankle
+   at each stance key. This solve holds the ankle at identity in world
+   space (+Y up, +Z forward). It leaves the swing leg alone.
+4. Keep the returned `RetargetedStep` with its source identity, fingerprint,
+   profile revision and measured target contact. Play its ordinary
+   `Motion` clip. On failure, the previous result remains playable. Check
+   `StepDiagnostic` for the joint ID and key. Repair a duplicate mapping,
+   move an unreachable anchor into range, or supply denser keys when the
+   interpolated sole misses the anchor. The acceptance bound is 1 mm at
+   each key and midpoint. There is no continuous-time guarantee.
+
+#### Reproduce the transfer
+
+With a matching installed native SDK and Clang toolchain, run from the checkout.
+Only the optional preview needs Pillow (13.0.0 in the recorded run).
+
+```bash
+case_dir=tests/sdk_consumer/retarget
+cmake -S "$case_dir" -B out/step -G Ninja -DCMAKE_PREFIX_PATH="$LUDUS_SDK" \
+    -DCMAKE_CXX_COMPILER=clang++-23 -DCMAKE_BUILD_TYPE=Debug
+cmake --build out/step
+ctest --test-dir out/step --output-on-failure
+python3 -B "$case_dir/check.py" out/step/ludus_retarget_step --preview out/step/preview
+```
+
+The source has two 0.50 m links per leg. The target uses 0.48 m thighs and
+0.32 m shins. Target IDs 100–106 map to source IDs 1, 5, 6, 7, 2, 3, 4
+because the two hip subtrees swap order. Source reference rotations are
+identity. Target knees turn 0.20 rad about X in the reference pose, with
+the inverse on the shin offset and ankle rotation. Travel changes from
+0.320 to 0.288 m over one second. The target sole sits 80 mm below ankle
+103 and plants at (0.100, 0, 0.144) m from the first through the last key.
+
+![Side view of the basis transfer and corrected step at both endpoints and between two keys](../assets/characters/retarget-step.png)
+
+Follow the notch on the turquoise foot against the orange floor mark.
+The top row drifts right and the lower row holds the mark. The muted leg
+swings forward. This offline preview projects the installed player's
+sampled joints at 0, 15/32 and 1 s. The Editor's A5 preview loads its own
+neutral character and does not open this test rig.
+
+The native consumer compares playback with a scrub at all 33 times and
+checks event 42 at 0.5 s. The Python check composes signed planar angles
+independently, checks the trajectory, and locates the forward knee by
+intersecting circles at all 17 keys, including both endpoints. The
+remaining 16 samples check interpolation. A second cook with just the
+two endpoints fails the midpoint check. Stale compatibility, a duplicate
+mapping and an unreachable ankle also leave the accepted generation intact.
+
+| Linux Clang 23 replay | Peak absolute height | Time over 1 mm | Peak slip from onset | Time over 1 mm |
+| --- | ---: | ---: | ---: | ---: |
+| Source | 0.063 mm | 0 s | 0.008 mm | 0 s |
+| Direct basis transfer | 28.800 mm | 1 s | 32.000 mm | 0.981 s |
+| Corrected | 0.066 mm | 0 s | 0.010 mm | 0 s |
+| Raised by 40 mm | 40.000 mm | 1 s | 0.010 mm | 0 s |
+| Shifted by 120 mm over one second | 0.066 mm | 0 s | 120.000 mm | 0.992 s |
+
+Times use linear interpolation of threshold crossings between observations.
+For this step, retain the correction because it meets both limits. For a
+blind review show only the three lettered GIFs from the preview directory.
+Collect the affected foot, type of defect and when it occurs before sharing
+the measurements. These numerical results do not establish what reviewers
+can see.
+
 ### Codec decision
 
 ACL's uniform-sampling design compacts constant/default subtracks and arranges

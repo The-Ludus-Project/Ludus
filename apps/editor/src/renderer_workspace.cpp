@@ -751,6 +751,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     // commands that act on it are the shell's renderGraph.* menu and toolbar commands.
     mPath->setObjectName(QStringLiteral("renderGraphPath"));
     mPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    static_cast<PathLabel*>(mPath)->SetFolderBoundaryElision(true);
     mConfiguration->setObjectName(QStringLiteral("renderGraphConfiguration"));
     mConfiguration->setToolTip(QStringLiteral("Root configuration to validate and cook; choices are authored."));
     mConfiguration->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -1728,7 +1729,15 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(mPreviewOrNull, &RenderGraphPreview::SubmissionRecorded, this, [this](const QByteArray& runtimeIdentity) {
         if (mPreviewSourceOrNull != nullptr)
         {
-            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity);
+            QJsonArray merged;
+            if (mPreviewSourceOrNull->IsRecordingGpu() == true &&
+                mPreviewOrNull->GetExecution() == graphics::renderer::RenderGraphExecution::MergedOrderedGraph)
+            {
+                merged = GetMergedGpuScopes(mPreviewOrNull->GetExecutionReport());
+            }
+            mPreviewSourceOrNull->NotifyGpuProfileSubmission(runtimeIdentity,
+                                                             mPreviewOrNull->GetTargetCatalogue().TimingPlan,
+                                                             merged);
         }
     });
     connect(mPreviewOrNull, &RenderGraphPreview::FramePresented, this, [this]() {
@@ -1905,6 +1914,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(&mCanvas->GetHistory(), &RenderGraphHistory::Changed, this, &RendererWorkspace::refreshScriptNotes);
     renderStatus();
     renderPreview();
+    // The source status and shader assistance lines belong to the Source view. Until the first view change ran
+    // updateChromeVisibility they stayed visible, so the Canvas view opened with a taller status row and the
+    // outline and canvas ended higher than in the other views.
+    updateChromeVisibility();
 }
 
 void RendererWorkspace::SetChromeVisible(bool isVisible)
@@ -4192,9 +4205,14 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
             {
                 const QJsonObject node = nodeValue.toObject();
                 const QString nodeId = node.value(QStringLiteral("id")).toString();
-                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(
-                    configurationItem,
-                    {nodeId + QStringLiteral(" : ") + node.value(QStringLiteral("kind")).toString()});
+                // The node name leads and its kind follows as a dimmed qualifier, which is elided before the
+                // name, so a narrow outline still reads the name ("renderSize · RenderSize") instead of
+                // cutting it in the middle.
+                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(configurationItem, {nodeId});
+                const QString kind = node.value(QStringLiteral("kind")).toString();
+                nodeItem->setData(0, DOCUMENT_QUALIFIER_ROLE, kind);
+                const QString nodeDescription = nodeId + GetDocumentQualifierSeparator() + kind;
+                nodeItem->setToolTip(0, nodeDescription);
                 nodeItem->setData(0, FILE_ROLE, file);
                 nodeItem->setData(0, CONFIGURATION_ROLE, configurationId);
                 nodeItem->setData(0, NODE_ROLE, nodeId);
@@ -4203,7 +4221,8 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
                 {
                     nodeItem->setForeground(0, unavailableText);
                     nodeItem->setToolTip(0,
-                                         nodeAvailability.Label + QStringLiteral("\n") + nodeAvailability.Explanation);
+                                         nodeDescription + QStringLiteral("\n") + nodeAvailability.Label +
+                                             QStringLiteral("\n") + nodeAvailability.Explanation);
                 }
                 nodeItem->setSelected(file == mSelectedFile && configurationId == mSelectedConfiguration &&
                                       mSelectedNodes.contains(nodeId) == true);
@@ -7271,6 +7290,7 @@ bool RendererWorkspace::PreviewRuntime(RenderGraphSource source)
                                        : mConfiguration->currentText();
         provenance.InputIdentity = ComputeRenderGraphBuildIdentity(mDocument, provenance.Configuration, source);
         provenance.RootFile = mDocument.GetRootGraph();
+        provenance.ProjectGraphPath = GetProjectRootGraphPath();
         const QJsonObject runtimeResult = mLastResult.Payload.value(QStringLiteral("runtime")).toObject();
         if (QDir::cleanPath(runtimeResult.value(QStringLiteral("runtime_package")).toString()) ==
                 QDir::cleanPath(runtime) &&
