@@ -534,7 +534,7 @@ A separate focused replay of the clustered raster shadow fixture compared
 the three methods with a visible blocker, then an offscreen blocker, then
 the same offscreen blocker translated 0.4 m vertically. The images matched
 across methods at each pose and the shadow moved. The cold software run
-exceeded the 120-second submission deadline. A warmed rerun passed all
+exceeded the 180-second submission deadline. A warmed rerun passed all
 108 assertions. The native reflection comparison skipped because this
 adapter lacks inline ray queries.
 
