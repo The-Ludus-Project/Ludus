@@ -42,7 +42,6 @@ def make_study(source, profile='metal'):
                                   measure='SolidAngle', profiles=[profile], requires=[dict(id='Bounce', version=1)])])
     manifest['operations'].append(parent)
     (source / 'delegate.luslh').write_text(DELEGATE)
-    manifest['techniques'][1]['scene_interface']['scene_query_providers'] = ['TriangleScan', 'Analytic']
     for program in manifest['programs'][:2]:
         program['operation'] = dict(id='Project', version=1, scene_role='receiver')
     manifest['programs'][1]['operation']['selections'] = [
