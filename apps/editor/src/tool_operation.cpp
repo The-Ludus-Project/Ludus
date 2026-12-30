@@ -18,6 +18,8 @@ const char* ToolOperationName(ToolOperation op) noexcept
             return "build_run";
         case ToolOperation::ProjectCheck:
             return "project_check";
+        case ToolOperation::ProjectMigrate:
+            return "project_migrate";
         case ToolOperation::ProjectSetup:
             return "project_setup";
         case ToolOperation::ProjectCreate:

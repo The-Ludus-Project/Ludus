@@ -43,6 +43,34 @@ def write_translator(root: Path, sdk: Path, *, binary: Path | None = None) -> Pa
     return binary
 
 
+class EditorSampleTests(unittest.TestCase):
+    def test_open_sample_projects_have_selectable_desktop_presets(self):
+        from ludus_tools.native import default_profile
+
+        root = Path(__file__).resolve().parents[2]
+        cmake = os.environ.get("LUDUS_TEST_CMAKE", shutil.which("cmake"))
+        profiles = {f"{system}-clang-{flavor}" for system in ("linux", "macos")
+                    for flavor in ("debug", "development", "release")}
+        for name in ("cornell-box", "live-edit-game", "scripted-game", "editor-sdk-project"):
+            with self.subTest(sample=name), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / name
+                shutil.copytree(root / "examples" / name, source,
+                                ignore=shutil.ignore_patterns("out", ".ludus", "CMakeUserPresets.json"))
+                paths, descriptor, _ = setup.supported_project(source)
+                lockfile.validate_descriptor_lock_agreement(descriptor.engine.version,
+                                                           lockfile.parse_lock_file(paths.lock_path))
+                presets = setup.read_object(source / "CMakePresets.json")
+                for key in ("configurePresets", "buildPresets", "testPresets"):
+                    self.assertLessEqual(profiles, {item["name"] for item in presets[key] if not item.get("hidden")})
+                if sys.platform in ("linux", "darwin"):
+                    native = default_profile().rsplit("-", 1)[0]
+                    records = {profile: {} for profile in profiles if profile.startswith(native)}
+                    configured = {"cmake": cmake}
+                    local, _ = setup.prepare_local_presets(source, configured, records, "RelWithDebInfo", keep_web=False)
+                    setup.write_object(source / "CMakeUserPresets.json", local)
+                    setup._list(source, configured, records, setup.run_command, os.environ.copy())
+
+
 class ProjectSetupTests(unittest.TestCase):
     profile = "linux-clang-development"
 
@@ -103,6 +131,32 @@ class ProjectSetupTests(unittest.TestCase):
                 with self.assertRaises(ToolingError):
                     setup.select_repair_sdk(self.project, tooling_root=self.tools)
                 select.assert_not_called()
+
+    def test_missing_base_preset_names_the_file_and_repair(self):
+        (self.project / "CMakePresets.json").write_text('{"version":6}')
+        with self.assertRaises(ToolingError) as failure:
+            self.repair()
+        for detail in (self.profile, "CMakePresets.json", "configurePresets", "Ninja", "RelWithDebInfo", "Repair Project Setup"):
+            self.assertIn(detail, failure.exception.message)
+        self.assertFalse((self.project / "CMakeUserPresets.json").exists())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux SDK fixture")
+    def test_repair_builds_and_tests_a_migrated_project(self):
+        from ludus_tools.create import migrate_v1_to_v2
+
+        _isolate_sdk_store(self)
+        _add_cmake_package(self.sdk)
+        path = self.project / "ludus.project.json"
+        legacy = json.loads(path.read_text())
+        del legacy["engine"], legacy["template"]
+        legacy["version"] = 1
+        path.write_text(json.dumps(legacy))
+        (self.project / "ludus.lock.json").unlink()
+        migrate_v1_to_v2(self.project, engine_version="0.1.0")
+        for _ in range(2):
+            setup.repair_project(self.project, tooling_root=self.tools, sdk=self.sdk)
+            setup.check_project(self.project, tooling_root=self.tools)
+        self.assertTrue((self.project / "out/build" / self.profile / legacy["target"]).is_file())
 
     def test_fresh_clone_missing_local_setup_and_open_are_read_only(self):
         before = self.snapshot()

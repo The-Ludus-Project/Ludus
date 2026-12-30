@@ -109,6 +109,7 @@
 #include <QWidget>
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/base/version.hpp>
 
 #include <cstring>
 #include <optional>
@@ -683,6 +684,10 @@ void MainWindow::BuildMenus()
     connect(BuildDebugAction_, &QAction::triggered, this, [this]() { launchAfterPreview(LaunchAction::Debug); });
     connect(Controller_, &EditorController::DebuggerSetupRequested, this, &MainWindow::OnDebuggerSetupRequested);
     connect(Controller_, &EditorController::WorldGraphUnavailable, this, &MainWindow::onWorldGraphUnavailable);
+    connect(Controller_, &EditorController::ProjectUpdateOffered, this, &MainWindow::offerProjectUpdate);
+    connect(Controller_, &EditorController::ProjectUpdateFailed, this, [this](const QString& message) {
+        QMessageBox::warning(this, QStringLiteral("Project Update Failed"), message);
+    });
     connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
     connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
     connect(Controller_, &EditorController::ReleaseEngineOffered, this, &MainWindow::onReleaseEngineOffered);
@@ -2666,7 +2671,12 @@ void MainWindow::RenderStatus()
         next = QStringLiteral("Save your project settings before checking setup, repairing, or building. "
                               "Other work areas save their own documents separately.");
     }
-    else if (project.Version != 2 || project.ProviderKind != Provider::Cmake)
+    else if (project.Version == 1 && project.ProviderKind == Provider::Cmake)
+    {
+        next = QStringLiteral("Reopen this project in the desktop Editor and choose Update Project to enable "
+                              "Project → Repair Project Setup.");
+    }
+    else if (project.ProviderKind != Provider::Cmake)
     {
         next = QStringLiteral("This project owns its engine and build setup. Use Build → Configure / Refresh Targets "
                               "to discover executables, then Build and Launch. SDK repair is available for version-2 "
@@ -2868,6 +2878,22 @@ void MainWindow::OnDebuggerSetupRequested()
                 }
             });
             picker->open();
+        }
+    });
+    dialog->open();
+}
+
+void MainWindow::offerProjectUpdate()
+{
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    const QString digest = Controller_->State().SavedDigest;
+    const QString engineVersion = QString::fromLatin1(foundation::version_string().data());
+    QMessageBox* dialog = CreateProjectUpdateDialog(this, Controller_->State().Saved.Name, engineVersion);
+    connect(dialog, &QMessageBox::finished, this, [this, dialog, epoch, digest, engineVersion](int) {
+        if (dialog->buttonRole(dialog->clickedButton()) == QMessageBox::AcceptRole &&
+            Controller_->State().ProjectEpoch == epoch && Controller_->State().SavedDigest == digest)
+        {
+            Controller_->MigrateProject(engineVersion);
         }
     });
     dialog->open();

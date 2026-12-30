@@ -120,6 +120,8 @@ bool CanStartJob(const WorkspaceState& state, ActionKind kind)
     }
     switch (kind)
     {
+        case ActionKind::ProjectMigrate:
+            return state.Dirty() == false && state.Saved.Version == 1 && state.Saved.ProviderKind == Provider::Cmake;
         case ActionKind::ProjectCheck:
         case ActionKind::ProjectSetup:
         case ActionKind::ReleaseInit:
