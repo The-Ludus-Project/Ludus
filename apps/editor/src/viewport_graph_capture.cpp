@@ -162,8 +162,13 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                 QString& outError,
                                 const QByteArray& sceneIdentity,
                                 const QByteArray& frozenPackage,
-                                const QByteArray& generation)
+                                const QByteArray& generation,
+                                renderer::RenderGraphCaptureProblem* outProblemOrNull)
 {
+    if (outProblemOrNull != nullptr)
+    {
+        *outProblemOrNull = renderer::RenderGraphCaptureProblem::None;
+    }
     Release();
     mError.clear();
     if (sceneIdentity.isEmpty() == false && static_cast<usize>(sceneIdentity.size()) != format::CAPTURE_IDENTITY_BYTES)
@@ -272,6 +277,10 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                                                settings);
     if (started != graphics::rhi::RasterStatus::Ready && started != graphics::rhi::RasterStatus::Pending)
     {
+        if (outProblemOrNull != nullptr)
+        {
+            *outProblemOrNull = mCapture.GetProblem();
+        }
         outError = DescribeProblem(mCapture.GetProblem(), mCapture.GetStatus());
         const uint32 warmup = mCapture.GetInfo().WarmupSamples;
         if (warmup >= renderer::MAX_RENDER_GRAPH_CAPTURE_SAMPLES ||

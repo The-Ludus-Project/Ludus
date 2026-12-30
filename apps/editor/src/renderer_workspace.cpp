@@ -6939,6 +6939,11 @@ QString RendererWorkspace::GetRuntimePackagePath() const
     return QDir::cleanPath(QDir(build).filePath(QStringLiteral("../") + name + QStringLiteral(".lurgrt")));
 }
 
+QMap<QString, QString> RendererWorkspace::GetBuiltGraphPackages() const
+{
+    return ListBuiltGraphPackages(mProjectRoot);
+}
+
 QString RendererWorkspace::GetPreviewPackagePath() const
 {
     const QString prebuilt = GetDefaultRenderGraphRuntime();

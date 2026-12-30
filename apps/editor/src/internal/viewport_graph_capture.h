@@ -64,6 +64,7 @@ public:
     /// renders at a scaled resolution. Describe the camera at this extent and pass it to Begin.
     /// @param frozenPackage Optional package snapshot held fixed through an offline run.
     /// @param generation Optional runtime generation that the snapshot must match, as raw bytes.
+    /// @param outProblemOrNull Receives the engine rejection, or None for other failures and success.
     /// @param sceneIdentity SHA-256 of the frozen scene to pass to Begin. Empty leaves the identity unknown.
     /// @return False with outError when the package, route or identity cannot be captured.
     [[nodiscard]] bool Load(graphics::rhi::DeviceHandle device,
@@ -76,7 +77,8 @@ public:
                             QString& outError,
                             const QByteArray& sceneIdentity = {},
                             const QByteArray& frozenPackage = {},
-                            const QByteArray& generation = {});
+                            const QByteArray& generation = {},
+                            graphics::renderer::RenderGraphCaptureProblem* outProblemOrNull = nullptr);
     /// Snapshot one admitted package for a series of independent captures.
     [[nodiscard]] static bool ReadPackage(const QString& path, QByteArray& outBytes);
     /// Copy the last completed linear capture into the caller's publication transaction.

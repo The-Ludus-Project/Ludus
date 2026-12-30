@@ -31,6 +31,13 @@ struct GraphComparisonCandidate final
     foundation::uint32 ExpectedBounces = 0;
     bool HasSavedTarget = false;
     bool IsDisplayFrame = false;
+    /// Prefix a saved configuration's display label without changing the package-relative cook request.
+    QString LabelPrefix{};
+    /// Allow a raster route to use a display frame, keeping explicit Accumulate strict.
+    bool IsAutomatic = false;
+    /// Nonempty for a project's already built package, independent of the live workspace generation.
+    QString BuiltPackage{};
+    QByteArray BuiltIdentity{};
 };
 
 /// What a graph comparison measures each candidate against.

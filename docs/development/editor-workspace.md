@@ -6703,7 +6703,27 @@ for every additional output. Use the viewport output, saved root configurations
 and their colour exports, or saved library configuration outputs. Build and preview
 the saved graph first so its published generation contains those variants.
 The viewport row uses its current output and renderer choice at the start of
-the run. **Automatic** chooses the capture mode for the viewport output.
+the run. **Automatic** chooses a display frame for raster outputs, including
+added rows, and accumulation for ray outputs that support it.
+
+To compare an edited lighting shader against the original in one run, follow these steps.
+
+1. Keep each graph in its own project folder, for example `graphs/Main` and
+   `graphs/MyLighting`. Save and **Build & Preview** each before opening
+   **Compare with…**. A bound World may still show a different graph.
+2. Select **Main/main.lurender.json#Last build** in the first row. Choose
+   **Add graph output** and select **MyLighting/main.lurender.json#Last build**
+   in the second. Each row uses the last built package on disk, including any
+   drafts in that build. Rebuild after edits. These choices are for a single
+   comparison. Remove them to use an experiment recipe.
+3. Use RT1 as the shared baseline. Keep exposure and tone curve fixed.
+   **Capture** freezes one World, camera and extent for both images. Check
+   both rows are complete and use the same measurement space. Lower RMSE
+   means closer agreement across the whole image. Inspect **Difference** on
+   the shadowed walls to see where the lighting changed.
+4. **Save…** the results and [reopen the comparison](#reopen-a-saved-graph-comparison)
+   to check the folder names, images and numbers.
+
 Open **Graph settings** to choose **Display frame** for a raster output that
 supports it or **Accumulate** for a ray output. **Accumulate** records the
 linear mean and exact counts. Set graph defaults and use a row override where

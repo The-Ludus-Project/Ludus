@@ -80,6 +80,17 @@ QByteArray ReadPackageIdentity(const QString& path)
     return hash.result();
 }
 
+QByteArray ReadBuiltPackageIdentity(const QString& path)
+{
+    const QFileInfo file(path);
+    if (file.isFile() == false || file.canonicalFilePath() != path ||
+        file.size() > RenderGraphPreview::MAX_PACKAGE_BYTES)
+    {
+        return {};
+    }
+    return ReadPackageIdentity(path);
+}
+
 bool HasReferenceSamples(BorrowedView<const renderer::ReferencePixel> pixels)
 {
     for (usize i = 0; i < pixels.GetSize(); ++i)
@@ -134,6 +145,25 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
     if (ViewportGraphCapture::ReadGenerationIdentity(source, identity, outError) == false)
     {
         return false;
+    }
+    QVector<GraphComparisonCandidate> frozen = candidates;
+    const QMap<QString, QString> packages = inoutWorkspace.GetBuiltGraphPackages();
+    for (GraphComparisonCandidate& candidate : frozen)
+    {
+        if (candidate.BuiltPackage.isEmpty() == true)
+        {
+            continue;
+        }
+        const QString folder = packages.key(candidate.BuiltPackage);
+        candidate.BuiltIdentity =
+            folder.isEmpty() == true ? QByteArray{} : ReadBuiltPackageIdentity(candidate.BuiltPackage);
+        if (candidate.BuiltIdentity.isEmpty() == true ||
+            candidate.Target.Library != folder + QLatin1Char('/') + DEFAULT_RENDER_GRAPH_ROOT)
+        {
+            outError =
+                QStringLiteral("Build and preview %1 again, then reopen Compare with…").arg(candidate.Target.Library);
+            return false;
+        }
     }
     const bool hasDisplayBaseline = baseline.Kind == GraphComparisonBaselineKind::DisplayImage;
     if (hasDisplayBaseline == true && baseline.DisplayImage.isNull() == true)
@@ -190,14 +220,16 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
     mViewportConfiguration = inoutWorkspace.GetConfiguration();
     mGenerationIdentity = identity;
     mSettings = settings;
-    mCandidates = candidates;
+    mCandidates = Move(frozen);
     RenderGraphCaptureTarget viewportTarget = DescribeRuntimeTarget(source.PackagePath, source.OutputTarget);
     const RenderGraphPreviewSource& active = graphOrNull->GetActiveSource();
     if (active.RuntimeIdentity.isEmpty() == false && active.RuntimeIdentity == mViewportPackageIdentity.toHex())
     {
         if (active.RootFile.isEmpty() == false)
         {
-            viewportTarget.Library = active.RootFile;
+            const QString folder = QFileInfo(active.ModelDirectory).fileName();
+            viewportTarget.Library =
+                folder.isEmpty() == true ? active.RootFile : folder + QLatin1Char('/') + active.RootFile;
         }
         if (active.Configuration.isEmpty() == false)
         {
@@ -292,7 +324,8 @@ void GraphComparisonRun::Service()
             }
             const renderer::RenderGraphCaptureInfo info = mGraph.GetInfo();
             mStatus = QStringLiteral("%1 · %2 / %3 invocations including warm-up.")
-                          .arg(mCandidates.at(mCandidateIndex).Target.GetLabel())
+                          .arg(mCandidates.at(mCandidateIndex).LabelPrefix +
+                               mCandidates.at(mCandidateIndex).Target.GetLabel())
                           .arg(info.SubmittedSamples)
                           .arg(info.TargetSamples);
             return;
@@ -339,7 +372,7 @@ void GraphComparisonRun::finishReference()
 void GraphComparisonRun::prepareCandidate()
 {
     const GraphComparisonCandidate& candidate = mCandidates.at(mCandidateIndex);
-    mStatus = QStringLiteral("Preparing %1.").arg(candidate.Target.GetLabel());
+    mStatus = QStringLiteral("Preparing %1.").arg(candidate.LabelPrefix + candidate.Target.GetLabel());
     ViewportRasterSource source = mViewportSource;
     QString profile;
     QString error;
@@ -348,7 +381,17 @@ void GraphComparisonRun::prepareCandidate()
         finishRun(QStringLiteral("stopped"), QStringLiteral("The graph workspace closed."));
         return;
     }
-    if (candidate.HasSavedTarget == true)
+    if (candidate.BuiltPackage.isEmpty() == false)
+    {
+        source = {};
+        source.PackagePath = candidate.BuiltPackage;
+        if (ReadBuiltPackageIdentity(source.PackagePath) != candidate.BuiltIdentity)
+        {
+            finishCandidate(QStringLiteral("failed"), QStringLiteral("This graph changed. Start a new comparison."));
+            return;
+        }
+    }
+    else if (candidate.HasSavedTarget == true)
     {
         RenderGraphLibraryCapture* libraryOrNull = mWorkspace->GetLibraryCaptureOrNull();
         if (libraryOrNull == nullptr)
@@ -451,13 +494,44 @@ void GraphComparisonRun::prepareCandidate()
 
 void GraphComparisonRun::startCandidate(const ViewportRasterSource& source, const QString& profile)
 {
-    const GraphComparisonCandidate& candidate = mCandidates.at(mCandidateIndex);
+    GraphComparisonCandidate& candidate = mCandidates[mCandidateIndex];
     QString error;
     QSize extent;
-    const bool isLoaded =
-        candidate.IsDisplayFrame == true
-            ? mRaster.Load(mDevice, mSurface, source, mExtent, extent, error)
-            : mGraph.Load(mDevice, mSurface, source, profile, mExtent, candidate.Samples, extent, error);
+    bool isLoaded = false;
+    if (candidate.IsDisplayFrame == false)
+    {
+        renderer::RenderGraphCaptureProblem problem{};
+        isLoaded = mGraph.Load(mDevice,
+                               mSurface,
+                               source,
+                               profile,
+                               mExtent,
+                               candidate.Samples,
+                               extent,
+                               error,
+                               {},
+                               {},
+                               {},
+                               &problem);
+        if (isLoaded == false && candidate.IsAutomatic == true &&
+            problem == renderer::RenderGraphCaptureProblem::RasterRoute)
+        {
+            candidate.IsDisplayFrame = true;
+            candidate.Samples = 0;
+            candidate.ExpectedBounces = 0;
+            error.clear();
+        }
+    }
+    if (candidate.IsDisplayFrame == true)
+    {
+        isLoaded = mRaster.Load(mDevice, mSurface, source, mExtent, extent, error);
+    }
+    if (isLoaded == true && candidate.BuiltPackage.isEmpty() == false &&
+        ReadBuiltPackageIdentity(source.PackagePath) != candidate.BuiltIdentity)
+    {
+        finishCandidate(QStringLiteral("failed"), QStringLiteral("This graph changed. Start a new comparison."));
+        return;
+    }
     if (isLoaded == false)
     {
         finishCandidate(QStringLiteral("failed"), error);
@@ -495,7 +569,7 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
     const QString stem = MakeCandidateStem(mCandidateIndex, target);
     const QString imageName = stem + QStringLiteral(".png");
     QJsonObject result{
-        {QStringLiteral("label"), target.GetLabel()},
+        {QStringLiteral("label"), candidate.LabelPrefix + target.GetLabel()},
         {QStringLiteral("state"), state},
         {QStringLiteral("message"), message},
         {QStringLiteral("requestedSamples"), static_cast<qint64>(candidate.Samples)},
@@ -504,6 +578,10 @@ void GraphComparisonRun::finishCandidate(const QString& state, const QString& me
         {QStringLiteral("mode"),
          candidate.IsDisplayFrame == true ? QStringLiteral("display_frame") : QStringLiteral("accumulation")},
     };
+    if (candidate.BuiltIdentity.isEmpty() == false)
+    {
+        result.insert(QStringLiteral("cookedPackageSha256"), QString::fromLatin1(candidate.BuiltIdentity.toHex()));
+    }
     const renderer::RenderGraphCaptureInfo graph = mGraph.GetInfo();
     QImage image;
     QString error;
@@ -720,7 +798,7 @@ void GraphComparisonRun::writeManifest(const QString& state)
     for (const GraphComparisonCandidate& candidate : mCandidates)
     {
         candidates.append(QJsonObject{
-            {QStringLiteral("label"), candidate.Target.GetLabel()},
+            {QStringLiteral("label"), candidate.LabelPrefix + candidate.Target.GetLabel()},
             {QStringLiteral("requestedSamples"), static_cast<qint64>(candidate.Samples)},
             {QStringLiteral("expectedBounces"), static_cast<qint64>(candidate.ExpectedBounces)},
             {QStringLiteral("mode"),
@@ -736,7 +814,8 @@ void GraphComparisonRun::writeManifest(const QString& state)
     if (mBaselineKind == GraphComparisonBaselineKind::FirstCandidate && mCandidates.isEmpty() == false)
     {
         baseline.insert(QStringLiteral("candidate"), 0);
-        baseline.insert(QStringLiteral("label"), mCandidates.front().Target.GetLabel());
+        baseline.insert(QStringLiteral("label"),
+                        mCandidates.front().LabelPrefix + mCandidates.front().Target.GetLabel());
     }
     if (mBaselineKind == GraphComparisonBaselineKind::Reference)
     {

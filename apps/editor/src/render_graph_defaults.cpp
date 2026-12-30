@@ -40,6 +40,34 @@ QString ResolveProjectRenderGraph(const QString& projectRoot)
     }
     return {};
 }
+
+QMap<QString, QString> ListBuiltGraphPackages(const QString& projectRoot)
+{
+    QMap<QString, QString> packages;
+    if (projectRoot.isEmpty() == true)
+    {
+        return packages;
+    }
+    const QDir project(projectRoot);
+    const QDir graphs(project.filePath(QStringLiteral("graphs")));
+    if (graphs.canonicalPath() != graphs.absolutePath())
+    {
+        return packages;
+    }
+    for (const QString& folder : graphs.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))
+    {
+        const QFileInfo root(graphs.filePath(folder + QLatin1Char('/') + DEFAULT_RENDER_GRAPH_ROOT));
+        const QFileInfo package(
+            project.filePath(QStringLiteral("out/render-graph/graphs/%1/main/main.lurgrt").arg(folder)));
+        if (root.isFile() == true && root.isSymLink() == false && package.isFile() == true &&
+            package.canonicalFilePath() == package.absoluteFilePath())
+        {
+            packages.insert(folder, package.absoluteFilePath());
+        }
+    }
+    return packages;
+}
+
 QString GetDefaultRenderGraphSource()
 {
     return QStringLiteral(":/render-graph/default");

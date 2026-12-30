@@ -260,6 +260,23 @@ uint32 ReadFixtureWord(const QByteArray& bytes, usize offset)
     return word;
 }
 
+QByteArray MakeViewRelativeFixture(char denominator)
+{
+    QByteArray relative = ReadFixture();
+    constexpr qsizetype VIEW_NUMERATOR_FIELD = 6;
+    constexpr qsizetype VIEW_DENOMINATOR_FIELD = 7;
+    const uint32 version = ReadFixtureWord(relative, sizeof(uint32));
+    const qsizetype headerBytes = static_cast<qsizetype>(format::GetPackageHeaderBytes(version));
+    for (qsizetype resource = 0; resource < static_cast<qsizetype>(host::RESOURCE_COUNT); ++resource)
+    {
+        const qsizetype start = headerBytes + resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
+        // Fixture is little-endian; a one-byte change suffices for the small test ratios.
+        relative[start + VIEW_NUMERATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 1;
+        relative[start + VIEW_DENOMINATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = denominator;
+    }
+    return relative;
+}
+
 QString WriteBytes(const QTemporaryDir& directory, const QString& name, const QByteArray& bytes)
 {
     const QString path = QDir(directory.path()).filePath(name);
@@ -8841,14 +8858,36 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     CHECK(unmeasuredViewOrNull->findChildren<QLabel*>(QStringLiteral("savedComparisonThumbnail")).size() ==
           candidates.size());
 
-    // The inline draft uses the same Capture action and can be saved after the run.
+    // Two separate project packages with identical root names and distinct raster programs.
+    // Use a full-size output for the second package so both use the frozen RT1 camera.
+    const QStringList folders{QStringLiteral("Original"), QStringLiteral("Edited")};
+    QFile original(GetDefaultRenderGraphRuntime());
+    REQUIRE(original.open(QIODevice::ReadOnly) == true);
+    const QList<QByteArray> packages{original.readAll(), MakeViewRelativeFixture(1)};
+    REQUIRE(packages.front() != packages.back());
+    for (qsizetype index = 0; index < folders.size(); ++index)
+    {
+        const QString folder = folders.at(index);
+        const QString sourceDirectory = project.filePath(QStringLiteral("graphs/") + folder);
+        const QString build = QStringLiteral("out/render-graph/graphs/%1/main/").arg(folder);
+        REQUIRE(QDir().mkpath(sourceDirectory) == true);
+        REQUIRE(QDir().mkpath(project.filePath(build)) == true);
+        REQUIRE(QFile::copy(QDir(GetDefaultRenderGraphSource()).filePath(DEFAULT_RENDER_GRAPH_ROOT),
+                            QDir(sourceDirectory).filePath(DEFAULT_RENDER_GRAPH_ROOT)) == true);
+        WriteBytes(project, build + QStringLiteral("main.lurgrt"), packages.at(index));
+    }
+    REQUIRE(workspace.GetBuiltGraphPackages().size() == folders.size());
     compareOrNull->click();
     addOrNull->click();
     const QList<QComboBox*> outputs = panelOrNull->findChildren<QComboBox*>(QStringLiteral("graphComparisonTarget"));
-    REQUIRE(outputs.size() == 2);
-    for (QComboBox* output : outputs)
+    REQUIRE(outputs.size() == folders.size());
+    for (qsizetype index = 0; index < outputs.size(); ++index)
     {
-        output->setCurrentIndex(CAPTURE_GRAPH_VIEWPORT_INDEX);
+        QComboBox* output = outputs.at(index);
+        const int32 choice =
+            output->findText(folders.at(index) + QStringLiteral("/main.lurender.json#Last build"), Qt::MatchStartsWith);
+        REQUIRE(choice >= 0);
+        output->setCurrentIndex(choice);
     }
     finished.clear();
     REQUIRE(captureOrNull->isEnabled() == true);
@@ -8888,9 +8927,13 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     const QJsonArray savedRows =
         QJsonDocument::fromJson(savedManifest.readAll()).object().value(QStringLiteral("results")).toArray();
     REQUIRE(savedRows.size() == 2);
-    for (const QJsonValueConstRef value : savedRows)
+    for (qsizetype index = 0; index < savedRows.size(); ++index)
     {
-        const QJsonObject row = value.toObject();
+        const QJsonObject row = savedRows.at(index).toObject();
+        CHECK(row.value(QStringLiteral("label")).toString() == outputs.at(index)->currentText());
+        CHECK(row.value(QStringLiteral("mode")).toString() == QStringLiteral("display_frame"));
+        const QByteArray identity = QCryptographicHash::hash(packages.at(index), QCryptographicHash::Sha256);
+        CHECK(row.value(QStringLiteral("cookedPackageSha256")).toString() == QString::fromLatin1(identity.toHex()));
         INFO(QJsonDocument(row).toJson().toStdString());
         CHECK(row.value(QStringLiteral("state")).toString() == QStringLiteral("complete"));
         const QString difference = row.value(QStringLiteral("difference")).toString();
@@ -8900,6 +8943,28 @@ TEST_CASE("Reference capture window offers the render graph source once the view
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
+
+    QWidget* reopenedOrNull = CreateSavedGraphComparisonView(savedManifest.fileName(), &window, error);
+    REQUIRE(reopenedOrNull != nullptr);
+    const QList<QGroupBox*> reopenedCards =
+        reopenedOrNull->findChildren<QGroupBox*>(QStringLiteral("savedComparisonCandidate"));
+    REQUIRE(reopenedCards.size() == folders.size());
+    for (qsizetype index = 0; index < folders.size(); ++index)
+    {
+        const QJsonObject metrics = savedRows.at(index).toObject().value(QStringLiteral("metrics")).toObject();
+        const QJsonValue rmse = metrics.value(QStringLiteral("rootMeanSquareError"));
+        REQUIRE(rmse.isDouble() == true);
+        const QString expected = QStringLiteral("RMSE  ") + QString::number(rmse.toDouble(), 'g', 6);
+        bool hasFolder = false;
+        bool hasMetric = false;
+        for (const QLabel* label : reopenedCards.at(index)->findChildren<QLabel*>())
+        {
+            hasFolder = hasFolder == true || label->text().contains(folders.at(index) + QLatin1Char('/'));
+            hasMetric = hasMetric == true || label->text() == expected;
+        }
+        CHECK(hasFolder == true);
+        CHECK(hasMetric == true);
+    }
 
     // Reopen the exported run after releasing the live graph and device.
     QWidget* savedOrNull =
@@ -10406,18 +10471,7 @@ TEST_CASE("view-relative preview resizes without losing its last completed image
     {
         SKIP("No headless GPU adapter is available");
     }
-    QByteArray relative = ReadFixture();
-    constexpr qsizetype VIEW_NUMERATOR_FIELD = 6;
-    constexpr qsizetype VIEW_DENOMINATOR_FIELD = 7;
-    const uint32 version = ReadFixtureWord(relative, sizeof(uint32));
-    const qsizetype headerBytes = static_cast<qsizetype>(format::GetPackageHeaderBytes(version));
-    for (qsizetype resource = 0; resource < static_cast<qsizetype>(host::RESOURCE_COUNT); ++resource)
-    {
-        const qsizetype start = headerBytes + resource * static_cast<qsizetype>(format::RESOURCE_RECORD_BYTES);
-        // Fixture is little-endian; a one-byte change suffices for the small test ratios.
-        relative[start + VIEW_NUMERATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 1;
-        relative[start + VIEW_DENOMINATOR_FIELD * static_cast<qsizetype>(sizeof(uint32))] = 2;
-    }
+    const QByteArray relative = MakeViewRelativeFixture(2);
     QTemporaryDir directory;
     const QString runtime = WriteBytes(directory, QStringLiteral("relative.lurgrt"), relative);
     RenderGraphPreview preview = MakePreview();
