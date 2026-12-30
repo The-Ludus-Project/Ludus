@@ -26,6 +26,8 @@ game::StaticGameApi gApi;
 game::GameInstance* gInstanceOrNull = nullptr;
 game::GameFrameSequence gFrameSequence;
 uint64 gPresentedFrames = 0;
+uint32 gPausedWidth = 0;
+uint32 gPausedHeight = 0;
 bool isPaused = false;
 bool isScriptPaused = false;
 bool hasFailed = false;
@@ -76,8 +78,20 @@ void Frame() noexcept
     }
     const ludus::platform::NativeWindowInfo window = gWindow->GetNativeWindowInfo();
     const uint32 heldActions = ReadHeldActions();
-    if (isPaused == false && isScriptPaused == false)
+    // Thanks to Tom Greenwood, Sustainable Web Design, ch. 2, "Browser Energy"
+    // (https://alistapart.com/article/sustainable-web-design-excerpt/#section6).
+    // Count presentations separately from simulation ticks. A paused canvas retains its image until resize.
+    if (isPaused == true || isScriptPaused == true)
     {
+        if (window.Width == gPausedWidth && window.Height == gPausedHeight)
+        {
+            return;
+        }
+    }
+    else
+    {
+        gPausedWidth = 0;
+        gPausedHeight = 0;
         game::FrameInput input = gFrameSequence.MakeInput(true);
         input.Width = window.Width;
         input.Height = window.Height;
@@ -116,6 +130,12 @@ void Frame() noexcept
     {
         Fail();
         return;
+    }
+    // Only remember a completed presentation. A skipped resize must retry on the next callback.
+    if (isPaused == true || isScriptPaused == true)
+    {
+        gPausedWidth = window.Width;
+        gPausedHeight = window.Height;
     }
     ++gPresentedFrames;
     const char* state = isPaused == true ? "paused" : "playing";
