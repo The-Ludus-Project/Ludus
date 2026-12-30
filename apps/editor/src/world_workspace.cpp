@@ -1219,7 +1219,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Named for what it plays: this open World, with its applied edits. The main toolbar's Play plays the project's
     // Starting World instead, and Build and Launch runs the built game outside the editor.
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
