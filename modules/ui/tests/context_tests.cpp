@@ -124,6 +124,53 @@ TEST_CASE("UI removed or disabled capture never leaks release to gameplay", "[ui
     CHECK(ui.Route({EventKind::FocusNext}).Focused == 0);
 }
 
+TEST_CASE("UI names the held control until its gesture ends", "[ui]")
+{
+    constexpr WidgetId HELD = 2;
+    constexpr Event DOWN{EventKind::PointerDown, 20, 20, 7};
+    constexpr Event UP{EventKind::PointerUp, 20, 20, 7};
+    Context ui;
+    CHECK(ui.GetHeld() == 0);
+    REQUIRE(ui.TryInitialize(2) == Status::Ok);
+    Element elements[] = {Box(1), Box(HELD)};
+    elements[0].SemanticRole = Role::Button;
+    elements[1].SemanticRole = Role::Button;
+    REQUIRE(ui.TrySetDocument(elements, kViewport) == Status::Ok);
+    // Focus alone, and immediate keyboard activation, hold nothing.
+    REQUIRE(ui.TryFocus(HELD) == true);
+    CHECK(ui.Route({EventKind::Activate}).Activated == HELD);
+    CHECK(ui.GetHeld() == 0);
+
+    // A press on the already focused control is visible, survives another pointer and ends as it activates.
+    CHECK(ui.Route(DOWN).Activated == 0);
+    CHECK(ui.GetHeld() == HELD);
+    CHECK(ui.Route({EventKind::PointerUp, 20, 20, 8}).Consumed == false);
+    CHECK(ui.GetHeld() == HELD);
+    REQUIRE(ui.TrySetDocument(elements, kViewport) == Status::Ok);
+    CHECK(ui.GetHeld() == HELD);
+    CHECK(ui.Route(UP).Activated == HELD);
+    CHECK(ui.GetHeld() == 0);
+
+    // Every other ending clears it without activating.
+    REQUIRE(ui.Route(DOWN).Consumed == true);
+    CHECK(ui.Route({EventKind::PointerUp, 200, 180, 7}).Activated == 0);
+    CHECK(ui.GetHeld() == 0);
+    REQUIRE(ui.Route(DOWN).Consumed == true);
+    CHECK(ui.Route({EventKind::PointerCancel, 0, 0, 7}).Activated == 0);
+    CHECK(ui.GetHeld() == 0);
+    REQUIRE(ui.Route(DOWN).Consumed == true);
+    (void)ui.Route({EventKind::FocusLost});
+    CHECK(ui.GetHeld() == 0);
+    REQUIRE(ui.Route(DOWN).Consumed == true);
+    ui.CancelInput();
+    CHECK(ui.GetHeld() == 0);
+    REQUIRE(ui.Route(DOWN).Consumed == true);
+    REQUIRE(ui.GetHeld() == HELD);
+    elements[1].Enabled = false;
+    REQUIRE(ui.TrySetDocument(elements, kViewport) == Status::Ok);
+    CHECK(ui.GetHeld() == 0);
+}
+
 TEST_CASE("UI clipped and inherited hidden elements cannot receive focus", "[ui]")
 {
     Context ui;

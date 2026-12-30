@@ -240,6 +240,47 @@ bool CheckCapture(const QByteArray& source)
     return true;
 }
 
+QColor SampleButton(const Panel& panel, usize button)
+{
+    QImage image(DEFAULT_WIDTH, DEFAULT_HEIGHT, QImage::Format_RGBA8888);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    panel.Draw(painter);
+    painter.end();
+    const Rect bounds = panel.GetContext().GetLayout()[button].Bounds;
+    return image.pixelColor(static_cast<int32>(bounds.X) + PROBE_INSET, static_cast<int32>(bounds.Y) + PROBE_INSET);
+}
+
+// A press on a button that already has focus must be visible, and must end with its gesture.
+bool CheckHeld(const QByteArray& source)
+{
+    Panel panel;
+    for (const bool isHigh : {false, true})
+    {
+        if (panel.Reload(source, { .IsHigh = isHigh }, VIEW) == false || panel.GetContext().GetFocused() != HIGH)
+        {
+            return false;
+        }
+        const Rect bounds = panel.GetContext().GetLayout()[FIRST_BUTTON].Bounds;
+        const Event down{EventKind::PointerDown, bounds.X + PROBE_INSET, bounds.Y + PROBE_INSET, 1};
+        const QColor held = EncodeColor(panel.GetDocument().Theme.Text);
+        const QColor resting = SampleButton(panel, FIRST_BUTTON);
+        const QColor other = SampleButton(panel, LAST_BUTTON);
+        for (const EventKind ending : {EventKind::PointerUp, EventKind::PointerCancel, EventKind::FocusLost})
+        {
+            if (panel.Route(down).Activated != 0 || SampleButton(panel, FIRST_BUTTON).rgba() != held.rgba() ||
+                SampleButton(panel, LAST_BUTTON) != other ||
+                panel.Route({ending, down.X, down.Y, 1}).Activated != (ending == EventKind::PointerUp ? HIGH : 0) ||
+                SampleButton(panel, FIRST_BUTTON) != resting)
+            {
+                return false;
+            }
+        }
+        qInfo() << "Held fill" << held << "resting" << resting;
+    }
+    return true;
+}
+
 bool CheckSource(const QByteArray& source, const QString& path)
 {
     Panel panel;
@@ -323,6 +364,11 @@ bool CheckSource(const QByteArray& source, const QString& path)
     if (CheckRejected(panel, revision) == false)
     {
         qCritical() << "Settings rollback or disabled routing mismatch" << panel.GetError() << panel.Inspect();
+        return false;
+    }
+    if (CheckHeld(source) == false)
+    {
+        qCritical() << "Settings held button mismatch";
         return false;
     }
     if (CheckCapture(revision) == false)
