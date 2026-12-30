@@ -27,25 +27,25 @@ func markPoseHost(_ handle: UnsafeMutableRawPointer) {
 }
 
 typealias StatusSink = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>, UInt16,
-                                        Bool, Bool, UInt64, UInt64) -> Void
+                                        Bool, Bool, UInt64, UInt64, UInt64) -> Void
 typealias PoseSink = @convention(c) (UnsafeMutableRawPointer, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64,
                                      Float, Float, Float, Float, Float, Float, Float) -> Void
 
 @_cdecl("LudusReadPoseHost")
 func readPoseHost(_ handle: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer, _ isExtraction: Bool,
                   _ status: StatusSink, _ pose: PoseSink) {
-    let (text, port, canApprove, hasEnded, holds, discarded, now, generation, latest) = hostQueue.sync {
+    let (text, port, canApprove, hasEnded, holds, discarded, remaining, now, generation, latest) = hostQueue.sync {
         let host = Unmanaged<PoseHost>.fromOpaque(handle).takeUnretainedValue()
         host.checkDeadline()
         let now = PosePolicy.now()
         host.expireSample(now: now)
         if isExtraction { host.measure(now: now) }
         let port = host.phase == .listening ? (host.port ?? 0) : 0
-        let text = port == 0 ? host.message + host.statistics : host.key
+        let text = port == 0 ? host.message + host.statistics : host.offer.text
         return (text, port, host.phase == .approval, host.phase == .ended, host.holds,
-                host.discarded, now, host.generation, host.readPose())
+                host.discarded, host.secondsRemaining, now, host.generation, host.readPose())
     }
-    text.withCString { status(context, $0, port, canApprove, hasEnded, holds, discarded) }
+    text.withCString { status(context, $0, port, canApprove, hasEnded, holds, discarded, remaining) }
     if let value = latest {
         let p = value.measurement.position
         let q = value.measurement.rotation

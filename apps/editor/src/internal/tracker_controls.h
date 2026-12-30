@@ -14,7 +14,7 @@ namespace ludus::editor
 {
 class RenderPreview;
 
-/// Mac-only pairing UI. The host, camera and widgets all live on the GUI thread.
+/// Mac-only pairing UI. The GUI reads snapshots from the serial network queue.
 /// A new epoch invalidates a raster result still in flight at a control transition.
 class TrackerControls final : public QWidget
 {
@@ -37,6 +37,8 @@ public:
 private:
     void pair();
     void revoke();
+    void clearOffer();
+    void showOffer();
     void calibrate(bool shouldResume);
     void hold();
 
@@ -47,7 +49,13 @@ private:
     LiveCamera mCamera;
     LiveMeasurement mLatest;
     gameplay::camera::CameraSample mPublished;
-    QString mAddresses;
+    QString mOffer;
+    foundation::uint16 mPort = 0;
+    QWidget* mPairing;
+    QLabel* mRecipient;
+    QLabel* mCode;
+    QLabel* mCountdown;
+    QPushButton* mCopy;
     QLabel* mInformation;
     QPushButton* mPair;
     QPushButton* mApprove;

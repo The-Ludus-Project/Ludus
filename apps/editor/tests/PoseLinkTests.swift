@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Network
 @testable import LudusPoseHost
@@ -15,10 +16,38 @@ struct PoseTests {
         }
     }
 
+    static func decode(_ imageData: Data) -> PairingOffer? {
+        guard let image = CIImage(data: imageData),
+              let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                         options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]),
+              let feature = detector.features(in: image).first as? CIQRCodeFeature,
+              let text = feature.messageString else { return nil }
+        return PairingOffer(text)
+    }
+
+    static func checkOffers() {
+        let key = String(repeating: "a1", count: PosePolicy.keyBytes)
+        let offer = PairingOffer(identifier: UUID(), key: key)
+        guard let png = offer.makeQRCode(), let image = CIImage(data: png),
+              let rendered = CIContext().pngRepresentation(
+                  of: image.transformed(by: CGAffineTransform(scaleX: 5, y: 5)),
+                  format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()),
+              let scanned = decode(rendered) else { fatalError("Cannot read Mac code") }
+        precondition(scanned.text == offer.text && scanned.endpoint == offer.endpoint)
+        precondition(PairingOffer(" " + offer.text + "\n")?.text == offer.text)
+        for invalid in ["", "https://example.org", offer.text + "|extra", String(offer.text.dropLast()),
+                        offer.text.replacingOccurrences(of: "v1", with: "v2"),
+                        offer.text.replacingOccurrences(of: offer.identifier.uuidString, with: "localhost"),
+                        offer.text.replacingOccurrences(of: key, with: String(repeating: "z", count: key.count))] {
+            precondition(PairingOffer(invalid) == nil)
+        }
+    }
+
     // Drive the actual Editor listener through the same sender as the iPad.
     // Read the one-use key from a private pipe, never a command line or log.
     static func simulateTracker() {
-        guard let port = readLine(), let key = readLine() else { exit(1) }
+        guard let encoded = readLine(), let data = Data(base64Encoded: encoded),
+              let offer = decode(data) else { exit(1) }
         let sender = PoseSender()
         let start = PosePolicy.now()
         sender.sample = {
@@ -27,7 +56,7 @@ struct PoseTests {
             let x = Float(sin(seconds * .pi / 2))
             return PoseMeasurement(origin: 1, captureUs: now, position: [x, 0, 0], rotation: [0, 0, 0, 1])
         }
-        sender.pair(address: "127.0.0.1:" + port, key: key)
+        sender.pair(offer)
         wait("Editor approval") { sender.phase == .approved }
         sender.start(hasPermission: true)
         while sender.phase == .sharing {
@@ -40,6 +69,7 @@ struct PoseTests {
             simulateTracker()
             return
         }
+        checkOffers()
         let age: UInt64 = 100_000
         var gate = PoseAdmission()
         let sample = PoseMeasurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])
@@ -88,9 +118,12 @@ struct PoseTests {
             return (address, key)
         }
         let expired = PoseHost(maximumAge: age)
+        precondition(expired.secondsRemaining <= PosePolicy.pairingSeconds)
+        precondition(expired.secondsRemaining > 0)
+        precondition(!expired.offer.serviceName.contains(expired.key))
         precondition(!expired.checkDeadline(at: .now + .seconds(PosePolicy.pairingSeconds + 1)))
         expired.approve()
-        precondition(expired.phase == .ended)
+        precondition(expired.phase == .ended && PairingOffer(expired.offer.text) == nil)
         let wrong = PoseHost(maximumAge: age)
         _ = pair(wrong, wrongKey: true)
         precondition(wrong.phase == .ended)
@@ -126,6 +159,7 @@ struct PoseTests {
         let host = PoseHost(maximumAge: age)
         let (address, key) = pair(host)
         precondition(host.pose == nil && samples == 0 && host.phase == .approval)
+        precondition(host.key.isEmpty && host.message.contains(host.offer.recipient))
         host.approve()
         wait("grant") { sender.phase == .approved }
         precondition(samples == 0)

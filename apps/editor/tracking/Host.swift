@@ -56,6 +56,8 @@ final class PoseHost {
     private(set) var holds: UInt64 = 0
     private(set) var discarded: UInt64 = 0
     private(set) var key = ""
+    private let identifier = UUID()
+    var offer: PairingOffer { PairingOffer(identifier: identifier, key: key) }
     private(set) var port: UInt16?
     let generation = UInt64.random(in: 1...UInt64.max)
     private let queue: DispatchQueue
@@ -106,7 +108,10 @@ final class PoseHost {
     private var link: PoseLink?
     private var deadline: ContinuousClock.Instant
     private var sequence: UInt64 = 0
-    private var peer = ""
+    var secondsRemaining: UInt64 {
+        let remaining = ContinuousClock.now.duration(to: deadline).components
+        return UInt64(max(0, remaining.seconds + (remaining.attoseconds > 0 ? 1 : 0)))
+    }
 
     init(maximumAge: UInt64, queue: DispatchQueue = .main) {
         self.queue = queue
@@ -119,6 +124,8 @@ final class PoseHost {
             return
         }
         self.listener = listener
+        // Publish only a random service name. The key stays in the visual offer.
+        listener.service = NWListener.Service(name: offer.serviceName, type: PairingOffer.serviceType, domain: "local.")
         listener.stateUpdateHandler = { [weak self] state in
             guard let self, self.phase == .listening else { return }
             switch state {
@@ -141,15 +148,14 @@ final class PoseHost {
     private func accept(_ connection: NWConnection) {
         let candidate = PoseLink(connection)
         link = candidate
-        candidate.onEnd = { [weak self] in self?.end("Tracker disconnected or key rejected.") }
+        candidate.onEnd = { [weak self] in self?.end("Tracker disconnected or code rejected.") }
         candidate.onReady = { [weak self] in
             guard let self, self.checkDeadline() else { return }
             self.listener?.cancel()
             self.listener = nil
             self.key = ""
-            self.peer = String(describing: connection.endpoint)
             self.phase = .approval
-            self.status = "iPad request from \(self.peer) · Approve only your tracker."
+            self.status = "iPad request for \(self.offer.recipient) · Check this ID on the iPad before approving."
         }
         candidate.start(on: queue)
     }
@@ -173,7 +179,7 @@ final class PoseHost {
     func approve() {
         guard phase == .approval, checkDeadline() else { return }
         phase = .waiting
-        status = "\(peer) · Choose Start sharing on iPad."
+        status = "\(offer.recipient) · Choose Start sharing pose on iPad."
         poll()
     }
 
@@ -190,7 +196,7 @@ final class PoseHost {
                     return
                 }
                 self.phase = .sharing
-                self.status = "Sharing · \(self.peer)"
+                self.status = "Sharing · \(self.offer.recipient)"
             } else {
                 self.expireSample(now: now)
                 switch self.admission.admit(reply, for: request, now: now, maxAge: self.maximumAge) {
@@ -230,6 +236,6 @@ final class PoseHost {
         link = nil
         key = ""
         hold()
-        status = reason + " Choose Pair iPad for a new session."
+        status = reason + " Choose Pair iPad to show a fresh code."
     }
 }

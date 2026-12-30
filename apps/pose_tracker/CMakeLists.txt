@@ -4,6 +4,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     message(FATAL_ERROR "Configure for iPad with -G Xcode -DCMAKE_SYSTEM_NAME=iOS")
 endif()
 set(LUDUS_TRACKER_BUNDLE_ID "org.ludus.PoseTracker" CACHE STRING "Unique identifier for your development team")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
 add_executable(LudusTracker MACOSX_BUNDLE Link.swift Sender.swift Tracker.swift)
 set_target_properties(LudusTracker PROPERTIES
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${LUDUS_TRACKER_BUNDLE_ID}"

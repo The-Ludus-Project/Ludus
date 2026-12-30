@@ -1,6 +1,7 @@
 import ARKit
 import AVFoundation
 import SwiftUI
+import VisionKit
 
 // Thanks to Apple, ARWorldTrackingConfiguration and ARCamera.transform
 // https://developer.apple.com/documentation/arkit/arcamera/transform
@@ -34,13 +35,18 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    func pair(address: String, key: String) {
+    func pair(_ text: String) {
+        guard phase == .stopped else { return }
+        guard let offer = PairingOffer(text) else {
+            sender.stop("That isn’t a Ludus pairing code. Scan the code in Virtual Camera on the Mac.")
+            return
+        }
         guard ARWorldTrackingConfiguration.isSupported else {
             sender.stop("Use an iPad with AR world tracking.")
             return
         }
         needsSettings = false
-        sender.pair(address: address, key: key)
+        sender.pair(offer)
     }
 
     func start() {
@@ -109,6 +115,60 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
     }
 }
 
+// The scanner is dismissed before ARKit can acquire the camera. Reading a
+// code requests a connection only. No AR session exists until local Start.
+private struct MacCodeScanner: UIViewControllerRepresentable {
+    let complete: (String?) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        var complete: ((String?) -> Void)?
+
+        init(_ complete: @escaping (String?) -> Void) { self.complete = complete }
+
+        func finish(_ scanner: DataScannerViewController, _ result: String?) {
+            guard let callback = complete else { return }
+            complete = nil
+            scanner.stopScanning()
+            callback(result)
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem],
+                         allItems: [RecognizedItem]) {
+            for case .barcode(let code) in items {
+                if let text = code.payloadStringValue { finish(scanner, text); return }
+            }
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController,
+                         becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            finish(scanner, nil)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(complete) }
+
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                                isHighlightingEnabled: true)
+        scanner.delegate = context.coordinator
+        return scanner
+    }
+
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
+        let coordinator = context.coordinator
+        Task { @MainActor in
+            guard coordinator.complete != nil, !scanner.isScanning else { return }
+            do { try scanner.startScanning() } catch { coordinator.finish(scanner, nil) }
+        }
+    }
+
+    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+        coordinator.complete = nil
+        scanner.stopScanning()
+    }
+}
+
 // Thanks to Eva PenzeyMoog, Design for Safety, chapter 5, steps 4–5
 // https://alistapart.com/article/design-for-safety-excerpt/
 // Keep the recipient and a local exit visible together during sharing.
@@ -116,63 +176,139 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
 struct TrackerApp: App {
     @Environment(\.scenePhase) private var activity
     @StateObject private var tracker = Tracker()
-    @State private var address = ""
-    @State private var key = ""
+    @State private var isScanning = false
+    @State private var scanError: String?
+    @State private var cameraRequest: UUID?
+
+    private func scan() {
+        let request = UUID()
+        cameraRequest = request
+        AVCaptureDevice.requestAccess(for: .video) { allowed in
+            DispatchQueue.main.async {
+                guard cameraRequest == request, tracker.phase == .stopped else { return }
+                cameraRequest = nil
+                guard allowed else {
+                    scanError = "Allow Camera in Settings to scan a code. You can also paste the code from the Mac."
+                    return
+                }
+                guard DataScannerViewController.isSupported, DataScannerViewController.isAvailable else {
+                    scanError = "Scanner unavailable. Choose Copy code on the Mac, then tap Paste here."
+                    return
+                }
+                scanError = nil
+                isScanning = true
+            }
+        }
+    }
+
+    private var connect: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Connect to a Mac").font(.largeTitle.bold())
+            Text("In the Mac World view, choose **View → Virtual Camera → Pair iPad**. Keep Wi-Fi and Bluetooth on.")
+            if let problem = scanError ?? (tracker.message == "Sharing stopped" ? nil : tracker.message) {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.primary)
+                    .padding().frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
+            }
+            Button(action: scan) {
+                Label("Scan Mac code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(cameraRequest != nil)
+            HStack {
+                PasteButton(payloadType: String.self) { values in
+                    guard let value = values.first else { return }
+                    scanError = nil
+                    tracker.pair(value)
+                }
+                Text("Or use Copy code on the Mac and paste it here.")
+                    .font(.body).foregroundStyle(.secondary)
+            }
+            if tracker.needsSettings || scanError != nil || tracker.message.contains("Local Network") {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+            }
+        }
+    }
+
+    private var session: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(tracker.message).font(.largeTitle.bold())
+            Label(tracker.recipient, systemImage: "desktopcomputer")
+                .font(.title2.monospacedDigit()).textSelection(.enabled)
+            if tracker.phase == .pairing {
+                HStack {
+                    ProgressView()
+                    Text("No motion is being sent.")
+                }
+            }
+            if tracker.phase == .approved {
+                Text("Check the Mac and camera above. Sharing starts only when you tap below.")
+                Button("Start sharing pose") { tracker.start() }
+                    .buttonStyle(.borderedProminent)
+            }
+            Button(role: .destructive) { tracker.stop() } label: {
+                Label(tracker.phase == .sharing ? "Stop sharing" : "Cancel pairing",
+                      systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            if tracker.phase == .sharing {
+                Text(tracker.guidance)
+                Button("Reset tracking") { tracker.reset() }.buttonStyle(.bordered)
+            }
+        }
+    }
 
     var body: some Scene {
         WindowGroup {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Label("Ludus Virtual Camera", systemImage: "viewfinder").font(.title2)
-                    Label(tracker.message, systemImage: tracker.phase == .sharing ? "antenna.radiowaves.left.and.right" : "circle")
-                        .font(.largeTitle.bold())
-                    if tracker.phase == .stopped {
-                        Text("In the Mac World view, open Virtual Camera and choose Pair iPad. Use the same local network.")
-                        TextField("Mac address:port", text: $address)
-                            .keyboardType(.numbersAndPunctuation)
-                        SecureField("One-use pairing key", text: $key)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Pair with Mac") {
-                            tracker.pair(address: address, key: key)
-                            key = ""
-                        }.disabled(address.isEmpty || key.isEmpty)
-                        if tracker.needsSettings {
-                            Button("Open Settings") {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            }
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack {
+                        Label("Ludus Virtual Camera", systemImage: "viewfinder")
+                        Spacer()
+                        if tracker.phase == .stopped {
+                            Text("Sharing stopped").foregroundStyle(.secondary)
+                        } else if tracker.phase == .sharing {
+                            Label("Live", systemImage: "antenna.radiowaves.left.and.right").foregroundStyle(.green)
                         }
-                    } else {
-                        Text(tracker.recipient).font(.title.monospacedDigit()).textSelection(.enabled)
-                        if tracker.phase == .approved {
-                            Button("Start sharing pose") { tracker.start() }
-                        }
-                        Button(role: .destructive) { tracker.stop() } label: {
-                            Label(tracker.phase == .sharing ? "Stop sharing" : "Cancel pairing",
-                                  systemImage: "stop.circle.fill").frame(maxWidth: .infinity)
-                        }
-                        if tracker.phase == .sharing {
-                            Text(tracker.guidance)
-                            Button("Reset tracking") { tracker.reset() }.buttonStyle(.bordered)
-                        }
-                    }
+                    }.font(.headline)
                     Divider()
-                    Text("Only position, rotation and tracking timing are shared. Camera images stay on this iPad.")
-                        .foregroundStyle(.secondary)
+                    if tracker.phase == .stopped { connect } else { session }
+                    Divider()
+                    Label("Only position, rotation and tracking timing are shared. Camera images stay on this iPad.",
+                          systemImage: "lock.fill").font(.body).foregroundStyle(.secondary)
                 }
-                .textFieldStyle(.roundedBorder)
-                .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .font(.title3)
-                .frame(maxWidth: 600)
+                .frame(maxWidth: 560)
                 .padding(32)
+            }
+            .sheet(isPresented: $isScanning) {
+                NavigationStack {
+                    MacCodeScanner { result in
+                        guard isScanning else { return }
+                        isScanning = false
+                        if let result { tracker.pair(result) }
+                        else { scanError = "Scanner interrupted. Scan again or paste the code from the Mac." }
+                    }
+                    .navigationTitle("Scan the code in Virtual Camera")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { isScanning = false }
+                        }
+                    }
+                }
             }
         }
         .onChange(of: activity) { _, state in
             if state == .background || (state == .inactive && tracker.phase == .sharing) {
-                key = ""
+                cameraRequest = nil
+                isScanning = false
                 tracker.stop()
             }
         }

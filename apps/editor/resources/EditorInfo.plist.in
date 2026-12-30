@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>${MACOSX_BUNDLE_COPYRIGHT}</string>
+	<key>NSBonjourServices</key>
+	<array><string>_ludus-pose._tcp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Receive pose updates from the iPad you approve for the Virtual Camera.</string>
 	<key>NSLocationUsageDescription</key>

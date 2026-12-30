@@ -132,6 +132,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QColor>
@@ -8498,17 +8499,21 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(approveOrNull != nullptr);
         REQUIRE(calibrateOrNull != nullptr);
         pairOrNull->click();
-        REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("One-use key")); },
+        QLabel* codeOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerCode"));
+        REQUIRE(codeOrNull != nullptr);
+        REQUIRE(QTest::qWaitFor([&]() { return codeOrNull->isVisible() && codeOrNull->pixmap().isNull() == false; },
                                 TIMEOUT_MILLISECONDS) == true);
-        const QString offer = informationOrNull->text();
-        const QByteArray port = offer.section(QStringLiteral("Port "), 1).section(QLatin1Char(' '), 0, 0).toUtf8();
-        const QByteArray key = offer.section(QLatin1Char(' '), -1).toUtf8();
+        QBuffer image;
+        REQUIRE(image.open(QIODevice::WriteOnly) == true);
+        REQUIRE(codeOrNull->pixmap().save(&image, "PNG") == true);
         tracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
                       {QStringLiteral("--simulate-tracker")});
         REQUIRE(tracker.waitForStarted() == true);
-        tracker.write(port + '\n' + key + '\n');
+        tracker.write(image.data().toBase64() + '\n');
         tracker.closeWriteChannel();
         REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(codeOrNull->isVisible() == false);
+        REQUIRE(codeOrNull->pixmap().isNull() == true);
         approveOrNull->click();
         REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
         calibrateOrNull->click();

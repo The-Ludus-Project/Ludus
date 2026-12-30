@@ -14,37 +14,68 @@ final class PoseSender {
     private(set) var phase = Phase.stopped
     private(set) var recipient = ""
     private(set) var message = "Sharing stopped"
+    private(set) var hasConnected = false
     var changed: () -> Void = {}
     var sample: () -> PoseMeasurement? = { nil }
     private var link: PoseLink?
     private var grant: PoseRequest?
     private var lastPoll: UInt64 = 0
 
+    func pair(_ offer: PairingOffer) {
+        connect(to: offer.endpoint, key: offer.key, recipient: offer.recipient)
+    }
+
+    #if LUDUS_POSE_LINK_TESTS
     func pair(address: String, key: String) {
-        stop()
-        let parts = address.split(separator: ":", omittingEmptySubsequences: false)
+        let parts = address.split(separator: ":")
         guard parts.count == 2, let ip = IPv4Address(String(parts[0])),
-              let port = NWEndpoint.Port(String(parts[1])), port.rawValue != 0,
-              let parameters = PosePolicy.parameters(key: key) else {
-            stop("Check the Mac address, port and 32-digit key.")
+              let port = NWEndpoint.Port(String(parts[1])) else { return }
+        connect(to: .hostPort(host: .ipv4(ip), port: port), key: key, recipient: "Test Mac")
+    }
+    #endif
+
+    private func connect(to endpoint: NWEndpoint, key: String, recipient: String) {
+        stop()
+        guard let parameters = PosePolicy.parameters(key: key) else {
+            stop("Invalid code. Scan a fresh code on the Mac.")
             return
         }
-        let connection = NWConnection(host: .ipv4(ip), port: port, using: parameters)
+        let connection = NWConnection(to: endpoint, using: parameters)
         let peer = PoseLink(connection)
         link = peer
         phase = .pairing
-        recipient = "Mac \(address) · \(PosePolicy.camera)"
-        message = "Waiting for approval on the Mac"
+        self.recipient = "\(recipient) · \(PosePolicy.camera)"
+        message = "Connecting to nearby Mac…"
         changed()
         peer.onEnd = { [weak self, weak peer] in
-            guard let self, self.link === peer else { return }
-            self.stop("Connection ended. Check Local Network access and pair again.")
+            guard let self, let peer, self.link === peer else { return }
+            if self.hasConnected {
+                self.stop("Mac disconnected or revoked access. Choose Pair iPad on the Mac and scan again.")
+            } else if peer.connection.currentPath?.unsatisfiedReason == .localNetworkDenied {
+                self.stop("Allow Local Network for Ludus Tracker in Settings, then scan again.")
+            } else if case .tls = peer.failure {
+                self.stop("The Mac rejected this code. Choose Pair iPad on the Mac for a fresh code.")
+            } else if case .posix(.ECONNREFUSED) = peer.failure {
+                self.stop("The Mac is no longer listening. Choose Pair iPad on the Mac and scan again.")
+            } else {
+                self.stop("Cannot reach the Mac. Check Wi-Fi and Local Network access, then scan a fresh code.")
+            }
         }
-        peer.onReady = { [weak self] in self?.receive() }
+        peer.onReady = { [weak self, weak peer] in
+            guard let self, let peer, self.link === peer else { return }
+            self.hasConnected = true
+            self.message = "Approve on the Mac"
+            self.changed()
+            self.receive()
+        }
         peer.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(12)) { [weak self, weak peer] in
+            guard let self, let peer, self.link === peer, !self.hasConnected else { return }
+            self.stop("Mac did not respond. Turn on Wi-Fi and Bluetooth, check Local Network access and rescan.")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(Int(PosePolicy.pairingSeconds))) { [weak self, weak peer] in
             guard let self, let peer, self.link === peer, self.phase != .sharing else { return }
-            self.stop("Pairing expired. Request a new key on the Mac.")
+            self.stop("Pairing expired. Choose Pair iPad on the Mac and scan again.")
         }
     }
 
@@ -64,6 +95,7 @@ final class PoseSender {
         let previous = link
         link = nil
         grant = nil
+        hasConnected = false
         phase = .stopped
         recipient = ""
         message = reason.isEmpty ? "Sharing stopped" : "Sharing stopped. " + reason
@@ -90,7 +122,7 @@ final class PoseSender {
             if self.phase == .pairing, request.sequence == 0 {
                 self.grant = request
                 self.phase = .approved
-                self.message = "Ready · No motion sent"
+                self.message = "Ready to share"
                 self.changed()
                 return
             }

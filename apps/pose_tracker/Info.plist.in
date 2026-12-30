@@ -8,8 +8,10 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>NSCameraUsageDescription</key>
-<string>Measure this iPad’s pose for the selected Mac camera. Images stay on this iPad.</string>
-<key>NSLocalNetworkUsageDescription</key>
+<string>Scan the Mac pairing code and measure this iPad’s pose when you start sharing. Images stay on this iPad.</string>
+<key>NSBonjourServices</key>
+    <array><string>_ludus-pose._tcp</string></array>
+    <key>NSLocalNetworkUsageDescription</key>
 <string>Connect to the Mac you pair with for pose sharing.</string>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict>

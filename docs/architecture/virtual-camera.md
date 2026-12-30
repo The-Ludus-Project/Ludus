@@ -103,9 +103,10 @@ uses the same `MakeTrackingReplaySample` source as the Editor.
 
 Use an ARKit world-tracking iPad running iPadOS 17 or later and a Mac with
 the [native Editor prerequisites](../wiki/getting-started/install.md) and
-full Xcode with the iOS SDK. Both devices need the same local IPv4 network
-with peer traffic allowed. The Mac draws the shot. The iPad sends motion
-only. No viewer, video stream or recording is enabled in this version.
+full Xcode with the iOS SDK. Turn on Wi-Fi and Bluetooth on both devices.
+The tracker uses Bonjour to find the selected Mac over a local network or
+a nearby peer link. The Mac draws the shot. The iPad sends motion only.
+No viewer, video stream or recording is enabled in this version.
 
 ### Build from a fresh checkout
 
@@ -122,10 +123,13 @@ out/host-tools/venv/bin/cmake -S apps/pose_tracker -B out/tracker -G Xcode \
 open out/tracker/LudusTracker.xcodeproj
 ```
 
-In Xcode select **LudusTracker**, select your team under **Signing &
+In Xcode sign in under **Settings → Accounts**. Select **LudusTracker**,
+select your team under **Signing &
 Capabilities**, enable automatic signing and choose the physical iPad as
 the destination. Trust the Mac and enable Developer Mode on the test iPad
-if prompted. Run the app. Launch the Mac Editor with
+if prompted. Run the app. If iPadOS asks you to trust the developer,
+check your own identity under **Settings → General → VPN & Device
+Management** on the iPad before trusting it. Launch the Mac Editor with
 `./scripts/editor --preset macos-clang-development`.
 
 ### Pair, calibrate and stop
@@ -135,16 +139,17 @@ if prompted. Run the app. Launch the Mac Editor with
    the World viewport. **Pair iPad** switches from the moving replay to
    a dedicated **Session Camera** at the current view. Authored cameras
    remain unchanged. Only the paired iPad can drive this output.
-2. Allow Local Network access and incoming connections on the Mac. On iPad
-   enter the Mac’s LAN address and port together, for example
-   `192.168.1.8:51000`, and the one-use key shown below them. Keep the key
-   private. Tap **Pair with Mac**, allow Local Network access, then check
-   the requesting address on the Mac and choose **Approve**. If the offer
-   expires or a key is rejected, use **Pair iPad** again. Check firewall
-   and local network settings if the connection fails.
-3. On iPad check the Mac address, port and camera. Choose **Start sharing
-   pose** and allow Camera access. If refused, use **Open Settings**,
-   allow Camera and pair again. Images and maps stay on the iPad. When
+2. On iPad tap **Scan Mac code**, allow Camera access and point the iPad
+   at the QR code on the Mac. Allow Local Network access on both devices
+   and incoming connections on the Mac. With Universal
+   Clipboard, **Copy code** on the Mac and **Paste** on the iPad also work.
+   The code grants one pairing attempt. Keep it out of screenshots and
+   messages. If it expires, choose **Pair iPad** again and scan the new code.
+3. Wait for **Approve on the Mac**. Match the short Mac ID on both devices,
+   then choose **Approve**. Check the destination Mac and Session Camera on
+   iPad. Choose **Start sharing pose**. If Camera access was refused,
+   use **Open Settings**, allow Camera and pair again. Scanning a code
+   does not start motion sharing. Images stay on the iPad. When
    tracking is ready, hold the device steady and choose **Calibrate from
    current view** on the Mac. Move right, up and forward, then pan, tilt
    and roll. One metre moves one World unit. Orbit the primary view to see
@@ -163,17 +168,29 @@ if prompted. Run the app. Launch the Mac Editor with
 
 | Sharing pose | Sharing stopped |
 | --- | --- |
-| ![Active sharing, Mac address, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state with an empty key and no active recipient](../assets/editor/virtual-camera-stopped.png) |
+| ![Active sharing, Mac ID, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state offering Scan Mac code and Paste](../assets/editor/virtual-camera-stopped.png) |
 
 These iPad Simulator layouts use synthetic state. Check that the recipient
 and **Stop sharing** appear together and that the stopped screen requires
-a fresh key. Physical tracking and the operator trial require a real iPad.
+a fresh code. Physical tracking and the operator trial require a real iPad.
+
+### Recover a connection
+
+- **Connecting to nearby Mac…** means the iPad is trying to reach the listener.
+  If the Mac never sees the request, check Local Network permission and
+  turn on Wi-Fi and Bluetooth on both devices, then scan a fresh code.
+- **Approve on the Mac** means the authenticated link is ready. If you
+  did not initiate the request, choose **Revoke**.
+- If the Mac rejects the code or the listener has closed, open **Pair iPad**
+  and scan a new code. Never reuse an earlier clipboard entry.
 
 ### Check tracking and latency
 
 The one-writer listener uses Network.framework TLS with a random 128-bit
-pre-shared key. The offer expires after two minutes and the listener closes
-after authentication. Protocol v1 fixes the pose-only role and camera.
+pre-shared key. Bonjour advertises a random service name only. Scanning
+or pasting transfers the name and key together. The offer expires after two
+minutes and the listener closes after authentication.
+Protocol v1 fixes the pose-only role and camera.
 Each length-prefixed JSON record is limited to 768 bytes. The Mac requests
 one pose at a time and waits at least 16 ms between replies and new requests.
 The iPad samples its latest AR frame only when asked. Silence expires the

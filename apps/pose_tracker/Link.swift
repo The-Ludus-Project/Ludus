@@ -18,8 +18,12 @@ enum PosePolicy {
 
     static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
 
+    static func isValidKey(_ key: String) -> Bool {
+        key.utf8.count == 2 * keyBytes && key.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
     static func parameters(key: String) -> NWParameters? {
-        guard key.utf8.count == 2 * keyBytes, key.allSatisfy({ $0.isHexDigit }) else { return nil }
+        guard isValidKey(key) else { return nil }
         let tls = NWProtocolTLS.Options()
         let security = tls.securityProtocolOptions
         let secret = Array(key.lowercased().utf8).withUnsafeBytes { DispatchData(bytes: $0) }
@@ -34,7 +38,39 @@ enum PosePolicy {
         let parameters = NWParameters(tls: tls, tcp: tcp)
         parameters.prohibitedInterfaceTypes = [.cellular]
         parameters.acceptLocalOnly = true
+        parameters.includePeerToPeer = true
         return parameters
+    }
+}
+
+// QR and explicit paste carry the same single-use offer. No URL handler,
+// external host, camera command or authorization to start tracking is implied.
+struct PairingOffer {
+    static let prefix = "ludus-pose-v1"
+    static let serviceType = "_ludus-pose._tcp"
+    let identifier: UUID
+    let key: String
+
+    var serviceName: String { "Ludus-" + identifier.uuidString }
+    var recipient: String { "Mac " + identifier.uuidString.prefix(6) }
+    var endpoint: NWEndpoint {
+        .service(name: serviceName, type: Self.serviceType, domain: "local.", interface: nil)
+    }
+    var text: String { "\(Self.prefix)|\(identifier.uuidString)|\(key)" }
+
+    init(identifier: UUID, key: String) {
+        self.identifier = identifier
+        self.key = key
+    }
+
+    init?(_ payload: String) {
+        guard payload.utf8.count <= PosePolicy.maximumBytes else { return nil }
+        let parts = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == Self.prefix,
+              let identifier = UUID(uuidString: String(parts[1])),
+              PosePolicy.isValidKey(String(parts[2])) else { return nil }
+        self.init(identifier: identifier, key: String(parts[2]))
     }
 }
 
@@ -71,6 +107,7 @@ final class PoseLink {
     var onReady: () -> Void = {}
     var onEnd: () -> Void = {}
     private(set) var isClosed = false
+    private(set) var failure: NWError?
 
     init(_ connection: NWConnection) { self.connection = connection }
 
@@ -83,7 +120,10 @@ final class PoseLink {
                       sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata).rawValue ==
                         UInt16(TLS_PSK_WITH_AES_128_GCM_SHA256) else { self.close(); return }
                 self.onReady()
-            case .failed, .cancelled, .waiting: self.close()
+            case .failed(let error), .waiting(let error):
+                self.failure = error
+                self.close()
+            case .cancelled: self.close()
             default: break
             }
         }
