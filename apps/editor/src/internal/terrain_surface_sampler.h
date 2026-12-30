@@ -5,7 +5,7 @@
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 
-#include <QtTypes>
+#include <QtGlobal>
 
 namespace ludus::editor
 {
@@ -28,24 +28,24 @@ public:
     }
 
     /// Whether the positions form a grid of at least one cell. The other members need a valid sampler.
-    [[nodiscard]] bool IsValid() const
+    [[nodiscard]] LUDUS_INLINE bool IsValid() const
     {
         return mColumns >= 2 && mRows >= 2 && static_cast<qsizetype>(mPositions.GetSize()) == mColumns * mRows;
     }
 
-    [[nodiscard]] foundation::math::Vector2 GetMinimum() const
+    [[nodiscard]] LUDUS_INLINE foundation::math::Vector2 GetMinimum() const
     {
         return {getPosition(0).X, getPosition(0).Z};
     }
 
-    [[nodiscard]] foundation::math::Vector2 GetMaximum() const
+    [[nodiscard]] LUDUS_INLINE foundation::math::Vector2 GetMaximum() const
     {
         const foundation::math::Vector3 last = getPosition((mColumns * mRows) - 1);
         return {last.X, last.Z};
     }
 
     /// Longer side of a grid cell.
-    [[nodiscard]] foundation::float32 GetSpacing() const
+    [[nodiscard]] LUDUS_INLINE foundation::float32 GetSpacing() const
     {
         return foundation::math::Max(getPosition(1).X - getPosition(0).X, getPosition(mColumns).Z - getPosition(0).Z);
     }
@@ -89,7 +89,7 @@ public:
     }
 
 private:
-    [[nodiscard]] foundation::math::Vector3 getPosition(qsizetype sample) const
+    [[nodiscard]] LUDUS_INLINE foundation::math::Vector3 getPosition(qsizetype sample) const
     {
         return mPositions[static_cast<foundation::usize>(sample)];
     }
