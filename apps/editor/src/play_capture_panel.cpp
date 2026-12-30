@@ -1,13 +1,12 @@
 #include "internal/play_capture_panel.h"
 
+#include "internal/controller.h"
 #include "internal/flow_layout.h"
+#include "internal/luau_debug_adapter.h"
 
 #include "design_tokens.h"
 
 #include <ludus/foundation/base/types.h>
-
-#include "internal/controller.h"
-#include "internal/luau_debug_adapter.h"
 
 #include <QJsonArray>
 #include <QLabel>
