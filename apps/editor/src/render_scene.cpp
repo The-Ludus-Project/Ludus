@@ -2714,13 +2714,37 @@ namespace
 {
 /// Emission-map lookups for one object, shared by its triangles. Each triangle keeps at least one.
 constexpr usize EMISSION_MEAN_SAMPLE_BUDGET = usize{8} * 1024;
+// Thanks to Martin Roberts, "The Unreasonable Effectiveness of Quasirandom Sequences" (2018,
+// https://extremelearning.com.au/unreasonable-effectiveness-of-quasirandom-sequences/), for the two-dimensional R2
+// sequence: steps of 1/g and 1/g^2, where g is the real root of g^3 = g + 1. ComputeEmissionMapMean offsets each
+// undersampled patch with it.
+constexpr float64 SEQUENCE_STEP_AB = 0.7548776662466927;
+constexpr float64 SEQUENCE_STEP_AC = 0.5698402909980532;
 
-/// Texel index of a texture coordinate under nearest filtering, repeated or clamped at the borders.
-[[nodiscard]] int32 GetTexelIndex(float64 coordinate, int32 extent, bool shouldRepeat) noexcept
+/// The two texels that linear filtering blends along one image axis.
+struct TexelSpan final
 {
-    const float64 wrapped =
-        shouldRepeat == true ? coordinate - math::Floor(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
-    return math::Min(static_cast<int32>(wrapped * static_cast<float64>(extent)), extent - 1);
+    int32 First = 0;
+    int32 Second = 0;
+    float64 SecondWeight = 0;
+};
+
+[[nodiscard]] float64 ComputeFraction(float64 value) noexcept
+{
+    return value - math::Floor(value);
+}
+
+/// Texels around a finite texture coordinate, repeated or clamped at the borders like the renderer's linear sampler.
+[[nodiscard]] TexelSpan GetTexelSpan(float64 coordinate, int32 extent, bool shouldRepeat) noexcept
+{
+    const float64 wrapped = shouldRepeat == true ? ComputeFraction(coordinate) : math::Clamp(coordinate, 0.0, 1.0);
+    const float64 position = wrapped * static_cast<float64>(extent) - 0.5; // Texel centres are whole numbers.
+    const int32 first = static_cast<int32>(math::Floor(position));
+    TexelSpan span;
+    span.SecondWeight = position - static_cast<float64>(first);
+    span.First = first >= 0 ? first : (shouldRepeat == true ? extent - 1 : 0);
+    span.Second = first + 1 < extent ? first + 1 : (shouldRepeat == true ? 0 : extent - 1);
+    return span;
 }
 } // namespace
 math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObject& object) noexcept
@@ -2758,6 +2782,7 @@ math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObje
         math::Max(1.0, math::Floor(math::Sqrt(static_cast<float64>(EMISSION_MEAN_SAMPLE_BUDGET / triangleCount))));
     math::Vector3d weighted{};
     float64 totalAreaWorld = 0;
+    usize sequenceIndex = 0;
     for (usize triangle = 0; triangle < triangleCount; ++triangle)
     {
         const uint32 a = indices[triangle * TRIANGLE_INDEX_COUNT];
@@ -2789,34 +2814,61 @@ math::Vector3 ComputeEmissionMapMean(const RenderScene& scene, const PreviewObje
             continue; // A non-finite coordinate names no texel.
         }
         const usize divisions = static_cast<usize>(math::Clamp(math::Ceil(extentTexels), 1.0, divisionLimit));
-        // Split each edge into divisions equal parts. The triangle becomes divisions squared congruent patches, and
-        // each is sampled at its centroid: row + column < divisions points up, and the rest fill the gaps between.
         const float64 step = 1.0 / static_cast<float64>(divisions);
-        constexpr float64 UPRIGHT_CENTROID = 1.0 / 3.0;
-        constexpr float64 INVERTED_CENTROID = 2.0 / 3.0;
         math::Vector3d sum{};
         const auto addSample = [&](float64 alongAb, float64 alongAc) {
-            const int32 x = GetTexelIndex(static_cast<float64>(uvA.X) + static_cast<float64>(uvAb.X) * alongAb +
-                                              static_cast<float64>(uvAc.X) * alongAc,
-                                          width,
-                                          surface.Repeat);
-            const int32 y = GetTexelIndex(static_cast<float64>(uvA.Y) + static_cast<float64>(uvAb.Y) * alongAb +
-                                              static_cast<float64>(uvAc.Y) * alongAc,
-                                          height,
-                                          surface.Repeat);
-            const uint8* texel = texture.Pixels.constScanLine(y) + static_cast<usize>(x) * format::TEXEL_BYTES;
-            sum = sum + math::Vector3d{decoded[texel[0]], decoded[texel[1]], decoded[texel[2]]};
+            const TexelSpan x = GetTexelSpan(static_cast<float64>(uvA.X) + static_cast<float64>(uvAb.X) * alongAb +
+                                                 static_cast<float64>(uvAc.X) * alongAc,
+                                             width,
+                                             surface.Repeat);
+            const TexelSpan y = GetTexelSpan(static_cast<float64>(uvA.Y) + static_cast<float64>(uvAb.Y) * alongAb +
+                                                 static_cast<float64>(uvAc.Y) * alongAc,
+                                             height,
+                                             surface.Repeat);
+            const auto blendRow = [&](int32 row) -> math::Vector3d {
+                const uint8* line = texture.Pixels.constScanLine(row);
+                const uint8* first = line + static_cast<usize>(x.First) * format::TEXEL_BYTES;
+                const uint8* second = line + static_cast<usize>(x.Second) * format::TEXEL_BYTES;
+                return math::Vector3d{decoded[first[0]], decoded[first[1]], decoded[first[2]]} * (1 - x.SecondWeight) +
+                       math::Vector3d{decoded[second[0]], decoded[second[1]], decoded[second[2]]} * x.SecondWeight;
+            };
+            sum = sum + blendRow(y.First) * (1 - y.SecondWeight) + blendRow(y.Second) * y.SecondWeight;
+        };
+        // Split each edge into divisions equal parts, which makes divisions squared congruent patches: one points up in
+        // every row and column, and one fills the gap beside it. A patch within one texel is sampled at its centroid.
+        // A larger patch skips texels, and equal steps could then miss every lit stripe of a regular pattern, so its
+        // position follows a sequence that no pattern repeats with.
+        const bool isResolved = extentTexels <= static_cast<float64>(divisions);
+        const auto addPatch = [&](usize column, usize row, bool isInverted) {
+            constexpr float64 CENTROID = 1.0 / 3.0;
+            float64 alongAb = CENTROID;
+            float64 alongAc = CENTROID;
+            if (isResolved == false)
+            {
+                ++sequenceIndex;
+                alongAb = ComputeFraction(static_cast<float64>(sequenceIndex) * SEQUENCE_STEP_AB);
+                alongAc = ComputeFraction(static_cast<float64>(sequenceIndex) * SEQUENCE_STEP_AC);
+                if (alongAb + alongAc > 1) // Fold the unit square onto the patch.
+                {
+                    alongAb = 1 - alongAb;
+                    alongAc = 1 - alongAc;
+                }
+            }
+            if (isInverted == true)
+            {
+                alongAb = 1 - alongAb;
+                alongAc = 1 - alongAc;
+            }
+            addSample((static_cast<float64>(column) + alongAb) * step, (static_cast<float64>(row) + alongAc) * step);
         };
         for (usize row = 0; row < divisions; ++row)
         {
             for (usize column = 0; row + column < divisions; ++column)
             {
-                const float64 alongAb = static_cast<float64>(column);
-                const float64 alongAc = static_cast<float64>(row);
-                addSample((alongAb + UPRIGHT_CENTROID) * step, (alongAc + UPRIGHT_CENTROID) * step);
+                addPatch(column, row, false);
                 if (row + column + 1 < divisions)
                 {
-                    addSample((alongAb + INVERTED_CENTROID) * step, (alongAc + INVERTED_CENTROID) * step);
+                    addPatch(column, row, true);
                 }
             }
         }

@@ -109,27 +109,58 @@ TEST_CASE("World lighting averages an emission map over the part each lamp shows
     const auto placeOnImage = [&mesh](float32 left, float32 right) {
         mesh.Uvs = {{left, 0}, {right, 0}, {right, 1}, {left, 1}};
     };
-    constexpr float32 HALF_IMAGE = 0.5F;
+    // Texture coordinates well inside the lit and the dark half, where linear filtering blends equal texels.
+    constexpr float32 LIT_LEFT = 0.125F;
+    constexpr float32 LIT_RIGHT = 0.375F;
+    constexpr float32 DARK_LEFT = 0.625F;
+    constexpr float32 DARK_RIGHT = 0.875F;
 
-    // The whole image, its lit half and its dark half. The image average is one half in every case.
+    // The whole image, then a lit and a dark part. The image average is one half in every case.
     placeOnImage(0, 1);
     CHECK(SummarizeWorldLighting(scene, true).EmittedLumens == Catch::Approx(foundation::math::kPi / 2));
-    placeOnImage(0, HALF_IMAGE);
+    placeOnImage(LIT_LEFT, LIT_RIGHT);
     CHECK(SummarizeWorldLighting(scene, true).EmittedLumens == Catch::Approx(foundation::math::kPi));
-    placeOnImage(HALF_IMAGE, 1);
+    placeOnImage(DARK_LEFT, DARK_RIGHT);
     CHECK(SummarizeWorldLighting(scene, true).EmittedLumens == 0);
 
     SECTION("Coordinates past the image repeat or clamp like the renderer")
     {
-        placeOnImage(1, 1 + HALF_IMAGE);
+        placeOnImage(1 + LIT_LEFT, 1 + LIT_RIGHT);
         surface.Repeat = true;
         CHECK(ComputeEmissionMapMean(scene, scene.Objects[0]) == foundation::math::Vector3{1, 1, 1});
         surface.Repeat = false;
         CHECK(ComputeEmissionMapMean(scene, scene.Objects[0]) == foundation::math::Vector3{});
     }
+    SECTION("A lamp on the edge between two texels blends them like the renderer")
+    {
+        constexpr float32 EDGE = 0.5F;
+        placeOnImage(EDGE, EDGE);
+        CHECK(static_cast<float64>(ComputeEmissionMapMean(scene, scene.Objects[0]).X) == Catch::Approx(0.5));
+    }
+    SECTION("Narrow stripes are not missed when the image has more texels than samples")
+    {
+        // Two lit columns in every eight. Samples at equal steps would all land on dark columns.
+        constexpr int STRIPED_SIDE = 512;
+        constexpr int STRIPE_PERIOD = 8;
+        constexpr int LIT_COLUMNS = 2;
+        constexpr float64 LIT_SHARE = 0.25;
+        constexpr float64 SHARE_TOLERANCE = 0.01;
+        QImage striped(STRIPED_SIDE, STRIPED_SIDE, QImage::Format_RGBA8888);
+        for (int y = 0; y < STRIPED_SIDE; ++y)
+        {
+            for (int x = 0; x < STRIPED_SIDE; ++x)
+            {
+                striped.setPixelColor(x, y, x % STRIPE_PERIOD < LIT_COLUMNS ? Qt::white : Qt::black);
+            }
+        }
+        scene.Textures[0].Pixels = striped;
+        placeOnImage(0, 1);
+        CHECK(foundation::math::Abs(static_cast<float64>(ComputeEmissionMapMean(scene, scene.Objects[0]).X) -
+                                    LIT_SHARE) < SHARE_TOLERANCE);
+    }
     SECTION("A triangle with a non-finite coordinate is left out")
     {
-        placeOnImage(0, HALF_IMAGE);
+        placeOnImage(LIT_LEFT, LIT_RIGHT);
         mesh.Uvs[1].X = std::numeric_limits<float32>::quiet_NaN();
         CHECK(ComputeEmissionMapMean(scene, scene.Objects[0]) == foundation::math::Vector3{1, 1, 1});
     }

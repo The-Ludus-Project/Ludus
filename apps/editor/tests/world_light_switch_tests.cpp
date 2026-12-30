@@ -284,13 +284,13 @@ TEST_CASE("Imported emitters with a generated or missing object name read as num
 TEST_CASE("A substitute light keeps the brightness of the image part its lamp shows",
           "[editor][world][lighting][substitute-light]")
 {
-    // A one-metre square whose texture coordinates stay inside the red texel of a two-texel red and black image.
+    // A one-metre square whose texture coordinates stay inside the red half of a red and black image.
     constexpr const char* LAMP = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
         "nodes":[{"mesh":0,"name":"Lamp"}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"material":0}]}],
         "materials":[{"name":"Shade","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}}],
         "textures":[{"source":0}],
-        "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4GB4T8ADfsC/qkyT+AAAAAASUVORK5CYII="}],
+        "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAABCAIAAABsYngUAAAAD0lEQVR42mP4z8AAR8gAAE3LA/36LRsxAAAAAElFTkSuQmCC"}],
         "buffers":[{"byteLength":92,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAPgAAAD8AAMA+AAAAPwAAwD4AAAA/AAAAPgAAAD8AAAEAAgAAAAIAAwA="}],
         "bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":32},
             {"buffer":0,"byteOffset":80,"byteLength":12}],

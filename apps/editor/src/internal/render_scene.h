@@ -541,7 +541,8 @@ GetRenderSceneMeshUvs(const RenderScene& scene, foundation::int32 meshIndex) noe
 ///
 /// Scales the substitute light and lighting totals of a texture-modulated emitter. Texels outside the object's texture
 /// coordinates do not count, so a lamp that uses part of a shared image keeps its own brightness. Triangles are
-/// weighted by world area and sampled no finer than the map's texels, within a fixed budget. Alpha masks are ignored.
+/// weighted by world area. Texels are blended and addressed like the renderer's linear sampler, within a fixed sample
+/// budget, so a map with more texels than samples gives a close estimate. Alpha masks are ignored.
 /// @return One without an emission map or a surface with area.
 [[nodiscard]] foundation::math::Vector3 ComputeEmissionMapMean(const RenderScene& scene,
                                                                const PreviewObject& object) noexcept;
