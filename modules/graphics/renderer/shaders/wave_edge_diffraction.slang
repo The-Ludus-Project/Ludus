@@ -300,7 +300,9 @@ float3 GetWaveIncidentOriginWorld(WaveEdgeConnection connection, float3 pointWor
     return pointWorld - (connection.DirectionWorld * dot(pointWorld - connection.SourceWorld, connection.DirectionWorld));
 }
 #line 380 "wave_edge_diffraction.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery IsWaveSegmentClear(SceneContext scene, float3 beginWorld, float3 endWorld, float nearWorld, float farMarginWorld, uint2 excluded, out bool outIsClear)
@@ -354,7 +356,9 @@ bool IsUtdEdgeInsideBounds(float3 minimumWorld, float3 maximumWorld, float3 begi
     return (((any(beginWorld < minimumWorld) == false) && (any(beginWorld > maximumWorld) == false)) && (any(endWorld < minimumWorld) == false)) && (any(endWorld > maximumWorld) == false);
 }
 #line 440 "wave_edge_diffraction.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery FindWaveEdgeFacesOutsideRegion(SceneContext scene, WaveInteractionRegion region, float3 beginWorld, float3 endWorld, out uint outTriangle, out uint outBeginCorner, out uint outEndCorner, out uint outCount)

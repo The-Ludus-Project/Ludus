@@ -202,7 +202,9 @@ bool IsCloserVisibilityEdge(float missSquared, float footprintSquared, bool hasB
     return (hasBest == false) || ((missSquared * bestFootprintSquared) < (bestMissSquared * footprintSquared));
 }
 #line 341 "visibility_buffer.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 bool TryFindVisibilityEdgePoint(RayLaunch launch, float3 position0World, float3 position1World, float3 position2World, out float2 outBarycentric)

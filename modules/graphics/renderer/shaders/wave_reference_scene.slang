@@ -120,7 +120,9 @@ bool IsWaveTriangleConducting(SceneContext scene, uint triangleIndex)
     return (model == MaterialModel::Conductor) || (model == MaterialModel::AnisotropicMetal);
 }
 #line 167 "wave_reference_scene.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery EvaluateReferenceWaveBoundaryConnection(bool hasFiniteEndpoint, float3 sourceWorld, float3 receiverWorld, float3 towardLightWorld, float distanceWorld, float wavelengthWorld, WaveConnectionOperator distantOperator, bool isConducting, out float2 outField, out WaveJonesAnisotropy outAnisotropy, out float3 outAxisXWorld)

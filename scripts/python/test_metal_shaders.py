@@ -196,9 +196,9 @@ class NoinlineTests(unittest.TestCase):
 
     def test_dxil_exclusions_preserve_metal_noinline(self):
         source = ("LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED float Heavy(float x)\n"
-                  "#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0\n[noinline]\n#endif\nfloat Wave(float x)\n")
+                  "#if !defined(LUDUS_DXIL)\n[noinline]\n#elif LUDUS_DXIL == 0\n[noinline]\n#endif\nfloat Wave(float x)\n")
         code = ('#line 1 "@ROOT@/shader.slang"\nfloat Heavy_0(float x)\n{\n    return x;\n}\n'
-                '#line 5\nfloat Wave_0(float x)\n{\n    return x;\n}\n')
+                '#line 7\nfloat Wave_0(float x)\n{\n    return x;\n}\n')
         self.assertEqual(self.restore(source, code).count("__attribute__((noinline))"), 2)
 
     def test_reference_transport_keeps_noinline_at_lusl_source_locations(self):

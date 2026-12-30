@@ -180,7 +180,7 @@ def lower(luslc: Path, directory: Path, name: str) -> str:
     if name == "visibility_buffer" or name.startswith("wave_"):
         # SM 6.0 forbids vector IR across call boundaries. These libraries also compile standalone,
         # without the RHI macros, so guard the attribute in the published Slang.
-        body = body.replace("[noinline]\n", "#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0\n[noinline]\n#endif\n")
+        body = body.replace("[noinline]\n", "#if !defined(LUDUS_DXIL)\n[noinline]\n#elif LUDUS_DXIL == 0\n[noinline]\n#endif\n")
     if name == "renderer_gpu_preview":
         # DXC rejects this out-of-line vector signature at shader model 6.0.
         body = body.replace("[noinline]\nfloat4 Texture(", "LUDUS_SHADER_NOINLINE_WHEN_SUPPORTED\nfloat4 Texture(")

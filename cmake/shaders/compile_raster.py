@@ -86,6 +86,7 @@ def verify_storage_record_strides(binary, interface):
         raise RuntimeError('Structured storage requires SPIR-V magic')
     decorations, offsets, pointers, blocks, arrays, variables = {}, {}, {}, {}, {}, {}
     runtime_arrays = set()
+    unsigned_words = set()
     cursor = 5
     while cursor < len(words):
         count, opcode = words[cursor] >> 16, words[cursor] & 0xffff
@@ -96,6 +97,8 @@ def verify_storage_record_strides(binary, interface):
             decorations[(operands[0], operands[1])] = operands[2]
         elif opcode == 72 and len(operands) == 4 and operands[2] == 35:  # OpMemberDecorate Offset
             offsets[(operands[0], operands[1])] = operands[3]
+        elif opcode == 21 and operands[1:] == (32, 0):  # OpTypeInt, unsigned 32-bit
+            unsigned_words.add(operands[0])
         elif opcode == 32 and len(operands) == 3:  # OpTypePointer
             pointers[operands[0]] = operands[2]
         elif opcode == 30 and len(operands) >= 1:  # OpTypeStruct
@@ -136,7 +139,15 @@ def verify_storage_record_strides(binary, interface):
         if len(matches) != 1:
             raise RuntimeError('Structured storage SPIR-V binding is missing or ambiguous')
         members = blocks.get(pointers.get(variables[matches[0]]), ())
-        if len(members) != 1 or members[0] not in runtime_arrays or decorations.get((members[0], 6)) != entry['size']:
+        if len(members) != 1 or members[0] not in runtime_arrays:
+            raise RuntimeError('Structured storage SPIR-V binding needs one runtime array')
+        stride = decorations.get((members[0], 6))
+        if entry.get('byte_address'):
+            # The generated accessors own record offsets. SPIR-V stores the same uint32 words as WGSL.
+            if stride != struct.calcsize('<I') or arrays[members[0]] not in unsigned_words:
+                raise RuntimeError('SPIR-V byte-address storage requires a packed uint32 array')
+            continue
+        if stride != entry['size']:
             raise RuntimeError('Structured storage SPIR-V stride differs from reflected record')
         if entry['fields']:
             verify_members(arrays[members[0]], entry['fields'])

@@ -182,7 +182,9 @@ void TransformWaveGrid(inout WaveConnectionGrid inoutGrid, bool isInverse)
     }
 }
 #line 195 "wave_connection.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 void PropagateWaveGrid(inout WaveConnectionGrid inoutGrid, float distanceWorld, float wavelengthWorld, float2 halfWidthWorld, float3 distanceMatrixWorld, bool isAstigmatic)
@@ -248,7 +250,9 @@ bool IsWavePointBlocked(SceneContext scene, WaveInteractionRegion region, float2
 #line 267 "wave_connection.lusl"
 static const uint WAVE_CONNECTION_NO_EXCLUDED_TRIANGLE = 4294967295u;
 #line 269 "wave_connection.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 excluded, out bool outIsBlocked)
@@ -324,7 +328,9 @@ WaveQuery TraceWaveBallistic(SceneContext scene, EllipticalCone rayCone, uint2 e
     return WaveQuery::Ready;
 }
 #line 343 "wave_connection.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery EscapeWaveOrigin(SceneContext scene, EllipticalCone cone, float wavelengthWorld, bool shouldTraceBallistic, out float outDistanceWorld, out bool outIsBlocked, out bool outIsEntirelyBallistic)
@@ -837,7 +843,9 @@ EllipticalCone MakeWaveAstigmaticLegEnvelopeCone(WaveConnectionChain chain, uint
     return cone;
 }
 #line 930 "wave_connection.lusl"
-#if !defined(LUDUS_DXIL) || LUDUS_DXIL == 0
+#if !defined(LUDUS_DXIL)
+[noinline]
+#elif LUDUS_DXIL == 0
 [noinline]
 #endif
 WaveQuery EvaluateWaveChainConnection(SceneContext scene, WaveConnectionChain chain, float wavelengthWorld, inout float2 inoutField)
