@@ -30,11 +30,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPixmap>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextCursor>
 #include <QTimer>
+#include <QWidget>
 
 #include <string>
 
@@ -45,6 +49,8 @@ using namespace ludus::editor;
 using namespace ludus::foundation;
 using namespace Qt::StringLiterals;
 constexpr int32 WORKSPACE_TIMEOUT = 30'000;
+// A first package builds the entire Release engine before it can cook the World.
+constexpr int32 ENGINE_BUILD_TIMEOUT = 90 * 60 * 1000;
 constexpr int32 PACKAGE_TIMEOUT = 300'000;
 constexpr int32 PROMPT_POLL_MILLISECONDS = 25;
 constexpr int32 PLAY_TIMEOUT = 180'000;
@@ -139,6 +145,60 @@ bool AnswerModal(QLatin1StringView name, QLatin1StringView button, Action&& acti
     return isShown;
 }
 
+QAction& GetPackageAction(MainWindow& inoutWindow)
+{
+    QAction* packageOrNull = nullptr;
+    for (QAction* action : inoutWindow.findChildren<QAction*>())
+    {
+        if (action->text() == "&Package Release..."_L1)
+        {
+            packageOrNull = action;
+        }
+    }
+    REQUIRE(packageOrNull != nullptr);
+    return *packageOrNull;
+}
+
+QJsonArray ReadEngineSelections(const QString& project)
+{
+    QFile settings(QDir(project).filePath(".ludus/local.json"_L1));
+    REQUIRE(settings.open(QIODevice::ReadOnly) == true);
+    return QJsonDocument::fromJson(settings.readAll()).object().value("sdk_overrides"_L1).toArray();
+}
+
+void CaptureStep(QWidget& inoutWidget, QLatin1StringView name)
+{
+    const QString folder = qEnvironmentVariable("LUDUS_FIRST_PACKAGE_CAPTURE");
+    if (folder.isEmpty() == false)
+    {
+        REQUIRE(QDir().mkpath(folder) == true);
+        REQUIRE(inoutWidget.grab().save(QDir(folder).filePath(name)) == true);
+    }
+}
+
+void CreateFirstPersonProject(MainWindow& inoutWindow, const QString& parent)
+{
+    QPushButton* welcomeOrNull = inoutWindow.findChild<QPushButton*>("welcomeNewProject"_L1);
+    REQUIRE(welcomeOrNull != nullptr);
+    REQUIRE(welcomeOrNull->isVisible() == true);
+    welcomeOrNull->click();
+    QDialog* dialogOrNull = inoutWindow.findChild<QDialog*>("newProjectDialog"_L1);
+    REQUIRE(dialogOrNull != nullptr);
+    REQUIRE(QTest::qWaitForWindowExposed(dialogOrNull) == true);
+    QLineEdit* locationOrNull = dialogOrNull->findChild<QLineEdit*>("newProjectLocation"_L1);
+    QComboBox* templateOrNull = dialogOrNull->findChild<QComboBox*>("newProjectTemplate"_L1);
+    QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
+    REQUIRE(locationOrNull != nullptr);
+    REQUIRE(templateOrNull != nullptr);
+    REQUIRE(buttonsOrNull != nullptr);
+    locationOrNull->setText(parent);
+    templateOrNull->setCurrentText(QStringLiteral("First Person"));
+    REQUIRE(templateOrNull->currentData().toString() == "first-person"_L1);
+    REQUIRE(buttonsOrNull->button(QDialogButtonBox::Ok)->isEnabled() == true);
+    CaptureStep(*dialogOrNull, "new-project.png"_L1);
+    buttonsOrNull->button(QDialogButtonBox::Ok)->click();
+}
+
 /// Choose Release → Package Release, select the World profile and answer its save prompt if it opens.
 /// @return Whether the Save Before Packaging prompt opened.
 bool PackageFromDialog(MainWindow& inoutWindow,
@@ -164,7 +224,6 @@ bool PackageFromDialog(MainWindow& inoutWindow,
                 WORKSPACE_TIMEOUT) == true);
     QComboBox* profileOrNull = dialogOrNull->findChild<QComboBox*>();
     REQUIRE(profileOrNull != nullptr);
-    profileOrNull->setCurrentText(PROFILE);
     QLineEdit* versionOrNull = nullptr;
     QLineEdit* sdkOrNull = nullptr;
     for (QLineEdit* field : dialogOrNull->findChildren<QLineEdit*>(Qt::FindDirectChildrenOnly))
@@ -180,8 +239,21 @@ bool PackageFromDialog(MainWindow& inoutWindow,
     }
     REQUIRE(versionOrNull != nullptr);
     REQUIRE(sdkOrNull != nullptr);
-    versionOrNull->setText(version);
-    sdkOrNull->setText(sdk);
+    if (sdk.isEmpty() == true)
+    {
+        // A new First Person project must package with the defaults the author sees.
+        REQUIRE(QTest::qWaitForWindowExposed(dialogOrNull) == true);
+        REQUIRE(profileOrNull->currentText() == PROFILE);
+        REQUIRE(versionOrNull->text() == version);
+        REQUIRE(sdkOrNull->text().isEmpty() == true);
+        CaptureStep(*dialogOrNull, "package-release.png"_L1);
+    }
+    else
+    {
+        profileOrNull->setCurrentText(PROFILE);
+        versionOrNull->setText(version);
+        sdkOrNull->setText(sdk);
+    }
     QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
     REQUIRE(buttonsOrNull != nullptr);
     CHECK(buttonsOrNull->button(QDialogButtonBox::Ok)->text() == "Package"_L1);
@@ -191,16 +263,16 @@ bool PackageFromDialog(MainWindow& inoutWindow,
     });
 }
 
-void WaitForPackage(EditorController& inoutController)
+void WaitForPackage(EditorController& inoutController, int32 timeout = PACKAGE_TIMEOUT)
 {
-    REQUIRE(QTest::qWaitFor(
-                [&inoutController] {
-                    return inoutController.Caps().CanCloseImmediately &&
-                           inoutController.State().Result.Kind != Outcome::None;
-                },
-                PACKAGE_TIMEOUT) == true);
+    const bool hasFinished = QTest::qWaitFor(
+        [&inoutController] {
+            return inoutController.Caps().CanCloseImmediately && inoutController.State().Result.Kind != Outcome::None;
+        },
+        timeout);
     INFO(inoutController.JobDetails().toStdString());
     INFO(inoutController.Log().Text().toStdString());
+    REQUIRE(hasFinished == true);
     REQUIRE(inoutController.State().Result.Kind == Outcome::Success);
 }
 
@@ -231,6 +303,91 @@ void VerifyPackage(const QString& package, const QString& worldSha256, QLatin1St
                 work});
 }
 } // namespace
+
+// Run on a clean macOS Editor checkout with a Development SDK and no prepared Release SDK.
+// QT_QPA_PLATFORM=cocoa LUDUS_SDK_STORE="$(mktemp -d)" out/build/macos-clang-development/apps/editor/ludus_editor_tests
+// '[.macos-first-package]'
+TEST_CASE("Cocoa New Project prepares a Release engine and packages the First Person World", "[.macos-first-package]")
+{
+    REQUIRE(QApplication::platformName() == QStringLiteral("cocoa"));
+    const QString store = qEnvironmentVariable("LUDUS_SDK_STORE");
+    REQUIRE(store.isEmpty() == false);
+    REQUIRE(QDir::isAbsolutePath(store) == true);
+    REQUIRE(QDir(store).exists() == true);
+    REQUIRE(QDir(store).isEmpty() == true);
+    QTemporaryDir temporary;
+    REQUIRE(temporary.isValid() == true);
+    ToolingPaths tooling;
+    tooling.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    tooling.PythonPath = QDir(tooling.ToolingRoot).filePath("out/host-tools/venv/bin/python"_L1);
+    tooling.AdapterPath = QDir(tooling.ToolingRoot).filePath("scripts/python/editor_tool.py"_L1);
+    tooling.EditorExecutablePath = QStringLiteral(LUDUS_EDITOR_EXECUTABLE);
+    tooling.BuiltInPlayerPath = QStringLiteral(LUDUS_FIRST_PERSON_PLAYER);
+    EditorController controller(tooling, nullptr, temporary.filePath("recent.json"_L1));
+    MainWindow window(&controller, nullptr, temporary.filePath("workspace.json"_L1));
+    window.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&window) == true);
+    CreateFirstPersonProject(window, QFileInfo(temporary.path()).canonicalFilePath());
+    QAction& package = GetPackageAction(window);
+    const bool isReady = QTest::qWaitFor(
+        [&]() {
+            return controller.Caps().CanPackage == true && package.isEnabled() == true &&
+                   controller.State().Result.Kind == Outcome::Success;
+        },
+        PACKAGE_TIMEOUT);
+    INFO(controller.JobDetails().toStdString());
+    REQUIRE(isReady == true);
+    const QString project = QFileInfo(controller.State().DescriptorPath).absolutePath();
+    const QJsonArray before = ReadEngineSelections(project);
+    REQUIRE(before.size() == 1);
+    REQUIRE(before.first().toObject().value("flavor"_L1).toString() == "Development"_L1);
+    REQUIRE(ListPackages(project).isEmpty() == true);
+
+    REQUIRE(PackageFromDialog(window, package, "0.1.0"_L1, {}, SavePromptAnswer::Cancel) == false);
+    QMessageBox* questionOrNull = nullptr;
+    const bool hasOffer = QTest::qWaitFor(
+        [&]() {
+            questionOrNull = window.findChild<QMessageBox*>("releaseEngineDialog"_L1);
+            return questionOrNull != nullptr && questionOrNull->isVisible() == true;
+        },
+        WORKSPACE_TIMEOUT);
+    INFO(controller.JobDetails().toStdString());
+    REQUIRE(hasOffer == true);
+    REQUIRE(QTest::qWaitForWindowExposed(questionOrNull) == true);
+    REQUIRE(ReadEngineSelections(project) == before);
+    QPushButton* prepareOrNull = questionOrNull->findChild<QPushButton*>("releaseEnginePrepareButton"_L1);
+    REQUIRE(prepareOrNull != nullptr);
+    CaptureStep(*questionOrNull, "prepare-and-package.png"_L1);
+    prepareOrNull->click();
+    REQUIRE(controller.Caps().CanStop == true);
+    QPlainTextEdit* outputOrNull = window.findChild<QPlainTextEdit*>("workspaceOutput"_L1);
+    REQUIRE(outputOrNull != nullptr);
+    const bool hasProgress = QTest::qWaitFor(
+        [&]() {
+            return outputOrNull->isVisible() == true && outputOrNull->toPlainText().contains("macos-clang-release"_L1);
+        },
+        WORKSPACE_TIMEOUT);
+    INFO(controller.Log().Text().toStdString());
+    CHECK(hasProgress == true);
+    WaitForPackage(controller, ENGINE_BUILD_TIMEOUT);
+
+    const QJsonArray after = ReadEngineSelections(project);
+    REQUIRE(after.size() == 2);
+    REQUIRE(after.contains(before.first()) == true);
+    const QJsonObject release = (after.first() == before.first() ? after.last() : after.first()).toObject();
+    REQUIRE(release.value("flavor"_L1).toString() == "Release"_L1);
+    REQUIRE(release.value("target"_L1) == before.first().toObject().value("target"_L1));
+    const QDir published(GetCreatedPackage(project, {}));
+    REQUIRE(GetSha256(published.filePath("game.zip"_L1)) == published.dirName());
+    REQUIRE(QFileInfo::exists(published.filePath("validation.json"_L1)) == true);
+    REQUIRE(QTest::qWaitFor([&]() { return outputOrNull->toPlainText().contains(published.dirName()); },
+                            WORKSPACE_TIMEOUT) == true);
+    outputOrNull->moveCursor(QTextCursor::End);
+    CaptureStep(window, "verified-package.png"_L1);
+    qInfo().noquote() << "First Person World package verified" << published.dirName();
+    REQUIRE(controller.CloseProject() == true);
+    window.close();
+}
 
 TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarget", "[.macos-world-release-journey]")
 {
@@ -273,15 +430,7 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
     window.show();
     REQUIRE(QTest::qWaitForWindowExposed(&window) == true);
     controller.OpenProject(QDir(project).filePath("ludus.project.json"_L1));
-    QAction* packageOrNull = nullptr;
-    for (QAction* action : window.findChildren<QAction*>())
-    {
-        if (action->text() == "&Package Release..."_L1)
-        {
-            packageOrNull = action;
-        }
-    }
-    REQUIRE(packageOrNull != nullptr);
+    QAction& package = GetPackageAction(window);
     REQUIRE(QTest::qWaitFor([&controller] { return controller.Caps().CanPackage; }, WORKSPACE_TIMEOUT) == true);
     WorldWorkspace* worldOrNull = window.findChild<WorldWorkspace*>();
     REQUIRE(worldOrNull != nullptr);
@@ -370,13 +519,11 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
 
     // Revision A: the saved switch targets Lamp A, so Release packages without asking.
     REQUIRE(QTest::qWaitFor(
-                [&controller, packageOrNull] {
-                    return controller.Caps().CanPackage == true && packageOrNull->isEnabled() == true;
-                },
+                [&controller, &package] { return controller.Caps().CanPackage == true && package.isEnabled() == true; },
                 WORKSPACE_TIMEOUT) == true);
     const QString revisionA = GetSha256(worldPath);
     QStringList before = ListPackages(project);
-    CHECK(PackageFromDialog(window, *packageOrNull, "0.1.0"_L1, releaseSdk, SavePromptAnswer::Cancel) == false);
+    CHECK(PackageFromDialog(window, package, "0.1.0"_L1, releaseSdk, SavePromptAnswer::Cancel) == false);
     WaitForPackage(controller);
     const QString packageA = GetCreatedPackage(project, before);
     const QString archiveA = GetSha256(QDir(packageA).filePath("game.zip"_L1));
@@ -429,7 +576,7 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
 
     // Release asks before saving. Cancel keeps revision A on disk and the earlier archive unchanged.
     before = ListPackages(project);
-    CHECK(PackageFromDialog(window, *packageOrNull, "0.2.0"_L1, releaseSdk, SavePromptAnswer::Cancel) == true);
+    CHECK(PackageFromDialog(window, package, "0.2.0"_L1, releaseSdk, SavePromptAnswer::Cancel) == true);
     QTest::qWait(PROMPT_POLL_MILLISECONDS * 4);
     CHECK(controller.State().ActiveJob == 0);
     CHECK(ListPackages(project) == before);
@@ -438,7 +585,7 @@ TEST_CASE("Cocoa Release packages the saved switch target, not an unsaved retarg
     CHECK(worldOrNull->Dirty() == true);
 
     // Save and Continue writes revision B and packages it beside the untouched revision A package.
-    CHECK(PackageFromDialog(window, *packageOrNull, "0.2.0"_L1, releaseSdk, SavePromptAnswer::SaveAndContinue) == true);
+    CHECK(PackageFromDialog(window, package, "0.2.0"_L1, releaseSdk, SavePromptAnswer::SaveAndContinue) == true);
     WaitForPackage(controller);
     REQUIRE(worldOrNull->Dirty() == false);
     REQUIRE(GetSwitchTarget(worldPath) == QStringLiteral("lamp.b"));
