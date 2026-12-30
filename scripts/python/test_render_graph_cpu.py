@@ -405,6 +405,27 @@ class CpuReflectionTests(unittest.TestCase):
                 self.assertEqual(requirements['storage_atomics'], has_storage_atomics)
                 self.assertEqual(requirements['group_atomics'], has_group_atomics)
 
+    def test_scene_callbacks_are_scanned_through_the_generated_wrapper(self):
+        # Only the wrapper, which is not a captured source, calls an authored scene callback.
+        callback = ('float3 Measure(uint index)\n{\n    return float3(float(double(index) * 0.5));\n}\n'
+                    'float3 Unused(uint index)\n{\n    InterlockedAdd(counters[0], 1);\n    return 0;\n}\n')
+        wrapper = 'switch (program) { case 0: return GraphSource0::Measure(index); }'
+        entries = cpu._program_entry_names({'ray_wrapper': wrapper, 'function': 'rgEntry'})
+        self.assertIn('Measure', entries)
+        self.assertNotIn('Unused', entries)
+        files = {
+            'main_shaders/measure.lusl.slang':
+                f'uint LudusHelper()\n{{\n    return 0;\n}}\n#line 41 "main_shaders/measure.lusl"\n{callback}',
+            # The kernel file names the wrapper's own function, so its tokens still count.
+            '_ludus_ray/renderer.slang': 'RWStructuredBuffer<uint> counters;\n// EvaluateGraphRay\n',
+        }
+        snapshot = type('Snapshot', (), {'files': {name: text.encode() for name, text in files.items()}})()
+        requirements = cpu._scan_reachable_requirements(entries, list(files), snapshot, stage='compute')
+        self.assertTrue(requirements['float64'])
+        self.assertFalse(requirements['storage_atomics'])
+        self.assertEqual({'source': 'main_shaders/measure.lusl', 'line': 43, 'symbol': 'double'},
+                         requirements['evidence']['float64'])
+
 
 class CpuArtifactBuildTests(unittest.TestCase):
     def setUp(self):
@@ -1486,6 +1507,27 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
                 self.assertEqual(written['resource'], read['resource'])
                 self.assertEqual(written['output_version'], read['input_version'])
 
+    def test_binary64_scene_graph_is_rejected_by_a_host_without_it(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        source = self.root / 'optical_path'
+        shutil.copytree(SDK_FIXTURES / 'optical_path', source)
+        manifest = source / 'main.lushader.json'
+        # The WGSL profile has no binary64 either. The CPU build must not depend on it.
+        manifest.write_text((source / 'main.lushader.json.in').read_text(encoding='utf-8')
+                            .replace('@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+        with patch.object(cpu, '_compile_cpu_stage') as compile_stage, self.assertRaises(ToolingError) as caught:
+            cpu.build_cpu_package(manifest, self.root / 'optical_path-out', helper=self.helper, compiler=self.slangc,
+                                  luslc=self.luslc, host=cpu.host_profile(float64=False))
+        compile_stage.assert_not_called()
+        self.assertEqual('RenderGraphCpuAdmission', caught.exception.code)
+        for diagnostic in caught.exception.diagnostics:
+            self.assertEqual('float64', diagnostic['missing_requirement'])
+            self.assertEqual('main_shaders/optical_path.lusl', diagnostic['source'])
+            self.assertIn('binary64', diagnostic['repair'])
+        self.assertEqual(['OpticalPath/measure', 'OpticalPath/display'],
+                         [diagnostic['node'] for diagnostic in caught.exception.diagnostics])
+
     def test_scene_record_accessors_come_from_reflection(self):
         # The editor's placeholder accessors load zeros and store nothing, so a kernel that kept them would build and
         # silently lose every record.
@@ -1583,6 +1625,22 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         cpu.sign_cpu_package(generation, key_id='ci', signing_key=TEST_SIGNING_KEY)
         admitted = cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy)
         self.assertTrue(admitted['requirements']['float64'])
+
+
+class DownstreamCommandTests(unittest.TestCase):
+    def test_prelude_comes_before_the_generated_code_without_compiler_options(self):
+        prelude = Path(tempfile.gettempdir()) / 'a directory' / cpu.KERNEL_PRELUDE_NAME
+        include = f'#include "{prelude.resolve().as_posix()}"\n'
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=False), include + 'int kernel;\n')
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=True),
+                         '#define LUDUS_CPU_PHASED\n' + include + 'int kernel;\n')
+
+    def test_windows_enables_coroutines_through_the_compiler_environment(self):
+        # slangc fixes /std:c++17 and gives cl.exe no other option before /link.
+        with patch.dict(cpu.os.environ, {'CL': '/W3'}):
+            self.assertEqual(cpu._downstream_environment({'os': 'windows'}, phased=True)['CL'], '/await:strict /W3')
+        self.assertIsNone(cpu._downstream_environment({'os': 'windows'}, phased=False))
+        self.assertIsNone(cpu._downstream_environment({'os': 'linux'}, phased=True))
 
 
 if __name__ == '__main__':

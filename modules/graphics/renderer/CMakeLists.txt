@@ -469,13 +469,11 @@ if(LUDUS_BUILD_TESTS)
     ludus_apply_project_defaults(ludus_renderer_test_oracles)
     # Scene compute passes of authored packages on the CPU. As in modules/graphics/render_graph_cpu, a CTest fixture
     # builds the kernels, because they need slangc, luslc and the host C++ compiler but nothing links them.
-    if(LUDUS_SLANG_COMPILER AND TARGET luslc AND NOT WIN32)
+    if(LUDUS_SLANG_COMPILER AND TARGET luslc)
         add_executable(ludus_renderer_cpu_ray_tests tests/cpu_ray_tests.cpp)
-        target_include_directories(ludus_renderer_cpu_ray_tests PRIVATE
-            "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests")
         target_link_libraries(ludus_renderer_cpu_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer
-            Ludus::RenderGraphCpu Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationThreading
-            Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
+            ludus_render_graph_cpu_kernel_library Ludus::FoundationContainers Ludus::FoundationMath
+            Ludus::FoundationThreading Catch2::Catch2WithMain)
         ludus_apply_project_defaults(ludus_renderer_cpu_ray_tests)
         ludus_enable_test_exceptions(ludus_renderer_cpu_ray_tests)
         add_dependencies(ludus_renderer_cpu_ray_tests luslc)
@@ -1564,6 +1562,106 @@ if(TARGET ludus_rhi_render_tests AND renderer_capture_fixture_target)
     endforeach()
 endif()
 
+# Unchanged render graphs on the CPU render-graph executor and on the selected device, from one set of shader sources.
+# Windows runs them on Direct3D 12, other hosts on their native backend. The CPU programs are a CTest fixture, because
+# they need slangc, luslc and the host C++ compiler but nothing links them.
+function(ludus_add_cpu_parity_tests)
+    set(target ludus_render_graph_cpu_parity_tests)
+    add_executable(ludus_render_graph_cpu_parity_tests tests/render_graph_cpu_raster_parity_tests.cpp
+        tests/render_graph_cpu_detector_parity_tests.cpp tests/render_graph_cpu_history_parity_tests.cpp
+        tests/render_graph_cpu_float64_parity_tests.cpp)
+    target_link_libraries(${target} PRIVATE Ludus::GraphicsRenderer ludus_render_graph_cpu_kernel_library
+        Ludus::FoundationFilesystem Ludus::FoundationHash Ludus::FoundationParsingJson Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    target_include_directories(${target} PRIVATE ../rhi/src "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    target_compile_definitions(${target} PRIVATE
+        "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_cold_gpu_timeout_seconds}")
+    ludus_apply_project_defaults(${target})
+    ludus_enable_test_exceptions(${target})
+    ludus_add_software_vulkan_thread_stack(${target})
+    if(WIN32)
+        ludus_configure_win32_target(${target})
+        ludus_attach_d3d12_agility(${target} "${LUDUS_D3D12_AGILITY_SDK_VERSION}"
+            "${LUDUS_D3D12_AGILITY_BINARIES}" "${LUDUS_D3D12_AGILITY_LICENSE}")
+        # Native float64 needs the packaged WARP, as in ludus_native_float64_tests. Its directory holds no other suite.
+        set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/bin")
+        ludus_attach_d3d12_warp(${target})
+        # The cases also run on Linux and macOS, whose main threads get 8 MiB of stack (see the DXIL suites).
+        target_link_options(${target} PRIVATE "LINKER:/STACK:8388608")
+    endif()
+    ludus_compile_renderer_shaders(TARGET ${target} SHADERS renderer_composite)
+    ludus_compile_shader(TARGET ${target} NAME rg2_depth_display RASTER
+        SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
+    ludus_compile_shader(TARGET ${target} NAME rg2_depth_bits RASTER
+        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
+
+    set(templates "${CMAKE_CURRENT_SOURCE_DIR}/render_graphs")
+    set(staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/cpu_parity")
+    ludus_stage_render_graph_fixture("${templates}/visibility_buffer" "${staged}/visibility_buffer")
+    configure_file("${templates}/visibility_buffer/starter.lushader.json.in"
+        "${staged}/visibility_buffer/starter.lushader.json" @ONLY)
+    ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_visibility
+        MANIFEST "${staged}/visibility_buffer/main.lushader.json" RUNTIME_PACKAGE)
+    set(packages visibility)
+    set(suites raster float64)
+    if(NOT WIN32)
+        # Direct3D 12 scene compute needs an ordered structured record and reads no visibility buffer, so its profile
+        # rejects these unchanged graphs. Their host cases still run there.
+        ludus_stage_render_graph_fixture("${templates}/virtual_detector" "${staged}/virtual_detector")
+        ludus_stage_render_graph_fixture("${templates}/compute_ray_tracing" "${staged}/compute_ray_tracing")
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_starter
+            MANIFEST "${staged}/visibility_buffer/starter.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_detector
+            MANIFEST "${staged}/virtual_detector/main.lushader.json" RUNTIME_PACKAGE)
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_history
+            MANIFEST "${staged}/compute_ray_tracing/main.lushader.json" CONFIGURATION ComputeBvh RUNTIME_PACKAGE)
+        list(APPEND packages starter detector history)
+        list(APPEND suites starter virtual-detector history)
+    endif()
+    if(NOT APPLE)
+        # Metal has no binary64 shaders, so this package cannot be cooked there.
+        set(RG2_TEST_PROFILES "[\"spirv\"]")
+        if(WIN32)
+            set(RG2_TEST_PROFILES "[\"dxil\"]")
+        endif()
+        ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/optical_path"
+            "${staged}/optical_path")
+        ludus_compile_render_graph(TARGET ${target} NAME cpu_parity_optical_path
+            MANIFEST "${staged}/optical_path/main.lushader.json" RUNTIME_PACKAGE)
+        list(APPEND packages optical_path)
+    endif()
+    foreach(package IN LISTS packages)
+        cmake_path(GET cpu_parity_${package}_RUNTIME_PACKAGE PARENT_PATH package_directory)
+        string(TOUPPER "${package}" package_definition)
+        target_compile_definitions(${target} PRIVATE
+            "LUDUS_CPU_PARITY_${package_definition}_DIRECTORY=\"${package_directory}\"")
+    endforeach()
+
+    set(helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/render-graph-helper")
+    set(captures "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/captures")
+    _ludus_stage_render_graph_helpers("${helper}")
+    set(luslc "${LUDUS_LUSLC}")
+    if(TARGET luslc)
+        set(luslc "$<TARGET_FILE:luslc>")
+        add_dependencies(${target} luslc)
+    endif()
+    add_test(NAME ludus_render_graph_cpu_parity_captures COMMAND
+        "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_cpu_graph_captures.py"
+        --compiler "${LUDUS_SLANG_COMPILER}" --helper "${helper}" --luslc "${luslc}" --output "${captures}")
+    set_tests_properties(ludus_render_graph_cpu_parity_captures PROPERTIES
+        LABELS "unit;graphics;render-graph" TIMEOUT 600 FIXTURES_SETUP ludus_render_graph_cpu_parity_captures)
+    # The host test needs no device. The others compare one graph each, so a missing capability skips only the graph
+    # that needs it.
+    foreach(suite IN LISTS suites ITEMS host)
+        add_test(NAME ludus_render_graph_cpu_parity_${suite} COMMAND ${target} "[cpu-parity][${suite}]" --durations yes)
+        set_tests_properties(ludus_render_graph_cpu_parity_${suite} PROPERTIES
+            LABELS "renderer;gpu;render-graph" TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4
+            FIXTURES_REQUIRED ludus_render_graph_cpu_parity_captures
+            ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${captures}")
+    endforeach()
+    set_tests_properties(ludus_render_graph_cpu_parity_host PROPERTIES LABELS "unit;render-graph")
+endfunction()
+
 # Windows: rg2 graphs authored for the dxil profile compile through the pinned DXC, cook into
 # runtime packages whose stages decode to signed DXIL, and draw on Direct3D 12 (D6c). The
 # portable RG2/RG3, RG4 pool and default-graph pixel suites run here on WARP in CI.
@@ -1710,6 +1808,7 @@ if(LUDUS_BUILD_TESTS AND WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY AND 
     foreach(dxil_suite IN ITEMS ludus_render_graph_dxil_tests ludus_render_graph_dxil_system_warp_tests)
         target_link_options(${dxil_suite} PRIVATE "LINKER:/STACK:8388608")
     endforeach()
+    ludus_add_cpu_parity_tests()
     if(TARGET ludus-shader-worker)
         add_test(NAME ludus_shader_reload_gpu COMMAND "${Python3_EXECUTABLE}"
             "${PROJECT_SOURCE_DIR}/tools/shader-worker/test_worker.py"
@@ -2079,46 +2178,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_test(NAME ludus_metropolis_graph_pixels COMMAND ludus_metropolis_graph_tests --durations yes)
     set_tests_properties(ludus_metropolis_graph_pixels PROPERTIES LABELS "renderer;gpu"
         TIMEOUT ${renderer_test_case_timeout_seconds})
-    # The unchanged visibility template, rasterized on the device and by the CPU executor from one set of sources.
-    # The CPU kernels are a CTest fixture, like those of ludus_render_graph_cpu_compiled_tests.
-    add_executable(ludus_render_graph_cpu_raster_parity_tests tests/render_graph_cpu_raster_parity_tests.cpp)
-    target_link_libraries(ludus_render_graph_cpu_raster_parity_tests PRIVATE Ludus::GraphicsRenderer
-        Ludus::RenderGraphCpu Ludus::FoundationFilesystem Ludus::FoundationThreading Ludus::FoundationTime
-        Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
-    target_include_directories(ludus_render_graph_cpu_raster_parity_tests PRIVATE ../rhi/src)
-    ludus_apply_project_defaults(ludus_render_graph_cpu_raster_parity_tests)
-    ludus_enable_test_exceptions(ludus_render_graph_cpu_raster_parity_tests)
-    ludus_add_software_vulkan_thread_stack(ludus_render_graph_cpu_raster_parity_tests)
-    ludus_compile_renderer_shaders(TARGET ludus_render_graph_cpu_raster_parity_tests SHADERS renderer_composite)
-    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_display RASTER
-        SOURCE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/depth_display.slang" VERTEX VSMain FRAGMENT PSMain)
-    ludus_compile_shader(TARGET ludus_render_graph_cpu_raster_parity_tests NAME rg2_depth_bits RASTER
-        SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/depth_bits.slang" VERTEX VSMain FRAGMENT PSMain)
-    set(cpu_parity_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/cpu_parity_visibility")
-    ludus_stage_render_graph_fixture("${CMAKE_CURRENT_SOURCE_DIR}/render_graphs/visibility_buffer" "${cpu_parity_staged}")
-    ludus_compile_render_graph(TARGET ludus_render_graph_cpu_raster_parity_tests NAME cpu_parity_visibility
-        MANIFEST "${cpu_parity_staged}/main.lushader.json" RUNTIME_PACKAGE)
-    cmake_path(GET cpu_parity_visibility_RUNTIME_PACKAGE PARENT_PATH cpu_parity_directory)
-    target_compile_definitions(ludus_render_graph_cpu_raster_parity_tests PRIVATE
-        LUDUS_CPU_PARITY_VISIBILITY_DIRECTORY="${cpu_parity_directory}")
-    set(cpu_parity_helper "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/render-graph-helper")
-    set(cpu_parity_kernels "${CMAKE_CURRENT_BINARY_DIR}/cpu-parity/kernels")
-    _ludus_stage_render_graph_helpers("${cpu_parity_helper}")
-    set(cpu_parity_luslc "${LUDUS_LUSLC}")
-    if(TARGET luslc)
-        set(cpu_parity_luslc "$<TARGET_FILE:luslc>")
-    endif()
-    add_test(NAME ludus_render_graph_cpu_raster_parity_kernels COMMAND
-        "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/modules/graphics/render_graph_cpu/tests/build_kernels.py"
-        --compiler "${LUDUS_SLANG_COMPILER}" --helper "${cpu_parity_helper}" --luslc "${cpu_parity_luslc}"
-        --package "${cpu_parity_staged}/main.lushader.json" --output "${cpu_parity_kernels}")
-    set_tests_properties(ludus_render_graph_cpu_raster_parity_kernels PROPERTIES
-        LABELS "unit;graphics;render-graph" TIMEOUT 180 FIXTURES_SETUP ludus_render_graph_cpu_raster_parity_kernels)
-    add_test(NAME ludus_render_graph_cpu_raster_parity_tests COMMAND ludus_render_graph_cpu_raster_parity_tests)
-    set_tests_properties(ludus_render_graph_cpu_raster_parity_tests PROPERTIES
-        LABELS "renderer;gpu;render-graph" TIMEOUT ${renderer_test_case_timeout_seconds} SKIP_RETURN_CODE 4
-        FIXTURES_REQUIRED ludus_render_graph_cpu_raster_parity_kernels
-        ENVIRONMENT "LUDUS_CPU_KERNEL_DIRECTORY=${cpu_parity_kernels}")
+    ludus_add_cpu_parity_tests()
     add_executable(ludus_render_graph_ray_tests tests/render_graph_ray_tests.cpp tests/guided_fg_image_fixture.cpp)
     target_link_libraries(ludus_render_graph_ray_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer
         Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::SceneSource Catch2::Catch2WithMain)

@@ -20,8 +20,8 @@ CONFIGURATIONS = {"Debug": "Debug", "Development": "RelWithDebInfo",
 RUNTIME_COMPONENTS = "GraphicsRenderer,GraphicsText,Text,Resources,GameplayWorld,Ui,GameHost"
 
 
-def run(*arguments, cwd=ROOT, contains=None, should_fail=False):
-    result = subprocess.run(list(map(str, arguments)), cwd=cwd, text=True, errors="replace",
+def run(*arguments, cwd=ROOT, contains=None, should_fail=False, environment=None):
+    result = subprocess.run(list(map(str, arguments)), cwd=cwd, env=environment, text=True, errors="replace",
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
     print(result.stdout, end="", flush=True)
     if should_fail:
@@ -99,6 +99,21 @@ def consume_terrain(sdk, workspace):
         f"-DCMAKE_BUILD_TYPE={configuration}", f"-DCMAKE_PREFIX_PATH={sdk}")
     run("cmake", "--build", build, "--config", configuration)
     run(build / "ludus_sdk_terrain_consumer.exe")
+
+
+def consume_cpu_capture(sdk, workspace):
+    """Run a render graph through the installed CLI and the SDK's CPU capture host, without a graphics device."""
+    print("\n=== CPU render-graph capture / installed CLI ===", flush=True)
+    tools = workspace / "host tools"
+    run(sys.executable, "-m", "venv", "--clear", tools)
+    run(tools / "Scripts/python.exe", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps",
+        ROOT / "scripts/python")
+    environment = dict(os.environ, LUDUS_CPU_SDK=str(sdk),
+                       LUDUS_SLANG_COMPILER=str(ROOT / "out/shader-tools/slang/bin/slangc.exe"),
+                       PATH=os.pathsep.join((str(tools / "Scripts"), os.environ["PATH"])))
+    output = run(sys.executable, ROOT / "scripts/python/test_render_graph_cpu_run.py", "-v", "InstalledCaptureTests",
+                 environment=environment, contains="\nOK")
+    require("Ran 0 tests" not in output and "skipped" not in output, "The installed CPU capture was skipped")
 
 
 def consume_behavior(sdk, workspace):
@@ -189,5 +204,6 @@ if __name__ == "__main__":
     if args.flavor == "Development":
         verify_project(sdk, workspace)
         consume_terrain(sdk, workspace)
+        consume_cpu_capture(sdk, workspace)
     if args.behavior:
         consume_behavior(sdk, workspace)

@@ -11,7 +11,8 @@ import unittest
 
 from ludus_tools.errors import ToolingError
 from ludus_tools import render_graph_executors as executors
-from ludus_tools.render_graph_cpu_run import _resource, prepare_editor_frame, run_graph, select_frame
+from ludus_tools.render_graph_cpu_run import (_configure_command, _resource, prepare_editor_frame, run_graph,
+                                              select_frame)
 
 
 class SelectedFrameTests(unittest.TestCase):
@@ -65,6 +66,16 @@ class SelectedFrameTests(unittest.TestCase):
         for invalid in (dict(target, imported=True), dict(target, samples=4)):
             with self.assertRaises(ToolingError):
                 select_frame(dict(plan, resources={'image': invalid}), 8, 8)
+
+
+class CaptureHostTests(unittest.TestCase):
+    def test_windows_selects_the_sdk_compiler(self):
+        windows = _configure_command('host', 'sdk', os_name='nt', find=lambda name: name)
+        self.assertIn('-DCMAKE_CXX_COMPILER=cl.exe', windows)
+        with self.assertRaisesRegex(ToolingError, 'x64 Native Tools Command Prompt'):
+            _configure_command('host', 'sdk', os_name='nt', find=lambda name: None)
+        other = _configure_command('host', 'sdk', os_name='posix', find=lambda name: None)
+        self.assertFalse([option for option in other if 'CMAKE_CXX_COMPILER' in option])
 
 
 @unittest.skipUnless(os.environ.get('LUDUS_CPU_SDK'), 'set LUDUS_CPU_SDK and put the installed ludus on PATH')
@@ -146,8 +157,7 @@ int main()
                : 1;
 }
 """, encoding='utf-8')
-            run('cmake', '-G', 'Ninja', '-S', '.', '-B', 'build', f'-DLudus_DIR={sdk / "lib/cmake/Ludus"}',
-                '-DCMAKE_BUILD_TYPE=RelWithDebInfo')
+            run(*_configure_command('.', sdk / 'lib/cmake/Ludus', build='build'))
             run('cmake', '--build', 'build')
             run(str(root / 'build' / ('consumer.exe' if os.name == 'nt' else 'consumer')))
 
