@@ -11,6 +11,7 @@ import re
 from . import render_graph_buffers as buffers
 from . import render_graph_language as language
 from . import render_graph_query_slots as slots
+from . import render_graph_operation_plan as planning
 
 MANIFEST_VERSION = 2
 FIELD = 'operations'
@@ -44,7 +45,7 @@ def validate(value, programs, build):
     build.bounded_list(declarations, slots.MAX_SLOTS, FIELD)
     operations = {}
     for operation in declarations:
-        build.keys(operation, ('id', 'interface', 'profiles', 'providers', *DIRECTION), FIELD)
+        build.keys(operation, ('id', 'interface', 'profiles', 'providers', *DIRECTION), FIELD, ('default',))
         build.name(operation['id'], 'operation id')
         where = f"operations.{operation['id']}"
         build.require(operation['id'] not in operations, 'Schema', where, 'choose a distinct operation id')
@@ -57,7 +58,8 @@ def validate(value, programs, build):
         providers = {}
         build.bounded_list(operation['providers'], slots.MAX_PROVIDERS, where + '.providers')
         for provider in operation['providers']:
-            build.keys(provider, ('id', 'type', 'source', 'measure', 'profiles'), where + '.providers')
+            build.keys(provider, ('id', 'type', 'source', 'measure', 'profiles'), where + '.providers',
+                       ('domains', 'requires', 'capabilities'))
             build.name(provider['id'], where + ' provider id')
             location = f"{where}.{provider['id']}"
             build.require(provider['id'] not in providers, 'Schema', location, 'choose a distinct provider id')
@@ -66,7 +68,11 @@ def validate(value, programs, build):
             build.require(provider['measure'] == operation['measure'], 'Schema', provider['source'],
                           f"{location} requires SolidAngle. Supply a solid-angle density and set measure to SolidAngle")
             _profiles(provider['profiles'], operation['profiles'], location + '.profiles', build)
+            planning.validate_provider(provider, location, build)
             providers[provider['id']] = provider
+        if 'default' in operation:
+            build.name(operation['default'], where + '.default')
+            build.require(operation['default'] in providers, 'Schema', where, 'set default to a declared provider')
         operations[operation['id']] = operation, providers
 
     bindings = {}
@@ -75,6 +81,10 @@ def validate(value, programs, build):
             continue
         choice = program[BINDING]
         where = f"programs.{identity}.operation"
+        if isinstance(choice, dict) and 'scene_role' in choice:
+            planning.validate_choice(choice, where, build)
+            _header(program['source'], where, build)
+            continue
         build.keys(choice, ('id', 'version', 'provider'), where)
         build.name(choice['id'], where + '.id')
         build.name(choice['provider'], where + '.provider')
@@ -86,39 +96,52 @@ def validate(value, programs, build):
                       f"choose a provider of {operation['id']} from {', '.join(sorted(providers)) or 'none declared'}")
         provider = providers[choice['provider']]
         _header(program['source'], where, build)
+        build.require(not any(key in provider for key in ('requires', 'domains', 'capabilities')),
+                      'Schema', where, 'add scene_role and declare Scene domains to bind a scoped provider')
         missing = sorted(set(value['profiles']) - set(provider['profiles']))
         build.require(not missing, 'Capability', provider['source'],
                       f"choose a provider supporting {', '.join(missing)} or remove those package profiles")
         bindings[identity] = operation, provider
-    return bindings
+    return bindings, operations
 
 
-def _proposal(operation, provider):
-    """The signature owner. Both calls use the same statically checked type."""
-    interface = operation['interface']
-    implementation = provider['type']
+def _preamble():
     return f'''#include "{language.SDK_DIRECTORY}/foundation_math.luslh"
 struct DirectionSample
 {{
     float32x3 DirectionTangent;
     float32 Density;
 }};
-interface {interface}
+'''
+
+
+def _interface(interface):
+    return f'''interface {interface}
 {{
     DirectionSample Sample(in float32x2 unitSample);
     float32 EvaluateDensity(in float32x3 directionTangent);
 }};
-#include "{provider['source']}"
+'''
+
+
+def _proposal(operation, provider):
+    interface = operation['interface']
+    implementation = provider['type']
+    return _preamble() + _interface(interface) + f'''#include "{provider['source']}"
 concept ProposalConforms<T> = (T : {interface});
 static_assert(ProposalConforms<{implementation}> == true, "Implement Sample and EvaluateDensity on {implementation}");
 
-DirectionSample SampleDirection(in float32x2 unitSample)
+''' + _methods(implementation)
+
+
+def _methods(implementation, suffix=''):
+    return f'''DirectionSample SampleDirection{suffix}(in float32x2 unitSample)
 {{
     {implementation} proposal = 0;
     return proposal.Sample(unitSample);
 }}
 
-float32 EvaluateDirectionDensity(in float32x3 directionTangent)
+float32 EvaluateDirectionDensity{suffix}(in float32x3 directionTangent)
 {{
     {implementation} proposal = 0;
     return proposal.EvaluateDensity(directionTangent);
@@ -126,10 +149,9 @@ float32 EvaluateDirectionDensity(in float32x3 directionTangent)
 '''
 
 
-def _check_provider(snapshot, helper, build, tool, style, entry, prefix, provider):
+def _provider_data(snapshot, build, source):
     # Check in isolation. The estimator may import scene state, graph resources
     # and settings that a pure proposal must not be able to reference.
-    source = provider['source']
     if source not in snapshot.files and not snapshot.path(source).is_file():
         build.fail('Source', source, 'restore the proposal header or select another provider',
                    location={'source': source})
@@ -139,26 +161,43 @@ def _check_provider(snapshot, helper, build, tool, style, entry, prefix, provide
                  text):
         build.fail('Source', source, 'use only arithmetic and FoundationMath in the proposal. '
                    'Move includes, external state and effects to the estimator', location={'source': source})
+    return data
+
+
+def _check_provider(snapshot, helper, build, tool, style, entry, prefix, provider, headers, origins):
     files = language._collect(snapshot, helper, build, language.SDK_DIRECTORY + '/foundation_math.luslh')
-    files.update({entry: prefix, source: data})
+    files.update(headers)
+    files[entry] = prefix
     try:
         language._lower(files, build, tool, entry, style, None, [language.SDK_DIRECTORY], {}, False,
                         allow_bindings=False)
     except build.ToolingError as error:
-        raise build.ToolingError(error.code, f"{source}: implement Sample and EvaluateDensity on {provider['type']} "
-                                 f"without resource bindings or select another provider. {error.message}",
-                                 location=error.location if (error.location or {}).get('source') == source
-                                 else {'source': source}) from error
+        location = error.location or {}
+        header = location.get('source')
+        origin = origins.get(header, provider)
+        source = origin['source']
+        location = {**location, 'source': source} if header in headers else {'source': source}
+        message = error.message
+        for alias, row in origins.items():
+            message = message.replace(alias, row['source'])
+        raise build.ToolingError(error.code, f"{source}: implement Sample and EvaluateDensity on {origin['type']} "
+                                 f"without resource bindings or select another provider. {message}",
+                                 location=location) from error
 
 
-def resolve(bindings, programs, package, snapshot, helper, build, *, profiles, luslc, style):
+def resolve(validated, programs, package, snapshot, helper, build, *, plans, budgets, profiles, luslc, style):
     """Stage one LUSL entry per authored tuple, retaining package-relative provenance."""
-    if not bindings:
+    bindings, operations = validated
+    table, roots = planning.resolve(plans, operations, programs, package, snapshot, build, profiles,
+                                    budgets.get(planning.BUDGET, planning.MAX_SPECIALIZATIONS),
+                                    DIRECTION['capabilities'])
+    snapshot.operation_specializations = table
+    if not bindings and not roots:
         return []
     tool = language.find_luslc(helper, luslc)
     records = []
     checked = set()
-    for identity, (operation, provider) in sorted(bindings.items()):
+    for identity in sorted(bindings.keys() | roots.keys()):
         program = programs[identity]
         estimator = program['source']
         # Root-relative includes resolve the exact headers checked above, even
@@ -166,18 +205,72 @@ def resolve(bindings, programs, package, snapshot, helper, build, *, profiles, l
         entry = f'{ENTRY_PREFIX}{identity}.lusl'
         build.require(tool is not None and tool.is_file(), 'Tools', identity,
                       'install an SDK with bin/luslc or set LUDUS_LUSLC')
-        implementation = slots.get_implementation_id(package, operation, provider)
-        prefix = _proposal(operation, provider).encode()
-        if implementation not in checked:
-            _check_provider(snapshot, helper, build, tool, style, entry, prefix, provider)
-            checked.add(implementation)
+        if identity in roots:
+            prefix, headers, origins = _scoped_proposal(roots[identity], table, snapshot, build)
+            provider = table[next(iter(roots[identity].values()))]
+            record = {'scene_role': program[BINDING]['scene_role'], 'roots': roots[identity],
+                      'operation': provider['operation'], 'interface': provider['interface']}
+        else:
+            operation, provider = bindings[identity]
+            prefix = _proposal(operation, provider).encode()
+            origins = {}
+            headers = {provider['source']: _provider_data(snapshot, build, provider['source'])}
+            record = {'operation': operation['id'], 'interface': operation['interface'],
+                      'implementation': slots.get_implementation_id(package, operation, provider),
+                      'type': provider['type'], 'source': provider['source'],
+                      'revision': build.digest(snapshot.files[provider['source']])}
+        check_key = build.digest(prefix)
+        if check_key not in checked:
+            _check_provider(snapshot, helper, build, tool, style, entry, prefix, provider, headers, origins)
+            checked.add(check_key)
         snapshot.capture(entry, prefix + f'#include "{estimator}"\n'.encode(), generated=True)
         # Detect the optional Resources parameter on the authored function before
         # replacing its source with an include. Explicit choices still win.
         programs[identity] = {**program, 'source': entry,
                               'graph_resources': buffers.requests_named_resources(program, snapshot)}
-        records.append({**DIRECTION, 'operation': operation['id'], 'interface': operation['interface'],
-                        'implementation': implementation, 'type': provider['type'], 'source': provider['source'],
-                        'revision': build.digest(snapshot.files[provider['source']]), 'program': identity,
-                        'estimator': estimator, 'entry': entry, 'profiles': sorted(profiles)})
+        records.append({**DIRECTION, **record, 'program': identity, 'estimator': estimator,
+                        'entry': entry, 'profiles': sorted(profiles)})
     return records
+
+
+def _scoped_proposal(roots, table, snapshot, build):
+    """Specialize dependencies before parents. Macros are local to one header expansion."""
+    lines = [_preamble()]
+    interfaces = set()
+    headers = {}
+    origins = {}
+    types = {}
+
+    def emit(key):
+        if key in types:
+            return types[key]
+        row = table[key]
+        dependencies = {name: emit(child) for name, child in sorted(row['requires'].items())}
+        interface = row['interface']
+        if interface not in interfaces:
+            lines.append(_interface(interface))
+            interfaces.add(interface)
+        source = row['source']
+        data = _provider_data(snapshot, build, source)
+        # A provider with different children is a different concrete type. Keep a separate
+        # include identity for those instances, even if the authored header uses pragma once.
+        label = 'BoundProposal' + key[:24]
+        header = f'{ENTRY_PREFIX}{key}.luslh'
+        if header not in snapshot.generated:
+            snapshot.capture(header, data, generated=True)
+        headers[header] = data
+        origins[header] = row
+        macros = {row['type']: label, **{'PROPOSAL_' + name: child for name, child in dependencies.items()}}
+        lines.extend(f'#define {name} {value}' for name, value in macros.items())
+        lines.append(f'#include "{header}"')
+        lines.extend(f'#undef {name}' for name in macros)
+        lines.append(f'concept Check{label}<T> = (T : {interface});')
+        lines.append(f'static_assert(Check{label}<{label}> == true, "Implement Sample and EvaluateDensity in {source}");')
+        types[key] = label
+        return label
+
+    for name, key in sorted(roots.items()):
+        lines.append(_methods(emit(key), 'For' + name))
+    if len(set(roots.values())) == 1:
+        lines.append(_methods(emit(next(iter(roots.values())))))
+    return '\n'.join(lines).encode(), headers, origins
