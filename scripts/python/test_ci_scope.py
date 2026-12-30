@@ -535,8 +535,8 @@ class RequiredGateTests(unittest.TestCase):
                 workflow = path.read_text()
                 triggers = workflow.split("\npermissions:", 1)[0]
                 self.assertNotIn("merge_group", workflow)
-                if path.name in {"develop-cache.yml", "batch-start.yml"}:
-                    # Only the cache warmer and the batch starter react to develop pushes.
+                if path.name in {"develop-cache.yml", "develop-windows.yml", "batch-start.yml"}:
+                    # Only the checks after a merge and the batch starter react to develop pushes.
                     self.assertIn("\n  push:\n    branches: [develop]\n", triggers)
                     self.assertNotRegex(triggers, r"(?m)^  (pull_request|pull_request_target|merge_group|workflow_call):")
                     continue
@@ -615,7 +615,7 @@ class RequiredGateTests(unittest.TestCase):
         # The one test step integration runs: quick generated-file comparisons on the built tree
         # (docs/development/continuous-integration.md#generated-sources).
         generated_sources = "Check checked-in generated sources"
-        # And the checked list of sub-second unit and Editor tests the build already produced
+        # And the quick unit and Editor tests, selected from the build that produced them
         # (docs/development/continuous-integration.md#quick-pull-request-tests).
         quick_tests = "Run quick unit and Editor tests"
         early_format = "Check LUSL formatting early (advisory)"
@@ -655,11 +655,12 @@ class RequiredGateTests(unittest.TestCase):
                 elif title == quick_tests:
                     self.assertNotIn(guard, body)
                     self.assertIn("scripts/python/pull_request_tests.py out/build/linux-clang-development", body)
+                    self.assertIn("--output out/quick-tests.txt\n", body)
                     # CTest reads the list after changing into the build tree, so the path is absolute.
-                    self.assertIn('--tests-from-file "$PWD/config/pull_request_tests.txt"', body)
+                    self.assertIn('--tests-from-file "$PWD/out/quick-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" ', body)
                     self.assertIn(f"--timeout {pull_request_tests.MAX_TIMEOUT_SECONDS} ", body)
                     self.assertIn("QT_QPA_PLATFORM: offscreen", body)
-                    # The list is checked before it runs, so a renamed test fails instead of vanishing.
+                    # The selection comes from this build, so a new test needs no list entry.
                     self.assertLess(body.index("pull_request_tests.py"), body.index("--tests-from-file"))
                 elif title in compile_only or title.startswith(("actions/checkout", "./.github/actions/native-setup")):
                     self.assertNotIn(guard, body)
@@ -777,13 +778,13 @@ class RequiredGateTests(unittest.TestCase):
         self.assertEqual(build, "run: out/host-tools/venv/bin/cmake --build --preset linux-clang-development")
         # Generated-source checks also carry unit; their own step runs them, so the batch skips them here.
         self.assertIn("--label-regex '^(unit|editor)$' --label-exclude '^generated-source$' "
-                      '--exclude-from-file "$PWD/config/pull_request_tests.txt" --no-tests=error', editor)
+                      '--exclude-from-file "$PWD/out/quick-tests.txt" --no-tests=error', editor)
         self.assertIn("--tests-regex '^ludus_target_detection$' --output-on-failure --no-tests=error", editor)
         self.assertEqual(editor.count("--label-regex '^(unit|editor)$'"), 1, 'Tests carrying both labels must run once.')
         # The quick tests every pull request runs are excluded here, so the batch runs each once.
         batch_run = next(line for line in editor.splitlines() if "--label-regex '^(unit|editor)$'" in line)
-        self.assertIn('--exclude-from-file "$PWD/config/pull_request_tests.txt"', batch_run)
-        self.assertEqual(editor.count('--tests-from-file "$PWD/config/pull_request_tests.txt"'), 1)
+        self.assertIn('--exclude-from-file "$PWD/out/quick-tests.txt"', batch_run)
+        self.assertEqual(editor.count('--tests-from-file "$PWD/out/quick-tests.txt"'), 1)
         self.assertEqual(editor.count('--label-regex'), 2, 'Only the generated-source step adds a label run.')
         self.assertIn('QT_QPA_PLATFORM: offscreen', editor)
         self.assertIn("'[.script-journey]'", editor)
@@ -1102,7 +1103,7 @@ class DevelopCompilerCacheTests(unittest.TestCase):
 
     @staticmethod
     def setup_inputs(job: str) -> dict:
-        block = job.split("      - uses: ./.github/actions/native-setup\n        with:\n", 1)[1]
+        block = re.split(r"      - uses: \./\.github/actions/native-setup\n(?:        id: .*\n)?        with:\n", job)[1]
         block = block.split("\n      - ", 1)[0]
         return dict(re.findall(r"(?m)^          ([a-z-]+): (.*)$", block))
 
@@ -1122,7 +1123,8 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         writers = {"conan-cache-writer", "compiler-cache-writer"}
         self.assertEqual({key: value for key, value in pull_request.items() if key not in writers},
                          {key: value for key, value in develop.items() if key not in writers})
-        self.assertEqual(develop["compiler-cache-writer"], "'true'")
+        # This job saves the compiler outputs itself; see test_develop_saves_its_caches_before_it_tests.
+        self.assertEqual(develop["compiler-cache-writer"], "'false'")
         self.assertEqual(develop["conan-cache-writer"], "'true'")
         # Configure flags and the build command are identical
         # to the steps a pull request runs before the batch-only tests and journeys.
@@ -1177,6 +1179,46 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         macos = self.job(ci, "macos-compile")
         self.assertLess(macos.index("scripts/ci/macos_native.py"), macos.index("path: out/shader-stages\n"))
 
+    def test_develop_saves_its_caches_before_it_tests(self):
+        warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
+        setup = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
+        cache = self.job(warm, "editor")
+        # A develop compile failure still saves the objects that compiled, then fails the job.
+        self.assertRegex(cache, r"id: build\n        continue-on-error: true\n")
+        steps = ["Build every default target", "Bound the shader stages", "Save compiler outputs", "Save shader stages",
+                 "Save new Conan packages", "Fail if develop does not compile", "Run unit and Editor tests"]
+        positions = [cache.index(f"- name: {step}") for step in steps]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(cache.count("continue-on-error"), 1)
+        self.assertIn("pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest "
+                      "--stage develop --output out/develop-tests.txt", cache)
+        self.assertIn('--tests-from-file "$PWD/out/develop-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" ', cache)
+        # Each save uses the path and key of the setup step that restored it.
+        for name, restored in (("compiler-cache", "Restore compiler outputs without saving"),
+                               ("shader-stages", "Restore shader stages without saving"),
+                               ("conan-cache", "Cache selected Conan packages")):
+            with self.subTest(cache=name):
+                step = setup.split(f"\n    - name: {restored}\n", 1)[1].split("\n    - name:", 1)[0]
+                identity = re.search(r"(?m)^      id: (.*)$", step).group(1)
+                self.assertIn(f"  {name}-key:\n", setup)
+                self.assertIn(f"value: ${{{{ steps.{identity}.outputs.cache-primary-key }}}}\n", setup)
+                path = re.search(r"(?m)^        path: (.*)$", step).group(1)
+                self.assertIn(f"          path: {path}\n          key: ${{{{ steps.setup.outputs.{name}-key }}}}\n", cache)
+
+    def test_develop_compiles_for_windows_on_one_runner_and_runs_nothing(self):
+        caller = (self.ROOT / ".github/workflows/develop-windows.yml").read_text()
+        self.assertIn("\nconcurrency:\n  group: develop-windows-compile\n  cancel-in-progress: false\n", caller)
+        self.assertIn("    uses: ./.github/workflows/windows-direct3d12.yml\n", caller)
+        self.assertIn("      compile_only: true\n", caller)
+        lanes = (self.ROOT / ".github/workflows/windows-direct3d12.yml").read_text()
+        self.assertIn("""fromJSON(inputs.compile_only && '[{"generator":"Compile"}]' ||""", lanes)
+        step = lanes.split("- name: Compile the Windows runtime, Editor and their tests\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: matrix.generator == 'Compile'\n", step)
+        self.assertIn("python tests/build_contract/windows_compile.py\n", step)
+        self.assertNotIn("ctest", step)
+        # The batch calls the same workflow without the option, so its lanes stay complete.
+        self.assertNotIn("compile_only", (self.ROOT / ".github/workflows/batch-ci.yml").read_text())
+
     def test_warm_runs_one_at_a_time_on_develop_and_prunes_only_with_cache_privilege(self):
         warm = (self.ROOT / ".github/workflows/develop-cache.yml").read_text()
         self.assertIn("\nconcurrency:\n  group: develop-compiler-cache\n  cancel-in-progress: false\n", warm)
@@ -1184,8 +1226,6 @@ class DevelopCompilerCacheTests(unittest.TestCase):
         cache = self.job(warm, "editor")
         self.assertIn("    if: ${{ !cancelled() && github.ref == 'refs/heads/develop' }}\n", cache)
         self.assertNotIn("actions: write", cache)
-        # A develop compile failure still saves the objects that compiled.
-        self.assertRegex(cache, r"id: build\n        continue-on-error: true\n")
         prune = warm.split("\n  prune:\n", 1)[1]
         self.assertIn("    needs: editor\n", prune)
         self.assertIn("    if: always() && github.ref == 'refs/heads/develop'\n", prune)

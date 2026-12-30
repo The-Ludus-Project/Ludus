@@ -170,6 +170,13 @@ def select_tests(is_sanitized):
     return expected
 
 
+def runtime_targets(is_sanitized):
+    """Return the CMake targets the lane builds."""
+    lane_targets = (SANITIZER_TARGET_TESTS if is_sanitized else UNSANITIZED_TARGET_TESTS + CPU_GRAPH_TARGETS)
+    targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + lane_targets))
+    return targets + ("ludus_asan_control_child",) if is_sanitized else targets
+
+
 def require_inventory(expected, actual):
     if sorted(expected) != sorted(actual):
         missing = sorted(set(expected) - set(actual))
@@ -309,16 +316,12 @@ def qualify(args):
     environment["LUDUS_DIAGNOSTIC_INTERACTIVE"] = "0"
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
-    sanitizer_tests = SANITIZER_TARGET_TESTS if args.preset == ASAN_PRESET else ()
-    unsanitized_targets = () if sanitizer_tests else UNSANITIZED_TARGET_TESTS + CPU_GRAPH_TARGETS
-    targets = tuple(dict.fromkeys(TARGET_TESTS + SHARDED_TARGET_TESTS + OTHER_TARGETS + sanitizer_tests
-                                  + unsanitized_targets))
-    if sanitizer_tests:
-        targets += ("ludus_asan_control_child",)
-    build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    is_sanitized = args.preset == ASAN_PRESET
+    targets = runtime_targets(is_sanitized)
+    build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if is_sanitized else COMMAND_TIMEOUT_SECONDS
     run("cmake", "--build", "--preset", args.preset, "--target", *targets,
         "--", "-k", "0", environment=environment, timeout=build_timeout)
-    expected = select_tests(len(sanitizer_tests) != 0)
+    expected = select_tests(is_sanitized)
     ctest = ("ctest", "--preset", args.preset, "--tests-regex",
              test_inventory(expected, shard_inventory(SHARDED_TARGET_TESTS)))
     inventory = json.loads(run(*ctest, "--show-only=json-v1", capture=True, environment=environment))
@@ -327,7 +330,7 @@ def qualify(args):
         expected += tuple(find_shards(target, inventory["tests"]))
     require_inventory(expected, [test["name"] for test in inventory["tests"]])
     report = args.output / "ctest.xml"
-    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if sanitizer_tests else COMMAND_TIMEOUT_SECONDS
+    test_timeout = MSVC_ASAN_TEST_TIMEOUT_SECONDS if is_sanitized else COMMAND_TIMEOUT_SECONDS
     run(*ctest, "--output-on-failure", "--no-tests=error", "--output-junit", str(report), environment=environment,
         timeout=test_timeout)
     results = check_results(report, expected)

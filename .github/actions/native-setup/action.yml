@@ -25,6 +25,19 @@ inputs:
   editor:
     description: Install and build the optional editor
     default: 'false'
+outputs:
+  conan-cache-key:
+    description: Key that the Conan writer saves, for a job that saves before its last step
+    value: ${{ steps.conan-packages.outputs.cache-primary-key }}
+  conan-cache-hit:
+    description: Whether the Conan writer restored exactly that key
+    value: ${{ steps.conan-packages.outputs.cache-hit }}
+  compiler-cache-key:
+    description: Key for a job that restores compiler outputs read-only and saves them itself
+    value: ${{ steps.compiler-outputs.outputs.cache-primary-key }}
+  shader-stages-key:
+    description: Key for a job that restores shader stages read-only and saves them itself
+    value: ${{ steps.shader-stages.outputs.cache-primary-key }}
 runs:
   using: composite
   steps:
@@ -105,6 +118,7 @@ runs:
     # Catch2 recipe exports. Vendored FetchContent or source trees under third_party
     # would give develop pull requests a key that the batch on main never saves.
     - name: Cache selected Conan packages
+      id: conan-packages
       if: inputs.prerequisites-only != 'true' && inputs.conan-cache-writer == 'true'
       uses: actions/cache@v4
       with:
@@ -129,6 +143,7 @@ runs:
         restore-keys: |
           ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-
     - name: Restore compiler outputs without saving
+      id: compiler-outputs
       if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && inputs.compiler-cache-writer != 'true'
       uses: actions/cache/restore@v4
       with:
@@ -137,7 +152,8 @@ runs:
         restore-keys: |
           ccache-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-${{ inputs.cache-variant }}-${{ hashFiles('config/tool_versions.json', 'config/conan/**') }}-
     # Compiled shader stages of the render graphs, shared by every preset: an entry's key covers
-    # its sources, tools and options, not the C++ configuration. The Editor job is the one writer.
+    # its sources, tools and options, not the C++ configuration. The Editor job is the one writer;
+    # the develop build restores them here and saves them itself, before its tests.
     # docs/development/continuous-integration.md#shared-shader-stages
     - name: Cache shader stages
       if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor'
@@ -148,6 +164,7 @@ runs:
         restore-keys: |
           shader-stages-v1-${{ runner.os }}-${{ runner.arch }}-
     - name: Restore shader stages without saving
+      id: shader-stages
       if: inputs.prerequisites-only != 'true' && inputs.compiler-cache == 'true' && !(inputs.compiler-cache-writer == 'true' && inputs.cache-variant == 'editor')
       uses: actions/cache/restore@v4
       with:
