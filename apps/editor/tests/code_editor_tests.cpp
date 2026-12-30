@@ -804,7 +804,8 @@ TEST_CASE("the diagnostic callout bounds an aggregated report to the caret line"
     QToolTip::hideText();
 
     // A single very long message is bounded too.
-    const QString longMessage = QStringLiteral("A long diagnostic explanation ").repeated(REPORT_COUNT * REPORT_COUNT);
+    const QString longMessage =
+        QStringLiteral("A long diagnostic explanation ").repeated(static_cast<qsizetype>(REPORT_COUNT) * REPORT_COUNT);
     editor.SetDiagnostics({{ .Line = 2, .Column = 2, .Length = 5, .Message = longMessage }}, true);
     editor.GoToLine(2, 2);
     FinishHighlighting();

@@ -37,9 +37,23 @@ struct WrappedText final
     bool IsComplete = true;
 };
 
-/// Wrap at words, or inside a word only when it is wider than the whole line. Stops after maximumLines.
-[[nodiscard]] WrappedText WrapText(const QString& text, const QFont& font, int32 width, int32 maximumLines)
+struct WrapLimits final
 {
+    int32 Width = 0;
+    int32 MaximumLines = 0;
+};
+
+struct CaretPosition final
+{
+    int32 Line = 0;
+    int32 Column = 0;
+};
+
+/// Wrap at words, or inside a word only when it is wider than the whole line. Stops after the maximum line count.
+[[nodiscard]] WrappedText WrapText(const QString& text, const QFont& font, const WrapLimits& limits)
+{
+    const int32 width = limits.Width;
+    const int32 maximumLines = limits.MaximumLines;
     WrappedText result;
     qsizetype paragraphStart = 0;
     while (paragraphStart <= text.size())
@@ -95,11 +109,12 @@ struct WrappedText final
 }
 
 void AppendDisplayEntries(const QString& message,
-                          int32 line,
-                          int32 column,
+                          const CaretPosition& position,
                           QList<DisplayEntry>& inoutEntries,
                           int32& inoutOmitted)
 {
+    const int32 line = position.Line;
+    const int32 column = position.Column;
     // Clang/GCC: path:line[:column]: error|warning|note: message. The first line may have an outer context
     // before the path, such as "main_shaders/trace.lusl: main_shaders/slab.luslh:106:22: error: ...".
     static const QRegularExpression LOCATION(
@@ -226,7 +241,7 @@ CodeDiagnosticCalloutText MakeCodeDiagnosticCalloutText(const QStringList& messa
     int32 omitted = 0;
     for (const QString& message : messages)
     {
-        AppendDisplayEntries(message, line, column, entries, omitted);
+        AppendDisplayEntries(message, { .Line = line, .Column = column }, entries, omitted);
     }
 
     QStringList displayed;
@@ -240,7 +255,7 @@ CodeDiagnosticCalloutText MakeCodeDiagnosticCalloutText(const QStringList& messa
         {
             break;
         }
-        const WrappedText wrapped = WrapText(entry.Text, font, width, remaining);
+        const WrappedText wrapped = WrapText(entry.Text, font, { .Width = width, .MaximumLines = remaining });
         if (wrapped.IsComplete == false)
         {
             break;
@@ -264,13 +279,16 @@ CodeDiagnosticCalloutText MakeCodeDiagnosticCalloutText(const QStringList& messa
             }
             for (int32 index = 0; index < shownEntries; ++index)
             {
-                displayed.append(WrapText(entries.at(index).Text, font, width, MAXIMUM_CONTENT_LINES).Lines);
+                displayed.append(
+                    WrapText(entries.at(index).Text, font, { .Width = width, .MaximumLines = MAXIMUM_CONTENT_LINES })
+                        .Lines);
             }
         }
         // If even the first message is too long, keep its first whole wrapped lines.
         if (shownEntries == 0 && entries.isEmpty() == false)
         {
-            displayed = WrapText(entries.first().Text, font, width, MAXIMUM_CONTENT_LINES).Lines;
+            displayed =
+                WrapText(entries.first().Text, font, { .Width = width, .MaximumLines = MAXIMUM_CONTENT_LINES }).Lines;
             if (displayed.isEmpty() == false)
             {
                 const QString shortened = displayed.last() + QChar(0x2026);
@@ -281,7 +299,8 @@ CodeDiagnosticCalloutText MakeCodeDiagnosticCalloutText(const QStringList& messa
         }
         const int32 hidden = omitted + static_cast<int32>(entries.size()) - shownEntries;
         const QString footer = DescribeOmission(hidden, isShortened);
-        displayed.append(WrapText(footer, font, width, static_cast<int32>(footer.size()) + 1).Lines);
+        displayed.append(
+            WrapText(footer, font, { .Width = width, .MaximumLines = static_cast<int32>(footer.size()) + 1 }).Lines);
     }
 
     int32 textWidth = 0;
