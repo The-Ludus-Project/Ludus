@@ -23,8 +23,14 @@ with sRGB encoding. The editor build was `02313ecae`.
    the toolbar shows **Solid**.
 
 The sample has no program to run. Its CMake target lists the sample data. To
-build a render graph in it, first choose **Project → Repair Project Setup**, which
-selects an engine and its shader tools.
+build a render graph in it, set the project up once:
+
+1. The sample's saved build profile is **macOS: Development**. On Linux, open
+   **Project Settings → Build**, set **Build profile** to **Linux: Development** and
+   save. Repair uses the saved profile, so an engine built for Linux is refused until
+   you change it.
+2. Choose **Project → Repair Project Setup**, which selects an engine and its shader
+   tools.
 
 Its Atmosphere replaces a graph's own lighting shader. See
 [change how the World is lit](../development/render-graph-authoring.md#change-how-the-world-is-lit)
