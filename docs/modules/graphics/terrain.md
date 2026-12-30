@@ -713,8 +713,12 @@ browser consumer compare the same frames against the same oracles.
 
 The GPU suite, saved World viewport motion test, and independently launched
 installed-SDK consumer have passed on Metal (Apple M5). Batch validation also
-runs the native GPU suite on Linux lavapipe (Vulkan) and the browser consumer
-on SwiftShader (WebGPU and WebGL 2). Results go in the
+runs the native GPU suite on Linux lavapipe (Vulkan) and on Windows WARP
+(Direct3D 12), and the browser consumer on SwiftShader (WebGPU and WebGL 2).
+The Windows run is part of the
+[source runtime qualification](../../architecture/windows-direct3d12.md#physical-runtime-evidence),
+so the same command covers a physical adapter. There the suite fails if any
+case skips for a missing capability. Results go in the
 [GPU coverage ledger](../../development/gpu-coverage-ledger.md) and
 [T2 motion-precision evidence](#t2-motion-precision-evidence).
 

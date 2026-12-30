@@ -265,8 +265,6 @@ constexpr foundation::int64 MAX_RECOVERY_HEADER_BYTES = 256;
 /// The entity list never shrinks below a few rows, and entities take more of the column than lights (parts of 5).
 /// Side of a texture's swatch in a material row: an icon with a little room around it.
 constexpr foundation::int32 MATERIAL_SWATCH_EXTENT = design::SPACING_LARGE + design::SPACING_SMALL;
-/// Characters of a reference key shown after a label that two entries share ("Sun · ae99").
-constexpr qsizetype REFERENCE_DISAMBIGUATOR_LENGTH = 4;
 /// Inclusive limits of a scene instance's saved position (metres), rotation (degrees) and scale.
 /// Axes in a transform or colour row: X, Y and Z, or red, green and blue.
 constexpr qsizetype VECTOR_COMPONENT_COUNT = 3;
@@ -1432,6 +1430,16 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     mRenameEntity->setShortcut(QKeySequence(Qt::Key_F2));
     mRenameEntity->setShortcutContext(Qt::WidgetShortcut);
     mRenameEntity->setShortcutVisibleInContextMenu(true);
+    // The list handles the key itself, so this shortcut is only a label. A search or closed group limits both alike.
+    QAction* selectAll = mEntityMenu->addAction(QStringLiteral("Select All"));
+    selectAll->setObjectName(QStringLiteral("worldSelectAll"));
+    selectAll->setShortcut(QKeySequence(QKeySequence::SelectAll));
+    selectAll->setShortcutContext(Qt::WidgetShortcut);
+    selectAll->setShortcutVisibleInContextMenu(true);
+    connect(selectAll, &QAction::triggered, mEntities, &QTreeWidget::selectAll);
+    connect(mEntityMenu, &QMenu::aboutToShow, selectAll, [this, selectAll]() {
+        selectAll->setEnabled(mEntities->isEnabled() == true && mEntities->topLevelItemCount() > 0);
+    });
     mEntityMenu->addSeparator();
     mAddEntity = mEntityMenu->addAction(QStringLiteral("Add Entity"));
     mAddEntity->setObjectName(QStringLiteral("worldAdd"));
@@ -2024,15 +2032,18 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             this,
             &WorldWorkspace::toggleEntityVisibility);
     connect(mDeleteEntities, &QAction::triggered, this, [this]() {
-        const QMessageBox::StandardButton answer =
-            QMessageBox::question(this,
-                                  QStringLiteral("Delete Entities"),
-                                  QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
-                                                 "surviving entities must be cleared first.")
-                                      .arg(mSelectedEntities.size()),
-                                  QMessageBox::Yes | QMessageBox::Cancel,
-                                  QMessageBox::Cancel);
-        if (answer != QMessageBox::Yes)
+        QMessageBox confirmation(QMessageBox::Question,
+                                 QStringLiteral("Delete Entities"),
+                                 QStringLiteral("Delete %1 selected entities? Undo can restore them. References from "
+                                                "surviving entities must be cleared first.")
+                                     .arg(mSelectedEntities.size()),
+                                 QMessageBox::Cancel,
+                                 this);
+        QPushButton* remove = confirmation.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+        remove->setObjectName(QStringLiteral("worldDeleteConfirm"));
+        confirmation.setDefaultButton(QMessageBox::Cancel);
+        static_cast<void>(confirmation.exec());
+        if (confirmation.clickedButton() != remove)
         {
             return;
         }
@@ -3658,28 +3669,31 @@ void WorldWorkspace::linkSubstituteLights()
     lights->setAccessibleName(QStringLiteral("Available Point Lights and Spotlights"));
     ConfigureItemSelection(*lights);
     layout->addWidget(lights);
+    const auto getFixtureId = [](const QJsonObject& entity) {
+        const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+        return components.value(QStringLiteral("light")).toObject().value(WORLD_LIGHT_FIXTURE_MESH).toString();
+    };
+    QList<QJsonObject> linkable;
     for (const QJsonValue entry : Document_.Draft().value(QStringLiteral("entities")).toArray())
     {
         const QJsonObject entity = entry.toObject();
-        if (CanLinkWorldSubstituteLight(entity) == false)
+        if (CanLinkWorldSubstituteLight(entity) == true && getFixtureId(entity) != meshId)
         {
-            continue;
+            linkable.append(entity);
         }
-        const QJsonObject light =
-            entity.value(QStringLiteral("components")).toObject().value(QStringLiteral("light")).toObject();
-        const QString fixtureId = light.value(WORLD_LIGHT_FIXTURE_MESH).toString();
-        if (fixtureId == meshId)
-        {
-            continue;
-        }
-        const QString name = entity.value(QStringLiteral("name")).toString();
+    }
+    const QStringList names = Document_.GetEntityChoiceNames(linkable);
+    for (qsizetype i = 0; i < linkable.size(); ++i)
+    {
+        const QString& name = names[i];
+        const QString fixtureId = getFixtureId(linkable[i]);
         const QString label =
             fixtureId.isEmpty() == true
                 ? name
                 : QStringLiteral("%1 (move from %2)")
                       .arg(name, Document_.Entity(fixtureId).value(QStringLiteral("name")).toString());
         QListWidgetItem* item = new QListWidgetItem(label, lights);
-        item->setData(Qt::UserRole, Document_.GetEntityKey(entity));
+        item->setData(Qt::UserRole, Document_.GetEntityKey(linkable[i]));
     }
     QLabel* problem = new QLabel(dialog);
     problem->setTextFormat(Qt::PlainText);
@@ -5958,13 +5972,9 @@ void WorldWorkspace::RenderInspector()
                     const auto candidates = type == QStringLiteral("entity")
                                                 ? Document_.Draft().value(QStringLiteral("entities")).toArray()
                                                 : Document_.Schema().value(QStringLiteral("assets")).toArray();
-                    struct ReferenceChoice final
-                    {
-                        QString Label;
-                        QString Key;
-                    };
-                    QVector<ReferenceChoice> references;
-                    QHash<QString, foundation::int32> labelCounts;
+                    QStringList names;
+                    QStringList labels;
+                    QStringList keys;
                     for (const auto candidate : candidates)
                     {
                         const auto entry = candidate.toObject();
@@ -6008,25 +6018,18 @@ void WorldWorkspace::RenderInspector()
                         // show the name a person gave them, and keep the key in the item's tooltip.
                         const QString key = isEntity == true ? Document_.GetEntityKey(entry)
                                                              : entry.value(QStringLiteral("id")).toString();
-                        QString referenceLabel =
+                        const QString referenceLabel = isEntity == true ? Document_.GetEntityLabel(entry) : key;
+                        const QString name =
                             entry.value(isEntity == true ? QStringLiteral("name") : QStringLiteral("label")).toString();
-                        if (referenceLabel.isEmpty() == true)
-                        {
-                            referenceLabel = isEntity == true ? Document_.GetEntityLabel(entry) : key;
-                        }
-                        references.append({referenceLabel, key});
-                        labelCounts[referenceLabel] += 1;
+                        names.append(name.isEmpty() == true ? referenceLabel : name);
+                        labels.append(referenceLabel);
+                        keys.append(key);
                     }
-                    for (const ReferenceChoice& reference : references)
+                    const QStringList choiceNames = MakeChoiceNames(names, labels);
+                    for (qsizetype i = 0; i < keys.size(); ++i)
                     {
-                        // Only entries that share a label get a short piece of their key to tell them apart.
-                        const QString shown =
-                            labelCounts.value(reference.Label) > 1
-                                ? QStringLiteral("%1 · %2").arg(reference.Label,
-                                                                reference.Key.left(REFERENCE_DISAMBIGUATOR_LENGTH))
-                                : reference.Label;
-                        choices->addItem(shown, reference.Key);
-                        choices->setItemData(choices->count() - 1, reference.Key, Qt::ToolTipRole);
+                        choices->addItem(choiceNames[i], keys[i]);
+                        choices->setItemData(choices->count() - 1, keys[i], Qt::ToolTipRole);
                     }
                     const QString reference = current.toString();
                     if (isFlashlight == true && reference.isEmpty() == false && choices->findData(reference) < 0)
@@ -6176,7 +6179,9 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
+                connect(swatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
                 connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
+                connect(swatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6621,6 +6626,19 @@ void WorldWorkspace::markInspectorPending()
 void WorldWorkspace::markInspectorPendingWithoutPreview()
 {
     setInspectorPending(false);
+}
+
+void WorldWorkspace::revertPickedColour()
+{
+    if (mWasPendingBeforePick == true)
+    {
+        // Other unapplied fields remain; the viewport returns to them.
+        markInspectorPending();
+        return;
+    }
+    Pending_ = false;
+    DraftTimer_.start();
+    Changed(QStringLiteral("Colour unchanged."));
 }
 
 void WorldWorkspace::setInspectorPending(bool shouldPreview)
@@ -8266,6 +8284,10 @@ void WorldWorkspace::UseProjectGraph(RendererWorkspace& inoutWorkspace)
     enterScripts(Path_);
     connectRenderVariables(inoutWorkspace);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mSequenceTimelineOrNull != nullptr)
+    {
+        mSequenceTimelineOrNull->SetCaptureWorkspace(inoutWorkspace);
+    }
     ViewportGraphBinding* binding = inoutWorkspace.GetViewportBindingOrNull();
     LUDUS_REQUIRE(binding != nullptr);
     connect(this, &WorldWorkspace::RenderTargetChanged, binding, [binding](const QString& path) {

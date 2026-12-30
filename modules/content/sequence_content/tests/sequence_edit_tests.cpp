@@ -1,6 +1,7 @@
 #include <ludus/content/sequence_content/sequence_edit.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/foundation/geometry/path.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/sequencer/time.hpp>
 
@@ -45,8 +46,8 @@ identity::Uuid ParseUuid(std::string_view text)
 /// Whether an operation succeeded; its field path is reported when it did not.
 void RequireSuccess(SequenceContentStatus status, const SequenceContentError& error)
 {
-    INFO(error.Field.View() << ", sequence status " << static_cast<int>(error.Sequence.Status) << ", track "
-                            << error.Sequence.TrackId);
+    INFO(error.Reason.View() << ", " << error.Field.View() << ", sequence status "
+                             << static_cast<int>(error.Sequence.Status) << ", track " << error.Sequence.TrackId);
     REQUIRE(status == SequenceContentStatus::Success);
 }
 
@@ -430,4 +431,223 @@ TEST_CASE("Lens tracks survive edits to any track and keep focus keys at infinit
     CHECK(TryAddSequenceTrack(MakeTrack(SPIN_TRACK, WIDE_CAMERA, lens.Channel), lens, document, error) !=
           SequenceContentStatus::Success);
     CHECK(Write(document) == before);
+}
+
+TEST_CASE("Baking a prepared bend keeps authored holds, bounds and other writers", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    const foundation::StaticArray<SequenceKey, 5> controls{{
+        MakeTranslation(0, {0, 0, 0}),
+        MakeTranslation(SECOND / 2, {0, 0, 0}),
+        MakeTranslation(SECOND, {2, 2, 0}),
+        MakeTranslation(END - SECOND / 2, {4, 0, 0}),
+        MakeTranslation(END, {4, 0, 0}),
+    }};
+    RequireSuccess(TryReplaceSequenceKeys(CRATE_TRACK, controls, document, error), error);
+    const std::string lamp = DescribeTrack(document, LAMP_TRACK);
+    const std::string original = Write(document);
+    SequenceTravel travel
+    {
+        .TrackId = CRATE_TRACK,
+        .Duration = END,
+        .PositionError = 0.01,
+        .MaxKeys = 512,
+        .Revision = 56,
+        .ShouldCheckClearance = true,
+        .StartX = 1.95,
+        .EndX = 2.05,
+        .MinimumY = 1.9,
+    };
+    SequenceTravelReport report;
+    SECTION("author timing and direct access to the intermediate pose")
+    {
+        RequireSuccess(TryBakeSequenceTravel(travel, document, report, error), error);
+        CHECK(report.MaximumError <= travel.PositionError);
+        CHECK(report.KeyCount > controls.GetSize());
+        CHECK(report.Revision == 56);
+        CHECK(DescribeTrack(document, LAMP_TRACK) == lamp);
+        SequenceDocument reopened;
+        RequireSuccess(TryReadSequenceSource(Write(document), reopened, error), error);
+        const usize index = FindSequenceTrack(reopened, CRATE_TRACK);
+        REQUIRE(reopened.Tracks[index].KeyCount == report.KeyCount);
+        for (const SequenceKey& control : controls)
+        {
+            SequenceKey stored;
+            REQUIRE(TryGetSequenceKey(reopened, index, FindSequenceKey(reopened, index, control.Tick), stored) == true);
+            CHECK(stored.Tick == control.Tick);
+            CHECK(stored.Vector == control.Vector);
+        }
+    }
+    SECTION("constant speed and duration changes preserve geometry")
+    {
+        travel.Timing = TravelTiming::ConstantSpeed;
+        RequireSuccess(TryBakeSequenceTravel(travel, document, report, error), error);
+        const usize index = FindSequenceTrack(document, CRATE_TRACK);
+        SequenceKey middle;
+        REQUIRE(TryGetSequenceKey(document, index, FindSequenceKey(document, index, END / 2), middle) == true);
+        CHECK(math::Distance(middle.Vector, {2, 2, 0}) < 0.001F);
+        SequenceDocument retimed;
+        RequireSuccess(TryReadSequenceSource(original, retimed, error), error);
+        travel.Duration = END / 2;
+        SequenceTravelReport second;
+        RequireSuccess(TryBakeSequenceTravel(travel, retimed, second, error), error);
+        CHECK(second.Revision == report.Revision);
+        REQUIRE(second.KeyCount == report.KeyCount);
+        for (usize i = 0; i < report.KeyCount; ++i)
+        {
+            SequenceKey first;
+            SequenceKey last;
+            REQUIRE(TryGetSequenceKey(document, index, i, first) == true);
+            REQUIRE(TryGetSequenceKey(retimed, index, i, last) == true);
+            CHECK(first.Tick == last.Tick * 2);
+            CHECK(first.Vector == last.Vector);
+        }
+    }
+    SECTION("budget, collision and subframe clearance rejection are atomic")
+    {
+        travel.MaxKeys = 2;
+        CHECK(TryBakeSequenceTravel(travel, document, report, error) != SequenceContentStatus::Success);
+        CHECK(error.Reason.View().find("budget") != std::string_view::npos);
+        CHECK(Write(document) == original);
+        travel.MaxKeys = 512;
+        travel.StartX = 1.901;
+        travel.EndX = 1.902;
+        travel.MinimumY = 2.1;
+        CHECK(TryBakeSequenceTravel(travel, document, report, error) != SequenceContentStatus::Success);
+        CHECK(report.LastTick > report.FirstTick);
+        CHECK(Write(document) == original);
+        const foundation::StaticArray<SequenceKey, 2> duplicate{{controls[0], controls[0]}};
+        CHECK(TryReplaceSequenceKeys(CRATE_TRACK, duplicate, document, error) != SequenceContentStatus::Success);
+        CHECK(Write(document) == original);
+    }
+}
+
+TEST_CASE("An uneven camera bend stays within the reported bake error at off-key times", "[sequence_edit]")
+{
+    namespace geometry = foundation::geometry;
+    using foundation::float64;
+    constexpr usize POINT_COUNT = 5;
+    constexpr usize SPAN_COUNT = POINT_COUNT - 1;
+    constexpr usize STEPS = 4096;
+    constexpr usize PROBES = 71;
+    const foundation::StaticArray<math::Vector3d, POINT_COUNT> points{{
+        {-8, 0, 2},
+        {0, 0, 2},
+        {0.125, 0.25, 2},
+        {0, 0.5, 2},
+        {-8, 1, 2},
+    }};
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    foundation::StaticArray<SequenceKey, POINT_COUNT> keys{};
+    for (usize i = 0; i < POINT_COUNT; ++i)
+    {
+        keys[i] = MakeCameraPosition(i * SECOND, points[i]);
+    }
+    RequireSuccess(TryReplaceSequenceKeys(CAMERA_TRACK, keys, document, error), error);
+    SequenceKey turn{ .Tick = SECOND, .Channel = sequencer::SequenceChannel::CameraRotation, .Rotation = {0, 0, 0, 1} };
+    RequireSuccess(TryAddSequenceTrack(MakeTrack(SPIN_TRACK, CAMERA, turn.Channel), turn, document, error), error);
+    turn.Tick = 2 * SECOND;
+    turn.Rotation = {0, 1, 0, 0};
+    RequireSuccess(TrySetSequenceKey(SPIN_TRACK, turn, document, error), error);
+    const std::string rotation = DescribeTrack(document, SPIN_TRACK);
+    const SequenceTravel settings
+    {
+        .TrackId = CAMERA_TRACK,
+        .Duration = END,
+        .PositionError = 0.01,
+        .MaxKeys = 1024,
+        .Revision = 17,
+    };
+    SequenceTravelReport report;
+    RequireSuccess(TryBakeSequenceTravel(settings, document, report, error), error);
+    REQUIRE(report.MaximumError <= settings.PositionError);
+    SequenceDocument reopened;
+    RequireSuccess(TryReadSequenceSource(Write(document), reopened, error), error);
+    CHECK(DescribeTrack(reopened, SPIN_TRACK) == rotation);
+    const usize row = FindSequenceTrack(reopened, CAMERA_TRACK);
+    REQUIRE(reopened.Tracks[row].KeyCount == report.KeyCount);
+
+    // Integrate the original double-precision cubics on a dense uniform parameter grid.
+    // This oracle uses neither DistanceMap nor the bake's inversion or subdivision rule.
+    foundation::StaticArray<geometry::PathSpanSource, SPAN_COUNT> spans{};
+    usize count = 0;
+    REQUIRE(geometry::TryConvertCentripetalCatmullRom(points, false, 0.000001, spans, count) ==
+            geometry::GeometryStatus::Success);
+    REQUIRE(count == SPAN_COUNT);
+    float64 maximum = 0;
+    for (usize i = 0; i < count; ++i)
+    {
+        const auto evaluate = [&](usize step) {
+            const float64 t = static_cast<float64>(step) / STEPS;
+            const float64 u = 1 - t;
+            const foundation::StaticArray<math::Vector3d, geometry::SPAN_CONTROL_COUNT>& control = spans[i].Control;
+            return control[0] * (u * u * u) + control[1] * (3 * u * u * t) + control[2] * (3 * u * t * t) +
+                   control[3] * (t * t * t);
+        };
+        foundation::StaticArray<float64, STEPS + 1> distance{};
+        for (usize step = 1; step <= STEPS; ++step)
+        {
+            distance[step] = distance[step - 1] + math::Distance(evaluate(step), evaluate(step - 1));
+        }
+        usize step = 1;
+        for (usize j = 1; j < PROBES; ++j)
+        {
+            const uint64 offset = SECOND * j / PROBES;
+            const float64 target = distance[STEPS] * static_cast<float64>(offset) / SECOND;
+            while (step < STEPS && distance[step] < target)
+            {
+                ++step;
+            }
+            const float64 fraction = (target - distance[step - 1]) / (distance[step] - distance[step - 1]);
+            const math::Vector3d expected = evaluate(step - 1) * (1 - fraction) + evaluate(step) * fraction;
+            const uint64 tick = i * SECOND + offset;
+            const usize next = FindSequenceKey(reopened, row, tick);
+            SequenceKey before;
+            SequenceKey after;
+            REQUIRE(TryGetSequenceKey(reopened, row, next - 1, before) == true);
+            REQUIRE(TryGetSequenceKey(reopened, row, next, after) == true);
+            const float64 alpha =
+                static_cast<float64>(tick - before.Tick) / static_cast<float64>(after.Tick - before.Tick);
+            const math::Vector3d actual = before.PositionWorld * (1 - alpha) + after.PositionWorld * alpha;
+            maximum = math::Max(maximum, math::Distance(actual, expected));
+        }
+    }
+    CHECK(maximum <= report.MaximumError);
+}
+
+TEST_CASE("Uniform travel pins both edges of an interior hold", "[sequence_edit]")
+{
+    SequenceDocument document = MakeDocument();
+    SequenceContentError error;
+    constexpr usize CONTROL_COUNT = 5;
+    const foundation::StaticArray<SequenceKey, CONTROL_COUNT> controls{{
+        MakeTranslation(0, {0, 0, 0}),
+        MakeTranslation(SECOND / 2, {1, 1, 0}),
+        MakeTranslation(SECOND, {2, 2, 0}),
+        MakeTranslation(2 * SECOND, {2, 2, 0}),
+        MakeTranslation(END, {4, 0, 0}),
+    }};
+    RequireSuccess(TryReplaceSequenceKeys(CRATE_TRACK, controls, document, error), error);
+    const SequenceTravel travel
+    {
+        .TrackId = CRATE_TRACK,
+        .Duration = END,
+        .Timing = TravelTiming::ConstantSpeed,
+        .PositionError = 0.01,
+        .MaxKeys = 512,
+    };
+    SequenceTravelReport report;
+    RequireSuccess(TryBakeSequenceTravel(travel, document, report, error), error);
+    const usize row = FindSequenceTrack(document, CRATE_TRACK);
+    const usize start = FindSequenceKey(document, row, SECOND);
+    SequenceKey first;
+    SequenceKey last;
+    REQUIRE(TryGetSequenceKey(document, row, start, first) == true);
+    REQUIRE(TryGetSequenceKey(document, row, start + 1, last) == true);
+    CHECK(first.Tick == SECOND);
+    CHECK(last.Tick == 2 * SECOND);
+    CHECK(first.Vector == math::Vector3{2, 2, 0});
+    CHECK(last.Vector == first.Vector);
 }

@@ -686,6 +686,12 @@ each stage:
    a draft release, uploads the archives and then the manifest, and publishes
    the release.
 
+The release notes list `Project-Change:` lines and merged pull requests since the
+closest earlier published SDK in the commit's history. They are read from Git, and
+a failure to read them is a warning in the notes and the log, not a failed
+publication. AGENTS.md says
+[when to write a `Project-Change:` line](../../AGENTS.md#record-changes-that-projects-must-follow).
+
 The workflow names no platform or flavor. `ludus_tools/published_sdk.py`
 lists them, and generated project CI reads the same module.
 
@@ -1692,7 +1698,10 @@ The Ninja runtime job checks out the candidate and runs the D7 source suite
 on WARP. It checks the exact CTest inventory, fails if a required test is skipped,
 and archives the candidate, Windows build, toolchain, inventory and JUnit results
 under `out/windows-qualification`. The suite includes the DXIL compiler and
-named-pipe [worker protocol](render-graph-authoring.md#windows-worker).
+named-pipe [worker protocol](render-graph-authoring.md#windows-worker). The
+[terrain GPU suite](../modules/graphics/terrain.md) and the two allocation-failure
+suites run only here: `UNSANITIZED_TARGET_TESTS` in
+`tests/build_contract/windows_qualification.py` keeps them out of the MSVC ASan job.
 Separate runtime SDK jobs build Debug, Development, Profile and Release with
 Ninja, relocate each prefix, then build and run the same external consumer with
 both generators. The Development SDK also runs the project create, repair and

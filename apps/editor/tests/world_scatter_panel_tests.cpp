@@ -801,7 +801,9 @@ TEST_CASE("A saved scatter override follows its placement identity and is named 
         QTimer::singleShot(0, []() {
             QMessageBox* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
             REQUIRE(confirmation != nullptr);
-            confirmation->button(QMessageBox::Yes)->click();
+            QPushButton* removeOrNull = confirmation->findChild<QPushButton*>(QStringLiteral("worldDeleteConfirm"));
+            REQUIRE(removeOrNull != nullptr);
+            removeOrNull->click();
         });
         Find<QAction>(view, QStringLiteral("worldDelete"))->trigger();
         REQUIRE(session.FindLayerOrNull({ .Room = FIRST_ROOM, .Layer = STONE_LAYER }) == nullptr);

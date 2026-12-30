@@ -86,6 +86,10 @@ struct SequencePreviewSample final
     QHash<QString, foundation::math::Affine3> Transforms;
     /// Objects that draw nothing.
     QSet<QString> HiddenObjects;
+    /// Project graph direct lights explicitly hidden at this sample.
+    QSet<foundation::uint64> HiddenLights;
+    /// Apply this sample to a private copy of the authored World for graph preview or capture.
+    void ApplyToScene(RenderScene& inoutScene) const;
     /// The view when HasCamera is true.
     gameplay::camera::CameraSample Camera;
     /// Look through Camera and ignore navigation; the free or authored camera is kept for later.
@@ -107,6 +111,8 @@ public:
     /// Transforms, visibility and camera change together under one revision, so no image mixes two samples.
     void SetSequencePreview(const SequencePreviewSample& sample);
     [[nodiscard]] bool IsHiddenBySequence(const QString& id) const;
+    /// Whether a nonempty sample is shown.
+    [[nodiscard]] bool HasSequencePreview() const;
     /// Whether the visible view is the sequence sample's camera, which navigation never moves.
     [[nodiscard]] bool IsShowingSequenceCamera() const noexcept;
     /// Move the free camera to a pose and lens and look through it.
@@ -797,13 +803,17 @@ private:
     bool mHasFrame = false;
     bool mIsPresentationVisible = true;
     bool mIsValidationFrameNeeded = false;
-    bool mIsRasterSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
     bool mIsHostingPlay = false;
     bool mIsPlayingElsewhere = false;
     bool mHasViewport = false;
     bool mHasPreparedView = false;
     bool mIsAwaitingProducer = false;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    /// Record every frame of the admitted device offscreen. Qt shows the published images, so no producer on this
+    /// device draws to or waits for its surface.
+    void disableSurfacePresentation(const graphics::rhi::FrameTarget& extent) noexcept;
+#endif
     [[nodiscard]] bool prepare();
     void restartResources() noexcept;
     bool mIsInspectingRayPaths = false;

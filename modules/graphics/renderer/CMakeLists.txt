@@ -456,11 +456,13 @@ if(LUDUS_BUILD_TESTS)
         tests/wave_fft_reference.cpp
         tests/polygonal_light_sampling_oracle.cpp tests/shadow_occlusion_oracle.cpp
         tests/steinberg_physical_optics_oracle.cpp tests/scene_query_oracle.cpp
-        tests/scene_query_case_checks.cpp tests/mixed_query_oracle.cpp tests/anisotropic_ltc_trial.cpp)
+        tests/scene_query_case_checks.cpp tests/environment_sampling_checks.cpp tests/mixed_query_oracle.cpp
+        tests/reference_path_replay.cpp tests/anisotropic_ltc_trial.cpp)
     target_link_libraries(ludus_renderer_test_oracles PUBLIC Ludus::GraphicsRenderer Ludus::FoundationContainers
         Ludus::FoundationMath PRIVATE Catch2::Catch2)
     target_include_directories(ludus_renderer_test_oracles PUBLIC "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query/main_shaders"
+        "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/environment_sampling/main_shaders"
         "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/scene_query_v2/main_shaders")
     ludus_enable_test_exceptions(ludus_renderer_test_oracles)
     target_compile_options(ludus_renderer_test_oracles PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
@@ -540,6 +542,7 @@ if(LUDUS_BUILD_TESTS)
         tests/render_graph_pool_tests.cpp
         tests/result_readback_tests.cpp
         tests/scene_shader_tests.cpp
+        tests/environment_sampling_table_tests.cpp
         tests/scene_query_oracle_tests.cpp
         tests/analytic_surface_tests.cpp tests/bounded_field_tests.cpp tests/voxel_query_tests.cpp tests/voxel_bounds_tests.cpp
         tests/scene_edge_hit_tests.cpp
@@ -687,7 +690,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/render_graph_atmosphere_render_tests.cpp tests/render_graph_cloud_validation_tests.cpp tests/render_graph_fog_tests.cpp
         tests/render_graph_atmosphere_environment_tests.cpp
         tests/render_graph_voxel_cloud_tests.cpp tests/wave_tracing_graph_tests.cpp
-        tests/render_graph_scene_query_tests.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
+        tests/work_item_records.cpp tests/render_graph_mixed_query_tests.cpp tests/render_graph_virtual_detector_tests.cpp
         tests/render_graph_planar_mask_tests.cpp
         tests/render_graph_edge_hit_tests.cpp
         tests/render_graph_edge_visibility_tests.cpp tests/render_graph_edge_record_tests.cpp
@@ -1792,7 +1795,7 @@ endif()
 
 if(TARGET ludus_renderer_render_tests AND NOT WIN32)
     add_executable(ludus_wave_graph_tests tests/wave_tracing_graph_tests.cpp tests/wave_scene_graph_tests.cpp)
-    target_link_libraries(ludus_wave_graph_tests PRIVATE Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
+    target_link_libraries(ludus_wave_graph_tests PRIVATE ludus_renderer_test_oracles Ludus::FoundationThreading Ludus::GraphicsRenderer Ludus::Resources Ludus::Content
         Ludus::FoundationStrings Ludus::FoundationFilesystem Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_wave_graph_tests)
     ludus_enable_test_exceptions(ludus_wave_graph_tests)
@@ -3171,8 +3174,20 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
             "LUDUS_RG3_SCENE_QUERY_V2_${configuration_definition}_DIRECTORY=\"${scene_query_v2_package_directory}\"")
     endforeach()
-    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_scene_query_tests.cpp)
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/work_item_records.cpp
+        tests/render_graph_scene_query_tests.cpp)
     target_include_directories(ludus_render_graph_ray_tests PRIVATE "${scene_query_v2_source}/main_shaders")
+    # Environment importance sampling (issue 3278): SampleLight draws and densities against the CPU distribution. The CPU
+    # kernel test runs the same package (build_cpu_ray_kernels.py).
+    set(environment_sampling_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/environment_sampling")
+    ludus_stage_render_graph_fixture("${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/environment_sampling"
+        "${environment_sampling_staged}")
+    ludus_compile_render_graph(TARGET ludus_render_graph_ray_tests NAME rg2_environment_sampling
+        MANIFEST "${environment_sampling_staged}/main.lushader.json" CONFIGURATION Bvh RUNTIME_PACKAGE)
+    cmake_path(GET rg2_environment_sampling_RUNTIME_PACKAGE PARENT_PATH environment_sampling_package_directory)
+    target_compile_definitions(ludus_render_graph_ray_tests PRIVATE
+        "LUDUS_RG3_ENVIRONMENT_SAMPLING_DIRECTORY=\"${environment_sampling_package_directory}\"")
+    target_sources(ludus_render_graph_ray_tests PRIVATE tests/render_graph_environment_sampling_tests.cpp)
     # Mixed mesh, sphere and plane scene (issue 3684): one integrator source cooked once per scene_query_providers list.
     # Triangles declares no analytic provider, so its graph must reject the scene.
     set(mixed_query_source "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/rg2/mixed_query")
@@ -3441,7 +3456,7 @@ if(TARGET ludus_renderer_render_tests AND NOT WIN32)
         "endif()\n")
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${render_graph_template_labels_file}")
     add_executable(ludus_graph_workgroup_tests tests/graph_workgroup_tests.cpp)
-    target_link_libraries(ludus_graph_workgroup_tests PRIVATE Ludus::GraphicsRenderer
+    target_link_libraries(ludus_graph_workgroup_tests PRIVATE ludus_renderer_test_oracles Ludus::GraphicsRenderer
         Ludus::FoundationTime Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_graph_workgroup_tests)
     ludus_enable_test_exceptions(ludus_graph_workgroup_tests)

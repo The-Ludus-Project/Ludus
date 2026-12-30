@@ -834,6 +834,7 @@ private:
     [[nodiscard]] bool isUneditedBuiltIn() const;
     /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
     void commitFocusedField();
+    [[nodiscard]] QString prepareShaderSave();
     [[nodiscard]] bool writeDocument();
     [[nodiscard]] bool openProjectGraph();
     void showDocument(const RenderGraphDocument& document);

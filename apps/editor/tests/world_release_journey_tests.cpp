@@ -184,6 +184,7 @@ bool PackageFromDialog(MainWindow& inoutWindow,
     sdkOrNull->setText(sdk);
     QDialogButtonBox* buttonsOrNull = dialogOrNull->findChild<QDialogButtonBox*>();
     REQUIRE(buttonsOrNull != nullptr);
+    CHECK(buttonsOrNull->button(QDialogButtonBox::Ok)->text() == "Package"_L1);
     const QLatin1StringView button = answer == SavePromptAnswer::SaveAndContinue ? "Save and Continue"_L1 : "Cancel"_L1;
     return AnswerModal("worldReleaseSaveConfirm"_L1, button, [buttonsOrNull]() {
         buttonsOrNull->button(QDialogButtonBox::Ok)->click();

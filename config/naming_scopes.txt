@@ -6,8 +6,7 @@ modules/content/scene_format
 modules/content/scene_source
 modules/tooling/shader_language
 modules/content/identity_records
-apps/smoke/internal/lifecycle.h
-apps/smoke/lifecycle.cpp
+modules/runtime/lifecycle
 apps/smoke/tests/lifecycle_tests.cpp
 modules/content/plan_format
 modules/content/region_tiles

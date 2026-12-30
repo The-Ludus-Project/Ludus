@@ -50,7 +50,7 @@ or a status-returning factory; audit any UniquePtr/new path before using it.
 
 ## 2 Dependency and build integration
 
-Select miniaudio **0.11.23**, the inspected released tag, under its MIT license
+Select miniaudio **0.11.26**, the inspected released tag, under its MIT license
 option. A0 must acquire exact source bytes, compute SHA-256, record the source
 URL/revision/license and enabled options, and make native and web builds use
 those same locked bytes. The handoff intentionally supplies no invented hash.
@@ -63,7 +63,7 @@ Compile third-party implementation once as private C code. Enable C explicitly
 in root CMake and prevent C++ warning/exception options leaking onto C targets.
 Disable high-level engine, node graph and resource manager; keep WAV and FLAC,
 disable MP3 and unneeded features. Web uses decoder/converter code without
-miniaudio device I/O or native threading. Verify actual 0.11.23 switches rather
+miniaudio device I/O or native threading. Verify actual 0.11.26 switches rather
 than inventing macro names. Configure supported native backends through the
 dependency, leaving Linux PulseAudio/ALSA selection private. No direct PipeWire
 claim until a supported pinned backend is demonstrated.

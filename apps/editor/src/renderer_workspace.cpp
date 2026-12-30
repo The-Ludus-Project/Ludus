@@ -77,6 +77,7 @@
 #    include "internal/ray_path_inspection.h"
 #    include "internal/render_graph_capture_profile.h"
 #    include "internal/render_graph_preview.h"
+#    include "internal/rendering_experiment.h"
 #    include "internal/texture_viewer.h"
 #    include "internal/viewport_debug_panel.h"
 #    include "internal/viewport_graph_binding.h"
@@ -2478,15 +2479,22 @@ bool RendererWorkspace::OpenSourceInCodeEditor()
     }
     if (mDocument.IsBuiltIn() == true || mDocument.IsDirty() == true)
     {
-        const QMessageBox::StandardButton answer = QMessageBox::question(
-            this,
+        QMessageBox confirmation(
+            QMessageBox::Question,
             QStringLiteral("Open in Code Editor"),
             mDocument.IsBuiltIn() == true
                 ? QStringLiteral("Create an editable project copy before opening this source in your code editor?")
                 : QStringLiteral("Save the graph and source changes before opening this file in your code editor?"),
-            QMessageBox::Save | QMessageBox::Cancel,
-            QMessageBox::Save);
-        if (answer != QMessageBox::Save)
+            QMessageBox::Cancel,
+            this);
+        // A built-in graph is copied into the project, not saved, so the two cases name different actions.
+        QPushButton* proceed = confirmation.addButton(
+            mDocument.IsBuiltIn() == true ? QStringLiteral("Create Copy and Open") : QStringLiteral("Save and Open"),
+            QMessageBox::AcceptRole);
+        proceed->setObjectName(QStringLiteral("rendererOpenSourceConfirm"));
+        confirmation.setDefaultButton(proceed);
+        static_cast<void>(confirmation.exec());
+        if (confirmation.clickedButton() != proceed)
         {
             return false;
         }
@@ -2601,6 +2609,7 @@ bool RendererWorkspace::writeDocument()
     }
     QStringList saved;
     QString writeError;
+    const QString formatWarning = prepareShaderSave();
     const RenderGraphDocumentStatus status = mDocument.Save(saved, &writeError);
     refreshShaderCodeTabs();
     if (status != RenderGraphDocumentStatus::Ok)
@@ -2640,6 +2649,10 @@ bool RendererWorkspace::writeDocument()
                                         "now uses it; edits save there.")
                              .arg(QDir(mProjectRoot).relativeFilePath(mDocument.GetPackageRoot()))
                              .arg(saved.size()));
+    }
+    if (formatWarning.isEmpty() == false)
+    {
+        mStatus->setText(wasBuiltIn == true ? mStatus->text() + QLatin1Char(' ') + formatWarning : formatWarning);
     }
     Q_EMIT DocumentChanged();
     scheduleLiveBuild();
@@ -6093,6 +6106,12 @@ void RendererWorkspace::showNodeContextMenu(const QPoint& globalPosition,
         copy->setEnabled(mSelectedNodes.isEmpty() == false);
         connect(copy, &QAction::triggered, this, [this]() { static_cast<void>(CopySelectedNodes()); });
     }
+    QAction* selectAll = menu.addAction(QStringLiteral("Select All Nodes"));
+    selectAll->setObjectName(QStringLiteral("renderGraphSelectAllNodes"));
+    selectAll->setShortcut(QKeySequence(QKeySequence::SelectAll));
+    selectAll->setShortcutVisibleInContextMenu(true);
+    selectAll->setEnabled(mCanvas->GetAuthoredNodeBounds().isEmpty() == false);
+    connect(selectAll, &QAction::triggered, mCanvas, &RenderGraphCanvas::SelectAllNodes);
     QAction* comment = menu.addAction(QStringLiteral("Add Comment Frame…"));
     comment->setObjectName(QStringLiteral("renderGraphAddComment"));
     comment->setEnabled(CanCreateSubgraph());
@@ -7399,6 +7418,58 @@ public:
     void Wake() override
     {
         mWorkspace.mPreviewPump.Wake();
+    }
+
+    [[nodiscard]] RenderResultSource DescribeResult() const override
+    {
+        RenderResultSource result;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        const RenderPreview* sourceOrNull = mWorkspace.mPreviewSourceOrNull;
+        if (sourceOrNull == nullptr || mWorkspace.isDrawingShownGraph() == false || mWorkspace.mPreviewRevision == 0 ||
+            mWorkspace.mPreviewSceneIdentity.isEmpty() == true)
+        {
+            result.Problem = QStringLiteral("The viewport has not drawn this graph yet. Show the viewport, select this "
+                                            "graph there and wait for its first render.");
+            return result;
+        }
+        if (mWorkspace.mExtractionProblem.isEmpty() == false)
+        {
+            result.Problem = mWorkspace.mExtractionProblem;
+            return result;
+        }
+        const RenderGraphPreviewSource& drawn = mWorkspace.mPreviewOrNull->GetActiveSource();
+        if (mWorkspace.IsBuildPending() == true || mWorkspace.mBindingOrNull->IsPending() == true ||
+            drawn.InputIdentity !=
+                ComputeRenderGraphBuildIdentity(mWorkspace.mDocument, drawn.Configuration, RenderGraphSource::Draft))
+        {
+            result.Problem = QStringLiteral("The viewport still draws an earlier version of this graph. Choose Build & "
+                                            "Preview, or save the graph, and wait for the new image.");
+            return result;
+        }
+        if (mWorkspace.mArePreviewInputsDirty == true)
+        {
+            result.Problem = QStringLiteral("The World or the camera changed after the last render. Show the viewport "
+                                            "and wait for the new image.");
+            return result;
+        }
+        QJsonArray matrix;
+        for (const foundation::math::Vector4& column : mWorkspace.mScriptView.WorldToClip.Columns)
+        {
+            matrix.append(static_cast<float64>(column.X));
+            matrix.append(static_cast<float64>(column.Y));
+            matrix.append(static_cast<float64>(column.Z));
+            matrix.append(static_cast<float64>(column.W));
+        }
+        result.View = {{QStringLiteral("width"), static_cast<qint64>(mWorkspace.mScriptView.LodWidth)},
+                       {QStringLiteral("height"), static_cast<qint64>(mWorkspace.mScriptView.LodHeight)},
+                       { QStringLiteral("world_to_clip"),
+                         matrix }};
+        result.Assets = QString::fromLatin1(sourceOrNull->Scene().AssetsIdentity.toHex());
+        result.Environment = CaptureExperimentEnvironmentProvenance(sourceOrNull->GetDevice());
+#else
+        result.Problem = QStringLiteral("This Editor has no live graph preview. Save a baseline in a desktop Editor.");
+#endif
+        return result;
     }
 
 private:

@@ -435,7 +435,7 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
     QString error;
     REQUIRE(LoadSavedProjectWorld(project, file, seed, error) == true);
     QString lightId;
-    const QString lightName = QStringLiteral("Existing Spotlight");
+    const QString lightName = QStringLiteral("Existing Light");
     REQUIRE(seed.CreateEntity(ludus::platform::GetSystemEntropySource(), error, lightName, lightId) == true);
     REQUIRE(seed.Attach(lightId, error, QStringLiteral("light")) == true);
     REQUIRE(seed.Attach(lightId, error, QStringLiteral("transform")) == true);
@@ -451,7 +451,8 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
     components.insert(QStringLiteral("transform"), transform);
     REQUIRE(seed.Edit(lightId, components, lightName, error) == true);
     QString pointId;
-    const QString pointName = QStringLiteral("Existing Point Light");
+    // Two lights added from the same preset share a name.
+    const QString& pointName = lightName;
     REQUIRE(seed.CreateEntity(ludus::platform::GetSystemEntropySource(), error, pointName, pointId) == true);
     REQUIRE(seed.Attach(pointId, error, QStringLiteral("light")) == true);
     REQUIRE(seed.Attach(pointId, error, QStringLiteral("transform")) == true);
@@ -503,7 +504,7 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
                                     error) == false);
     CHECK(staged.Draft() == beforeLinks);
 
-    const auto chooseLights = [linkOrNull](bool shouldLink) {
+    const auto chooseLights = [linkOrNull, &lightId, &pointId](bool shouldLink) {
         linkOrNull->click();
         QDialog* dialogOrNull = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         REQUIRE(dialogOrNull != nullptr);
@@ -517,7 +518,9 @@ TEST_CASE("World links several existing lights in one edit and keeps their world
         REQUIRE(listOrNull != nullptr);
         REQUIRE(selectAllOrNull != nullptr);
         REQUIRE(applyOrNull != nullptr);
-        CHECK(listOrNull->count() == 2);
+        REQUIRE(listOrNull->count() == 2);
+        CHECK(listOrNull->item(0)->text() == QStringLiteral("Existing Light (%1)").arg(lightId));
+        CHECK(listOrNull->item(1)->text() == QStringLiteral("Existing Light (%1)").arg(pointId));
         CHECK(applyOrNull->isEnabled() == false);
         selectAllOrNull->click();
         CHECK(listOrNull->selectedItems().size() == 2);

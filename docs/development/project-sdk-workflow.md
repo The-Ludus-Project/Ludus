@@ -468,6 +468,19 @@ generated workflow. It leaves an edited workflow unchanged, and the dialog says 
 The result explains whether CI will install published SDKs or build the SDK from
 source.
 
+Before you move, read what changed. The release `sdk-<commit>` lists the
+edits existing projects need, then the pull requests merged since the
+previous published SDK. If you skip releases, read each one in between. For
+commits without a release, ask a Ludus checkout that contains both:
+
+```bash
+python3 scripts/python/sdk_release.py changes --since <current pin> --commit <new commit>
+```
+
+The edits come from `Project-Change:` lines that contributors write in their
+commits, so an unrecorded change can still break a build. Build the project after
+the move.
+
 From the command line:
 
 ```bash

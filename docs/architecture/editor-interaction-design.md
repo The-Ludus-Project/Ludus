@@ -156,8 +156,9 @@ become variables, dragging connects them, and drafts, reasons, reuse and replay
 are shown. It differs from the proposal below in four ways. The view is a tab of
 Rendering named **Variables**, and code opens in **Scripts**. A scope conflict
 offers to match the scopes; **Select view** and **Reduce** remain proposed. C++
-callbacks stay in **View > Logic**. **Save as baseline** is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921).
+callbacks stay in **View > Logic**.
+[**Save as Baseline**](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+keeps an accepted value.
 
 **Proposed workflow.** Open **Rendering → Logic** beside Graph and Code.
 The live World stays in place. The Logic view shows the
@@ -345,6 +346,8 @@ the workspace guide owns the implemented behavior and limits.
   temporary buffer. Undo back to saved content can be clean at a newer revision.
   Saving during another edit acknowledges only the captured snapshot.
 - Labels name data, tooltips explain consequences, and status reports state.
+  A chooser shows an entity by its name and adds the entity's label (its ID in a
+  version-1 World) in parentheses only when the list holds another entity of that name.
   Document draft, live session and imported artifact scopes remain visible.
   Applying live values and copying them to a draft are distinct operations.
 - Keep common actions visibly available; reduce cursor travel with tools beside
@@ -401,6 +404,19 @@ statistics, stays out of the way: frequent announcements teach authors to ignore
 all of them. The [workspace layout](../development/editor-workspace.md#workspace-layout)
 owns the activity chip, its update rate and what it announces.
 
+### Button labels and empty searches
+
+The button that confirms an action names that action: **Delete**, **Package**,
+**Save and Open**. An author who reads only the buttons still knows what happens.
+Do not label a confirmation **Yes**, **No** or **OK**, and use **Save** only when
+the button saves. Keep **OK** and **Cancel** for a dialog that only edits
+properties, such as Options, where the platform convention is clear.
+
+A search or filter that hides every row says so beside the list, quotes the
+search text and names the way back. An empty list otherwise reads as missing
+project data. Keep any other notice about the list, such as a truncated scan,
+visible at the same time.
+
 ### Heuristic pass before an author session
 
 When no author is available, step through the affected task script and check each
@@ -418,7 +434,7 @@ does not show that a design works, so follow it by observing an author.
 | Can the author back out? | [Undo history](../development/editor-workspace.md#undo-history), Cancel and Escape behavior |
 | Do equivalent controls behave the same way? | One command catalogue; [shared canvas and Properties operations](../../AGENTS.md#review-feedback-and-viewport-acceptance) |
 | Are mistakes prevented before they happen? | Constrained controls, validated gestures, previews before commit |
-| Can the author choose rather than remember? | Lists, search and previews instead of typed names or syntax |
+| Can the author choose rather than remember? | Lists, search and previews instead of typed names or syntax; a preview names problems in the [variants and languages it is not showing](ui.md#preview-a-revision) |
 | Can frequent work go faster? | Shortcuts, context menus and stable command order |
 | Does the screen show only what the current task needs? | Progressive disclosure; panels shown when applicable |
 | Do errors lead to a fix? | [Errors offer solutions](../../AGENTS.md#errors-offer-solutions), failure reported where the author acted |
@@ -472,6 +488,15 @@ Ludus departs from the book by requiring slow work off the GUI thread instead of
 a wait cursor, by restating the heuristics as questions about Ludus contracts,
 and by comparing time saved per task rather than the cost of staff time.
 
+Thanks to the **Zendesk Garden** team for the button-label guidance, from the
+Garden design system's *Buttons* pattern
+([Content guidelines](https://garden.zendesk.com/patterns/buttons), read
+2026-12-29), and for its advice in *Filters*
+([Surfacing filters and results](https://garden.zendesk.com/patterns/filters)) to
+keep the effect of a filter visible. Ludus keeps **OK** in property dialogs, where
+Garden asks for a specific verb, and states the empty result in words instead of a
+result count.
+
 Thanks to **Laura Teeples** (343 Industries) for the guidance on tasks repeated
 days apart, from *The System of Tools: Reducing Frustration in a Daily Workflow*
 ([GDC 2019 Tools Tutorial Day](https://www.gdcvault.com/play/1026441/Tools-Tutorial-Day-The-System)).
@@ -480,3 +505,9 @@ used it over several days and had to relearn its interface and rebuild their wor
 each time. Slides 60–70 judge a tool by its function, duration and frequency
 together with the other tools in the same workflow. Ludus applies this to its
 own measurements and does not adopt the talk's group workshops.
+
+Thanks to **Gustavs Cirulis** (Intercom) for the advice to present the same object
+in a familiar way everywhere, from
+[*Building a foundation of excellence: Intercom's 9 fundamentals of great interaction design*](https://www.intercom.com/blog/fundamentals-good-interaction-design)
+(2021), section 1. Ludus applies it to how choosers tell entities with the same
+name apart.

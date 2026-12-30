@@ -125,4 +125,9 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME ludus_human_rig_current
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_rig.py" --check)
     set_tests_properties(ludus_human_rig_current PROPERTIES LABELS "content;procedural;generated-source" TIMEOUT 30)
+    # The manual observation path and native H5 gate need no media decoder or recording.
+    add_test(NAME ludus_body_take
+        COMMAND "${CMAKE_COMMAND}" -E env "LUDUS_INSPECT_HUMAN=$<TARGET_FILE:ludus_inspect_human>"
+            "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/phone-capture/test_body.py")
+    set_tests_properties(ludus_body_take PROPERTIES LABELS "unit;content;procedural" TIMEOUT 60)
 endif()

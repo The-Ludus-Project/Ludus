@@ -222,8 +222,6 @@ set(editor_viewport_sources
     src/render_graph_extraction.cpp
     src/internal/viewport_device_description.h
     src/viewport_device_description.cpp
-    src/internal/viewport_frame_source.h
-    src/viewport_frame_source.cpp
     src/internal/empty_world_view.h
     src/empty_world_view.cpp
     src/internal/viewport_size.h
@@ -234,6 +232,9 @@ set(editor_viewport_sources
     src/ray_path_overlay.cpp
     src/internal/rt1_ray_path_overlay.h
     src/rt1_ray_path_overlay.cpp
+    src/internal/camera_composition_evidence.h
+    src/camera_composition_evidence.cpp
+    src/internal/camera_composition_preview.h
     src/camera_composition_preview.cpp
     src/preview_viewport.cpp
     src/internal/viewport_debug_text.h
@@ -299,7 +300,6 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/saved_graph_comparison_view.h src/saved_graph_comparison_view.cpp
         src/internal/render_graph_capture_profile.h src/render_graph_capture_profile.cpp
         src/internal/render_graph_library_capture.h src/render_graph_library_capture.cpp
-        src/internal/graph_display_frames.h src/graph_display_frames.cpp
         src/internal/world_graph_view.h src/world_graph_view.cpp
         src/internal/viewport_graph_binding.h src/viewport_graph_binding.cpp
         src/internal/rendering_workspace_status.h src/rendering_workspace_status.cpp
@@ -623,6 +623,22 @@ target_link_libraries(ludus_editor_core
 ludus_apply_project_defaults(ludus_editor_core)
 
 
+# The display images a viewport presents, and the graph's snapshots of them. They need only the RHI and
+# renderer, so their tests drive them on the reference backend, which can refuse a submission.
+add_library(ludus_editor_display_frames STATIC src/internal/viewport_frame_source.h src/viewport_frame_source.cpp)
+set_target_properties(ludus_editor_display_frames PROPERTIES AUTOMOC ON)
+target_include_directories(ludus_editor_display_frames PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(ludus_editor_display_frames PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+target_link_libraries(ludus_editor_display_frames PUBLIC Qt6::Core Ludus::GraphicsRenderer Ludus::GraphicsRhi
+    Ludus::FoundationContainers Ludus::FoundationMath)
+ludus_apply_project_defaults(ludus_editor_display_frames)
+if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+    target_sources(ludus_editor_display_frames PRIVATE
+        src/internal/graph_display_frames.h src/graph_display_frames.cpp)
+    ludus_compile_renderer_shaders(TARGET ludus_editor_display_frames SHADERS
+        renderer_selection_mask renderer_selection_outline)
+endif()
+
 # Bounded wall-clock viewport span recording. The application's profiling
 # objects and every editor test executable's Catch2 entry point link it, so a
 # test's `--trace-output` capture appends viewport spans in every editor
@@ -640,6 +656,14 @@ target_link_libraries(ludus_editor_viewport_trace
         Ludus::FoundationProfiling
 )
 ludus_apply_project_defaults(ludus_editor_viewport_trace)
+
+# The preview's standalone shadow frame needs only the renderer and RHI, so its tests drive it on
+# the reference backend, which can refuse a submission; the editor's own tests use a real adapter.
+add_library(ludus_editor_shadow_frame STATIC src/internal/preview_shadow_frame.h src/preview_shadow_frame.cpp)
+target_include_directories(ludus_editor_shadow_frame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_shadow_frame PUBLIC Ludus::GraphicsRenderer Ludus::GraphicsRhi
+    PRIVATE Ludus::FoundationBase)
+ludus_apply_project_defaults(ludus_editor_shadow_frame)
 
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
@@ -704,7 +728,10 @@ add_library(ludus_editor_code STATIC
     src/internal/lusl_formatting.h src/lusl_formatting.cpp
     src/internal/slang_formatting.h src/slang_formatting.cpp
     src/internal/shader_format_result.h src/shader_format_result.cpp
+    src/internal/automatic_shader_format.h src/automatic_shader_format.cpp
     src/internal/shader_formatting.h src/shader_formatting.cpp
+    src/internal/shader_style_preview.h src/shader_style_preview.cpp src/shader_style_draft.cpp
+    src/internal/shader_style_inspector.h src/shader_style_inspector.cpp
     src/internal/language_profiles.h src/language_profiles.cpp
     src/internal/in_process_language_server.h
     src/internal/lusl_language_server.h src/lusl_language_server.cpp
@@ -942,6 +969,8 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_logic_actions.h src/render_logic_actions.cpp
     src/internal/render_logic_dialogs.h src/render_logic_dialogs.cpp
     src/internal/render_logic_panel.h src/render_logic_panel.cpp
+    src/internal/render_result_capture.h src/render_result_capture.cpp
+    src/internal/render_result_dialogs.h src/render_result_dialogs.cpp
     src/internal/render_script_operations.h src/render_script_operations.cpp
     src/internal/render_script_panel.h src/render_script_panel.cpp
     src/internal/render_script_sources.h src/render_script_sources.cpp
@@ -1246,6 +1275,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_viewport_editing.cpp
     src/world_sequence_timeline.cpp
     src/world_sequence_editing.cpp
+    src/sequence_generator.cpp
     src/sequence_document_session.cpp
     src/sequence_scene_adapter.cpp
     src/sequence_time_text.cpp
@@ -1343,9 +1373,11 @@ endif()
 target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
+        ludus_editor_shadow_frame
         ludus_editor_render_graph_authoring
         ludus_editor_world_data
         ludus_editor_content
+        ludus_editor_display_frames
         ludus_editor_project_explorer
         ludus_editor_document_well
         Ludus::RenderGraphFormat
@@ -1466,16 +1498,16 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
-    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Qt6::Quick)
+    target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
-        renderer_overlay renderer_grid renderer_selection_mask renderer_selection_outline
-        renderer_light_transformer_encoder)
+        renderer_overlay renderer_grid renderer_light_transformer_encoder)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_lit_shadow renderer_clustered renderer_clustered_shadow
         renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
@@ -1924,6 +1956,20 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_animation_editor_tests PROPERTIES LABELS "unit;editor;animation" TIMEOUT 60
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+    if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
+        # Outline composition and its frame retry on the reference backend. Needs no GPU.
+        add_executable(ludus_editor_graph_display_tests tests/graph_display_frames_tests.cpp)
+        target_include_directories(ludus_editor_graph_display_tests PRIVATE src
+            "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
+        target_compile_definitions(ludus_editor_graph_display_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+        target_link_libraries(ludus_editor_graph_display_tests PRIVATE ludus_editor_display_frames Ludus::GraphicsRhi
+            ludus_rhi_reference_backend ludus_rhi_reference_device Catch2::Catch2WithMain)
+        ludus_compile_renderer_shaders(TARGET ludus_editor_graph_display_tests SHADERS renderer_composite)
+        ludus_apply_project_defaults(ludus_editor_graph_display_tests)
+        ludus_enable_test_exceptions(ludus_editor_graph_display_tests)
+        add_test(NAME ludus_editor_graph_display_tests COMMAND ludus_editor_graph_display_tests)
+        set_tests_properties(ludus_editor_graph_display_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
+    endif()
     add_executable(ludus_document_well_tests tests/document_pair_tests.cpp tests/rendering_layout_tests.cpp)
     set_target_properties(ludus_document_well_tests PROPERTIES AUTOMOC ON)
     target_include_directories(ludus_document_well_tests PRIVATE src)
@@ -1935,6 +1981,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     add_test(NAME ludus_document_well_tests COMMAND ludus_document_well_tests)
     set_tests_properties(ludus_document_well_tests PROPERTIES LABELS "unit;editor;layout" TIMEOUT 30
         ENVIRONMENT "${editor_test_environment}")
+    # The preview's shadow frame and viewport as two producers on the reference backend. Needs no Qt and no GPU.
+    add_executable(ludus_editor_shadow_frame_tests tests/preview_shadow_frame_tests.cpp)
+    target_include_directories(ludus_editor_shadow_frame_tests PRIVATE src
+        "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/tests"
+        "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/src" "${PROJECT_SOURCE_DIR}/modules/graphics/rhi/tests")
+    target_link_libraries(ludus_editor_shadow_frame_tests PRIVATE ludus_editor_shadow_frame Ludus::GraphicsRenderer
+        ludus_rhi_reference_backend ludus_rhi_reference_device Ludus::FoundationContainers Ludus::FoundationMath
+        Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_shadow_frame_tests)
+    ludus_enable_test_exceptions(ludus_editor_shadow_frame_tests)
+    add_test(NAME ludus_editor_shadow_frame_tests COMMAND ludus_editor_shadow_frame_tests)
+    set_tests_properties(ludus_editor_shadow_frame_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
     # Launches the real editor: an invalid command line or --help returns from main.
     add_test(NAME ludus_editor_command_line_exit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_command_line_exit.py"
@@ -1952,7 +2010,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set_tests_properties(ludus_editor_accessibility_tests PROPERTIES LABELS "unit;editor;native;accessibility"
             TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=cocoa")
     endif()
-    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/shader_formatting_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
+    add_executable(ludus_code_editor_tests tests/code_editor_tests.cpp tests/code_document_tests.cpp tests/code_navigation_tests.cpp tests/code_language_registry_tests.cpp tests/code_latency_probe_tests.cpp tests/code_file_document_tests.cpp tests/code_edit_set_tests.cpp tests/code_document_registry_tests.cpp tests/code_recovery_journal_tests.cpp tests/code_editor_area_tests.cpp tests/code_status_bar_tests.cpp tests/script_code_document_tests.cpp tests/code_multi_cursor_tests.cpp tests/code_find_overlay_tests.cpp tests/code_search_tests.cpp tests/code_pairs_tests.cpp tests/code_keymap_tests.cpp tests/code_syntax_runtime_tests.cpp tests/code_syntax_grammar_tests.cpp tests/code_syntax_service_tests.cpp tests/language_client_tests.cpp tests/native_code_workspace_tests.cpp tests/code_semantic_layers_tests.cpp tests/code_references_window_tests.cpp tests/code_snippet_tests.cpp tests/code_workspace_edit_tests.cpp tests/code_completion_sources_tests.cpp tests/code_completion_ranking_tests.cpp tests/code_literal_tests.cpp tests/lusl_argument_binding_tests.cpp tests/lusl_formatting_tests.cpp tests/shader_formatting_tests.cpp tests/shader_style_tests.cpp tests/code_reference_tests.cpp tests/debug_inspection_tests.cpp tests/code_m9_tests.cpp tests/code_editor_benchmark.cpp)
     target_include_directories(ludus_code_editor_tests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(ludus_code_editor_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
     configure_file(tests/formatter_fixture.py generated/formatter_fixture.py COPYONLY)
@@ -2134,6 +2192,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_ambience_zones_tests.cpp
         tests/world_sequence_timeline_tests.cpp
         tests/world_workspace_tests.cpp
+        tests/world_lighting_scene_tests.cpp
         tests/world_terrain_tests.cpp
         tests/world_terrain_layers_tests.cpp
         tests/world_coverage_tests.cpp
@@ -2174,6 +2233,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_names_layout_tests.cpp
         tests/world_hierarchy_tests.cpp
         tests/world_camera_tests.cpp
+        tests/camera_composition_tests.cpp
         tests/world_start_view_tests.cpp
         tests/viewport_debug_tests.cpp
         tests/tooltip_text_tests.cpp
@@ -3208,7 +3268,8 @@ if(TARGET ludus_render_graph_configuration_tests)
         tests/render_script_worker_tests.cpp tests/render_script_controller_tests.cpp
         tests/render_script_workspace_tests.cpp tests/render_script_fixture.h
         tests/render_logic_document_tests.cpp tests/render_logic_controller_tests.cpp
-        tests/render_logic_workspace_tests.cpp)
+        tests/render_logic_workspace_tests.cpp tests/render_logic_fixture.h tests/render_dialog_fixture.h
+        tests/render_result_dialog_tests.cpp)
     if(TARGET ludus_render_script_worker)
         add_dependencies(ludus_render_graph_configuration_tests ludus_render_script_worker)
     endif()

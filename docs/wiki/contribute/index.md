@@ -29,15 +29,19 @@ Two outcomes come first, chosen on 2026-12-29 from the
 [production and research readiness review](../../architecture/production-research-readiness.md#what-remains).
 They are the next committed milestone that the rules below refer to.
 
-| Outcome | Why it matters | What proves it |
-| --- | --- | --- |
-| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | People complete the starter trials in [#1609](https://github.com/The-Ludus-Project/Ludus/issues/1609). |
-| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | Two independent runs on a physical GPU settle [#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632). |
+| Outcome | Why it matters | First step | What proves it |
+| --- | --- | --- | --- |
+| **A new author gets from New Project to a standalone app** | The steps work on macOS with Metal, but no trial with someone new to Ludus has been run. | One person finishes without help on a prepared Mac. | Four of five people finish without help ([#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier timings of the opacity layout disagree, so the shipped default is unproven. | One complete run on a physical GPU passes the quality checks. | A second, independent run settles the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
 
 Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
 Other work can continue. When two cards share a priority, take the one that
 advances an outcome. The maintainer chooses the outcomes. Replace one here
 when its proof is recorded or the maintainer picks another.
+
+Give each outcome a result someone can count or check, and a first step small
+enough to start now. If the first step is blocked, fix that before widening the
+goal.
 
 ### Set priority and dependencies
 
@@ -261,6 +265,27 @@ For a documentation-only correction:
 [report a reproducible issue](https://github.com/The-Ludus-Project/Ludus/issues).
 Explain the resulting behavior, why it helps, what was validated and any remaining
 acceptance limits. Keep secrets and machine-specific settings out of commits.
+
+### Show how the interaction works
+
+When an interaction changes, give reviewers one task they can repeat. Say
+what the user wants to accomplish, where they start, what they do and what
+you observed. If the task involves a handoff or a cancellation, say what
+changed and what stayed intact. Link to an existing test or issue if it
+already tells that story. Mark any step you haven’t checked.
+
+For example, a level designer wants to test a lookout without moving the
+player’s starting point for everyone else. In the
+[macOS World Release test](../../architecture/playable-world-workflow.md#hand-the-app-to-someone),
+the saved start is Entrance. Select Lookout and choose **Play From Selected
+Spawn**. Check that Play starts at Lookout. Stop, package the game and launch
+the exported app. It should still start at Entrance. A screenshot of the
+selection leaves both launches unverified.
+
+Thanks to Paul Adams for the four layers and Jobs sections of
+[The dribbblisation of design](https://www.intercom.com/blog/the-dribbblisation-of-design)
+(Intercom, 2013). Here the task connects the author’s choice to what the
+player experiences.
 
 ### Show visual results
 
