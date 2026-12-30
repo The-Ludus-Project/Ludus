@@ -7,8 +7,6 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/runtime/resources/scene.h>
 
-#include <QVector>
-
 // The scene-reading half of the World lighting check, apart from world_lighting_coverage.cpp so that targets
 // without RenderScene can still compile the check and its repair.
 namespace ludus::editor
@@ -85,8 +83,6 @@ WorldLightingSummary SummarizeWorldLighting(const RenderScene& scene, bool canRe
             }
         }
     }
-    // A power-authored emitter's EmissionPower is the total of every placement of its material, so count it once.
-    QVector<bool> isPowerCounted(scene.Surfaces.size(), false);
     for (const PreviewObject& object : scene.Objects)
     {
         if (object.Surface < 0 || object.Surface >= scene.Surfaces.size())
@@ -99,26 +95,29 @@ WorldLightingSummary SummarizeWorldLighting(const RenderScene& scene, bool canRe
             continue;
         }
         const math::Vector3 emission = surface.Emission;
-        if ((emission.X > 0 || emission.Y > 0 || emission.Z > 0) == false &&
-            (surface.HasEmissionPower == true && surface.EmissionPower > 0) == false)
+        const bool hasEmission = surface.HasEmissionPower == true ? surface.EmissionPower > 0
+                                                                  : emission.X > 0 || emission.Y > 0 || emission.Z > 0;
+        if (hasEmission == false)
         {
             continue;
         }
+        const float64 areaWorld = ComputePlacedArea(scene, object);
+        if (areaWorld <= 0)
+        {
+            continue;
+        }
+        // Thanks to Nathan Reed, "Normals and the Inverse Transpose, Part 3: Grassmann On Duals", "Dual Bivectors"
+        // (https://www.reedbeta.com/blog/normals-inverse-transpose-part-3/), for the distinction between a total
+        // and a density. ResolveMeshEmissionPower spreads the requested lumens over each placement independently.
         ++world.EmissiveObjectCount;
         if (surface.HasEmissionPower == true)
         {
-            if (isPowerCounted[object.Surface] == false)
-            {
-                isPowerCounted[object.Surface] = true;
-                world.EmittedLumens += static_cast<float64>(surface.EmissionPower);
-            }
+            world.EmittedLumens += static_cast<float64>(surface.EmissionPower);
             continue;
         }
-        const math::Vector3 mean{emission.X * surface.EmissionMapMean.X,
-                                 emission.Y * surface.EmissionMapMean.Y,
-                                 emission.Z * surface.EmissionMapMean.Z};
+        const math::Vector3 mean = math::Hadamard(emission, ComputeEmissionMapMean(scene, object));
         const float64 sides = surface.IsEmissionTwoSided == true ? 2 : 1;
-        world.EmittedLumens += math::kPi * ComputeLuminance(mean) * sides * ComputePlacedArea(scene, object);
+        world.EmittedLumens += math::kPi * ComputeLuminance(mean) * sides * areaWorld;
     }
     return world;
 }

@@ -20,6 +20,12 @@ extern slang "material_scattering.slang"
                                              float32 rotation,
                                              float32x3 viewWorld,
                                              float32x2 disk);
+    float32x3 SampleDirectionalGgxSphericalCapReflection(float32x2 widths,
+                                                         float32x3 normalWorld,
+                                                         float32x4 tangentWorld,
+                                                         float32 rotation,
+                                                         float32x3 viewWorld,
+                                                         float32x2 samples);
     float32 ComputeConductorFresnel(float32 cosine, float32 eta, float32 extinction);
     float32x3 ComputeConductorFresnelRgb(float32 cosine, float32x3 eta, float32x3 extinction);
     bool IsSmoothConductorModel(MaterialModel model, float32 alphaU, float32 alphaV);

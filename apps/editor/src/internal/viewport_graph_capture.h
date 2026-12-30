@@ -4,6 +4,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
 
 #include <ludus/graphics/rhi/device.h>
 
@@ -61,6 +62,8 @@ public:
     /// @param samples Target samples per pixel, at most MAX_RENDER_GRAPH_CAPTURE_SAMPLES.
     /// @param outExtent Receives the captured output's extent, which differs from requestedSize when the graph
     /// renders at a scaled resolution. Describe the camera at this extent and pass it to Begin.
+    /// @param frozenPackage Optional package snapshot held fixed through an offline run.
+    /// @param generation Optional runtime generation that the snapshot must match, as raw bytes.
     /// @param sceneIdentity SHA-256 of the frozen scene to pass to Begin. Empty leaves the identity unknown.
     /// @return False with outError when the package, route or identity cannot be captured.
     [[nodiscard]] bool Load(graphics::rhi::DeviceHandle device,
@@ -71,7 +74,13 @@ public:
                             foundation::uint32 samples,
                             QSize& outExtent,
                             QString& outError,
-                            const QByteArray& sceneIdentity = {});
+                            const QByteArray& sceneIdentity = {},
+                            const QByteArray& frozenPackage = {},
+                            const QByteArray& generation = {});
+    /// Snapshot one admitted package for a series of independent captures.
+    [[nodiscard]] static bool ReadPackage(const QString& path, QByteArray& outBytes);
+    /// Copy the last completed linear capture into the caller's publication transaction.
+    [[nodiscard]] bool EncodeLinear(foundation::Array<foundation::uint8>& outBytes) const noexcept;
     /// Freeze the scene and camera; they are submitted once the private graph is ready.
     /// @param view From RenderPreview::DescribeConventionalView at the extent Load returned.
     /// @param seed Nonzero sampling revision passed to the graph extraction; defaults to 1.

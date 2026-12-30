@@ -180,7 +180,7 @@ TEST_CASE("Malformed or unsupported saves leave the state unchanged", "[weather]
 
     constexpr usize VERSION_OFFSET = 8;
     Array<uint8> future = saved;
-    future[VERSION_OFFSET] = 4;
+    future[VERSION_OFFSET] = 5;
     CHECK(target.TryLoadState({future.GetData(), future.GetSize()}) ==
           WeatherSimulationStatus::UnsupportedStateVersion);
 
@@ -216,18 +216,29 @@ TEST_CASE("A save from before the cloud displacement restores with a zero displa
     const WeatherSimulation original = MakeBusySimulation(climate);
     REQUIRE(original.GetCloudDisplacementWorld() != ludus::foundation::math::Vector3d{});
     const Array<uint8> saved = Save(original);
-    // Version 2 predates the surface film.
+    constexpr usize VERSION_OFFSET = 8;
     constexpr usize FILM_OFFSET = 88;
+    constexpr usize SNOW_OFFSET = FILM_OFFSET + sizeof(uint32);
+    // Version 3 retains the film and has no snow field.
+    Array<uint8> versionThree;
     Array<uint8> versionTwo;
     for (usize i = 0; i < saved.GetSize(); ++i)
     {
-        if (i < FILM_OFFSET || i >= FILM_OFFSET + sizeof(uint32))
+        if (i < SNOW_OFFSET || i >= SNOW_OFFSET + sizeof(uint32))
         {
-            versionTwo.Add(saved[i]);
+            versionThree.Add(saved[i]);
+            if (i < FILM_OFFSET || i >= SNOW_OFFSET)
+            {
+                versionTwo.Add(saved[i]);
+            }
         }
     }
+    versionThree[VERSION_OFFSET] = 3;
+    WeatherSimulation legacy = Mount(climate);
+    REQUIRE(legacy.TryLoadState(versionThree.AsView()) == WeatherSimulationStatus::Success);
+    CHECK(legacy.GetState().Snow == 0);
+    CHECK(Save(legacy) == saved);
     // Version 1 is version 2 without the three int64 displacement fields after the event ordinal.
-    constexpr usize VERSION_OFFSET = 8;
     constexpr usize DISPLACEMENT_OFFSET = 64;
     constexpr usize DISPLACEMENT_BYTES = 24;
     versionTwo[VERSION_OFFSET] = 2;
@@ -403,4 +414,40 @@ TEST_CASE("Rain exposure follows the receiver and a wet object dries across the 
     saved[FILM_HIGH_BYTE] = 255;
     CHECK(restored.TryLoadState(saved.AsView()) == WeatherSimulationStatus::InvalidState);
     CHECK(restored.GetState().Wetness == carried);
+}
+
+TEST_CASE("Winter phase conserves water and bounded snow accounts for every loss", "[weather][snow]")
+{
+    format::WeatherChannelCodes channels;
+    channels.Set(format::WeatherChannel::Precipitation, 40001);
+    for (int32 temperature = -1500; temperature <= 1500; ++temperature)
+    {
+        channels.Set(format::WeatherChannel::Temperature, temperature);
+        const PrecipitationRates rates = ResolvePrecipitation(channels);
+        REQUIRE(rates.Rain + rates.Snow == 40001);
+        CHECK(rates.Snow == (temperature <= -1000 ? 40001U
+                             : temperature >= 1000
+                                 ? 0U
+                                 : static_cast<uint32>((40001 * (1000 - temperature) + 1000) / 2000)));
+        CHECK(rates.Melt == (temperature > 1000 ? static_cast<uint32>(temperature - 1000) * 10 : 0U));
+    }
+    for (const uint32 frequency : {format::MIN_TICKS_PER_SECOND, 60U, format::MAX_TICKS_PER_SECOND})
+    {
+        const uint32 full = GetSnowCapacity(frequency);
+        CHECK(full == frequency * 3600000U);
+        const PrecipitationRates light{ .Snow = 1 };
+        CHECK(AdvanceSnow(0, light, { .TicksPerSecond = frequency }).Retained == 1);
+        CHECK(AdvanceSnow(0, light, { .TicksPerSecond = frequency, .TickCount = uint64{3600} * frequency }).Retained ==
+              full / 1000);
+        const PrecipitationRates heavy{ .Snow = format::MAX_PRECIPITATION_CODE };
+        const WeatherTickInterval longest{ .TicksPerSecond = frequency, .TickCount = MAX_WEATHER_START_TICK };
+        const SnowBalance storm = AdvanceSnow(1, heavy, longest);
+        CHECK(storm.Retained == full);
+        CHECK(storm.Overflow + storm.Retained == 1 + MAX_WEATHER_START_TICK * heavy.Snow);
+        CHECK(storm.Melted == 0);
+        const SnowBalance thaw = AdvanceSnow(full, { .Melt = 10000 }, longest);
+        CHECK(thaw.Melted == full);
+        CHECK(thaw.Retained == 0);
+        CHECK(thaw.Overflow == 0);
+    }
 }

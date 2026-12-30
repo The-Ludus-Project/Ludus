@@ -48,13 +48,6 @@ constexpr usize TRIANGLE_CORNER_COUNT = 3;
 /// World-space margin for the sky visibility maps.
 constexpr math::Vector3 SKY_VISIBILITY_BOUNDS_PADDING_METRES{0.5F, 0.5F, 0.5F};
 
-bool HasCompletedShadowAtlas(const DeferredShadowAtlas& atlas) noexcept
-{
-    const uint32 leadingCount = atlas.DirectionalCount + atlas.NearCount + atlas.SkyCount + atlas.LocalSkyCount;
-    return atlas.Submitted.IsCleared == true && atlas.Submitted.DrawnDirectional == leadingCount &&
-           atlas.Submitted.NextFace == atlas.Faces.GetSize();
-}
-
 bool IsDirectionalShadowCandidate(const DirectLight& light) noexcept
 {
     return light.Kind == LightKind::Directional && light.ShouldCastRasterShadows == true && light.Intensity > 0 &&

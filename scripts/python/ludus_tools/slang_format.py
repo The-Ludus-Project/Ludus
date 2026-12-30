@@ -839,7 +839,7 @@ def _own_process_tree() -> None:
 
 
 def _format_document(options) -> int:
-    """The editor's protocol: resolved style rows, then the draft, on stdin; replacement XML on stdout."""
+    """The editor's protocol: resolved style rows, then the draft, on stdin; XML or UTF-8 on stdout."""
     data = sys.stdin.buffer.read(MAX_STYLE_BYTES + MAX_SOURCE_BYTES + 1)
     path = Path(options.assume_filename)
     require_slang(path)
@@ -852,7 +852,10 @@ def _format_document(options) -> int:
     edits = compute_edits(source, path, options.clang_format, style, options.timeout)
     for warning in style.warnings:
         print(warning, file=sys.stderr)
-    sys.stdout.buffer.write(replacements_xml(source, edits))
+    if options.verified_layout:
+        sys.stdout.buffer.write(apply_edits(source, edits).encode("utf-8"))
+    else:
+        sys.stdout.buffer.write(replacements_xml(source, edits))
     return 0
 
 
@@ -911,6 +914,8 @@ def main(arguments=None) -> int:
     mode.add_argument("--write", action="store_true", help="format sources in place")
     mode.add_argument("--assume-filename", help="format a draft from stdin and print replacement XML")
     parser.add_argument("--style-bytes", type=int, default=0, help="bytes of resolved style rows before the draft")
+    parser.add_argument("--verified-layout", action="store_true",
+                        help="verify the tool and return the formatted draft instead of replacement XML")
     parser.add_argument("--keep-comments", action="store_true", help="leave comment text and line breaks as they are")
     parser.add_argument("--range", action="append", dest="ranges", metavar="OFFSET:LENGTH",
                         help="format the complete statements in LENGTH bytes at byte OFFSET, or the statement at OFFSET "
@@ -929,7 +934,8 @@ def main(arguments=None) -> int:
             print(read_version(options.clang_format, options.timeout))
             return 0
         if options.assume_filename is not None:
-            # The editor has already checked --version for this request.
+            if options.verified_layout:
+                read_version(options.clang_format, options.timeout)
             return _format_document(options)
         if not options.sources:
             parser.error("name at least one Slang source")

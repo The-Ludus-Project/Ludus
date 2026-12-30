@@ -6,10 +6,12 @@ modules/content/scene_format
 modules/content/scene_source
 modules/tooling/shader_language
 modules/content/identity_records
-apps/smoke/internal/lifecycle.h
-apps/smoke/lifecycle.cpp
+modules/runtime/lifecycle
 apps/smoke/tests/lifecycle_tests.cpp
+modules/content/plan_format
+modules/content/region_tiles
 modules/content/procedural/architecture
+modules/content/procedural/spatial
 modules/content/procedural/character
 modules/content/procedural/core
 modules/content/procedural/environment
@@ -31,6 +33,7 @@ tools/web-voxel-probe
 tools/web-catch2
 tools/web-edge-parity-probe
 tools/web-render-variables-probe
+tools/web-region-probe
 modules/content/string_dictionary
 modules/content/string_dictionary_format
 modules/content/sprite_format

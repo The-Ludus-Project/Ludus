@@ -20,6 +20,28 @@ struct FormatSpan final
     foundation::usize Size = 0;   ///< Number of bytes.
 };
 
+enum class ShaderDialect : foundation::uint8;
+
+/// Which syntax boundaries to compare or trigger when formatting automatically.
+enum class AutomaticFormatScope : foundation::uint8
+{
+    Typed,        ///< The semicolon or closing block brace just entered.
+    Regions,      ///< Changed statements and their adjacent alignment groups.
+    Declarations, ///< Changed top-level units, including attached documentation.
+};
+
+/// Resolve automatic targets for FormatSelections or FormatSlangSelections without changing either input.
+/// Inputs borrow UTF-8 under the same limits as FormatSource. Typed uses the byte offset of the typed
+/// character and ignores saved. Other scopes compare against the last accepted text, empty for new files.
+/// Ready replaces outTargets with complete ranges (possibly empty for a suppressed trigger or deletion).
+/// Ambiguous units, excessive diff distance or invalid sources fail without widening the scope.
+[[nodiscard]] Status FindAutomaticFormatTargets(foundation::BorrowedView<const char> text,
+                                                foundation::BorrowedView<const char> saved,
+                                                ShaderDialect dialect,
+                                                AutomaticFormatScope scope,
+                                                foundation::usize typedOffset,
+                                                foundation::Array<FormatSpan>& outTargets) noexcept;
+
 /// Replace whitespace or verified standalone prose with bytes borrowed from FormatResult::Text.
 /// An edit covers only the bytes that differ and never splits a CRLF pair.
 struct FormatEdit final

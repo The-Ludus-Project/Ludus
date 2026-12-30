@@ -866,3 +866,74 @@ TEST_CASE("Version capacity is checked before the first kernel", "[render-graph-
     CHECK(report.RangeCount == 0);
     CHECK(executor.Execute(store, { .Passes = {passes, 2} }, report) == CpuGraphStatus::Success);
 }
+
+TEST_CASE("CPU resolve converts exactly and cancellation at the final joined pass publishes nothing")
+{
+    CpuResourceStore store;
+    CpuGraphExecutor executor;
+    REQUIRE(store.Initialize({}) == CpuGraphStatus::Success);
+    REQUIRE(executor.Initialize() == CpuGraphStatus::Success);
+    Array<float32> values;
+    for (const float32 value : {0.5F, 0.0F, 1.0F, 42.0F})
+    {
+        REQUIRE(values.TryAdd(value) == true);
+    }
+    const CpuResourceVersion source = WriteBuffer(store, values);
+    for (const CpuTextureFormat format :
+         {CpuTextureFormat::Rgba8Unorm, CpuTextureFormat::Rgba16Float, CpuTextureFormat::Rgba32Float})
+    {
+        CAPTURE(format);
+        CpuResource destination;
+        REQUIRE(store.CreateTexture({format, 1, 1}, destination) == CpuGraphStatus::Success);
+        const CpuColorResolve resolve{source, {destination, 1}};
+        const CpuPass pass{ .ResolveOrNull = &resolve };
+        bool hasJoined = false;
+        CpuPlan plan
+        {
+            .Passes = {&pass, 1},
+            .Exports = {&resolve.Destination, 1},
+            .Cancellation = {[](void* context) noexcept { return *static_cast<const bool*>(context); }, &hasJoined},
+            .Progress = {[](void* context, const CpuExecutionReport& current, uint32 total) noexcept {
+                             *static_cast<bool*>(context) = current.CompletedPassCount == 1 && total == 1;
+                         },
+                         &hasJoined},
+        };
+        CpuExecutionReport report;
+        REQUIRE(executor.Validate(store, plan, report) == CpuGraphStatus::Success);
+        CHECK(hasJoined == false);
+        CHECK(store.GetLatestVersion(destination) == CPU_NO_VERSION);
+        REQUIRE(executor.Execute(store, plan, report) == CpuGraphStatus::Cancelled);
+        CHECK(hasJoined == true);
+        CHECK(report.CompletedPassCount == 1);
+        CHECK(store.GetLatestVersion(destination) == CPU_NO_VERSION);
+        plan.Cancellation = {};
+        REQUIRE(executor.Execute(store, plan, report) == CpuGraphStatus::Success);
+        if (format == CpuTextureFormat::Rgba8Unorm)
+        {
+            const Array<uint8> pixel = ReadVersion<uint8>(store, resolve.Destination, 4);
+            CHECK(pixel[0] == 128);
+            CHECK(pixel[1] == 0);
+            CHECK(pixel[2] == 255);
+            CHECK(pixel[3] == 255);
+        }
+        else if (format == CpuTextureFormat::Rgba16Float)
+        {
+            const Array<ludus::foundation::uint16> pixel =
+                ReadVersion<ludus::foundation::uint16>(store, resolve.Destination, 4);
+            CHECK(pixel[0] == 0x3800);
+            CHECK(pixel[1] == 0);
+            CHECK(pixel[2] == 0x3c00);
+            CHECK(pixel[3] == 0x3c00);
+        }
+        else
+        {
+            const Array<float32> pixel = ReadVersion<float32>(store, resolve.Destination, 4);
+            CHECK(pixel[0] == 0.5F);
+            CHECK(pixel[1] == 0);
+            CHECK(pixel[2] == 1);
+            CHECK(pixel[3] == 1);
+        }
+        REQUIRE(store.Release(resolve.Destination) == CpuGraphStatus::Success);
+        CHECK(store.GetSnapshot().LiveVersionCount == 1);
+    }
+}

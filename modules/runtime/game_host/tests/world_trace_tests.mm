@@ -57,6 +57,7 @@ namespace rhi = ludus::graphics::rhi;
 namespace timing = ludus::foundation::time;
 
 constexpr std::string_view HOST_PATH = LUDUS_GAME_HOST_PATH;
+constexpr std::string_view TRACE_B_REJECTED_PATH = LUDUS_WORLD_TRACE_B_REJECTED_PATH;
 constexpr std::string_view TRACE_A_PATH = LUDUS_WORLD_TRACE_A_PATH;
 constexpr std::string_view TRACE_B_OVER_BOUND_PATH = LUDUS_WORLD_TRACE_B_OVER_BOUND_PATH;
 constexpr std::string_view TRACE_B_UNRESOLVED_PATH = LUDUS_WORLD_TRACE_B_UNRESOLVED_PATH;
@@ -669,6 +670,37 @@ void RunReloadTrace(const ReloadTraceCase& traceCase)
     CHECK(session.Stop() == 0);
 }
 } // namespace
+
+TEST_CASE("rejecting a staged checkpoint keeps the same hosted World renderer drawing A", "[world][trace][reload][gpu]")
+{
+    PlaySession session(TRACE_A_PATH);
+    rhi::HostedFrame shown = ShowFirstFrame(session);
+    REQUIRE(session.Reload(TRACE_B_REJECTED_PATH, 2, 1) == "ReloadRejected");
+    CHECK(session.HasEvent("event ReloadPhase Stage"));
+    CHECK(session.HasEvent("event ReloadPhase Rejected"));
+    CHECK(session.HasEvent("event ReloadPhase Commit") == false);
+
+    // A frame already queued at rejection cannot prove that A resumed. Show a snapshot
+    // extracted after the reply, retaining the same consumer and shared image generation.
+    const WorldStatus after = session.ReadStatus();
+    REQUIRE(after.ActiveGeneration == 1);
+    CHECK(IsGenerationA(session.ReadPixel(shown)));
+    WorldStatus current = after;
+    for (usize i = 0; i < MAX_STALE_FRAMES && current.PresentedSequence <= after.AcceptedSequence; ++i)
+    {
+        const rhi::HostedFrame next = session.AcquireNext();
+        CHECK(next.Generation == shown.Generation);
+        CHECK(IsGenerationA(session.ReadPixel(next)));
+        session.Present(next);
+        session.Release(shown);
+        shown = next;
+        current = session.ReadStatus();
+    }
+    CHECK(current.PresentedSequence > after.AcceptedSequence);
+    CHECK(current.PresentedGeneration == 1);
+    CHECK(current.ActiveGeneration == 1);
+    CHECK(session.Stop() == 0);
+}
 
 TEST_CASE("a supervised reload keeps A's image through an over-bound B candidate and its corrected retry",
           "[world][trace][reload][gpu]")

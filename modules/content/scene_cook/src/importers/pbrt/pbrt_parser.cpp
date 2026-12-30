@@ -2092,7 +2092,13 @@ Status SceneReader::applyAreaLight(Directive& inoutDirective) noexcept
         markAllUsed(inoutDirective);
         return Status::Ok;
     }
-    (void)findParameter(inoutDirective, "filename");
+    if (findParameter(inoutDirective, "filename") != nullptr)
+    {
+        warn(codes::EMISSION_APPROXIMATED,
+             inoutDirective.Line,
+             "the area light's image is not imported, so its surface emits one constant colour; import the lamp as "
+             "glTF with an emissive texture to keep its pattern");
+    }
     mState.HasAreaLight = true;
     for (usize k = 0; k < 3; ++k)
     {

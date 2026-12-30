@@ -621,4 +621,14 @@ bool TryParseSequenceValue(const QString& text, sequence::SequenceKey& inoutKey,
     }
     return false;
 }
+bool TryRetimeSequenceOffset(uint64 offset, uint64 duration, uint64 newDuration, uint64& outOffset) noexcept
+{
+    if (duration == 0 || newDuration == 0 || offset > duration)
+    {
+        return false;
+    }
+    const uint64 divisor = GetGreatestCommonDivisor(duration, newDuration);
+    const uint64 denominator = duration / divisor;
+    return offset % denominator == 0 && TryMultiply(offset / denominator, newDuration / divisor, outOffset) == true;
+}
 } // namespace ludus::editor

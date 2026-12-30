@@ -1,4 +1,5 @@
 #include "internal/ray_path_overlay.h"
+#include "internal/view_unprojection.h"
 
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/queries.hpp>
@@ -46,8 +47,6 @@ constexpr float32 MISS_TAIL_FRACTION = .1F;
 constexpr float32 MARKER_FRACTION = .005F;
 /// Image plane of the frustum and footprint, as a fraction of the way from the near to the far plane.
 constexpr float32 IMAGE_PLANE_FRACTION = .1F;
-/// Homogeneous w below which an unprojected corner is treated as singular.
-constexpr float32 MINIMUM_CLIP_W = 1e-8F;
 constexpr usize FRUSTUM_CORNERS = 4;
 /// Lines of a hit marker: one per world axis.
 constexpr usize MARKER_AXES = 3;
@@ -57,21 +56,9 @@ bool IsSameInvocation(const renderer::RayPathEvent& a, const renderer::RayPathEv
     return a.PixelX == b.PixelX && a.PixelY == b.PixelY && a.Sample == b.Sample && a.Pass == b.Pass;
 }
 
-bool Unproject(const math::Matrix4& clipToWorld, math::Vector3 clip, math::Vector3& outWorld) noexcept
-{
-    const math::Vector4 world = clipToWorld * math::Vector4{clip.X, clip.Y, clip.Z, 1};
-    if (math::Abs(world.W) < MINIMUM_CLIP_W)
-    {
-        return false;
-    }
-    outWorld = {world.X / world.W, world.Y / world.W, world.Z / world.W};
-    return math::IsFinite(outWorld.X) == true && math::IsFinite(outWorld.Y) == true &&
-           math::IsFinite(outWorld.Z) == true;
-}
-
 /// Image-plane corners of a clip-space rectangle: the near and far corners lerped by the same
 /// fraction lie on one plane parallel to both, for perspective and orthographic cameras alike.
-bool GetPlaneCorners(const math::Matrix4& clipToWorld,
+bool GetPlaneCorners(const ViewUnprojection& unprojection,
                      const StaticArray<math::Vector2, FRUSTUM_CORNERS>& rectangle,
                      StaticArray<math::Vector3, FRUSTUM_CORNERS>& outNear,
                      StaticArray<math::Vector3, FRUSTUM_CORNERS>& outPlane) noexcept
@@ -79,8 +66,8 @@ bool GetPlaneCorners(const math::Matrix4& clipToWorld,
     for (usize i = 0; i < FRUSTUM_CORNERS; ++i)
     {
         math::Vector3 farWorld;
-        if (Unproject(clipToWorld, {rectangle[i].X, rectangle[i].Y, 0}, outNear[i]) == false ||
-            Unproject(clipToWorld, {rectangle[i].X, rectangle[i].Y, 1}, farWorld) == false)
+        if (TryUnproject(unprojection, {rectangle[i].X, rectangle[i].Y, 0}, outNear[i]) == false ||
+            TryUnproject(unprojection, {rectangle[i].X, rectangle[i].Y, 1}, farWorld) == false)
         {
             return false;
         }
@@ -143,15 +130,15 @@ void AddRectangle(LineSink& inoutSink,
 
 void AddCamera(LineSink& inoutSink, const RayPathCamera& camera)
 {
-    math::Matrix4 clipToWorld;
-    if (math::TryInverse(camera.WorldToClip, clipToWorld) != math::MathStatus::Success)
+    ViewUnprojection unprojection;
+    if (TryMakeViewUnprojection(camera.WorldToClip, camera.CameraPositionWorld, unprojection) == false)
     {
         return;
     }
     const StaticArray<math::Vector2, FRUSTUM_CORNERS> image{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
     StaticArray<math::Vector3, FRUSTUM_CORNERS> nearWorld{};
     StaticArray<math::Vector3, FRUSTUM_CORNERS> planeWorld{};
-    if (GetPlaneCorners(clipToWorld, image, nearWorld, planeWorld) == false)
+    if (GetPlaneCorners(unprojection, image, nearWorld, planeWorld) == false)
     {
         return;
     }
@@ -174,7 +161,7 @@ void AddCamera(LineSink& inoutSink, const RayPathCamera& camera)
     const float32 bottom = 1 - 2 * static_cast<float32>(camera.PixelY + 1) / height;
     const StaticArray<math::Vector2, FRUSTUM_CORNERS> pixel{
         {{left, bottom}, {right, bottom}, {right, top}, {left, top}}};
-    if (GetPlaneCorners(clipToWorld, pixel, nearWorld, planeWorld) == true)
+    if (GetPlaneCorners(unprojection, pixel, nearWorld, planeWorld) == true)
     {
         AddRectangle(inoutSink, planeWorld, FOOTPRINT_COLOR, LINE_WIDTH_PIXELS);
     }

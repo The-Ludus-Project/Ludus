@@ -27,7 +27,8 @@
 // Logical revision of the planar mask and detector frame operations: GetSceneScreenEdge, IsSceneScreenSegmentBlocked
 // (scene_analytic.lusl), GetSceneDetectorCellFootprint, TryIntersectSceneDetectorPlane and TryFindSceneDetectorCell
 // (scene_detector.lusl). A shader can test the macro to build against an SDK without them.
-#define LUDUS_SCENE_PLANAR_MASK_API_VERSION 1
+// Version 2 adds closed contours, IsSceneScreenOpen and GetSceneContourEdge.
+#define LUDUS_SCENE_PLANAR_MASK_API_VERSION 2
 
 // Grid descriptor in float4 words, followed by packed groups of four node indices.
 #define LUDUS_VOXEL_GRID_WORDS 6U

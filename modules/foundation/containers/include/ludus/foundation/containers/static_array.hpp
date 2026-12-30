@@ -209,9 +209,25 @@ struct StaticArray
         return BorrowedView<const ElementType>(mData, Count);
     }
 
-    // --- Comparison (defaulted; value/key usable) ---------------------------
-    /// Element-wise equality.
-    [[nodiscard]] friend constexpr bool operator==(const StaticArray&, const StaticArray&) = default;
+    // --- Comparison (value/key usable) ---------------------------------------
+    /// Element-wise equality. Available when the elements compare with `==`.
+    // A loop, not `= default`: MSVC writes a defaulted comparison out once per element, and comparing two 24 KiB
+    // pixel arrays took it 28 minutes in every translation unit that did so (batch 52436951882).
+    [[nodiscard]] friend constexpr bool
+    operator==(const StaticArray& left,
+               const StaticArray& right) noexcept(noexcept(static_cast<bool>(left.mData[0] == right.mData[0])))
+        requires(std::is_array_v<ElementType> == false &&
+                 requires(const ElementType& element) { static_cast<bool>(element == element); })
+    {
+        for (usize i = 0; i < Count; ++i)
+        {
+            if (static_cast<bool>(left.mData[i] == right.mData[i]) == false)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
     /// Lexicographic element-wise ordering; requires ordered elements.
     [[nodiscard]] friend constexpr auto operator<=>(const StaticArray&, const StaticArray&) = default;
 };

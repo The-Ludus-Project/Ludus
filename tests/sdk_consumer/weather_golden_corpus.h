@@ -10,12 +10,12 @@
 // installed SDK consumer, so every build checks one digest. Exception-free; Catch2 stays in the tests.
 namespace ludus::gameplay::weather::testing
 {
-/// Digest of the golden route, recorded from the native reference build. A change to resolution rules,
-/// codes or the corpus itself changes it; update it only with an explained behavior change.
+/// Digest of the golden route (including the LUWST v4 snow field), recorded from the native reference build. A change
+/// to resolution rules, codes or the corpus itself changes it; update it only with an explained behavior change.
 inline constexpr foundation::Fingerprint128 EXPECTED_WEATHER_GOLDEN_DIGEST
 {
-    .Low = 0x7c580c589aa69e01ULL,
-    .High = 0xd6f1b898bea79c0aULL,
+    .Low = 0x410ba6fd621e5905ULL,
+    .High = 0x1b1ec4e41823b15fULL,
 };
 
 /// Fixed tick rate of the corpus climate: Play's PLAYABLE_WORLD_TICKS_PER_SECOND, so a World climate can cook to it.
@@ -39,8 +39,8 @@ bool TryComputeWeatherGoldenDigest(foundation::Fingerprint128& outDigest) noexce
 /// Digest of the World-space turn through the valley feather, including events and saved state.
 inline constexpr foundation::Fingerprint128 EXPECTED_HANDOFF_DIGEST
 {
-    .Low = 0x4dafdb386b48e431ULL,
-    .High = 0xc23d3625bea51be3ULL,
+    .Low = 0xe9794ac020f05068ULL,
+    .High = 0xa5d6500d2d4975e6ULL,
 };
 /// Verify the interrupted route across camera positions, step sizes and restoration.
 bool TryComputeHandoffDigest(foundation::Fingerprint128& outDigest) noexcept;

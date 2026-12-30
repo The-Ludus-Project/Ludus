@@ -799,3 +799,35 @@ TEST_CASE("directional near texels stay world anchored and include distant upstr
     renderer::ShadowRegion near;
     REQUIRE(internal::TryFitDirectionalNearCascade(whole, boundsWorld, {}, 0, near) == false);
 }
+
+TEST_CASE("a shadow atlas asks for frames only while they draw missing maps", "[mesh-area][mesh-light-shadows]")
+{
+    constexpr uint32 FACE_COUNT = 3;
+    internal::DeferredShadowAtlas atlas;
+    atlas.DirectionalCount = 1;
+    atlas.SkyCount = 1;
+    REQUIRE(atlas.Faces.TryResize(FACE_COUNT) == true);
+    CHECK(internal::HasDrawableShadowMaps(atlas) == true);
+    const auto submit = [&](uint32 regions, uint32 faces) {
+        atlas.Recording = { .NextFace = faces, .IsCleared = true, .DrawnDirectional = regions };
+        internal::CommitShadowAtlasFrame(atlas, true);
+        return internal::HasDrawableShadowMaps(atlas);
+    };
+    // Cube faces can finish while a leading map still waits for a frame with enough draws left.
+    CHECK(submit(1, FACE_COUNT - 1) == true);
+    CHECK(submit(1, FACE_COUNT) == true);
+    // The remaining map does not fit any frame of this view.
+    CHECK(submit(1, FACE_COUNT) == false);
+    CHECK(internal::HasCompletedShadowAtlas(atlas) == false);
+    // Another view leaves room for it.
+    CHECK(submit(2, FACE_COUNT) == false);
+    CHECK(internal::HasCompletedShadowAtlas(atlas) == true);
+
+    // A frame that does not record the atlas cannot finish it either.
+    internal::DeferredShadowAtlas unused;
+    REQUIRE(unused.Faces.TryResize(1) == true);
+    unused.Recording = { .NextFace = 1, .IsCleared = true };
+    internal::CommitShadowAtlasFrame(unused, false);
+    CHECK(internal::HasDrawableShadowMaps(unused) == false);
+    CHECK(unused.Submitted.NextFace == 0);
+}

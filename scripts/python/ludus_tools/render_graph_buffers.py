@@ -674,6 +674,7 @@ struct {view}
     private uint Count;
     __init(StructuredBuffer<uint4> words, uint count) {{ Words = words; Count = count; }}
     uint GetCount() {{ return Count; }}
+    bool HasProvider() {{ return (Words[0].z | Words[0].w) != 0u; }}
     uint GetActiveCount() {{ return min(Words[0].x, Count); }}
     uint GetByteSize() {{ return Count * {stride}u; }}
     uint LoadWord(uint byteOffset)

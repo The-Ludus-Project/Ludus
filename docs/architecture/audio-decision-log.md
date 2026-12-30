@@ -60,6 +60,44 @@ Thanks to **Apple**, [pthread_join(3)](https://developer.apple.com/library/archi
 DESCRIPTION, for join-before-reclamation semantics. Existing historical milestone
 evidence below retains its original scope.
 
+## miniaudio 0.11.26 update (2026-12-29)
+
+The lock moved from 0.11.23 to **0.11.26**, released 2026-10-31, tag commit
+`877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`. This entry replaces the version, size
+and hash in the A0 record below, which stays as the record of that audit.
+
+- Source: `https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h`,
+  4,161,918 bytes, SHA-256
+  `6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e`. Its Git blob
+  matches the upstream tag.
+- Reason: a WAV whose format chunk claims 0xFFFFFFFF bytes hung the 0.11.23
+  parser ([CVE-2026-150624](https://nvd.nist.gov/vuln/detail/CVE-2026-150624),
+  [upstream report](https://github.com/mackron/miniaudio/issues/1151)). Editor
+  import and `AudioSystem::PrepareClip` both reach that parser. 0.11.26 rejects
+  the size, and `stream_tests.cpp` covers the memory and callback decoder paths.
+- Options: every `MA_NO_*` macro in `ludus_miniaudio_config.h` is still present.
+- Adapter: 0.11.26 adds an end-relative seek to its FLAC metadata reader.
+  `StreamInput` has no such seek, and `SeekInput` used to treat the request as a
+  seek to the start and report success. It now returns `MA_NOT_IMPLEMENTED`, and
+  the decoder continues without the file size. This also corrects streamed WAV
+  files with an unknown (0xFFFFFFFF) data size, whose header bytes were counted
+  as audio.
+
+Both versions decoded the same 56 generated or `afconvert`-encoded files on macOS
+arm64, at the native rate and resampled to 48 kHz. PCM (16, 24 and 32 bit),
+float32, A-law, mu-law, IMA ADPCM and FLAC output was bit-identical. Two results
+changed:
+
+- 8-bit PCM samples differ by up to 0.008. The new conversion maps the midpoint
+  128 to exactly zero; the old one left a constant offset of about 0.004.
+- Microsoft ADPCM files now take their length from the `fact` chunk, so padding
+  in the last block is no longer decoded. A saved loop that ends inside that
+  padding is reported as out of range and needs a new end point.
+
+The device backends also changed upstream. The two CoreAudio device tests passed
+on a macOS arm64 host with an output device. PulseAudio, ALSA and AAudio playback
+was not rerun for this update.
+
 ## A0 — audit and feasibility
 
 ### Baseline checkout

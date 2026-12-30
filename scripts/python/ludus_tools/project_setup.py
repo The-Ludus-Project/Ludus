@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .buildlock import BuildTreeLock
 from .errors import (BOOTSTRAP_STALE, INVALID_PROJECT, MANIFEST_INVALID, MISSING_TOOLS,
-                     SDK_NOT_FOUND, UNRESOLVED_LOCK, ToolingError)
+                     RELEASE_ENGINE_MISSING, SDK_NOT_FOUND, UNRESOLVED_LOCK, ToolingError)
 from .identity import detect_msvc_version, load_prefix_manifest
 from .lockfile import parse_local_settings_file
 from .operations import PRESET_FLAVOR, locate_project, resolve_project
@@ -496,12 +496,16 @@ def _resolve_automatic_selection(path: Path, *, tooling_root: Path, profile: str
     selected, with the reason if it replaces a selection. Raises when the
     selection requires an explicit replacement.
     """
+    from .creation_engine import lacks_world_player
     from .engine_pin import diagnose_engine_pin, should_refresh_automatically
     pin = diagnose_engine_pin(path, tooling_root=tooling_root, profile=profile, store=store)
     if should_refresh_automatically(pin):
         return None, pin.message
     try:
-        return resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution, ""
+        resolution = resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution
+        if pin is not None and pin.is_editor_owned and lacks_world_player(resolution.identity, profile):
+            return None, f"the engine {pin.installation} has no player for World packages"
+        return resolution, ""
     except ToolingError as exc:
         if exc.code == UNRESOLVED_LOCK:
             return None, ""
@@ -536,6 +540,48 @@ def select_repair_sdk(path: Path, *, tooling_root: Path, prepare=None, store: Sd
         report(f"Refreshing this editor's engine: {reason}")
         return select_creation_sdk(tooling_root, environ={}, **options)
     return select_creation_sdk(tooling_root, **options)
+
+
+def select_release_sdk(path: Path, *, profile: str, needs_world_player: bool, tooling_root: Path,
+                       store: SdkStore, prepare=None) -> Path | None:
+    """Return the Release engine to select before packaging, or None to keep the project's selection.
+
+    A project from New Project selects a Development engine only. When this
+    checkout's engine is already installed for ``profile`` it is returned.
+    Otherwise ``prepare`` builds it or, without ``prepare``, this raises
+    ``ReleaseEngineMissing`` so the caller can ask first. As in
+    ``select_repair_sdk``, an engine that was selected explicitly is kept. An
+    older engine that still packages is kept too, so packaging again never
+    starts a build because the checkout moved.
+    """
+    from .creation_engine import checkout_engine_version, has_current_engine, lacks_world_player, select_creation_sdk
+    try:
+        identity = resolve_project(path, store=store, profile=profile, enforce_host_toolchain=False).resolution.identity
+        if not needs_world_player or not lacks_world_player(identity, profile):
+            return None
+    except ToolingError as error:
+        if error.code not in (UNRESOLVED_LOCK, SDK_NOT_FOUND):
+            raise
+    selected, _ = _resolve_automatic_selection(path, tooling_root=tooling_root, profile=profile, store=store)
+    if selected is not None:
+        return None  # Packaging names what this explicitly selected engine lacks.
+    version = supported_project(path, profile)[1].engine.version
+    if (prepare is None and checkout_engine_version(tooling_root) == version
+            and not has_current_engine(tooling_root, profile, store)):
+        raise ToolingError(RELEASE_ENGINE_MISSING,
+                           f"Packaging needs a Release engine, and none is ready for Ludus {version}")
+    return select_creation_sdk(tooling_root, environ={}, prepare=prepare, profile=profile, store=store,
+                               required_version=version)
+
+
+def record_engine_selection(path: Path, prefix: Path, *, profile: str, store: SdkStore) -> None:
+    """Make the project select the engine at ``prefix`` for ``profile``; its other selections are unchanged."""
+    resolved = resolve_project(path, store=store, cli_sdk_prefix=prefix, profile=profile, enforce_host_toolchain=False)
+    settings_path = resolved.paths.local_settings_path
+    settings = parse_local_settings_file(settings_path)
+    settings.set_override(target=resolved.target, flavor=resolved.resolution.identity.flavor, prefix=str(prefix))
+    with store.select_engine(prefix, resolved.paths.project_dir):
+        write_object(settings_path, settings.to_json())
 
 
 def describe_automatic_repair(path: Path, failure: ToolingError, *, tooling_root: Path, profile: str | None = None,

@@ -14,6 +14,11 @@ inline ma_result ReadInput(ma_decoder* decoder, void* output, usize size, usize*
 }
 inline ma_result SeekInput(ma_decoder* decoder, ma_int64 offset, ma_seek_origin origin) noexcept
 {
+    // StreamInput has no end-relative seek. Decoders use one only to probe the file size and continue without it.
+    if (origin == ma_seek_origin_end)
+    {
+        return MA_NOT_IMPLEMENTED;
+    }
     auto* input = static_cast<StreamInput*>(decoder->pUserData);
     return input->Seek(offset, origin == ma_seek_origin_current) == Status::Ok ? MA_SUCCESS : MA_IO_ERROR;
 }

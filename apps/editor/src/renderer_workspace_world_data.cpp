@@ -4,6 +4,7 @@
 #include "internal/world_data_editor.h"
 #include "internal/world_data_graph_host.h"
 #include "internal/world_data_live_set.h"
+#include "internal/world_data_world.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -18,6 +19,7 @@
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/render_graph_preview.h"
 #    include "internal/render_preview.h"
+#    include "internal/render_scene.h"
 #endif
 
 // World Data on the graph canvas (WD6): the menus and node notes, the context that the World Data window reads, and
@@ -82,12 +84,22 @@ void RendererWorkspace::SetWorldData(WorldDataDocument& inoutDocument)
 
 void RendererWorkspace::SetWorldDataWorld(const WorldDataWorld* worldOrNull,
                                           const QString& key,
-                                          const QStringList& selection)
+                                          const QStringList& selection,
+                                          bool isShown)
 {
+    const QJsonObject draft = worldOrNull != nullptr ? worldOrNull->GetDraft() : QJsonObject();
+    if (mWorldDataDraft != draft)
+    {
+        mWorldDataDraft = draft;
+        ++mWorldDataState;
+    }
+    mIsWorldDataShown = isShown;
     if (mWorldDataHostOrNull != nullptr)
     {
         mWorldDataHostOrNull->SetWorld(worldOrNull, key, selection);
     }
+    mArePreviewInputsDirty = true;
+    mPreviewPump.Wake();
 }
 
 void RendererWorkspace::refreshWorldDataContext()
@@ -287,18 +299,70 @@ void RendererWorkspace::addWorldDataNotes(const QString& prefix, QMap<QString, R
     }
 }
 
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+void RendererWorkspace::syncWorldDataPoses(const RenderScene& scene)
+{
+    if (mWorldDataHostOrNull == nullptr)
+    {
+        return;
+    }
+    WorldDataPoses poses;
+    for (const PreviewAnalyticSurface& surface : scene.AnalyticSurfaces)
+    {
+        if (surface.Kind == graphics::renderer::AnalyticSurfaceKind::HalfPlane)
+        {
+            // Pose columns expose the Transform. Only the covered-direction field applies a reflection.
+            math::Affine3 pose = surface.ShapeToWorld;
+            if (surface.IsCoveredSideFlipped == true)
+            {
+                pose.Columns[0] = pose.Columns[0] * -1.0F;
+            }
+            poses.insert(surface.Id, pose);
+        }
+    }
+    mWorldDataHostOrNull->SetPoses(poses);
+    // Join the edit and this sequence tick before the preview can offer the visibility scene.
+    mWorldDataLiveOrNull->Flush();
+}
+#endif
+
 void RendererWorkspace::publishWorldData()
 {
     refreshScriptNotes();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mArePreviewInputsDirty = true;
+    if (mPreviewSourceOrNull == nullptr)
+    {
+        sendWorldData();
+    }
+    else if (mPreviewSourceOrNull->HasDevice() == true)
+    {
+        // ServicePreview sends them with the scene that they belong to.
+        mPreviewPump.Start();
+        mPreviewPump.Wake();
+    }
+    refreshWorldDataStates();
+#endif
+}
+
+QVector<WorldDataRecordSet> RendererWorkspace::makeWorldDataRecords(bool& outHasFailedReplacement)
+{
+    outHasFailedReplacement = false;
     QVector<WorldDataRecordSet> records;
     for (const WorldDataPublication& publication : mWorldDataLiveOrNull->GetPublications())
     {
         const WorldDataSnapshot& snapshot = publication.Preview->GetSnapshot();
+        if (snapshot.Problem.isEmpty() == true)
+        {
+            mWorldDataStates.insert(publication.Input, mWorldDataState);
+        }
         if (snapshot.HasRecords == false || mWorldDataHostOrNull->GetWorldOrNull() == nullptr)
         {
             continue;
         }
+        // A problem keeps the last valid records, which describe the drawn World until it changes.
+        outHasFailedReplacement =
+            outHasFailedReplacement == true || mWorldDataStates.value(publication.Input) != mWorldDataState;
         records.append(
         {
             .Input = publication.Input,
@@ -311,13 +375,25 @@ void RendererWorkspace::publishWorldData()
             .Records = snapshot.Bytes,
         });
     }
-    mPreviewOrNull->SetWorldData(records);
-    if (mPreviewSourceOrNull != nullptr && mPreviewSourceOrNull->HasDevice() == true)
+    return records;
+}
+
+void RendererWorkspace::sendWorldData()
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mWorldDataLiveOrNull == nullptr)
     {
-        mPreviewPump.Start();
-        mPreviewPump.Wake();
+        return;
     }
-    refreshWorldDataStates();
+    bool hasFailedReplacement = false;
+    const QVector<WorldDataRecordSet> records = makeWorldDataRecords(hasFailedReplacement);
+    if (records != mSentWorldData || hasFailedReplacement != mHasSentFailedWorldData)
+    {
+        mSentWorldData = records;
+        mHasSentFailedWorldData = hasFailedReplacement;
+        mPreviewOrNull->SetWorldData(records, hasFailedReplacement);
+        refreshWorldDataStates();
+    }
 #endif
 }
 

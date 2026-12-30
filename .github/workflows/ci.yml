@@ -57,6 +57,7 @@ on:
           - debug-runtime
           - development
           - vulkan-pixels
+          - vulkan-renderer
           - sanitizers
           - filesystem-fuzz
           - threading-races
@@ -763,6 +764,10 @@ jobs:
     if: needs.changes.outputs.native_required == 'true' && needs.changes.outputs.validation_tier != 'integration' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'vulkan-pixels')
     name: Vulkan pixels with validation layers
     runs-on: ubuntu-24.04
+    # The renderer suite's cases are split between this job and vulkan-renderer.
+    env:
+      RENDERER_SHARD: '0'
+      RENDERER_SHARDS: '2'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -794,6 +799,35 @@ jobs:
           path: out/rg4-evidence/
           if-no-files-found: warn
           retention-days: 14
+      - name: Report compiler cache
+        if: always()
+        run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
+
+  vulkan-renderer:
+    needs: changes
+    if: needs.changes.outputs.native_required == 'true' && needs.changes.outputs.validation_tier != 'integration' && ((inputs.evidence_job || 'all') == 'all' || inputs.evidence_job == 'vulkan-renderer')
+    name: Vulkan renderer programs with validation layers
+    runs-on: ubuntu-24.04
+    env:
+      RENDERER_SHARD: '1'
+      RENDERER_SHARDS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.batch_sha || github.sha }}
+          persist-credentials: false
+      # Restores the Development job's caches and never saves them.
+      - uses: ./.github/actions/native-setup
+        with:
+          preset: linux-clang-development
+          conan-cache-writer: 'false'
+          compiler-cache-writer: 'false'
+      # The renderer checks of the same plan as vulkan-pixels.
+      - name: Run the other half of the renderer suite
+        id: checks
+        run: >-
+          out/host-tools/venv/bin/python scripts/python/ci_checks.py scripts/ci/linux_vulkan.py
+          --only shader-tools --only renderer-build --only renderer-pixels
       - name: Report compiler cache
         if: always()
         run: if command -v ccache >/dev/null; then ccache --show-stats >> "$GITHUB_STEP_SUMMARY"; fi
@@ -1331,15 +1365,17 @@ jobs:
       # build produces, so integration pull requests check them here rather than in a batch.
       - name: Check checked-in generated sources
         run: out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^generated-source$' --output-on-failure --no-tests=error
-      # The build above already produced every unit and Editor test. Sub-second ones run on
+      # The build above already produced every unit and Editor test. Every quick one runs on
       # every pull request, so a change and the test it breaks meet before the batch; the
       # batch's full run below excludes them (docs/development/continuous-integration.md#quick-pull-request-tests).
+      # They need no GPU or shared resource, so four run at once.
       - name: Run quick unit and Editor tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest
-          out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/config/pull_request_tests.txt" --timeout 120 --output-on-failure --no-tests=error
+          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest --output out/quick-tests.txt
+          out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/out/quick-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --timeout 120 --output-on-failure --no-tests=error --output-junit "$PWD/out/quick-tests.xml"
+          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py --report-slow out/quick-tests.xml
       - name: Run advisory RenderGraph camera pilot
         if: needs.changes.outputs.validation_tier == 'integration' && needs.changes.outputs.camera_pilot == 'true'
         continue-on-error: true
@@ -1349,7 +1385,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^(unit|editor)$' --label-exclude '^generated-source$' --exclude-from-file "$PWD/config/pull_request_tests.txt" --no-tests=error --output-junit "$RUNNER_TEMP/editor-tests.xml"
+          out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^(unit|editor)$' --label-exclude '^generated-source$' --exclude-from-file "$PWD/out/quick-tests.txt" --no-tests=error --output-junit "$RUNNER_TEMP/editor-tests.xml"
           out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-regex '^ludus_target_detection$' --output-on-failure --no-tests=error
       - name: Report CTest timeout headroom
         if: always() && needs.changes.outputs.validation_tier != 'integration'
@@ -1527,7 +1563,7 @@ jobs:
     # A cancelled batch needs no gate: it cannot promote, and the gate would hold the
     # promotion slot until a runner accepts it (20 to 45 minutes on 2026-12-27).
     name: ${{ (inputs.sanitizer_experiment == 'rebuild' || inputs.sanitizer_experiment == 'shared') && 'Sanitizer experiment dispatch' || github.event_name == 'workflow_dispatch' && inputs.mcmc_vulkan_parity_only == true && 'Focused Vulkan dispatch (not integration)' || inputs.evidence_job && inputs.evidence_job != 'all' && format('Evidence gate ({0})', inputs.evidence_job) || 'Ubuntu Clang' }}
-    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification, nightly-sanitizers]
+    needs: [changes, macos-compile, macos-reference, macos-sanitizers, macos-analysis, macos-objcxx-analysis, formatting, debug-runtime, development, vulkan-pixels, vulkan-renderer, sanitizers, filesystem-fuzz, threading-races, analysis, editor, assertion-policy, pch, build-budget, scripting-qualification, nightly-sanitizers]
     if: always() && (!inputs.batch_sha || !cancelled()) && (github.event_name != 'workflow_dispatch' || (inputs.mcmc_vulkan_parity_only != true && inputs.sanitizer_experiment != 'rebuild' && inputs.sanitizer_experiment != 'shared'))
     runs-on: ubuntu-24.04
     permissions:

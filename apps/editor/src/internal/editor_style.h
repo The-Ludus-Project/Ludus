@@ -40,6 +40,9 @@ inline constexpr const char* LIST_POPUP_PROPERTY = "listPopup";
 /// or while open, and the focus ring, so its menus read like the row's tool buttons). Toolbar separators are a short
 /// rule in the subtle border colour.
 ///
+/// A dialog fills one button with the accent: its visible "primary" button, or its default button when it shows none.
+/// A default button beside a primary one keeps the accent edge, since Return presses it.
+///
 /// Tab labels take the primary text colour on the selected or hovered tab and the secondary one elsewhere, whatever
 /// palette the platform gives the tab bar class (macOS gives it near-black text). Close buttons sit at the trailing
 /// edge on every platform and show on the selected and hovered tab only, or as a dot on a modified tab.
@@ -127,6 +130,7 @@ private:
         QColor Border;
         QColor SubtleBorder;
         QColor Accent;
+        QColor AccentActive;
         QColor AccentText;
         QColor Selected;
         QColor Disabled;

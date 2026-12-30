@@ -43,7 +43,7 @@ struct PaletteEntry final
 };
 
 /// Every command under menuBar's menus, in menu order, skipping separators, submenu headers, commands without a
-/// label and the palette's own two commands.
+/// label and the palette's own two commands. A shared action appears under its first menu.
 [[nodiscard]] QList<PaletteEntry> CollectPaletteEntries(const QMenuBar& menuBar);
 
 /// The menu commands of window followed by the commands that live only on one of its toolbars (grouped under the

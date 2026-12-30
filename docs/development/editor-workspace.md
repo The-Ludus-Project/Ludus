@@ -34,14 +34,14 @@ central document well, and **tool windows** dock around it (see
 
 | Document | Purpose |
 | --- | --- |
-| Start Page | New/Open and recent projects while no project is open |
+| Start Page | New, Open, sample projects and recent projects while no project is open |
 | World | 2D/3D placement, game-owned entities/components, typed fields, references, shared history/save/recovery and trusted preview |
 | Render Graph | The open render-graph package: its source tree beside the node **Canvas** and the validated **Plan**, with **Open Source** for the Code workspace ([render-graph authoring](render-graph-authoring.md)) |
 | Code | Any project text file as a code tab: shared buffer, atomic save, external-change conflicts, crash recovery and the code status bar ([code editor](code-editor.md)) |
 | Project Settings | One readable column (at most about 110 characters wide, left-aligned) of **Project** (name, folder, engine, components), **Build** (profile, setup status chip with its check details and Check/Repair actions, Build and run/Stop, collapsible build and launch details) and **Rendering resolution** sections sharing one left-aligned label column; values can be selected and copied, and **Save settings** is the page's primary action, enabled once something changed |
 | Scripts | Project-owned script and sequence drafts |
 | Audio | Content selection, definitions, save and preview |
-| Configuration | Independent offline configuration preview and preference editing |
+| Configuration | Select a setting, edit **Value** and press Enter or choose **Apply preference**. Save the preferences when ready. This offline preview leaves the running game unchanged. |
 
 | Tool window | Purpose |
 | --- | --- |
@@ -58,6 +58,8 @@ central document well, and **tool windows** dock around it (see
 
 The Project Explorer's top row is one search field (it matches whole file names
 and folders) with two icon buttons beside it: **Add** (plus) and **Refresh**.
+A refresh, including the one after a file is added, renamed or removed, keeps the
+selection, the expanded categories, the keyboard's row and the rows in view.
 Right-click a Project Explorer category, file, or empty area to open its context
 menu. The **Add** button also offers **New World**, **New Render Graph**,
 **New Shader**, **New Script**, **New Sound**, **New Music**, and the audio/content
@@ -95,7 +97,8 @@ default. When the project has no default graph, it uses the built-in graph.
 **Render Graphs** groups files by their containing directory. Expand a folder
 to open a graph. Search matches the full relative path and expands matching
 folders. Clear the search to restore the previous expansion state. Graphs at
-the project root appear directly under **Render Graphs**.
+the project root appear directly under **Render Graphs**. When no document
+matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
@@ -170,10 +173,14 @@ The World entity list nests children under their imported scene parents or
 Expand or collapse a branch with its disclosure arrow. Selecting a child from
 the viewport expands its branch.
 
-Use **Search entities** to filter names, labels and stable IDs without changing
+Use **Search entities** to filter names, labels, stable IDs and
+[project tags](#create-a-project-tag-and-inspect-matches) without changing
 the document. Matching ignores case and surrounding spaces. The count shows
-how many entities match. Ancestors of matches stay visible for context and
-can be selected when they also match the query. Filtering and collapsing
+how many entities match. To select every entity with a tag, search for the
+tag's ID or part of it, then press Ctrl+A / Command+A in the entity list. A
+row's tooltip names its tags. Built-in components such as `light` are not
+searched; use the type filter for those. Ancestors of matches stay visible for
+context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
 selection. Search pauses while inspector edits need Apply or Reset.
@@ -498,12 +505,17 @@ the repository's MIT license, like the rest of Ludus.
 
 ## Recent projects
 
-The **Welcome** work area shows recent projects only when no project is open.
+From the **Start Page**, create a project, open an existing project or choose
+**Open Sample** to explore a writable copy. Recent projects appear below these
+actions when no project is open.
 The **File → Recent Projects** menu remains available while authoring. Double-click
-an entry or choose **Open Selected**. The editor remembers ten successful opens
+an entry, select it and press Enter, or choose **Open Selected**. The editor remembers ten successful opens
 across restarts, including command-line and newly created projects. Missing paths
 are labelled; a failed open preserves the current project. **Clear Recent Projects**
 clears history without deleting projects. Recents no longer reserve a dock column.
+The Start Page hides World Lists until a project opens. If you close the panel
+yourself, reopen it from **Window → World Lists**.
+
 On the Start Page, projects that cannot open sit under one quiet **Missing (N)** row
 that starts closed, so stale paths never push a working project down the list. Click
 it, or press Enter on it, to list them (each keeps its Missing chip); **Remove Missing**
@@ -678,7 +690,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   Render Preview). The **Window** menu lists every tool window with a check mark
   to show or hide it.
 - **Window → Reset Window Layout** restores the default documents-first
-  arrangement, all toolbars and the tool-window arrangement above, sized for
+  arrangement, contextual toolbars and the tool-window arrangement above, sized for
   the current window (Properties takes about a fifth of the width, 260 to 360 px;
   the World's hierarchy keeps 260 px and the viewport takes the rest). The
   project resources open at about a fifth of the height; a diagnostics tab
@@ -724,22 +736,25 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   the column never elides "Message". The Code column is hidden while no visible
   row has a code. A details pane under the table shows the selected description
   only when its row cannot: multi-line or elided descriptions.
-- **Toolbars** share the menus' commands in one row that stays the same on every
-  document tab, so switching tabs never moves a button. Groups, in workflow order:
-  Standard holds File (Open, Save) and History (Undo, Redo). **Play and Build** holds the
+- **Toolbars** share their commands with the menus. Standard holds Open, Save,
+  Undo, Redo and **Find Command**. Use Find Command to search across menus
+  without knowing which one to open. **Play and Build** holds the
   Play group, then the Build group. The Play group is **Play** (or **Live Play**), the
   one toolbar command drawn in the accent so it reads first, then **Pause** and
   **Resume**, which take turns in one place (Pause is shown, disabled, until a Live Play
   session runs; Resume replaces it while the session is paused), then **Stop**. The Build
   group is one **Build Game** split button: the button builds, and its arrow lists
   **Build and Launch** and **Build & Debug in RAD** (plus **Build and Run Without a
-  Window** on macOS). Render Graph holds Validate, a
-  **Compile Shaders** split button whose arrow offers Build & Preview, a **Live Preview**
-  toggle that keeps an accent edge while it is on, and an icon-only Cancel; these act on the current
-  graph document from any tab, including the World that previews it. The Live Play
-  Session group (Step, Fast-forward, Reload Code) is the only contextual
-  group: it is shown last, after every other group, and only while a Live Play session is
-  running or paused, so its appearing moves nothing. Each command's verb is distinct:
+  Window** on macOS).
+- **Render Graph** appears when a graph or its code is visible, including in a
+  split view, and while a graph job is pending or running. It contains Validate,
+  **Compile Shaders** (open its arrow for Build & Preview), **Live Preview** and
+  Cancel. Use **View → Toolbars → Always Show Render Graph** to keep these tools
+  on other tabs. The editor remembers this choice on close. **Window → Reset
+  Window Layout** returns to automatic display. **View → Shader Tools** groups
+  Shader Explorer, Algorithm Library, Used By and Target Code.
+- **Live Play Session** shows Step, Fast-forward and Reload Code while the game
+  runs or is paused.
 
   | Button | What it does |
   |---|---|
@@ -751,7 +766,7 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   | **Compile Shaders** | Compiles the render graph's shaders into `out/render-graph`. Game code is not built. |
 
   Toolbar buttons use short labels; tooltips say what each does. The primary
-  commands (Open, Save, Play or Live Play, Stop, Build Game) and the Render Graph
+  commands (Open, Save, Find Command, Play or Live Play, Stop, Build Game) and the Render Graph
   group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
   icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
@@ -759,10 +774,11 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   [Editor icons](#editor-icons) for attribution and contribution instructions.
   **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
-  file name, and two rows that share a name and a folder name their type. Documents have no
-  command rows of their own: **File → New Render Graph...** and **Open Render
-  Graph...** open graphs, and the **Build** menu holds every render-graph
-  command, including Cook Render Graph Runtime and Cancel Render Graph Job.
+  file name, and two rows that share a name and a folder name their type. The Render
+  Graph document has no row of file or build commands: **File → New Render Graph...**
+  and **Open Render Graph...** open graphs, and the **Build** menu holds every
+  render-graph command, including Cook Render Graph Runtime and Cancel Render Graph
+  Job. The World document keeps its own commands in the row above its viewport.
 - **Empty and error states** share one `StateView`: an icon, one sentence, at most
   one primary action with its shortcut, and for an error the cause, what to do
   about it and a **Copy Details** button that puts all of it on the clipboard.
@@ -836,7 +852,9 @@ together when the dock is too narrow for the widest field beside the column (a
 check box then carries its label), and texture, mesh and material references
 shorten in the middle (hover for the full text). Properties is never narrower
 than 224 pixels. Right-click the World viewport or
-entity list for **Add Entity**, **Duplicate**, and **Delete**. Right-click an
+entity list for **Select All**, **Add Entity**, **Duplicate**, and **Delete**.
+**Select All** (Ctrl+A / Command+A in the list) takes the rows the list shows, so
+a search narrows it and a closed group is left out. Right-click an
 entity to target it. Clicking a selected member of a group keeps the group
 selected, and clicking the background keeps the current selection. Right-drag
 still looks around, and holding the right button with the fly keys still moves
@@ -856,7 +874,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Generated Human**](#place-a-generated-human), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -881,6 +899,11 @@ panel and its emission direction in the viewport.
 
 The same menu adds a [First Person Player](#explore-from-a-first-person-player)
 for exploring the scene from a saved spawn.
+
+**Add World Preset → Kit Assembly** lists the assemblies of the
+[construction kits](village-construction-kit.md) installed in the project. Choosing one
+adds and selects all its pieces in one undo step. Without an installed kit, the
+menu points to **Tools → Environment Packs…**.
 
 Choose **Add World Preset → Add Terrain…** or right-click the World
 viewport and choose **Add Terrain…**. The Terrain panel opens beside the
@@ -917,7 +940,11 @@ brush**. Set the radius in terrain-local metres, then drag on the ground. The
 viewport reshapes the terrain while you drag, and the update rate follows how
 quickly the viewport can prepare the World. Release to keep the stroke as one
 undoable edit. The World document changes only on release. The brush has full
-strength in the inner half of the radius and fades to zero at the edge.
+strength in the inner half of the radius and fades to zero at the edge. The
+ring around the cursor lies on the ground at that edge, so on a slope it marks
+the same ground that a stroke reaches.
+
+![Terrain brush ring before and after on a slope: the ring now follows the ground around the orange area that a stroke reaches](../assets/editor/terrain-brush-ring.png)
 
 - **Flatten** moves the surface toward an absolute local height. Enter the
   height or use **Pick from surface** to sample it.
@@ -959,6 +986,10 @@ and elevation computed on the final surface, after sculpt strokes, so a stroke
 that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
+
+To generate woodland, scree and rock together, use the
+[Highland preset](../architecture/environment-generation.md#highland-dressing-eg3).
+It uses elevation alone and keeps the marked routes and building footprints clear.
 
 To replace the snow line profile, enable **Paint surface materials**, choose
 **Start with example rules** and edit the JSON in the Terrain panel. For
@@ -1181,6 +1212,60 @@ limit, water policy and costs of each class. The fields are described in
 8. Reducing the terrain's size, or turning planning off, asks before it removes
 places and routes. Routes follow the terrain's samples and its current ground
 and water, so a later sculpt stroke or river can move them.
+
+#### Lay out a settlement
+
+Select an anchor under **Plan roads and trails** and enable **Plan settlement
+at this gate**. Start on dry, nearly level ground. Connect the anchor to
+another place with **Add route** or **Propose network**. The gate must have a
+solved route and its snapped endpoint must lie on the street. Planning leaves
+the ground unchanged. A proposed bridge still needs construction and physical
+verification.
+
+- **Centre X** and **Centre Z** position the rectangular boundary and its
+  east–west street. The anchor's own **X** and **Z** move just the gate.
+  **Block pairs** adds 12 m at each end per pair, with a 12 m deep district
+  on either side. **Street half-width** reserves 2–8 m on each side of the
+  centre line. Moving the boundary or changing the width moves its local lots.
+- Choose **Cottage**, **Terrace**, **Farm**, **Green** or **Vacant** for
+  each district. Cottages have pitched roofs and a 6 m frontage on the
+  building. Terraces have flat roofs and an 8 m frontage. Parallel rows mark
+  fields and an inset square marks public space. The first north-west lot
+  starts as a public green.
+- **Target homes** fills available residential lots from the centre outward.
+  Select a **Parcel** to trace access from the gate. Its address combines the
+  anchor ID, quadrant and distance along the street. **NE 1** is the first lot
+  north of the street and east of the centre. **Pin use** reserves a particular
+  use before filling demand, even when the housing target falls. Choose
+  **Automatic** to release the pin.
+- An X marks a refused parcel. Select it to see the reason in the viewport.
+  Move overlapping boundaries apart, move a disconnected gate onto the street
+  or fix the route. Extend the boundary to recover an outlying pin. Change
+  district use or add a block pair for unfilled housing demand.
+
+![The World viewport shows two settlements joined by one route. Farms and a protected landmark occupy the south side of the western street.](../assets/terrain/settlements.png)
+
+*The Mill on the left has cottages, three farm plots and a protected circle.
+The Port on the right has five terrace homes. Both reserve a public green.*
+
+Every lot has 12 m of frontage. The planner checks the whole street and
+each lot against the terrain triangles (maximum 20% grade), protected
+circles, reserved banks and crossings. It keeps a 2 m buffer around cells
+with wet corners and reserves the width of every solved route. Checks are
+conservative on coarse grids. Houses leave at least 2 m on each side, a
+2 m front yard and a 4 m rear yard. The modular planner checks a 2 m wide
+entrance lane through the front room to the rear room and places window
+bays around the opening. The wireframes are proposals. They do not add
+collision, navigation, buildings or graded roads to the exported World.
+
+![Two lines lead from the street to a cottage entrance. Four window bays flank the opening.](../assets/terrain/settlement-street.png)
+
+*Mill NE 1 seen from 1.7 m above the street. Follow the two edges of the
+reserved lane through the doorway.*
+
+Use **Apply Source Changes** to save the settings with the anchor as one
+undoable edit. Reopening the terrain rebuilds the plan. Removing an anchor
+also removes its settlement.
 
 **Show cooked pages** inspects the terrain as a game reads it. The Editor cooks
 the ready view's final heights, after rivers and sculpt strokes, into a
@@ -1422,17 +1507,77 @@ open unchanged. Changing an Analytic Surface's **Shape** to **Planar Mask** star
 the 50 mm slit. A project with its own `render.preview.json` reads masks after you add
 the mask fields of the default file; until then a World with a mask names that file.
 
+#### Edit strips in the viewport
+
+1. In a default World, add **Analytic Plane**. This preset starts as a
+   floor. Set Transform rotation X to 0°, apply it and look from the front
+   to work across X. In **Analytic Surface**, choose **Subtract infinite
+   strip** for a 50 mm opening or **Create opaque strip** for material
+   between the two edges. Both commands also work on **Analytic Planar
+   Mask**. Its direct interval fields stay in the file while the new
+   construction takes over.
+2. In **Edit operands**, drag the white diamond to move the centre.
+   The two amber squares control the first copy's edges. **Symmetric
+   resize** holds the centre fixed. **Independent edges** holds the opposite
+   edge fixed. **Draw strip width** lets you drag between two points on
+   the plane to replace the width and centre together. Release to commit
+   once or press Escape to cancel. With the viewport focused, Left and
+   Right move the centre by 1 mm. Up and Down move the upper edge by 1 mm.
+3. Enter **40** in **Width (mm)** and press Enter or **Apply strip edit**.
+   Select the strip and choose **Linear array**. The two centred cuts have
+   **Spacing (mm)** 200 and a 160 mm opaque gap. Drag the accent square on
+   the last copy to change spacing. Set **Count** to 3 and apply for six
+   boundaries. Clear **Centred** to start at the original centre and step
+   toward +U. **Frame (°)** rotates all the strips together about local Z.
+   Choose **Root transform** to use the ordinary World gizmos.
+4. Choose **Inspect boundaries**. The arrows point into opaque material.
+   Pick a line to read its local coordinate, generating nodes, copy
+   (numbered from 1) and original edge. Click between the two sides of an
+   opaque strip to highlight both. Click repeatedly to cycle coincident
+   projections edge-on, or select a line in the boundary list. If the
+   topology changes, rebind an unresolved selection there. Guide ends are
+   drawing aids. Only the evaluated result participates in ray queries.
+   Raster views show the selection guides even when the graph omits
+   analytic surfaces.
+5. Select a node by its saved ID. **Disable** bypasses a modifier and
+   **Enable** restores it. Disabling the difference restores an opaque
+   plane. Disabling the surface removes the entire result from the scene.
+   **Duplicate** makes an independent strip or array and joins it by
+   union. **Move up** and **Move down** exchange strip inputs or adjacent
+   modifiers. **Remove…** shows a confirmation. Undo and redo apply to
+   each accepted edit. Save World and reopen it to keep editing.
+
+In this example, dragging the upper edge changed the symmetric width
+from 40 to 50 mm. Dragging the spacing handle reduced the centre spacing
+from 200 to 180 mm.
+
+![Two slits with the lower and upper width handles, centre and spacing handle labelled](../assets/editor/strip-handles.png)
+
+Undo both drags, then set a count of 3 and a spacing of 180 mm. Each
+40 mm opening now leaves a 140 mm opaque gap to its neighbour. The
+selected upper edge of copy 2 lies at +20 mm. Its arrow points right
+into the highlighted gap.
+
+![Six evaluated boundaries and arrows pointing into the opaque regions, with the source of the selected edge](../assets/editor/strip-boundaries.png)
+
+A rejected edit keeps the accepted revision. In **Strict slits**, increase
+spacing above width or reduce width below spacing and apply again. Clear
+**Strict slits** to merge touching cuts. A separate rotation would break
+parallelism. Confirm **Rotate all and apply** to commit the common angle
+and dimensions in one undoable edit, or cancel. Use finite values and
+reduce the array count when the message names an exceeded budget.
+
 #### Save a planar construction
 
-To keep the cuts editable, save a World with the **Analytic Planar Mask** preset.
-Close the World, add the following `construction` member to the entity's
-`components.analyticSurface` object and reopen the file. Keep `shape` set to
-`planarMask`. The example cuts the double slit in the table above.
+The [strip tools](#edit-strips-in-the-viewport) store a `construction`
+member in `components.analyticSurface`, with `shape` set to `planarMask`.
+This example cuts the double slit in the table above.
 
 ```json
 {
   "construction": {
-    "version": 1,
+    "version": 2,
+    "angleDegrees": 0,
     "strictSlits": true,
     "root": 40,
     "nodes": [
@@ -1446,13 +1591,15 @@ Close the World, add the following `construction` member to the entity's
 }
 ```
 
-Transform stores the common frame. The screen lies at local Z = 0, faces +Z
-and extends along Y. U measures metres along local X before scaling. Moving or
+The screen lies at local Z = 0 and faces +Z. Version 2 rotates U (local X)
+and the infinite edges (local Y) by `angleDegrees` before applying Transform.
+Dimensions are local metres before scaling. Moving or
 rotating the entity reuses the local mask. The inspector hides the preset's
 intervals while the construction supplies the shape. Remove `construction` to
 use those intervals again. Older Worlds need no changes.
 
-Version 1 preserves node order. Give each node a unique positive signed 32-bit
+Version 1 has no angle and keeps the single-mask limit. Editing the
+construction in Properties upgrades it to version 2. Both preserve node order. Give each node a unique positive signed 32-bit
 `id`. Set `root` to the result ID. Operands refer to earlier IDs, independent
 of their positions in the list. Each row requires exactly the fields below
 in addition to `id` and `operation`.
@@ -1472,10 +1619,70 @@ touching cuts to merge. For a [screen assembled from opaque pieces](../architect
 use false and join the pieces with `union`.
 
 The World allows 256 nodes, 32 levels, 4,096 expanded node visits and 4 MiB
-for evaluation scratch and result arrays per construction. The result must
-fit the [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph).
+for evaluation scratch and result arrays per construction. The [mask provider](render-graph-authoring.md#read-a-planar-mask-in-a-graph)
+holds up to two openings in one record. Version 2 packs larger results as
+one record per disjoint opaque interval. Three separated cuts use four
+records. The World shares a budget of 256 analytic surfaces, so a screen
+on its own can have up to 255 separated slits. Graphs and measurements
+can impose smaller budgets.
 Even a disabled surface must have a valid construction. A rejected edit or
 reload leaves the accepted World and its mask intact.
+
+To send the remaining edges to a shader,
+[enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
+in World Data.
+
+#### Cut a rectangle in a screen
+
+1. Add **Analytic Plane**, set Transform rotation X to 0°, apply and face it
+   from the front. In **Analytic Surface**, choose **Cut rectangle in plane**
+   or **Cut rectangle in finite plate**. Both start with a centred 100 × 60 mm
+   opening. The plate measures 200 × 140 mm.
+2. In **Edit operands**, select rectangle #2. Drag the centre or any of the
+   four sides. **Symmetric resize** holds the centre fixed. **Independent edges**
+   leaves the opposite side fixed. Release to commit one change or press
+   Escape to cancel. Arrow keys move by 1 mm in the screen frame. Shift with
+   Left or Right changes width by 1 mm. Shift with Down or Up changes height.
+3. Set **Centre U**, **Centre V**, **Width** and **Height** in millimetres.
+   **Rectangle (°)** turns the selected operand about its centre. **Frame (°)**
+   turns the construction about local Z. Press Enter or **Apply rectangle edit**.
+   Choose **Root transform** to move the supporting plane in the World.
+4. Switch to **Inspect boundaries**. Arrows follow each loop with material
+   on the right. Pick a side or a corner to select its source. The middle
+   entry in a side label names its operand and side, flanked by the previous
+   and next sides. A corner names its incoming and outgoing sides. Coincident
+   contributors share one label. The boundary list also reaches features
+   that overlap in the view.
+5. **Duplicate** combines the selected rectangle and its copy by union.
+   For example, on the infinite screen set the second cutter to 40 × 20 mm
+   at (50, 0) mm. The right side of the original hole splits and the opening
+   now has eight sides. If cuts touch at a single corner, separate them or
+   move one farther into the other and apply again. A refused edit keeps the
+   last accepted geometry and history.
+
+In these front views, I1–I4 label the four unique corners of the opening.
+O1–O4 label the plate corners. From each corner follow the arrow to the
+next one, wrapping from 4 to 1. The opening runs counterclockwise and
+the plate clockwise. The labels annotate the Editor's boundary overlay.
+They show the geometry independently of lighting or diffraction.
+
+![Centred 100 × 60 mm opening in a 200 × 140 mm plate with four inner and four outer sides](../assets/editor/screen-plate-before.png)
+
+Set the cutter centre to (12, −6) mm and its size to 80 × 50 mm. Turn the
+cutter 24° in its local frame and the frame −10° in the World. The opening
+now sits at 14° to World X. The outer sides follow only the frame.
+
+![Offset opening rotated within a clockwise-turned plate, with arrows and eight distinct corners](../assets/editor/screen-plate-after.png)
+
+The World stores the construction as version 3 with `strictSlits` false.
+The root, node IDs, backward references, Boolean operations and frame angle
+use the version 2 fields. Use `plane` or `rectangle` for leaves. Each
+rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
+and a local `angleDegrees`. Only the evaluated root reaches the renderer.
+At most 32 directed segments may survive, including the plate boundary.
+See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
+To inspect the directed sides and unique corners in a shader, follow the
+[saved aperture example](../architecture/rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).
 
 ### Place a voxel grid
 
@@ -1523,8 +1730,52 @@ color plus emission. Surfaces that the World's first directional light does not
 reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
-`VoxelGrids` natively). Play collision for edited voxels remains tracked in
-[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+`VoxelGrids` natively).
+
+To walk on the grid, select its entity, choose **Add Component** →
+**Static Collider** and put the First Person Player above a filled cell.
+In **Explore as Player**, removing the floor makes the player fall. An
+addition overlapping the player or the recovery spawn is rejected. Move
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
+
+### Place a generated human
+
+A generated human is cooked from a folder of face, surface and hair files. You
+choose the style and dye of each hair region in Properties.
+
+1. Copy a human's folder into the project. The Ludus sources have one in
+   `tests/scenes/characters/neutral-human`.
+2. Choose **Add World Preset → Generated Human**, then **Choose Human Folder…**
+   in the **Generated Human** section. The first human has the folder's neutral
+   face, plain appearance and first styles, without facial hair.
+3. Choose a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
+   **Brows**, **Lashes** and **Facial hair**, choose a style, or **None**, and a
+   dye. Each choice applies immediately and is one undo step.
+4. Select the lock beside a region to protect its style and dye. No other choice
+   changes a locked region. You can still change it yourself.
+5. Save the World. It stores the choices, so keep the human's folder with the
+   project.
+
+![The same generated human twice in the World viewport. The bob is dyed black on the left and auburn on the right, with the same strands. A yellow selection outline follows the body on the right.](../assets/editor/generated-human-dye.png)
+
+Some styles grow on the same skin. For example, the bob covers the sideburns
+that the full beard needs. The list marks such a style with the part that
+blocks it, and choosing it asks first:
+
+![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+If the human cannot be cooked, the view keeps the last one and Properties names
+the cause, such as a missing file. Play leaves generated humans out. See
+[Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
+for what is stored and which rules decide a conflict.
 
 ### Place a distance field
 
@@ -2119,17 +2370,17 @@ keeps the window and its draft open.
 | Ctrl+M (Control+Shift+M on macOS) | Tab Moves Focus on or off: Tab leaves code editors instead of indenting |
 | F1 | Keyboard Shortcuts help |
 
-Two keymap profiles ship: **Ludus** (the house layout, Ctrl+K opens the command
-palette) and **VS Code** (Ctrl+Shift+P opens the palette and Ctrl+K is free for
-chords). The editor asks which to use on first run and remembers the choice; you
-can change it and override individual bindings later.
+**Tools → Options → General → Keyboard shortcuts** lets you switch between
+**Ludus** (default, Ctrl+K for the command palette) and **VS Code**
+(Ctrl+Shift+P, leaving Ctrl+K free for chords). Choose **OK** to apply the
+profile and remember it for future sessions. On macOS use Command for Ctrl.
 
 **Window → Reopen Closed Document** opens the tab in the active group with its
 draft intact. Repeat the command to step back through recent closes in the
 current project session.
 
-The **Command Palette** (Ctrl/Cmd+K) searches every menu command by name with fuzzy
-matching: letters must appear in order, and consecutive letters, word starts and
+**Find Command** opens the **Command Palette**. Click a result to run it.
+Search letters must appear in order. Consecutive letters, word starts and
 short names rank higher. The matched letters are shown in bold, and each row
 shows the command's menu and shortcut. A command that is not available now is
 shown dimmed after the available ones and cannot run. **Run Command in Context**
@@ -2144,6 +2395,12 @@ menu or toolbar therefore appears in the palette and the F1 list with its label,
 shortcut and availability.
 
 ### Keyboard focus and contrast
+
+In **Tools → Options → General**, select **Always use high contrast** for
+stronger edges and focus rings, or **Always reduce motion** to skip animations.
+Clear either choice to follow your system. **OK** applies the choices and
+remembers them. The environment variables `LUDUS_HIGH_CONTRAST` and
+`LUDUS_REDUCE_MOTION` take priority when set to 1 or 0.
 
 Every control shows keyboard focus with the same accent ring (2 logical px, 3 in
 high contrast): buttons, fields, combo and spin boxes and tabs turn their edge
@@ -2289,6 +2546,9 @@ There are no separate Scene or 3D Levels authoring tabs.
    for coarse steps. You can switch sensitivity during the drag and the current
    value stays put until you move the pointer. The default World's Transform
    reads as one Position, Rotation and Scale row each.
+   Click a colour swatch to open the picker. When the pointer rests, the World
+   viewport shows the colour with the picker still open. **OK** keeps it as an
+   unapplied edit. **Cancel** restores the previous values exactly.
 4. Use **Apply Changes** to validate all fields as one edit. Invalid text stays
    visible and the applied document stays intact. **Reset Fields** restores the
    last applied values. Selection and structural commands wait for Apply/Reset.
@@ -2325,6 +2585,10 @@ To attach the tag, select one or more entities and choose **Add Component →
 Stage → Marker**. To detach it, use **⋯ → Remove Component** on the tag.
 Undo and Redo change membership. **Save World** persists each attachment as
 `"Stage.Marker": {}` in that entity's components.
+
+To find the tagged entities or select them as a group, enter the tag in
+[Search entities](#selection-and-keyboard-shortcuts). Removing a tag works on
+one selected entity at a time.
 
 Open **Project → Components → World Query** alongside the World. Pick a
 component, optionally require a second tag and filter by **State** or **Kind
@@ -2411,8 +2675,12 @@ The inspector shows numbers at the precision they were stored with. A value that
 is exactly a float32, as Ludus's float32 converter stores it, shows its shortest
 float32 text: 43.46527099609375 reads "43.46527". The field's tooltip keeps
 every stored digit. An untouched field writes its JSON value back exactly.
-Entity and asset choices show their names. The key stays in the item's tooltip,
-and a short piece of it is added only when two entries share a name.
+Entity and asset choices show their names. The key stays in the item's tooltip.
+When two entries share a name, as two lights added from the same preset do, each
+adds its ID in parentheses. An entity in a version-2 World adds its readable
+label instead, as in **Point Light (point-light-2)**. **Link Existing Lights**,
+the **Player Spawn** choices and the terrain lists name entities the same way, so
+an entity found in one list can be recognized in the next.
 
 Select multiple entities in the World hierarchy to edit shared numeric fields
 with matching units. Properties lists the affected objects and marks a field
@@ -2642,13 +2910,28 @@ World, even with Properties hidden.
 4. Choose **Resume** to return to live rendering. Closing the panel alone
    leaves the graph paused.
 
+For an explicit CPU step, choose **Step on CPU…** in the same menu or
+inspector. Review the selected graph and its shader sources before choosing
+**Run on CPU**. The Editor runs compiled native code with your permissions.
+It builds a private snapshot of the selected World binding's saved graph or,
+without a binding, the open graph draft. A successful GPU build is unnecessary.
+No graph file or device preference changes. The ordinary **Step** and
+**Resume** commands still use the viewport GPU.
+
+The inspector shows compilation and pass progress. **Cancel CPU step** keeps
+the prior frame and its raw values. Repeat **Step on CPU…** to advance the
+same graph's history once. A change of graph, World, camera or drawable size
+starts a fresh sequence. A rejected requirement names the pass and a repair.
+For example, a hardware inline ray query needs a capable GPU. Select a portable
+ComputeBvh or TriangleLoop configuration to run on CPU.
+
 Values come from the graph attachments before the viewer applies exposure,
 range mapping or overlays. RGBA8Unorm shows the stored bytes and normalized
 channels. Depth32Float shows depth and its exact bits. A display-encoded
 target already contains the graph's display transform. Inspect a linear
 intermediate to see the values before that transform. Discarded or overwritten
-attachments show a reason and a repair in their row. The native reader
-cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
+attachments show a reason and a repair in their row. CPU steps also expose RGBA16Float and RGBA32Float values and their stored bits.
+The GPU reader cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
 an RGBA8Unorm target in the graph and account for its eight-bit precision.
 Buffers have no pixel coordinates. Pixel reads run only while paused.
 
@@ -3000,8 +3283,15 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Shift+Home / **View → Go to start view** | Return to an imported scene's [start view](#scene-start-view) |
 | Escape, right-button release, focus loss or hiding the viewport | Stop fly movement and release mouse capture |
 
-Plain left-drag is reserved for selection/tools. Double-clicking empty space
-leaves the camera in place. An absent, hidden or non-renderable selection makes
+Plain left-drag is reserved for selection/tools. Selection, gizmo drags and
+terrain brushes work from distant cameras too; tests cover up to 5 km from the World
+origin. If the viewport cannot turn a click into a ray from the current camera, it says
+**Cannot pick from this camera position. Press Home to frame all.** at the pointer and
+keeps the selection.
+
+![The label at the pointer when a click cannot become a ray: Cannot pick from this camera position. Press Home to frame all.](../assets/editor/pick-ray-unavailable.png)
+
+Double-clicking empty space leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
 preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.
@@ -3168,6 +3458,14 @@ World X and Z are used without a flip, so negative coordinates lie left of and
 above the origin. A compass, a scale bar of a round metric length, and a legend
 of layers and ground heights stay in the corners. The caption names the centre,
 the metres per pixel and the state of the ground summary.
+
+Each layer has its own marker shape as well as its own colour, and the legend shows
+it: a cross for Terrain, a square for Objects, a circle for Lights, an arrowhead for
+Players and a diamond for Other. A player's arrowhead points the way Play starts
+looking, from the First Person Player's Transform. The map shows that direction only;
+turn the player in Properties or with the 3D viewport's Rotate tool.
+
+![World Map markers before and after: two player starts now point west and south-east, and each layer has its own shape](../assets/editor/world-map-markers.png)
 
 | Gesture | Action |
 | --- | --- |
@@ -4034,7 +4332,8 @@ parent preserves the light's world position and aim.
 
 The initial point uses an area-weighted centre and an isotropic estimate of the
 mesh's luminous flux. The initial spot uses the largest triangle's centre and
-normal, an estimated on-axis intensity, and the default Light cone. Tune these
+normal, an estimated on-axis intensity, and the default Light cone. For a mesh with
+an emission map, both use the average of the image parts that the mesh shows. Tune these
 starting values in the viewport for the desired beam, coverage and shadows.
 Keep movement and aim in the fixture's transform. To delete the mesh or restore
 its physical emission, clear the light's **Fixture mesh** assignment first.
@@ -4536,6 +4835,13 @@ Add other brightness levels and chances in the remaining rows. The chances
 can total up to 100%. Any remaining chance uses full brightness. Ludus draws
 one brightness every 100 ms and holds it until the next draw. **Seed** changes
 the sequence, and **Play preview** shows it without advancing the World.
+
+The inspector cautions when the first minute of a random pattern has more than
+three flashes in any second, the [WCAG 2.2 limit](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold)
+for flashing that can trigger seizures. Lower the chances or raise the lower
+brightness levels. The check covers this light's own brightness. It does not
+measure the lit area on screen or several lights flickering together, so look
+at the finished scene too. You can still apply the pattern.
 
 With **Random intensity** off, use **Apply Faulty Fixture Preset** to restore
 the intermittent dip controls.
@@ -5801,12 +6107,27 @@ for the exact dimensions and seeds.
 
 #### Capture the render graph
 
+For one CPU frame, open **Capture images**, choose **Render graph · CPU** as the source, set **Long side** and choose **Capture**.
+Confirm only reviewed native shaders. This freezes the current World and
+camera, uses the same configuration and output as [Step on CPU](#pause-the-world-graph-and-inspect-a-pixel)
+and leaves the live viewport alone. **Stop** cancels the run. **Save…** writes
+the displayed frame as a PNG. Use the paused inspector to read raw pixels
+or advance an accumulation.
+
+The native preview build uses the project's selected SDK, Slang compiler
+and a host C++ compiler. Start with **Visibility + secondary rays — barebones**
+and offscreen exports. The [CPU executor limits](../modules/graphics/render-graph-cpu.md#baseline-gaps)
+apply, including opaque static raster geometry. CPU graph execution runs
+the authored shaders. Use **RT1 reference** for the independent path tracer.
+
 In the native editor, the **Render graph** source runs the World viewport's
 render graph, with its package and output, to the requested samples per pixel at
 the frozen camera, and saves the linear mean as a `.lurgcap` file with a PNG
 beside it. The preview and PNG use the captured ray pass's ToneMap curve and
 exposure multiplier when it has a ToneMap. It needs a project graph in the
 viewport. Maximum depth, traversal and comparison describe RT1 and are disabled.
+To check a number instead of an image, [save a baseline](render-graph-authoring.md#save-and-compare-a-baseline);
+it can link this capture's `comparison.json`.
 
 The **Graph** list chooses what the capture renders. **Viewport output**, the
 default, is what the viewport currently draws, and the line below names it, for
@@ -6012,6 +6333,7 @@ Edit the detector in **Properties**, then **Apply Changes**:
 | **Width**, **Height** | Window size in metres |
 | **Columns**, **Rows** | Cells: at most 16,384 together |
 | **Footprint samples** | 1 measures the power at each cell's centre. 2 to 4 average the power over the cell's area |
+| **Power response** | `uniformV1` weights points equally. `linearXV1` increases sensitivity along local X from zero to twice the mean |
 | **Wavelength** | Wavelength in metres; 5 mm by default |
 | **Other geometry** | **Reject** leaves a cell unresolved when a mesh, sphere or plane meets one of its paths. **Block Only** blocks that path and marks the cell |
 
@@ -6040,8 +6362,14 @@ measure again. A rejected measurement keeps the previous result.
 The report names the light, the sampling and every reason for unresolved cells with
 its repair. **Save…** writes a `.ludetector` file: JSON with the quantity, units,
 phase convention, boundary condition, light and coherence group, detector frame,
-footprint and every cell. **Open…** reads such a file and compares it with the current
+footprint, response and every cell. Version 1 files reopen with uniform sensitivity. Version 2 records the response explicitly. **Open…** reads such a file and compares it with the current
 measurement of the same detector. An edited World makes the shown measurement stale.
+
+For the [tagged knife example](../architecture/rendering-workflows.md#send-tagged-knife-edges-to-lusl),
+the graph can intentionally omit diffracted terms. Its report counts partial
+cells. The saved cell flags keep bit 0 for direct visibility, bit 1 for blocked
+geometry and bit 2 for omitted edges. The CPU control always includes every
+screen edge. Compare full fields with all edges selected.
 
 [What a cell holds](render-graph-authoring.md#what-a-cell-holds) defines the values,
 and [Virtual detector limits](render-graph-authoring.md#virtual-detector-limits) lists what is not measured.
@@ -6178,6 +6506,21 @@ To build the knife edge from an empty project:
 A detector takes at most 65,536 samples, so 121 × 121 cells allow only one footprint
 sample. To average each cell over 4 × 4 points, set **Columns** and **Rows** to 61 first.
 
+To [compare detector responses](render-graph-authoring.md#calibrate-a-planar-detector)
+in the saved single slit, set **Columns** and **Rows** to 5 and **Footprint
+samples** to 4. Measure with `uniformV1`, save the result, then change only
+**Power response** to `linearXV1`. Apply, save and reopen the World and measure
+again. Open the saved uniform measurement in the Detector tab to compare the
+two responses. The 25 centres and complex fields stay fixed. Compare the
+relative power on opposite sides of the central peak. The Detector report separates
+weighted mean from integrated relative power over measured cells. For a
+one-point footprint the cell powers stay equal and the window weights change.
+
+Orbit and resize with the graph active. Every raw cell should stay fixed.
+Move the detector alone to X = 0.1 m and measure again. The weights stay
+with the detector while it samples a new part of the field. Undo to recover
+the first position.
+
 The detector is an Editor and SDK measurement: Play and cooked games do not run it. The
 [control scenes](../architecture/scene-source-format.md#analytic-diffraction-controls)
 list the tested values and tolerances.
@@ -6302,8 +6645,10 @@ the reference and waits while they are busy instead of failing. Otherwise one ra
 frames for an accumulating graph, and the summary says why. The reference covers exactly the graph's output pixels.
 A graph that renders at a scaled resolution sets the extent, which can differ
 from **Long side**. The comparison measures the scheme the viewport actually
-uses. It is not the built-in Lit renderer. The editor's default graph draws
-flat colours, so compare a project graph to measure lighting. The browser editor
+uses. It is not the built-in Lit renderer. The editor's default graph shades the
+World's lights, environment and emissive meshes, with
+[live diffuse bounce off](render-graph-authoring.md#default-clustered-deferred-lighting),
+so indirect light is a difference to expect. The browser editor
 has no project graph viewport and offers only the reference.
 
 The preview shows the baseline and graph output in **Side by side**, and
@@ -7325,8 +7670,9 @@ publishing) and a fraction from the worker's import gate. The row's status
 column shows the stage and percentage over a thin progress bar, and the strip
 under the list shows
 "Importing 2 of 3", the resource ID, the stage and the overall fraction across
-the batch. A failed import keeps its row with *Failed:* and the worker's reason,
-the problem panel names the resource and offers a repair. **Retry import** repeats
+the batch. A failed import keeps its row with *Failed:* and the worker's reason.
+In a dock too narrow for the Status column, an error icon replaces the row's own
+icon and its tooltip carries the reason. The problem panel names the resource and offers a repair. **Retry import** repeats
 the same file and ID after an in-place fix. **Choose corrected file** opens another
 export when dependency validation found a saved loop that the candidate cannot
 cover. The row's context menu also offers the repair and can dismiss the failure.
@@ -7605,7 +7951,9 @@ Text that does not fit is cut where it costs the least, and never silently:
   hold move into a **More** menu at the end of the row, which reads as on while a
   filter it holds is on. The row of actions under the list stays one line so the
   list keeps its height in a short dock: actions that do not fit the width move
-  into a **More** menu, and a label is never clipped. The search field's
+  into a **More** menu, and a label is never clipped. When the search and filters
+  hide every asset, **Show all assets** clears them together, including a filter
+  inside **More**. The search field's
   placeholder is a short "Search by name or type"; the `uses:` hint stays in
   its tooltip.
 - **Recent projects** (Start Page) that share a name are each followed by a
@@ -7628,7 +7976,8 @@ Text that does not fit is cut where it costs the least, and never silently:
   not around the text alone, which put the ring on the first letter.
 - **Tool window tab bars** show each window's icon and title while they fit. When
   the dock is too narrow for every title, the tab bar switches to icons only; every
-  tab keeps its full title as its tooltip.
+  tab keeps its full title as its tooltip. Each tool window has an icon no other
+  tool window uses, so the tabs stay distinguishable without their titles.
 - Anything that is cut shows its full text as a tooltip.
 
 `PathItemDelegate`, `PathLabel` and `ElidePathText` in `apps/editor/src/path_text.cpp`
@@ -7651,8 +8000,10 @@ palette's button text colour. Disabled icons use disabled button text; Play and
 Stop are filled to identify live-state actions. No SVG is parsed while painting,
 and no Qt SVG module is needed. One bounded pixmap cache keys entries by icon,
 size, device pixel ratio, mode and colour. The parser supports `path`, `circle`
-and `rect` elements and the M, L, H, V, C, S, Q, T, A and Z path commands; a new
-icon that needs anything else fails the icon tests. The one drawing that used
+and `rect` elements and the M, L, H, V, C, S, Q, T, A and Z path commands, all drawn
+with the one round stroke set on the root element. A new icon that needs anything
+else fails the icon tests: another element or command, a filled root, or a
+`transform`, `stroke-dasharray`, `style` or stroke of its own on a shape. The one drawing that used
 `line` elements (`timer`) has them written as equivalent two-point paths.
 
 To add an icon:
@@ -7681,6 +8032,16 @@ Engine concepts that Lucide has no drawing for (entity, probe, cook) will be
 drawn in house on the same grid and stroke. List their attribution here when
 added.
 
+Export the centre lines of an in-house icon with their strokes live. Do not outline
+the strokes: the Editor sets the stroke width and would draw a contour around each
+outlined shape. Dashes and repeated transforms are quick ways to divide a circle or
+build a symmetric shape while drawing; expand them into plain paths before export.
+Where one line passes behind another, end its path short of the crossing instead of
+subtracting shapes. Thanks to Marc Edwards for the constructions in
+[Vector icon speedruns](https://bjango.com/articles/iconspeedruns/) (Bjango, 2017;
+Linked rings, Radioactive and Snowflake). The article finishes some icons as
+outlined shapes; Ludus keeps strokes because one drawing serves every size and theme.
+
 ## macOS validation
 
 The macOS CI job builds the Editor with pinned Clang 23 and warnings as errors,
@@ -7705,7 +8066,10 @@ using the same absolute `XDG_CONFIG_HOME` override as local development.
 ## Script assets and behavior debugging
 
 The Scripts tab reads project-owned text and bounded structured-sequence assets
-from `ludus.scripts.json`. Save, Cook and Build/Reload are explicit operations.
+from `ludus.scripts.json`. Choose a script to reveal the editing tools.
+Expand **Debugger and Play Capture** for breakpoints, stepping, inspection
+and replay. It opens automatically when Play starts with a script selected
+or a script pauses. Save, Cook and Build/Reload are explicit operations.
 Inspect, source/node breakpoints and step controls use the existing out-of-process
 GameHost channel; partial script ticks block native reload. See the
 [S5 workflow and acceptance](../architecture/behavior-s5.md) for the SDK-only sample,

@@ -120,8 +120,9 @@ TEST_CASE("Environment packs are selected, checked and installed from the Editor
     const QTemporaryDir project;
     REQUIRE(project.isValid() == true);
     EnvironmentPackWorkflow workflow(nullptr, project.path(), GetShippedLibrary());
-    CHECK(workflow.GetAvailablePacks() ==
-          QStringList({QStringLiteral("ludus.ground"), QStringLiteral("ludus.meadow")}));
+    CHECK(
+        workflow.GetAvailablePacks() ==
+        QStringList({QStringLiteral("ludus.ground"), QStringLiteral("ludus.meadow"), QStringLiteral("ludus.village")}));
     CHECK(workflow.SetPackSelected(QStringLiteral("ludus.absent"), true) == false);
     REQUIRE(workflow.SetPackSelected(QStringLiteral("ludus.meadow"), true) == true);
     REQUIRE(workflow.CheckSelection() == true);
@@ -177,7 +178,7 @@ TEST_CASE("The pack dialog explains missing projects and libraries", "[editor][e
     CHECK(workflow.GetStatusText().isEmpty() == false);
     CHECK(workflow.GetAvailablePacks().isEmpty() == true);
     CHECK(workflow.AddLibrary(GetShippedLibrary()) == true);
-    CHECK(workflow.GetAvailablePacks().size() == 2);
+    CHECK(workflow.GetAvailablePacks().size() == 3);
 }
 
 TEST_CASE("The engine's pack library is found in an SDK and a source checkout", "[editor][environment_pack]")

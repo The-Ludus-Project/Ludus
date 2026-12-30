@@ -199,6 +199,8 @@ public:
     QVector<foundation::uint64> Reads;
     QVector<foundation::uint64> CancelledReads;
     foundation::int32 WakeCount = 0;
+    /// What a frozen result reports as drawn.
+    RenderResultSource Drawn;
 
     [[nodiscard]] foundation::uint64 RenderPassValues(const QVector<RenderScriptValue>& values) override
     {
@@ -217,6 +219,10 @@ public:
     void Wake() override
     {
         ++WakeCount;
+    }
+    [[nodiscard]] RenderResultSource DescribeResult() const override
+    {
+        return Drawn;
     }
 };
 

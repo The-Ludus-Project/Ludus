@@ -119,6 +119,9 @@ inline constexpr uint32 VERSION_24 = 24;
 /// Version 25 admits planar masks (ANALYTIC_PLANAR_MASK) in the version 21 trailer. A PlanarMaskRecord for each of
 /// them, in surface order, follows the analytic surfaces and precedes the version 24 foliage, which may be empty.
 inline constexpr uint32 VERSION_25 = 25;
+/// A mask with zero openings stores an occupancy bit, segment count and four float32 coordinates per segment
+/// (BeginU, BeginV, EndU, EndV) instead of interval flags and ends. Other mask records retain their v25 layout.
+inline constexpr uint32 VERSION_26 = 26;
 /// Earliest typed bundle version that can store a validated material model.
 [[nodiscard]] constexpr uint32 GetMaterialModelBundleVersion(MaterialModel model) noexcept
 {
@@ -243,7 +246,7 @@ inline constexpr float32 MAX_EMISSION = 10000.0F;
 struct Header final
 {
     char Magic[8];        ///< MAGIC.
-    uint32 Version;       ///< VERSION_1 through VERSION_25.
+    uint32 Version;       ///< VERSION_1 through VERSION_26.
     uint32 MeshCount;     ///< 1..BundleLimits::Meshes of the version.
     uint32 MaterialCount; ///< 1..BundleLimits::Materials of the version.
     uint32 TextureCount;  ///< 0..BundleLimits::Textures of the version.
@@ -642,7 +645,7 @@ static_assert(MAGIC.size() == sizeof(Header::Magic));
 /// True for a version this header describes.
 [[nodiscard]] constexpr bool IsSupportedVersion(uint32 version) noexcept
 {
-    return version >= VERSION_1 && version <= VERSION_25;
+    return version >= VERSION_1 && version <= VERSION_26;
 }
 /// True when the version carries version 3 material emission terms, object source
 /// IDs and the lighting trailer (versions 3 through 15).

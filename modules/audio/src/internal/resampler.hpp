@@ -1,7 +1,7 @@
 #pragma once
 
 // Audited, preinitialized rate converter wrapping the pinned private miniaudio
-// 0.11.23 linear resampler, per .kiro/specs/audio/design.md sections 2, 5 and 6.
+// 0.11.26 linear resampler, per .kiro/specs/audio/design.md sections 2, 5 and 6.
 //
 // Contract:
 //  - All heap is acquired once at Init (outside rendering) via miniaudio's

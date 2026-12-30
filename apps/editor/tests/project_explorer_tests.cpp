@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -13,9 +14,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHelpEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPoint>
 #include <QSignalSpy>
+#include <QSize>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
@@ -343,6 +347,119 @@ TEST_CASE("Graph folder search and refresh retain selection and expansion by pat
     CHECK(opens.first().at(1).toString() == second);
 }
 
+TEST_CASE("Refresh keeps the scrolled place and the keyboard's row", "[editor][project-explorer]")
+{
+    constexpr ludus::foundation::int32 WORLD_COUNT = 60;
+    constexpr ludus::foundation::int32 TOP_WORLD = 30;
+    constexpr ludus::foundation::int32 CURRENT_WORLD = 32;
+    constexpr ludus::foundation::int32 NAME_DIGITS = 2;
+    constexpr ludus::foundation::int32 DECIMAL_BASE = 10;
+    constexpr QSize EXPLORER_SIZE(300, 320);
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const auto getWorldName = [](ludus::foundation::int32 index) {
+        return QStringLiteral("world-%1").arg(index, NAME_DIGITS, DECIMAL_BASE, QLatin1Char('0'));
+    };
+    const auto getWorldPath = [&root](const QString& name) {
+        return QDir(root).filePath(name + QStringLiteral(".world.json"));
+    };
+    for (ludus::foundation::int32 index = 0; index < WORLD_COUNT; ++index)
+    {
+        WriteExplorerFile(getWorldPath(getWorldName(index)));
+    }
+    ProjectExplorer explorer;
+    explorer.resize(EXPLORER_SIZE);
+    explorer.SetProject(root, QStringLiteral("Test"));
+    explorer.show();
+    QTreeWidget* treeOrNull = explorer.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+    REQUIRE(treeOrNull != nullptr);
+    const auto findWorld = [treeOrNull](const QString& name) {
+        QTreeWidgetItem* worldsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Worlds"));
+        REQUIRE(worldsOrNull != nullptr);
+        return FindExplorerItem(worldsOrNull, name);
+    };
+    const auto getTopName = [treeOrNull]() {
+        const QTreeWidgetItem* topOrNull = treeOrNull->itemAt(QPoint(1, 1));
+        return topOrNull == nullptr ? QString() : topOrNull->text(0);
+    };
+    treeOrNull->setCurrentItem(findWorld(getWorldName(CURRENT_WORLD)));
+    treeOrNull->scrollToItem(findWorld(getWorldName(TOP_WORLD)), QAbstractItemView::PositionAtTop);
+    REQUIRE(getTopName() == getWorldName(TOP_WORLD));
+
+    SECTION("nothing changed on disk")
+    {
+        explorer.Refresh();
+        CHECK(getTopName() == getWorldName(TOP_WORLD));
+        REQUIRE(treeOrNull->currentItem() != nullptr);
+        CHECK(treeOrNull->currentItem()->text(0) == getWorldName(CURRENT_WORLD));
+        CHECK(treeOrNull->selectedItems().size() == 1);
+        // The arrow keys go on from that row instead of starting again at the top of the tree.
+        QTest::keyClick(treeOrNull, Qt::Key_Down);
+        REQUIRE(treeOrNull->currentItem() != nullptr);
+        CHECK(treeOrNull->currentItem()->text(0) == getWorldName(CURRENT_WORLD + 1));
+        CHECK(getTopName() == getWorldName(TOP_WORLD));
+    }
+    SECTION("a file appears above the visible rows")
+    {
+        WriteExplorerFile(getWorldPath(QStringLiteral("added")));
+        explorer.Refresh();
+        REQUIRE(findWorld(QStringLiteral("added")) != nullptr);
+        CHECK(getTopName() == getWorldName(TOP_WORLD));
+    }
+    SECTION("the top row's file is gone")
+    {
+        REQUIRE(QFile::remove(getWorldPath(getWorldName(TOP_WORLD))) == true);
+        explorer.Refresh();
+        CHECK(getTopName() == getWorldName(TOP_WORLD + 1));
+        REQUIRE(treeOrNull->currentItem() != nullptr);
+        CHECK(treeOrNull->currentItem()->text(0) == getWorldName(CURRENT_WORLD));
+    }
+    SECTION("the current row's file is gone")
+    {
+        REQUIRE(QFile::remove(getWorldPath(getWorldName(CURRENT_WORLD))) == true);
+        explorer.Refresh();
+        CHECK(getTopName() == getWorldName(TOP_WORLD));
+        CHECK(treeOrNull->selectedItems().isEmpty() == true);
+    }
+    SECTION("the current row is hidden in a collapsed category")
+    {
+        QTreeWidgetItem* worldsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Worlds"));
+        REQUIRE(worldsOrNull != nullptr);
+        worldsOrNull->setExpanded(false);
+        explorer.Refresh();
+        worldsOrNull = FindExplorerItem(treeOrNull->topLevelItem(0), QStringLiteral("Worlds"));
+        REQUIRE(worldsOrNull != nullptr);
+        CHECK(worldsOrNull->isExpanded() == false);
+        CHECK(getTopName() == QStringLiteral("Test"));
+    }
+    SECTION("the project shares its name with the current category")
+    {
+        ProjectExplorer namesake;
+        namesake.SetProject(root, QStringLiteral("Worlds"));
+        QTreeWidget* namesakeTreeOrNull = namesake.findChild<QTreeWidget*>(QStringLiteral("projectExplorerTree"));
+        REQUIRE(namesakeTreeOrNull != nullptr);
+        QTreeWidgetItem* categoryOrNull =
+            FindExplorerItem(namesakeTreeOrNull->topLevelItem(0), QStringLiteral("Worlds"));
+        REQUIRE(categoryOrNull != nullptr);
+        REQUIRE(categoryOrNull->parent() != nullptr);
+        namesakeTreeOrNull->setCurrentItem(categoryOrNull);
+        namesake.Refresh();
+        REQUIRE(namesakeTreeOrNull->currentItem() != nullptr);
+        CHECK(namesakeTreeOrNull->currentItem()->parent() == namesakeTreeOrNull->topLevelItem(0));
+    }
+    SECTION("another project starts at its top")
+    {
+        QTemporaryDir other;
+        const QString otherRoot = QFileInfo(other.path()).canonicalFilePath();
+        for (ludus::foundation::int32 index = 0; index < WORLD_COUNT; ++index)
+        {
+            WriteExplorerFile(QDir(otherRoot).filePath(getWorldName(index) + QStringLiteral(".world.json")));
+        }
+        explorer.SetProject(otherRoot, QStringLiteral("Other"));
+        CHECK(getTopName() == QStringLiteral("Other"));
+    }
+}
+
 TEST_CASE("Explorer menus target the clicked file and expose each authoring category", "[editor][project-explorer]")
 {
     QTemporaryDir project;
@@ -547,6 +664,43 @@ TEST_CASE("Explorer rows show document names, tell shared names apart by folder 
     REQUIRE(opens.size() == 2);
     CHECK(opens.last().at(0).value<ProjectItemKind>() == ProjectItemKind::Sequence);
     CHECK(opens.last().at(1).toString() == introPath);
+}
+
+TEST_CASE("An explorer search that matches nothing says so and how to recover", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("assets/courtyard.world.json")));
+    ProjectExplorer explorer;
+    QLabel* statusOrNull = explorer.findChild<QLabel*>(QStringLiteral("projectExplorerStatus"));
+    QLineEdit* filterOrNull = explorer.findChild<QLineEdit*>(QStringLiteral("projectExplorerFilter"));
+    REQUIRE(statusOrNull != nullptr);
+    REQUIRE(filterOrNull != nullptr);
+    const QString noProject = statusOrNull->text();
+    CHECK(statusOrNull->isHidden() == false);
+    // Without a project the hint explains the empty tree; a search adds nothing to it.
+    filterOrNull->setText(QStringLiteral("court"));
+    CHECK(statusOrNull->text() == noProject);
+
+    explorer.SetProject(root, QStringLiteral("Test"));
+    CHECK(statusOrNull->isHidden() == true);
+    // The search text is quoted as typed, not read as markup.
+    filterOrNull->setText(QStringLiteral("<b>cellar</b>"));
+    CHECK(statusOrNull->isHidden() == false);
+    CHECK(statusOrNull->text().contains(QStringLiteral("“<b>cellar</b>”")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Clear the search")) == true);
+    CHECK(statusOrNull->textFormat() == Qt::PlainText);
+    // A rescan keeps the search and its explanation until a document matches.
+    explorer.Refresh();
+    CHECK(statusOrNull->isHidden() == false);
+    filterOrNull->setText(QStringLiteral("cellar"));
+    WriteExplorerFile(QDir(root).filePath(QStringLiteral("assets/cellar.world.json")));
+    explorer.Refresh();
+    CHECK(statusOrNull->isHidden() == true);
+    filterOrNull->setText(QStringLiteral("attic"));
+    CHECK(statusOrNull->isHidden() == false);
+    filterOrNull->clear();
+    CHECK(statusOrNull->isHidden() == true);
 }
 
 TEST_CASE("Explorer Add and Refresh are named icon buttons beside the search field", "[editor][project-explorer]")

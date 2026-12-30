@@ -414,6 +414,17 @@ class WorldReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ToolingError, "Spawn 'entry' is missing"):
             world_release.verify_start_record(payload, {**record, "snapshotSha256": file_digest(snapshot)}, inventory(payload))
 
+    def test_each_project_has_its_own_bundle_identity(self):
+        self.assertEqual(world_release.application_info("courtyard")["CFBundleIdentifier"], "org.ludus.game.courtyard")
+        names = ("courtyard", "Courtyard", "Room 1", "Room-1", "room-1", "마당", "정원", "...", "org.ludus.editor")
+        identifiers = [world_release.application_info(name)["CFBundleIdentifier"] for name in names]
+        # macOS ignores case in identifiers.
+        self.assertEqual(len({identifier.lower() for identifier in identifiers}), len(names))
+        for name, identifier in zip(names, identifiers):
+            with self.subTest(name=name):
+                self.assertRegex(identifier, r"\Aorg\.ludus\.game\.[a-z0-9]+(-[a-z0-9]+)*\Z")
+                self.assertEqual(world_release.application_info(name)["CFBundleDisplayName"], name)
+
     def test_player_runtime_libraries_are_copied_into_the_app_frameworks(self):
         prefix = self.root / "sdk"
         players = prefix / "share/Ludus/players"

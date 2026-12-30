@@ -15,12 +15,17 @@ TOOL_SUFFIX = '.exe' if os.name == 'nt' else ''
 MAX_WORLD_PROBE_BYTES = 8 * 1024 * 1024
 
 
-def has_world_bindings(root, relative_world):
+def has_world_bindings(root, relative_world, world_file=None):
     """Detect the opt-in before cooking; native World preparation owns document validation."""
-    root = Path(root).resolve()
-    path = (root / relative_world).resolve()
-    if not path.is_relative_to(root):
-        return False
+    if world_file is not None:
+        path = Path(world_file)
+        if path.is_symlink() or not path.is_file():
+            return False
+    else:
+        root = Path(root).resolve()
+        path = (root / relative_world).resolve()
+        if not path.is_relative_to(root):
+            return False
     try:
         with path.open('rb') as world:
             data = world.read(MAX_WORLD_PROBE_BYTES + 1)

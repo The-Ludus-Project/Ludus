@@ -461,6 +461,56 @@ TEST_CASE("A primary button fills with the accent even where the platform draws 
     }
 }
 
+TEST_CASE("A dialog fills one button: its primary action, or its default when it declares none", "[editor][style]")
+{
+    // Qt moves the default to the button with keyboard focus, so tabbing to Browse... in New Project filled it beside
+    // Create Project and two buttons competed for the same meaning.
+    QDialog dialog;
+    ApplyWorkspaceStyle(&dialog);
+    QHBoxLayout* layout = new QHBoxLayout(&dialog);
+    QPushButton* browse = new QPushButton(QStringLiteral("Browse..."), &dialog);
+    QPushButton* cancel = new QPushButton(QStringLiteral("Cancel"), &dialog);
+    QPushButton* create = new QPushButton(QStringLiteral("Create Project"), &dialog);
+    create->setProperty("visualRole", QStringLiteral("primary"));
+    for (QPushButton* button : {browse, cancel, create})
+    {
+        layout->addWidget(button);
+    }
+    browse->setDefault(true);
+    dialog.show();
+    QApplication::processEvents();
+    const QColor accent = dialog.palette().color(QPalette::Link);
+    // Between the widest focus ring and the label.
+    constexpr qreal BODY_SAMPLE_X = 5.0;
+    const auto isFilled = [&accent](QPushButton* button) { // ludus-style: inferred-type: closure
+        const QImage image = button->grab().toImage();
+        return image.pixelColor(static_cast<int>(BODY_SAMPLE_X * image.devicePixelRatio()), image.height() / 2) ==
+               accent;
+    };
+    const auto getEdge = [](QPushButton* button) { // ludus-style: inferred-type: closure
+        const QImage image = button->grab().toImage();
+        return image.pixelColor(0, image.height() / 2);
+    };
+    browse->clearFocus();
+    REQUIRE(browse->isDefault() == true);
+    CHECK(isFilled(create) == true);
+    CHECK(isFilled(browse) == false);
+    CHECK(isFilled(cancel) == false);
+    // Return still presses the default, so its edge says which button that is.
+    CHECK(getEdge(browse) == accent);
+    CHECK(getEdge(cancel) != accent);
+
+    // A primary action that is not ready yet does not hand its emphasis to another button.
+    create->setEnabled(false);
+    CHECK(isFilled(create) == false);
+    CHECK(isFilled(browse) == false);
+
+    // One that the dialog does not show leaves the default as the only emphasis.
+    create->hide();
+    CHECK(isFilled(browse) == true);
+    CHECK(isFilled(cancel) == false);
+}
+
 TEST_CASE("Tabs below their content draw the accent rule on the edge facing it", "[editor][style]")
 {
     QWidget root;
@@ -784,6 +834,97 @@ TEST_CASE("Fields take the input surface, and hover and pressed take their own s
     for (QLineEdit* line : {field, tinted})
     {
         line->setStyle(nullptr);
+    }
+}
+
+TEST_CASE("Holding a button changes its fill before the release acts, whatever its role and state",
+          "[editor][style][design-tokens]")
+{
+    const QByteArray previousContrast = qgetenv(HIGH_CONTRAST_VARIABLE);
+    const bool hasPreviousContrast = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
+    const QPalette originalPalette = QApplication::palette();
+    const bool isDark = GENERATE(true, false);
+    const bool isHighContrast = GENERATE(false, true);
+    CAPTURE(isDark, isHighContrast);
+    qputenv(HIGH_CONTRAST_VARIABLE, isHighContrast == true ? QByteArrayLiteral("1") : QByteArrayLiteral("0"));
+    QApplication::setPalette(MakeEditorPalette(originalPalette, isDark, isHighContrast));
+    EditorStyle style;
+    style.Refresh();
+    // Left of the label, inside the edge.
+    constexpr int SAMPLE_X = 5;
+    constexpr QSize BUTTON_SIZE(120, 30);
+    const auto sample = [&style, BUTTON_SIZE](QAbstractButton& inoutButton, bool isHovered, bool isHeld) {
+        inoutButton.setDown(isHeld);
+        QImage image(BUTTON_SIZE, QImage::Format_ARGB32_Premultiplied);
+        image.fill(GetThemeQColour(design::ThemeColour::SurfaceWorkspace));
+        QPainter painter(&image);
+        const auto setPointer = [isHovered](QStyleOption& inoutOption) {
+            inoutOption.state.setFlag(QStyle::State_MouseOver, isHovered);
+            inoutOption.state.setFlag(QStyle::State_HasFocus, false);
+        };
+        if (QPushButton* pushButtonOrNull = qobject_cast<QPushButton*>(&inoutButton); pushButtonOrNull != nullptr)
+        {
+            QStyleOptionButton option;
+            option.initFrom(pushButtonOrNull);
+            option.state.setFlag(QStyle::State_On, pushButtonOrNull->isChecked());
+            option.state.setFlag(QStyle::State_Sunken, pushButtonOrNull->isDown());
+            setPointer(option);
+            style.drawPrimitive(QStyle::PE_PanelButtonCommand, &option, &painter, pushButtonOrNull);
+        }
+        else
+        {
+            QStyleOption option;
+            option.initFrom(&inoutButton);
+            option.state.setFlag(QStyle::State_On, inoutButton.isChecked());
+            option.state.setFlag(QStyle::State_Sunken, inoutButton.isDown());
+            setPointer(option);
+            style.drawPrimitive(QStyle::PE_PanelButtonTool, &option, &painter, &inoutButton);
+        }
+        painter.end();
+        inoutButton.setDown(false);
+        return image.pixelColor(SAMPLE_X, BUTTON_SIZE.height() / 2);
+    };
+    const auto checkHeld = [&sample, BUTTON_SIZE](QAbstractButton& inoutButton, const QString& role, bool isOn) {
+        inoutButton.resize(BUTTON_SIZE);
+        inoutButton.setProperty("visualRole", role);
+        inoutButton.setCheckable(isOn);
+        inoutButton.setChecked(isOn);
+        INFO(inoutButton.metaObject()->className() << " role '" << role.toStdString() << "' on " << isOn);
+        // A pointer is already over the button it presses; the keyboard holds one without hovering it.
+        for (const bool isHovered : {false, true})
+        {
+            CAPTURE(isHovered);
+            CHECK(sample(inoutButton, isHovered, true) != sample(inoutButton, isHovered, false));
+        }
+        inoutButton.setEnabled(false);
+        CHECK(sample(inoutButton, false, true) == sample(inoutButton, false, false));
+        inoutButton.setEnabled(true);
+    };
+    for (const bool isOn : {false, true})
+    {
+        for (const char* role : {"", "primary", "segment", "ghost"})
+        {
+            QPushButton button(QStringLiteral("Label"));
+            checkHeld(button, QString::fromLatin1(role), isOn);
+        }
+        for (const char* role : {"", "toggle"})
+        {
+            QToolButton button;
+            checkHeld(button, QString::fromLatin1(role), isOn);
+        }
+    }
+    QPushButton primary(QStringLiteral("Save"));
+    primary.resize(BUTTON_SIZE);
+    primary.setProperty("visualRole", QStringLiteral("primary"));
+    CHECK(sample(primary, true, true) == GetThemeQColour(design::ThemeColour::AccentPrimaryActive));
+    QApplication::setPalette(originalPalette);
+    if (hasPreviousContrast == true)
+    {
+        qputenv(HIGH_CONTRAST_VARIABLE, previousContrast);
+    }
+    else
+    {
+        qunsetenv(HIGH_CONTRAST_VARIABLE);
     }
 }
 

@@ -3,6 +3,9 @@
 #include "internal/code_editor.h"
 #include "internal/code_reference_assistance.h"
 #include "internal/editor_file_write.h"
+#include "internal/editor_icons.h"
+#include "internal/flow_layout.h"
+#include "internal/inspector_section.h"
 #include "internal/item_selection.h"
 #include "internal/luau_script_references.h"
 #include "internal/play_capture_panel.h"
@@ -93,7 +96,8 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     Assets_ = new QComboBox(this);
     Assets_->setObjectName(QStringLiteral("scriptAssets"));
     layout->addWidget(Assets_);
-    auto* actions = new QHBoxLayout;
+    FlowLayout* actions = new FlowLayout(nullptr, design::SPACING_SMALL);
+    actions->SetKeepsNaturalWidths(true);
     auto button = [this, actions](const QString& text, auto callback) {
         auto* value = new QPushButton(text, this);
         actions->addWidget(value);
@@ -199,8 +203,15 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     mShowGeneratedSource = new QPushButton(QStringLiteral("Show Generated Luau"), this);
     layout->addWidget(mShowGeneratedSource, 0, Qt::AlignLeft);
     connect(mShowGeneratedSource, &QPushButton::clicked, this, &ScriptWorkspace::showGeneratedSource);
-    auto* debugActions = new QHBoxLayout;
-    layout->addLayout(debugActions);
+    mDebugger = new InspectorSection(QStringLiteral("Debugger and Play Capture"), {}, this);
+    mDebugger->setObjectName(QStringLiteral("scriptDebuggerSection"));
+    mDebugger->SetIcon(EditorIcon::Debug);
+    mDebugger->SetCollapsed(true);
+    layout->addWidget(mDebugger);
+    QVBoxLayout* debugLayout = new QVBoxLayout(&mDebugger->GetFields());
+    debugLayout->setContentsMargins(0, 0, 0, 0);
+    QHBoxLayout* debugActions = new QHBoxLayout;
+    debugLayout->addLayout(debugActions);
     auto control = [this](QHBoxLayout* row, const std::pair<QString, QString>& spec) {
         const auto& [name, action] = spec;
         auto* value = new QPushButton(name, this);
@@ -213,6 +224,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     control(debugActions, {QStringLiteral("Inspect"), QStringLiteral("inspect")});
     Amount_ = new QSpinBox(this);
     Amount_->setRange(1, 10);
+    Amount_->setAccessibleName(QStringLiteral("Interaction amount"));
     debugActions->addWidget(Amount_);
     control(debugActions, {QStringLiteral("Interact"), QStringLiteral("interact")});
     Break_ = new QPushButton(QStringLiteral("Set breakpoint"), this);
@@ -222,7 +234,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     debugActions->addWidget(ClearBreak_);
     connect(ClearBreak_, &QPushButton::clicked, this, [this]() { Breakpoint(false); });
     auto* steps = new QHBoxLayout;
-    layout->addLayout(steps);
+    debugLayout->addLayout(steps);
     for (const auto& pair : {std::pair{QStringLiteral("Continue"), QStringLiteral("continue")},
                              std::pair{QStringLiteral("Into"), QStringLiteral("into")},
                              std::pair{QStringLiteral("Over"), QStringLiteral("over")},
@@ -243,7 +255,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         "Luau supports line and node breakpoints. Conditions, hit counts and logpoints are unavailable."));
     mPlayCapture = new PlayCapturePanel(*Controller_, this);
     mPlayCapture->setObjectName(QStringLiteral("playCapture"));
-    layout->addWidget(mPlayCapture);
+    debugLayout->addWidget(mPlayCapture);
     mDebugInspection = new DebugInspection(this);
     mDebugInspection->setObjectName(QStringLiteral("scriptDebug"));
     mDebugInspection->BindStackShortcut(*Text_);
@@ -267,7 +279,7 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
         toggleSourceBreakpoint(Text_->textCursor().blockNumber() + 1);
     });
     connect(Text_, &CodeEditor::BreakpointLineRequested, this, &ScriptWorkspace::toggleSourceBreakpoint);
-    layout->addWidget(mDebugInspection);
+    debugLayout->addWidget(mDebugInspection);
     Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), this);
     Status_->setWordWrap(true);
     layout->addWidget(Status_);
@@ -796,6 +808,7 @@ void ScriptWorkspace::applyScriptAvailability()
     // The actions that need a script. Cook and Build / Reload add their own rules after this.
     for (QPushButton* control : mScriptControls)
     {
+        control->setVisible(hasScript);
         control->setEnabled(hasScript);
         control->setToolTip(tooltip);
     }
@@ -819,6 +832,18 @@ void ScriptWorkspace::applyScriptAvailability()
     Amount_->setToolTip(tooltip);
     mDebugInspection->setEnabled(hasScript);
     mDebugInspection->setToolTip(tooltip);
+    LanguageTools_->setVisible(hasScript == true && Graph_ == false);
+    mDebugger->setVisible(hasScript);
+    // Reveal controls on entry to Play or a new stop. Refreshing a draft respects a manual collapse.
+    const PlaySnapshot& play = Controller_->PlayState();
+    const bool isPlaying = hasScript == true && (play.Phase == PlayPhase::Running || play.Phase == PlayPhase::Paused);
+    const bool isPaused = isPlaying == true && play.ScriptPaused == true;
+    if ((isPlaying == true && mWasPlaying == false) || (isPaused == true && mWasScriptPaused == false))
+    {
+        mDebugger->SetCollapsed(false);
+    }
+    mWasPlaying = isPlaying;
+    mWasScriptPaused = isPaused;
     LanguageTools_->setToolTip(tooltip);
     LanguageTools_->setEnabled(hasScript == true && Graph_ == false && CodeFormatter::IsAvailable() == true);
 }
@@ -1292,9 +1317,10 @@ void ScriptWorkspace::Refresh()
     ClearBreak_->setEnabled(Break_->isEnabled());
     mRunToCursor->setEnabled(Break_->isEnabled() == true && Graph_ == false && play.ScriptPaused == true &&
                              mTemporaryBreakpointPath.isEmpty() == true);
-    mShowGeneratedSource->setVisible(Graph_ == true);
+    mShowGeneratedSource->setVisible(Graph_ == true && Path_.isEmpty() == false);
     mShowGeneratedSource->setEnabled(Graph_ == true && Path_.isEmpty() == false);
     mStepOverNode->setVisible(Graph_ == true);
+    mRunToCursor->setVisible(Graph_ == false);
     mPlayCapture->SetContext(
     {
         .Root = Root_,
@@ -1312,7 +1338,8 @@ void ScriptWorkspace::Refresh()
     ClearBreak_->setEnabled(false);
 #endif
     Status_->setText(
-        Dirty_ ? QStringLiteral("Unsaved asset draft; save before cooking.")
+        Path_.isEmpty() == true ? QString()
+        : Dirty_ == true        ? QStringLiteral("Unsaved asset draft. Save before cooking.")
         : MapsMatch() == false
             ? QStringLiteral("Source maps are stale; cook, then build/reload before setting breakpoints.")
         : play.IsPausedInScript() == true

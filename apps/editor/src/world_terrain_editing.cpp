@@ -2277,9 +2277,10 @@ void WorldWorkspace::commitTerrainDraft()
     const bool shouldReplaceHeightmap = previousRows.isEmpty() == false && previousRows != nextRows;
     const qsizetype discardedWater = isStroke == true ? 0 : panel.Water->CountDiscardedEntries();
     const qsizetype discardedRoutes = isStroke == true ? 0 : panel.Routes->CountDiscardedEntries();
-    if (panel.RemovedStrokes != 0 || panel.RemovedWater != 0 || panel.RemovedLandforms != 0 ||
-        panel.RemovedRoutes != 0 || panel.RemovedFoliage != 0 || discardedWater != 0 || discardedRoutes != 0 ||
-        shouldReplaceHeightmap == true)
+    const QString removedSettlements = DescribeRemovedSettlements(panel.GetCommittedRecipe(), panel.ReadyRecipe);
+    if (removedSettlements.isEmpty() == false || panel.RemovedStrokes != 0 || panel.RemovedWater != 0 ||
+        panel.RemovedLandforms != 0 || panel.RemovedRoutes != 0 || panel.RemovedFoliage != 0 || discardedWater != 0 ||
+        discardedRoutes != 0 || shouldReplaceHeightmap == true)
     {
         const uint64 sequence = panel.Sequence;
         QString message;
@@ -2331,6 +2332,12 @@ void WorldWorkspace::commitTerrainDraft()
                                       "protected areas planned on this terrain.")
                            .arg(discardedRoutes);
         }
+        if (removedSettlements.isEmpty() == false)
+        {
+            message +=
+                (message.isEmpty() == true ? QString{} : QStringLiteral(" ")) +
+                QStringLiteral("Applying removes settlement plans and all parcel pins at %1.").arg(removedSettlements);
+        }
         if (shouldReplaceHeightmap == true)
         {
             if (message.isEmpty() == false)
@@ -2346,6 +2353,7 @@ void WorldWorkspace::commitTerrainDraft()
                                  message,
                                  QMessageBox::Cancel,
                                  this);
+        confirmation.setTextFormat(Qt::PlainText);
         QPushButton* apply = confirmation.addButton(QStringLiteral("Remove and apply"), QMessageBox::AcceptRole);
         confirmation.setDefaultButton(QMessageBox::Cancel);
         confirmation.exec();
@@ -2651,6 +2659,14 @@ void WorldWorkspace::applyTerrainInteraction()
     if (foliageTarget.isEmpty() == false)
     {
         labels.append(foliageTarget);
+    }
+    if (panel.IsOpen == true && panel.IsComparing == false && panel.HasConflict == false)
+    {
+        const QString settlement = panel.Routes->DescribeSettlement();
+        if (settlement.isEmpty() == false)
+        {
+            labels.append(settlement);
+        }
     }
     viewport.SetTerrainLabel(labels.join(QStringLiteral(" · ")));
     ViewportObjectInteraction& interaction = viewport.GetObjectInteraction();

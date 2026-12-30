@@ -1,0 +1,11 @@
+static const uint32 OPAQUE = 0xff000000;
+static const uint32 GRAY = 0x00010101;
+
+StructuredBuffer<uint32> intensity;
+RWStructuredBuffer<uint32> image;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 threadId : DispatchThreadId)
+{
+    image[threadId.x] = OPAQUE | (intensity[threadId.x] * GRAY);
+}

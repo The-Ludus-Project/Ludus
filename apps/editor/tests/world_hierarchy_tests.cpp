@@ -514,6 +514,11 @@ TEST_CASE("The World hierarchy reads at every window size with a dressed trail W
     CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     entities.clearSelection();
     shelfGroupOrNull->setExpanded(false);
+    // Select All takes the rows the list shows: a closed group's members stay out of it.
+    entities.selectAll();
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT - TRAIL_NAMES[0].Count);
+    CHECK(shelfGroupOrNull->isExpanded() == false);
+    entities.clearSelection();
     CaptureHierarchy(captures, QStringLiteral("trail-hierarchy-grouped"), workspace);
     // Selecting a member of a closed group opens it.
     REQUIRE(workspace.SelectEntity(
@@ -557,10 +562,20 @@ TEST_CASE("The World hierarchy reads at every window size with a dressed trail W
     CHECK(frameButtonOrNull->defaultAction() == frameOrNull);
     CHECK(frameButtonOrNull->toolTip().contains(QStringLiteral("(F)")) == true);
     Capture(captures, QStringLiteral("trail-context-menu"), *menuOrNull);
+    // Selecting everything is offered in the menu with its key, and takes the same rows as the list's own key.
+    QAction* selectAllOrNull = workspace.findChild<QAction*>(QStringLiteral("worldSelectAll"));
+    REQUIRE(selectAllOrNull != nullptr);
+    CHECK(menuOrNull->actions().contains(selectAllOrNull) == true);
+    CHECK(selectAllOrNull->isEnabled() == true);
+    CHECK(selectAllOrNull->shortcut() == QKeySequence(QKeySequence::SelectAll));
     menuOrNull->close();
-    entities.selectAll();
+    selectAllOrNull->trigger();
     QApplication::processEvents();
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     CHECK(frameOrNull->isEnabled() == false);
+    entities.clearSelection();
+    QTest::keySequence(&entities, QKeySequence(QKeySequence::SelectAll));
+    CHECK(entities.selectedItems().size() == TRAIL_ENTITY_COUNT);
     QApplication::setPalette(original);
     GetEditorStyleOrNull()->Refresh();
     workspace.StopPreview();
@@ -636,4 +651,112 @@ TEST_CASE("The World hierarchy shows an empty World and a large nested one", "[e
     GetEditorStyleOrNull()->Refresh();
     world.Workspace.StopPreview();
     world.Workspace.close();
+}
+
+TEST_CASE("Searching a project tag lists and selects the entities that carry it",
+          "[editor][world][world-query][hierarchy]")
+{
+    const QString captures = qEnvironmentVariable("LUDUS_EDITOR_LAYOUT_CAPTURE");
+    InstallEditorStyle();
+    const QString tag = QStringLiteral("Optics.KnifeEdge");
+    const QString attachTag = QStringLiteral("worldAttach:") + tag;
+    const QStringList blades = {QStringLiteral("Blade left"), QStringLiteral("Blade right")};
+
+    // A Transform-only hinge parents two cubes, so matches have an ancestor that does not match.
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset(QStringLiteral("world.schema.json"), schema, error) == true);
+    WorldDocument document;
+    REQUIRE(document.LoadSchema(schema, error) == true);
+    REQUIRE(document.New(error) == true);
+    QString rig;
+    REQUIRE(document.CreateEntity(ludus::platform::GetSystemEntropySource(), error, QStringLiteral("Rig"), rig) ==
+            true);
+    REQUIRE(document.Attach(rig, error, QStringLiteral("transform")) == true);
+    for (const QString& name : blades)
+    {
+        QString id;
+        REQUIRE(
+            CreateWorldObject(document, ludus::platform::GetSystemEntropySource(), QStringLiteral("Cube"), id, error) ==
+            true);
+        QJsonObject components = document.Entity(id).value(QStringLiteral("components")).toObject();
+        components.insert(WORLD_TRANSFORM_PARENT, QJsonObject{{QStringLiteral("entity"), rig}});
+        const bool isParented = document.Edit(id, components, name, error);
+        INFO(error.toStdString());
+        REQUIRE(isParented == true);
+    }
+
+    OpenedWorld world;
+    OpenWorld(world, document.Encode(), QStringLiteral("optics.world.json"));
+    WorldWorkspace& workspace = world.Workspace;
+    QTreeWidget& entities = *world.EntitiesOrNull;
+    REQUIRE(workspace.CreateProjectTag(tag, error) == true);
+    workspace.resize(WINDOW_SIZES[1].Width, WINDOW_SIZES[1].Height);
+    workspace.show();
+    REQUIRE(QTest::qWaitForWindowExposed(&workspace) == true);
+    const QLabel* countOrNull = workspace.findChild<QLabel*>(QStringLiteral("worldEntityCount"));
+    REQUIRE(countOrNull != nullptr);
+    CHECK(world.SearchOrNull->toolTip().contains(QStringLiteral("project tag")) == true);
+    const auto listSelectedNames = [&entities]() {
+        QStringList names;
+        for (const QTreeWidgetItem* item : entities.selectedItems())
+        {
+            names.append(item->text(WORLD_ENTITY_NAME_COLUMN));
+        }
+        names.sort();
+        return names;
+    };
+
+    // A defined tag that nothing carries matches nothing.
+    world.SearchOrNull->setText(tag);
+    CHECK(countOrNull->text() == QStringLiteral("0 of 3"));
+    world.SearchOrNull->setText(QStringLiteral("blade"));
+    entities.selectAll();
+    REQUIRE(listSelectedNames() == blades);
+    TriggerAction(workspace, attachTag);
+
+    // The whole ID and any part of it match in any case; the parent is shown for context and stays unselected.
+    for (const QString& query : {tag, tag.toUpper(), QStringLiteral("optics."), QStringLiteral(" knifeedge ")})
+    {
+        INFO(query.toStdString());
+        world.SearchOrNull->setText(query);
+        CHECK(countOrNull->text() == QStringLiteral("2 of 3"));
+        CHECK(CountShownEntityRows(entities) == 3);
+        entities.clearSelection();
+        entities.selectAll();
+        CHECK(listSelectedNames() == blades);
+    }
+    world.SearchOrNull->setText(tag);
+    CaptureHierarchy(captures, QStringLiteral("tag-hierarchy-search"), workspace);
+    const QString tagLine = QStringLiteral("\nTags: ") + tag + QLatin1Char('\n');
+    const QTreeWidgetItem* bladeOrNull = FindRowOrNull(entities, blades.front());
+    const QTreeWidgetItem* rigOrNull = FindRowOrNull(entities, QStringLiteral("Rig"));
+    REQUIRE(bladeOrNull != nullptr);
+    REQUIRE(rigOrNull != nullptr);
+    CHECK(bladeOrNull->toolTip(WORLD_ENTITY_NAME_COLUMN).contains(tagLine) == true);
+    CHECK(rigOrNull->toolTip(WORLD_ENTITY_NAME_COLUMN).contains(QStringLiteral("Tags:")) == false);
+
+    // Membership changes reach the active search through Undo, Redo and removing the tag.
+    workspace.Undo();
+    CHECK(countOrNull->text() == QStringLiteral("0 of 3"));
+    workspace.Redo();
+    CHECK(countOrNull->text() == QStringLiteral("2 of 3"));
+    bladeOrNull = FindRowOrNull(entities, blades.front());
+    REQUIRE(bladeOrNull != nullptr);
+    REQUIRE(workspace.SelectEntity(bladeOrNull->data(WORLD_ENTITY_NAME_COLUMN, Qt::UserRole).toString()) == true);
+    CHECK(world.SearchOrNull->text() == tag);
+    TriggerAction(workspace, QStringLiteral("worldDetach:") + tag);
+    CHECK(countOrNull->text() == QStringLiteral("1 of 3"));
+    CHECK(listSelectedNames().contains(blades.front()) == false);
+    workspace.Undo();
+    CHECK(countOrNull->text() == QStringLiteral("2 of 3"));
+
+    // Built-in components stay out of the search, so their IDs match only names that hold them.
+    for (const QString& component : {QStringLiteral("transform"), WORLD_TRANSFORM_PARENT.toString()})
+    {
+        world.SearchOrNull->setText(component);
+        CHECK(countOrNull->text() == QStringLiteral("0 of 3"));
+    }
+    workspace.StopPreview();
+    workspace.close();
 }

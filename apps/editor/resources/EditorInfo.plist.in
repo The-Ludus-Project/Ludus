@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>${MACOSX_BUNDLE_COPYRIGHT}</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Receive pose updates from the iPad you approve for the Virtual Camera.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Copy your current coordinates into the World editor when you choose Use my location.</string>
 </dict>

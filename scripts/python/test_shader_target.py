@@ -349,6 +349,19 @@ class TargetExportTests(unittest.TestCase):
         self.assertIn(REPAIR_MESSAGE, raised.exception.message)
         self.assertFalse(self.output.exists())
 
+    def test_assembly_report_identifies_the_binary_even_with_an_older_helper(self):
+        manifest = build.new_build_sources(graph.new_workspace(self.root / 'vulkan'), profiles=('spirv',))
+        binary = spirv_module((OP_CAPABILITY, 1), (OP_RETURN,))
+        digest = hashlib.sha256(binary).hexdigest()
+        assembly = 'OpCapability Shader\nOpReturn'
+        (self.root / 'artifact.lines.spvasm').write_text(assembly)
+        with patch.object(build, 'compile_program', return_value=(self.root, {'sha256': digest})):
+            result = export_target(manifest, self.output, self.source, helper=self.root, compiler='slangc',
+                                   target='spirv', validator='spirv-val')
+        self.assertEqual(assembly, result['text'])
+        self.assertEqual(digest, result['artifact_sha256'])
+        self.assertIsNone(result['compiler_options'])
+
 
 @unittest.skipUnless(os.environ.get('LUDUS_RG1_HELPER') and os.environ.get('LUDUS_RG1_SLANG'),
                      'set LUDUS_RG1_HELPER and LUDUS_RG1_SLANG for real target code export')
@@ -463,6 +476,25 @@ class MappedTargetCompileAcceptance(unittest.TestCase):
         file, line = result['lines'][instruction]
         self.assertEqual((self.source, number), (result['files'][file]['file'], line))
 
+    def test_report_distinguishes_unused_header_revisions_with_identical_metal(self):
+        shader = self.manifest.parent / self.source
+        shader.write_text('#include "unused.slang"\n' + shader.read_text())
+        self.source = 'main_shaders/unused.slang'
+        header = self.manifest.parent / self.source
+        results = []
+        for scale in ('0.5', '0.25'):
+            header.write_bytes(f'float Scale(float value) {{ return value * {scale}; }}\r\n'.encode())
+            report = self.compile_target('metal', '--context', 'Color')
+            self.assertNotIn(self.source, [item['file'] for item in report['files']])
+            self.assertEqual(self.source, report['source'])
+            self.assertEqual(hashlib.sha256(header.read_bytes()).hexdigest(), report['source_sha256'])
+            self.assertEqual({'optimization': 'default', 'debug_information': 'none'}, report['compiler_options'])
+            results.append(report)
+        first, second = results
+        self.assertNotEqual(first['source_sha256'], second['source_sha256'])
+        self.assertEqual(first['text'], second['text'])
+        self.assertEqual(first['artifact_sha256'], second['artifact_sha256'])
+
     @unittest.skipUnless(os.environ.get('LUDUS_RG1_CROSS'), 'set LUDUS_RG1_CROSS for real GLSL ES translation')
     def test_glsl_shows_the_exact_build_text_and_maps_the_return(self):
         cross = os.environ['LUDUS_RG1_CROSS']
@@ -482,6 +514,7 @@ class MappedTargetCompileAcceptance(unittest.TestCase):
         artifact, stage = build.compile_program(programs['Color'], schemas, closures['Color'], snapshot,
                                                self.root / 'normal', self.helper, tools, 'glsl', None)
         self.assertEqual((artifact / stage['artifact']).read_text(), result['text'])
+        self.assertEqual(hashlib.sha256((artifact / stage['artifact']).read_bytes()).hexdigest(), result['artifact_sha256'])
 
     def test_dxil_maps_the_return_to_the_build_instructions(self):
         directory = pinned_dxc(self)
@@ -629,6 +662,9 @@ class LuslTargetCompileAcceptance(unittest.TestCase):
         self.assertIn('return float4(', color['text'])
         self.assertIn('discard_fragment()', depth['text'])
         for result in (color, depth):
+            self.assertEqual(source, result['source'])
+            self.assertEqual(hashlib.sha256((self.manifest.parent / source).read_bytes()).hexdigest(),
+                             result['source_sha256'])
             self.assertEqual(['Color', 'Depth'], [item['id'] for item in result['contexts']])
             self.assertIn(3, self.mapped(result, source))
             mapped_statements = [text for text, entry in zip(result['text'].split('\n'), result['lines'])

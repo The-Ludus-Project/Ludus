@@ -66,6 +66,13 @@ public:
     /// Show stage for the given World and spawn; Hidden hides the notice. The busy indicator shows until
     /// Controllable, and the button reads **Cancel** before it and **Stop** from then on.
     void ShowStage(PlayProgressStage stage, const QString& world, const QString& spawn, bool isInViewport);
+    /// Show or hide **Playing unsaved edits** beside the session status while an unsaved World snapshot runs.
+    void SetUnsavedEdits(bool isUnsaved);
+    /// Whether **Playing unsaved edits** is currently shown on the notice.
+    [[nodiscard]] bool IsShowingUnsavedEdits() const noexcept;
+    /// Show whether a **Play With Latest Edits** replacement is being prepared while the accepted session keeps
+    /// running.
+    void SetReplacementBusy(bool isBusy);
     /// Show note under the stage, such as what Engine Raster leaves out of the World; empty hides it.
     void SetNote(const QString& note);
     [[nodiscard]] QString BeginSessionControls(bool hasSky, bool hasClimate = false);
@@ -80,15 +87,24 @@ public:
 Q_SIGNALS:
     /// The author chose Cancel or Stop on the notice.
     void StopRequested();
+    /// The author chose Restart to replay the same accepted snapshot.
+    void RestartRequested();
+    /// The author chose Play With Latest Edits to prepare a replacement snapshot.
+    void PlayWithLatestRequested();
     /// The notice finished updating, including dismissal on cancellation, failure or Stop.
     void StageShown(PlayProgressStage stage, bool isInViewport);
 
 private:
     QLabel* mText;
+    QLabel* mUnsavedBadge;
     QLabel* mNote;
     QProgressBar* mBusy;
+    QPushButton* mRestart;
+    QPushButton* mPlayLatest;
     QPushButton* mStop;
     PlaySkyControls* mSkyControls;
     PlayProgressStage mStage = PlayProgressStage::Hidden;
+    bool mIsUnsaved = false;
+    bool mIsReplacementBusy = false;
 };
 } // namespace ludus::editor

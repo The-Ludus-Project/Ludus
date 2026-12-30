@@ -1,0 +1,492 @@
+# Virtual Camera
+
+**VC0 replay and VC1 Mac tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
+· [Delivery roadmap](#delivery-roadmap)
+
+An operator crouches behind a wall in the open World, rises to frame a
+character and pulls focus as the character walks away. A director watches
+on another screen. The level artist can still orbit the scene in the Editor
+and see the moving camera and its frustum. After the shot, the operator can
+edit the move in Sequencer and render it again.
+
+The physical device measures motion. The virtual camera has a position,
+orientation and lens in the World. Its image comes from the World renderer.
+This is a single camera view. Headset stereo and late updates belong to the
+[XR design boundary](camera-systems.md#renderer-views-projection-and-history).
+Compositing the room into the shot is outside this proposal.
+
+## Replay a tracked shot
+
+Open the World you want to film in the native Editor. Wait for the project
+graph to draw, frame the subject, then choose **View → Virtual Camera replay…** (on Mac, **View → Virtual Camera…**)
+in the World viewport. In the separate window the camera travels 1.5 metres
+right, returns through centre, moves left and returns home in eight seconds.
+It pans towards the subject by up to 0.25 radians. At one World unit per
+metre, a subject six units ahead should stay near the middle of the shot.
+
+Orbit the main view to see the moving frustum. Its edges correspond to
+the last image displayed in the monitor. Changes applied to the World
+appear in the shot without saving. **Restart from current view** (**Switch to replay from current view** on Mac) copies the
+current framing and lens. Closing the monitor removes the overlay. No camera
+entity, undo entry, player movement or recording is created.
+
+The monitor requests a 640 × 360 raster output on the World device and fits
+the resolved extent inside its window. It owns a private graph and camera
+history. The GUI timer services one outstanding frame at a time. On each new
+submission it samples elapsed monotonic time immediately before view
+extraction. Slow readback skips intermediate poses. Playback speed stays
+constant. A failed replacement keeps the last image and reports the failure.
+Changing Worlds or stopping the device retires the session.
+
+![World frustum and camera view at zero and two seconds](../assets/editor/virtual-camera-replay.png)
+
+The software renderer shows the same replay at the start and two seconds
+later. The left column shows the frustum in a fixed overview. The right
+column shows the shot extracted from that pose. The Editor monitor uses
+the project’s GPU raster graph.
+
+### Check the live replay
+
+These two views come from one World Demo session on an Apple M5 running
+Metal. After the monitor started updating, the test moved the World view
+back and to the side. The yellow frustum points at the board. The monitor
+kept its own head-on view of the red square and the green bar.
+
+![World viewport showing the replay frustum beside the board](../assets/editor/virtual-camera-world.png)
+
+![Virtual Camera monitor showing the board from the tracked pose](../assets/editor/virtual-camera-monitor.png)
+
+To repeat the capture on macOS, build `ludus_editor_tests` with World Demo
+and Editor render preview enabled. Run from the checkout in a desktop session.
+
+```sh
+mkdir -p out/replay
+QT_QPA_PLATFORM=cocoa LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE="$PWD/out/replay" \
+  out/build/macos-clang-development/apps/editor/ludus_editor_tests '[virtual-camera]'
+```
+
+Inspect `world.png` and `camera.png` together. The test checks all 12 frustum
+edges and verifies that closing the monitor removes the outline. For an
+offscreen Qt run, leave the capture variable unset. That platform can check
+the changing monitor image but disables the interactive World overlay.
+
+### Use the installed camera library
+
+Link `Ludus::GameplayCamera` and include
+`<ludus/gameplay/camera/tracking.hpp>`. Copy the starting `CameraSample` into
+`TrackingBinding::Start`, choose a separate nonzero output and identify the
+World. Call `TrackedCamera::Start` with the calibration sample, then
+`Submit` each later sample in order. Call `Present` after simulation
+interpolation with a `TrackingPresentation` containing the selected World ID and monotonic
+time in microseconds.
+Use the returned sample for the dedicated view only. The
+[installed consumer](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/tracking.cpp)
+uses the same `MakeTrackingReplaySample` source as the Editor.
+
+- Submit from one owner thread. The queue holds 16 unread poses plus the
+  most recent past pose. Overflow rejects the newest input. Keep sequence
+  numbers and capture times strictly increasing within a generation.
+- Use metres, +Y up and −Z forward. Keep each mount and relative translation
+  component within 10,000 metres. Only local offsets narrow to float32.
+  Subtract the render origin from the float64 World position at extraction.
+- Positions interpolate linearly and orientations take the shortest arc.
+  The age bound is 100 ms. Call `LoseTracking` on a quality loss. A stale
+  presentation also freezes the shot. Use `GetView` while held, then
+  `Resume` with a fresh sample to rebase at that shot. Use a new generation
+  and `Start` for a replacement session.
+- The camera tests allow 0.00001 World units of position error and 0.00001
+  absolute quaternion dot-product error for calibrated motion. The synthetic
+  trace must match exactly at shared timestamps at 25 and 100 Hz, including
+  the return to the start.
+
+## Drive the Mac view from an iPad
+
+Use an ARKit world-tracking iPad running iPadOS 17 or later and a Mac with
+the [native Editor prerequisites](../wiki/getting-started/install.md) and
+full Xcode with the iOS SDK. Both devices need the same local IPv4 network
+with peer traffic allowed. The Mac draws the shot. The iPad sends motion
+only. No viewer, video stream or recording is enabled in this version.
+
+### Build from a fresh checkout
+
+From the repository root, prepare the Editor with render preview, then
+generate the independent tracker project. Substitute a bundle identifier
+unique to your Apple development team.
+
+```sh
+./init.sh --cli macos-clang-development --preset-only --with-editor --with-tests --configure-editor-only
+./scripts/build macos-clang-development --target ludus_editor
+out/host-tools/venv/bin/cmake -S apps/pose_tracker -B out/tracker -G Xcode \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+  -DLUDUS_TRACKER_BUNDLE_ID=org.example.myteam.LudusTracker
+open out/tracker/LudusTracker.xcodeproj
+```
+
+In Xcode select **LudusTracker**, select your team under **Signing &
+Capabilities**, enable automatic signing and choose the physical iPad as
+the destination. Trust the Mac and enable Developer Mode on the test iPad
+if prompted. Run the app. Launch the Mac Editor with
+`./scripts/editor --preset macos-clang-development`.
+
+### Pair, calibrate and stop
+
+1. Open the desired World and frame a subject. To start from a particular
+   camera, look through it first. Choose **View → Virtual Camera…** in
+   the World viewport. **Pair iPad** switches from the moving replay to
+   a dedicated **Session Camera** at the current view. Authored cameras
+   remain unchanged. Only the paired iPad can drive this output.
+2. Allow Local Network access and incoming connections on the Mac. On iPad
+   enter the Mac’s LAN address and port together, for example
+   `192.168.1.8:51000`, and the one-use key shown below them. Keep the key
+   private. Tap **Pair with Mac**, allow Local Network access, then check
+   the requesting address on the Mac and choose **Approve**. If the offer
+   expires or a key is rejected, use **Pair iPad** again. Check firewall
+   and local network settings if the connection fails.
+3. On iPad check the Mac address, port and camera. Choose **Start sharing
+   pose** and allow Camera access. If refused, use **Open Settings**,
+   allow Camera and pair again. Images and maps stay on the iPad. When
+   tracking is ready, hold the device steady and choose **Calibrate from
+   current view** on the Mac. Move right, up and forward, then pan, tilt
+   and roll. One metre moves one World unit. Orbit the primary view to see
+   the frustum. An applied edit appears without saving.
+4. If the shot holds, uncover the camera and move slowly in a well-lit
+   space. **Reset tracking** on iPad starts a new origin. After tracking
+   recovers choose **Resume here** on the Mac to keep the last displayed
+   framing. **Calibrate from current view** instead takes the observer’s
+   framing. On disconnect, pair again and resume. Replacing the World
+   closes the monitor and requires a new selection.
+5. **Stop sharing** on iPad cancels locally even when disconnected.
+   Check for **Sharing stopped** before handing over the device. Leaving
+   the app during sharing also stops it. **Revoke**, switching to replay
+   or closing the monitor ends the Mac grant. A fresh key, Mac approval
+   and local Start are required to share again.
+
+| Sharing pose | Sharing stopped |
+| --- | --- |
+| ![Active sharing, Mac address, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state with an empty key and no active recipient](../assets/editor/virtual-camera-stopped.png) |
+
+These iPad Simulator layouts use synthetic state. Check that the recipient
+and **Stop sharing** appear together and that the stopped screen requires
+a fresh key. Physical tracking and the operator trial require a real iPad.
+
+### Check tracking and latency
+
+The one-writer listener uses Network.framework TLS with a random 128-bit
+pre-shared key. The offer expires after two minutes and the listener closes
+after authentication. Protocol v1 fixes the pose-only role and camera.
+Each length-prefixed JSON record is limited to 768 bytes. The Mac requests
+one pose at a time and waits at least 16 ms between replies and new requests.
+The iPad samples its latest AR frame only when asked. Silence expires the
+active link after three seconds on the host. No old link or pose queue
+survives Stop.
+
+The Mac maps the iPad send time to the midpoint of its request and reply,
+then subtracts the device’s frame age. Half the round trip bounds the clock
+error. Tracking holds above 25 ms uncertainty or 100 ms worst-case age.
+The monitor reports the distance and angle from the last calibration and
+the median and 95th percentile age at the last 300 tracked view extractions.
+A rebase starts a new measurement window.
+
+### Check the Mac tracker connection
+
+Run the [replay capture](#check-the-live-replay) with
+`LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
+sender over TLS. The test applies an unsaved edit, checks the moving view
+and frustum, undoes the edit and replaces the World. Run
+`out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
+for admission, refusal, expiry, malformed input, revoke and Stop cases.
+
+These views show the TLS loopback test on an Apple M5 running Metal.
+The test opens `room.world.json` directly, moves the player start to
+X = −3 and applies the change without saving. Look for the yellow frustum
+in the World overview and the yellow square to the left of the red square
+in the independent monitor. The age and displacement readouts describe
+synthetic motion on this Mac. They cannot establish physical tracking
+accuracy or motion-to-display latency.
+
+![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
+
+![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
+
+### Measure a physical run
+
+Use the following VC1 acceptance targets for a physical run. These are
+budgets awaiting device measurements.
+
+- Use synthetic names and an applied unsaved edit in a non-starting World.
+  Mark the iPad position and orientation. Slide 0.50 m right and return
+  ten times. Aim for at most 0.03 m travel error and 0.02 m and 2° drift
+  on return. Check the other five axes, occlusion, reset, suspension,
+  reconnect and World replacement. Capture the frustum and shot together.
+- Target sample age p50/p95 of 35/75 ms. Film the physical mark and Mac
+  monitor together at 120 fps or faster for at least 30 direction changes.
+  Divide the frame count between physical and displayed response by the
+  recording rate. Target motion-to-display p50/p95 of 100/180 ms. Report
+  both distributions, hardware, OS, revision, graph, network, resolution,
+  refresh rate, holds and discards. Never publish a pairing key.
+- Stop once while connected and once with the Mac unreachable. Move the
+  iPad, restore the network and suspend and resume the app. Verify that the
+  old session cannot send motion, even after host requests. Start a new
+  session and check that **Resume here** preserves framing. The
+  [first-time operator trial](https://github.com/The-Ludus-Project/Ludus/issues/4736)
+  checks whether someone unfamiliar with the UI can identify the recipient
+  and stop sharing unaided.
+
+## Operate a shot
+
+The following workflow extends the iPad prototype into the planned live-device phases.
+
+1. Open a World and frame the starting shot. Choose **Virtual Camera**, create
+   a session camera from the current view or bind an existing camera, and
+   select **Host** or **On device** rendering.
+2. Pair a tracker and choose where to watch. The first prototype uses an iPad
+   and the Mac monitor. The next adds a viewfinder on that same iPad. A
+   separate viewer can then join with display-only access.
+3. Hold the tracker comfortably, face the intended forward direction and
+   choose **Calibrate**. The starting image stays still. Step left to reveal
+   the side of the subject or tilt up to see above it. The Editor shows the
+   camera name, frustum and focus distance outside the shot.
+4. At the edge of the room, hold **Clutch**, walk back and release. The shot
+   continues from the same framing. **Recenter** establishes a fresh origin
+   at the current shot. **Teleport** deliberately moves to a chosen World
+   pose and starts a cut.
+5. Choose **Record**, perform the shot, then **Stop**. Review the take and
+   either add it to a sequence or discard it. Ending the session releases
+   control and leaves the original camera and viewport intact.
+
+These controls are planned. Today's [Play on Device](playable-world-workflow.md#play-on-device)
+player renders a packaged revision, and [Sequencer](sequencer-cinematics.md)
+can already sample authored tracks. Neither operation establishes live tracking.
+
+## One camera, independent devices
+
+| Operator setup | Pose source | Renderer | Display |
+| --- | --- | --- | --- |
+| Desktop prototype | iPad | Mac | Separate Editor view |
+| Handheld viewfinder | iPad | Host | Same iPad |
+| Camera operator and director | Tracked phone or mounted tracker | Host | Separate tablet or attached monitor, optionally both |
+| Offline scouting | iPad | Same iPad using a cooked World | Same iPad |
+| Live local preview | Paired tracker | Device with a matching revision | Device display |
+
+A physical camera needs a pose provider. An ordinary video signal alone
+does not supply scale, position and orientation. A rigidly attached tracker
+also needs a measured transform to the lens. The monitor can be a plain
+display attached to the renderer or a paired client that decodes video.
+
+```text
+Tracker pose and quality ──> session owner ──> evaluated World camera
+Operator controls ───────────────┘               ├──> Sequencer take
+                                                ├──> host raster view ──> monitor or stream
+                                                └──> local raster view + compatible World
+```
+
+The branches show possible consumers. Choose one evaluation authority per
+camera. In a connected session the host owns the camera and grants one
+tracker the right to drive it. It publishes evaluated samples for local
+renderers. Offline, the player owns the session and evaluates local input
+directly. Switching authority requires a new session generation and an
+explicit handoff at the last accepted pose.
+
+### Bindings and presentation
+
+- The Editor or game owns the World binding and the lifetime of the session.
+  Give each camera a stable session identity, a World identity, an optional
+  authored binding and a logical output. Track device identity separately.
+  Replacing a tracker preserves the camera. Replacing the World invalidates
+  the binding and requires a new selection.
+- The camera is selectable in the World during the session. Keep its live
+  transform in a presentation override. Connecting, moving and disconnecting
+  leave authored transforms, undo history, player spawn and simulation aim
+  unchanged. Saving a camera or accepting a take is an explicit undoable edit.
+- A platform adapter supplies poses. A portable evaluator feeds the existing
+  [camera director](camera-systems.md) per logical view. Keep device SDKs,
+  codecs, networking and Editor UI outside GameplayCamera. Include a replay
+  adapter for tests and installed runtime consumers.
+- In the Editor viewport and player [presentation phase](frame-update.md#presentation-and-rendering),
+  sample against the monotonic presentation time after World interpolation
+  and before view extraction. Use the bounded frame delta for damping. Publish
+  one immutable result with the pose, resolved lens, shot aspect, camera ID,
+  revision, presentation time and cut marker. All viewers of one shot share
+  that result. Each rendered output owns its viewport and temporal history.
+- Draw from the selected project's current applied World, including unsaved
+  applied edits. Keep the primary viewport independent. Use the same World
+  coordinates across render-origin changes. For a [partitioned World](world-partition.md),
+  admit the view against the loading budget or report unavailable regions.
+  A camera must never move the player to force cells to load.
+
+## From tracking space to World space
+
+At the adapter boundary convert once to right-handed, +Y up, forward −Z,
+metres and monotonic capture time. Account for the provider's sensor axes,
+display orientation and the optional rigid mount. Rotating the monitor
+changes its image layout without rotating the shot.
+
+Let `C(t)` be the physical lens pose in tracking space, after applying the
+mount. At calibration save `C(0)` and the desired virtual `CameraToWorld`
+pose `A`. Using [column vectors](../decisions/0010-foundation-math-module.md#name-and-compose-coordinate-transforms),
+evaluate the relative rigid transform as follows.
+
+```text
+D(t) = inverse(C(0)) × C(t)
+CameraToWorld(t) = A × rigid(rotation(D(t)), translation(D(t)) × s)
+```
+
+Here `s` is World units per metre times the operator's motion multiplier.
+At calibration the result is exactly `A`. With one unit per metre and a
+10× multiplier, a 0.5 m step to camera right moves five units along the
+starting camera's right axis. A quarter turn remains a quarter turn.
+Apply scale only to displacement. Rebase at the current evaluated pose
+before changing scale or releasing the clutch.
+
+Apply optional axis locks in the calibrated frame, then stabilization, then
+an optional [collision constraint](camera-systems.md#physical-collision-and-target-visibility)
+before publication. Raw mode bypasses these adjustments. Calibrate and
+rebase from the final constrained pose. Reset filter and renderer history
+on cuts. A continuous rebase preserves framing. Bind focal length, aperture,
+focus distance and exposure to the [physical camera model](camera-systems.md#physical-camera-model).
+Keep the virtual lens independent of the tracking sensor. Identify effects
+the selected preview cannot draw.
+
+## Session and failure handling
+
+Pair on demand on the local network. Use an authenticated, encrypted
+transport and a short-lived pairing challenge with host approval. Ask for
+camera permission on the tracker only. Keep physical images and room maps
+on that device. Show active participants and allow immediate revocation.
+Use separate grants for pose, operator commands and viewing. A viewer
+cannot record, move a camera, change the project or invite another device.
+
+Use the bounded decoding and admission rules in [Networking](networking.md).
+Negotiate protocol version, roles, supported output formats and size limits
+before accepting samples. Send acknowledged control changes in order.
+Use a bounded queue for replaceable poses. Include session generation,
+camera ID, tracking-origin generation, increasing sequence number, capture
+timestamp, tracking quality and rigid pose. Reject expired grants, invalid
+lengths, non-finite or invalid transforms and old generations before use.
+
+Estimate clock offset with timestamp exchanges and track uncertainty.
+Map samples to the owner's monotonic clock. Interpolate position and
+shortest-arc orientation between valid samples when available. Otherwise
+hold the newest fresh pose. Never wait for the network on the render thread.
+Declare sample age, clock uncertainty, queue and participant limits in one
+session policy. Record discarded samples and transitions.
+
+| Event | Visible result and recovery |
+| --- | --- |
+| Permission denied or tracking unavailable | Keep the existing view. Offer permission settings or another tracker. |
+| Tracking lost, origin changed, clock unreliable or sample too old | Freeze the last accepted pose, mark tracking lost and mark a take gap. After valid input returns, offer **Resume here** to rebase. |
+| Operator holds clutch | Freeze the pose while continuing to observe tracking. Require valid tracking before release. |
+| Stream stalls | Mark the last frame stale. Tracking and recording continue. Resume from a current decodable frame. |
+| Tracker revoked or disconnected | Stop accepting input immediately. Pair a replacement and rebase. A departing viewer only releases that subscription. |
+| Session ends or World closes | Retire pending work by generation, stop subscriptions, offer to keep a recoverable take and release overrides. |
+
+## Render and deliver the view
+
+### Host rendering
+
+Render the dedicated raster output with the shot's aspect policy. Keep
+Editor chrome and gizmos out of the image. Fit the result inside each
+display and map touch through that same rectangle. Tag frames with session,
+camera, World revision, presentation sequence and source time. Reject stale
+frames after switching cameras.
+
+Feed an asynchronous encoder through a bounded set of GPU surfaces. Retain
+each surface until GPU and encoder completion. Drop superseded work before
+encoding when saturated. Isolate viewer queues and request a fresh decodable
+frame after loss. A slow display cannot stall the director's view or the
+Editor. WebRTC is a candidate for the media path. Select transport and
+codec after measuring latency, platform support and resource cost in VC2.
+
+### Device rendering
+
+VC4 uses the [Play on Device snapshot](playable-world-workflow.md#what-travels-with-the-demo).
+Show its pinned revision. The iPad can relaunch without a host and draw new
+views from tracked movement. Publishing a new package is explicit. Check
+the requested graph, mode, dependencies and target capabilities before
+replacing the last usable package. Offer host rendering when available if
+a graph cannot run locally. Require the operator to choose the switch.
+
+VC7 adds a connected mode. The host publishes a revision manifest and
+changed cooked dependencies. Stage and validate the complete candidate
+before swapping at a frame boundary. Associate live object transforms,
+lighting and evaluated camera samples with their revision and presentation
+time. Begin with rigid transforms and a light edit in a small resident
+World. Declare unsupported edits and request a new snapshot for them.
+On a missing update, show the last complete revision as stale and request
+resynchronization. Never combine frames, bindings or assets from different
+revisions. Compare framing at matched times across rendering modes. Shader
+capabilities and display transforms can differ.
+
+## Record a take
+
+Tap the evaluated output before encoding, including the accepted lens and
+effects settings. Record the camera binding, World revision, aspect, timebase,
+initial pose and subsequent samples against session time. A take describes
+camera motion. Reproducing a moving subject also requires its animation or
+World state at the same times.
+
+Use bounded capture storage. Report exhaustion and keep the valid prefix
+available for review. Mark holds, gaps and cuts explicitly. At stop, convert
+times once to [Sequencer ticks](sequencer-cinematics.md#runtime-sampling).
+Resolve coincident keys deterministically, preserving cuts, and reject any
+unrepresentable boundary before changing the document. Use step keys at
+discontinuities and the existing [physical lens channels](sequencer-cinematics.md#physical-lens-tracks)
+for supported values. Show unsupported settings before commit. Validate a
+candidate by sampling it against the take. Preserve the draft on failure.
+
+Save, reopen and edit the resulting tracks without the tracker. Compare
+selected frames through the [raster capture runner](sequencer-cinematics.md#run-a-sequence-capture).
+Converged graph capture is tracked separately in
+[#1190](https://github.com/The-Ludus-Project/Ludus/issues/1190).
+
+## Delivery roadmap
+
+Each issue owns its acceptance checklist. The prerequisites below are direct
+GitHub **Blocked by** relationships. After VC1, streaming, local rendering
+and camera controls can proceed independently.
+
+| Phase | Deliverable | Requires | First proof |
+| --- | --- | --- | --- |
+| [VC0](https://github.com/The-Ludus-Project/Ludus/issues/4561) | Portable pose evaluation and World binding | [Design #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548) | Replay the same calibrated move through a separate view at two frame rates. |
+| [VC1](https://github.com/The-Ludus-Project/Ludus/issues/4562) | iPad tracking into the Mac Editor | VC0 | Move around a marker in the open World and recover after occlusion. |
+| [VC2](https://github.com/The-Ludus-Project/Ludus/issues/4563) | Host-rendered viewfinder | VC1 | Frame an unsaved edit on the tracking iPad and measure motion to display. |
+| [VC3](https://github.com/The-Ludus-Project/Ludus/issues/4564) | Independent monitors | VC2 | Revoke one viewer while the other continues watching the shot. |
+| [VC4](https://github.com/The-Ludus-Project/Ludus/issues/4565) | Local iPad Metal rendering | VC1 and [iPad player #3612](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Cold-launch offline, step sideways and reveal previously hidden geometry. |
+| [VC5](https://github.com/The-Ludus-Project/Ludus/issues/4566) | Lens, navigation and stabilization | VC1 | Film a long move in a short room, clutching and pulling focus. |
+| [VC6](https://github.com/The-Ludus-Project/Ludus/issues/4567) | Editable Sequencer takes | VC5 | Reopen a take and reproduce the shot without the tracker or stream. |
+| [VC7](https://github.com/The-Ludus-Project/Ludus/issues/4568) | Multiple cameras, live revisions and Android tracking | VC3 and VC4 | Watch two independent shots, publish a light edit and isolate one failed tracker. |
+
+VC4 can use the command-line package workflow independently of the
+[Editor deployment action](https://github.com/The-Ludus-Project/Ludus/issues/3613).
+VC7 uses Android as a pose source. Running the local renderer there depends
+on [Android deployment](https://github.com/The-Ludus-Project/Ludus/issues/3615)
+and is outside that proof.
+
+### Evidence for each phase
+
+Use a redistributable World with a marked floor, an occluder, a moving subject
+and a light. Start away from the project's Starting World. Keep a timestamped
+trace with a measured translation, a turn, loss and recovery. Run from
+documented clean setup. Declare tolerances and budgets before the run.
+
+- Compare position, angular error, projected landmarks and lens settings at
+  matched timestamps. Measure drift on returning to the mark. Test an
+  origin change and a delayed sample from the old session.
+- For interactive trials record the hardware, OS, revision, graph, display
+  rate, resolution and network. Report median and 95th percentile motion to
+  visible response, frame drops, clock uncertainty and peak queue use.
+  Measure physical motion and display together with an external high-speed
+  recording. Record sample age separately to locate delays.
+- Attach [captioned visual evidence](../wiki/contribute/index.md#show-visual-results)
+  for the tested revision. Include the frustum and corresponding shot.
+  Record physical backend and capability results and link remaining gaps
+  in the [GPU coverage ledger](../development/gpu-coverage-ledger.md).
+
+## Design references
+
+Thanks to Epic Games for the operator workflow in
+[Controlling a Virtual Camera Actor using Live Link](https://dev.epicgames.com/documentation/en-us/unreal-engine/controlling-a-virtual-camera-actor-using-live-link-in-unreal-engine).
+Ludus separates device roles and supports a pinned local World.
+Thanks to Apple for [ARWorldTrackingConfiguration](https://developer.apple.com/documentation/arkit/arworldtrackingconfiguration)
+and Google for [Fundamental concepts, Motion tracking](https://developers.google.com/ar/develop/fundamentals).
+The adapters use the tracked pose while Ludus owns calibration and projection.

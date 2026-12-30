@@ -259,8 +259,11 @@ struct RenderGraphActivationReport final
 /// What Update does with an external input that has no publication (RenderGraphActivation::SetExternalInput).
 enum class RenderGraphMissingExternalInput : foundation::uint8
 {
-    Reject,  ///< Reject the extraction and name the input, for a host that produces every declared input.
-    UseEmpty ///< Bind RenderGraph::BindEmptyExternalInputs' placeholder, for a preview or a host without a producer.
+    Reject, ///< Reject the extraction and name the input, for a host that produces every declared input.
+    /// Bind RenderGraph::BindEmptyExternalInputs' placeholder, for a preview or a host without a producer. While a
+    /// candidate is staged, a drawing generation whose input is empty also stays empty when it refuses the retained
+    /// records, so the candidate that declares their layout still receives its scene.
+    UseEmpty
 };
 /// Separate item tables for the drawing generation and the candidate, for a host whose generations
 /// lay out RenderGraphItem::Uniforms differently (see RenderGraphActivation::AdmitNamedUniforms).

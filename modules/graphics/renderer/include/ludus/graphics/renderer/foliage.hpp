@@ -1,19 +1,20 @@
 #pragma once
 
 #include <ludus/foundation/base/types.h>
+
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
-#include <ludus/graphics/rhi/raster.h>
 
-namespace ludus::content::foliage_pages
-{
-class FoliagePageSetView;
-}
+#include <ludus/content/foliage_pages/foliage_transform.h>
+#include <ludus/graphics/rhi/raster.h>
 
 namespace ludus::graphics::renderer
 {
 /// Immutable page runs for one World species variant. Mesh parts can share the same runs.
 class FoliageStand;
+
+/// Persistent identity shared with simulation and cooked placement extraction.
+using FoliageKey = content::foliage_pages::FoliageKey;
 
 /// World extraction of one species from a validated LUFOL generation.
 struct FoliageExtraction final
@@ -25,18 +26,7 @@ struct FoliageExtraction final
     foundation::usize MaximumBytes = 0;      ///< Required ceiling for resident page and placement arrays.
     foundation::uint32 MaximumPages = 0;     ///< Maximum nonempty runs for this species variant.
     bool IsCosmetic = false;                 ///< Permit camera density thinning. Light views always retain all casters.
-};
-
-/// Extracted placement identity, independent of page order, density, mesh part and LOD.
-struct FoliageKey final
-{
-    foundation::uint64 Domain = 0; ///< Persistent terrain domain.
-    foundation::int32 CellX = 0;   ///< Signed lattice column.
-    foundation::int32 CellZ = 0;   ///< Signed lattice row.
-    foundation::uint16 Layer = 0;  ///< Authored lattice layer.
-    foundation::uint16 Slot = 0;   ///< Candidate ordinal in the cell.
-    /// Compare every component of the cooked key.
-    [[nodiscard]] constexpr bool operator==(const FoliageKey&) const noexcept = default;
+    FoliageKey SuppressedKey{}; ///< Omit this harvested plant from every mesh part and view. Domain zero keeps all.
 };
 
 /// Counts of the immutable arrays allocated by ExtractFoliage.

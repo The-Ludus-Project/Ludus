@@ -37,6 +37,12 @@ QString FormatEnd(float32 value)
 /// Explain a refused mask with its own numbers and the field that repairs it.
 QString DescribeProblem(const renderer::PlanarMask& mask, const format::PlanarMaskProblem& problem)
 {
+    if (mask.SegmentCount != 0)
+    {
+        return QStringLiteral("Contour side %1: %2. Check the rectangle dimensions and separate touching corners.")
+            .arg(problem.Opening + 1)
+            .arg(QString::fromUtf8(renderer::DescribePlanarMaskError(problem.Error)));
+    }
     const renderer::PlanarMaskOpening& opening = mask.Openings[problem.Opening];
     const uint32 number = problem.Opening + 1;
     switch (problem.Error)
@@ -57,6 +63,7 @@ QString DescribeProblem(const renderer::PlanarMask& mask, const format::PlanarMa
             return QStringLiteral("Open toward −X and Open toward +X leave no screen around one opening. Turn one of "
                                   "them off, or set Mask openings to 2.");
         case renderer::PlanarMaskError::None:
+        case renderer::PlanarMaskError::InvalidContour:
         case renderer::PlanarMaskError::OpeningCount:
         case renderer::PlanarMaskError::Coordinate:
             break;

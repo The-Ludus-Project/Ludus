@@ -96,6 +96,31 @@ float32x3 SampleDirectionalGgxReflection(float32x2 widths,
     return dot(normalWorld, reflectionWorld) > 0 ? reflectionWorld : float32x3(0);
 }
 
+// Thanks to Jonathan Dupuy and Anis Benyoub, "Sampling Visible GGX Normals with Spherical Caps",
+// High-Performance Graphics 2023, https://arxiv.org/abs/2306.05044 (Listing 1): sample the same
+// anisotropic visible-normal density without constructing a tangent basis around the stretched view.
+// `samples.x` is the cap height uniform and `samples.y` is the azimuth turn.
+float32x3 SampleDirectionalGgxSphericalCapReflection(float32x2 widths,
+                                                     float32x3 normalWorld,
+                                                     float32x4 tangentWorld,
+                                                     float32 rotation,
+                                                     float32x3 viewWorld,
+                                                     float32x2 samples)
+{
+    float32x3 axisWorld = ComputeDirectionalGgxTangent(normalWorld, tangentWorld, rotation);
+    float32x3 bitangentWorld = cross(normalWorld, axisWorld) * (tangentWorld.w < 0 ? -1 : 1);
+    float32x3 viewTangent = ProjectDirectionalGgxDirection(viewWorld, normalWorld, axisWorld, bitangentWorld);
+    float32x3 stretchedTangent = NormalizeOrZero(float32x3(widths * viewTangent.xy, viewTangent.z));
+    float32x2 azimuth = ComputeUnitAzimuth(samples.y);
+    float32 capZ = (1 - samples.x) * (1 + stretchedTangent.z) - stretchedTangent.z;
+    float32 sine = sqrt(max(0, 1 - capZ * capZ));
+    float32x3 hemisphereTangent = float32x3(sine * azimuth.x, sine * azimuth.y, capZ) + stretchedTangent;
+    float32x3 halfTangent = NormalizeOrZero(float32x3(widths * hemisphereTangent.xy, max(0, hemisphereTangent.z)));
+    float32x3 halfWorld = axisWorld * halfTangent.x + bitangentWorld * halfTangent.y + normalWorld * halfTangent.z;
+    float32x3 reflectionWorld = NormalizeOrZero(halfWorld * (2 * dot(viewWorld, halfWorld)) - viewWorld);
+    return dot(normalWorld, reflectionWorld) > 0 ? reflectionWorld : float32x3(0);
+}
+
 // Thanks to Pharr, Jakob and Humphreys, Physically Based Rendering, 4th ed., section 9.3,
 // https://pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission:
 // complex-IOR unpolarized Fresnel, matching reference_bsdf.cpp's RGB proxy.

@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/tooling/shader_language/formatter.hpp>
 #include <ludus/tooling/shader_language/token.hpp>
 
 #include "call_layout.hpp"
@@ -58,4 +59,22 @@ struct FormatUnits final
                                     const foundation::Array<Token>& tokens,
                                     const foundation::Array<LayoutCell>& cells,
                                     FormatUnits& outUnits) noexcept;
+
+/// The comparison bytes can be smaller than the editable unit (e.g. a block header).
+struct FormatSection final
+{
+    std::string_view Bytes;
+    FormatSpan Target;
+    bool IsComplete = true;
+};
+
+[[nodiscard]] Status CollectFormatSections(std::string_view text,
+                                           const foundation::Array<Token>& tokens,
+                                           const foundation::Array<LayoutCell>& cells,
+                                           AutomaticFormatScope scope,
+                                           foundation::usize typedOffset,
+                                           foundation::Array<FormatSection>& outSections) noexcept;
+[[nodiscard]] Status SelectChangedSections(const foundation::Array<FormatSection>& before,
+                                           const foundation::Array<FormatSection>& after,
+                                           foundation::Array<FormatSpan>& outTargets) noexcept;
 } // namespace ludus::tooling::shader_language::internal

@@ -372,10 +372,22 @@ published. [ADR 0029](../decisions/0029-prebuilt-sdks-for-main.md) records the
 contract; [continuous integration](continuous-integration.md#publish-prebuilt-sdks-after-promotion)
 describes the publishing workflow.
 
+Both native publishers build the renderer with the pinned offline shader tools.
+Older Linux archives, including `8c76e8cfb`, omit passes such as
+[clear glass](../examples/reference-scene.md#try-clear-glass-in-the-world-viewport-and-sdk).
+Published archives are immutable. To keep such a revision, build its SDK from
+source with the shader tools enabled before compiling the consumer.
+
 | Asset | Contents |
 | --- | --- |
 | `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
 | `ludus-sdk-release.json` | Schema `ludus.sdk-release/1`: the commit, the SHA-256, size and SDK identity of every archive, and the LLVM archive that built each platform. |
+
+The macOS Release SDK includes the built-in first-person player
+(`PlayableWorldRaster`), so it can [package a Raster World](game-packaging-publishing.md#package-a-built-in-raster-world-on-macos).
+It has no Behavior provider: a World that binds Luau still needs a Release SDK
+built with `LUDUS_BUILD_BEHAVIOR=ON`. Releases published before this change have
+no player. Publication stops if the player is missing.
 
 Generated CI downloads the manifest for the pinned commit and selects the
 archive for its platform and flavor. It verifies the archive's SHA-256 before
@@ -467,6 +479,19 @@ each file it changes. **Cancel** is the default and leaves CI unchanged. **Move 
 generated workflow. It leaves an edited workflow unchanged, and the dialog says so.
 The result explains whether CI will install published SDKs or build the SDK from
 source.
+
+Before you move, read what changed. The release `sdk-<commit>` lists the
+edits existing projects need, then the pull requests merged since the
+previous published SDK. If you skip releases, read each one in between. For
+commits without a release, ask a Ludus checkout that contains both:
+
+```bash
+python3 scripts/python/sdk_release.py changes --since <current pin> --commit <new commit>
+```
+
+The edits come from `Project-Change:` lines that contributors write in their
+commits, so an unrecorded change can still break a build. Build the project after
+the move.
 
 From the command line:
 

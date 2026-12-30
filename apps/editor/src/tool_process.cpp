@@ -246,6 +246,22 @@ void ToolProcess::SendRequest()
     {
         request.insert(QStringLiteral("world"), Launch_.WorldPath);
         request.insert(QStringLiteral("spawn"), Launch_.SpawnEntity);
+        if (Launch_.WorldDraftPath.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("world_draft"), Launch_.WorldDraftPath);
+        }
+        if (Launch_.SnapshotOutputPath.isEmpty() == false)
+        {
+            request.insert(QStringLiteral("snapshot_output"), Launch_.SnapshotOutputPath);
+        }
+        if (Launch_.ShouldReuseSnapshot == true)
+        {
+            request.insert(QStringLiteral("reuse_snapshot"), true);
+        }
+        if (Launch_.IsPrepareOnly == true)
+        {
+            request.insert(QStringLiteral("prepare_only"), true);
+        }
         if (Launch_.SkyControlDirectory.isEmpty() == false)
         {
             request.insert(QStringLiteral("sky_control"), Launch_.SkyControlDirectory);
@@ -282,6 +298,7 @@ void ToolProcess::SendRequest()
         request.insert(QStringLiteral("profile"), Launch_.ReleaseProfile);
         request.insert(QStringLiteral("version"), Launch_.ReleaseVersion);
         request.insert(QStringLiteral("sdk"), Launch_.ReleaseSdk);
+        request.insert(QStringLiteral("prepare_engine"), Launch_.PrepareEngine);
     }
     const QByteArray line = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     Process_.write(line);

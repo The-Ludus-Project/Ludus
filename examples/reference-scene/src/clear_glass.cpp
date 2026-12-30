@@ -5,20 +5,24 @@
 #include <ludus/content/content.h>
 #include <ludus/content/scene_format/luscn.h>
 #include <ludus/foundation/containers/array.hpp>
+#include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/logging/log_format.hpp>
 #include <ludus/foundation/logging/log_system.hpp>
 #include <ludus/foundation/math/projection.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/parsing/json.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/foundation/time/timers.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
 #include <ludus/graphics/rhi/measurement.h>
 #include <ludus/runtime/resources/scene.h>
 
+#include <span>
 #include <string_view>
 
 namespace
@@ -183,11 +187,71 @@ bool BuildWorldBinding(const resources::SceneDefinition& scene, WorldBinding& ou
     return true;
 }
 
+struct FrameMeasurements final
+{
+    float64 MedianNanoseconds = 0;
+    usize TimedFrames = 0;
+    uint64 AttachmentBytes = 0;
+    bool HasPassTimestamps = false;
+};
+
+void WriteMeasurements(parsing::JsonWriter& inoutWriter, const FrameMeasurements& measurements) noexcept
+{
+    inoutWriter.Raw(R"({"timedFrames":)");
+    inoutWriter.Integer(measurements.TimedFrames);
+    inoutWriter.Raw(R"(,"medianGpuNanoseconds":)");
+    if (measurements.TimedFrames == MEASURED_FRAMES)
+    {
+        inoutWriter.Number(measurements.MedianNanoseconds);
+    }
+    else
+    {
+        inoutWriter.Raw("null");
+    }
+    inoutWriter.Raw(R"(,"attachmentBytes":)");
+    inoutWriter.Integer(measurements.AttachmentBytes);
+    inoutWriter.Raw(R"(,"hasPassTimestamps":)");
+    inoutWriter.Boolean(measurements.HasPassTimestamps);
+    inoutWriter.Raw("}");
+}
+
+bool SaveMeasurements(rhi::DeviceHandle device,
+                      const FrameMeasurements& baseline,
+                      const FrameMeasurements& trial) noexcept
+{
+    // Allow for a fully escaped adapter name and the two fixed-size records.
+    constexpr usize REPORT_BYTES = 2048;
+    StaticArray<uint8, REPORT_BYTES> storage{};
+    parsing::JsonWriter writer(MakeSpan(storage));
+    rhi::MeasurementAdapter adapter;
+    writer.Raw(R"({"adapter":)");
+    if (rhi::GetMeasurementAdapter(device, adapter) == Status::Ready)
+    {
+        writer.String(adapter.Name);
+    }
+    else
+    {
+        writer.Raw("null");
+    }
+    writer.Raw(R"(,"warmFrames":)");
+    writer.Integer(WARM_FRAMES);
+    writer.Raw(R"(,"baseline":)");
+    WriteMeasurements(writer, baseline);
+    writer.Raw(R"(,"trial":)");
+    WriteMeasurements(writer, trial);
+    writer.Raw("}");
+    std::span<const uint8> bytes;
+    return writer.Finish(bytes) == parsing::ParseStatus::Ok &&
+           content::SaveFile(".", "measurements.json", bytes, nullptr) == content::Status::Ok;
+}
+
 bool RenderFrames(rhi::DeviceHandle device,
                   rhi::SurfaceHandle surface,
                   renderer::RenderGraph& inoutGraph,
-                  float64& outMedianNanoseconds) noexcept
+                  FrameMeasurements& outMeasurements) noexcept
 {
+    // Check pass timestamp admission on the first warm frame, outside the frame timing sample.
+    const bool hasPassTimestamps = rhi::ArmGpuPassTimings(device) == Status::Ready;
     StaticArray<float64, MEASURED_FRAMES> times{};
     usize timedCount = 0;
     for (usize frame = 0; frame < WARM_FRAMES + MEASURED_FRAMES; ++frame)
@@ -213,7 +277,13 @@ bool RenderFrames(rhi::DeviceHandle device,
             times[position] = sample.DurationNanoseconds;
         }
     }
-    outMedianNanoseconds = timedCount == MEASURED_FRAMES ? times[timedCount / 2] : 0;
+    outMeasurements =
+    {
+        .MedianNanoseconds = timedCount == MEASURED_FRAMES ? times[timedCount / 2] : 0,
+        .TimedFrames = timedCount,
+        .AttachmentBytes = inoutGraph.GetAllocationReport().ClearGlassAttachmentBytes,
+        .HasPassTimestamps = hasPassTimestamps,
+    };
     return true;
 }
 
@@ -296,6 +366,8 @@ bool Capture(rhi::DeviceHandle device,
         return false;
     }
     uint64 revision = 0;
+    FrameMeasurements baseline;
+    FrameMeasurements trial;
     for (float32 thicknessMetres : {0.0F, trialThicknessMetres})
     {
         camera.RasterClearGlassThicknessMetres = thicknessMetres;
@@ -311,6 +383,14 @@ bool Capture(rhi::DeviceHandle device,
         const Status prepared = WaitFor(updated, [&] { return graph.Poll(); });
         if (prepared != Status::Ready)
         {
+            if (graph.GetLastRejection() == renderer::RenderGraphSceneRejection::ClearGlassProfile)
+            {
+                LUDUS_LOG_ERROR(LOG_CLEAR_GLASS,
+                                "Clear glass requires the Default graph on HDR-capable Metal or Vulkan. "
+                                "Use an SDK built with LUDUS_SLANG_COMPILER set, then rebuild and reinstall "
+                                "the example. Setting it only for the example cannot enable the glass pass.");
+                return false;
+            }
             LUDUS_LOG_ERROR(LOG_CLEAR_GLASS,
                             "World preparation failed ({}, rejection {}). Use the Default "
                             "clustered deferred graph on Metal or Vulkan.",
@@ -318,8 +398,8 @@ bool Capture(rhi::DeviceHandle device,
                             static_cast<uint32>(graph.GetLastRejection()));
             return false;
         }
-        float64 nanoseconds = 0;
-        if (RenderFrames(device, surface, graph, nanoseconds) == false)
+        FrameMeasurements& measurements = thicknessMetres == 0 ? baseline : trial;
+        if (RenderFrames(device, surface, graph, measurements) == false)
         {
             LUDUS_LOG_ERROR(LOG_CLEAR_GLASS,
                             "Rendering failed at {} m. Check device availability and retry.",
@@ -334,19 +414,24 @@ bool Capture(rhi::DeviceHandle device,
                             output);
             return false;
         }
-        const uint64 bytes = graph.GetAllocationReport().ClearGlassAttachmentBytes;
         LUDUS_LOG_INFO(LOG_CLEAR_GLASS,
                        "{} m, median GPU nanoseconds {} (0 if unavailable), pre-glass bytes {}",
                        thicknessMetres,
-                       nanoseconds,
-                       bytes);
-        if (thicknessMetres > 0 && bytes == 0)
+                       measurements.MedianNanoseconds,
+                       measurements.AttachmentBytes);
+        if (thicknessMetres > 0 && measurements.AttachmentBytes == 0)
         {
             LUDUS_LOG_ERROR(LOG_CLEAR_GLASS,
                             "The saved camera cannot see the glass. Save a view of the balustrade "
                             "and export the World again.");
             return false;
         }
+    }
+    if (SaveMeasurements(device, baseline, trial) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_CLEAR_GLASS,
+                        "Could not save measurements.json. Run in a fresh writable package directory.");
+        return false;
     }
     return true;
 }

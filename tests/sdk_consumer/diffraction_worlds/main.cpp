@@ -25,6 +25,7 @@
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/analytic_surface.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
+#include <ludus/graphics/renderer/measurement.hpp>
 #include <ludus/graphics/renderer/optical_slice.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 #include <ludus/graphics/renderer/scene_shader.hpp>
@@ -67,6 +68,9 @@ constexpr float64 POWER_TOLERANCE = 4e-3;
 constexpr usize REFERENCE_COLUMN_STRIDE = 6;
 /// The World's grid with more samples per cell needs fewer cells.
 constexpr uint32 FOOTPRINT_CELLS = 61;
+constexpr uint32 CALIBRATION_CELLS = 5;
+constexpr float32 DETECTOR_SHIFT_WORLD = 0.1F;
+constexpr float64 POSITION_TOLERANCE_WORLD = 1e-6;
 /// About 25 cells for each fringe of the double slit.
 constexpr uint32 PROFILE_CELLS = 801;
 /// The light's place for the off-axis comparison. The screen and the detector stay where the World has them.
@@ -301,6 +305,16 @@ bool ReadDetector(JsonValue values, const Placement& placement, uint64 sourceId,
     {
         return Refuse("Use one unturned virtual detector with numeric settings.");
     }
+    if (values.Get("response").Valid() == true)
+    {
+        std::string_view response;
+        if (values.Get("response").String(response) == false || (response != "uniformV1" && response != "linearXV1"))
+        {
+            return Refuse("Use the uniformV1 or linearXV1 detector response.");
+        }
+        detector.Response = response == "linearXV1" ? renderer::VirtualDetectorResponse::LinearXV1
+                                                    : renderer::VirtualDetectorResponse::UniformV1;
+    }
     detector.SourceId = sourceId;
     detector.CenterWorld = ToFloat(placement.PositionWorld);
     detector.WidthWorld = static_cast<float32>(width);
@@ -438,13 +452,18 @@ bool CheckExact(const Experiment& experiment, const Cells& cells) noexcept
     float64 largestField = 0;
     float64 largestPower = 0;
     float64 largestInterference = 0;
-    for (usize column = 0; column < window.Columns; column += REFERENCE_COLUMN_STRIDE)
+    const usize stride = window.Columns <= CALIBRATION_CELLS ? 1 : REFERENCE_COLUMN_STRIDE;
+    for (usize column = 0; column < window.Columns; column += stride)
     {
         const wave_test::ReceiverCell position{ .Column = column, .Row = window.Rows / 2 };
         const VirtualDetectorCell& cell = cells[position.Row * window.Columns + column];
         const math::Vector3d centerWorld = ComputeReceiverCenter(window, position);
         const wave_test::WaveField expected = EvaluateScreensField(experiment.Reference, centerWorld);
-        const float64 power = AverageScreensPower(experiment.Reference, window, position, samples);
+        const float64 power = AverageScreensPower(experiment.Reference,
+                                                  window,
+                                                  position,
+                                                  samples,
+                                                  detector.Response == renderer::VirtualDetectorResponse::LinearXV1);
         const float64 powerError = math::Abs(cell.RelativePower - power);
         largestField = math::Max(largestField, wave_test::ComputeDistance(cell.Field, expected));
         largestPower = math::Max(largestPower, powerError);
@@ -594,9 +613,15 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
         VirtualDetectorRecord second;
         if (DecodeCell(frontBytes, index, first) == false || DecodeCell(sideBytes, index, second) == false ||
             first.Cell.Status != reference[index].Status || first.Columns != experiment.Detector.Columns ||
-            first.Rows != experiment.Detector.Rows)
+            first.Rows != experiment.Detector.Rows || first.Response != experiment.Detector.Response ||
+            second.Response != first.Response || reference[index].Status != VirtualDetectorStatus::Measured)
         {
-            return Refuse("A graph cell has another status or grid than the CPU reference.");
+            return Refuse("Check the graph version, detector response, grid and unresolved cell statuses.");
+        }
+        const math::Vector3d offsetWorld = first.Cell.PositionWorld - reference[index].PositionWorld;
+        if (math::Dot(offsetWorld, offsetWorld) >= POSITION_TOLERANCE_WORLD * POSITION_TOLERANCE_WORLD)
+        {
+            return Refuse("The graph sampled another position. Check the detector frame.");
         }
         if (second.Cell.Status != first.Cell.Status || second.Cell.RelativePower != first.Cell.RelativePower ||
             second.Cell.PositionWorld != first.Cell.PositionWorld ||
@@ -609,7 +634,10 @@ bool CheckGraph(GraphRun& inoutRun, const Experiment& experiment, const Cells& r
         largestPower = math::Max(largestPower, math::Abs(first.Cell.RelativePower - reference[index].RelativePower));
     }
     LUDUS_LOG_INFO(LOG_DIFFRACTION,
-                   "Graph against CPU, footprint {}: {} cells, largest field difference {}, power difference {}",
+                   "Graph against CPU, linear X {}, offset {} m, footprint {}: {} cells, largest field difference {}, "
+                   "power difference {}",
+                   experiment.Detector.Response == renderer::VirtualDetectorResponse::LinearXV1,
+                   experiment.Detector.CenterWorld.X,
                    experiment.Detector.FootprintSamples,
                    reference.GetSize(),
                    largestField,
@@ -644,6 +672,58 @@ struct InputFile final
     std::string_view Directory;
     std::string_view Name;
 };
+// Replay a calibrated two-band control, then try replacing it with the actual uncalibrated slice.
+bool CheckMeasurement(const renderer::OpticalConnection& selected, const renderer::OpticalPower& slice) noexcept
+{
+    using Result = renderer::MeasurementStatus;
+    using Units = renderer::MeasurementUnits;
+    using Route = renderer::MeasurementRoute;
+    constexpr uint32 SHORT_BAND_NANOMETERS = 450;
+    constexpr uint32 LONG_BAND_NANOMETERS = 650;
+    constexpr float64 SHORT_RESPONSE = 0.25;
+    constexpr float64 LONG_RESPONSE = 1 - SHORT_RESPONSE;
+    constexpr float64 EXPECTED_CHANNEL = 2 * SHORT_RESPONSE + 2 * 2 * LONG_RESPONSE;
+    constexpr usize TERM_COUNT = 4;
+    constexpr StaticArray<renderer::SensorBand, 2> BANDS{{
+        {SHORT_BAND_NANOMETERS, 1, SHORT_RESPONSE},
+        {LONG_BAND_NANOMETERS, 1, LONG_RESPONSE},
+    }};
+    constexpr StaticArray<renderer::SensorField, TERM_COUNT> TERMS{{
+        {SHORT_BAND_NANOMETERS, 1, {1, 0}},
+        {SHORT_BAND_NANOMETERS, 2, {-1, 0}},
+        {LONG_BAND_NANOMETERS, 1, {1, 0}},
+        {LONG_BAND_NANOMETERS, 1, {1, 0}},
+    }};
+    constexpr renderer::MeasurementDomain CAMERA{1, 1, 1, 1, Units::LinearChannel};
+    constexpr renderer::MeasurementDomain DETECTOR{1, 1, 2, 2, Units::RelativePower};
+    const renderer::MeasurementEvent event{selected.Receiver, selected.Emitter, 1, 0};
+    const renderer::MeasurementAssignment original{event};
+    const renderer::MeasurementAssignment replacement{event, renderer::MeasurementOwner::Replacement, 0};
+    const StaticArray<renderer::MeasurementContribution, 2> routes{{
+        {CAMERA, event, Route::NextEvent, 2, SHORT_RESPONSE},
+        {CAMERA, event, Route::Continuation, 2 * 2, LONG_RESPONSE},
+    }};
+    renderer::MeasurementContribution calibrated;
+    const renderer::MeasurementContribution optical{DETECTOR, event, Route::Independent, slice.Mean};
+    float64 camera = 0;
+    float64 sensor = 0;
+    float64 detector = 0;
+    if (ComposeMeasurement(CAMERA, {&original, 1}, routes, camera) != Result::Ready ||
+        IntegrateSensorChannel(CAMERA, event, BANDS, TERMS, calibrated) != Result::Ready ||
+        ComposeMeasurement(CAMERA, {&replacement, 1}, {&calibrated, 1}, sensor) != Result::Ready ||
+        ComposeMeasurement(DETECTOR, {&replacement, 1}, {&optical, 1}, detector) != Result::Ready ||
+        ComposeMeasurement(CAMERA, {&replacement, 1}, {&optical, 1}, camera) != Result::IncompatibleUnits)
+    {
+        return Refuse("Check the paired routes, channel calibration and independent detector output.");
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                   "Linear camera {} calibrated sensor {} separate relative power {}",
+                   camera,
+                   sensor,
+                   detector);
+    return camera == EXPECTED_CHANNEL && sensor == EXPECTED_CHANNEL && detector == slice.Mean;
+}
+
 bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
 {
     inoutExperiment.Blocker.Geometry = {BLOCKER_WORLD.GetData(), QUAD_VERTICES, INDICES.GetData(), QUAD_INDICES};
@@ -699,7 +779,8 @@ bool MeasureSlice(Experiment& inoutExperiment, Powers& outPowers) noexcept
                                                true,
                                                true};
     return renderer::CheckOpticalOwnership(scene.Inputs, selected, {false, false, true}) ==
-           renderer::OpticalOwnership::IncompatibleUnits;
+               renderer::OpticalOwnership::IncompatibleUnits &&
+           CheckMeasurement(selected, outPowers[0]) == true;
 }
 
 bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& powers) noexcept
@@ -771,19 +852,33 @@ enum class RunMode : uint8
 int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
 {
     const bool isSlice = mode == RunMode::Slice;
-    // The saved grid, a coarser one whose cells average a finite footprint, then the saved grid with the light off
-    // the axis.
-    constexpr usize EXPERIMENTS = 3;
-    StaticArray<Experiment, EXPERIMENTS> experiments;
-    StaticArray<Cells, EXPERIMENTS> references{};
+    Experiment saved;
+    if (LoadExperiment(world.Directory, world.Name, saved) == false)
+    {
+        return 1;
+    }
+    Experiment finite = saved;
+    finite.Detector.Columns = FOOTPRINT_CELLS;
+    finite.Detector.Rows = FOOTPRINT_CELLS;
+    finite.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
+    Experiment offAxis = saved;
+    offAxis.Light.Position = ToFloat(OFF_AXIS_SOURCE_WORLD);
+    offAxis.Reference.SourceWorld = OFF_AXIS_SOURCE_WORLD;
+    Experiment uniform = finite;
+    uniform.Detector.Columns = CALIBRATION_CELLS;
+    uniform.Detector.Rows = CALIBRATION_CELLS;
+    uniform.Detector.Response = renderer::VirtualDetectorResponse::UniformV1;
+    Experiment linear = uniform;
+    linear.Detector.Response = renderer::VirtualDetectorResponse::LinearXV1;
+    Experiment moved = linear;
+    moved.Detector.CenterWorld.X += DETECTOR_SHIFT_WORLD;
+    constexpr usize EXPERIMENT_COUNT = 6;
+    StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, offAxis, uniform, linear, moved}};
+    StaticArray<Cells, EXPERIMENT_COUNT> references{};
     Powers powers{};
     for (usize index = 0; index < experiments.GetSize(); ++index)
     {
         Experiment& experiment = experiments[index];
-        if (LoadExperiment(world.Directory, world.Name, experiment) == false)
-        {
-            return 1;
-        }
         if (isSlice == true)
         {
             if (MeasureSlice(experiment, powers) == false)
@@ -791,17 +886,6 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
                 return 1;
             }
             break;
-        }
-        if (index == 1)
-        {
-            experiment.Detector.Columns = FOOTPRINT_CELLS;
-            experiment.Detector.Rows = FOOTPRINT_CELLS;
-            experiment.Detector.FootprintSamples = renderer::MAX_VIRTUAL_DETECTOR_FOOTPRINT_SAMPLES;
-        }
-        if (index == 2)
-        {
-            experiment.Light.Position = ToFloat(OFF_AXIS_SOURCE_WORLD);
-            experiment.Reference.SourceWorld = OFF_AXIS_SOURCE_WORLD;
         }
         // The other experiments keep the saved screen.
         if ((index == 0 && CheckBoundaries(experiment) == false) ||

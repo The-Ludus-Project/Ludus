@@ -10,6 +10,10 @@
 
 #include "internal/contact_generation.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/workload.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -355,7 +359,14 @@ void FindSphereTrianglePenetration(const ContactShape& sphere,
                                    float64 contactOffset,
                                    Penetration& outPenetration) noexcept
 {
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    const uint64 start = benchmark::NowTicks();
+#endif
     const math::Vector3d closest = FindClosestTrianglePoint(triangle.Corners, sphere.Position);
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    benchmark::Times.SphereClosest += benchmark::NowTicks() - start;
+    ++benchmark::Times.SphereCalls;
+#endif
     const math::Vector3d delta = closest - sphere.Position;
     const float64 distance = math::Length(delta);
     if (distance > GetPairScale(sphere, triangle) * CONTACT_RELATIVE_TOLERANCE)

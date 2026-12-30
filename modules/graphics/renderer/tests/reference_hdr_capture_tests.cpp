@@ -222,7 +222,9 @@ TEST_CASE("LUHDR01 flags name both explicit traversals and reject unknown bits",
     // Native queries have no optical transport, and one file has one traversal.
     CHECK(internal::AreReferenceHdrFlagsValid(native) == false);
     CHECK(internal::AreReferenceHdrFlagsValid(cpu | gpu) == false);
-    CHECK(internal::AreReferenceHdrFlagsValid(cpu | (internal::HDR_THIN_LENS_FLAG << 1)) == false);
+    // Flags fill the word from bit zero, so the first unknown bit follows the last rule.
+    constexpr uint32 UNKNOWN_FLAG = uint32{1} << internal::REFERENCE_HDR_FLAG_COUNT;
+    CHECK(internal::AreReferenceHdrFlagsValid(cpu | UNKNOWN_FLAG) == false);
     // Optical captures and resampled light sampling exclude each other.
     description.LightSampling = rr::ReferenceLightSampling::ResampledFormFactor;
     CHECK(fixture.CheckAdmission(description, "resampled optical") == false);

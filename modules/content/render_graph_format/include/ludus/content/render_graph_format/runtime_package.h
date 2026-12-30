@@ -184,6 +184,8 @@ inline constexpr foundation::uint32 SCENE_RESOURCE_FIELD_QUERIES = 256U;
 /// Scene resource bit: the linked "Analytic" provider intersects planar masks. Set and used like
 /// SCENE_RESOURCE_HALF_PLANE_QUERIES.
 inline constexpr foundation::uint32 SCENE_RESOURCE_PLANAR_MASK_QUERIES = 512U;
+/// Analytic provider understands finite, directed planar mask loops. Earlier kernels would see an opaque plane.
+inline constexpr foundation::uint32 SCENE_RESOURCE_CONTOUR_QUERIES = 1024U;
 /// First generation carrying each pass's buffer-only scene dispatch work item count.
 inline constexpr foundation::uint32 SCENE_WORK_ITEMS_PACKAGE_VERSION = 39;
 /// First package whose deferred resolve blends a stabilized near directional region with its whole-scene region.

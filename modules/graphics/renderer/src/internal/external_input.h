@@ -10,9 +10,28 @@
 #include <ludus/graphics/renderer/external_input.hpp>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/raster.h>
+#include <ludus/graphics/rhi/rhi.h>
 
 namespace ludus::graphics::renderer::internal
 {
+/// Artifact target for the active device, shared by graph and preparation layout checks.
+[[nodiscard]] LUDUS_INLINE content::render_graph_format::ShaderTarget GetShaderTarget(rhi::Backend backend) noexcept
+{
+    switch (backend)
+    {
+        case rhi::Backend::Metal:
+            return content::render_graph_format::ShaderTarget::Metal;
+        case rhi::Backend::WebGPU:
+            return content::render_graph_format::ShaderTarget::Wgsl;
+        case rhi::Backend::WebGL2:
+            return content::render_graph_format::ShaderTarget::GlslEs;
+        case rhi::Backend::Direct3D12:
+            return content::render_graph_format::ShaderTarget::Dxil;
+        case rhi::Backend::Vulkan:
+            break;
+    }
+    return content::render_graph_format::ShaderTarget::Spirv;
+}
 /// Nonzero revision that Publish requires of a graph's empty placeholder; no caller sees it.
 inline constexpr foundation::uint64 EMPTY_EXTERNAL_INPUT_REVISION = 1;
 

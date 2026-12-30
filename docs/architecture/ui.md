@@ -156,7 +156,10 @@ read DPI, rotate, infer device breakpoints or store stale viewport caches.
 
 A button captures on down and activates on release inside its current clipped
 rectangle; release outside cancels activation. Unrelated pointer releases cannot
-activate it. Cancel/focus loss terminates capture. `FocusNext/Previous` wrap in
+activate it. Cancel/focus loss terminates capture. `GetHeld()` names the captured
+control so the application can draw a press before its release activates anything.
+It does not follow the pointer: a pointer dragged off the button still holds it
+until release. `FocusNext/Previous` wrap in
 submission order, skipping hidden/disabled/fully clipped elements; `Activate`
 returns the focused button's ID. Platform repeat policy is the adapter's concern.
 Applications apply returned actions after `Route`, preventing reentrant mutation.
@@ -423,15 +426,18 @@ Start with the two buttons under **High contrast** and **Default**. Both say
 string for no symbol. This fixture maps the two keys to text glyphs. It does
 not load image files. Keep the button's numeric `id` and earlier group
 `parent` together. The button ID is the command binding. Action 101 selects
-high contrast, 102 removes the player override. Changing the text or symbol
-never rebinds an action. A new command requires a game handler and an entry in
+high contrast, 102 the authored default. Both save the player's choice.
+Changing the text or symbol never rebinds an action. A new command requires a game handler and an entry in
 the admitted action list. This fixture accepts exactly the two pairs.
 
 Use Tab or the arrow keys to move, Return or Space to activate, or click.
 The player polls the source every 300 ms on the GUI thread. Save a new
 revision with the keyboard focus on 101. The selection and focus should
 survive. Quit and reopen with the same INI path, then activate 102. A
-different, empty profile starts with the authored default. Omit the profile
+different, empty profile belongs to a player who has not chosen yet. It starts
+in high contrast when the system asks for more contrast, and with the authored
+default otherwise. A saved choice always wins over the system. Reading the
+system request needs Qt 6.10 or later. Omit the profile
 for the user's Ludus/Sandbox settings location, or append `play de` after the
 profile to select the expanded translation. Keep the profile separate from
 the document.
@@ -459,6 +465,21 @@ rejected draft revision. Fix the source before saving.
    ring ratios before accepting. This aid does not enforce a general color
    policy. **Save and publish** atomically replaces the file after validation
    and a disk revision check. Reopen it to inspect the same binding.
+4. Read the message for the views you are not looking at. It names a contrast
+   failure in the other variant and a translation that no longer fits the
+   preview width, so you do not have to try each choice from memory. It also
+   checks the title, prompt and headings against the panel `surface`. Each
+   entry says which scope to repair or which `themes` field to edit. These
+   are warnings. You can still save.
+
+![UI Settings previewing the authored default in the source language. The message under the preview reports the high contrast focus fill at text 1.00 and a German prompt that needs 794 px of a 620 px viewport.](../assets/editor/ui-settings-hidden-views.png)
+
+Thanks to **Alan Dalton**,
+[*Good designers, bad websites: a proposal*](https://alistapart.com/article/good-designers-bad-websites-a-proposal/)
+(A List Apart, April 23, 2026), section "Recognizing accessibility issues while
+designing", for applying Jakob Nielsen's "Recognition rather than Recall" to the
+person making the design. Step 4 adapts that idea as measured checks on the
+document. It does not use the article's personas.
 
 ### Source and publication contract
 
@@ -490,8 +511,15 @@ application's accepted source and inspection data only on success. Use
 `DocumentDiagnostic` for a known JSON byte offset or node index, ID and repair.
 The Context retains its previous snapshot on failure. Draw current interaction
 states with `ResolveFill`, effective eligibility from `GetLayout()` and
-`GetFocused()`. Route events against the same Context. Never recreate the
+`GetFocused()`. A theme has no held color, so the sample swaps the fill and label
+colors of the button that `GetHeld()` names, which keeps their contrast. Route
+events against the same Context. Never recreate the
 context to reload a file or recycle a captured ID for another command.
+
+![Settings sample with High contrast held, before and after, in both themes](../assets/ui/held-button.png)
+
+*UI Settings sample at 2x scale while a pointer holds **Use** under **High
+contrast**. The button already had focus, so its earlier drawing did not change.*
 
 ### Settings layout policy
 

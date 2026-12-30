@@ -229,6 +229,10 @@ class TuningDocument:
                 raise DocumentError("object/property/schema changed")
             validate_value(edit["kind"], edit["value"])
             found[0]["value"] = edit["value"]
+        self._replace_draft(candidate)
+
+    def _replace_draft(self, candidate: dict) -> None:
+        """Publish a changed draft as one undoable step."""
         if candidate != self.draft:
             self._undo.append(self.draft)
             self._undo = self._undo[-128:]
@@ -250,9 +254,8 @@ class TuningDocument:
         return True
 
     def discard(self) -> None:
-        self.draft = copy.deepcopy(self.saved)
-        self._undo.clear()
-        self._redo.clear()
+        """Return to the saved values. Undo restores the discarded draft while this document stays open."""
+        self._replace_draft(copy.deepcopy(self.saved))
 
     def encoded(self) -> bytes:
         data = (json.dumps(self.draft, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")

@@ -9,6 +9,7 @@
 #include "internal/render_scene.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/celestial_time_lapse_window.h"
+#    include "internal/cpu_graph_run.h"
 #    include "internal/graph_comparison_panel.h"
 #    include "internal/preview_viewport.h"
 #    include "internal/reconstruction_comparison_view.h"
@@ -371,9 +372,45 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
     mSource->setObjectName(QStringLiteral("referenceSource"));
     mSource->insertItem(CAPTURE_SOURCE_REFERENCE_INDEX, QStringLiteral("RT1 reference"));
     mSource->insertItem(CAPTURE_SOURCE_GRAPH_INDEX, QStringLiteral("Render graph"));
-    mSource->setToolTip(QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph runs the "
-                                       "viewport's graph, output and package to the sample count and saves the "
-                                       "linear mean of its Accumulate."));
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mSource->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    mSource->insertItem(CAPTURE_SOURCE_CPU_INDEX, QStringLiteral("Render graph · CPU"));
+    mCpu = new CpuGraphRun(this);
+    connect(mCpu, &CpuGraphRun::Progress, this, [this](const QString& text) {
+        mProgressSamples = 0;
+        mProgressTarget = 0;
+        mMessage = text;
+        updateControls();
+        updateStatus();
+    });
+    connect(mCpu, &CpuGraphRun::Finished, this, [this](const CpuGraphImage& image, const QString& error) {
+        mMessage = error;
+        if (error.isEmpty() == true)
+        {
+            mIsComparing = false;
+            mIsCapturingGraph = false;
+            resetCaptureResult();
+            mHasCpuResult = true;
+            mImage = image.Image;
+            mImageView->setAccessibleName(QStringLiteral("CPU render graph image"));
+            showImages();
+            mMessage = QStringLiteral("CPU · %1 · %2 · %3 × %4 · Frame %5")
+                           .arg(mCpu->GetOrigin().Configuration, image.Output)
+                           .arg(mImage.width())
+                           .arg(mImage.height())
+                           .arg(image.Frame);
+        }
+        updateControls();
+        updateStatus();
+        Q_EMIT CaptureFinished();
+    });
+    mSource->setToolTip(QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph saves "
+                                       "the linear mean of its Accumulate. CPU renders one frame of the selected "
+                                       "configuration and output from trusted graph sources."));
+#else
+    mSource->setToolTip(QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph saves "
+                                       "the linear mean of its Accumulate."));
+#endif
     // Settings sit in one column of aligned labels and fields that fill it on every platform; macOS would keep each
     // field at its own width and leave a ragged edge.
     QFormLayout* form = mSettingsForm;
@@ -651,6 +688,7 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
 #endif
     applySamplePreset(mSamplePreset->currentIndex());
     connect(mSource, &QComboBox::currentIndexChanged, this, [this]() {
+        updateGraphDescription();
         requestCaptureProfile();
         updateControls();
         updateStatus();
@@ -732,6 +770,7 @@ void ReferenceCaptureWindow::SetProjectGraph(RendererWorkspace* workspaceOrNull)
             disconnect(mLibraryCapture, nullptr, this, nullptr);
         }
         mProjectWorkspace = workspaceOrNull;
+        mCpu->Reset();
         mProjectGraph = graphOrNull;
         mCaptureProfile = workspaceOrNull != nullptr ? workspaceOrNull->GetCaptureProfileOrNull() : nullptr;
         mLibraryCapture = workspaceOrNull != nullptr ? workspaceOrNull->GetLibraryCaptureOrNull() : nullptr;
@@ -899,6 +938,11 @@ void ReferenceCaptureWindow::updateGraphDescription()
         }
         text = parts.join(QStringLiteral(" · "));
         explanation = text;
+    }
+    if (mSource->currentIndex() == CAPTURE_SOURCE_CPU_INDEX)
+    {
+        updateControls();
+        return;
     }
 #endif
     mGraph->setText(text);
@@ -1165,6 +1209,9 @@ void ReferenceCaptureWindow::updateComparisonAvailability()
     if (sources != nullptr)
     {
         sources->item(CAPTURE_SOURCE_GRAPH_INDEX)->setEnabled(isAvailable);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+        sources->item(CAPTURE_SOURCE_CPU_INDEX)->setEnabled(mProjectWorkspace.isNull() == false);
+#endif
     }
     if (isAvailable == false && isGraphSource() == true)
     {
@@ -1754,6 +1801,30 @@ bool ReferenceCaptureWindow::StartCapture()
     {
         return false;
     }
+    if (mCpu->IsBusy() == true)
+    {
+        return false;
+    }
+    if (mSource->currentIndex() == CAPTURE_SOURCE_CPU_INDEX && mComparisonPanel->IsConfigured() == false)
+    {
+        QString error;
+        if (mPreview.isNull() == true || mProjectWorkspace.isNull() == true)
+        {
+            error = QStringLiteral("Open a World and a project render graph before capturing on CPU.");
+        }
+        else
+        {
+            const QSize size =
+                ComputeReferenceExtent(mPreview->GetDrawableSize(), static_cast<uint32>(mLongSide->value()));
+            if (mCpu->Start(*this, *mProjectWorkspace, *mPreview, size, false, error) == true)
+            {
+                return true;
+            }
+        }
+        mMessage = error;
+        updateStatus();
+        return false;
+    }
     mPowerCapturePair.Reset();
     if (mComparisonPanel->IsConfigured() == true)
     {
@@ -1775,6 +1846,7 @@ void ReferenceCaptureWindow::resetCaptureResult()
     mHasComparison = false;
     mComparisonError.clear();
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    mHasCpuResult = false;
     mHasBatchComparisonResult = false;
     mResultLayout->setCurrentWidget(mImageView);
 #endif
@@ -1922,6 +1994,11 @@ bool ReferenceCaptureWindow::startCapture(bool shouldCompare)
 void ReferenceCaptureWindow::StopCapture()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mCpu->IsBusy() == true)
+    {
+        mCpu->Cancel();
+        return;
+    }
     if (mComparisonPanel->IsRunning() == true)
     {
         mComparisonPanel->Stop();
@@ -1953,6 +2030,10 @@ QString ReferenceCaptureWindow::GetComparisonPath(const QString& hdrPath, const 
 bool ReferenceCaptureWindow::SaveCapture(const QString& hdrPath, QString& outError) const
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mHasCpuResult == true)
+    {
+        return WritePngAtomically(hdrPath, mImage, outError);
+    }
     if (mIsCapturingGraph == true)
     {
         return mGraphCapture.Save(hdrPath, outError, mDisplay);
@@ -2307,10 +2388,12 @@ void ReferenceCaptureWindow::updateControls()
     bool isRunning = phase == ViewportReferencePhase::Preparing || phase == ViewportReferencePhase::Tracing ||
                      isRasterRendering() == true;
     bool isComparisonConfigured = false;
+    bool isCpuSelected = false;
     bool hasFileBaseline = false;
     bool hasReferenceBaseline = true;
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    isRunning = isRunning == true || mComparisonPanel->IsRunning() == true;
+    isRunning = isRunning == true || mComparisonPanel->IsRunning() == true || mCpu->IsBusy() == true;
+    isCpuSelected = mSource->currentIndex() == CAPTURE_SOURCE_CPU_INDEX && mComparisonPanel->IsConfigured() == false;
     isComparisonConfigured = mComparisonPanel->IsConfigured();
     hasFileBaseline = mComparisonPanel->HasFileBaseline();
     hasReferenceBaseline = isComparisonConfigured == false || mComparisonPanel->UsesReferenceBaseline() == true;
@@ -2323,7 +2406,7 @@ void ReferenceCaptureWindow::updateControls()
                          : canSaveCapture;
 #endif
     const bool isGraphSelected = isComparisonConfigured == false && isGraphSource() == true;
-    const bool isReference = isGraphSelected == false && hasReferenceBaseline == true;
+    const bool isReference = isCpuSelected == false && isGraphSelected == false && hasReferenceBaseline == true;
     // A graph-output or absent baseline renders no RT1, but Samples still sets each graph output's default.
     const bool hasSamples = isReference == true || (isComparisonConfigured == true && hasFileBaseline == false);
     const bool canCaptureGraph = mGraphCaptureProblem.isEmpty() == true;
@@ -2334,7 +2417,19 @@ void ReferenceCaptureWindow::updateControls()
                                isAwaitingCaptureProfile() == false && canCaptureSource == true);
     mSettingsForm->setRowVisible(mSource, isComparisonConfigured == false);
     mSettingsForm->setRowVisible(mGraphTarget, isGraphSelected);
-    mSettingsForm->setRowVisible(mGraph, isGraphSelected);
+    mSettingsForm->setRowVisible(mGraph, isGraphSelected || isCpuSelected);
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (isCpuSelected == true && mProjectWorkspace.isNull() == false)
+    {
+        const ViewportGraphBinding* bindingOrNull = mProjectWorkspace->GetViewportBindingOrNull();
+        const QString choice = bindingOrNull != nullptr && bindingOrNull->IsBound() == true
+                                   ? bindingOrNull->DescribeChoice()
+                                   : QStringLiteral("%1 · %2").arg(mProjectWorkspace->GetDocument().GetRootGraph(),
+                                                                   mProjectWorkspace->GetConfiguration());
+        mGraph->setText(choice);
+        mGraph->setToolTip(choice);
+    }
+#endif
     mSettingsForm->setRowVisible(mGraphProblem, isGraphSelected == true && canCaptureGraph == false);
     mSettingsForm->setRowVisible(mLongSide, hasFileBaseline == false);
     mSettingsForm->setRowVisible(mSamplePreset, isReference);
@@ -2355,12 +2450,16 @@ void ReferenceCaptureWindow::updateControls()
     mTraversal->setEnabled(isRunning == false && isReference == true);
     mCenterRays->setEnabled(isRunning == false && isReference == true);
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
-    mCompareWith->setVisible(isComparisonConfigured == false);
+    if (mHasCpuResult == true)
+    {
+        canSaveCapture = true;
+    }
+    mCompareWith->setVisible(isComparisonConfigured == false && isCpuSelected == false);
     mCompareWith->setEnabled(isRunning == false && mIsComparisonAvailable == true && mTimeLapse.isNull() == true);
     mComparisonPanel->setEnabled(isRunning == false && mTimeLapse.isNull() == true);
     if (mTimeLapseButtonOrNull != nullptr)
     {
-        mTimeLapseButtonOrNull->setVisible(isComparisonConfigured == false);
+        mTimeLapseButtonOrNull->setVisible(isComparisonConfigured == false && isCpuSelected == false);
         mTimeLapseButtonOrNull->setEnabled(isRunning == false && isAwaitingCaptureProfile() == false &&
                                            canCaptureSource == true);
     }
@@ -2447,6 +2546,10 @@ QString ReferenceCaptureWindow::describeRaster() const
 QString ReferenceCaptureWindow::GetStatusText() const
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mCpu->IsBusy() == true || mHasCpuResult == true || mSource->currentIndex() == CAPTURE_SOURCE_CPU_INDEX)
+    {
+        return mMessage;
+    }
     if (mIsCapturingGraph == true && mGraphCapture.GetPhase() != renderer::RenderGraphCapturePhase::Idle)
     {
         const renderer::RenderGraphCaptureInfo info = mGraphCapture.GetInfo();
@@ -2538,6 +2641,20 @@ void ReferenceCaptureWindow::updateStatus()
 void ReferenceCaptureWindow::saveWithDialog()
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mHasCpuResult == true)
+    {
+        const QString path = QFileDialog::getSaveFileName(this,
+                                                          QStringLiteral("Save CPU graph frame"),
+                                                          QStringLiteral("render_graph.png"),
+                                                          QStringLiteral("PNG image (*.png)"));
+        if (path.isEmpty() == false)
+        {
+            QString error;
+            mMessage = SaveCapture(path, error) == true ? QStringLiteral("Saved %1").arg(path) : error;
+            updateStatus();
+        }
+        return;
+    }
     if (mHasBatchComparisonResult == true)
     {
         const QString parent = QFileDialog::getExistingDirectory(this, QStringLiteral("Save comparison results in"));

@@ -270,6 +270,9 @@ struct SweepCandidateInput final
     QueryTraversal Traversal = QueryTraversal::Hierarchy;
 };
 
+/// Most poses SeparationInput::PathPosesWorld admits.
+inline constexpr usize MAX_SEPARATION_PATH_POSES = 65;
+
 /// @brief Input of a separation query: one convex collider placed at a pose of the caller's choosing, against
 /// another collider where it is.
 struct SeparationInput final
@@ -280,6 +283,19 @@ struct SeparationInput final
     /// Largest separation the query resolves, in [0, MAX_QUERY_DISTANCE_METERS]. Further apart is reported as
     /// not within reach, which is enough to know the two are at least this far apart.
     float64 MaxDistanceMeters = 0.0;
+    /// Poses the moving collider takes along its path, in order; at most MAX_SEPARATION_PATH_POSES, empty by default.
+    /// A mesh triangle is left out when every one of these poses lies on the same side of the triangle's plane, because
+    /// a collider that never crosses the plane cannot pass through the triangle. A collider sliding along a floor is
+    /// therefore not stopped by the edge of the next coplanar mesh. Convex colliders ignore the path.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    foundation::BorrowedView<const RigidPose> PathPosesWorld{};
+    /// How far past a triangle's plane a path pose may reach and still count as on its near side, in
+    /// [0, MAX_QUERY_DISTANCE_METERS]. Subtract any deviation of the real motion from straight lines between the poses.
+    float64 PathDepthMeters = 0.0;
+    /// Leave out every mesh triangle within this distance of the collider at the first path pose, in
+    /// [0, MAX_QUERY_DISTANCE_METERS]; SeparationResult::HasTouchedTriangle reports one. Zero leaves none out. A sweep
+    /// passes the gap below which contacts already resolve the triangle, so the rest of the mesh still stops the body.
+    float64 PathTouchMeters = 0.0;
 };
 
 /// @brief Result of a separation query.
@@ -294,6 +310,8 @@ struct SeparationResult final
     foundation::math::Vector3d NormalWorld{};      ///< Unit direction from the other collider toward the moving one.
     foundation::math::Vector3d PositionWorld{};    ///< Midpoint between the two closest surface points.
     uint32 TriangleIndex = INVALID_TRIANGLE_INDEX; ///< Source triangle of the closest point on a mesh.
+    /// Whether SeparationInput::PathTouchMeters left out a triangle that was nearer than the reported one.
+    bool HasTouchedTriangle = false;
 };
 
 class CollisionWorld;
@@ -474,8 +492,9 @@ public:
     /// @param input The colliders, the moving collider's pose and the reach.
     /// @param outResult Receives the separation on Success; unchanged on failure.
     /// @return Success; InvalidPhase for an inactive view; InvalidHandle; InvalidArgument when both handles name the
-    /// same collider or the pose's orientation is not a unit quaternion; NonFiniteInput or OutOfRange for the pose or
-    /// reach; or Unsupported when the moving collider is a triangle mesh.
+    /// same collider, a pose's orientation is not a unit quaternion or the path view is invalid; NonFiniteInput or
+    /// OutOfRange for a pose, the reach, the path depth or the path length; or Unsupported when the moving collider is
+    /// a triangle mesh.
     [[nodiscard]] Status MeasureSeparation(const SeparationInput& input, SeparationResult& outResult) const noexcept;
 
 private:

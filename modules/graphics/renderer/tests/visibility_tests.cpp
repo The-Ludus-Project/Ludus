@@ -1,4 +1,3 @@
-#include "../src/internal/gpu_preview_ray.h"
 #include "../src/internal/render_graph_ray.h"
 #include "renderer_authored.h"
 #include "renderer_authored_shadow.h"
@@ -728,7 +727,6 @@ void RunPairedPreview(BenchmarkExperiment experiment)
                                                 : shouldMeasurePasses == true   ? "LUDUS_RAY_PASS_REVERSE_ORDER"
                                                 : shouldCacheHit == true ? "LUDUS_HIT_CACHE_REVERSE_ORDER"
                                                                          : "LUDUS_VISIBILITY_REVERSE_ORDER") != nullptr;
-    rr::internal::SetGpuPreviewOpacityPartitioningForTesting(true);
     const bool shouldUseOddExtent =
         shouldMeasureBothPasses == true && std::getenv("LUDUS_WORKGROUP_ODD_EXTENT") != nullptr;
     const uint32 extent = isBenchmark == true          ? BENCHMARK_EXTENT

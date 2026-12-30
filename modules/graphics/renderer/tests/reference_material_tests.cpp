@@ -157,8 +157,10 @@ TEST_CASE("Conductor visible-normal sampling preserves its density, null mass an
 
 using ludus::renderer_tests::ConvertAnisotropyProbe;
 using ludus::renderer_tests::DistributionWidths;
+using ludus::renderer_tests::EvaluateAnalyticNormalViewAcceptance;
 using ludus::renderer_tests::EvaluateVisibleNormalDensity;
 using ludus::renderer_tests::IntegrateReflectionMass;
+using ludus::renderer_tests::IntegrateReflectionMassStretched;
 using ludus::renderer_tests::MeasureReflectionJacobian;
 using ludus::renderer_tests::NormalizeAnisotropyProbe;
 using ludus::renderer_tests::ReflectionHemisphereMass;
@@ -267,6 +269,173 @@ TEST_CASE("Directional GGX weak white furnace preserves below-surface probabilit
                 CAPTURE(widths.X, widths.Y, height, isAlongBrush, mass.Upper, mass.Lower, acceptedMass);
                 CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
                 CHECK(math::Abs(acceptedMass - mass.Upper) < ACCEPTANCE_TOLERANCE);
+            }
+        }
+    }
+}
+
+TEST_CASE("Directional GGX disk-warp and spherical-cap proposals match analytic normal view and grazing mass",
+          "[renderer][rt1][materials][anisotropy]")
+{
+    namespace format = ludus::content::scene_format;
+    constexpr usize SAMPLING_INTERVALS = 256;
+    constexpr usize TOTAL_SAMPLES = SAMPLING_INTERVALS * SAMPLING_INTERVALS;
+    constexpr float64 QUADRATURE_TOLERANCE = 0.002;
+    constexpr float64 NORMAL_ACCEPTANCE_TOLERANCE = 0.005;
+    constexpr float64 OBLIQUE_ACCEPTANCE_TOLERANCE = 0.008;
+    constexpr float64 DENSITY_TOLERANCE = 1e-5;
+    const math::Vector3 normalWorld{0, 0, 1};
+    const StaticArray<DistributionWidths, 6> widthPairs{{
+        {0.25, 0.7},
+        {0.7, 0.25},
+        {0.49, 0.51},
+        {0.05, 0.95},
+        {0.7, 0.7},
+        {1.0, 1.0},
+    }};
+    const StaticArray<rr::ReferenceVisibleNormalProposal, 2> proposals{{
+        rr::ReferenceVisibleNormalProposal::DiskWarp,
+        rr::ReferenceVisibleNormalProposal::SphericalCap,
+    }};
+
+    // Invalid enum value must be rejected explicitly.
+    rr::ReferenceBsdf invalid;
+    invalid.Scattering.Model = format::MaterialModel::Conductor;
+    invalid.Scattering.AlphaU = 0.25F;
+    invalid.Scattering.AlphaV = 0.7F;
+    invalid.VisibleNormalProposal = static_cast<rr::ReferenceVisibleNormalProposal>(99);
+    rr::ReferenceBsdfSample rejectedSample;
+    CHECK(rr::SampleReferenceBsdf(invalid, normalWorld, normalWorld, {0.5F, 0.5F, 0.5F}, rejectedSample) ==
+          rhi::RasterStatus::InvalidDescription);
+
+    // Analytic normal-view control (Engstad, Elliptic Stretch): P(accepted) = 1 / sqrt((1 + ax^2)(1 + ay^2)).
+    for (const DistributionWidths widths : widthPairs)
+    {
+        const float64 analyticAccepted = EvaluateAnalyticNormalViewAcceptance(widths);
+        const float64 analyticNull = 1 - analyticAccepted;
+        const DistributionWidths swappedWidths{widths.Y, widths.X};
+        CHECK(analyticAccepted == Catch::Approx(EvaluateAnalyticNormalViewAcceptance(swappedWidths)).epsilon(1e-12));
+        const ReflectionHemisphereMass stretchedMass = IntegrateReflectionMassStretched(widths, {0, 0, 1});
+        CAPTURE(widths.X, widths.Y, analyticAccepted, stretchedMass.Upper, stretchedMass.Lower);
+        CHECK(math::Abs(stretchedMass.Upper + stretchedMass.Lower - 1) < QUADRATURE_TOLERANCE);
+        CHECK(math::Abs(stretchedMass.Upper - analyticAccepted) < QUADRATURE_TOLERANCE);
+        if (widths.X >= 0.2 && widths.Y >= 0.2)
+        {
+            const ReflectionHemisphereMass sphereMass = IntegrateReflectionMass(widths, {0, 0, 1});
+            CHECK(math::Abs(sphereMass.Upper + sphereMass.Lower - 1) < QUADRATURE_TOLERANCE);
+            CHECK(math::Abs(sphereMass.Upper - analyticAccepted) < QUADRATURE_TOLERANCE);
+        }
+
+        for (const rr::ReferenceVisibleNormalProposal proposal : proposals)
+        {
+            rr::ReferenceBsdf conductor;
+            conductor.Scattering.Model = format::MaterialModel::Conductor;
+            conductor.Scattering.AlphaU = static_cast<float32>(widths.X);
+            conductor.Scattering.AlphaV = static_cast<float32>(widths.Y);
+            conductor.Scattering.K[0] = 3;
+            conductor.TangentWorld = {1, 0, 0, 1};
+            conductor.VisibleNormalProposal = proposal;
+
+            usize accepted = 0;
+            usize nullCount = 0;
+            for (usize row = 0; row < SAMPLING_INTERVALS; ++row)
+            {
+                for (usize column = 0; column < SAMPLING_INTERVALS; ++column)
+                {
+                    const math::Vector3 uniform{
+                        0.5F,
+                        (static_cast<float32>(row) + 0.5F) / SAMPLING_INTERVALS,
+                        (static_cast<float32>(column) + 0.5F) / SAMPLING_INTERVALS,
+                    };
+                    rr::ReferenceBsdfSample sampled;
+                    REQUIRE(rr::SampleReferenceBsdf(conductor, normalWorld, normalWorld, uniform, sampled) ==
+                            rhi::RasterStatus::Ready);
+                    if (sampled.Accepted == true)
+                    {
+                        ++accepted;
+                        if (row % 32 == 0 && column % 32 == 0)
+                        {
+                            rr::ReferenceBsdfEvaluation evaluated;
+                            REQUIRE(rr::EvaluateReferenceBsdf(conductor,
+                                                              normalWorld,
+                                                              normalWorld,
+                                                              sampled.Direction,
+                                                              evaluated) == rhi::RasterStatus::Ready);
+                            CHECK(sampled.Evaluation.Pdf == Catch::Approx(evaluated.Pdf).epsilon(DENSITY_TOLERANCE));
+                            CHECK(sampled.Evaluation.Value.X ==
+                                  Catch::Approx(evaluated.Value.X).epsilon(DENSITY_TOLERANCE));
+                        }
+                    }
+                    else
+                    {
+                        ++nullCount;
+                    }
+                }
+            }
+            const float64 acceptedFraction = static_cast<float64>(accepted) / TOTAL_SAMPLES;
+            const float64 nullFraction = static_cast<float64>(nullCount) / TOTAL_SAMPLES;
+            CAPTURE(static_cast<uint32>(proposal), acceptedFraction, nullFraction, analyticAccepted, analyticNull);
+            CHECK(accepted + nullCount == TOTAL_SAMPLES);
+            CHECK(math::Abs(acceptedFraction - analyticAccepted) < NORMAL_ACCEPTANCE_TOLERANCE);
+            CHECK(math::Abs(nullFraction - analyticNull) < NORMAL_ACCEPTANCE_TOLERANCE);
+        }
+    }
+
+    // Grazing and oblique views along and across the brush across all width regimes.
+    for (const DistributionWidths widths : widthPairs)
+    {
+        for (const float64 height : {0.5, 0.025})
+        {
+            for (const bool isAlongBrush : {false, true})
+            {
+                const math::Vector3d viewWorld = NormalizeAnisotropyProbe(isAlongBrush ? math::Vector3d{1, 0, height}
+                                                                                       : math::Vector3d{0, 1, height});
+                const ReflectionHemisphereMass mass = IntegrateReflectionMassStretched(widths, viewWorld);
+                CAPTURE(widths.X, widths.Y, height, isAlongBrush, mass.Upper, mass.Lower);
+                CHECK(math::Abs(mass.Upper + mass.Lower - 1) < QUADRATURE_TOLERANCE);
+                for (const rr::ReferenceVisibleNormalProposal proposal : proposals)
+                {
+                    rr::ReferenceBsdf conductor;
+                    conductor.Scattering.Model = format::MaterialModel::Conductor;
+                    conductor.Scattering.AlphaU = static_cast<float32>(widths.X);
+                    conductor.Scattering.AlphaV = static_cast<float32>(widths.Y);
+                    conductor.Scattering.K[0] = 3;
+                    conductor.TangentWorld = {1, 0, 0, 1};
+                    conductor.VisibleNormalProposal = proposal;
+
+                    usize accepted = 0;
+                    usize nullCount = 0;
+                    for (usize row = 0; row < SAMPLING_INTERVALS; ++row)
+                    {
+                        for (usize column = 0; column < SAMPLING_INTERVALS; ++column)
+                        {
+                            const math::Vector3 uniform{
+                                0.5F,
+                                (static_cast<float32>(row) + 0.5F) / SAMPLING_INTERVALS,
+                                (static_cast<float32>(column) + 0.5F) / SAMPLING_INTERVALS,
+                            };
+                            rr::ReferenceBsdfSample sampled;
+                            REQUIRE(rr::SampleReferenceBsdf(conductor,
+                                                            normalWorld,
+                                                            ConvertAnisotropyProbe(viewWorld),
+                                                            uniform,
+                                                            sampled) == rhi::RasterStatus::Ready);
+                            if (sampled.Accepted == true)
+                            {
+                                ++accepted;
+                            }
+                            else
+                            {
+                                ++nullCount;
+                            }
+                        }
+                    }
+                    const float64 acceptedFraction = static_cast<float64>(accepted) / TOTAL_SAMPLES;
+                    const float64 nullFraction = static_cast<float64>(nullCount) / TOTAL_SAMPLES;
+                    CAPTURE(static_cast<uint32>(proposal), acceptedFraction, nullFraction);
+                    CHECK(math::Abs(acceptedFraction - mass.Upper) < OBLIQUE_ACCEPTANCE_TOLERANCE);
+                    CHECK(math::Abs(nullFraction - mass.Lower) < OBLIQUE_ACCEPTANCE_TOLERANCE);
+                }
             }
         }
     }

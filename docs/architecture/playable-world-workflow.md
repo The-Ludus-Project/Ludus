@@ -43,6 +43,12 @@ These are design hypotheses. Observe real creators doing their work before
 treating the labels or task order as settled. One person may occupy several roles
 in a small team.
 
+On 2026-12-30 the maintainer chose people who develop and test rendering methods
+as the first audience for Ludus. When two rows need different things, start with
+the renderer developer. The choice sets an order. It is not evidence that they
+want Ludus; the trial in
+[#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743) asks them.
+
 | Persona | What they are trying to finish | Workflow |
 | --- | --- | --- |
 | Scene artist or renderer developer | Feel scale and shadow motion, then share a walkthrough for feedback | Open or import Sponza → Play → confirm the spawn → walk → test a 60-second day → use the same named lighting setup in a standalone build. |
@@ -117,13 +123,13 @@ and command path.
   **Shift+F1** convention to return focus and release the pointer, with the hint
   visible when capture begins. Focus loss and Stop both release capture and
   clear held inputs.
-- Play starts from the saved World. When the open World has unsaved edits,
-  **Save World Before Play** offers **Save and Play**; **Cancel** keeps the file
-  and starts nothing. Playing applied but unsaved edits, with **Playing unsaved
-  edits** beside the session status, is planned and not yet available. If the
-  World has never been saved, prompt for its path before persisting it as the
-  project start. Export uses the saved project and Worlds and offers **Save and
-  Continue** for valid unsaved documents.
+- Play starts from the latest applied World snapshot, including applied edits
+  that are still unsaved, and shows **Playing unsaved edits** beside the
+  session status while that session runs. An incomplete inspector edit must be
+  applied or corrected before launch. If the World has never been saved, prompt
+  for its path before persisting it as the project start. Export uses the saved
+  project and Worlds and offers **Save and Continue** for valid unsaved
+  documents.
 - **Restart** starts from the same accepted launch snapshot. An explicit
   **Play With Latest Edits** prepares a replacement. If preparation fails, show
   the failure and keep the accepted session available. **Stop** returns to the
@@ -185,8 +191,33 @@ app from its own window. A fixed camera and additional control schemes can join
 the same start, session, behavior and package contracts as they qualify.
 
 For a built-in Raster World on macOS, use a saved version-2 project and choose
-**Release → Package Release → macos-world-release**. Select a macOS Release SDK
-with `PlayableWorldRaster`. A World with Interact Behavior also needs the SDK's
+**Release → Package Release → macos-world-release**. The package needs a macOS
+Release SDK with `PlayableWorldRaster`. **New Project** selects a Development SDK
+only. Leave **SDK** empty, and the first package finds the Release one:
+
+- If this editor's Release engine is already prepared, the project selects it
+  and packaging continues.
+- Otherwise the Editor asks before it builds one. **Prepare and Package** builds
+  the engine and then the package. The first build can take half an hour or
+  more. **Output** shows the progress, and **Stop** cancels it. **Cancel** is the
+  default and changes nothing.
+
+The project keeps its Development SDK, and later packages reuse the Release one.
+A stopped or failed build leaves both selections and earlier packages unchanged.
+Enter a folder in **SDK** to use another Release SDK. An SDK that you selected
+for the project yourself is never replaced.
+
+To prepare the engine from the command line instead:
+
+```sh
+ludus project repair /path/to/MyRoom --tools /path/to/Ludus --profile macos-clang-release
+```
+
+This also configures, builds and tests the project with that engine. If `ludus`
+is not installed, see
+[Equivalent CLI creation](../wiki/getting-started/first-project.md#equivalent-cli-creation).
+
+A World with Interact Behavior also needs the SDK's
 optional Behavior provider. The dialog shows the saved Starting World and
 spawn from Play Settings. **Save and Continue** writes pending edits for that
 World and the open script before preparing the package. **Cancel** keeps the
@@ -199,8 +230,32 @@ the ZIP from a clean extraction. A project with `ludus.rendering.json` also
 packages the Starting World's [bound graph](#play-a-world-with-its-bound-render-graph).
 Extract `game.zip` and open **Ludus World.app**
 from any folder. The app starts in the saved World without an Editor, SDK or
-project source tree. `build-info.json` records the SDK and target identities,
-World and start digests, and the exact runtime snapshot digest.
+project source tree. Its application menu shows the project's name. From the
+first controllable frame, its window title names the movement, jump and mouse
+look keys. The player also logs them, but Release SDKs compile those Info lines
+out by default. macOS keeps an app's preferences under its bundle identifier,
+which Release derives from the project's name (`org.ludus.game.courtyard` for a
+project named `courtyard`), so two games stay separate. Renaming the project
+makes the next package a new app to macOS. `build-info.json` records the SDK
+and target identities, World and start digests, and the exact runtime snapshot
+digest.
+
+**Tell the recipient how to open it.** The app is not notarized by Apple, so
+macOS blocks a downloaded copy the first time it is opened. The archive is
+not damaged. Send these steps with it, for someone who knows and trusts you:
+
+1. Extract `game.zip`, open **Ludus World.app** once and dismiss the warning.
+2. Open **System Settings → Privacy & Security**, scroll to **Security** and
+   click **Open Anyway**. The button stays for about an hour after the attempt.
+3. Confirm with the Mac's login password. Later launches open normally.
+
+From macOS 15, Control-clicking the app no longer skips this check. A Mac managed
+by a company or school may not offer the button. Apple describes the steps in
+[Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)
+and the change in
+[Updates to runtime protection in macOS Sequoia](https://developer.apple.com/news/?id=saqachfa).
+[#4685](https://github.com/The-Ludus-Project/Ludus/issues/4685) tracks signed
+and notarized packages, which open without this.
 
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
@@ -239,11 +294,13 @@ The Cocoa Editor journey uses the actual **Package Release** dialog. It first
 uses **Play From Selected Spawn** on a second First Person Player, Lookout,
 and checks that the launched session starts there while `ludus.start.json`
 keeps Entrance. Every package then starts at Entrance. The journey packages
-Lamp A, applies an unsaved retarget to Lamp B and cancels both the
-Play and Release save prompts. The World file must stay at revision A, the A
-archive must keep its digest and no package may appear. **Save and Continue**
-then writes revision B and packages it beside the unchanged A package. Each
-package is replayed from a moved extraction.
+Lamp A, applies an unsaved retarget to Lamp B and starts **Play**: the session
+shows **Playing unsaved edits** and toggles Lamp B once while Lamp A stays in
+its initial state, leaving revision A on disk and the World dirty. It then
+cancels the **Release** save prompt so the A archive keeps its digest and no
+package appears. **Save and Continue** then writes revision B and packages it
+beside the unchanged A package. Each package is replayed from a moved
+extraction.
 
 ```sh
 QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
@@ -273,6 +330,10 @@ spawn and Engine Raster. [Release](#hand-the-app-to-someone) packages a saved
 start for distribution. A device demo needs neither a spawn nor a change to
 either workflow. Leave `ludus.start.json`, authored files and undo history
 alone. Keep device selection and signing choices local to the developer.
+
+The proposed [Virtual Camera](virtual-camera.md#device-rendering) uses this
+snapshot for offline tracked navigation. Its host-rendered viewfinder can
+show live edits without deploying a package.
 
 ### What travels with the demo
 
@@ -725,6 +786,25 @@ is a renderer the player cannot draw (the player draws only `raster`), the decod
 rejected renderer by name so the player can tell the author to select Raster in the Editor and
 prepare the World again, rather than emitting the generic "Cannot read the cooked World" message.
 
+### Voxel grids
+
+A World with a colliding [Voxel Grid](voxel-worlds.md#collide-in-play) is written as
+version 16. It has every member of version 15, with `null` for those the World does
+not use, and adds `voxelGrids`. `sceneBytes` always gives the size of the LUSCN
+payload. The cooked LUVOX assets follow it, one after another, up to the end of the
+file. Each record names one grid:
+
+| Member | Value |
+| --- | --- |
+| `entity` | Stable key of the Voxel Grid entity |
+| `objectToWorld` | Twelve numbers: the three basis columns, then the translation in metres |
+| `bytes`, `sha256` | Size and digest of the grid's LUVOX asset |
+| `palette` | The palette index drawn by each of the entity's scene objects, in object order |
+
+The entity's scene objects have `staticCollider: false`, because the cells collide
+instead. A snapshot holds at most 16 grids and 128 MiB of cells, and no cooked
+lighting. Without a colliding grid, the snapshot keeps its earlier version.
+
 The redistributable acceptance fixture uses SceneCook's CC0 `gltf/maps` source. It checks a
 moved instance, mapped material textures, lighting, spawn identity and collider membership
 through the runtime decoder. The installed-SDK game and relocated Release qualification
@@ -1046,6 +1126,8 @@ When the game shows its first frame, the notice says how to control it and its
   the Editor.
 - In its own window, click the game window, then **WASD** moves, **Space**
   jumps and **Enter** turns on mouse look. **Escape** gives the pointer back.
+  The window title names these keys until an action such as **E: Pick up** is in
+  reach.
 
 **Stop** on the notice or **Shift+F6** in the Editor ends the game. For a game
 in the viewport, the Editor sees the first frame arrive itself. A game in its own
@@ -1798,7 +1880,8 @@ Write the route as steps, in World metres:
 ```
 
 `walkTo` is an X and Z destination with an arrival distance. `interact` presses E
-that many times, released between presses. Add the plan and an existing empty
+that many times, released between presses. `waitTicks` stands still for that many
+60 Hz ticks. A plan holds up to 128 steps in at most 16 KiB. Add the plan and an existing empty
 directory to a prepared World or to a packaged app:
 
 ```sh
@@ -1821,6 +1904,29 @@ final eye position and sampled path:
 In a World with ambience zones, the walk also saves `result/ambience.json` with the cues,
 events, gains and voice counts it accepted. See
 [Compare Play with an exported app](world-building.md#compare-play-with-an-exported-app).
+
+In a World with a [colliding Voxel Grid](voxel-worlds.md#collide-in-play), a plan can
+also change its cells and drop boxes onto them. `grid` counts the colliding grids in
+World order, `minimum` and `maximum` are inclusive cells, and lengths are in metres:
+
+```json
+{"version": 1, "steps": [
+  {"dropBox": [4, 1.2, 1], "grid": 0, "halfExtents": [0.2, 0.2, 0.2]},
+  {"waitTicks": 60},
+  {"editVoxels": "remove", "grid": 0, "minimum": [14, 0, 2], "maximum": [17, 1, 5]},
+  {"editVoxels": "add", "grid": 0, "minimum": [30, 2, 7], "maximum": [30, 2, 7], "material": 3},
+  {"waitTicks": 30}
+]}
+```
+
+A box starts at rest unless the step adds a `velocity` in metres per second.
+`editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
+with each edit's status, revision, rebuilt chunks and times, and the final position
+of every box. A refused edit, such as one that would fill the player's cells, is
+recorded there and does not end the walk.
+
+Add `--raster-trial <empty directory>` after the walk arguments to time the view where
+the walk ends and save it as `frame.rgba`.
 
 A stall is reported and never worked around, because a blocked route is the
 result the check looks for. The rule is the one in
@@ -2221,6 +2327,26 @@ out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py
   --editor <ludus_editor> --sdk <SDK with Behavior> \
   --native-sdk <SDK without Behavior> --workspace <new directory>
 ```
+
+To run just the [repeat edit from #1609](https://github.com/The-Ludus-Project/Ludus/issues/1609),
+build the macOS Development Editor and Release SDK with
+`-DLUDUS_BUILD_BEHAVIOR=ON -DLUDUS_BUILD_SHADER_WORKER=ON` so both include
+the script-capable player. Also set `-DLUDUS_COMPILED_LOG_LEVEL=2` on Release
+to retain door events.
+
+```sh
+out/host-tools/venv/bin/python apps/first_person_player/tests/starter_fixture.py \
+  --only door --editor <ludus_editor> --sdk <SDK with Behavior> --workspace <new directory>
+```
+
+The fixture keeps the original two-press control, then saves three and four
+presses in the same project. For each edit it starts separate walks with one
+press too few and with exactly the required count. The first must stop at the
+door. The second must open it once and reach the marker. Play and the moved
+app must agree on the tick count and final eye position within 1 mm.
+Check `report.json` in the workspace for the walks and the World, script package
+and archive hashes. Each edit must change the script package and archive.
+The creator trial still measures whether someone can repeat the edit unaided.
 
 These results are from 24 December 2026, on an Apple M5 Mac with macOS 26.6 and
 Metal, at commit `bb2b03fcd`. Other builds kept the Mac busy, so the run does not

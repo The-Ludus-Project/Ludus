@@ -524,6 +524,39 @@ TEST_CASE("A terrain that cannot be read names its repair and leaves the draft u
     CHECK(fields.HasDrainage() == true);
 }
 
+TEST_CASE("Terrains that share a name read as different choices", "[world][climate][climate-generation]")
+{
+    WorldDocument world;
+    MakeBuiltInWorld(world);
+    QTemporaryDir scratch;
+    WriteTerrainWorld(world, scratch.filePath(u"level.world.json"_s));
+    REQUIRE(ListClimateTerrains(world).size() == 1);
+    CHECK(ListClimateTerrains(world)[0].ChoiceName == u"Terrain"_s);
+
+    const QJsonObject recipe = world.Entity(ListClimateTerrains(world)[0].Key)
+                                   .value("components"_L1)
+                                   .toObject()
+                                   .value(GetTerrainComponentId())
+                                   .toObject();
+    QString key;
+    QString error;
+    const bool isEdited = EditWorldTerrain(world, platform::GetSystemEntropySource(), {}, recipe, key, error);
+    INFO(error.toStdString());
+    REQUIRE(isEdited == true);
+    const QList<WorldClimateTerrain> terrains = ListClimateTerrains(world);
+    REQUIRE(terrains.size() == 2);
+    CHECK(terrains[0].ChoiceName == u"Terrain (%1)"_s.arg(terrains[0].Key));
+    CHECK(terrains[1].ChoiceName == u"Terrain (%1)"_s.arg(terrains[1].Key));
+    // A generation records the entity's own name.
+    CHECK(terrains[1].Name == u"Terrain"_s);
+
+    WorldClimateGenerator generator;
+    generator.SetTerrains(terrains);
+    const QComboBox& choices = Find<QComboBox>(generator, u"worldClimateTerrain"_s);
+    CHECK(choices.findText(terrains[0].ChoiceName) >= 0);
+    CHECK(choices.findText(terrains[1].ChoiceName) >= 0);
+}
+
 TEST_CASE("Two saved seasonal starts replay in standalone Play with the same placed objects",
           "[world][climate][weather-play][climate-generation]")
 {

@@ -364,6 +364,8 @@ private:
     /// Settle a drained placement cook (GUI thread) and report it.
     void finishPlacementValidation();
     /// Present scene in the viewport and remember it as the presented scene; failure keeps both.
+    /// The presented scene also shows this World, which differs only in data that no scene draws.
+    void followSourceWorld(const WorldDocument& world);
     [[nodiscard]] bool presentScene(const RenderScene& scene);
     /// Record the scene a completed publishing operation presented as presented and validated.
     void acceptCommittedScene();
@@ -390,6 +392,7 @@ private:
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
     WorldFoliageCache mPreviousFoliage;
+    WorldHumanCache mPreviousHumans;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     /// Whether the most recently completed preview frame authorizes the pending viewport wait.

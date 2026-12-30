@@ -42,10 +42,14 @@ inline constexpr const char* HIGH_CONTRAST_VARIABLE = "LUDUS_HIGH_CONTRAST";
                                                        EnvironmentOverride contrastOverride) noexcept;
 
 /// Preferences reported by Qt for the running platform. Contrast needs Qt 6.10 and motion Qt 6.12; older Qt
-/// reports false for the ones it cannot read, so the environment overrides are the only way to ask for them.
+/// reports false for preferences it cannot read. Options and the environment can still enable them.
 [[nodiscard]] ThemePreferences ReadSystemThemePreferences();
 
-/// ReadSystemThemePreferences with the LUDUS_REDUCE_MOTION and LUDUS_HIGH_CONTRAST overrides applied.
+/// Extra contrast and motion reduction requested in Options. False follows the platform. GUI thread only.
+[[nodiscard]] ThemePreferences GetSavedThemePreferences();
+/// Persist the user's additional requests and update the in-memory preferences on the GUI thread.
+void SaveThemePreferences(ThemePreferences preferences);
+/// Combine platform and saved requests, then apply the environment overrides last.
 [[nodiscard]] ThemePreferences GetThemePreferences();
 
 /// Duration to use for a transition: zero when motion is reduced, otherwise normalMilliseconds.

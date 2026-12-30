@@ -41,6 +41,14 @@ players use the public browser RHI with WebGPU/WebGL 2 fallback and independent
 canvases; closing their iframe releases the entire player runtime. Native
 GameHost processes and dynamic module loading are not needed for web playback.
 
+Live Edit Game and Scripted Game present the paused image once and redraw
+it when the framebuffer size changes. The browser callback still checks
+the window and graphics state and drains pending input. In
+`tools/web-browser-tests/web_samples.mjs`, the center pixel checks the image
+and `#status[data-frames]` counts successful presentations. The count should
+stay fixed during an unchanged pause and advance after a resize. This checks
+rendering work only. Measuring electricity use requires a separate device test.
+
 Player assets under `players/<sample>/` are required and hash-checked alongside
 the editor payload. Every Wasm module uses the bounded single-threaded memory
 policy. The package includes Luau and WebGPU notices. A project opts into a

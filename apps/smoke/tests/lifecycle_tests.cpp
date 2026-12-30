@@ -1,11 +1,11 @@
 #include <ludus/foundation/threading/thread.hpp>
 
-#include "../internal/lifecycle.h"
+#include <ludus/runtime/lifecycle/runner.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ludus::foundation;
-using namespace ludus::smoke::lifecycle;
+using namespace ludus::runtime::lifecycle;
 namespace threading = ludus::foundation::threading;
 namespace
 {
@@ -237,15 +237,28 @@ TEST_CASE("Invalid lifecycle plans invoke no callbacks", "[lifecycle]")
 TEST_CASE("Lifecycle storage is checked before writing or invoking a callback", "[lifecycle]")
 {
     Fixture fixture;
+    SECTION("missing records with a nonzero size")
+    {
+        Runner runner(fixture.Nodes, {nullptr, 3}, fixture.Journal);
+        CHECK(runner.Begin() == BeginStatus::InvalidPlan);
+        CHECK(runner.GetPlanDiagnostic().Error == PlanError::Capacity);
+        CHECK(runner.GetRecords().IsEmpty() == true);
+    }
+    SECTION("missing provider storage")
+    {
+        fixture.Nodes[1].Providers = {nullptr, 1};
+        CHECK(fixture.Lifecycle.Begin() == BeginStatus::InvalidPlan);
+        CHECK(fixture.Lifecycle.GetPlanDiagnostic().Error == PlanError::InvalidProvider);
+    }
     SECTION("records too small")
     {
-        Runner runner(fixture.Nodes, std::span(fixture.Records).first(2), fixture.Journal);
+        Runner runner(fixture.Nodes, {fixture.Records, 2}, fixture.Journal);
         CHECK(runner.Begin() == BeginStatus::InvalidPlan);
         CHECK(runner.GetPlanDiagnostic().Error == PlanError::Capacity);
     }
     SECTION("journal too small")
     {
-        Runner runner(fixture.Nodes, fixture.Records, std::span(fixture.Journal).first(2));
+        Runner runner(fixture.Nodes, fixture.Records, {fixture.Journal, 2});
         CHECK(runner.Begin() == BeginStatus::InvalidPlan);
         CHECK(runner.GetPlanDiagnostic().Error == PlanError::Capacity);
     }
@@ -669,13 +682,13 @@ struct Diamond
             if (state == State::Stopping)
             {
                 const Report report = Lifecycle.GetReport();
-                const std::span<const usize> remaining = Lifecycle.GetRemainingCleanup();
-                if (report.Cleanup != CleanupOutcome::Pending || remaining.size() != report.RemainingCount ||
+                const BorrowedView<const usize> remaining = Lifecycle.GetRemainingCleanup();
+                if (report.Cleanup != CleanupOutcome::Pending || remaining.GetSize() != report.RemainingCount ||
                     report.StoppedCount + report.RemainingCount != report.AttemptedCount)
                 {
                     ++Violations;
                 }
-                for (usize entry = 0; entry < remaining.size(); ++entry)
+                for (usize entry = 0; entry < remaining.GetSize(); ++entry)
                 {
                     Violations += remaining[entry] == entry ? 0 : 1;
                 }
@@ -732,7 +745,7 @@ TEST_CASE("Every failure boundary stops exactly the attempted nodes while provid
             CHECK(report.AttemptedCount == failed + 1);
             CHECK(report.StoppedCount == failed + 1);
             CHECK(report.RemainingCount == 0);
-            CHECK(diamond.Lifecycle.GetRemainingCleanup().empty());
+            CHECK(diamond.Lifecycle.GetRemainingCleanup().IsEmpty());
 
             REQUIRE(diamond.StopCount == failed + 1);
             for (usize i = 0; i < diamond.StopCount; ++i)
@@ -836,8 +849,8 @@ TEST_CASE("Blocked cleanup reports its source and the retained journal without r
     CHECK(report.AttemptedCount == 2);
     CHECK(report.StoppedCount == 0);
     CHECK(report.RemainingCount == 2);
-    const std::span<const usize> remaining = fixture.Lifecycle.GetRemainingCleanup();
-    REQUIRE(remaining.size() == 2);
+    const BorrowedView<const usize> remaining = fixture.Lifecycle.GetRemainingCleanup();
+    REQUIRE(remaining.GetSize() == 2);
     CHECK(remaining[0] == 0);
     CHECK(remaining[1] == 1);
     CHECK(fixture.Records[1].State == NodeState::CleanupBlocked);

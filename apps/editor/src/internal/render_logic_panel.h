@@ -105,6 +105,8 @@ private:
     QString mSelected;
     bool mIsEvent = false;
     QString mProblem;
+    /// Baseline saved last, shown until another row is selected.
+    QString mSaved;
     /// Repair the status line offers.
     QJsonObject mDraftProblem;
     /// Repair the details offer.
@@ -135,6 +137,8 @@ private:
     QPushButton* mReplayLast;
     QPushButton* mBypass;
     QPushButton* mCode;
+    QPushButton* mSaveBaseline;
+    QPushButton* mCompareBaseline;
     QPushButton* mRemove;
     QLabel* mFacts;
     QPlainTextEdit* mLog;

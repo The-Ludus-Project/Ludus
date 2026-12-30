@@ -2,6 +2,7 @@
 
 #include "player_scene.h"
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph_activation.hpp>
 
@@ -23,7 +24,11 @@ public:
     [[nodiscard]] bool PrepareResponseMarker(bool isLower) noexcept;
     void LightResponseMarker() noexcept;
     /// Replay the first drawable view and save GPU samples and its sRGB export in an empty directory.
-    [[nodiscard]] bool MeasureRaster(graphics::rhi::SurfaceHandle surface, std::string_view directory) noexcept;
+    /// After timing, verify that removing a terrain surface atlas preserves the presented frame.
+    [[nodiscard]] bool MeasureRaster(graphics::rhi::SurfaceHandle surface,
+                                     std::string_view directory,
+                                     const PlayerScene& scene,
+                                     const graphics::renderer::ViewDescription& view) noexcept;
     [[nodiscard]] bool Open(graphics::rhi::DeviceHandle device) noexcept;
     /// Draw a cooked project graph instead of Engine Raster. Call before the first Resize. Takes the package even on
     /// failure; false when it is empty or IsPlayerGraphInterface rejects it, and the renderer keeps Engine Raster.
@@ -58,6 +63,7 @@ public:
     [[nodiscard]] graphics::renderer::SkyVisibilityReport GetSkyVisibility() const noexcept;
 
 private:
+    [[nodiscard]] bool readTrialFrame(foundation::Array<foundation::uint8>& outPixels) noexcept;
     [[nodiscard]] bool preparePresentation() noexcept;
     [[nodiscard]] bool prepareFade(foundation::float32 opacity,
                                    graphics::renderer::PreparedOverlay& outOverlay) noexcept;

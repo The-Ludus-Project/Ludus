@@ -4,6 +4,15 @@
     "portable-raster": {
       "gate": "DeviceCapabilities::PortableRaster: the runtime raster profile renders and reads back"
     },
+    "graph-transfers": {
+      "gate": "Byte-exact staged graph transfers between two independent RHI owners, including padded textures and binary64 records"
+    },
+    "concurrent-graph": {
+      "gate": "Serial and concurrent CPU/GPU branches and two independent device owners produce identical repeated history"
+    },
+    "serial-graph": {
+      "gate": "A GPU visibility pass, CPU binary64 resolve and GPU image pass match a single-owner control across frames"
+    },
     "upload-ring-accounting": {
       "gate": "Native SDK upload lifetime, padding, backing and readback checks pass"
     },
@@ -67,9 +76,45 @@
   },
   "tests": [
     {
+      "pattern": "^ludus_graph_fork_device_tests$",
+      "capabilities": [
+        "concurrent-graph"
+      ]
+    },
+    {
+      "pattern": "^ludus_graph_frame_device_tests$",
+      "capabilities": [
+        "serial-graph"
+      ]
+    },
+    {
+      "pattern": "^ludus_graph_transfer_device_tests$",
+      "capabilities": [
+        "graph-transfers"
+      ]
+    },
+    {
       "pattern": "^ludus_native_float64$",
       "capabilities": [
         "shader-float64"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_cpu_parity_float64$",
+      "capabilities": [
+        "shader-float64"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_cpu_parity_raster$",
+      "capabilities": [
+        "portable-raster"
+      ]
+    },
+    {
+      "pattern": "^ludus_render_graph_cpu_parity_(starter|virtual-detector|history)$",
+      "capabilities": [
+        "compute-storage"
       ]
     },
     {
@@ -103,13 +148,13 @@
       ]
     },
     {
-      "pattern": "^ludus_(graphics_terrain_gpu_tests|result_readback_render_tests|static_cluster_pixels|world_live_graph)$",
+      "pattern": "^ludus_(graphics_terrain_gpu_tests|renderer_terrain_layer_pixels|result_readback_render_tests|static_cluster_pixels|world_live_graph)$",
       "capabilities": [
         "portable-raster"
       ]
     },
     {
-      "pattern": "^ludus_(sdk_)?world_data_publication_consumer$",
+      "pattern": "^ludus_((sdk_)?world_data_publication_consumer|sdk_ray_storage_(external_inputs|world_boundaries|slits))$",
       "capabilities": [
         "compute-storage"
       ]

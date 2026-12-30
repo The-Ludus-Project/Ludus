@@ -1,7 +1,7 @@
 {
   "id": "voxel",
   "label": "Voxel Grid",
-  "help": "Place a cooked LUVOX asset with this Transform. Use the Mixed geometry ray graph to draw and inspect cells. Raster and Play omit the grid.",
+  "help": "Place a cooked LUVOX asset with this Transform. Raster, ray graphs and Play draw its cells. Add a Static Collider to let bodies and the player collide with them in Play.",
   "required": false,
   "properties": [
     {

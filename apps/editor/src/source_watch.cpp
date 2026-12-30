@@ -117,6 +117,11 @@ bool SourceWatch::Rearm()
                 }
                 if (entry.isSymLink() || (entry.isDir() == false && entry.isFile() == false))
                 {
+                    // An atomic save renames its temporary file away while the folder is being listed.
+                    if (entry.isSymLink() == false && QFileInfo::exists(entry.absoluteFilePath()) == false)
+                    {
+                        continue;
+                    }
                     return false;
                 }
                 paths.append(entry.absoluteFilePath());
@@ -166,7 +171,20 @@ bool SourceWatch::Rearm()
             additions.append(path);
         }
     }
-    return additions.isEmpty() || Watcher_.addPaths(additions).isEmpty();
+    if (additions.isEmpty() == true)
+    {
+        return true;
+    }
+    // A path that is gone again needs no watch: its folder reports the rename that removed it.
+    const QStringList refusals = Watcher_.addPaths(additions);
+    for (const QString& path : refusals)
+    {
+        if (QFileInfo::exists(path) == true && Watcher_.addPath(path) == false && QFileInfo::exists(path) == true)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 void SourceWatch::Changed()
 {

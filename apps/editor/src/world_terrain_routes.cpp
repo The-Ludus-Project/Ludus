@@ -1,5 +1,6 @@
 #include "internal/world_terrain_routes.h"
 
+#include "internal/world_settlements.h"
 #include "internal/world_terrain.h"
 
 #include <ludus/content/terrain/terrain_fields.h>
@@ -151,9 +152,14 @@ ReadName(const QJsonValue& value, const foundation::StaticArray<QLatin1StringVie
     outPlace.NodeMesh.Kind =
         kind == ANCHOR_KIND ? terrain::TerrainRouteNodeKind::Anchor : terrain::TerrainRouteNodeKind::Junction;
     outPlace.NodeMesh.IsLocked = place.value(LOCKED_FIELD).toBool();
-    return place.size() == PLACE_FIELDS && (kind == ANCHOR_KIND || kind == JUNCTION_KIND) &&
-           place.value(NAME_FIELD).isString() == true && outPlace.Name.size() <= MAX_TERRAIN_ROUTE_NAME_LENGTH &&
-           place.value(LOCKED_FIELD).isBool() == true && ReadId(place.value(ID_FIELD), outPlace.NodeMesh.Id) == true &&
+    if (place.size() != PLACE_FIELDS && (place.size() != PLACE_FIELDS + 1 || kind != ANCHOR_KIND ||
+                                         ReadSettlement(place, outPlace.Settlement) == false))
+    {
+        return false;
+    }
+    return (kind == ANCHOR_KIND || kind == JUNCTION_KIND) && place.value(NAME_FIELD).isString() == true &&
+           outPlace.Name.size() <= MAX_TERRAIN_ROUTE_NAME_LENGTH && place.value(LOCKED_FIELD).isBool() == true &&
+           ReadId(place.value(ID_FIELD), outPlace.NodeMesh.Id) == true &&
            ReadPosition(place.value(POSITION_FIELD), halfExtentMesh, outPlace.NodeMesh.PositionMetres) == true;
 }
 
@@ -923,7 +929,8 @@ bool ReadTerrainRoutes(const QJsonObject& recipe, TerrainRouteSettings& outSetti
         TerrainRoutePlace place;
         if (ReadPlace(value, halfExtentMesh, place) == false)
         {
-            outError = QStringLiteral("Keep place %1 inside the terrain and its name within %2 characters.")
+            outError = QStringLiteral("Keep place %1 inside the terrain and its name within %2 characters. Check its "
+                                      "settlement settings or restore the saved anchor.")
                            .arg(settings.Places.size() + 1)
                            .arg(MAX_TERRAIN_ROUTE_NAME_LENGTH);
             return false;
@@ -984,11 +991,13 @@ void WriteTerrainRoutes(const TerrainRouteSettings& settings, QJsonObject& inout
     for (const TerrainRoutePlace& place : settings.Places)
     {
         const bool isAnchor = place.NodeMesh.Kind == terrain::TerrainRouteNodeKind::Anchor;
-        places.append(QJsonObject{{ID_FIELD, static_cast<float64>(place.NodeMesh.Id)},
-                                  {KIND_FIELD, QString(isAnchor == true ? ANCHOR_KIND : JUNCTION_KIND)},
-                                  {NAME_FIELD, place.Name},
-                                  {LOCKED_FIELD, place.NodeMesh.IsLocked},
-                                  {POSITION_FIELD, WritePosition(place.NodeMesh.PositionMetres)}});
+        QJsonObject savedPlace{{ID_FIELD, static_cast<float64>(place.NodeMesh.Id)},
+                               {KIND_FIELD, QString(isAnchor == true ? ANCHOR_KIND : JUNCTION_KIND)},
+                               {NAME_FIELD, place.Name},
+                               {LOCKED_FIELD, place.NodeMesh.IsLocked},
+                               {POSITION_FIELD, WritePosition(place.NodeMesh.PositionMetres)}};
+        WriteSettlement(place.Settlement, savedPlace);
+        places.append(savedPlace);
     }
     QJsonArray links;
     for (const TerrainPlannedRoute& route : settings.Routes)
@@ -1076,6 +1085,45 @@ qsizetype RemoveClippedTerrainRoutes(const QJsonObject& previous, QJsonObject& i
     return removed;
 }
 
+QString DescribeRemovedSettlements(const QJsonObject& previous, const QJsonObject& candidate)
+{
+    if (previous.value(TERRAIN_ROUTES_FIELD) == candidate.value(TERRAIN_ROUTES_FIELD))
+    {
+        return {};
+    }
+    TerrainRouteSettings saved;
+    TerrainRouteSettings next;
+    QString error;
+    if (ReadTerrainRoutes(previous, saved, error) == false || ReadTerrainRoutes(candidate, next, error) == false)
+    {
+        return {};
+    }
+    QStringList removed;
+    for (const TerrainRoutePlace& place : saved.Places)
+    {
+        if (place.Settlement.IsEnabled == false)
+        {
+            continue;
+        }
+        bool isKept = false;
+        for (const TerrainRoutePlace& other : next.Places)
+        {
+            if (other.NodeMesh.Id == place.NodeMesh.Id && other.Settlement.IsEnabled == true)
+            {
+                isKept = true;
+                break;
+            }
+        }
+        if (isKept == false)
+        {
+            removed.append(QStringLiteral("%1 (#%2)")
+                               .arg(DescribeTerrainRoutePlace(saved, place.NodeMesh.Id))
+                               .arg(place.NodeMesh.Id));
+        }
+    }
+    return removed.join(QStringLiteral(", "));
+}
+
 void RemoveTerrainRoutePlace(uint32 id, TerrainRouteSettings& inoutSettings)
 {
     inoutSettings.Routes.removeIf(
@@ -1153,6 +1201,7 @@ bool SolveTerrainRoutes(const QJsonObject& recipe, TerrainRouteBuild& outBuild, 
         build.AreaLinesMesh.append(lines.MakeCircle(area.CentreMetres, area.RadiusMetres));
     }
     build.Summary = DescribeSummary(problem, routes);
+    PlanSettlements(problem.Settings, problem.Ground, routes, build);
     outBuild = Move(build);
     return true;
 }

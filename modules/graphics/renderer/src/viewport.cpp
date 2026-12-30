@@ -394,6 +394,10 @@ bool RasterViewport::HasPendingView() const noexcept
 {
     return mState.Get() != nullptr && mState->HasPendingView == true;
 }
+bool RasterViewport::HasOpenFrame() const noexcept
+{
+    return mState.Get() != nullptr && mState->Output.IsFrameOpen() == true;
+}
 Status RasterViewport::Render(rhi::SurfaceHandle surface, rhi::SubmissionToken& completion) noexcept
 {
     if (completion.IsNull() == false)

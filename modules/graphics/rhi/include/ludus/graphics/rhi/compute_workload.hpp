@@ -53,6 +53,10 @@ struct ComputeWorkloadDescription final
     foundation::BorrowedView<const ComputeWorkloadKernel> Kernels; ///< Serial dispatch order; metadata is copied.
     foundation::usize MaximumBufferBytes = 0; ///< Explicit total logical storage budget, including immutable uploads.
 };
+/// Validate binding ranges, reflection, workgroup counts and storage limits without allocating
+/// device resources or retaining any external buffers. Initialize still verifies actual handles.
+[[nodiscard]] RasterStatus ValidateComputeWorkload(DeviceHandle device,
+                                                   const ComputeWorkloadDescription& description) noexcept;
 namespace internal
 {
 struct ComputeWorkloadState;

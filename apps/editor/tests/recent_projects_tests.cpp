@@ -233,7 +233,14 @@ TEST_CASE("Recent project opening honors Save Discard Cancel and failed Save", "
 
     auto choice = QMessageBox::Cancel;
     bool shouldOpen = false;
+    bool shouldUseKeyboard = false;
     SECTION("Cancel keeps draft and workspace") {}
+    SECTION("Return on a recent project uses the same unsaved changes prompt")
+    {
+        shouldUseKeyboard = true;
+        choice = QMessageBox::Discard;
+        shouldOpen = true;
+    }
     SECTION("Discard opens the selected project")
     {
         choice = QMessageBox::Discard;
@@ -259,7 +266,14 @@ TEST_CASE("Recent project opening honors Save Discard Cancel and failed Save", "
             box->button(choice)->click();
         }
     });
-    open->click();
+    if (shouldUseKeyboard == true)
+    {
+        QTest::keyClick(list, Qt::Key_Return);
+    }
+    else
+    {
+        open->click();
+    }
     CHECK(promptShown);
     CHECK(controller.State().DescriptorPath == (shouldOpen ? first : second));
     CHECK(controller.State().Dirty() == (shouldOpen == false));

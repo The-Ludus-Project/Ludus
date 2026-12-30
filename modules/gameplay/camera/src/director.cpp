@@ -672,9 +672,10 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
         }
     }
 
+    CameraFramingLimit framingLimit = CameraFramingLimit::None;
     if (framing.IsEnabled == true)
     {
-        FitCameraFraming(framing, input, result);
+        framingLimit = FitCameraFraming(framing, input, result);
     }
     // A blend or group framing may have changed the field of view after the optics were resolved.
     RefitCameraOptics(result.Lens, result.Optics);
@@ -744,7 +745,7 @@ CameraStatus CameraDirector::tryAdvance(const CameraFrameInput& input,
     }
 
     const CameraSample stable = result;
-    const CameraFramingTrace framingTrace = MeasureCameraFraming(framing, input, stable);
+    const CameraFramingTrace framingTrace = MeasureCameraFraming(framing, input, stable, framingLimit);
     bool isEffectSuppressed = false;
     advanceEffects(input, applied, collision, result, isEffectSuppressed);
     history.HasPublished = true;

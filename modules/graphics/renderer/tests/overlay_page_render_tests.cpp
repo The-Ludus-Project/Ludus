@@ -252,7 +252,17 @@ TEST_CASE("A viewport replaces its view and overlay together", "[renderer][l2][g
         REQUIRE(list.Quad({0, 0, EXTENT_PIXELS, EXTENT_PIXELS}, {0, 0, 1, 1}, color, EXTENT_PIXELS, EXTENT_PIXELS) ==
                 Status::Ready);
         rr::PreparedOverlay overlay;
-        const Status status = fixture.Overlays.PreparePages(list, {}, overlay);
+        // A replaced overlay's upload keeps its bounded RHI record until the GPU finishes, so a full device asks the
+        // caller to retry. An overlay that was never released would keep its version and run into the deadline.
+        Status status = Status::CapacityExceeded;
+        const uint64 startedAt = time::NowTicks();
+        while (status == Status::CapacityExceeded && time::NowTicks() - startedAt < TIMEOUT_TICKS)
+        {
+            threading::YieldThread();
+            REQUIRE(fixture.Overlays.Poll() == Status::Ready);
+            status = fixture.Overlays.PreparePages(list, {}, overlay);
+        }
+        CAPTURE(static_cast<uint32>(status));
         REQUIRE((status == Status::Ready || status == Status::Pending));
         return overlay;
     };

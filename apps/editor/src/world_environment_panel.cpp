@@ -12,6 +12,7 @@
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/rain.h>
 #include <ludus/gameplay/weather/weather_simulation.h>
 
 #include <QCheckBox>
@@ -268,7 +269,7 @@ WorldEnvironmentPanel::WorldEnvironmentPanel(QWidget* parentOrNull)
 void WorldEnvironmentPanel::buildLayout()
 {
     QVBoxLayout* layout = new QVBoxLayout(this);
-    mRainOrNull = new QPushButton(QStringLiteral("Rain and wet surfaces…"), this);
+    mRainOrNull = new QPushButton(QStringLiteral("Rain, snow and surfaces…"), this);
     mRainOrNull->setObjectName(QStringLiteral("worldRain"));
     mRainOrNull->setEnabled(false);
     layout->addWidget(mRainOrNull);
@@ -607,10 +608,10 @@ void WorldEnvironmentPanel::SetRainSettings(const QJsonValue& settings)
 bool WorldEnvironmentPanel::TryEditRain(const QJsonObject& settings, QJsonObject& outSettings)
 {
     QDialog dialog(this);
-    dialog.setWindowTitle(u"Rain and wet surfaces"_s);
+    dialog.setWindowTitle(u"Rain, snow and surfaces"_s);
     QFormLayout form(&dialog);
     QLabel hint(
-        u"Set precipitation in a climate preset. A particle limit of zero keeps wet surfaces and gameplay exposure active."_s);
+        u"Set precipitation and temperature in a climate preset. From −1 °C to +1 °C, snow changes to rain. Zero particles keeps wetness and snow cover active."_s);
     hint.setWordWrap(true);
     form.addRow(&hint);
     const auto metres = [](QWidget* parent, const QString& name, float64 value) {
@@ -630,7 +631,7 @@ bool WorldEnvironmentPanel::TryEditRain(const QJsonObject& settings, QJsonObject
     particles.setRange(0, graphics::renderer::MAX_RAIN_PARTICLES);
     particles.setValue(settings.value("particles"_L1).toInt(particles.maximum()));
     form.addRow(u"Particles per view"_s, &particles);
-    QGroupBox roof(u"Intercept rain under a roof"_s);
+    QGroupBox roof(u"Intercept rain and snow under a roof or canopy"_s);
     roof.setObjectName(u"rainRoof"_s);
     roof.setCheckable(true);
     const QJsonObject bounds = settings.value("roof"_L1).toObject();
@@ -657,14 +658,14 @@ bool WorldEnvironmentPanel::TryEditRain(const QJsonObject& settings, QJsonObject
     status.setWordWrap(true);
     form.addRow(&status);
     QDialogButtonBox actions(QDialogButtonBox::Cancel);
-    QPushButton* apply = actions.addButton(u"Apply rain settings"_s, QDialogButtonBox::AcceptRole);
+    QPushButton* apply = actions.addButton(u"Apply precipitation settings"_s, QDialogButtonBox::AcceptRole);
     apply->setObjectName(u"rainApply"_s);
     apply->setAutoDefault(false);
     actions.button(QDialogButtonBox::Cancel)->setDefault(true);
     form.addRow(&actions);
     connect(&roof, &QGroupBox::toggled, &dialog, [apply, &bounds](bool isChecked) {
         apply->setText(isChecked == false && bounds.isEmpty() == false ? u"Remove roof and apply"_s
-                                                                       : u"Apply rain settings"_s);
+                                                                       : u"Apply precipitation settings"_s);
     });
     connect(&actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(&actions, &QDialogButtonBox::accepted, &dialog, [&]() {
@@ -1181,12 +1182,14 @@ void WorldEnvironmentPanel::updateInspection()
     }
     const bool isSheltered =
         weather::IsRainSheltered(rain.Shelter, {mInspectX->value(), mInspectY->value(), mInspectZ->value()});
-    const QString exposure = isSheltered == true
-                                 ? u"Rain exposure under roof: 0 mm/h"_s
-                                 : u"Outdoor rain exposure: %1 mm/h"_s.arg(conditions.PrecipitationMillimetresPerHour,
-                                                                           0,
-                                                                           'f',
-                                                                           PRECIPITATION_CODE_DECIMALS);
+    const weather::PrecipitationRates rates = weather::ResolvePrecipitation(sample.Channels);
+    constexpr float64 RATE_SCALE = format::PRECIPITATION_CODES_PER_MILLIMETRE_PER_HOUR;
+    const QString exposure =
+        isSheltered == true
+            ? u"Exposure under roof: rain 0 mm/h, snow 0 mm/h"_s
+            : u"Outdoor rain exposure: %1 mm/h, snow %2 mm/h (water equivalent)"_s
+                  .arg(static_cast<float64>(rates.Rain) / RATE_SCALE, 0, 'f', PRECIPITATION_CODE_DECIMALS)
+                  .arg(static_cast<float64>(rates.Snow) / RATE_SCALE, 0, 'f', PRECIPITATION_CODE_DECIMALS);
     const format::ClimateHeaderRecord& header = climate.GetHeader();
     const QString season = DescribeWorldClimateSeason(mDraft, static_cast<foundation::uint64>(mPreviewTick->value()));
     const QString source =

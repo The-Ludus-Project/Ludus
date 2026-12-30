@@ -1,3 +1,5 @@
+#include "camera_projection.hpp"
+
 #include <ludus/content/camera_source/physical_camera_source.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/borrowed_view.hpp>
@@ -40,16 +42,8 @@ using ludus::foundation::float32;
 using ludus::foundation::float64;
 using ludus::foundation::uint32;
 using ludus::foundation::uint64;
+} // namespace
 
-constexpr uint32 DRAWABLE_WIDTH = 1280;
-constexpr uint32 DRAWABLE_HEIGHT = 720;
-constexpr uint64 PLAYER_BINDING = 7;
-/// The recognizable World target: the player's chest, the orbit pivot both perspective rigs share.
-constexpr math::Vector3d TARGET_FEET{4, 0, -3};
-constexpr math::Vector3 TARGET_CHEST_OFFSET{0, 1.5F, 0};
-constexpr math::Vector3d TARGET_CHEST{4, 1.5, -3};
-
-/// Projection through the installed renderer interface: rigid inverse pose, renderer-owned lens factory.
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): drawable width then height.
 bool TryProjectPoint(const camera::CameraSample& sample,
                      math::Vector3d pointWorld,
@@ -107,6 +101,17 @@ bool TryProjectPoint(const camera::CameraSample& sample,
     outPixel = {(ndc.X + 1) * 0.5F * static_cast<float32>(width), (1 - ndc.Y) * 0.5F * static_cast<float32>(height)};
     return true;
 }
+
+namespace
+{
+
+constexpr uint32 DRAWABLE_WIDTH = 1280;
+constexpr uint32 DRAWABLE_HEIGHT = 720;
+constexpr uint64 PLAYER_BINDING = 7;
+/// The recognizable World target: the player's chest, the orbit pivot both perspective rigs share.
+constexpr math::Vector3d TARGET_FEET{4, 0, -3};
+constexpr math::Vector3 TARGET_CHEST_OFFSET{0, 1.5F, 0};
+constexpr math::Vector3d TARGET_CHEST{4, 1.5, -3};
 
 camera::CameraRigRequest MakeOrbit(float32 arm, float32 fov, float32 shoulder) noexcept
 {

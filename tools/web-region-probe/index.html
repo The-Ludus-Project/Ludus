@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Regional planning by animation frame</title>
+<style>body{background:#15212b;color:#eee;font:18px system-ui;margin:32px;max-width:900px}</style>
+<h1>Regional planning by animation frame</h1>
+<p id="status" data-state="running">Planning…</p>
+<p>Each animation frame runs one planning unit. The result must equal the serial baseline in both arrival orders.</p>
+<script>
+"use strict";
+var Module = {onAbort: function(reason) {
+  const status = document.getElementById('status');
+  status.dataset.state = 'failed'; status.textContent = 'Failed: ' + reason;
+}};
+</script>
+<script src="index.js"></script></html>

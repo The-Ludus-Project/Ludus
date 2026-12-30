@@ -5,6 +5,25 @@ initial Kiro ledger: its headless runs and two reused module paths did not prove
 native rendering, complete checkpoint equality, bounded distinct-image residency,
 or actual debugger single stepping. The committed requirements remain unchanged.
 
+## Presenter lifetime during checkpoint rejection
+
+The [ownership comparison](../architecture/module-lifecycle.md#ownership-at-the-three-exit-points)
+separates gameplay rejection from presentation rollback. On Linux with Mesa
+software Vulkan, the [presenter cases](../../modules/runtime/game_host/tests/frame_presenter_tests.cpp)
+ran against the original hand-written order and the shared plan. Both returned
+`RenderingUnavailable` when the channel refused tracking after device acquisition.
+The window destructor observed an invalid device and ran once. In both reload
+runs A submitted one frame, B failed checkpoint validation, the host retained
+one live allocation and A submitted the second frame on the original device
+and surface. The shared plan additionally retained its generation and all
+three nodes until Stop, then reported three stopped attempts. A separate
+headless start attempted none.
+
+This uses an offscreen clear target. The [macOS supervised Play case](../../modules/runtime/game_host/tests/world_trace_tests.mm)
+checks World pixels, shared image generation and a presentation sequence newer
+than the last snapshot accepted at the rejection reply. That Metal run remains
+a separate platform check.
+
 ## macOS live play and native reload, 2026-10-07
 
 The macOS implementation extends the existing host to native Debug and

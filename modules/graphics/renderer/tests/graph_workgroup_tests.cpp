@@ -1,5 +1,6 @@
 #include "../src/internal/render_graph_ray.h"
 #include "../src/internal/render_graph_ray_scene.h"
+#include "reference_path_replay.h"
 #include "renderer_composite.h"
 #include "workgroups_compute_ray_tracing_linear.h"
 #include "workgroups_compute_ray_tracing_tiled.h"
@@ -349,7 +350,6 @@ void CheckOracle(const Scene& scene, uint32 extent, uint32 samples, const Array<
     description.Seed = 1;
     core::UniquePtr<internal::ReferenceJob> job;
     REQUIRE(internal::BuildMaterialGraphRayScene(input, description, BUDGET, job) == Status::Ready);
-    rr::ReferenceCaptureInfo information;
     math::Vector3 cpuMean{};
     math::Vector3 gpuMean{};
     float64 errorSquared = 0;
@@ -360,28 +360,7 @@ void CheckOracle(const Scene& scene, uint32 extent, uint32 samples, const Array<
         math::Vector3 expected{};
         for (uint32 sample = 0; sample < samples; ++sample)
         {
-            internal::ReferencePath path;
-            path.Pixel = static_cast<uint32>(pixel);
-            path.Sample = sample;
-            REQUIRE(internal::GenerateReferencePrimary(*job, path, path.Ray) == Status::Ready);
-            while (path.IsActive == true)
-            {
-                rhi::RayResult hit;
-                REQUIRE(internal::TraceReferenceOracle(job->Scene, path.Ray, hit) == Status::Ready);
-                REQUIRE(internal::PrepareReferenceVertex(*job, information, path, hit) == Status::Ready);
-                for (uint32 shadow = 0; shadow < path.ShadowCount; ++shadow)
-                {
-                    rhi::RayResult visibility;
-                    REQUIRE(internal::TraceReferenceOracle(job->Scene, path.Shadows[shadow], visibility) ==
-                            Status::Ready);
-                    if (visibility.Hit == 0)
-                        path.Direct = path.Direct + path.PendingDirects[shadow];
-                }
-                if (path.HasNext == false)
-                    break;
-                path.Ray = path.Next;
-            }
-            expected = expected + path.Emission + path.Direct + path.Indirect;
+            expected = expected + rr::testing::TraceReferenceRadiance(*job, static_cast<uint32>(pixel), sample);
         }
         expected = expected / float32(samples);
         const math::Vector4& value = linear[pixel * WORDS_PER_PIXEL];
@@ -395,7 +374,6 @@ void CheckOracle(const Scene& scene, uint32 extent, uint32 samples, const Array<
     cpuMean = cpuMean / float32(pixels);
     gpuMean = gpuMean / float32(pixels);
     CAPTURE(cpuMean.X, cpuMean.Y, cpuMean.Z, gpuMean.X, gpuMean.Y, gpuMean.Z, errorSquared, referenceSquared);
-    CHECK(information.InvalidContributions == 0);
     CHECK(math::Abs(gpuMean.X - cpuMean.X) <= MEAN_ABSOLUTE_TOLERANCE + MEAN_RELATIVE_TOLERANCE * cpuMean.X);
     CHECK(math::Abs(gpuMean.Y - cpuMean.Y) <= MEAN_ABSOLUTE_TOLERANCE + MEAN_RELATIVE_TOLERANCE * cpuMean.Y);
     CHECK(math::Abs(gpuMean.Z - cpuMean.Z) <= MEAN_ABSOLUTE_TOLERANCE + MEAN_RELATIVE_TOLERANCE * cpuMean.Z);

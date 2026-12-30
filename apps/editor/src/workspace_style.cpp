@@ -11,8 +11,6 @@
 
 namespace ludus::editor
 {
-namespace
-{
 void UpdateWorkspaceStyle(QWidget* widget)
 {
     // Thanks to David Lightbown, Designing the User Experience of Game
@@ -33,6 +31,8 @@ void UpdateWorkspaceStyle(QWidget* widget)
     widget->setPalette(palette);
 }
 
+namespace
+{
 class WorkspaceStyle final : public QObject
 {
 public:

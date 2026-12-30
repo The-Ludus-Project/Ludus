@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 #include <QWidget>
 
@@ -420,8 +421,9 @@ void ConvertDisplayToLinearColour(const QColor& display,
                                   foundation::float64& outGreen,
                                   foundation::float64& outBlue);
 
-/// A colour swatch that follows three linear-RGB fields and opens the colour picker on click; picking writes
-/// the fields. GUI thread only.
+/// A colour swatch that follows three linear-RGB fields and opens the colour picker on click. The fields follow the
+/// picker while it is open, so their owner can preview the colour in place. Cancelling, or accepting the colour the
+/// picker opened with, puts the exact field text back. GUI thread only.
 class ColourSwatch final : public QPushButton
 {
     Q_OBJECT
@@ -437,18 +439,29 @@ public:
     [[nodiscard]] QSize minimumSizeHint() const override;
 
 Q_SIGNALS:
-    /// The picker wrote new field text; the owner marks its fields as edited.
+    /// The picker is about to open; no field has changed yet.
+    void PickStarted();
+    /// The picker wrote new field text; the owner marks its fields as edited. Repeats while the author drags.
     void Picked();
+    /// The picker reported colours, then closed with the fields holding the text they had at PickStarted.
+    void PickReverted();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
     void chooseColour();
+    [[nodiscard]] QStringList getFieldTexts() const;
+    /// Write the channel texts and notify, unless the fields already hold them.
+    void writeFieldTexts(const QStringList& texts);
 
     QLineEdit& mRed;
     QLineEdit& mGreen;
     QLineEdit& mBlue;
+    /// The open picker has reported a colour, so the fields may have moved.
+    bool mHasPreviewedPick = false;
+    /// The author accepted the picker; otherwise closing it puts the fields back.
+    bool mHasAcceptedPick = false;
 };
 
 /// A read-only colour chip for a colour shown as text, with the text as its tooltip.

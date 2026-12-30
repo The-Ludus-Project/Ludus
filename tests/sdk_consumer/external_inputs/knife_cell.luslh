@@ -1,0 +1,9 @@
+#pragma once
+
+// Raw SceneDetectorCell words, including the scene generation and status.
+struct KnifeCell
+{
+    uint32x4 Field;
+    uint32x4 PositionWorld;
+    uint32x4 Diffracted;
+};

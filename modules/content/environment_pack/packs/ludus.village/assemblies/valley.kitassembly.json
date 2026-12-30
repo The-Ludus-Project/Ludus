@@ -1,0 +1,348 @@
+{
+  "schema": 1,
+  "id": "valley",
+  "name": "Inhabited valley",
+  "condition": "intact",
+  "placements": [
+    {"id": "crossroads", "piece": "street.junction", "position": [0, 0, 0], "yaw_degrees": 0.0},
+    {
+      "id": "south-street",
+      "piece": "street.frontage",
+      "socket": "end",
+      "to": {"placement": "crossroads", "socket": "start"}
+    },
+    {
+      "id": "south-east-facade",
+      "piece": "cottage.facade",
+      "socket": "door",
+      "to": {"placement": "south-street", "socket": "right"}
+    },
+    {
+      "id": "south-east-shell",
+      "piece": "cottage.shell",
+      "socket": "front",
+      "to": {"placement": "south-east-facade", "socket": "mount"}
+    },
+    {
+      "id": "south-west-facade",
+      "piece": "cottage.facade.timber",
+      "socket": "door",
+      "to": {"placement": "south-street", "socket": "left"}
+    },
+    {
+      "id": "south-west-shell",
+      "piece": "cottage.shell",
+      "socket": "front",
+      "to": {"placement": "south-west-facade", "socket": "mount"}
+    },
+    {
+      "id": "east-street",
+      "piece": "street.straight",
+      "socket": "start",
+      "to": {"placement": "crossroads", "socket": "east"}
+    },
+    {
+      "id": "well",
+      "piece": "landmark.well",
+      "socket": "start",
+      "to": {"placement": "east-street", "socket": "end"}
+    },
+    {
+      "id": "north-street",
+      "piece": "street.frontage",
+      "socket": "start",
+      "to": {"placement": "crossroads", "socket": "end"}
+    },
+    {
+      "id": "north-east-facade",
+      "piece": "cottage.facade.timber",
+      "socket": "door",
+      "to": {"placement": "north-street", "socket": "right"}
+    },
+    {
+      "id": "north-east-shell",
+      "piece": "cottage.shell",
+      "socket": "front",
+      "to": {"placement": "north-east-facade", "socket": "mount"}
+    },
+    {
+      "id": "north-west-facade",
+      "piece": "cottage.facade",
+      "socket": "door",
+      "to": {"placement": "north-street", "socket": "left"}
+    },
+    {
+      "id": "north-west-shell",
+      "piece": "cottage.shell",
+      "socket": "front",
+      "to": {"placement": "north-west-facade", "socket": "mount"}
+    },
+    {
+      "id": "south-abutment",
+      "piece": "crossing.abutment",
+      "socket": "start",
+      "to": {"placement": "north-street", "socket": "end"}
+    },
+    {
+      "id": "bridge",
+      "piece": "crossing.bridge",
+      "socket": "start",
+      "to": {"placement": "south-abutment", "socket": "end"}
+    },
+    {"id": "far-crossroads", "piece": "street.junction", "position": [0, 0, -32], "yaw_degrees": 0.0},
+    {
+      "id": "north-abutment",
+      "piece": "crossing.abutment",
+      "socket": "start",
+      "to": {"placement": "far-crossroads", "socket": "start"}
+    },
+    {
+      "id": "ford-start",
+      "piece": "street.to-trail",
+      "socket": "start",
+      "to": {"placement": "crossroads", "socket": "west"}
+    },
+    {
+      "id": "ford-turn",
+      "piece": "trail.curve",
+      "socket": "start",
+      "to": {"placement": "ford-start", "socket": "end"}
+    },
+    {
+      "id": "ford-near-1",
+      "piece": "trail.straight",
+      "socket": "start",
+      "to": {"placement": "ford-turn", "socket": "end"}
+    },
+    {
+      "id": "ford-near-2",
+      "piece": "trail.straight",
+      "socket": "start",
+      "to": {"placement": "ford-near-1", "socket": "end"}
+    },
+    {
+      "id": "ford-near-3",
+      "piece": "trail.straight",
+      "socket": "start",
+      "to": {"placement": "ford-near-2", "socket": "end"}
+    },
+    {
+      "id": "ford",
+      "piece": "crossing.stones",
+      "socket": "start",
+      "to": {"placement": "ford-near-3", "socket": "end"}
+    },
+    {
+      "id": "ford-far",
+      "piece": "trail.straight",
+      "socket": "start",
+      "to": {"placement": "ford", "socket": "end"}
+    },
+    {
+      "id": "ford-return",
+      "piece": "trail.curve",
+      "socket": "start",
+      "to": {"placement": "ford-far", "socket": "end"}
+    },
+    {
+      "id": "ford-end",
+      "piece": "street.to-trail",
+      "socket": "end",
+      "to": {"placement": "ford-return", "socket": "end"}
+    },
+    {
+      "id": "rise",
+      "piece": "street.straight",
+      "socket": "start",
+      "to": {"placement": "far-crossroads", "socket": "end"},
+      "grade_percent": 10
+    },
+    {
+      "id": "farm-start",
+      "piece": "street.to-trail",
+      "socket": "start",
+      "to": {"placement": "rise", "socket": "end"}
+    },
+    {
+      "id": "farm-crossing",
+      "piece": "trail.junction",
+      "socket": "start",
+      "to": {"placement": "farm-start", "socket": "end"}
+    },
+    {
+      "id": "barn",
+      "piece": "farm.barn",
+      "socket": "door",
+      "to": {"placement": "farm-crossing", "socket": "east"}
+    },
+    {
+      "id": "gate",
+      "piece": "farm.gate",
+      "socket": "start",
+      "to": {"placement": "farm-crossing", "socket": "west"}
+    },
+    {
+      "id": "field",
+      "piece": "farm.field",
+      "socket": "start",
+      "to": {"placement": "gate", "socket": "end"}
+    },
+    {
+      "id": "steps",
+      "piece": "trail.steps",
+      "socket": "start",
+      "to": {"placement": "farm-crossing", "socket": "end"}
+    },
+    {
+      "id": "tower",
+      "piece": "landmark.tower",
+      "socket": "start",
+      "to": {"placement": "steps", "socket": "end"}
+    },
+    {"id": "trough", "piece": "farm.trough", "position": [6, -0.06, -43.0], "yaw_degrees": 0},
+    {
+      "id": "fence-1-1",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "gate", "socket": "right"}
+    },
+    {
+      "id": "fence-corner-1",
+      "piece": "farm.fence.corner",
+      "socket": "end",
+      "to": {"placement": "fence-1-1", "socket": "start"}
+    },
+    {
+      "id": "fence-2-1",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-corner-1", "socket": "start"}
+    },
+    {
+      "id": "fence-2-2",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-2-1", "socket": "start"}
+    },
+    {
+      "id": "fence-2-3",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-2-2", "socket": "start"}
+    },
+    {
+      "id": "fence-2-4",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-2-3", "socket": "start"}
+    },
+    {
+      "id": "fence-corner-2",
+      "piece": "farm.fence.corner",
+      "socket": "end",
+      "to": {"placement": "fence-2-4", "socket": "start"}
+    },
+    {
+      "id": "fence-3-1",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-corner-2", "socket": "start"}
+    },
+    {
+      "id": "fence-3-2",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-3-1", "socket": "start"}
+    },
+    {
+      "id": "fence-3-3",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-3-2", "socket": "start"}
+    },
+    {
+      "id": "fence-corner-3",
+      "piece": "farm.fence.corner",
+      "socket": "end",
+      "to": {"placement": "fence-3-3", "socket": "start"}
+    },
+    {
+      "id": "fence-4-1",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-corner-3", "socket": "start"}
+    },
+    {
+      "id": "fence-4-2",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-4-1", "socket": "start"}
+    },
+    {
+      "id": "fence-4-3",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-4-2", "socket": "start"}
+    },
+    {
+      "id": "fence-4-4",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-4-3", "socket": "start"}
+    },
+    {
+      "id": "fence-corner-4",
+      "piece": "farm.fence.corner",
+      "socket": "end",
+      "to": {"placement": "fence-4-4", "socket": "start"}
+    },
+    {
+      "id": "fence-5-1",
+      "piece": "farm.fence",
+      "socket": "end",
+      "to": {"placement": "fence-corner-4", "socket": "start"}
+    },
+    {"id": "stream-1", "piece": "ground.stream", "position": [-15, 0, -20], "yaw_degrees": 90},
+    {
+      "id": "stream-2",
+      "piece": "ground.stream",
+      "socket": "end",
+      "to": {"placement": "stream-1", "socket": "start"}
+    },
+    {
+      "id": "stream-3",
+      "piece": "ground.stream",
+      "socket": "end",
+      "to": {"placement": "stream-2", "socket": "start"}
+    },
+    {
+      "id": "stream-4",
+      "piece": "ground.stream",
+      "socket": "end",
+      "to": {"placement": "stream-3", "socket": "start"}
+    },
+    {"id": "ground-1-1", "piece": "ground.plot", "position": [-10, -0.06, 14], "yaw_degrees": 0.0},
+    {"id": "ground-1-2", "piece": "ground.plot", "position": [-10, -0.06, -6], "yaw_degrees": 0.0},
+    {"id": "ground-1-3", "piece": "ground.plot", "position": [-10, -0.06, -34], "yaw_degrees": 0.0},
+    {"id": "ground-1-4", "piece": "ground.plot", "position": [-10, 0.74, -54], "yaw_degrees": 0.0},
+    {"id": "ground-2-1", "piece": "ground.plot", "position": [10, -0.06, 14], "yaw_degrees": 0.0},
+    {"id": "ground-2-2", "piece": "ground.plot", "position": [10, -0.06, -6], "yaw_degrees": 0.0},
+    {"id": "ground-2-3", "piece": "ground.plot", "position": [10, -0.06, -34], "yaw_degrees": 0.0},
+    {"id": "ground-2-4", "piece": "ground.plot", "position": [10, 0.74, -54], "yaw_degrees": 0.0}
+  ],
+  "joints": [
+    {
+      "from": {"placement": "bridge", "socket": "end"},
+      "to": {"placement": "north-abutment", "socket": "end"}
+    },
+    {
+      "from": {"placement": "ford-end", "socket": "start"},
+      "to": {"placement": "far-crossroads", "socket": "west"}
+    },
+    {
+      "from": {"placement": "fence-5-1", "socket": "start"},
+      "to": {"placement": "gate", "socket": "left"}
+    }
+  ],
+  "route": ["well", "east-street", "crossroads", "south-street", "south-east-facade", "south-east-shell", "south-east-facade", "south-street", "crossroads", "north-street", "south-abutment", "bridge", "north-abutment", "far-crossroads", "rise", "farm-start", "farm-crossing", "gate", "field", "gate", "farm-crossing", "barn", "farm-crossing", "steps", "tower"]
+}
