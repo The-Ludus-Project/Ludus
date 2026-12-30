@@ -156,7 +156,10 @@ read DPI, rotate, infer device breakpoints or store stale viewport caches.
 
 A button captures on down and activates on release inside its current clipped
 rectangle; release outside cancels activation. Unrelated pointer releases cannot
-activate it. Cancel/focus loss terminates capture. `FocusNext/Previous` wrap in
+activate it. Cancel/focus loss terminates capture. `GetHeld()` names the captured
+control so the application can draw a press before its release activates anything.
+It does not follow the pointer: a pointer dragged off the button still holds it
+until release. `FocusNext/Previous` wrap in
 submission order, skipping hidden/disabled/fully clipped elements; `Activate`
 returns the focused button's ID. Platform repeat policy is the adapter's concern.
 Applications apply returned actions after `Route`, preventing reentrant mutation.
@@ -505,8 +508,15 @@ application's accepted source and inspection data only on success. Use
 `DocumentDiagnostic` for a known JSON byte offset or node index, ID and repair.
 The Context retains its previous snapshot on failure. Draw current interaction
 states with `ResolveFill`, effective eligibility from `GetLayout()` and
-`GetFocused()`. Route events against the same Context. Never recreate the
+`GetFocused()`. A theme has no held color, so the sample swaps the fill and label
+colors of the button that `GetHeld()` names, which keeps their contrast. Route
+events against the same Context. Never recreate the
 context to reload a file or recycle a captured ID for another command.
+
+![Settings sample with High contrast held, before and after, in both themes](../assets/ui/held-button.png)
+
+*UI Settings sample at 2x scale while a pointer holds **Use** under **High
+contrast**. The button already had focus, so its earlier drawing did not change.*
 
 ### Settings layout policy
 
