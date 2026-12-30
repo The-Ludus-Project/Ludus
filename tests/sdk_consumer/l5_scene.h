@@ -9,6 +9,13 @@ namespace rhi = graphics::rhi;
 // Public-only fixture: 128 localized lights, 256 objects, overflow and outside-grid variants.
 struct L5Scene final
 {
+    /// Every fourth light of this scenario is directional and every fourth is a spot; the others are points. Lights
+    /// arrive in descending source order, cells overflow with part of the list, and the grid ends inside the image, so
+    /// one picture covers compact lists, overflow masks and the full list outside the grid.
+    static constexpr uint32 MIXED_OVERFLOW_SCENARIO = 3;
+    static constexpr usize MIXED_KIND_STRIDE = 4;
+    static constexpr float32 MIXED_GRID_RIGHT = .1F;
+    static constexpr float32 DIRECTIONAL_ILLUMINANCE = .02F;
     rr::MaterialProgram Program;
     rr::MaterialVersion Material;
     rr::Mesh Geometry;
@@ -23,6 +30,16 @@ struct L5Scene final
     uint32 Operation = 0;
     uint32 Scenario = 0, Width = 96, Height = 64;
     bool Reference = false, Hdr = false;
+    [[nodiscard]] rr::LightKind GetLightKind(usize index) const noexcept
+    {
+        if (Scenario == MIXED_OVERFLOW_SCENARIO && index % MIXED_KIND_STRIDE == 1)
+        {
+            return rr::LightKind::Spot;
+        }
+        const bool isDirectional =
+            Scenario == 1 || (Scenario == MIXED_OVERFLOW_SCENARIO && index % MIXED_KIND_STRIDE == 0);
+        return isDirectional == true ? rr::LightKind::Directional : rr::LightKind::Point;
+    }
     static bool Accepted(rhi::RasterStatus status) noexcept
     {
         return status == rhi::RasterStatus::Ready || status == rhi::RasterStatus::Pending;
@@ -62,17 +79,21 @@ struct L5Scene final
             for (usize i = 0; i < 128; ++i)
             {
                 auto& light = lights[i];
-                light.SourceId = i + 1;
-                light.Kind = Scenario == 1 ? rr::LightKind::Directional : rr::LightKind::Point;
+                light.SourceId = Scenario == MIXED_OVERFLOW_SCENARIO ? rr::MAX_DIRECT_LIGHTS - i : i + 1;
+                light.Kind = GetLightKind(i);
                 light.Position = {static_cast<float32>(i % 16) * .25F - 2,
                                   static_cast<float32>((i / 16) % 8) * .25F - 1,
                                   1};
                 light.Range = .75F;
-                light.Intensity = Scenario == 1 ? .02F : .2F;
+                light.Intensity = light.Kind == rr::LightKind::Directional ? DIRECTIONAL_ILLUMINANCE : .2F;
                 light.Color = {1, .6F, .2F};
             }
             rr::LightClusterDescription grid;
             grid.Bounds = Scenario == 2 ? math::Aabb3{{3, 3, 3}, {4, 4, 4}} : math::Aabb3{{-2, -2, 0}, {2, 2, 2}};
+            if (Scenario == MIXED_OVERFLOW_SCENARIO)
+            {
+                grid.Bounds.Max.X = MIXED_GRID_RIGHT;
+            }
             rr::LitMaterialDescription description;
             description.Lights = lights;
             description.LightCount = 128;
@@ -86,7 +107,11 @@ struct L5Scene final
             {
                 return status;
             }
-            if (selected.Count != 128 || selected.Dropped != 0)
+            // The mixed scenario must overflow some cells but not all of them.
+            const bool hasExpectedOverflow =
+                Scenario != MIXED_OVERFLOW_SCENARIO ||
+                (selected.OverflowCells != 0 && selected.OverflowCells != sizeof(rr::LightClusters::Counts));
+            if (selected.Count != 128 || selected.Dropped != 0 || hasExpectedOverflow == false)
             {
                 return S::InvalidState;
             }

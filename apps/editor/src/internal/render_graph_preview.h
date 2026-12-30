@@ -40,6 +40,7 @@
 
 namespace ludus::editor
 {
+struct CpuGraphImage;
 /// Work admitted by a graph preview tick. In-flight frames are always serviced.
 enum class RenderGraphPreviewWork : foundation::uint8
 {
@@ -108,6 +109,7 @@ struct RenderGraphPreviewSource final
     QString RootFile{};           ///< Package-relative root graph that was cooked.
     GraphEditTrace EditTrace{};
     foundation::uint64 SourceRevision = 0; ///< Document revision captured by the build; 0 when unverified.
+    QString ProjectGraphPath{}; ///< Project-relative package root for display, independent of the build identity.
 };
 
 /// Immutable metadata carried with a completed image until the viewport accepts that image.
@@ -121,7 +123,8 @@ struct GraphFrameOrigin final
     QString Configuration;
     QString Output;
     QByteArray InputIdentity;
-    QString TargetChoice{}; ///< World or scene and selected renderer at submission, independent of later requests.
+    QString TargetChoice{};     ///< World or scene and selected renderer at submission, independent of later requests.
+    QString ProjectGraphPath{}; ///< Project-relative root of this frame, even after another graph opens.
 };
 
 /// Result of an explicit request to preview a cooked runtime generation.
@@ -265,6 +268,10 @@ public:
     /// Replace the World Data of every external input. The shown frame keeps the records it was drawn with until a
     /// newer version is uploaded and compatible; WorldDataReady then asks for a new extraction or camera revision. An
     /// input that is left out reads an empty set. The records survive a device change.
+    /// Call it before SetExtraction when both describe a changed World: an extraction with another ContentRevision is
+    /// drawn only together with these records. A freeze or step keeps the records it started with.
+    /// @param hasFailedReplacement Whether an input has no valid records for the changed World, so that its set still
+    /// describes the previous one. The last complete image then stays until the next call.
     void SetWorldData(const QVector<WorldDataRecordSet>& records, bool hasFailedReplacement = false);
     /// What the shown frame read for one input, and why it does not read the newest version.
     [[nodiscard]] WorldDataRenderState GetWorldDataState(const QString& input) const;
@@ -293,6 +300,11 @@ public:
     [[nodiscard]] QSize GetTargetSize() const noexcept;
     /// Stop new submissions at a frame boundary. Work already submitted still drains.
     void SetPaused(bool isPaused);
+    /// Publish the paused CPU image and its raw attachments without changing the live GPU generation.
+    void PresentCpuStep(const CpuGraphImage& image,
+                        const GraphFrameOrigin& origin,
+                        const graphics::renderer::ViewDescription& view);
+    [[nodiscard]] bool HasCpuStep() const noexcept;
     [[nodiscard]] bool IsPaused() const noexcept;
     /// Request one submission, waiting for the selected generation and World revision to become drawable.
     /// Returns false outside pause, while a frame is in flight or if the request cannot run.
@@ -325,6 +337,9 @@ public:
     /// Select shared-device GPU snapshots; CPU readback remains the explicit offscreen fallback.
     void SetDirectPresentation(bool shouldPresentDirectly) noexcept;
     [[nodiscard]] bool HasPendingWork() const noexcept;
+    /// Whether the presented scene needs more frames to draw its shadow maps; shadows are missing from the shown image
+    /// until then. False without an active graph, and once a frame draws no more of them or is rejected.
+    [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
     /// True when the last published frame is a GPU snapshot; false for depth/readback display.
     [[nodiscard]] bool HasGpuFrame() const noexcept;
     [[nodiscard]] GraphDisplayFrames& GetDisplayFrames() noexcept;

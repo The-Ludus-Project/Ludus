@@ -327,7 +327,7 @@ SDK platform. M1 pins AGP, Gradle and GameActivity in the same file.
 | HarfBuzz 14.5.1 | Local recipe `third_party/harfbuzz` | MIT | Target library (text) | Same | Same |
 | volk 1.4.357.0 | Conan | MIT | Vulkan loader for the target | **Exclude**: today only `Macos` is excluded | Keep; load `libvulkan.so` |
 | Vulkan Memory Allocator 3.5.0 | `config/vulkan_memory_allocator.json` | MIT | Target library (Vulkan RHI) | Not used | Keep |
-| miniaudio 0.11.23 | `third_party/miniaudio/SOURCE-LOCK.json` | MIT-0 | Target library (audio) | Core Audio backend; audio-session ownership in M4 | AAudio backend; route lifecycle in M4 |
+| miniaudio 0.11.26 | `third_party/miniaudio/SOURCE-LOCK.json` | MIT-0 | Target library (audio) | Core Audio backend; audio-session ownership in M4 | AAudio backend; route lifecycle in M4 |
 | yyjson 0.10.0, stb_image 2.30, MikkTSpace, xxHash | `third_party/*` | MIT; MIT or public domain; zlib; BSD-2-Clause | Portable target code | Compile with target flags | Compile with target flags |
 | Luau | `config/luau_toolchain.json` | MIT | Optional Behavior interpreter | Interpreter only; iOS allows no JIT, and none is used | Interpreter |
 | ICU 78.3 | `config/icu_toolchain.json` | Unicode License v3 | Localization probe | Outside the mobile closure until localization selects it | Same |

@@ -12,19 +12,39 @@
 #    include <QJsonDocument>
 #    include <QJsonObject>
 #    include <QLabel>
-#    include <QLineEdit>
 #    include <QProcess>
 #    include <QProcessEnvironment>
-#    include <QPushButton>
-#    include <QTest>
 
 #    include <string_view>
 #endif
+#include <QLineEdit>
+#include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTest>
 
 using namespace ludus::editor;
 using namespace ludus::foundation::config;
+TEST_CASE("Configuration applies Enter to the selected setting only", "[editor][configuration]")
+{
+    ConfigurationWorkspace workspace;
+    QTableWidget* table = workspace.findChild<QTableWidget*>(QStringLiteral("configurationSettings"));
+    QLineEdit* value = workspace.findChild<QLineEdit*>(QStringLiteral("configurationValue"));
+    QPushButton* apply = workspace.findChild<QPushButton*>(QStringLiteral("configurationApply"));
+    REQUIRE(table != nullptr);
+    REQUIRE(value != nullptr);
+    REQUIRE(apply != nullptr);
+    CHECK(apply->isEnabled() == false);
+    table->setCurrentCell(1, 0);
+    REQUIRE(value->isEnabled() == true);
+    value->setText(QStringLiteral("42"));
+    QTest::keyClick(value, Qt::Key_Return);
+    CHECK(workspace.Dirty() == true);
+    table->clearSelection();
+    CHECK(apply->isEnabled() == false);
+    CHECK(value->text().isEmpty() == true);
+}
+
 TEST_CASE("Configuration workspace shares runtime schema and saves sparse preferences", "[editor][configuration]")
 {
     QTemporaryDir directory;

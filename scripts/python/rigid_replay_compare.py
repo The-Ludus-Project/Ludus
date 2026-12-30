@@ -2,11 +2,10 @@
 """Compare two runs of the installed rigid-body replay scene, for example native and Wasm.
 
 Both runs print ``rigid-replay sample`` lines (tests/sdk_consumer/rigid_replay.cpp). Each sample of the first run is
-paired with the same tick and body of the second; a missing sample is reported as unavailable. Bodies in free flight
-must agree to rounding. Bodies resting in contact are compared as settling evidence with wider tolerances, because the
-order a contact patch's points are solved in can follow rounding-level depth ties across platforms. The tolerances
-are documented in docs/architecture/physics-rigid.md ("Native and browser replay"); bitwise equality is reported but
-not required, because the engine does not claim cross-platform lockstep.
+paired with the same tick and body of the second. A missing sample is reported as unavailable. Free-flight and contact
+samples have the same tolerances, documented in docs/architecture/physics-rigid.md ("Native and browser replay").
+The report separates them to expose stack drift. Bitwise equality is reported but not required because the engine
+does not claim cross-platform lockstep.
 
 Usage: rigid_replay_compare.py FIRST.log SECOND.log
 """
@@ -17,10 +16,8 @@ import argparse
 import sys
 from pathlib import Path
 
-FREE_POSITION_TOLERANCE_METERS = 1.0e-9
-FREE_VELOCITY_TOLERANCE_METERS_PER_SECOND = 1.0e-9
-CONTACT_POSITION_TOLERANCE_METERS = 5.0e-3
-CONTACT_VELOCITY_TOLERANCE_METERS_PER_SECOND = 5.0e-2
+POSITION_TOLERANCE_METERS = 1.0e-9
+VELOCITY_TOLERANCE_METERS_PER_SECOND = 1.0e-9
 CONTACT_BODIES = frozenset({"stack-bottom", "stack-middle", "stack-top"})
 MAX_LISTED_UNAVAILABLE = 5
 POSITION_KEYS = ("px", "py", "pz")
@@ -76,15 +73,13 @@ def compare(first_text: str, second_text: str) -> tuple[bool, list[str]]:
         worst[is_contact] = (max(max_position, position), max(max_velocity, velocity), where)
     if unavailable > MAX_LISTED_UNAVAILABLE:
         lines.append(f"unavailable samples={unavailable}")
-    for is_contact, position_tolerance, velocity_tolerance in (
-            (False, FREE_POSITION_TOLERANCE_METERS, FREE_VELOCITY_TOLERANCE_METERS_PER_SECOND),
-            (True, CONTACT_POSITION_TOLERANCE_METERS, CONTACT_VELOCITY_TOLERANCE_METERS_PER_SECOND)):
-        max_position, max_velocity, where = worst[is_contact]
-        is_within = max_position <= position_tolerance and max_velocity <= velocity_tolerance
+    for is_contact, (max_position, max_velocity, where) in worst.items():
+        is_within = max_position <= POSITION_TOLERANCE_METERS and max_velocity <= VELOCITY_TOLERANCE_METERS_PER_SECOND
         is_passing = is_passing and is_within
         lines.append(f"{'contact' if is_contact else 'free-flight'} max-position-difference={max_position:.3e} m "
                      f"max-velocity-difference={max_velocity:.3e} m/s worst={where or 'none'} "
-                     f"tolerance={position_tolerance:g} m,{velocity_tolerance:g} m/s within={is_within}")
+                     f"tolerance={POSITION_TOLERANCE_METERS:g} m,{VELOCITY_TOLERANCE_METERS_PER_SECOND:g} m/s "
+                     f"within={is_within}")
     for summary, name in ((first_summary, "first"), (second_summary, "second")):
         if summary.get("result") != "pass":
             lines.append(f"{name} run did not pass its own checks")

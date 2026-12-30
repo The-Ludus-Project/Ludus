@@ -119,7 +119,7 @@ QWidget* WorldAmbienceZonesDialog::buildGeneration()
     mTerrainOrNull->setObjectName(QStringLiteral("worldAmbienceTerrain"));
     for (const WorldClimateTerrain& terrain : ListClimateTerrains(mWorld))
     {
-        mTerrainOrNull->addItem(terrain.Name, terrain.Key);
+        mTerrainOrNull->addItem(terrain.ChoiceName, terrain.Key);
     }
     layout->addRow(QStringLiteral("Terrain"), mTerrainOrNull);
     mRecipeOrNull = new QComboBox(group);

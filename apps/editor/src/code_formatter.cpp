@@ -199,18 +199,38 @@ CodeFormatter::~CodeFormatter()
 void CodeFormatter::stopProcess()
 {
 #if !defined(Q_OS_WASM)
+    StopFormatterProcess(mProcess);
+#endif
+}
+
+#if !defined(Q_OS_WASM)
+void StopFormatterProcess(QProcess& inoutProcess)
+{
 #    if defined(Q_OS_UNIX)
     // The Slang adapter leads its own process group, so its clang-format stops with it. Other tools lead
     // no group and this signal finds nothing. On Windows the adapter's job object stops its children.
-    const int64 process = mProcess.processId();
+    const int64 process = inoutProcess.processId();
     if (process > 0)
     {
         static_cast<void>(::kill(static_cast<pid_t>(-process), SIGKILL));
     }
 #    endif
-    mProcess.kill();
-#endif
+    inoutProcess.kill();
 }
+
+bool ReadFormatterOutput(QProcess& inoutProcess, QByteArray& inoutOutput, QByteArray& inoutErrors)
+{
+    const QByteArray output = inoutProcess.readAllStandardOutput();
+    const QByteArray errors = inoutProcess.readAllStandardError();
+    if (output.size() > MAX_WIRE_BYTES - inoutOutput.size() || errors.size() > MAX_ERROR_BYTES - inoutErrors.size())
+    {
+        return false;
+    }
+    inoutOutput += output;
+    inoutErrors += errors;
+    return true;
+}
+#endif
 
 bool CodeFormatter::IsAvailable() noexcept
 {
@@ -346,15 +366,10 @@ void CodeFormatter::readOutput()
         mProcess.readAllStandardError();
         return;
     }
-    const QByteArray output = mProcess.readAllStandardOutput();
-    const QByteArray errors = mProcess.readAllStandardError();
-    if (output.size() > MAX_WIRE_BYTES - mOutput.size() || errors.size() > MAX_ERROR_BYTES - mErrors.size())
+    if (ReadFormatterOutput(mProcess, mOutput, mErrors) == false)
     {
         finish(false, QStringLiteral("Formatter output exceeded its transport limit; source was retained."));
-        return;
     }
-    mOutput += output;
-    mErrors += errors;
 #endif
 }
 

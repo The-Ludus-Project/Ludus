@@ -2,15 +2,26 @@
 
 #include <ludus/foundation/base/core.h>
 
+#include "internal/automatic_shader_format.h"
 #include "internal/code_document_controller.h"
 #include "internal/code_document_tab.h"
 #include "internal/code_editor.h"
 #include "internal/code_format_repair.h"
 #include "internal/code_formatter.h"
+#include "internal/code_text.h"
 #include "internal/slang_formatting.h"
 
+#include "internal/code_keymap.h"
+#include "internal/editor_commands.h"
+#include "internal/shader_format_result.h"
+#include "internal/shader_style_inspector.h"
+#include "internal/shader_style_preview.h"
+
+#include <QAction>
+#include <QDialog>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QKeySequence>
 #include <QSettings>
 
 namespace ludus::editor
@@ -24,7 +35,8 @@ ShaderFormatting::ShaderFormatting(CodeEditor& inoutEditor,
                                    const CodeDocumentTab* tabOrNull,
                                    QObject* parentOrNull)
     : QObject(parentOrNull), mEditor(inoutEditor), mDocument(inoutDocument), mCache(inoutCache), mHost(host),
-      mTabOrNull(tabOrNull), mSlangFormatter(new CodeFormatter(inoutDocument, this))
+      mTabOrNull(tabOrNull), mSlangFormatter(new CodeFormatter(inoutDocument, this)),
+      mTyping(new ShaderTyping(inoutEditor, inoutDocument, host, tabOrNull, this))
 {
     connect(&mEditor, &CodeEditor::FormatRequested, this, [this]() { format(false); });
     connect(&mEditor, &CodeEditor::FormatSelectionRequested, this, [this]() { format(true); });
@@ -35,6 +47,13 @@ ShaderFormatting::ShaderFormatting(CodeEditor& inoutEditor,
     connect(mSlangFormatter, &CodeFormatter::RepairRequested, this, [this](const CodeFormatRepair& repair) {
         ShowCodeFormatRepair(mEditor, mDocument, repair);
     });
+    mInspectStyle = new QAction(QStringLiteral("Shader Formatting…"), this);
+    mInspectStyle->setObjectName(QString::fromLatin1(SHADER_STYLE_COMMAND_ID));
+    mInspectStyle->setShortcut(QKeySequence(CodeKeymap().ResolveShortcut(mInspectStyle->objectName())));
+    mInspectStyle->setShortcutContext(Qt::WidgetShortcut);
+    mInspectStyle->setEnabled(false);
+    mEditor.addAction(mInspectStyle);
+    connect(mInspectStyle, &QAction::triggered, this, &ShaderFormatting::inspectStyle);
 }
 
 ShaderFormatting::~ShaderFormatting() = default;
@@ -45,6 +64,7 @@ void ShaderFormatting::UpdateAvailability(bool isReady)
     // A request during a run stays pending, so a running formatter does not disable the command.
     const bool canFormat =
         language == CodeLanguage::Lusl || (language == CodeLanguage::Slang && CodeFormatter::IsAvailable() == true);
+    mInspectStyle->setEnabled(isReady == true && canFormat == true);
     mEditor.SetCanFormat(isReady == true && canFormat == true);
     mEditor.SetFormatSelectionUnavailableReason(
         isReady == true ? DescribeRangeFormatting(language)
@@ -53,11 +73,30 @@ void ShaderFormatting::UpdateAvailability(bool isReady)
 
 void ShaderFormatting::Cancel()
 {
+    mTyping->Cancel();
     mSlangFormatter->Cancel();
+}
+
+QString ShaderFormatting::PrepareSave(const QByteArray& saved)
+{
+    Cancel();
+    const CodeTextCapture capture = mDocument.Capture();
+    const ShaderSaveLayout layout =
+        PrepareShaderSave(mEditor.GetLanguage(), mHost.GetShaderFormatContext(mTabOrNull), capture.Text, saved);
+    if (layout.Replacement.isNull() == false)
+    {
+        const CodeTextEdit edit = MakeCodeTextEdit(capture.Text, layout.Replacement);
+        if (mDocument.ApplyWhitespaceEdits(capture.Identity, {&edit, 1}, true) != CodeEditStatus::Ok)
+        {
+            return QStringLiteral("Saved without formatting. Check the source size and run Format Document.");
+        }
+    }
+    return layout.Warning;
 }
 
 void ShaderFormatting::format(bool isSelection)
 {
+    mTyping->Cancel();
     if (mEditor.isReadOnly() == true)
     {
         Q_EMIT MessageChanged(QStringLiteral("This source is read-only. Open the editable source to format it."));
@@ -95,6 +134,29 @@ void ShaderFormatting::requestSlang(bool isSelection)
         message = mSlangFormatter->GetMessage();
     }
     Q_EMIT MessageChanged(message);
+}
+
+void ShaderFormatting::inspectStyle()
+{
+    const ShaderFormatContext context = mHost.GetShaderFormatContext(mTabOrNull);
+    ShaderStyleInput input;
+    input.Paths =
+    {
+        .ProjectRoot = context.ProjectRoot,
+        .SourcePath = context.SourcePath,
+        .ClangFormat = FindShaderFormatter(),
+        .ToolingRoot = context.ToolingRoot,
+        .PythonPath = context.PythonPath,
+    };
+    input.IsSlang = mEditor.GetLanguage() == CodeLanguage::Slang;
+    input.Source = mDocument.Capture().Text;
+    input.Selections = MakeFormatSpans(mDocument.CaptureSelectionSet());
+    input.Selections.removeIf([](const tooling::shader_language::FormatSpan& span) { return span.Size == 0; });
+    QDialog* dialog = CreateShaderStyleInspector(input, mEditor);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(&mDocument, &CodeDocumentController::DraftTextChanged, dialog, &QDialog::reject);
+    connect(&mDocument, &CodeDocumentController::BindingChanged, dialog, &QDialog::reject);
+    dialog->open();
 }
 
 void ShaderFormatting::chooseFormatter()

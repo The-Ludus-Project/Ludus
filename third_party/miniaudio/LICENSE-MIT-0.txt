@@ -1,5 +1,5 @@
 miniaudio — https://github.com/mackron/miniaudio
-Version 0.11.23 (2025-09-11)
+Version 0.11.26 (2026-10-31)
 
 Ludus uses miniaudio under the MIT No Attribution (MIT-0) option offered by the
 library. The full MIT-0 text, as it appears at the end of the pinned
@@ -8,7 +8,7 @@ miniaudio.h source, is reproduced below.
 ===============================================================================
 ALTERNATIVE 2 - MIT No Attribution
 ===============================================================================
-Copyright 2025 David Reid
+Copyright 2026 David Reid
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

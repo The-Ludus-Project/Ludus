@@ -41,6 +41,12 @@ public:
     {
         return mHasRequest;
     }
+    [[nodiscard]] LUDUS_INLINE QString GetRootPath() const
+    {
+        return mRoot;
+    }
+    /// Project-relative package root of the selected saved graph, empty for the engine default.
+    [[nodiscard]] QString GetProjectRootGraphPath() const;
     [[nodiscard]] LUDUS_INLINE QString GetGraph() const
     {
         return mGraph;

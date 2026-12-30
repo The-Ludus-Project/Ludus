@@ -1,0 +1,192 @@
+{
+  "configurations": [
+    {
+      "id": "Default",
+      "inputs": [],
+      "outputs": [],
+      "nodes": [
+        {
+          "id": "scene",
+          "kind": "Scene"
+        },
+        {
+          "active": true,
+          "id": "camera",
+          "kind": "Camera",
+          "role": "Offscreen",
+          "target_type": "ColorTexture"
+        },
+        {
+          "extent": "RenderSize",
+          "format": "RGBA8Unorm",
+          "id": "color",
+          "imported": false,
+          "initialized": false,
+          "kind": "Target",
+          "presentation": false,
+          "samples": 1,
+          "type": "ColorTexture"
+        },
+        {
+          "id": "renderSize",
+          "kind": "RenderSize",
+          "extent": {
+            "reference": "View",
+            "scale": [
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "id": "output",
+          "kind": "Export",
+          "type": "ColorTexture"
+        },
+        {
+          "id": "records",
+          "kind": "Buffer",
+          "shader_struct": {
+            "source": "main_shaders/optical_path_record.luslh",
+            "type": "OpticalPathRecord",
+            "count": 64,
+            "access": "Structured"
+          }
+        },
+        {
+          "id": "measure",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "records",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "records",
+              "target": "records",
+              "type": "Buffer",
+              "format": "Bytes",
+              "load": "Load",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "MeasureOpticalPaths"
+            }
+          ],
+          "state": {
+            "group_size": [
+              8,
+              8,
+              1
+            ]
+          },
+          "invocation": {
+            "work_items": 64,
+            "traversal": "ComputeBvh"
+          }
+        },
+        {
+          "id": "display",
+          "kind": "ComputePipeline",
+          "inputs": [
+            {
+              "id": "scene",
+              "type": "Scene",
+              "required": true
+            },
+            {
+              "id": "view",
+              "type": "View",
+              "required": true
+            },
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "required": true
+            },
+            {
+              "id": "records",
+              "type": "Buffer",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "id": "color",
+              "type": "ColorTexture",
+              "target": "color",
+              "format": "RGBA8Unorm",
+              "load": "Clear",
+              "store": "Store"
+            }
+          ],
+          "shaders": [
+            {
+              "id": "compute",
+              "stage": "compute",
+              "program": "DisplayOpticalPaths"
+            }
+          ],
+          "state": {},
+          "invocation": {
+            "dimensions": "ColorTarget",
+            "traversal": "ComputeBvh"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "color.texture",
+          "to": "camera.target"
+        },
+        {
+          "from": "renderSize.size",
+          "to": "color.size"
+        },
+        {
+          "from": "scene.scene",
+          "to": "measure.scene"
+        },
+        {
+          "from": "records.buffer",
+          "to": "measure.records"
+        },
+        {
+          "from": "scene.scene",
+          "to": "display.scene"
+        },
+        {
+          "from": "camera.view",
+          "to": "display.view"
+        },
+        {
+          "from": "color.texture",
+          "to": "display.color"
+        },
+        {
+          "from": "measure.records",
+          "to": "display.records"
+        },
+        {
+          "from": "display.color",
+          "to": "output.texture"
+        }
+      ]
+    }
+  ],
+  "default": "Default",
+  "id": "OpticalPath",
+  "version": 2
+}

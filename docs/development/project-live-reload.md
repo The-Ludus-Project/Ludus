@@ -180,6 +180,9 @@ refresh after a conflict. Ordinary session edits do not write files.
 
 **Apply to Tuning Document** explicitly copies a persistable value into the
 independent tuning draft. Save, document Undo/Redo and Discard are explicit.
+**Discard Tuning Draft** returns to the saved values as one document edit, so
+**Undo Tuning Document Edit** restores the draft while the game is open. After the
+game has stopped, Discard also closes the Play session and its document history.
 Atomic saves detect disk conflicts. Stop preserves an unsaved tuning draft and
 does not silently persist simulation state. A saved document is validated and
 encoded into a bounded versioned payload for the next Create.

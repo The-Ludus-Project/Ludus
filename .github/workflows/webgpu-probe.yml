@@ -79,6 +79,11 @@ on:
       - 'modules/runtime/render_variables/**'
       - 'tools/web-catch2/**'
       - 'tools/web-render-variables-probe/**'
+      - 'modules/content/plan_format/**'
+      - 'modules/content/region_tiles/**'
+      - 'modules/content/procedural/architecture/**'
+      - 'apps/world_demo/region/**'
+      - 'tools/web-region-probe/**'
       - 'modules/foundation/identity/**'
       - 'modules/foundation/containers/**'
       - 'modules/foundation/time/**'
@@ -555,7 +560,8 @@ jobs:
     if: ${{ !inputs.compile_and_package_only }}
     needs: compile-and-package
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Software rendering takes about twice as long on the slowest hosted processors.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:

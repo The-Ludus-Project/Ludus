@@ -31,6 +31,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPixmap>
 #include <QProgressBar>
@@ -245,14 +246,31 @@ if request['operation'] != 'play_world':
     sys.exit(0)
 project = Path(request['project']).parent
 saved = (project / request['world']).read_text()
+draft = Path(request['world_draft']).read_text() if request.get('world_draft') else saved
+snapshot_output = request.get('snapshot_output', '')
+reuse_snapshot = bool(request.get('reuse_snapshot', False))
+prepare_only = bool(request.get('prepare_only', False))
 with (here / 'launches.jsonl').open('a') as log:
-    log.write(json.dumps(dict(world=request['world'], spawn=request['spawn'], saved=saved)) + '\n')
+    log.write(json.dumps(dict(world=request['world'], spawn=request['spawn'], saved=saved, draft=draft,
+                              snapshot_output=snapshot_output, reuse_snapshot=reuse_snapshot,
+                              prepare_only=prepare_only)) + '\n')
 hold = (here / 'hold').read_text() if (here / 'hold').exists() else ''
 def await_cancel(stage, message, exit_code):
     for line in sys.stdin:
         if json.loads(line).get('type') == 'cancel': break
     finish('cancelled', stage, 'Cancelled', message, exit_code)
     sys.exit(0)
+if prepare_only:
+    send('phase', stage='configuring')
+    if (here / 'fail-prepare').exists():
+        finish('failed', 'configuring', 'RuntimeFailed', 'Could not prepare replacement snapshot.', 1)
+        sys.exit(0)
+    if snapshot_output:
+        Path(snapshot_output).write_text(draft)
+    finish('success', 'configuring', 'Ok', 'World snapshot prepared.', None)
+    sys.exit(0)
+if not reuse_snapshot and snapshot_output:
+    Path(snapshot_output).write_text(draft)
 for stage in ('configuring', 'launching'):
     send('phase', stage=stage)
     if hold == stage: await_cancel(stage, 'cancelled', None)
@@ -278,12 +296,16 @@ await_cancel('stopping', 'runtime stopped', 0)
     return tooling;
 }
 
-/// One play_world request the fixture adapter received, with the spawn position of the World it saw on disk.
+/// One play_world request the fixture adapter received, with the spawn positions of the saved and draft Worlds.
 struct RecordedLaunch
 {
     QString World;
     QString Spawn;
     foundation::math::Vector3d SpawnEyeWorld;
+    foundation::math::Vector3d DraftEyeWorld;
+    QString SnapshotOutput;
+    bool ShouldReuseSnapshot = false;
+    bool IsPrepareOnly = false;
 };
 
 QList<RecordedLaunch> ReadLaunches(const QString& directory)
@@ -307,12 +329,23 @@ QList<RecordedLaunch> ReadLaunches(const QString& directory)
         WorldDocument saved;
         REQUIRE(saved.LoadSchema(schema, error) == true);
         REQUIRE(saved.Load(record.value(QStringLiteral("saved")).toString().toUtf8(), error) == true);
+        WorldDocument draft;
+        REQUIRE(draft.LoadSchema(schema, error) == true);
+        const QByteArray draftBytes = record.contains(QStringLiteral("draft")) == true
+                                          ? record.value(QStringLiteral("draft")).toString().toUtf8()
+                                          : record.value(QStringLiteral("saved")).toString().toUtf8();
+        REQUIRE(draft.Load(draftBytes, error) == true);
         const QString spawn = record.value(QStringLiteral("spawn")).toString();
         const QJsonObject transform = saved.Entity(spawn)
                                           .value(QStringLiteral("components"))
                                           .toObject()
                                           .value(QStringLiteral("transform"))
                                           .toObject();
+        const QJsonObject draftTransform = draft.Entity(spawn)
+                                               .value(QStringLiteral("components"))
+                                               .toObject()
+                                               .value(QStringLiteral("transform"))
+                                               .toObject();
         launches.append(
         {
             .World = record.value(QStringLiteral("world")).toString(),
@@ -320,6 +353,12 @@ QList<RecordedLaunch> ReadLaunches(const QString& directory)
             .SpawnEyeWorld = {transform.value(QStringLiteral("x")).toDouble(),
                               transform.value(QStringLiteral("y")).toDouble(),
                               transform.value(QStringLiteral("z")).toDouble()},
+            .DraftEyeWorld = {draftTransform.value(QStringLiteral("x")).toDouble(),
+                              draftTransform.value(QStringLiteral("y")).toDouble(),
+                              draftTransform.value(QStringLiteral("z")).toDouble()},
+            .SnapshotOutput = record.value(QStringLiteral("snapshot_output")).toString(),
+            .ShouldReuseSnapshot = record.value(QStringLiteral("reuse_snapshot")).toBool(),
+            .IsPrepareOnly = record.value(QStringLiteral("prepare_only")).toBool(),
         });
     }
     return launches;
@@ -671,8 +710,10 @@ TEST_CASE("Set Up Play asks which of several spawns starts the game", "[editor][
     REQUIRE(accept != nullptr);
     REQUIRE(show != nullptr);
     REQUIRE(spawn->count() == 2);
-    // Both presets share a name, so each row also names its entity key.
-    CHECK(spawn->itemText(0).contains(keys[0]) == true);
+    // Both presets share a name, so each row adds the entity's label, which is its ID in this version-1 World.
+    CHECK(spawn->itemText(0) == QStringLiteral("First Person Player (%1)").arg(keys[0]));
+    CHECK(spawn->itemText(1) == QStringLiteral("First Person Player (%1)").arg(keys[1]));
+    CHECK(spawn->itemData(0, Qt::ToolTipRole).toString() == keys[0]);
     CHECK(spawn->currentIndex() == -1);
     CHECK(dialog.CanAccept() == false);
     CHECK(accept->isEnabled() == false);
@@ -813,11 +854,19 @@ TEST_CASE("World Play checks the saved spawn and places a new one as an undoable
     CHECK(placed != keys.front());
     CHECK(HasWorldFirstPersonPlayer(view.Document(), placed) == true);
     CHECK(view.Dirty() == true);
-    // Play starts saved Worlds only, so the new spawn is refused until the World is saved.
-    CHECK(view.CheckBuiltInPlaySpawn(placed, world, error) == false);
-    CHECK(error.contains(QStringLiteral("Save")) == true);
+    CHECK(view.HasUnsavedAppliedEdits() == true);
+    CHECK(view.NeedsSavePath() == false);
+    // Applied unsaved edits are allowed in Play snapshots.
+    CHECK(view.CheckBuiltInPlaySpawn(placed, world, error) == true);
+    CHECK(world == ROOM_WORLD);
     view.Undo();
     CHECK(HasWorldFirstPersonPlayer(view.Document(), placed) == false);
+    // A never-saved World still requires choosing a save path before Play.
+    REQUIRE(view.Create(QDir(root).filePath(QStringLiteral("unsaved.world.json"))) == true);
+    CHECK(view.NeedsSavePath() == true);
+    REQUIRE(view.PlacePlayerSpawn() == true);
+    CHECK(view.CheckBuiltInPlaySpawn(view.GetSelectedEntity(), world, error) == false);
+    CHECK(error.contains(QStringLiteral("Save")) == true);
     view.StopPreview();
 }
 
@@ -967,7 +1016,7 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     CHECK(QFileInfo(world->Path()).canonicalFilePath() ==
           QFileInfo(QDir(dir.path()).filePath(ROOM_WORLD)).canonicalFilePath());
 
-    // Save and Play saves an edited Starting World before it starts, even when the World is busy after the edit.
+    // Play starts from applied unsaved edits without prompting to save, leaving the saved file untouched and dirty.
     constexpr foundation::math::Vector3d MOVED_EYE_WORLD{1.5, 1.6, -2.0};
     REQUIRE(world->MovePlayerSpawn(keys.front(), MOVED_EYE_WORLD) == true);
     REQUIRE(world->Dirty() == true);
@@ -975,25 +1024,16 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
     QTimer::singleShot(0, qApp, [&isSaveOffered]() {
         QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         isSaveOffered = boxOrNull != nullptr && boxOrNull->objectName() == QStringLiteral("playSaveWorld");
-        if (boxOrNull == nullptr)
+        if (boxOrNull != nullptr)
         {
-            return;
-        }
-        for (QAbstractButton* button : boxOrNull->buttons())
-        {
-            if (button->text() == QStringLiteral("Save and Play"))
-            {
-                button->click();
-            }
+            boxOrNull->reject();
         }
     });
     play->trigger();
-    CHECK(isSaveOffered == true);
-    PlayProgressNotice* progress = window.findChild<PlayProgressNotice*>();
-    REQUIRE(progress != nullptr);
-    REQUIRE(QTest::qWaitFor(
-                [&] { return world->Dirty() == false && progress->GetStage() != PlayProgressStage::SavingWorld; },
-                PROJECT_WAIT_MILLISECONDS) == true);
+    QCoreApplication::processEvents();
+    CHECK(isSaveOffered == false);
+    CHECK(world->HasUnsavedAppliedEdits() == true);
+    CHECK(world->Dirty() == true);
     WorldDocument savedWorld;
     REQUIRE(LoadSavedProjectWorld(dir.path(), ROOM_WORLD, savedWorld, error) == true);
     const QJsonObject transform = savedWorld.Entity(keys.front())
@@ -1001,8 +1041,7 @@ TEST_CASE("Play without a custom game sets up the saved start, and Play opens it
                                       .toObject()
                                       .value(QStringLiteral("transform"))
                                       .toObject();
-    CHECK(transform.value(QStringLiteral("x")).toDouble() == MOVED_EYE_WORLD.X);
-    CHECK(transform.value(QStringLiteral("z")).toDouble() == MOVED_EYE_WORLD.Z);
+    CHECK(transform.value(QStringLiteral("x")).toDouble() != MOVED_EYE_WORLD.X);
     world->StopPreview();
 #endif
 }
@@ -1285,34 +1324,115 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         CHECK(launches.back().Spawn == room.FirstSpawn);
         CHECK(launches.back().SpawnEyeWorld == FIRST_EYE_WORLD);
 
-        // Moving the spawn and playing again saves the World first; the game starts from the new place. Cancel
-        // before the save leaves the World unsaved and the file as it was.
+        // An incomplete inspector edit must be applied or corrected before Play starts.
+        REQUIRE(world->SelectEntity(room.FirstSpawn) == true);
+        QLineEdit* positionXOrNull = world->findChild<QLineEdit*>(QStringLiteral("worldField:transform/x"));
+        if (positionXOrNull != nullptr)
+        {
+            positionXOrNull->setText(QStringLiteral("not-a-number"));
+            Q_EMIT positionXOrNull->textEdited(positionXOrNull->text());
+            REQUIRE(world->HasPendingInspectorEdits() == true);
+            const qsizetype beforeIncomplete = ReadLaunches(tools.path()).size();
+            QString pendingWorld;
+            QString pendingError;
+            CHECK(world->CheckBuiltInPlaySpawn(room.FirstSpawn, pendingWorld, pendingError) == false);
+            CHECK(pendingError.contains(QStringLiteral("Apply or correct")) == true);
+            play->trigger();
+            QCoreApplication::processEvents();
+            CHECK(ReadLaunches(tools.path()).size() == beforeIncomplete);
+            CHECK(controller.State().OperationPhase == Phase::Idle);
+            QPushButton* resetOrNull = world->findChild<QPushButton*>(QStringLiteral("worldReset"));
+            if (resetOrNull != nullptr)
+            {
+                resetOrNull->click();
+            }
+            CHECK(world->HasPendingInspectorEdits() == false);
+            REQUIRE(world->SelectEntity(room.Floor) == true);
+        }
+
+        // Moving the spawn and playing again launches the applied unsaved snapshot directly with no save prompt,
+        // shows "Playing unsaved edits", leaves the saved file unchanged and dirty, and lets Restart reuse the
+        // accepted snapshot while Play With Latest Edits prepares a replacement.
+        QLabel* unsavedBadge = notice->findChild<QLabel*>(QStringLiteral("playProgressUnsaved"));
+        QPushButton* restartButton = notice->findChild<QPushButton*>(QStringLiteral("playProgressRestart"));
+        QPushButton* playLatestButton = notice->findChild<QPushButton*>(QStringLiteral("playProgressPlayLatest"));
+        QLabel* noticeNote = notice->findChild<QLabel*>(QStringLiteral("playProgressNote"));
+        REQUIRE(unsavedBadge != nullptr);
+        REQUIRE(restartButton != nullptr);
+        REQUIRE(playLatestButton != nullptr);
+        REQUIRE(noticeNote != nullptr);
         REQUIRE(world->MovePlayerSpawn(room.FirstSpawn, MOVED_FIRST_EYE_WORLD) == true);
         REQUIRE(world->SelectEntity(room.Floor) == true);
         bool isSaveOffered = false;
         ClickOnNextMessageBox(isSaveOffered, QStringLiteral("playSaveWorld"), QStringLiteral("Save and Play"));
         play->trigger();
-        CHECK(isSaveOffered == true);
-        checkStage(PlayProgressStage::SavingWorld, false);
-        noticeButton->click();
-        QTest::qWait(CANCELLED_WAIT_MILLISECONDS);
-        CHECK(world->Dirty() == true);
-        CHECK(ReadLaunches(tools.path()).size() == 1);
-        checkCancelled("after Cancel during Save and Play");
-        isSaveOffered = false;
-        ClickOnNextMessageBox(isSaveOffered, QStringLiteral("playSaveWorld"), QStringLiteral("Save and Play"));
-        play->trigger();
-        CHECK(isSaveOffered == true);
+        CHECK(isSaveOffered == false);
         REQUIRE(awaitPhase(Phase::Running) == true);
-        CHECK(world->Dirty() == false);
-        stop->trigger();
-        REQUIRE(awaitPhase(Phase::Idle) == true);
-        CHECK(world->GetSelectedEntity() == room.Floor);
-        checkEditorViewRestored("after Save and Play");
+        REQUIRE(awaitStage(PlayProgressStage::Controllable, Phase::Running) == true);
+        CHECK(unsavedBadge->isHidden() == false);
+        CHECK(unsavedBadge->text() == QStringLiteral("Playing unsaved edits"));
+        CHECK(notice->IsShowingUnsavedEdits() == true);
+        CHECK(world->Dirty() == true);
         launches = ReadLaunches(tools.path());
         REQUIRE(launches.size() == 2);
         CHECK(launches.back().Spawn == room.FirstSpawn);
-        CHECK(launches.back().SpawnEyeWorld == MOVED_FIRST_EYE_WORLD);
+        CHECK(launches.back().SpawnEyeWorld == FIRST_EYE_WORLD);
+        CHECK(launches.back().DraftEyeWorld == MOVED_FIRST_EYE_WORLD);
+        CHECK(launches.back().ShouldReuseSnapshot == false);
+        const QString acceptedSnapshot = launches.back().SnapshotOutput;
+        CHECK(acceptedSnapshot.isEmpty() == false);
+
+        // A further applied edit does not change what Restart launches; Restart reuses the accepted snapshot.
+        constexpr foundation::math::Vector3d LATEST_EYE_WORLD{2.2, 1.6, -2.5};
+        REQUIRE(world->MovePlayerSpawn(room.FirstSpawn, LATEST_EYE_WORLD) == true);
+        restartButton->click();
+        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 3; }, SESSION_WAIT_MILLISECONDS) ==
+                true);
+        REQUIRE(awaitStage(PlayProgressStage::Controllable, Phase::Running) == true);
+        launches = ReadLaunches(tools.path());
+        CHECK(launches.back().ShouldReuseSnapshot == true);
+        CHECK(launches.back().SnapshotOutput == acceptedSnapshot);
+        CHECK(notice->IsShowingUnsavedEdits() == true);
+
+        // If Play With Latest Edits preparation fails, the running session stays live with its accepted snapshot.
+        WriteFile(QDir(tools.path()).filePath(QStringLiteral("fail-prepare")), QByteArrayLiteral("1"));
+        playLatestButton->click();
+        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 4; }, SESSION_WAIT_MILLISECONDS) ==
+                true);
+        launches = ReadLaunches(tools.path());
+        CHECK(launches.back().IsPrepareOnly == true);
+        REQUIRE(QTest::qWaitFor(
+                    [noticeNote] {
+                        return noticeNote->text().contains(QStringLiteral("The current session keeps running"));
+                    },
+                    SESSION_WAIT_MILLISECONDS) == true);
+        CHECK(notice->GetStage() == PlayProgressStage::Controllable);
+        CHECK(controller.State().OperationPhase == Phase::Running);
+        CHECK(QFile::remove(QDir(tools.path()).filePath(QStringLiteral("fail-prepare"))) == true);
+
+        // Once preparation succeeds, the replacement snapshot is prepared and relaunched with reuse_snapshot.
+        playLatestButton->click();
+        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 6; }, SESSION_WAIT_MILLISECONDS) ==
+                true);
+        REQUIRE(awaitStage(PlayProgressStage::Controllable, Phase::Running) == true);
+        launches = ReadLaunches(tools.path());
+        const RecordedLaunch prepared = launches[4];
+        const RecordedLaunch relaunched = launches[5];
+        CHECK(prepared.IsPrepareOnly == true);
+        CHECK(prepared.DraftEyeWorld == LATEST_EYE_WORLD);
+        CHECK(prepared.SnapshotOutput != acceptedSnapshot);
+        CHECK(relaunched.ShouldReuseSnapshot == true);
+        CHECK(relaunched.SnapshotOutput == prepared.SnapshotOutput);
+        CHECK(world->Dirty() == true);
+        stop->trigger();
+        REQUIRE(awaitPhase(Phase::Idle) == true);
+        CHECK(unsavedBadge->isHidden() == true);
+        checkEditorViewRestored("after unsaved Play, Restart and Play With Latest Edits");
+        // Restore the saved spawn and prior selection before the next Play Settings check.
+        world->Undo();
+        world->Undo();
+        CHECK(world->Dirty() == false);
+        REQUIRE(world->SelectEntity(room.Floor) == true);
 
         // Play Settings chooses the second spawn; the next Play starts there.
         bool isSeen = false;
@@ -1328,7 +1448,7 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         stop->trigger();
         REQUIRE(awaitPhase(Phase::Idle) == true);
         launches = ReadLaunches(tools.path());
-        REQUIRE(launches.size() == 3);
+        REQUIRE(launches.size() == 7);
         CHECK(launches.back().Spawn == room.SecondSpawn);
         CHECK(launches.back().SpawnEyeWorld == SECOND_EYE_WORLD);
 
@@ -1339,10 +1459,10 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         REQUIRE(savedWorld.open(QIODevice::ReadOnly) == true);
         const QByteArray beforeFailure = savedWorld.readAll();
         savedWorld.close();
-        CHECK(beforeFailure != savedBytes);
+        CHECK(beforeFailure == savedBytes);
         WriteFile(tools.filePath(QStringLiteral("fail")), QByteArray::number(FAILED_PLAYER_EXIT_CODE));
         play->trigger();
-        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 4; }, SESSION_WAIT_MILLISECONDS) ==
+        REQUIRE(QTest::qWaitFor([&] { return ReadLaunches(tools.path()).size() == 8; }, SESSION_WAIT_MILLISECONDS) ==
                 true);
         REQUIRE(awaitPhase(Phase::Idle) == true);
         CHECK(controller.State().Result.Kind == Outcome::Failed);
@@ -1373,7 +1493,7 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         QTest::qWait(CANCELLED_WAIT_MILLISECONDS);
         CHECK(notice->isHidden() == true);
         CHECK(controller.State().OperationPhase == Phase::Idle);
-        CHECK(ReadLaunches(tools.path()).size() == 4);
+        CHECK(ReadLaunches(tools.path()).size() == 8);
         CHECK(play->isEnabled() == true);
         world->SetPlayMode(PlayMode::SeparateWindow);
 
@@ -1404,7 +1524,7 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
         REQUIRE(awaitPhase(Phase::Idle) == true);
         CHECK(notice->GetNote().isEmpty() == true);
         launches = ReadLaunches(tools.path());
-        REQUIRE(launches.size() == 5);
+        REQUIRE(launches.size() == 9);
         CHECK(launches.back().Spawn == room.SecondSpawn);
         PlayStartSettings repaired;
         REQUIRE(ReadPlayStartSettings(root, repaired, error) == PlayStartReadStatus::Ok);
@@ -1437,7 +1557,7 @@ TEST_CASE("Built-in Play keeps the editor view, starts each saved spawn, reports
     REQUIRE(QTest::qWaitFor([&controller] { return controller.State().OperationPhase == Phase::Idle; },
                             SESSION_WAIT_MILLISECONDS) == true);
     const QList<RecordedLaunch> launches = ReadLaunches(tools.path());
-    REQUIRE(launches.size() == 6);
+    REQUIRE(launches.size() == 10);
     CHECK(launches.back().Spawn == room.SecondSpawn);
     CHECK(launches.back().SpawnEyeWorld == SECOND_EYE_WORLD);
     world->StopPreview();

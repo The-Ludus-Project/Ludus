@@ -58,7 +58,123 @@ void ViewportStrip::Set(const QJsonObject& screen, const StripSelection& selecti
 void ViewportStrip::Cancel()
 {
     mHandle = Handle::None;
+    mDeltaLocal = {};
     mDelta = 0;
+}
+
+bool ViewportStrip::isCornerVisible(const ViewportObjectInteraction& view, const ContourGuide& guide) const
+{
+    const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
+    QPointF pixel;
+    return guide.CornerKey.isEmpty() == false &&
+           view.project(
+               math::TransformPoint(
+                   screenToWorld,
+                   {static_cast<float32>(guide.SideLocal.x1()), static_cast<float32>(guide.SideLocal.y1()), 0}),
+               pixel) == true &&
+           view.mFramePixel.contains(pixel) == true;
+}
+
+void ViewportStrip::projectRectangle(const ViewportObjectInteraction& view,
+                                     const math::Matrix4& screenToClip,
+                                     ViewportObjectOverlay* inoutOverlayOrNull,
+                                     QList<QLineF>& outLines,
+                                     QList<QPair<Handle, QPointF>>& outHandles) const
+{
+    const auto clip = [&](QPointF point) {
+        return screenToClip * math::Vector4{static_cast<float32>(point.x()), static_cast<float32>(point.y()), 0, 1};
+    };
+    const auto stroke = [&](QLineF line, QRgb colour) {
+        if (inoutOverlayOrNull != nullptr &&
+            inoutOverlayOrNull->HandleStrokes.GetSize() < ViewportObjectOverlay::MAX_HANDLE_STROKES)
+        {
+            inoutOverlayOrNull->HandleStrokes.Add({line, colour, 2});
+        }
+    };
+    if (mSelection.Mode == StripMode::Result)
+    {
+        for (const ContourGuide& guide : mGuides.Sides)
+        {
+            QLineF line;
+            const bool isVisible = view.projectSegment({clip(guide.SideLocal.p1()), clip(guide.SideLocal.p2())}, line);
+            outLines.append(isVisible == true ? line : QLineF{});
+            if (isVisible == false || inoutOverlayOrNull == nullptr)
+            {
+                continue;
+            }
+            const bool isSelected = guide.Key == mSelection.BoundaryKey;
+            const QRgb colour = isSelected == true ? ACCENT : WHITE;
+            stroke(line, colour);
+            if (line.length() > ARROW_LENGTH)
+            {
+                const QPointF along = line.unitVector().p2() - line.p1();
+                const QPointF across(-along.y(), along.x());
+                const QPointF tail = line.center() - along * ARROW_SIZE;
+                stroke({line.center(), tail + across * ARROW_SIZE}, colour);
+                stroke({line.center(), tail - across * ARROW_SIZE}, colour);
+            }
+            const bool isCorner = isCornerVisible(view, guide);
+            const bool isPicked = isCorner == true && guide.CornerKey == mSelection.BoundaryKey;
+            if (isCorner == true &&
+                inoutOverlayOrNull->HandleFills.GetSize() + 2 <= ViewportObjectOverlay::MAX_HANDLE_FILLS)
+            {
+                DrawHandle(*inoutOverlayOrNull, line.p1(), isPicked == true ? ACCENT : AMBER, true);
+            }
+            if (isSelected == true || isPicked == true)
+            {
+                inoutOverlayOrNull->ReadoutText = mSelection.BoundaryKey;
+                inoutOverlayOrNull->ReadoutAnchorPixel =
+                    (isSelected == true ? line.center() : line.p1()) + QPointF(0, HANDLE_OFFSET);
+            }
+        }
+        return;
+    }
+    if (mGuides.Strip != mSelection.Id)
+    {
+        return;
+    }
+    const QJsonObject rectangle = GetScreenNode(GetCandidate(), mGuides.Strip);
+    const QPointF centre(rectangle.value("centreU"_L1).toDouble(), rectangle.value("centreV"_L1).toDouble());
+    const float64 width = rectangle.value("width"_L1).toDouble();
+    const float64 height = rectangle.value("height"_L1).toDouble();
+    const float64 radians = math::DegreesToRadians(mGuides.AngleDegrees);
+    const QPointF u(math::Cos(radians), math::Sin(radians));
+    const QPointF v(-u.y(), u.x());
+    const QPointF halfWidth = u * (width * 0.5);
+    const QPointF halfHeight = v * (height * 0.5);
+    const auto handle = [&](Handle kind, QPointF position, QPointF halfSide) {
+        QLineF line;
+        if (kind != Handle::Centre &&
+            view.projectSegment({clip(position - halfSide), clip(position + halfSide)}, line) == true)
+        {
+            stroke(line, AMBER);
+        }
+        const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
+        QPointF pixel;
+        if (view.project(
+                math::TransformPoint(screenToWorld,
+                                     {static_cast<float32>(position.x()), static_cast<float32>(position.y()), 0}),
+                pixel) == true &&
+            view.mFramePixel.contains(pixel) == true)
+        {
+            outHandles.append({kind, pixel});
+            if (inoutOverlayOrNull != nullptr)
+            {
+                DrawHandle(*inoutOverlayOrNull, pixel, kind == mHandle ? WHITE : ACCENT, kind == Handle::Centre);
+            }
+        }
+    };
+    handle(Handle::Centre, centre, {});
+    handle(Handle::Lower, centre - halfWidth, halfHeight);
+    handle(Handle::Upper, centre + halfWidth, halfHeight);
+    handle(Handle::Bottom, centre - halfHeight, halfWidth);
+    handle(Handle::Top, centre + halfHeight, halfWidth);
+    if (inoutOverlayOrNull != nullptr && outHandles.isEmpty() == false)
+    {
+        inoutOverlayOrNull->ReadoutText =
+            QStringLiteral("#%1 · %2 × %3 mm").arg(mGuides.Strip).arg(FormatDimension(width), FormatDimension(height));
+        inoutOverlayOrNull->ReadoutAnchorPixel = outHandles.first().second + QPointF(0, HANDLE_OFFSET);
+    }
 }
 
 void ViewportStrip::projectGuides(const ViewportObjectInteraction& view,
@@ -68,6 +184,11 @@ void ViewportStrip::projectGuides(const ViewportObjectInteraction& view,
 {
     const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
     const math::Matrix4 screenToClip = view.mWorldToClip * math::ToMatrix4(screenToWorld);
+    if (mGuides.IsContour == true)
+    {
+        projectRectangle(view, screenToClip, inoutOverlayOrNull, outLines, outHandles);
+        return;
+    }
     const auto pointAt = [&](float64 u, QPointF& outPoint) {
         return view.project(math::TransformPoint(screenToWorld, {static_cast<float32>(u), 0, 0}), outPoint);
     };
@@ -224,6 +345,21 @@ void ViewportStrip::projectGuides(const ViewportObjectInteraction& view,
     }
 }
 
+bool ViewportStrip::tryMakeUnprojection(const ViewportObjectInteraction& view,
+                                        ScreenUnprojection& outUnprojection) const
+{
+    const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
+    ScreenUnprojection unprojection;
+    if (TryMakeViewUnprojection(view.mWorldToClip, view.mCameraWorld, unprojection.View) == false ||
+        math::TryInverse(screenToWorld, unprojection.WorldToScreen) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    unprojection.ScreenOriginWorld = screenToWorld.Translation;
+    outUnprojection = unprojection;
+    return true;
+}
+
 void ViewportStrip::Build(const ViewportObjectInteraction& view, ViewportObjectOverlay& outOverlay) const
 {
     QList<QLineF> lines;
@@ -235,11 +371,9 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
 {
     if (mSelection.Mode == StripMode::Draw && mGuides.Strip != 0)
     {
-        const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
         mFramePixel = view.mFramePixel;
-        if (math::TryInverse(view.mWorldToClip * math::ToMatrix4(screenToWorld), mClipToScreen) ==
-                math::MathStatus::Success &&
-            TryGetScreenU(mClipToScreen, mFramePixel, positionPixel, mStartU) == true)
+        if (tryMakeUnprojection(view, mUnprojection) == true &&
+            TryGetScreenU(mUnprojection, mFramePixel, positionPixel, mStartU) == true)
         {
             mHandle = Handle::Draw;
             mDelta = 0;
@@ -252,6 +386,30 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
     float64 best = PICK_PIXELS * PICK_PIXELS;
     if (mSelection.Mode == StripMode::Result)
     {
+        if (mGuides.IsContour == true)
+        {
+            for (qsizetype index = 0; index < lines.size(); ++index)
+            {
+                const QLineF& line = lines.at(index);
+                if (line == QLineF{})
+                {
+                    continue;
+                }
+                const ContourGuide& guide = mGuides.Sides.at(index);
+                if (isCornerVisible(view, guide) == true && QLineF(positionPixel, line.p1()).length() <= PICK_PIXELS)
+                {
+                    outBoundary = guide.CornerKey;
+                    return true;
+                }
+                const float64 distance = ComputeViewportDistanceSquared(positionPixel, line);
+                if (distance < best)
+                {
+                    best = distance;
+                    outBoundary = guide.Key;
+                }
+            }
+            return outBoundary.isEmpty() == false;
+        }
         // Cycling in projection order keeps all owners reachable when several lines coincide edge-on.
         qsizetype start = 0;
         for (qsizetype index = 0; index < lines.size(); ++index)
@@ -277,12 +435,10 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
         {
             return true;
         }
-        const math::Affine3 screenToWorld = math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity);
-        math::Matrix4 clipToScreen;
+        ScreenUnprojection unprojection;
         float64 u = 0;
-        if (math::TryInverse(view.mWorldToClip * math::ToMatrix4(screenToWorld), clipToScreen) ==
-                math::MathStatus::Success &&
-            TryGetScreenU(clipToScreen, view.mFramePixel, positionPixel, u) == true)
+        if (tryMakeUnprojection(view, unprojection) == true &&
+            TryGetScreenU(unprojection, view.mFramePixel, positionPixel, u) == true)
         {
             for (qsizetype index = 1; index < mGuides.Lines.size(); ++index)
             {
@@ -313,6 +469,17 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
     // Differentiate the perspective divide along U and invert it in Move, keeping the press camera.
     const math::Matrix4 screenToClip =
         view.mWorldToClip * math::ToMatrix4(math::Compose(view.makeTransform(view.mPlacement), mScreenToEntity));
+    if (mGuides.IsContour == true)
+    {
+        mFramePixel = view.mFramePixel;
+        if (tryMakeUnprojection(view, mUnprojection) == false ||
+            TryGetScreenPoint(mUnprojection, mFramePixel, positionPixel, mStartLocal) == false)
+        {
+            Cancel();
+            return false;
+        }
+        return true;
+    }
     const float64 factor = static_cast<float64>(mGuides.Count - 1) * (mGuides.IsCentred == true ? 0.5 : 1);
     float64 u = mGuides.Centre;
     if (mHandle == Handle::Pitch)
@@ -340,10 +507,19 @@ bool ViewportStrip::Press(const ViewportObjectInteraction& view, QPointF positio
 
 void ViewportStrip::Move(QPointF positionPixel)
 {
+    if (mGuides.IsContour == true)
+    {
+        QPointF local;
+        if (TryGetScreenPoint(mUnprojection, mFramePixel, positionPixel, local) == true)
+        {
+            mDeltaLocal = local - mStartLocal;
+        }
+        return;
+    }
     if (mHandle == Handle::Draw)
     {
         float64 u = 0;
-        if (TryGetScreenU(mClipToScreen, mFramePixel, positionPixel, u) == true)
+        if (TryGetScreenU(mUnprojection, mFramePixel, positionPixel, u) == true)
         {
             mDelta = u - mStartU;
         }
@@ -360,6 +536,28 @@ void ViewportStrip::Move(QPointF positionPixel)
 QJsonObject ViewportStrip::GetCandidate() const
 {
     QJsonObject screen = mScreen;
+    if (mGuides.IsContour == true && mDeltaLocal.isNull() == false)
+    {
+        QJsonObject rectangle = GetScreenNode(screen, mGuides.Strip);
+        QPointF offset = mDeltaLocal;
+        if (mHandle != Handle::Centre)
+        {
+            const float64 angle = math::DegreesToRadians(mGuides.AngleDegrees);
+            const bool isWidth = mHandle == Handle::Lower || mHandle == Handle::Upper;
+            const QPointF axis = isWidth == true ? QPointF(math::Cos(angle), math::Sin(angle))
+                                                 : QPointF(-math::Sin(angle), math::Cos(angle));
+            const float64 travel = QPointF::dotProduct(axis, mDeltaLocal);
+            const float64 change = mHandle == Handle::Lower || mHandle == Handle::Bottom ? -travel : travel;
+            const float64 dimension = isWidth == true ? mGuides.Width : mGuides.Height;
+            rectangle.insert(isWidth == true ? "width"_L1 : "height"_L1,
+                             dimension + change * (mSelection.IsIndependent == true ? 1 : 2));
+            offset = mSelection.IsIndependent == true ? axis * (travel * 0.5) : QPointF{};
+        }
+        rectangle.insert("centreU"_L1, mGuides.Centre + offset.x());
+        rectangle.insert("centreV"_L1, mGuides.CentreV + offset.y());
+        ReplaceScreenNode(screen, rectangle);
+        return screen;
+    }
     if (mDelta == 0)
     {
         return screen;
@@ -397,10 +595,36 @@ QJsonObject ViewportStrip::GetCandidate() const
     return screen;
 }
 
-bool ViewportStrip::Nudge(int32 key, QJsonObject& outCandidate)
+bool ViewportStrip::Nudge(int32 key, QJsonObject& outCandidate, bool shouldResize)
 {
     if (IsActive() == false || IsDragging() == true || mSelection.Mode == StripMode::Result || mGuides.Strip == 0 ||
         (key != Qt::Key_Left && key != Qt::Key_Right && key != Qt::Key_Up && key != Qt::Key_Down))
+    {
+        return false;
+    }
+    if (mGuides.IsContour == true)
+    {
+        if (mGuides.Strip != mSelection.Id)
+        {
+            return false;
+        }
+        const bool isHorizontal = key == Qt::Key_Left || key == Qt::Key_Right;
+        const float64 step = (key == Qt::Key_Left || key == Qt::Key_Down ? -1 : 1) / MILLIMETRES_PER_METRE;
+        mHandle = Handle::Centre;
+        mDeltaLocal = isHorizontal == true ? QPointF(step, 0) : QPointF(0, step);
+        if (shouldResize == true)
+        {
+            const float64 angle = math::DegreesToRadians(mGuides.AngleDegrees);
+            const QPointF axis = isHorizontal == true ? QPointF(math::Cos(angle), math::Sin(angle))
+                                                      : QPointF(-math::Sin(angle), math::Cos(angle));
+            mHandle = isHorizontal == true ? Handle::Upper : Handle::Top;
+            mDeltaLocal = axis * (mSelection.IsIndependent == true ? step : step * 0.5);
+        }
+        outCandidate = GetCandidate();
+        Cancel();
+        return true;
+    }
+    if (shouldResize == true)
     {
         return false;
     }

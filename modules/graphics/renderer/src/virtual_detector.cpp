@@ -643,6 +643,12 @@ VirtualDetectorSource ResolveVirtualDetectorSource(const SceneShaderInputs& inpu
     usize edges = 0;
     for (const AnalyticSurface& surface : inputs.AnalyticSurfaces)
     {
+        if (surface.Kind == AnalyticSurfaceKind::PlanarMask && surface.Mask.SegmentCount != 0)
+        {
+            // The built-in estimator models unbounded lines only. Custom graphs can still query visibility.
+            source.Status = VirtualDetectorStatus::UnmodelledGeometry;
+            return source;
+        }
         edges += GetAnalyticEdgeCount(surface);
     }
     if (edges > MAX_VIRTUAL_DETECTOR_EDGES)

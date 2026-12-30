@@ -35,6 +35,10 @@ An editor preview alone does not prove packaged playback or device behavior on
 another machine. Check the linked evidence for accepted native paths and pending
 device/platform tests.
 
+For MIDI, [render a WAV with the SDK](midi.md#render-a-wav-on-the-host)
+or export audio from a DAW before import. Direct editor audition of MIDI
+and catalog import from a saved recipe are planned.
+
 ### Identity and ownership
 
 Content catalogs associate stable logical IDs with project-relative paths.

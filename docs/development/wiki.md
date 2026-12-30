@@ -178,6 +178,10 @@ examples that the actual launcher grammar rejects, without running setup.
 The document index groups usage guides, designs, decisions, reviews, plans and
 validation records so readers can distinguish instructions from historical scope.
 
+On the home page and getting-started pages, say what a feature does instead of
+using an internal name such as RT1. When the Editor shows an internal name or
+acronym, define it in the [glossary](../wiki/learn/glossary.md).
+
 
 Find and update the existing document that owns a topic. Guides may lead readers
 to detailed design contracts; link to those contracts instead of repeating them.

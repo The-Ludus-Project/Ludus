@@ -34,6 +34,7 @@ class QStackedLayout;
 namespace ludus::editor
 {
 class WorldWorkspace;
+class CpuGraphRun;
 class CapturedImageView;
 class CelestialTimeLapseWindow;
 class GraphComparisonPanel;
@@ -87,6 +88,10 @@ inline constexpr foundation::int32 REFERENCE_DISPLAY_REFRESH_MILLISECONDS = 250;
 inline constexpr foundation::int32 CAPTURE_SOURCE_REFERENCE_INDEX = 0;
 /// Source index of the viewport's render graph in the window's Source choice.
 inline constexpr foundation::int32 CAPTURE_SOURCE_GRAPH_INDEX = 1;
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+/// One explicitly trusted graph frame, independent of GPU preview availability.
+inline constexpr foundation::int32 CAPTURE_SOURCE_CPU_INDEX = 2;
+#endif
 /// Graph index of the viewport's own graph and output in the window's Graph choice; library outputs follow.
 inline constexpr foundation::int32 CAPTURE_GRAPH_VIEWPORT_INDEX = 0;
 
@@ -291,6 +296,8 @@ private:
     QPointer<CelestialTimeLapseWindow> mTimeLapse;
     QPushButton* mTimeLapseButtonOrNull = nullptr;
     bool mHasBatchComparisonResult = false;
+    CpuGraphRun* mCpu;
+    bool mHasCpuResult = false;
     QPointer<RendererWorkspace> mProjectWorkspace;
     QPointer<RenderGraphPreview> mProjectGraph;
     QPointer<QWidget> mDetectorView;

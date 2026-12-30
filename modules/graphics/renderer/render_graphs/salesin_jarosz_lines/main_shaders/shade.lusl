@@ -172,7 +172,7 @@ float32x3 SampleBsdfStrategy(in SceneContext scene,
         incidentRadiance = EvaluateEnvironment(scene, directionWorld);
         // Each line strategy proposes the environment with the point proposal's density.
         otherDensity0 = EvaluateLightSelectionPmf(scene, GetEnvironmentLightIndex(scene)) *
-            EvaluateIncidentEnvironmentPdfSolidAngle(scene);
+            EvaluateIncidentEnvironmentPdfSolidAngle(scene, directionWorld);
         otherDensity1 = isLineWeighted == true ? otherDensity0 : 0;
     }
     else if (status == SceneQuery::Surface)

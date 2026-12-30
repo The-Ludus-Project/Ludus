@@ -258,15 +258,20 @@ bool WritePlayStartSettings(const QString& root, const PlayStartSettings& settin
 
 QList<PlaySpawn> CollectPlaySpawns(const WorldDocument& world)
 {
-    QList<PlaySpawn> spawns;
+    QList<QJsonObject> entities;
     for (const QJsonValueConstRef value : world.Draft().value("entities"_L1).toArray())
     {
         const QJsonObject entity = value.toObject();
-        const QString key = world.GetEntityKey(entity);
-        if (HasWorldFirstPersonPlayer(world, key) == true)
+        if (HasWorldFirstPersonPlayer(world, world.GetEntityKey(entity)) == true)
         {
-            spawns.append({ .Key = key, .Name = entity.value("name"_L1).toString() });
+            entities.append(entity);
         }
+    }
+    const QStringList names = world.GetEntityChoiceNames(entities);
+    QList<PlaySpawn> spawns;
+    for (qsizetype i = 0; i < entities.size(); ++i)
+    {
+        spawns.append({ .Key = world.GetEntityKey(entities[i]), .Name = names[i] });
     }
     return spawns;
 }

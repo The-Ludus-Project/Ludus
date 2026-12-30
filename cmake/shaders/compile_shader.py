@@ -271,8 +271,11 @@ FLOAT64_UNAVAILABLE = {
     'wgsl': 'float64 is not available on WebGPU: WGSL has no 64-bit floating-point type.',
     None: 'float64 is not available on Metal or WebGPU: neither shading language has a 64-bit floating-point type.',
 }
-FLOAT64_REPAIR = (' Use float32 for the value at or near this line and for the constants it reads (TAU, not TAU_F64);'
-                  ' widening float32 inputs to float64 adds no precision. Keep float64 arithmetic in the CPU oracle.')
+# DoubleFloat is offered for compute and ray passes only: reject_metal_raster_double_float refuses it in raster stages.
+# The render-graph build keeps 512 characters of a diagnostic, so the whole message must fit.
+FLOAT64_REPAIR = (' Use float32 and float32 constants (TAU, not TAU_F64) at or near this line. If a compute or ray pass'
+                  ' needs more precision, use DoubleFloat (about 48 significant bits) from foundation_math.luslh, or'
+                  ' double_float.slang in Slang, and convert the float32 inputs before the arithmetic, not its result.')
 METAL_DOUBLE_TYPE = re.compile(r'\bdouble(?:[234](?:x[234])?)?\b')
 LINE_MARKER = re.compile(r'^[ \t]*#line\s+(\d+)\s+"([^"]+)"')
 

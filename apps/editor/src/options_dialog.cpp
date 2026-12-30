@@ -1,8 +1,11 @@
 #include "internal/options_dialog.h"
+#include "internal/theme_preferences.h"
+#include "internal/workspace_style.h"
 
 #include <ludus/foundation/base/types.h>
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -28,33 +31,63 @@ constexpr foundation::int32 MINIMUM_DIALOG_WIDTH_PIXELS = 640;
 // selected page, rather than in the documents they affect.
 OptionsDialog::OptionsDialog(QWidget* parentOrNull)
     : QDialog(parentOrNull), mPages(new QListWidget(this)), mStack(new QStackedWidget(this)),
+      mKeymap(new QComboBox(this)), mHighContrast(new QCheckBox(QStringLiteral("Always use high contrast"), this)),
+      mReduceMotion(new QCheckBox(QStringLiteral("Always reduce motion"), this)), mToolForm(new QFormLayout),
       mOverrideTools(new QCheckBox(QStringLiteral("Override detected shader tools (advanced)"), this)),
       mHelper(new QLineEdit(this)), mCompiler(new QLineEdit(this)), mValidator(new QLineEdit(this)),
       mSpirvCross(new QLineEdit(this)), mWorkerSocket(new QLineEdit(this)), mResolved(new QLabel(this)),
       mProblem(new QLabel(this))
 {
+    ApplyWorkspaceStyle(this);
     setObjectName(QStringLiteral("optionsDialog"));
     setWindowTitle(QStringLiteral("Options"));
     setMinimumWidth(MINIMUM_DIALOG_WIDTH_PIXELS);
     mPages->setObjectName(QStringLiteral("optionsPages"));
     mPages->setFixedWidth(PAGE_LIST_WIDTH_PIXELS);
 
+    QWidget* general = new QWidget(mStack);
+    general->setObjectName(QStringLiteral("optionsGeneralPage"));
+    QFormLayout* generalForm = new QFormLayout(general);
+    mKeymap->setObjectName(QStringLiteral("optionsKeymap"));
+    mKeymap->addItem(QStringLiteral("Ludus"), static_cast<int>(CodeKeymapProfile::Ludus));
+    mKeymap->addItem(QStringLiteral("VS Code"), static_cast<int>(CodeKeymapProfile::VsCode));
+    generalForm->addRow(QStringLiteral("&Keyboard shortcuts"), mKeymap);
+    QLabel* hint = new QLabel(QStringLiteral("Press F1 to search the active shortcuts."), general);
+    hint->setProperty("visualRole", QStringLiteral("secondary"));
+    generalForm->addRow(hint);
+    mHighContrast->setObjectName(QStringLiteral("optionsHighContrast"));
+    mReduceMotion->setObjectName(QStringLiteral("optionsReduceMotion"));
+    generalForm->addRow(mHighContrast);
+    generalForm->addRow(mReduceMotion);
+    QLabel* appearanceHint = new QLabel(QStringLiteral("Unchecked options follow your system settings."), general);
+    appearanceHint->setProperty("visualRole", QStringLiteral("secondary"));
+    appearanceHint->setWordWrap(true);
+    generalForm->addRow(appearanceHint);
+#if !defined(Q_OS_WASM)
+    mStartupSoundOrNull = new QCheckBox(QStringLiteral("Play the startup sound when the editor opens"), general);
+    mStartupSoundOrNull->setObjectName(QStringLiteral("optionsPlayStartupSound"));
+    mStartupSoundOrNull->setToolTip(
+        QStringLiteral("The Ludus theme, about four seconds. LUDUS_STARTUP_SOUND=0 or 1 overrides this choice."));
+    generalForm->addRow(mStartupSoundOrNull);
+#endif
+    mStack->addWidget(general);
+    mPages->addItem(QStringLiteral("General"));
+
     QWidget* renderGraph = new QWidget(mStack);
     renderGraph->setObjectName(QStringLiteral("optionsRenderGraphPage"));
-    QFormLayout* form = new QFormLayout(renderGraph);
-    QLabel* summary = new QLabel(QStringLiteral("Render-graph builds use this project's selected SDK and the "
-                                                "editor's prepared shader tools. Builds and runtime generations go "
-                                                "to out/render-graph in the project; saved sources are never "
-                                                "modified by a build."),
+    renderGraph->setLayout(mToolForm);
+    QLabel* summary = new QLabel(QStringLiteral("Shader tools are detected automatically from the project's SDK "
+                                                "and the editor setup."),
                                  renderGraph);
     summary->setWordWrap(true);
-    form->addRow(summary);
+    mToolForm->addRow(summary);
     mResolved->setObjectName(QStringLiteral("renderGraphResolvedTools"));
     mResolved->setWordWrap(true);
     mResolved->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    form->addRow(mResolved);
+    mToolForm->addRow(mResolved);
     mOverrideTools->setObjectName(QStringLiteral("renderGraphOverrideTools"));
-    form->addRow(mOverrideTools);
+    mToolForm->addRow(QStringLiteral("Native shader worker"), mWorkerSocket);
+    mToolForm->addRow(mOverrideTools);
     mHelper->setObjectName(QStringLiteral("renderGraphShaderHelper"));
     mCompiler->setObjectName(QStringLiteral("renderGraphCompiler"));
     mValidator->setObjectName(QStringLiteral("renderGraphValidator"));
@@ -65,29 +98,15 @@ OptionsDialog::OptionsDialog(QWidget* parentOrNull)
     mValidator->setPlaceholderText(QStringLiteral("Automatic when SPIR-V/GLSL is selected"));
     mSpirvCross->setPlaceholderText(QStringLiteral("Automatic when GLSL is selected"));
     mWorkerSocket->setPlaceholderText(QStringLiteral("existing ludus-shader-worker socket"));
-    form->addRow(QStringLiteral("SDK shader helper"), mHelper);
-    form->addRow(QStringLiteral("Slang compiler"), mCompiler);
-    form->addRow(QStringLiteral("SPIR-V validator"), mValidator);
-    form->addRow(QStringLiteral("SPIRV-Cross"), mSpirvCross);
-    form->addRow(QStringLiteral("Native shader worker"), mWorkerSocket);
+    mToolForm->addRow(QStringLiteral("SDK shader helper"), mHelper);
+    mToolForm->addRow(QStringLiteral("Slang compiler"), mCompiler);
+    mToolForm->addRow(QStringLiteral("SPIR-V validator"), mValidator);
+    mToolForm->addRow(QStringLiteral("SPIRV-Cross"), mSpirvCross);
     mProblem->setObjectName(QStringLiteral("optionsProblem"));
     mProblem->setWordWrap(true);
-    form->addRow(mProblem);
+    mToolForm->addRow(mProblem);
     mStack->addWidget(renderGraph);
     mPages->addItem(QStringLiteral("Render Graph"));
-#if !defined(Q_OS_WASM)
-    // The Render Graph page stays first so the dialog still opens on it and accept() can return to row 0.
-    QWidget* general = new QWidget(mStack);
-    general->setObjectName(QStringLiteral("optionsGeneralPage"));
-    QFormLayout* generalForm = new QFormLayout(general);
-    mStartupSoundOrNull = new QCheckBox(QStringLiteral("Play the startup sound when the editor opens"), general);
-    mStartupSoundOrNull->setObjectName(QStringLiteral("optionsPlayStartupSound"));
-    mStartupSoundOrNull->setToolTip(
-        QStringLiteral("The Ludus theme, about four seconds. LUDUS_STARTUP_SOUND=0 or 1 overrides this choice."));
-    generalForm->addRow(mStartupSoundOrNull);
-    mStack->addWidget(general);
-    mPages->addItem(QStringLiteral("General"));
-#endif
     mPages->setCurrentRow(0);
 
     QHBoxLayout* body = new QHBoxLayout;
@@ -104,6 +123,31 @@ OptionsDialog::OptionsDialog(QWidget* parentOrNull)
     connect(buttons, &QDialogButtonBox::rejected, this, &OptionsDialog::reject);
     SetResolvedBuildTools({}, {});
     updateToolFields();
+}
+
+void OptionsDialog::SetAppearance(ThemePreferences preferences)
+{
+    mHighContrast->setChecked(preferences.IsHighContrast);
+    mReduceMotion->setChecked(preferences.IsReducedMotion);
+}
+
+ThemePreferences OptionsDialog::GetAppearance() const
+{
+    return
+    {
+        .IsReducedMotion = mReduceMotion->isChecked(),
+        .IsHighContrast = mHighContrast->isChecked(),
+    };
+}
+
+void OptionsDialog::SetKeymapProfile(CodeKeymapProfile profile)
+{
+    mKeymap->setCurrentIndex(mKeymap->findData(static_cast<int>(profile)));
+}
+
+CodeKeymapProfile OptionsDialog::GetKeymapProfile() const
+{
+    return static_cast<CodeKeymapProfile>(mKeymap->currentData().toInt());
 }
 
 void OptionsDialog::SetBuildSettings(const RenderGraphBuildSettings& settings)
@@ -173,7 +217,8 @@ void OptionsDialog::accept()
     if (settings.ShouldOverrideTools == true &&
         (settings.Tools.Helper.isEmpty() == true || settings.Tools.Compiler.isEmpty() == true))
     {
-        mPages->setCurrentRow(0);
+        mPages->setCurrentRow(mStack->indexOf(mToolForm->parentWidget()));
+        (settings.Tools.Helper.isEmpty() == true ? mHelper : mCompiler)->setFocus();
         mProblem->setText(QStringLiteral("An override needs both the SDK shader helper and the Slang compiler. "
                                          "Fill both in, or turn the override off to use the project's SDK."));
         return;
@@ -183,9 +228,11 @@ void OptionsDialog::accept()
 
 void OptionsDialog::updateToolFields()
 {
+    mProblem->clear();
     const bool isOverriding = mOverrideTools->isChecked();
     for (QLineEdit* tool : {mHelper, mCompiler, mValidator, mSpirvCross})
     {
+        mToolForm->setRowVisible(tool, isOverriding);
         tool->setEnabled(isOverriding);
     }
 }

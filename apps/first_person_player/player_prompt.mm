@@ -4,33 +4,34 @@
 
 namespace ludus::first_person
 {
-void ShowDoorPrompt(const platform::NativeWindowInfo& window, DoorPrompt prompt) noexcept
+void PlayerPrompt::Show(const platform::NativeWindowInfo& window, DoorPrompt prompt) noexcept
+{
+    mPrompt = prompt;
+    present(window);
+}
+
+void PlayerPrompt::ShowControls(const platform::NativeWindowInfo& window, bool isPointerCaptured) noexcept
+{
+    const ControlsHint hint = isPointerCaptured == true ? ControlsHint::PointerCaptured : ControlsHint::PointerFree;
+    if (hint != mHint)
+    {
+        mHint = hint;
+        present(window);
+    }
+}
+
+void PlayerPrompt::present(const platform::NativeWindowInfo& window) const noexcept
 {
     NSWindow* cocoaWindowOrNull = (__bridge NSWindow*)window.CocoaWindow;
-    if (cocoaWindowOrNull == nil)
+    WindowTitle title;
+    if (cocoaWindowOrNull == nil || TryFormatWindowTitle(mPrompt, mHint, title) == false)
     {
         return;
     }
-    switch (prompt)
+    NSString* textOrNull = [NSString stringWithUTF8String:title.GetData()];
+    if (textOrNull != nil)
     {
-        case DoorPrompt::None:
-            cocoaWindowOrNull.title = @"Ludus First Person";
-            break;
-        case DoorPrompt::Interact:
-            cocoaWindowOrNull.title = @"Ludus First Person — E: Enter doorway";
-            break;
-        case DoorPrompt::Pickup:
-            cocoaWindowOrNull.title = @"Ludus First Person — E: Pick up";
-            break;
-        case DoorPrompt::ToggleLight:
-            cocoaWindowOrNull.title = @"Ludus First Person — E: Toggle light";
-            break;
-        case DoorPrompt::UseBehavior:
-            cocoaWindowOrNull.title = @"Ludus First Person — E: Use";
-            break;
-        case DoorPrompt::Repair:
-            cocoaWindowOrNull.title = @"Cannot enter — check the prepared World and spawn, then press E to retry";
-            break;
+        cocoaWindowOrNull.title = textOrNull;
     }
 }
 } // namespace ludus::first_person

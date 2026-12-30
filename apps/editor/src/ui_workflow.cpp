@@ -39,6 +39,7 @@ constexpr int32 PRECISION = 2;
 constexpr int32 FIRST_LOCAL = 2;
 constexpr int32 LAST_LOCAL = 3;
 constexpr int32 STATE_COUNT = 3;
+constexpr int32 DISABLED_STATE = 2;
 constexpr int32 CONTROL_COUNT = 2;
 constexpr qint64 READ_LIMIT = ui::MAX_DOCUMENT_BYTES + 1;
 
@@ -50,6 +51,64 @@ QString GetToken(int32 scope)
 usize GetButton(int32 scope)
 {
     return scope == LAST_LOCAL ? LAST_BUTTON : FIRST_BUTTON;
+}
+
+QString GetScopeName(int32 scope)
+{
+    switch (scope)
+    {
+        case 0:
+            return QStringLiteral("Shared normal");
+        case 1:
+            return QStringLiteral("Shared focused");
+        case FIRST_LOCAL:
+            return QStringLiteral("Local focused · first");
+        default:
+            return QStringLiteral("Local focused · second");
+    }
+}
+
+// Every text and focus outline below its target in one resolved view, each with the edit that fixes it.
+QString DescribeContrastFailures(const ui::Document& document)
+{
+    const ui::DocumentTheme& theme = document.Theme;
+    const QString variant = QString::fromUtf8(document.Variant.GetData());
+    QString failures;
+    const float64 surface = MeasureContrast(theme.Text, theme.Surface);
+    if (surface < TEXT_TARGET)
+    {
+        failures += QStringLiteral("theme.surface · text %1. Edit surface or text in themes.%2. ")
+                        .arg(surface, 0, 'f', PRECISION)
+                        .arg(variant);
+    }
+    for (const usize index : {FIRST_BUTTON, LAST_BUTTON})
+    {
+        const ui::DocumentNode& node = document.Nodes[index];
+        for (int32 state = 0; state < STATE_COUNT; ++state)
+        {
+            const bool isFocused = state == 1;
+            const bool isLocal = isFocused == true && node.HasFocusOverride == true;
+            const ui::Color fill = ui::ResolveFill(theme, node, state != DISABLED_STATE, isFocused);
+            const float64 text = MeasureContrast(theme.Text, fill);
+            const float64 ring = MeasureContrast(theme.Ring, fill);
+            if (text >= TEXT_TARGET && (isFocused == false || ring >= RING_TARGET))
+            {
+                continue;
+            }
+            const int32 localScope = index == FIRST_BUTTON ? FIRST_LOCAL : LAST_LOCAL;
+            failures +=
+                QStringLiteral("#%1 %2.%3 · text %4%5. %6 ")
+                    .arg(node.Id)
+                    .arg(isLocal == true ? QStringLiteral("local") : QStringLiteral("theme"),
+                         state == DISABLED_STATE ? QStringLiteral("disabled") : GetToken(state))
+                    .arg(text, 0, 'f', PRECISION)
+                    .arg(isFocused == true ? QStringLiteral(", ring %1").arg(ring, 0, 'f', PRECISION) : QString())
+                    .arg(state == DISABLED_STATE ? QStringLiteral("Edit disabled or text in themes.%1.").arg(variant)
+                                                 : QStringLiteral("Select %1 and preview a repair.")
+                                                       .arg(GetScopeName(isLocal == true ? localScope : state)));
+        }
+    }
+    return failures;
 }
 
 QByteArray Revise(const QByteArray& source, const QString& variant, int32 scope, const QColor& color)
@@ -125,10 +184,10 @@ public:
         right->addWidget(&mInspector);
         QHBoxLayout* swatch = new QHBoxLayout();
         right->addLayout(swatch);
-        mScope.addItems({QStringLiteral("Shared normal"),
-                         QStringLiteral("Shared focused"),
-                         QStringLiteral("Local focused · first"),
-                         QStringLiteral("Local focused · second")});
+        for (int32 scope = 0; scope <= LAST_LOCAL; ++scope)
+        {
+            mScope.addItem(GetScopeName(scope));
+        }
         swatch->addWidget(&mScope);
         swatch->addWidget(&mPick);
         swatch->addWidget(&mRepair);
@@ -273,18 +332,54 @@ private:
         }
         mPreview.resize(mWidth.value(), DEFAULT_HEIGHT);
         mInspector.setPlainText(mPreview.Inspect());
+        const QString failures = DescribeContrastFailures(mPreview.GetDocument());
         mMessage.setText((source == mAccepted ? QStringLiteral("Saved") : revision) +
-                         QStringLiteral(" · * marks the selected scope. Text target 4.5, ring target 3.\n") +
-                         showStates());
+                         QStringLiteral(" · * marks the selected scope. Text target 4.5, ring target 3.") +
+                         (failures.isEmpty() == true ? QString() : QLatin1Char('\n') + failures) +
+                         describeOtherViews(source, selection, viewport));
+        showStates();
         return true;
     }
 
-    QString showStates()
+    // Thanks to Alan Dalton, "Good designers, bad websites: a proposal", A List Apart, April 23, 2026,
+    // "Recognizing accessibility issues while designing",
+    // https://alistapart.com/article/good-designers-bad-websites-a-proposal/ . He turns Jakob Nielsen's
+    // "Recognition rather than Recall" on the designer: show what a design needs while it is being made. Here that
+    // means naming failures in the variant and language that are not on screen. His personas are not used.
+    QString describeOtherViews(const QByteArray& source, Selection selection, ui::Viewport viewport)
+    {
+        QString report;
+        // Layout does not depend on the variant and color does not depend on the language, so changing one choice
+        // at a time covers all four views.
+        const Selection otherVariant{ .IsHigh = selection.IsHigh == false, .IsExpanded = selection.IsExpanded };
+        const QString variantName = mVariant.itemText(otherVariant.IsHigh == true ? 1 : 0);
+        if (mCheck.Reload(source, otherVariant, viewport) == false)
+        {
+            report += QStringLiteral("\n%1 rejected · %2").arg(variantName, mCheck.GetError());
+        }
+        else
+        {
+            const QString failures = DescribeContrastFailures(mCheck.GetDocument());
+            if (failures.isEmpty() == false)
+            {
+                report += QStringLiteral("\nSwitch to %1 · %2").arg(variantName, failures);
+            }
+        }
+        const Selection otherLanguage{ .IsHigh = selection.IsHigh, .IsExpanded = selection.IsExpanded == false };
+        if (mCheck.Reload(source, otherLanguage, viewport) == false)
+        {
+            report += QStringLiteral("\n%1 rejected · %2")
+                          .arg(otherLanguage.IsExpanded == true ? mExpanded.text() : QStringLiteral("Source language"),
+                               mCheck.GetError());
+        }
+        return report;
+    }
+
+    void showStates()
     {
         const ui::Document& document = mPreview.GetDocument();
         const ui::DocumentTheme& theme = document.Theme;
         const int32 scope = mScope.currentIndex();
-        QString warning;
         usize cell = 0;
         for (const usize index : {FIRST_BUTTON, LAST_BUTTON})
         {
@@ -295,10 +390,10 @@ private:
                 const bool isLocal = isFocused == true && node.HasFocusOverride == true;
                 const bool isSelected = scope < FIRST_LOCAL ? state == scope && isLocal == false
                                                             : isFocused == true && index == GetButton(scope);
-                const ui::Color fill = ui::ResolveFill(theme, node, state != 2, isFocused);
+                const ui::Color fill = ui::ResolveFill(theme, node, state != DISABLED_STATE, isFocused);
                 const float64 ratio = MeasureContrast(theme.Text, fill);
                 const float64 ring = MeasureContrast(theme.Ring, fill);
-                const QString token = state == 2 ? QStringLiteral("disabled") : GetToken(state);
+                const QString token = state == DISABLED_STATE ? QStringLiteral("disabled") : GetToken(state);
                 const QString origin = isLocal == true ? QStringLiteral("local") : QStringLiteral("theme");
                 QLabel& label = mStates[cell++];
                 QPalette palette = label.palette();
@@ -313,23 +408,15 @@ private:
                                   .arg(ratio, 0, 'f', PRECISION)
                                   .arg(isFocused == true ? QStringLiteral(" · Ring %1").arg(ring, 0, 'f', PRECISION)
                                                          : QString()));
-                if (ratio < TEXT_TARGET || (isFocused == true && ring < RING_TARGET))
-                {
-                    warning += QStringLiteral("#%1 %2.%3 · text %4, ring %5. Select this scope and preview a repair. ")
-                                   .arg(node.Id)
-                                   .arg(origin, token)
-                                   .arg(ratio, 0, 'f', PRECISION)
-                                   .arg(ring, 0, 'f', PRECISION);
-                }
             }
         }
-        return warning;
     }
 
     QString mPath;
     QByteArray mAccepted;
     QPlainTextEdit mSource;
     Panel mPreview;
+    Panel mCheck; // Never shown. Resolves the views that are not on screen.
     QComboBox mVariant;
     QCheckBox mExpanded;
     QSpinBox mWidth;

@@ -4,6 +4,7 @@
 
 #include "pack_findings.h"
 
+#include <ludus/content/environment_pack/construction_kit.h>
 #include <ludus/content/environment_pack/environment_install.h>
 #include <ludus/content/procedural/biome/biome_classification.h>
 #include <ludus/content/procedural/biome/biome_definition.h>
@@ -22,6 +23,16 @@ inline constexpr std::string_view ASSET_CATALOG_FILE = "assets/catalog.json";
 /// Prefix of a climate in credit coverage and binding names.
 inline constexpr std::string_view CLIMATE_PREFIX = "climate/";
 
+/// Owner index of the project; packs use their index in the selection.
+inline constexpr usize PROJECT_OWNER = ~usize{0};
+
+/// The kit and assembly files of one pack or project.
+struct KitSources final
+{
+    foundation::Array<ConstructionKit> Kits;
+    foundation::Array<KitAssembly> Assemblies;
+};
+
 /// Everything one selected pack declares, read and checked except for its resource artifacts.
 struct PackContents final
 {
@@ -33,6 +44,7 @@ struct PackContents final
     content::Catalog AudioCatalog;
     foundation::Array<foundation::Array<uint8>> Climates; ///< LUWTH bytes, parallel to the manifest's climates.
     foundation::Array<foundation::Array<uint8>> Notices;  ///< Notice text, parallel to the manifest's credits.
+    KitSources Kits{};
     content::Digest PackDigest{};
 
     /// The library entry. @pre LoadPackContents succeeded.
@@ -85,6 +97,12 @@ struct PackContents final
                                const PackClimate& climate,
                                foundation::Array<uint8>& outBytes,
                                FindingCollector& inoutFindings) noexcept;
+
+/// Read a project's kits and assemblies.
+[[nodiscard]] bool ReadProjectKits(std::string_view root,
+                                   const EnvironmentProject& project,
+                                   KitSources& outSources,
+                                   FindingCollector& inoutFindings) noexcept;
 
 /// Find an inventory record; null when the catalog does not hold the resource.
 [[nodiscard]] const procedural::BiomeAssetRecord*

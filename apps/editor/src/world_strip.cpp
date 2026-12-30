@@ -1,6 +1,7 @@
 #include "internal/world_strip.h"
 #include "internal/world_planar_screen.h"
 
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/planar_csg.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
@@ -117,6 +118,34 @@ DescribeSource(const geometry::PlanarRegion& region, const geometry::PlanarSourc
 }
 } // namespace
 
+QJsonObject MakeRectangleScreen(bool isPlate)
+{
+    constexpr float64 PLATE_WIDTH = 0.2;
+    constexpr float64 PLATE_HEIGHT = 0.14;
+    constexpr float64 CUT_WIDTH = 0.1;
+    constexpr float64 CUT_HEIGHT = 0.06;
+    const auto rectangle = [](int32 id, float64 width, float64 height) {
+        return QJsonObject{{"id"_L1, id},
+                           {"operation"_L1, "rectangle"_L1},
+                           {"centreU"_L1, 0},
+                           {"centreV"_L1, 0},
+                           {"angleDegrees"_L1, 0},
+                           {"width"_L1, width},
+                           {"height"_L1, height}};
+    };
+    QJsonObject screen = MakeStripScreen(true);
+    QJsonArray nodes = screen.value("nodes"_L1).toArray();
+    if (isPlate == true)
+    {
+        nodes.replace(0, rectangle(PLANE_ID, PLATE_WIDTH, PLATE_HEIGHT));
+    }
+    nodes.replace(1, rectangle(STRIP_ID, CUT_WIDTH, CUT_HEIGHT));
+    screen.insert("nodes"_L1, nodes);
+    screen.insert("version"_L1, SCREEN_CONTOUR_VERSION);
+    screen.insert("strictSlits"_L1, false);
+    return screen;
+}
+
 QJsonObject MakeStripScreen(bool isCutter)
 {
     QJsonArray nodes;
@@ -161,8 +190,96 @@ void ReplaceScreenNode(QJsonObject& inoutScreen, const QJsonObject& node)
     }
 }
 
+namespace
+{
+QString DescribeRectangleSide(geometry::PlanarRectangleSide side)
+{
+    using Side = geometry::PlanarRectangleSide;
+    switch (side)
+    {
+        case Side::LowerU:
+            return QStringLiteral("−U");
+        case Side::UpperU:
+            return QStringLiteral("+U");
+        case Side::LowerV:
+            return QStringLiteral("−V");
+        case Side::UpperV:
+            return QStringLiteral("+V");
+    }
+    return {};
+}
+
+ScreenGuides GetContourGuides(const QJsonObject& screen, int32 selected)
+{
+    ScreenGuides guides;
+    guides.IsContour = true;
+    const QJsonArray nodes = screen.value("nodes"_L1).toArray();
+    for (const QJsonValue value : nodes)
+    {
+        const QJsonObject node = value.toObject();
+        if (node.value("operation"_L1) == "rectangle"_L1)
+        {
+            guides.Strip = node.value("id"_L1).toInt();
+            guides.Centre = node.value("centreU"_L1).toDouble();
+            guides.CentreV = node.value("centreV"_L1).toDouble();
+            guides.Width = node.value("width"_L1).toDouble();
+            guides.Height = node.value("height"_L1).toDouble();
+            guides.AngleDegrees = node.value("angleDegrees"_L1).toDouble();
+            if (guides.Strip == selected)
+            {
+                break;
+            }
+        }
+    }
+    geometry::PlanarContours contours;
+    QString error;
+    if (InspectWorldContours(screen, contours, error) == false)
+    {
+        return guides;
+    }
+    const auto owners = [&](usize index) {
+        const geometry::PlanarSegment& segment = contours.Segments[index];
+        QStringList names;
+        for (usize offset = 0; offset < segment.SourceCount; ++offset)
+        {
+            const geometry::PlanarContourSource& source = contours.Sources[segment.FirstSource + offset];
+            const geometry::PlanarInstance& instance = contours.Instances[source.Instance];
+            names.append(QStringLiteral("#%1 %2").arg(instance.Id).arg(DescribeRectangleSide(source.Side)));
+        }
+        return names.join("+"_L1);
+    };
+    for (usize index = 0; index < contours.Segments.GetSize(); ++index)
+    {
+        const geometry::PlanarSegment& segment = contours.Segments[index];
+        const geometry::PlanarVertex& first = contours.Vertices[segment.BeginVertex];
+        const geometry::PlanarVertex& last = contours.Vertices[segment.EndVertex];
+        const QString previous = owners(first.IncomingSegment);
+        const QString current = owners(index);
+        ContourGuide guide;
+        guide.SideLocal = QLineF(first.Position.X, first.Position.Y, last.Position.X, last.Position.Y);
+        guide.Key =
+            QStringLiteral("%1 %2 → %3 → %4")
+                .arg(contours.Loops[segment.Loop].IsOpening == true ? QStringLiteral("Inner") : QStringLiteral("Outer"),
+                     previous,
+                     current,
+                     owners(last.OutgoingSegment));
+        if (first.IsCorner == true)
+        {
+            guide.CornerKey = QStringLiteral("Corner %1 → %2").arg(previous, current);
+        }
+        guide.Operand = static_cast<int32>(contours.Instances[contours.Sources[segment.FirstSource].Instance].Id);
+        guides.Sides.append(guide);
+    }
+    return guides;
+}
+} // namespace
+
 ScreenGuides GetScreenGuides(const QJsonObject& screen, int32 selected)
 {
+    if (screen.value("version"_L1).toInt() == SCREEN_CONTOUR_VERSION)
+    {
+        return GetContourGuides(screen, selected);
+    }
     ScreenGuides guides;
     const QJsonArray nodes = screen.value("nodes"_L1).toArray();
     const QJsonObject active = GetScreenNode(screen, selected);
@@ -238,14 +355,15 @@ bool EditScreenNodes(QJsonObject& inoutScreen, int32& inoutId, StripAction actio
         return false;
     }
     QJsonObject node = nodes.at(index).toObject();
-    const bool isStrip = node.value("operation"_L1) == "strip"_L1;
+    const bool isRectangle = node.value("operation"_L1) == "rectangle"_L1;
+    const bool isStrip = node.value("operation"_L1) == "strip"_L1 || isRectangle == true;
     const bool isModifier = node.contains("enabled"_L1);
     if (action == StripAction::Toggle && isModifier == true)
     {
         node.insert("enabled"_L1, node.value("enabled"_L1).toBool() == false);
         nodes.replace(index, node);
     }
-    else if (action == StripAction::AddArray && isStrip == true)
+    else if (action == StripAction::AddArray && isStrip == true && isRectangle == false)
     {
         const int32 id = AllocateId(nodes);
         Redirect(nodes, root, inoutId, id);
@@ -281,6 +399,10 @@ bool EditScreenNodes(QJsonObject& inoutScreen, int32& inoutId, StripAction actio
         strip.insert("id"_L1, copy);
         strip.insert("centreU"_L1,
                      guides.Centre + right - left + math::Max(DEFAULT_PITCH_METRES - guides.Width, guides.Width));
+        if (isRectangle == true)
+        {
+            strip.insert("centreU"_L1, guides.Centre + guides.Width * 0.5);
+        }
         nodes.insert(end + 1, strip);
         int32 operand = copy;
         qsizetype position = end + 2;
@@ -356,7 +478,7 @@ bool EditScreenNodes(QJsonObject& inoutScreen, int32& inoutId, StripAction actio
         const qsizetype step = action == StripAction::Earlier ? -1 : 1;
         qsizetype other = index + step;
         while (other >= 0 && other < nodes.size() && isStrip == true &&
-               nodes.at(other).toObject().value("operation"_L1) != "strip"_L1)
+               nodes.at(other).toObject().value("operation"_L1) != node.value("operation"_L1))
         {
             other += step;
         }

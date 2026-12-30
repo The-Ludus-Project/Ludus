@@ -14,6 +14,7 @@
 #include "internal/format_controls.hpp"
 #include "internal/format_selection.hpp"
 #include "internal/format_style.hpp"
+#include "internal/format_units.hpp"
 #include "internal/keywords.hpp"
 #include "internal/lexer.hpp"
 
@@ -225,6 +226,13 @@ public:
             return finish(mSink.HasOutOfMemory() == true ? Status::OutOfMemory : Status::Failed);
         }
         return finish(Status::Ready);
+    }
+
+    [[nodiscard]] Status CollectSections(AutomaticFormatScope scope,
+                                         usize typedOffset,
+                                         Array<internal::FormatSection>& outSections) const noexcept
+    {
+        return internal::CollectFormatSections(mText, mTokens, mLayout.Cells, scope, typedOffset, outSections);
     }
 
     /// Choose from another formatter's `layout` of this source instead of the printed one. Run has to have
@@ -1752,6 +1760,39 @@ FormatSource(foundation::BorrowedView<const char> text, const FormatStyle& style
         return Status::InvalidRequest;
     }
     return PrintSource(ViewText(text), &style, nullptr, outResult);
+}
+
+Status FindAutomaticFormatTargets(foundation::BorrowedView<const char> text,
+                                  foundation::BorrowedView<const char> saved,
+                                  ShaderDialect dialect,
+                                  AutomaticFormatScope scope,
+                                  usize typedOffset,
+                                  Array<FormatSpan>& outTargets) noexcept
+{
+    if (text.IsValid() == false || saved.IsValid() == false)
+    {
+        return Status::InvalidRequest;
+    }
+    const auto collect = [dialect, scope, typedOffset](std::string_view source,
+                                                       Array<internal::FormatSection>& outSections) {
+        BindingLayout classified;
+        FormatResult result;
+        Formatter formatter(source, MakeIndentation(nullptr), dialect, classified, result);
+        const Status status = formatter.Run();
+        return status == Status::Ready ? formatter.CollectSections(scope, typedOffset, outSections) : status;
+    };
+    Array<internal::FormatSection> before;
+    Array<internal::FormatSection> after;
+    if (scope != AutomaticFormatScope::Typed && saved.IsEmpty() == false)
+    {
+        const Status status = collect(ViewText(saved), before);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+    }
+    const Status status = collect(ViewText(text), after);
+    return status == Status::Ready ? internal::SelectChangedSections(before, after, outTargets) : status;
 }
 
 Status FormatSelections(foundation::BorrowedView<const char> text,

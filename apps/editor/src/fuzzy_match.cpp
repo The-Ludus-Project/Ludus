@@ -14,9 +14,8 @@ constexpr int32 SUBSTRING_BONUS = 30;
 constexpr int32 PREFIX_BONUS = 20;
 
 /// The greedy in-order match behind ScoreFuzzyMatch, also reporting where each query letter landed.
-int32 MatchFuzzy(const QString& query, const QString& candidate, QList<int32>& outPositions)
+int32 MatchFuzzy(const QString& query, const QString& candidate, QList<int32>* outPositionsOrNull)
 {
-    outPositions.clear();
     QString needle = query.toLower();
     needle.remove(QLatin1Char(' '));
     if (needle.isEmpty() == true)
@@ -33,7 +32,10 @@ int32 MatchFuzzy(const QString& query, const QString& candidate, QList<int32>& o
         {
             continue;
         }
-        outPositions.append(index);
+        if (outPositionsOrNull != nullptr)
+        {
+            outPositionsOrNull->append(index);
+        }
         score += MATCH_SCORE;
         if (index == previousMatch + 1)
         {
@@ -48,7 +50,6 @@ int32 MatchFuzzy(const QString& query, const QString& candidate, QList<int32>& o
     }
     if (queryIndex < needle.size())
     {
-        outPositions.clear();
         return -1;
     }
     if (haystack.contains(needle) == true)
@@ -68,14 +69,16 @@ int32 MatchFuzzy(const QString& query, const QString& candidate, QList<int32>& o
 
 int32 ScoreFuzzyMatch(const QString& query, const QString& candidate)
 {
-    QList<int32> positions;
-    return MatchFuzzy(query, candidate, positions);
+    return MatchFuzzy(query, candidate, nullptr);
 }
 
 QList<int32> FindFuzzyMatchPositions(const QString& query, const QString& candidate)
 {
     QList<int32> positions;
-    static_cast<void>(MatchFuzzy(query, candidate, positions));
+    if (MatchFuzzy(query, candidate, &positions) < 0)
+    {
+        positions.clear();
+    }
     return positions;
 }
 } // namespace ludus::editor

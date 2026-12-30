@@ -42,3 +42,32 @@ add_test(NAME ludus_sdk_ray_storage_external_inputs COMMAND ludus_sdk_external_i
 # A machine without a graphics adapter skips with 77.
 set_tests_properties(ludus_sdk_ray_storage_external_inputs PROPERTIES
     LABELS "renderer;gpu" TIMEOUT 210 SKIP_RETURN_CODE 77)
+
+# A standalone copy of the knife example need not carry the screen and integration fixtures.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    if(NOT EXISTS "${fixtures}/slit_world.hpp")
+        return()
+    endif()
+    find_package(Ludus CONFIG REQUIRED COMPONENTS WorldBoundaries)
+endif()
+
+# Run the same mapped detector as the Editor, with the installed sample layout and footprint resolve.
+if(TARGET ludus_graphics_renderer)
+    set(detector_template "${PROJECT_SOURCE_DIR}/modules/graphics/renderer/render_graphs/virtual_detector")
+else()
+    set(detector_template "${Ludus_DIR}/render_graph/templates/virtual_detector")
+endif()
+file(GLOB_RECURSE detector_inputs CONFIGURE_DEPENDS "${detector_template}/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${detector_inputs} prepare_slits.py slits.lusl)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/prepare_slits.py"
+    "${graph}-slits" "${detector_template}" ${profiles} COMMAND_ERROR_IS_FATAL ANY)
+add_executable(ludus_sdk_slits slits.cpp)
+target_compile_features(ludus_sdk_slits PRIVATE cxx_std_23)
+set_target_properties(ludus_sdk_slits PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(ludus_sdk_slits PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-exceptions)
+target_link_libraries(ludus_sdk_slits PRIVATE Ludus::GraphicsRenderer Ludus::WorldBoundaries Ludus::WorldDataPublication
+    Ludus::FoundationFilesystem Ludus::FoundationTime Ludus::FoundationThreading Ludus::FoundationLogging)
+ludus_compile_renderer_shaders(TARGET ludus_sdk_slits SHADERS renderer_composite)
+ludus_compile_render_graph(TARGET ludus_sdk_slits NAME slits MANIFEST "${graph}-slits/main.lushader.json" RUNTIME_PACKAGE)
+add_test(NAME ludus_sdk_ray_storage_slits COMMAND ludus_sdk_slits "${slits_RUNTIME_PACKAGE}")
+set_tests_properties(ludus_sdk_ray_storage_slits PROPERTIES LABELS "renderer;gpu" TIMEOUT 210 SKIP_RETURN_CODE 77)

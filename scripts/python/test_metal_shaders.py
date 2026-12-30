@@ -266,6 +266,7 @@ class Float64TargetTests(unittest.TestCase):
             self.assertTrue(lines[0].startswith(f"main_shaders/generate.lusl(14): error: float64 is not available on {name}:"),
                             lines[0])
             self.assertIn("Use float32", lines[0])
+            self.assertIn("If a compute or ray pass needs more precision, use DoubleFloat", lines[0])
             self.assertEqual(lines[1:3], ["    double2 directComplexAmplitude = double2(0.0l);",
                                           "                                     ^"])
             self.assertNotIn("99999", explained)

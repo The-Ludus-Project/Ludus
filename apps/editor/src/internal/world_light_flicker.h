@@ -75,6 +75,8 @@ private:
     foundation::core::StaticArray<IntensityFields, gameplay::world::LightFlicker::INTENSITY_OUTCOME_COUNT>
         mIntensityRows;
     QLabel* mRemainingChance;
+    /// Names the peak flash rate while random intensity passes three flashes in a second.
+    QLabel* mFlashCaution;
     QLabel* mError;
     QSpinBox* mMinimum;
     QSpinBox* mRate;
@@ -83,6 +85,7 @@ private:
     QSpinBox* mRecovery;
     QSpinBox* mIrregularity;
     QSpinBox* mSeed;
+    foundation::uint64 mLightId;
     bool mHasOriginal;
 };
 } // namespace ludus::editor

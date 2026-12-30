@@ -53,7 +53,7 @@ Cooking validates before it allocates, in source order:
 
 | Check | Failure |
 | --- | --- |
-| Both views valid, index count a multiple of three, known policies, `ActiveEdgeCosine` finite and in [-1, 1] | `InvalidArgument` |
+| Both views valid, index count a multiple of three, known policies and sidedness, `ActiveEdgeCosine` finite and in [-1, 1] | `InvalidArgument` |
 | At least one triangle | `NoGeometry` |
 | At most `MAX_TRIANGLE_MESH_TRIANGLES` (8 000 000) triangles | `CapacityExceeded` |
 | Every index refers to a position | `IndexOutOfRange` with the triangle |
@@ -115,6 +115,13 @@ not a clean two-triangle seam. `IsTriangleEdgeActive` and
 `IsTriangleCornerActive` read the flags, and
 `TriangleMesh::TryGetTriangleFeatures` returns them for one source triangle,
 as a diagnostic that searches the cooked triangles linearly.
+
+A mesh that is one piece of a larger surface, such as a voxel or terrain chunk,
+has edges that only look like boundaries because the neighbouring triangles lie
+in another mesh. List those triangles in `TriangleMeshSource::NeighbourIndices`,
+as index triples into the same positions. They take part in the classification
+and are left out of the cooked mesh, so nothing collides with them twice. Both
+pieces must be cooked again when the surface at their seam changes.
 
 The adjacency search is linear in the triangle count. It files each edge under
 its lower vertex index, sorts each file by the higher index and classifies
@@ -647,8 +654,11 @@ normal is therefore turned into a patch:
    stored faces, so its face is recovered as the planar hull of the hull
    points on the support plane.
 2. If either feature is a face, the face that looks along the normal most
-   squarely is the *reference*; of two parallel faces, the larger. The other
-   feature is clipped against the reference face's side planes.
+   squarely is the *reference*. When alignment cosines tie within 1e-12, prefer
+   the larger face. If the areas differ by at most 1e-9 times the larger
+   area, keep the first face as the reference. This keeps rounding in the
+   transformed corners from reversing the clip order. Clip the other
+   feature against the reference face's side planes.
 3. Each clipped point is slid along the normal onto the reference plane. The
    distance it travels, less the margins, is its separation. Points further
    apart than the contact offset are dropped.
@@ -710,9 +720,19 @@ depend on the order triangles were visited in.
 ### Convex shapes against a mesh
 
 A convex collider against a mesh collider tests the triangles whose bounds the
-shape's bounds reach, widened by the contact offset. Each triangle is a
-two-sided sheet: the side the shape's interior point is on decides which way
+shape's bounds reach, widened by the contact offset. By default each triangle is
+a two-sided sheet: the side the shape's interior point is on decides which way
 the contact pushes. A shape under a surface is pushed down, away from it.
+
+That is wrong for a mesh that bounds a solid. A box that stands beside a ledge,
+with its center below the ledge's top, is behind the top triangles, and they
+would push it into the floor. Cook such a mesh with
+`TriangleMeshCookSettings::Sidedness` set to `TriangleSidedness::SolidBoundary`:
+a triangle then ignores every shape whose interior point is behind it. The
+winding normals must point out of the solid. A shape whose interior point is
+inside the solid gets no contacts, so a fast body also needs
+[continuous collision](physics-rigid.md#continuous-collision). Queries, casts and
+separation stay two-sided under either value.
 
 The kernel's normal says which part of the triangle faces the shape: its
 face, an edge or a corner.
@@ -755,6 +775,15 @@ on a read view:
   `PositionWorld` is midway between the closest surface points. Further apart
   than `MaxDistanceMeters` reports `IsWithinReach` false with the reach as the
   separation. A moving mesh is `Unsupported`.
+
+  A sweep may also pass up to `MAX_SEPARATION_PATH_POSES` later poses of the same
+  motion in `PathPosesWorld`, with a depth in `PathDepthMeters`. A triangle whose
+  plane the collider never goes deeper into than that depth, at the current pose
+  and at every path pose, is then left out. A body sliding along a floor made of several
+  meshes is therefore not stopped by the coplanar triangles of the next one,
+  while a triangle that the motion crosses still counts. `PathTouchMeters` also
+  leaves out the triangles within that distance at the first path pose, which the
+  body's contacts already resolve, and `HasTouchedTriangle` reports one.
 
 ## Query debug lines
 

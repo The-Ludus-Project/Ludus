@@ -11,8 +11,6 @@ namespace
 /// Bytes in one RGBA8 texel, and the row-pitch alignment callers' CPU rows must meet.
 constexpr usize TRANSFER_TEXEL_BYTES = 4;
 constexpr usize TRANSFER_PITCH_ALIGNMENT_BYTES = 4;
-/// Native staging rows are padded to this many bytes on every backend.
-constexpr usize STAGING_ROW_ALIGNMENT_BYTES = 256;
 bool InitializedMip(const Record& texture, uint32 mip) noexcept
 {
     return texture.Texture.Attachment

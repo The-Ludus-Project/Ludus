@@ -517,6 +517,8 @@
         "SceneAnalyticKind",
         "ScenePlanarMask",
         "IsScenePlanarMaskOpen",
+        "IsSceneScreenOpen",
+        "GetSceneContourEdge",
         "SceneScreenEdge",
         "GetSceneScreenEdgeCount",
         "GetSceneScreenEdge",

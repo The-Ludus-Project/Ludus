@@ -55,6 +55,16 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
             inoutOptions.Run.IsScripted = true;
             continue;
         }
+        if (flag == "--compute-skinning" || flag == "--raster-skinning")
+        {
+            inoutOptions.Run.ShouldComputeSkinning = flag == "--compute-skinning";
+            continue;
+        }
+        if (flag == "--formation")
+        {
+            inoutOptions.Run.HasFormation = true;
+            continue;
+        }
         if (flag == "--inspect-animation")
         {
             inoutOptions.ShouldInspect = true;
@@ -72,8 +82,10 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
         {
             inoutOptions.Build = value;
         }
-        else if (flag == "--capture")
+        else if (flag == "--capture" || flag == "--profile-skinning")
         {
+            isAccepted = inoutOptions.Run.CaptureDirectory.empty();
+            inoutOptions.Run.ShouldProfileSkinning = flag == "--profile-skinning";
             inoutOptions.Run.CaptureDirectory = value;
         }
         else
@@ -84,7 +96,9 @@ bool TryReadOptions(int argumentCount, char** arguments, Options& inoutOptions) 
         {
             LUDUS_LOG_ERROR(DEMO_LOG,
                             "Cannot use {} {}. Options: --assets DIRECTORY, --build builds/NAME.json, "
-                            "--capture DIRECTORY, --script, --frames COUNT, --animation PROJECT [--inspect-animation].",
+                            "--capture DIRECTORY or --profile-skinning DIRECTORY, --script, --frames COUNT, "
+                            "--animation PROJECT [--inspect-animation], --compute-skinning or --raster-skinning, "
+                            "--formation with --profile-skinning.",
                             flag,
                             value);
             return false;
@@ -102,6 +116,18 @@ int Run(int argumentCount, char** arguments) noexcept
         TryLoadCharacter(options.Assets, options.Build, assets) == false ||
         motion.TryPrepare(ludus::foundation::Move(assets)) == false)
     {
+        return 1;
+    }
+    if (options.Run.HasFormation == true && options.Run.ShouldProfileSkinning == false)
+    {
+        LUDUS_LOG_ERROR(DEMO_LOG, "Use --formation with --profile-skinning DIRECTORY.");
+        return 1;
+    }
+    if (options.Run.ShouldProfileSkinning == true &&
+        (options.Project.empty() == false || options.Build != "builds/neutral.json" || options.Run.IsScripted == true ||
+         options.Run.FrameLimit != 0))
+    {
+        LUDUS_LOG_ERROR(DEMO_LOG, "Use --profile-skinning DIRECTORY alone with the neutral A5 assets.");
         return 1;
     }
     if (options.Project.empty() == false)

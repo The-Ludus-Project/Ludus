@@ -12,6 +12,7 @@
 
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/sort.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/physics/collision/contacts.h>
@@ -23,6 +24,7 @@ namespace ludus::physics::collision
 namespace
 {
 namespace math = foundation::math;
+using foundation::StaticArray;
 
 Status ValidateOffset(float64 offsetMeters) noexcept
 {
@@ -31,6 +33,33 @@ Status ValidateOffset(float64 offsetMeters) noexcept
         return Status::NonFiniteInput;
     }
     return offsetMeters >= 0.0 && offsetMeters <= MAX_CONTACT_OFFSET_METERS ? Status::Success : Status::OutOfRange;
+}
+
+Status ValidatePath(const SeparationInput& input) noexcept
+{
+    if (input.PathPosesWorld.IsValid() == false)
+    {
+        return Status::InvalidArgument;
+    }
+    if (math::IsFinite(input.PathDepthMeters) == false || math::IsFinite(input.PathTouchMeters) == false)
+    {
+        return Status::NonFiniteInput;
+    }
+    if (input.PathPosesWorld.GetSize() > MAX_SEPARATION_PATH_POSES || input.PathDepthMeters < 0.0 ||
+        input.PathDepthMeters > MAX_QUERY_DISTANCE_METERS || input.PathTouchMeters < 0.0 ||
+        input.PathTouchMeters > MAX_QUERY_DISTANCE_METERS)
+    {
+        return Status::OutOfRange;
+    }
+    for (const RigidPose& pose : input.PathPosesWorld)
+    {
+        const Status status = internal::ValidateRigidPose(pose);
+        if (status != Status::Success)
+        {
+            return status;
+        }
+    }
+    return Status::Success;
 }
 
 bool AreBoundsOverlapping(math::Vector3d firstMinimum,
@@ -340,6 +369,11 @@ Status CollisionWorldContacts::Separate(const CollisionWorld& world,
     {
         return Status::OutOfRange;
     }
+    const Status path = ValidatePath(input);
+    if (path != Status::Success)
+    {
+        return path;
+    }
     const Slot& moving = *movingOrNull;
     const Slot& other = *otherOrNull;
     if (moving.MeshOrNull != nullptr)
@@ -367,9 +401,30 @@ Status CollisionWorldContacts::Separate(const CollisionWorld& world,
     if (other.MeshOrNull != nullptr)
     {
         internal::MeshSeparation separation;
-        internal::FindMeshSeparation(*other.MeshOrNull, movingShape, input.MaxDistanceMeters, separation);
+        StaticArray<internal::ContactShape, MAX_SEPARATION_PATH_POSES> pathShapes;
+        const usize pathCount = input.PathPosesWorld.GetSize();
+        for (usize index = 0; index < pathCount; ++index)
+        {
+            const RigidPose& pathPose = input.PathPosesWorld[index];
+            internal::PosedConvex pathRotation;
+            const bool isPathRotated = internal::TrySetRotation(pathPose.OrientationWorld, pathRotation);
+            LUDUS_ASSERT(isPathRotated == true);
+            (void)isPathRotated;
+            pathShapes[index] = poseConvexAt(moving, pathRotation, pathPose.PositionWorld, frame);
+        }
+        internal::FindMeshSeparation(
+            *other.MeshOrNull,
+            movingShape,
+            {
+                .Poses = foundation::BorrowedView<const internal::ContactShape>(pathShapes.GetData(), pathCount),
+                .Depth = input.PathDepthMeters,
+                .Touch = input.PathTouchMeters,
+            },
+            input.MaxDistanceMeters,
+            separation);
         result.IsWithinReach = separation.IsWithinReach;
         result.TriangleIndex = separation.TriangleIndex;
+        result.HasTouchedTriangle = separation.HasTouchedTriangle;
         // The kernels measure from the convex shape toward the triangle: flip toward the moving collider.
         closest = separation.Closest;
         closest.Normal = -closest.Normal;

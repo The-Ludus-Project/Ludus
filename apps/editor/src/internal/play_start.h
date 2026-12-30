@@ -116,7 +116,7 @@ struct PlaySpawn final
 {
     /// The entity key stored as PlayStartSettings::Spawn.
     QString Key;
-    /// The entity's display name.
+    /// The entity's name as a list shows it; see WorldDocument::GetEntityChoiceNames.
     QString Name;
 };
 

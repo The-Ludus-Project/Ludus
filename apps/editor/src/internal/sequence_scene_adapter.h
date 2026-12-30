@@ -101,6 +101,7 @@ private:
     QVector<QJsonObject> mPlacements;
     QVector<foundation::math::Affine3> mParentsToWorld;
     QHash<QString, foundation::usize> mIndices;
+    QHash<foundation::usize, foundation::uint64> mLightSources;
     QVector<PreviewGeometry> mGeometry;
     QVector<PreviewFoliage> mFoliage;
 };

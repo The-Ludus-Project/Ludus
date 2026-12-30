@@ -45,6 +45,7 @@ UNSUPPORTED_VERSION = "UnsupportedVersion"
 CONFLICT = "Conflict"
 BUSY = "Busy"
 MISSING_TOOLS = "MissingTools"
+RELEASE_ENGINE_MISSING = "ReleaseEngineMissing"
 BOOTSTRAP_STALE = "BootstrapStale"
 
 # SDK / store codes.
@@ -64,3 +65,7 @@ LOCK_MISMATCH = "LockMismatch"
 MIGRATION_FAILED = "MigrationFailed"
 UNRESOLVED_LOCK = "UnresolvedLock"
 STAMP_CHANGED = "StampChanged"
+
+
+class LegacyProjectError(ToolingError):
+    """A version-1 project, which only an explicit migration can prepare for a build."""

@@ -131,6 +131,18 @@ MakeTemporaryDirectory(std::string_view parent, std::string_view prefix, foundat
 /// @param outCount Written on Ok; zero for a missing directory.
 /// @return Ok, Limit, Invalid, IoError or Unsupported.
 [[nodiscard]] Status CountTreeFiles(std::string_view path, usize maximum, usize& outCount) noexcept;
+/// Direct entry reported by ListDirectoryEntries.
+struct DirectoryEntry final
+{
+    foundation::String Name;
+    bool IsDirectory = false;
+};
+/// List the direct entries of path (excluding "." and "..") without following symlinks.
+/// @param maximum Listing stops with Limit beyond this many entries.
+/// @param outEntries Replaced on Ok; empty for a missing directory.
+/// @return Ok, Limit, Invalid, IoError, OutOfMemory or Unsupported.
+[[nodiscard]] Status
+ListDirectoryEntries(std::string_view path, usize maximum, foundation::Array<DirectoryEntry>& outEntries) noexcept;
 /// shutil.rmtree without following symlinks.
 [[nodiscard]] Status RemoveTree(std::string_view path) noexcept;
 

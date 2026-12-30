@@ -40,6 +40,7 @@ target_sources(ludus_runtime_game_host
         src/static_session.cpp
         src/entry.cpp
         src/frame_presenter.cpp
+        src/presenter_lifecycle.cpp
         src/internal/frame_presenter.h
         src/render_frame_pool.cpp
         src/internal/render_frame_pool.h
@@ -91,7 +92,8 @@ else()
     target_sources(ludus_runtime_game_host PRIVATE src/control_channel_posix.cpp)
 endif()
 
-set(game_host_private_includes src "${PROJECT_SOURCE_DIR}/modules/runtime/game_api/src")
+set(game_host_private_includes src "$<TARGET_PROPERTY:Ludus::RuntimeLifecycle,INTERFACE_INCLUDE_DIRECTORIES>"
+    "${PROJECT_SOURCE_DIR}/modules/runtime/game_api/src")
 # Modules whose headers the private session, presenter and World headers name. Tests that include those
 # headers link them for their include paths.
 set(game_host_private_libraries
@@ -107,6 +109,7 @@ target_link_libraries(ludus_runtime_game_host
         Ludus::FoundationBase
         Ludus::GameApi
     PRIVATE
+        "$<BUILD_INTERFACE:Ludus::RuntimeLifecycle>"
         Ludus::FoundationLogging
         Ludus::FoundationFilesystem
         Ludus::FoundationConfigJson
@@ -323,16 +326,19 @@ if(LUDUS_BUILD_TESTS)
         # ludus_game_host_app is added after this module (apps/game_host), so it is named only by
         # generator expression and dependency.
         if(APPLE)
-            foreach(variant A B_OverBound B_Unresolved)
+            foreach(variant A B_OverBound B_Unresolved B_Rejected)
                 if(variant STREQUAL "A")
                     set(trace_marker 0)
                     set(trace_fault 0)
                 elseif(variant STREQUAL "B_OverBound")
                     set(trace_marker 1)
                     set(trace_fault 1)
-                else()
+                elseif(variant STREQUAL "B_Unresolved")
                     set(trace_marker 1)
                     set(trace_fault 2)
+                else()
+                    set(trace_marker 1)
+                    set(trace_fault 3)
                 endif()
                 add_library(ludus_game_world_trace_${variant} MODULE tests/world_trace_fixture.cpp)
                 target_link_libraries(ludus_game_world_trace_${variant} PRIVATE
@@ -359,9 +365,11 @@ if(LUDUS_BUILD_TESTS)
             ludus_configure_cocoa_target(ludus_game_host_world_trace_tests)
             ludus_enable_test_exceptions(ludus_game_host_world_trace_tests)
             add_dependencies(ludus_game_host_world_trace_tests ludus_game_host_app ludus_game_host_world_fixture
-                ludus_game_world_trace_A ludus_game_world_trace_B_OverBound ludus_game_world_trace_B_Unresolved)
+                ludus_game_world_trace_A ludus_game_world_trace_B_OverBound ludus_game_world_trace_B_Unresolved
+                ludus_game_world_trace_B_Rejected)
             target_compile_definitions(ludus_game_host_world_trace_tests PRIVATE
                 LUDUS_GAME_HOST_PATH="$<TARGET_FILE:ludus_game_host_app>"
+                LUDUS_WORLD_TRACE_B_REJECTED_PATH="$<TARGET_FILE:ludus_game_world_trace_B_Rejected>"
                 LUDUS_WORLD_TRACE_A_PATH="$<TARGET_FILE:ludus_game_world_trace_A>"
                 LUDUS_WORLD_TRACE_B_OVER_BOUND_PATH="$<TARGET_FILE:ludus_game_world_trace_B_OverBound>"
                 LUDUS_WORLD_TRACE_B_UNRESOLVED_PATH="$<TARGET_FILE:ludus_game_world_trace_B_Unresolved>"

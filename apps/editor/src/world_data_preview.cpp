@@ -617,7 +617,21 @@ bool WorldDataPreview::Refresh(const WorldDataPreviewInput& input)
         ++state.Frame;
         if (state.Session.Present(state.Frame) == runtime::variables::Progress::Ready)
         {
-            acceptRecords(input);
+            const world_data::WorldDataRecords records = state.Session.GetRecords(0);
+            if (input.ShouldCountFilteredElements == true &&
+                input.Entry.Extraction.Coverage == world_data::WorldElementCoverage::Complete &&
+                records.GetActiveCount() != records.ExtractedCount)
+            {
+                Fail(WorldDataProblemPlace::Extraction,
+                     QStringLiteral("The filter keeps %1 of %2 elements. Remove the filter or choose Partial coverage.")
+                         .arg(records.GetActiveCount())
+                         .arg(records.ExtractedCount));
+                isReady = false;
+            }
+            else
+            {
+                acceptRecords(input);
+            }
         }
         else
         {

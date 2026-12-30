@@ -6,6 +6,7 @@
 #include "player_render_results.h"
 #include "player_renderer.h"
 #include "player_route.h"
+#include "player_scene.h"
 #include "player_sequence.h"
 #include "player_simulation.h"
 #include "player_sky_clock.h"
@@ -18,8 +19,6 @@
 
 namespace ludus::first_person
 {
-inline constexpr gameplay::camera::CameraLookSettings LOOK_SETTINGS{};
-
 // A World owns its immutable snapshot and all borrowers, including its distinct presentation lease.
 // The session retains this owner until a replacement has successfully presented.
 class PlayerWorld final

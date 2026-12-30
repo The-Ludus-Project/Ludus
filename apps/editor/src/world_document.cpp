@@ -43,6 +43,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
+#include <QHash>
 #include <QJsonDocument>
 #include <QSet>
 #include <QUuid>
@@ -476,6 +477,18 @@ bool Value(const QJsonObject& p, const QJsonValue& value, QString& error)
         {
             valid = n == static_cast<foundation::float64>(static_cast<foundation::int32>(n));
         }
+        if (valid == false)
+        {
+            // Enough digits to show an authored bound such as 1000000 without an exponent.
+            constexpr foundation::int32 BOUND_DIGITS = 10;
+            const QString format = type == QStringLiteral("integer")
+                                       ? QStringLiteral("%1: enter a whole number from %2 to %3.")
+                                       : QStringLiteral("%1: enter a number from %2 to %3.");
+            return Fail(error,
+                        format.arg(p.value(QStringLiteral("label")).toString(),
+                                   QString::number(p.value(QStringLiteral("min")).toDouble(), 'g', BOUND_DIGITS),
+                                   QString::number(p.value(QStringLiteral("max")).toDouble(), 'g', BOUND_DIGITS)));
+        }
     }
     else if (type == WORLD_NUMBER_LIST_TYPE)
     {
@@ -869,6 +882,14 @@ bool WorldDocument::LoadSchema(const QByteArray& bytes, QString& outError, const
                 return false;
             }
             components.append(voxelComponent);
+            QByteArray humanBytes;
+            QJsonObject humanComponent;
+            if (ReadBuiltInWorldAsset(QStringLiteral("generated_human.component.json"), humanBytes, error) == false ||
+                Decode(humanBytes, MAX_SCHEMA_BYTES, humanComponent, error) == false)
+            {
+                return false;
+            }
+            components.append(humanComponent);
             QByteArray fieldBytes;
             QJsonObject fieldComponent;
             if (ReadBuiltInWorldAsset(QStringLiteral("distance_field.component.json"), fieldBytes, error) == false ||
@@ -1255,6 +1276,35 @@ QString WorldDocument::GetEntityKey(const QJsonObject& entity) const
 QString WorldDocument::GetEntityLabel(const QJsonObject& entity) const
 {
     return entity.value(GetLabelMember(HasUuidRecords())).toString();
+}
+QStringList WorldDocument::GetEntityChoiceNames(const QList<QJsonObject>& entities) const
+{
+    QStringList names;
+    QStringList labels;
+    for (const QJsonObject& entity : entities)
+    {
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        const QString label = GetEntityLabel(entity);
+        names.append(name.isEmpty() == true ? label : name);
+        labels.append(label);
+    }
+    return MakeChoiceNames(names, labels);
+}
+QStringList MakeChoiceNames(const QStringList& names, const QStringList& labels)
+{
+    LUDUS_ASSERT(names.size() == labels.size());
+    QHash<QString, foundation::int32> nameCounts;
+    for (const QString& name : names)
+    {
+        ++nameCounts[name];
+    }
+    QStringList choices;
+    choices.reserve(names.size());
+    for (qsizetype i = 0; i < names.size(); ++i)
+    {
+        choices.append(nameCounts.value(names[i]) > 1 ? QStringLiteral("%1 (%2)").arg(names[i], labels[i]) : names[i]);
+    }
+    return choices;
 }
 QString WorldDocument::FindEntityKey(const QString& label) const
 {
@@ -1863,6 +1913,10 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                     const bool isNewPlanarMaskField = HasBuiltInSchema() == true &&
                                                       c.key() == GetAnalyticSurfaceComponentId() &&
                                                       IsWorldPlanarMaskProperty(property) == true;
+                    // A Renderable saved before Metallic and Roughness keeps the response it was drawn with.
+                    const bool isNewRenderableField =
+                        HasBuiltInSchema() == true && c.key() == GetWorldRenderableComponentId() &&
+                        (property == QStringLiteral("metallic") || property == QStringLiteral("roughness"));
                     // Coverage is optional; an absent value is opaque without per-draw values.
                     const bool isOptionalCoverage =
                         p.value(QStringLiteral("type")).toString() == GetWorldCoveragePropertyType();
@@ -1873,6 +1927,7 @@ bool WorldDocument::validateCandidate(const QJsonObject& candidate,
                     if (isOptionalOptics == true || isOptionalDetectorResponse == true || isOptionalCoverage == true ||
                         isNewAtmosphereField == true || isNewTerrainField == true || isNewProbeVolumeField == true ||
                         isOptionalProceduralWater == true || isOptionalDoor == true || isNewPlanarMaskField == true ||
+                        isNewRenderableField == true ||
                         (isBuiltInLight == true &&
                          (IsWorldCelestialProperty(property) == true || property == QStringLiteral("staticTransform") ||
                           property == QStringLiteral("bakeAlwaysOn") || property == WORLD_RASTER_SHADOWS ||

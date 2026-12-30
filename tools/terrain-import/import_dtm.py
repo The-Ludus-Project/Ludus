@@ -79,6 +79,11 @@ def read_source(spec, root, fine):
         if invalid.any():
             raise ValueError(f"{path}: {invalid.sum()} missing or nonfinite samples, choose a fully surveyed crop")
         metadata = {key: spec[key] for key in ("source", "licence", "attribution")}
+        if "redistribution" in spec:
+            redistribution = spec["redistribution"]
+            if redistribution not in ("permitted", "with_notice", "restricted"):
+                raise ValueError("Set redistribution to permitted, with_notice or restricted")
+            metadata["redistribution"] = redistribution
         if "preparation" in spec:
             if not isinstance(spec["preparation"], str):
                 raise ValueError("Describe any prior reprojection in preparation as text")
@@ -147,6 +152,11 @@ def read_cliff_texture(spec, root):
             raise ValueError("Use a square RGB8 PNG of 2–1024 pixels per side")
         tile = np.moveaxis(src.read(), 0, -1)
     metadata = {key: spec[key] for key in ("source", "licence", "attribution", "repeatMetres")}
+    if "redistribution" in spec:
+        redistribution = spec["redistribution"]
+        if redistribution not in ("permitted", "with_notice", "restricted"):
+            raise ValueError("Set redistribution to permitted, with_notice or restricted")
+        metadata["redistribution"] = redistribution
     metadata["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     return tile, metadata
 

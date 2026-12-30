@@ -480,9 +480,9 @@ void WorldDataExtractionPage::Render(const WorldDataView& view)
     {
         for (const world_data::WorldElementOperation& operation : provider.ProviderOrNull->GetOperations())
         {
-            mOperation->addItem(QStringLiteral("%1 · %2 → %3")
-                                    .arg(provider.Label, ToText(operation.InputDomain), ToText(operation.ElementType)),
-                                provider.Id + QChar(ID_SEPARATOR) + ToText(operation.Id));
+            mOperation->addItem(
+                QStringLiteral("%1 · %2 → %3").arg(provider.Label, ToText(operation.Id), ToText(operation.ElementType)),
+                provider.Id + QChar(ID_SEPARATOR) + ToText(operation.Id));
         }
     }
     const QString selected =

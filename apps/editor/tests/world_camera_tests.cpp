@@ -44,6 +44,7 @@ using namespace ludus::editor;
 using namespace ludus::foundation;
 namespace camera = ludus::gameplay::camera;
 namespace math = ludus::foundation::math;
+namespace renderer = ludus::graphics::renderer;
 
 constexpr int32 SETTLE_TIMEOUT_MILLISECONDS = 10000;
 constexpr float32 WIDE_ASPECT = 16.0F / 9.0F;
@@ -648,3 +649,57 @@ TEST_CASE("A viewport click focuses the World camera on the surface under it",
     workspace.StopPreview();
 }
 #endif
+
+TEST_CASE("Editor maps resolved physical World camera optics into camera aperture diffraction settings and report",
+          "[editor][world-camera][camera-aperture]")
+{
+    PreviewStartView view;
+    camera::PhysicalCameraSettings physical = MakeFiftyMillimetre();
+    physical.Lens.FNumber = 16.0F;
+    physical.Lens.BladeCount = renderer::CAMERA_APERTURE_HEXAGON_BLADES;
+    physical.Lens.BladeRotation = math::DegreesToRadians(30.0F);
+    physical.Sensor.WidthMillimetres = 0.12F;
+    physical.Sensor.HeightMillimetres = 0.12F;
+    SetPhysicalCamera(physical, view);
+
+    camera::CameraLens lens;
+    lens.Projection = camera::CameraProjection::PerspectiveFinite;
+    lens.VerticalFov = ComputeStartViewFov(view, 1.0F);
+    ResolvedWorldCamera resolved;
+    REQUIRE(TryResolveWorldCamera(view, lens, 1.0F, resolved) == true);
+
+    constexpr float64 SENSOR_WAVELENGTH_M = renderer::DEFAULT_CAMERA_APERTURE_WAVELENGTH_METRES;
+    constexpr float64 SCENE_COMPARISON_WAVELENGTH_M = 0.005;
+    const renderer::CameraApertureSettings settings =
+        MakeCameraApertureSettings(resolved,
+                                   renderer::CameraApertureMode::IntensityMean,
+                                   SENSOR_WAVELENGTH_M,
+                                   SCENE_COMPARISON_WAVELENGTH_M,
+                                   1.0);
+    CHECK(settings.BladeCount == renderer::CAMERA_APERTURE_HEXAGON_BLADES);
+    CHECK(settings.FocalLengthMetres == Catch::Approx(0.05));
+    CHECK(settings.GateWidthMetres == Catch::Approx(0.00012));
+    CHECK(settings.GateHeightMetres == Catch::Approx(0.00012));
+    CHECK(settings.ApertureDiameterMetres == Catch::Approx(0.05 / 16.0));
+    CHECK(settings.SensorWavelengthMetres == SENSOR_WAVELENGTH_M);
+    CHECK(settings.SceneComparisonWavelengthMetres == SCENE_COMPARISON_WAVELENGTH_M);
+
+    renderer::CameraApertureGeometry geometry;
+    renderer::CameraApertureValidation validation;
+    REQUIRE(renderer::ResolveCameraApertureGeometry(settings, 64, 64, geometry, validation) == true);
+    CHECK(geometry.FNumber == Catch::Approx(16.0));
+    CHECK(geometry.PixelPitchXMetres == Catch::Approx(0.00012 / 64.0));
+
+    renderer::CameraApertureMetrics metrics;
+    metrics.Seed = 3803ULL;
+    metrics.RealizationCount = 1;
+    metrics.OutputIdentity = 0x12345678ULL;
+    const QJsonObject report = MakeCameraApertureReport(settings, geometry, metrics);
+    CHECK(report.value(QStringLiteral("format")).toString() == QStringLiteral("ludus.camera_aperture_diffraction"));
+    CHECK(report.value(QStringLiteral("mode")).toString() == QStringLiteral("intensity_mean"));
+    CHECK(report.value(QStringLiteral("blade_count")).toInt() == 6);
+    CHECK(report.value(QStringLiteral("sensor_wavelength_m")).toDouble() == Catch::Approx(SENSOR_WAVELENGTH_M));
+    CHECK(report.value(QStringLiteral("scene_comparison_wavelength_m")).toDouble() ==
+          Catch::Approx(SCENE_COMPARISON_WAVELENGTH_M));
+    CHECK(report.value(QStringLiteral("output_identity")).toString() == QStringLiteral("12345678"));
+}

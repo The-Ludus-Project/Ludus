@@ -23,6 +23,35 @@ compare work across engine milestones. When adding a backlog item, look for an
 existing issue, link the owning roadmap and acceptance criteria, and use
 GitHub's **Blocked by** relationship for actual prerequisites.
 
+### Current outcomes
+
+Two outcomes come first. The maintainer chose the first on 2026-12-30, when
+rendering developers became the
+[first audience](../../architecture/playable-world-workflow.md#personas-and-workflows).
+The second came on 2026-12-29 from the
+[production and research readiness review](../../architecture/production-research-readiness.md#what-remains).
+They are the next committed milestone that the rules below refer to.
+
+| Outcome | Why it matters | First step | What proves it |
+| --- | --- | --- | --- |
+| **A rendering developer new to Ludus changes how a World is lit and shows whether it helped** | Ludus is built first for these people, and none of them has been watched using it. | A contributor completes the task in a clean project with only the published guides. | Four of five people finish without help ([#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743)). |
+| **Another engineer can trust or reject a rendering comparison** | Earlier opacity timings disagreed. | Both layouts passed the quality checks on an Apple M5. | [Independent runs and offline replay](../../architecture/renderer-systems.md#opacity-layout-decision) ruled out claiming a speedup and settled the default ([#4632](https://github.com/The-Ludus-Project/Ludus/issues/4632)). |
+
+Until 2026-12-30 the first outcome was a new author getting from **New Project**
+to a standalone app. That trial stays open as
+[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656) at P2.
+
+Progress is in the [board's status updates](https://github.com/orgs/The-Ludus-Project/projects/1).
+Other work can continue. When two cards share a priority, take the one that
+advances an outcome. The maintainer chooses the outcomes. Replace one here
+when its proof is recorded or the maintainer picks another.
+
+Give each outcome a result someone can count or check, and a first step small
+enough to start now. If the first step is blocked, fix that before widening the
+goal.
+
+### Set priority and dependencies
+
 The board answers two separate questions. **Priority** says how much an
 outcome matters. **Blocked by** says what must finish first. Do not use
 Priority to express order inside a dependency chain.
@@ -38,14 +67,60 @@ them. Apply the same rule to new issues and reused cards.
 | Priority | Use when |
 | --- | --- |
 | P0 | A verified failure blocks integration, promotion, or a committed release. Link the failing gate or regression. |
-| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
+| P1 | Work is on the next milestone's critical path, unblocks multiple active workstreams, removes a [blocker for people](#tell-blockers-from-additions), or closes a high-impact correctness or qualification gap. Name the affected milestone, consumers, or check. |
 | P2 | A scoped roadmap deliverable has acceptance criteria and can wait for its milestone or prerequisites. |
 | P3 | A bounded follow-up has a named Ludus consumer, representative fixture, or documented problem that can drive its next evaluation. |
 | P4 | A conditional improvement to a Ludus capability or workflow has a specific problem to verify. Record the symptom, budget, or platform evidence that would justify the work. |
 | P5 | Exploratory research or an optional capability still needs a concrete Ludus use case. Record what would justify evaluating it. |
 
+#### Tell blockers from additions
+
+A **blocker** stops someone from finishing a supported task, and no documented
+step gets them through. An **addition** makes a task better or possible for the
+first time. Before ranking the card, try the task from the start with only what
+that person has. A setup that already works on your machine can hide the
+blocker. Say in the rationale who is stopped and where.
+
+Fix a blocker on a current outcome before adding to it. If a documented
+step gets people through, publish that step first and rank the full fix by its own
+value. Additions follow the table and can wait until an outcome needs them.
+
+This adapts "Prioritize enablers and blockers" in the
+[Linear Method](https://linear.app/method/prioritize-enablers-and-blockers), with
+thanks to Linear. Ludus adds the check from a clean start.
+
+#### Scope a card so it can finish
+
+Give each card one result that the person doing it can deliver and check. Put
+the smallest version that someone can use first. If the work has no smaller
+useful version, split it into stages, each with its own result, and order them
+with **Blocked by**. There is no fixed time limit.
+
+Do not make a finished feature wait for a trial with other people, such as a
+first-time author, a timed reviewer or an observed player. Put the trial in its
+own card with its question, who it needs and how many, and link the two. Rank it
+by the decision it informs. Close the feature when its other acceptance is met,
+and say there that the trial has not run, so nobody reads the closed card as proof
+that people can use it. When the trial is the result, as in
+[#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743), it is already
+its own card.
+
+This adapts "Scope projects down" in the
+[Linear Method](https://linear.app/method/scope-projects), with thanks to Linear.
+Linear suggests one to three weeks for one to three people. On 2026-12-30, 695 of
+760 completed Ludus issues had closed within three weeks of the first merged pull
+request that named them. Of the 49 in **In Validation** that had taken longer, 15
+were waiting at least partly for people to try them.
+
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.
+
+Keep optional ideas open. When a **Backlog** card has no current need, add the
+[`implement when required`](https://github.com/The-Ludus-Project/Ludus/labels/implement%20when%20required)
+label instead of closing it. Start a labeled card only when a game, a milestone
+or a measured problem needs it. Then remove the label, reassess **Priority**
+and name that need in the rationale. Do not label a card that another open
+issue waits on.
 
 Two derived fields show what can start. The
 [Kanban dependency fields](https://github.com/The-Ludus-Project/Ludus/blob/develop/.github/workflows/kanban-dependencies.yml)
@@ -236,6 +311,27 @@ For a documentation-only correction:
 [report a reproducible issue](https://github.com/The-Ludus-Project/Ludus/issues).
 Explain the resulting behavior, why it helps, what was validated and any remaining
 acceptance limits. Keep secrets and machine-specific settings out of commits.
+
+### Show how the interaction works
+
+When an interaction changes, give reviewers one task they can repeat. Say
+what the user wants to accomplish, where they start, what they do and what
+you observed. If the task involves a handoff or a cancellation, say what
+changed and what stayed intact. Link to an existing test or issue if it
+already tells that story. Mark any step you haven’t checked.
+
+For example, a level designer wants to test a lookout without moving the
+player’s starting point for everyone else. In the
+[macOS World Release test](../../architecture/playable-world-workflow.md#hand-the-app-to-someone),
+the saved start is Entrance. Select Lookout and choose **Play From Selected
+Spawn**. Check that Play starts at Lookout. Stop, package the game and launch
+the exported app. It should still start at Entrance. A screenshot of the
+selection leaves both launches unverified.
+
+Thanks to Paul Adams for the four layers and Jobs sections of
+[The dribbblisation of design](https://www.intercom.com/blog/the-dribbblisation-of-design)
+(Intercom, 2013). Here the task connects the author’s choice to what the
+player experiences.
 
 ### Show visual results
 

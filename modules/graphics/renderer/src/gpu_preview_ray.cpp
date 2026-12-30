@@ -11,26 +11,11 @@ namespace ludus::graphics::renderer::internal
 namespace
 {
 constexpr usize CORNER_COUNT = 3;
-#if defined(LUDUS_RENDERER_TEST_READBACK)
-bool shouldPartitionForTesting = true;
-#endif
 bool IsOpaqueTriangle(const ReferenceSceneData& scene, uint32 triangle) noexcept
 {
-#if defined(LUDUS_RENDERER_TEST_READBACK)
-    if (shouldPartitionForTesting == false)
-    {
-        return false;
-    }
-#endif
     return scene.Instances[scene.Triangles[triangle].Instance].Surface->Alpha == MaterialAlpha::Opaque;
 }
 } // namespace
-#if defined(LUDUS_RENDERER_TEST_READBACK)
-void SetGpuPreviewOpacityPartitioningForTesting(bool shouldPartition) noexcept
-{
-    shouldPartitionForTesting = shouldPartition;
-}
-#endif
 void PackGpuPreviewRayOrder(const ReferenceSceneData& scene, bool shouldPartition, math::Vector4* outOrder) noexcept
 {
     LUDUS_ASSERT(outOrder != nullptr);
@@ -77,6 +62,7 @@ void PackGpuPreviewRayOrder(const ReferenceSceneData& scene, bool shouldPartitio
 }
 rhi::RasterStatus CreateGpuPreviewRayGeometry(rhi::DeviceHandle device,
                                               const ReferenceSceneData& scene,
+                                              bool shouldPartition,
                                               usize cpuByteBudget,
                                               usize gpuByteBudget,
                                               rhi::RayGeometryHandle& outGeometry,
@@ -108,12 +94,13 @@ rhi::RasterStatus CreateGpuPreviewRayGeometry(rhi::DeviceHandle device,
     // without an extra TLAS instance or changing the CPU oracle's traversal order.
     usize vertex = 0;
     uint32 opaqueTriangleCount = 0;
-    for (usize partition = 0; partition < GPU_PREVIEW_OPACITY_PARTITION_COUNT; ++partition)
+    const usize rangeCount = shouldPartition == true ? GPU_PREVIEW_OPACITY_PARTITION_COUNT : 1;
+    for (usize partition = 0; partition < rangeCount; ++partition)
     {
-        const bool isOpaque = partition == 0;
+        const bool isOpaque = shouldPartition == true && partition == 0;
         for (uint32 triangleIndex : scene.Order)
         {
-            if (IsOpaqueTriangle(scene, triangleIndex) != isOpaque)
+            if (shouldPartition == true && IsOpaqueTriangle(scene, triangleIndex) != isOpaque)
             {
                 continue;
             }

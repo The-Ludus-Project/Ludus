@@ -596,6 +596,44 @@ file and line and request formatting again. The resolver rereads searched
 paths on demand, including missing candidates. A virtual file uses its
 authored path and an untitled buffer uses Ludus.
 
+#### Preview a shader style in the editor
+
+Open a LUSL or Slang shader and choose **Shader Formatting** from its context
+menu or the command palette. Both the Ludus and VS Code keymaps bind it to
+**Ctrl+Alt+I** (**Cmd+Option+I** on macOS). The inspector takes a snapshot
+of the open draft, including unsaved text. If the source changes or the view
+switches documents, reopen the inspector for a fresh snapshot.
+
+1. Filter **Inspect** by property name. Read the effective value and its
+   origin. Select the row to see the assignments from nearest to oldest,
+   including ignored settings and their explanations. In the example below,
+   the local four-space indent wins over two spaces from the project root.
+2. Choose an example, **Current draft** or **Selection**. Select complete
+   statements before opening the inspector. The selection preview keeps the
+   surrounding source for context. Switch between **Before**, **After** and
+   **Diff**. The diff shows one replacement from the first to the last
+   changed line. Preview never changes shader text.
+3. Choose a base, or enter a value and press **Override**. **Reset** removes
+   the selected local assignment. Inspect or edit the staged file in
+   **Local YAML**. If a setting fails, the error names the repair and the
+   last successful preview stays visible. Undo the edit there or correct
+   the indicated value.
+4. **Apply** writes the shader directory's `.lusl-format` when the draft
+   changed. If the directory has no file, it starts with
+   `InheritParentConfig` so you can override a read-only parent. An
+   existing local file must be writable. After a conflict, **Export
+   overrides** to preserve your work, then **Reload from disk** and
+   reapply the intended edits. **Cancel** discards unapplied changes.
+
+**Export overrides** saves the staged local layer, including its base.
+**Export expanded** saves resolved values with a Ludus base. Choose a
+separate YAML file for either export. Neither includes personal trigger
+preferences. Apply stores those per language on this device. Automatic
+execution is tracked separately in [SF7](https://github.com/The-Ludus-Project/Ludus/issues/4197).
+Slang previews require the desktop adapter described below.
+
+![The shader style inspector shows the local and inherited indent widths alongside the example diff.](shader-style-inspector.png)
+
 #### Format Slang
 
 Slang keeps using the pinned clang-format, never the LUSL printer. The editor's
@@ -1792,8 +1830,8 @@ crash with `float64 is not available on Metal` (or `on WebGPU`) at the line Slan
 was compiling, and the render-graph Error List shows it there. Ray programs
 that reach Metal through SPIR-V and SPIRV-Cross report the same error. Use
 `float32` and the `float32` constants (`TAU`, not `TAU_F64`) in shaders that
-run on these devices. Converting `float32` inputs to `float64` adds no
-precision. For native binary64 on Vulkan or Direct3D 12, see
+run on these devices. The error also names `DoubleFloat`, described below, for
+compute and ray passes that need more precision. For native binary64 on Vulkan or Direct3D 12, see
 [device admission and shader build options](../graphics/rhi.md#native-float64-shaders).
 Use [Complex64](../foundation/math.md#ownership-and-precision) for binary64 complex
 operations. Direct Slang transcendental calls can emit invalid SPIR-V or narrow in DXIL.
@@ -1804,6 +1842,8 @@ positions), use FoundationMath's explicit
 [`DoubleFloat`](../foundation/math.md#double-float-binary32-pair) type
 (`double_float.slang` / `foundation_math.luslh`). It stores a canonical pair of `float32`
 values (~48 significant bits) and never substitutes implicitly for `float64`.
+Convert the `float32` inputs before the arithmetic: widening a finished `float32`
+result does not recover the precision it lost.
 Metal compute and ray passes run with `MTLMathModeSafe`, preserving its
 error-free transforms; Metal vertex and fragment stages compile with fast math
 and reject `DoubleFloat` at build time.
@@ -2054,6 +2094,10 @@ generated `.lusl.slang` module stays Slang):
   stays with its code, in each view of the file. A source that does not lex is
   retained, with the reason in the status bar. See
   [Format shader source](../../development/render-graph-authoring.md#format-shader-source).
+- **[Automatic formatting](../../development/render-graph-authoring.md#automatic-shader-formatting)**
+  in the desktop editor can restrict a save to changed shader units and format
+  completed statements and blocks while typing. Choose these options separately
+  for LUSL and Slang in the source context menu.
 - **Parameter colors** show the [parameter tokens](#parameter-tokens): input,
   output and inout parameters have their own theme colors, and a label keeps the
   plain parameter color. Hover names the direction. Highlighting never changes

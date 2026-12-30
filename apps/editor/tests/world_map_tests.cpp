@@ -23,12 +23,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QSplitter>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
@@ -49,6 +52,10 @@ constexpr float64 LANDMARK_Z_METRES = -45;
 constexpr float64 LAMP_OFFSET_METRES = 0.3;
 /// Pick radius in metres used by the model tests.
 constexpr float64 PICK_RADIUS_METRES = 1;
+/// Zoom of the marker tests, and the middle of a grid cell at that zoom (lines every 50 cm), so a marker placed there
+/// has a plain background.
+constexpr float64 MARKER_METRES_PER_PIXEL = 0.01;
+constexpr float64 CELL_CENTRE_METRES = 0.25;
 /// Deadline for a ground summary or a World to settle in the offscreen workspace.
 constexpr int32 SETTLE_MILLISECONDS = 15000;
 /// Map widget size used by the summary tests.
@@ -121,6 +128,24 @@ QJsonObject MakeLandmarkWorld()
     return {{QStringLiteral("version"), 1},
             {QStringLiteral("schema"), QStringLiteral("ludus.world.default.v1")},
             {QStringLiteral("entities"), QJsonArray{landmark, lamp}}};
+}
+
+/// A default World with one First Person Player in the middle of a grid cell, turned by yawDegrees and looking down.
+QJsonObject MakePlayerWorld(float64 yawDegrees)
+{
+    constexpr float64 PITCH_DEGREES = -30;
+    QJsonObject transform = MakeTransform(CELL_CENTRE_METRES, 0, CELL_CENTRE_METRES);
+    transform.insert(QStringLiteral("rx"), PITCH_DEGREES);
+    transform.insert(QStringLiteral("ry"), yawDegrees);
+    const QJsonObject components{
+        {QStringLiteral("transform"), transform},
+        {QStringLiteral("firstPersonPlayer"), GetBuiltInDefaults(QStringLiteral("firstPersonPlayer"))}};
+    const QJsonObject player{{QStringLiteral("id"), QStringLiteral("player")},
+                             {QStringLiteral("name"), QStringLiteral("Player")},
+                             {QStringLiteral("components"), components}};
+    return {{QStringLiteral("version"), 1},
+            {QStringLiteral("schema"), QStringLiteral("ludus.world.default.v1")},
+            {QStringLiteral("entities"), QJsonArray{player}}};
 }
 
 bool LoadWorld(const QJsonObject& json, WorldDocument& outWorld, QString& outError)
@@ -281,6 +306,125 @@ TEST_CASE("World Map places features at negative plan coordinates and picks over
     layers[static_cast<usize>(WorldMapLayer::Areas)] = false;
     layers[static_cast<usize>(WorldMapLayer::Objects)] = false;
     CHECK(PickWorldMap(features, {area}, layers, pointPlan, PICK_RADIUS_METRES).isEmpty() == true);
+}
+
+TEST_CASE("World Map points a player's marker the way Play starts looking", "[editor][world][world-map]")
+{
+    // The marker always pointed up, so on a north-up map every player start read as facing north.
+    struct Facing final
+    {
+        float64 YawDegrees;
+        /// Unit plan direction: x east, y south.
+        QPointF DirectionPlan;
+    };
+    constexpr usize FACING_COUNT = 4;
+    // Positive yaw turns left from north (-Z).
+    const StaticArray<Facing, FACING_COUNT> facings{Facing{0, QPointF(0, -1)},
+                                                    Facing{90, QPointF(-1, 0)},
+                                                    Facing{180, QPointF(0, 1)},
+                                                    Facing{-90, QPointF(1, 0)}};
+    constexpr float64 DIRECTION_MARGIN = 1.0e-5;
+    // Beyond the marker's sides and tail, which end at 5 pixels plus half a pen, and short of its tip at 8.
+    constexpr float64 TIP_PIXELS = 7;
+    // A corner of the sampled area that no marker reaches.
+    constexpr float64 BACKGROUND_PIXELS = 12;
+    constexpr int32 VIEW_SIDE_PIXELS = 400;
+    for (const Facing& facing : facings)
+    {
+        INFO("Yaw " << facing.YawDegrees);
+        WorldDocument world;
+        QString error;
+        const bool isLoaded = LoadWorld(MakePlayerWorld(facing.YawDegrees), world, error);
+        INFO(error.toStdString());
+        REQUIRE(isLoaded == true);
+        const QList<WorldMapFeature> features = CollectWorldMapFeatures(world, {}, nullptr, {});
+        REQUIRE(features.size() == 1);
+        REQUIRE(features[0].Layer == WorldMapLayer::Players);
+        CHECK(features[0].FacingPlan.x() == Catch::Approx(facing.DirectionPlan.x()).margin(DIRECTION_MARGIN));
+        CHECK(features[0].FacingPlan.y() == Catch::Approx(facing.DirectionPlan.y()).margin(DIRECTION_MARGIN));
+
+        WorldMapView view;
+        view.resize(VIEW_SIDE_PIXELS, VIEW_SIDE_PIXELS);
+        view.SetContent(features, {}, {}, 1, 1, false);
+        const QPointF positionPlan(CELL_CENTRE_METRES, CELL_CENTRE_METRES);
+        view.SetViewState({ .CenterPlan = positionPlan, .MetresPerPixel = MARKER_METRES_PER_PIXEL });
+        const QImage image = view.grab().toImage();
+        const qreal scale = image.devicePixelRatio();
+        const QPointF centre = view.MapFromPlan(positionPlan);
+        const QPointF corner = centre - QPointF(BACKGROUND_PIXELS, BACKGROUND_PIXELS);
+        const QColor background = image.pixelColor((corner * scale).toPoint());
+        for (const Facing& other : facings)
+        {
+            INFO("Towards " << other.DirectionPlan.x() << ", " << other.DirectionPlan.y());
+            const QPointF pixel = centre + other.DirectionPlan * TIP_PIXELS;
+            const bool isMarked = image.pixelColor((pixel * scale).toPoint()) != background;
+            CHECK(isMarked == (other.YawDegrees == facing.YawDegrees));
+        }
+    }
+}
+
+TEST_CASE("Turning a player in Properties turns its map marker, and Undo turns it back", "[editor][world][world-map]")
+{
+    constexpr float64 DIRECTION_MARGIN = 1.0e-5;
+    MapFixture fixture(MakePlayerWorld(0));
+    WorldMapView& view = fixture.ShowMap();
+    const auto getFacing = [&view]() { // ludus-style: inferred-type: closure
+        const WorldMapFeature* playerOrNull = FindFeature(view.GetFeatures(), QStringLiteral("player"));
+        REQUIRE(playerOrNull != nullptr);
+        return playerOrNull->FacingPlan;
+    };
+    REQUIRE(getFacing().y() == Catch::Approx(-1).margin(DIRECTION_MARGIN));
+    REQUIRE(fixture.Workspace.SelectEntity(QStringLiteral("player")) == true);
+    QLineEdit* yawOrNull = fixture.Properties.findChild<QLineEdit*>(QStringLiteral("worldField:transform/ry"));
+    REQUIRE(yawOrNull != nullptr);
+    yawOrNull->selectAll();
+    QTest::keyClicks(yawOrNull, QStringLiteral("90"));
+    REQUIRE(fixture.Workspace.Apply() == true);
+    CHECK(getFacing().x() == Catch::Approx(-1).margin(DIRECTION_MARGIN));
+    CHECK(getFacing().y() == Catch::Approx(0).margin(DIRECTION_MARGIN));
+    fixture.Workspace.Undo();
+    CHECK(getFacing().x() == Catch::Approx(0).margin(DIRECTION_MARGIN));
+    CHECK(getFacing().y() == Catch::Approx(-1).margin(DIRECTION_MARGIN));
+}
+
+TEST_CASE("World Map markers differ by shape, not only by colour", "[editor][world][world-map]")
+{
+    constexpr int32 VIEW_SIDE_PIXELS = 400;
+    constexpr int32 MARKER_REACH_PIXELS = 7;
+    const auto drawShape = [](WorldMapLayer layer) { // ludus-style: inferred-type: closure
+        WorldMapFeature feature;
+        feature.Key = QStringLiteral("marker");
+        feature.Layer = layer;
+        feature.PositionPlan = QPointF(CELL_CENTRE_METRES, CELL_CENTRE_METRES);
+        WorldMapView view;
+        view.resize(VIEW_SIDE_PIXELS, VIEW_SIDE_PIXELS);
+        view.SetContent({feature}, {}, {}, 1, 1, false);
+        view.SetViewState({ .CenterPlan = feature.PositionPlan, .MetresPerPixel = MARKER_METRES_PER_PIXEL });
+        const QImage image = view.grab().toImage();
+        const qreal scale = image.devicePixelRatio();
+        const QPointF centre = view.MapFromPlan(feature.PositionPlan);
+        const QColor body = image.pixelColor((centre * scale).toPoint());
+        QString shape;
+        for (int32 y = -MARKER_REACH_PIXELS; y <= MARKER_REACH_PIXELS; ++y)
+        {
+            for (int32 x = -MARKER_REACH_PIXELS; x <= MARKER_REACH_PIXELS; ++x)
+            {
+                const QPoint pixel = ((centre + QPointF(x, y)) * scale).toPoint();
+                shape += image.pixelColor(pixel) == body ? QLatin1Char('#') : QLatin1Char('.');
+            }
+            shape += QLatin1Char('\n');
+        }
+        return shape;
+    };
+    QStringList shapes;
+    for (const WorldMapLayer layer :
+         {WorldMapLayer::Terrain, WorldMapLayer::Objects, WorldMapLayer::Lights, WorldMapLayer::Other})
+    {
+        const QString shape = drawShape(layer);
+        INFO(GetWorldMapLayerName(layer).toStdString() << "\n" << shape.toStdString());
+        CHECK(shapes.contains(shape) == false);
+        shapes.append(shape);
+    }
 }
 
 TEST_CASE("World Map scale bars are round lengths labelled in metric units", "[editor][world][world-map]")

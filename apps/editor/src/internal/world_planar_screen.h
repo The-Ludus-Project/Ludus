@@ -15,7 +15,8 @@
 namespace ludus::foundation::geometry
 {
 struct PlanarRegion;
-}
+struct PlanarContours;
+} // namespace ludus::foundation::geometry
 
 namespace ludus::editor
 {
@@ -24,6 +25,7 @@ inline constexpr QLatin1StringView WORLD_PLANAR_SCREEN{"construction"};
 inline constexpr foundation::usize SCREEN_INSTANCES = 4096;
 inline constexpr foundation::int32 SCREEN_VERSION = 1;
 inline constexpr foundation::int32 SCREEN_ARRAY_VERSION = 2;
+inline constexpr foundation::int32 SCREEN_CONTOUR_VERSION = 3;
 
 /// An empty list represents an uncut plane. Multiple records partition disjoint opaque intervals.
 using WorldScreenMasks = QList<content::scene_format::PlanarMask>;
@@ -43,6 +45,8 @@ using WorldPlanarScreens = QHash<QByteArray, WorldScreenMasks>;
 [[nodiscard]] bool
 InspectWorldPlanarScreen(const QJsonObject& screen, foundation::geometry::PlanarRegion& outRegion, QString& outError);
 
+[[nodiscard]] bool
+InspectWorldContours(const QJsonObject& screen, foundation::geometry::PlanarContours& outContours, QString& outError);
 /// Shared local rotation about the screen normal, before the entity transform.
 [[nodiscard]] foundation::math::Affine3 GetScreenToEntity(const QJsonObject& screen) noexcept;
 } // namespace ludus::editor

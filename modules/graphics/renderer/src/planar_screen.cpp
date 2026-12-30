@@ -2,6 +2,7 @@
 
 #include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/status.hpp>
 
 namespace ludus::graphics::renderer
@@ -9,11 +10,26 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 namespace format = content::scene_format;
 
-geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& construction,
-                                            PlanarMask& outMask,
-                                            geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+namespace
 {
-    using Status = geometry::GeometryStatus;
+using Status = geometry::GeometryStatus;
+
+[[nodiscard]] Status Reject(geometry::GeometryDiagnostic* diagnosticOrNull,
+                            const geometry::GeometryDiagnostic& diagnostic) noexcept
+{
+    if (diagnosticOrNull != nullptr)
+    {
+        *diagnosticOrNull = diagnostic;
+    }
+    return diagnostic.Code;
+}
+} // namespace
+
+geometry::GeometryStatus TryEvaluatePlanarScreen(const geometry::PlanarConstruction& construction,
+                                                 PlanarMask& outMask,
+                                                 geometry::PlanarRegion& outRegion,
+                                                 geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
     geometry::PlanarConstruction input = construction;
     input.ShouldCheckFloat32 = true;
     geometry::PlanarRegion region;
@@ -23,23 +39,20 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
         return status;
     }
     const auto reject = [&](Status reason, const char* property, float64 requested = 0, float64 limit = 0) noexcept {
-        if (diagnosticOrNull != nullptr)
-        {
-            *diagnosticOrNull =
-            {
-                .Code = reason,
-                .SourceElement = input.Root,
-                .Property = property,
-                .RangeStart = requested,
-                .RangeEnd = limit,
-            };
-        }
-        return reason;
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = reason,
+                          .SourceElement = input.Root,
+                          .Property = property,
+                          .RangeStart = requested,
+                          .RangeEnd = limit,
+                      });
     };
     if (region.Boundaries.IsEmpty() == true)
     {
-        return reject(Status::UnsupportedRepresentation,
-                      region.Intervals.IsEmpty() == true ? "EmptyScreen" : "FullPlane");
+        outMask = {};
+        outRegion = Move(region);
+        return Status::Success;
     }
 
     // A transition into opaque material closes an opening. If the first transition closes one, it began at -infinity.
@@ -78,6 +91,126 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
     if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
     {
         return reject(Status::UnsupportedPrecision, "Openings");
+    }
+    outMask = candidate;
+    outRegion = Move(region);
+    return Status::Success;
+}
+
+PlanarMask MakePlanarIntervalMask(const geometry::PlanarInterval& interval) noexcept
+{
+    PlanarMask mask;
+    if (interval.Lower.IsInfinite == false)
+    {
+        mask.Flags |= format::PLANAR_MASK_OPEN_BELOW;
+        mask.Openings[mask.OpeningCount++].EndLocal = static_cast<float32>(interval.Lower.U);
+    }
+    if (interval.Upper.IsInfinite == false)
+    {
+        mask.Flags |= format::PLANAR_MASK_OPEN_ABOVE;
+        mask.Openings[mask.OpeningCount++].BeginLocal = static_cast<float32>(interval.Upper.U);
+    }
+    return mask;
+}
+
+geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& construction,
+                                            PlanarMask& outMask,
+                                            geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    PlanarMask mask;
+    geometry::PlanarRegion region;
+    const Status status = TryEvaluatePlanarScreen(construction, mask, region, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    if (region.Boundaries.IsEmpty() == true)
+    {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = Status::UnsupportedRepresentation,
+                          .SourceElement = construction.Root,
+                          .Property = region.Intervals.IsEmpty() == true ? "EmptyScreen" : "FullPlane",
+                      });
+    }
+    outMask = mask;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryEvaluateContourScreen(const geometry::PlanarConstruction& construction,
+                                                  PlanarMask& outMask,
+                                                  geometry::PlanarContours& outContours,
+                                                  geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarConstruction input = construction;
+    input.ShouldCheckFloat32 = true;
+    geometry::PlanarContours contours;
+    const Status status = geometry::TryEvaluatePlanarContours(input, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    const usize count = contours.Segments.GetSize();
+    const auto reject = [&](Status reason, const char* property) noexcept {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = reason,
+                          .SourceElement = input.Root,
+                          .Property = property,
+                          .RangeStart = static_cast<float64>(count),
+                          .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+                      });
+    };
+    if (count == 0)
+    {
+        outMask = {};
+        outContours = Move(contours);
+        return Status::Success;
+    }
+    if (count > format::MAX_PLANAR_SEGMENTS)
+    {
+        return reject(Status::CapacityExceeded, "Segments");
+    }
+    PlanarMask candidate;
+    candidate.IsOccupiedAtInfinity = contours.IsOccupiedAtInfinity;
+    for (const geometry::PlanarSegment& edge : contours.Segments)
+    {
+        const math::Vector2d begin = contours.Vertices[edge.BeginVertex].Position;
+        const math::Vector2d end = contours.Vertices[edge.EndVertex].Position;
+        candidate.Segments[candidate.SegmentCount++] = {static_cast<float32>(begin.X),
+                                                        static_cast<float32>(begin.Y),
+                                                        static_cast<float32>(end.X),
+                                                        static_cast<float32>(end.Y)};
+    }
+    if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
+    {
+        return reject(Status::OutOfRange, "Coordinate");
+    }
+    outContours = Move(contours);
+    outMask = candidate;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction& construction,
+                                             PlanarMask& outMask,
+                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarContours contours;
+    PlanarMask candidate;
+    const Status status = TryEvaluateContourScreen(construction, candidate, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    if (contours.Segments.IsEmpty() == true)
+    {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = Status::UnsupportedRepresentation,
+                          .SourceElement = construction.Root,
+                          .Property = contours.IsOccupiedAtInfinity == true ? "FullPlane" : "EmptyScreen",
+                          .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+                      });
     }
     outMask = candidate;
     return Status::Success;

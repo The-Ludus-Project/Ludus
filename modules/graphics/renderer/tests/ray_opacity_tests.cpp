@@ -177,14 +177,11 @@ void ReadImage(rhi::DeviceHandle device, rr::GpuPreviewImage image, Array<uint8>
         REQUIRE(rhi::Release(device, ticket) == Status::Ready);
     }
 }
-} // namespace
-
-TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agreement", "[renderer][gpu][opacity]")
+void RunOpacityTraversal(bool shouldPartition)
 {
+    CAPTURE(shouldPartition);
     const char* directoryOrNull = std::getenv("LUDUS_OPACITY_BENCHMARK_DIRECTORY");
     const bool isBenchmark = directoryOrNull != nullptr;
-    const bool shouldPartition = std::getenv("LUDUS_OPACITY_BASELINE") == nullptr;
-    rr::internal::SetGpuPreviewOpacityPartitioningForTesting(shouldPartition);
     constexpr StaticArray<const char*, SCENE_COUNT> SCENE_NAMES{{"empty", "opaque", "masked", "mixed"}};
     StaticArray<Array<rr::ReferencePixel>, SCENE_COUNT> cpuReferences{};
     const usize traversalCount = isBenchmark == true ? 1 : 2;
@@ -249,6 +246,11 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
                                                   shaders::renderer_gpu_preview_image::Vertex(),
                                                   shaders::renderer_gpu_preview_image::Fragment(),
                                                   {BYTE_BUDGET, BYTE_BUDGET, 1}) == Status::Ready);
+                if (shouldPartition == true)
+                {
+                    REQUIRE(rr::internal::RenderGraphRayPass::EnableOpacityPartitioningForTesting(renderer) ==
+                            Status::Ready);
+                }
             }
             REQUIRE(renderer.InitializeViews(shaders::renderer_composite::Vertex(),
                                              shaders::renderer_composite::Fragment()) == Status::Ready);
@@ -390,6 +392,10 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
             REQUIRE(IsAccepted(renderer.BeginGpuPreview(snapshot, capture, preview)) == true);
             WaitSamples(renderer, preview, 0);
             const uint64 setupNanoseconds = time::NowTicks() - setupStart;
+            constexpr uint32 MIXED_SCENE = 3;
+            const bool shouldHaveRanges = shouldPartition == true && sceneKind == MIXED_SCENE;
+            REQUIRE(rr::internal::RenderGraphRayPass::HasMixedOpacityRangesForTesting(renderer, preview) ==
+                    shouldHaveRanges);
             rhi::RayResourceStats rayResources;
             REQUIRE(rhi::GetRayResourceStats(device, rayResources) == Status::Ready);
             CHECK(rayResources.Geometries == (sceneKind == 0 ? 0 : 1));
@@ -516,9 +522,26 @@ TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agr
     }
 }
 
+} // namespace
+
+TEST_CASE("Opacity traversal preserves rendered scenes and CPU/GPU reference agreement", "[renderer][gpu][opacity]")
+{
+    const bool isBaselineOnly = std::getenv("LUDUS_OPACITY_BASELINE") != nullptr;
+    const bool isCapture =
+        std::getenv("LUDUS_OPACITY_BENCHMARK_DIRECTORY") != nullptr || std::getenv("LUDUS_OPACITY_RECEIPTS") != nullptr;
+    // Ordinary regression runs cover both layouts. Each capture process owns exactly one.
+    if (isBaselineOnly == true || isCapture == false)
+    {
+        RunOpacityTraversal(false);
+    }
+    if (isBaselineOnly == false)
+    {
+        RunOpacityTraversal(true);
+    }
+}
+
 TEST_CASE("Opacity range build respects the combined allocation budget", "[renderer][gpu][opacity-budget]")
 {
-    rr::internal::SetGpuPreviewOpacityPartitioningForTesting(true);
     rhi::Shutdown();
     struct Guard final
     {
@@ -563,14 +586,19 @@ TEST_CASE("Opacity range build respects the combined allocation budget", "[rende
     REQUIRE(scene.Order.TryAdd(1) == true);
     rhi::RayGeometryHandle geometry;
     rhi::RayAllocation allocation;
-    REQUIRE(IsAccepted(
-                internal::CreateGpuPreviewRayGeometry(device, scene, BYTE_BUDGET, BYTE_BUDGET, geometry, allocation)) ==
-            true);
+    REQUIRE(IsAccepted(internal::CreateGpuPreviewRayGeometry(device,
+                                                             scene,
+                                                             true,
+                                                             BYTE_BUDGET,
+                                                             BYTE_BUDGET,
+                                                             geometry,
+                                                             allocation)) == true);
     rhi::RayGeometryHandle rejected;
     rhi::RayAllocation rejectedAllocation;
     const usize buildBytes = allocation.ResidentBytes + allocation.ScratchBytes;
     CHECK(internal::CreateGpuPreviewRayGeometry(device,
                                                 scene,
+                                                true,
                                                 BYTE_BUDGET,
                                                 buildBytes - 1,
                                                 rejected,

@@ -7,6 +7,7 @@
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/renderer/world_feature.hpp>
 
+#include "internal/automatic_shader_format.h"
 #include "internal/code_navigation.h"
 #include "internal/controller.h"
 #include "internal/external_code_editor.h"
@@ -34,12 +35,14 @@
 #include "internal/shader_formatting.h"
 #include "internal/viewport_frame_pump.h"
 #include "internal/viewport_trace.h"
+#include "internal/world_data_render_state.h"
 #include "internal/world_lighting_coverage.h"
 
 #include <ludus/content/render_graph_format/scene_domains.h>
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QPoint>
 #include <QPointF>
@@ -48,6 +51,7 @@
 #include <QSharedPointer>
 #include <QString>
 #include <QTimer>
+#include <QVector>
 #include <QWidget>
 
 QT_BEGIN_NAMESPACE
@@ -392,6 +396,11 @@ public:
     /// Finishes the active inspector edit. Successful saves schedule a saved-source preview
     /// when Live Preview is enabled; validation/build failures preserve the working view.
     [[nodiscard]] bool Save();
+    /// Milliseconds one Save may spend formatting all of its shaders before it writes them as typed.
+    void SetShaderSaveTimeout(foundation::int32 milliseconds) noexcept
+    {
+        mShaderSaveMilliseconds = milliseconds;
+    }
     /// Open the selected saved project source in the chosen native code editor.
     /// Pending edits require an explicit save; cancellation preserves all source text.
     [[nodiscard]] bool OpenSourceInCodeEditor();
@@ -542,7 +551,12 @@ public:
     void SetWorldData(WorldDataDocument& inoutDocument);
     /// Follow the World draft and selection that World Data reads, after every change. The document is borrowed until
     /// the next call; null closes the World.
-    void SetWorldDataWorld(const WorldDataWorld* worldOrNull, const QString& key, const QStringList& selection);
+    /// @param isShown Whether the scene of the preview source shows this World state. The preview takes new records
+    /// only then, together with that scene.
+    void SetWorldDataWorld(const WorldDataWorld* worldOrNull,
+                           const QString& key,
+                           const QStringList& selection,
+                           bool isShown = true);
     /// Services behind the World Data window, or null before SetWorldData. Element providers connect here.
     [[nodiscard]] LUDUS_INLINE WorldDataGraphHost* GetWorldDataHostOrNull() const noexcept
     {
@@ -735,6 +749,21 @@ public:
     {
         return mPreviewOrNull;
     }
+    /// Select only the shader helper and compiler. A CPU build never requires a GPU profile or worker.
+    [[nodiscard]] LUDUS_INLINE const ToolingPaths& GetCpuBuildTools(QStringList& inoutArguments) const
+    {
+        appendShaderToolArguments(inoutArguments);
+        return mTooling;
+    }
+    /// Session-only controls shared by the World inspector and Reference capture.
+    [[nodiscard]] LUDUS_INLINE const QJsonObject& GetCaptureExecution() const noexcept
+    {
+        return mCaptureExecution;
+    }
+    LUDUS_INLINE void SetCaptureExecution(const QJsonObject& request)
+    {
+        mCaptureExecution = request;
+    }
     /// Shared World graph controls in native GPU builds.
     [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
     {
@@ -778,6 +807,8 @@ public:
 
 Q_SIGNALS:
     void RenderingWorkspaceVisibilityChanged(bool isVisible);
+    /// The scene of the preview source shows another World state, or another source was set.
+    void PreviewWorldChanged();
     void ShaderCodeWorkspaceRequested();
     void GraphWorkspaceRequested();
     /// The canvas's Bind to World or Scene… asks to bind rootPath (project-relative main.lurender.json), starting
@@ -812,8 +843,10 @@ Q_SIGNALS:
     void LivePreviewChanged(bool isEnabled);
     /// A source/setup/extraction/activation diagnostic changed independently of a compiler job.
     void RenderProblemChanged();
+    void CapturePlanReady(const QJsonObject& report);
 
 private:
+    QJsonObject mCaptureExecution;
     /// Why renaming or deleting configuration of the root graph would leave ludus.rendering.json naming a
     /// configuration that no longer exists, with the repair; empty when no binding starts with it.
     [[nodiscard]] QString getConfigurationBindingBlock(const QString& configuration) const;
@@ -827,6 +860,7 @@ private:
     [[nodiscard]] bool isUneditedBuiltIn() const;
     /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
     void commitFocusedField();
+    [[nodiscard]] QString prepareShaderSave();
     [[nodiscard]] bool writeDocument();
     [[nodiscard]] bool openProjectGraph();
     void showDocument(const RenderGraphDocument& document);
@@ -890,6 +924,11 @@ private:
     void addWorldDataNotes(const QString& prefix, QMap<QString, RenderGraphScriptNote>& inoutNotes) const;
     void publishWorldData();
     void syncWorldDataPoses(const RenderScene& scene);
+    /// Packed records of the shown World.
+    /// @param outHasFailedReplacement Whether a problem left an input at the records of an earlier World.
+    [[nodiscard]] QVector<WorldDataRecordSet> makeWorldDataRecords(bool& outHasFailedReplacement);
+    /// Hand the records of the shown World to the preview, when they changed.
+    void sendWorldData();
     void refreshWorldDataStates();
     void setupSceneParticipation();
     /// Select the Scene node that feeds the drawing graph; false with the reason in the panel.
@@ -1146,6 +1185,7 @@ private:
     /// The outline was open when the Source view hid it, and comes back with the next view.
     bool mIsOutlineRestoredAfterSource = false;
     foundation::int32 mFocusRestoreView = 0;
+    foundation::int32 mShaderSaveMilliseconds = SHADER_SAVE_MILLISECONDS;
     bool mHasResult = false;
     bool mIsLivePreviewEnabled = false;
     RenderGraphDocument mDocument;
@@ -1366,6 +1406,14 @@ private:
     bool mArePreviewInputsDirty = true;
     /// Uploaded World Data waits for a view revision that binds it.
     bool mHasNewWorldData = false;
+    bool mIsWorldDataShown = true;
+    /// Counts the World states that SetWorldDataWorld supplied.
+    foundation::uint64 mWorldDataState = 0;
+    QJsonObject mWorldDataDraft;
+    /// World state of the last valid records of each input.
+    QHash<QString, foundation::uint64> mWorldDataStates;
+    QVector<WorldDataRecordSet> mSentWorldData;
+    bool mHasSentFailedWorldData = false;
     QSize mPreviewTargetSize;
     QByteArray mPreviewSceneIdentity;
     /// World revision whose extraction reported mExtractionProblem.

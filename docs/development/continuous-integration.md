@@ -57,8 +57,9 @@ host-tooling and public API checks remain separate required checks. No label
 expands an integration PR into a full run; dispatch a batch on `main` when
 earlier platform qualification is needed. A pull request targeting any other
 branch runs the full tier. `ci.yml` has no `push` or `merge_group` trigger.
-A push to `develop` can wake the [batch starter](#start-the-next-batch)
-and refresh the [compiler cache](#develop-compiler-cache).
+A push to `develop` can wake the [batch starter](#start-the-next-batch),
+refresh the [compiler cache](#develop-compiler-cache) and run the
+[checks after a merge](#checks-after-a-merge).
 
 The advisory RenderGraph camera pilot runs three named Catch2 tests from the existing Linux Editor
 build when a PR touches camera admission, raster capture or their pilot fixtures. The classification
@@ -437,6 +438,18 @@ Compared against the baseline observation in batch
 | Replacement capture | [51999880000](https://github.com/The-Ludus-Project/Ludus/actions/runs/51999880000) | 2026-12-26 19:51:35 | 2026-12-26 19:52:18 | 43s | 4m 48s | Captured `05da36b8b` above `8de1a98f6` ([outcome 52022439693](https://github.com/The-Ludus-Project/Ludus/actions/runs/52022439693)) |
 | No-op skip | [52044911801](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044911801) | 2026-12-27 02:32:34 | 2026-12-27 02:32:54 | — | — | Logged `develop cd57ea871... was already attempted`; cancelled at 02:33:03 ([outcome 52044989819](https://github.com/The-Ludus-Project/Ludus/actions/runs/52044989819)) |
 | Starter deferral | [52174696415](https://github.com/The-Ludus-Project/Ludus/actions/runs/52174696415) | — | — | — | — | Refused duplicate batch behind red `52170809548` lacking `Batch-Fix:` for `windows / MSVC host and D3D12 / Ninja` |
+| Duplicate dispatch race (fixed) | [52546398056](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546398056) / [52546455935](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546455935) | 2026-12-29 14:55:31 / 14:55:50 | — | — | — | Retry [52517771151](https://github.com/The-Ludus-Project/Ludus/actions/runs/52517771151) dispatched `52546398056` while starter [52546320620](https://github.com/The-Ludus-Project/Ludus/actions/runs/52546320620) ran `decide()`, which then blindly dispatched `52546455935` 19 s later |
+
+To close the cross-workflow coalescing race between `batch-start.yml` and
+`batch-runner-retry.yml`, `batch_start.py` now records the highest run ID seen
+by `evaluate()` and skips dispatching if a newer run appears before `POST`,
+while `start_held_batch()` in `scripts/python/batch_ci.py` re-checks
+`newer_batch_snapshot()` immediately before `POST` and waits for the
+dispatched run to appear in the run listing (sharing
+`APPEARANCE_INTERVAL_SECONDS` / `MAX_APPEARANCE_POLLS` with `batch_start.py`).
+The `push` path of `batch-start.yml` takes effect as soon as this change lands
+on `develop`; `start_held_batch()` and the `workflow_run` / `workflow_dispatch`
+paths of `batch-start.yml` take effect after promotion to `main`.
 
 **Captured revision survival across a newer `develop` advance (IEEE Software 35(2))**
 
@@ -542,7 +555,7 @@ Only the coordinator's required workflow results, ancestry checks and explicit
 lease can advance `main`. The report runs separately with read permissions.
 
 Download the **batch-outcome** artifact for the version 1 JSON record. The
-summary covers the requested attempt and up to five earlier attempts in that
+summary covers the requested attempt and up to six earlier attempts in that
 run. It lists omitted attempts, unknown captures and missing runtime counts.
 The JSON links job copies to their original attempt using name and completion
 time within the run. Copies add zero runtime. Missing times stay unknown.
@@ -673,6 +686,12 @@ each stage:
    against its build record and writes `ludus-sdk-release.json`. Then it creates
    a draft release, uploads the archives and then the manifest, and publishes
    the release.
+
+The release notes list `Project-Change:` lines and merged pull requests since the
+closest earlier published SDK in the commit's history. They are read from Git, and
+a failure to read them is a warning in the notes and the log, not a failed
+publication. AGENTS.md says
+[when to write a `Project-Change:` line](../../AGENTS.md#record-changes-that-projects-must-follow).
 
 The workflow names no platform or flavor. `ludus_tools/published_sdk.py`
 lists them, and generated project CI reads the same module.
@@ -843,6 +862,7 @@ To submit a fix while develop is red:
    job. Dispatch once per declared native job; scoped dispatches of different jobs
    queue in separate groups. The Windows Editor lanes use `-f editor_only=true`.
    The MSVC Ninja source-runtime lane uses `-f ninja_only=true`.
+   `-f compile_only=true` compiles without running tests, so it is no evidence for these lanes.
    The MSVC source-runtime AddressSanitizer lane uses `-f runtime_asan_only=true`.
    The Windows Development runtime SDK lane uses `-f runtime_sdk_development_only=true`.
 
@@ -1234,8 +1254,11 @@ On integration PRs the **Editor, shader worker and unit tests** job builds
 `luslc` first in the configured build tree. **Check LUSL formatting early
 (advisory)** reports failures before the full build, which reuses the target.
 The required `luslc_tests` in the quick suite repeats the same repository
-check. Follow the [pilot criteria](../architecture/engineering-quality.md#reliability-backlog-and-decision-criteria)
-to compare hosted cost and diagnostics before changing enforcement.
+check. An early failure does not fail the job until that test runs, so read the
+advisory step's log or its **LUSL formatting** warning a few minutes after the
+job starts. The [hosted results](../architecture/engineering-quality.md#early-lusl-formatting-results)
+record its cost, its agreement with the full test and what to review before
+changing enforcement.
 
 ### Quick pull-request tests
 
@@ -1245,34 +1268,40 @@ met only in the batch, even when that test took a fraction of a second. Batch
 44365236406 failed on a Shader API test that #1905 had made stale; the test took
 0.06 s, and it failed on every platform.
 
-[`config/pull_request_tests.txt`](../../config/pull_request_tests.txt) lists
-the unit and Editor CTest entries selected for short runtimes in the batch's
-Linux Editor job.
-Use the file for current membership and CTest output for observed cost.
-The **Run quick unit and Editor tests** step runs them on every tier,
-right after the generated-source check, with `--tests-from-file` and a `--timeout`
-of 120 s for entries that declare none. The batch's full unit and Editor run passes
-`--exclude-from-file` with the same list, so each test still runs once there.
+Pull requests therefore run every quick test, without a list to maintain. A hand-kept
+list had left out `ludus_scene_assets_tests`, which takes under 10 s and then failed seven
+jobs of one batch. The **Run quick unit and Editor tests** step runs on every tier, right
+after the generated-source check. `scripts/python/pull_request_tests.py` reads the built
+tree's CTest entries and gives each `unit`, `editor` or `build-contract` test the earliest
+stage it qualifies for:
 
-CTest skips a listed name that no longer exists, so the step first runs
-`scripts/python/pull_request_tests.py` on the built tree. It fails for a name with
-no CTest entry, an entry without the `unit`, `editor` or `build-contract` label, an entry labelled
-`gpu` or `generated-source`, one that uses CTest fixtures or a resource lock, or
-one that declares a `TIMEOUT` above 120 s. It also requires a sorted list of exact
-names, each defined on both Linux and macOS, so it can be run on a local build:
+| First stage | Tests | Where they run |
+| --- | --- | --- |
+| `pull-request` | No GPU, CTest fixture or resource lock, and no declared `TIMEOUT` above 120 s | Every pull request |
+| `develop` | The other `unit` and `editor` tests without the `gpu` label | [After a merge](#checks-after-a-merge), with the `pull-request` ones |
+| `batch` | `gpu` tests | The batch only |
+
+`generated-source` tests have [their own step](#generated-sources). A `build-contract` test
+that does not qualify for pull requests and has neither other label keeps the batch job that
+already runs it. Pull requests run the tests four at a time, because none of them needs more
+than a processor core, with a limit of 120 s for entries that declare none. The batch's full
+unit and Editor run excludes the names the step selected, so each test still runs once there.
+
+[`config/test_stages.txt`](../../config/test_stages.txt) names the few tests that qualify for
+a stage but are too slow for it. Add one when it takes more than 10 s; the step prints a
+warning with the line to add for a test that took more than 20 s beside three others. The
+selection fails for an entry that no longer matches a test or that moves nothing. List what
+a stage runs on a local build with:
 
 ```bash
-out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/macos-clang-debug --ctest out/host-tools/venv/bin/ctest
+out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/macos-clang-debug --ctest out/host-tools/venv/bin/ctest --output out/quick-tests.txt
 ```
 
-Add a test to the list when it runs in about a second or less without a GPU, a
-display or fixtures. `build-contract` checks qualify too: `ludus_editor_browser_dependencies`
-takes about a second, and in batch 52199290698 it failed eight jobs after a change
-that no pull request check had tested. `ludus_compile_policy` is the one longer entry.
-It takes about 7 s and was the only failure of five jobs in batch 52253218714. It
-checks the Linux Editor build's targets, so a target that only macOS or Windows builds
-still reaches it in the batch. The long Editor test shards and the GPU suites stay in the batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by
-tier, runs the list unchecked, or whose batch run does not exclude the list.
+A target that only macOS or Windows builds still first meets `ludus_compile_policy` in the
+batch. `test_ci_scope.py` rejects an Editor job whose quick-test step is gated by tier or whose
+batch run does not exclude the selection. Until this selection is promoted, batches use `main`'s
+earlier definition, which reads `config/pull_request_tests.txt`; the script writes that ignored
+file when it is given no `--output`.
 
 Required checks use job conditions instead of workflow-level path filtering, so
 branch protection receives a result even when expensive jobs are intentionally
@@ -1285,7 +1314,7 @@ legacy baseline against the captured main SHA.
 ### Pull-request runner budget
 
 Every pull-request job waits for the same pool of GitHub-hosted runners as every
-other open pull request, the develop compiler cache and the batch, whose suites
+other open pull request, the [checks after a merge](#checks-after-a-merge) and the batch, whose suites
 alone occupy about 22 Linux and Windows runners at their peak. The pool, not the
 work, sets pull-request latency: on 2026-11-19, with about eight agent pull
 requests open and no batch running, one pull request's jobs ran for 11 minutes
@@ -1380,7 +1409,7 @@ target with the shader worker enabled.
 When the exact image is missing or its lookup fails, the jobs run the checkout's
 native setup on the hosted VM. A PR changing the image inputs also builds the
 recipe and configures an Editor checkout in it during **Source formatting**.
-After acceptance, **Develop compiler cache** publishes a missing image from
+After acceptance, **Develop cache and tests** publishes a missing image from
 `develop` and warms the Editor build in that image. Only the publisher job
 requests package write access. Manually dispatch that workflow on `develop` to
 refresh Ubuntu packages within the same recipe. Full batch and nightly
@@ -1455,9 +1484,14 @@ finished. A re-run attempt copies each job it does not run under a new id withou
 the original's annotations, so a later round still retries a copy whose name and
 completion time match a job already found without a runner.
 
-The retry waits five minutes, re-runs every such job in one round and stops after
-two rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`), so an outage
-cannot hold the promotion slot indefinitely. Batch 51246438429 lost two jobs when
+The retry waits five minutes and re-runs every such job in one round. It stops after
+six rounds (`MAX_ACQUISITION_RETRIES` in `scripts/python/batch_ci.py`) and starts none
+later than 5.5 hours after it began (`RETRY_LIMIT_SECONDS`), so an outage cannot hold
+the promotion slot indefinitely. It used to stop after two rounds. Batch
+52477526652 passed every suite except macOS ASan and UBSan, which found no runner
+in three attempts, so its candidate was not promoted. A round without a runner takes 15
+to 30 minutes, while a new batch takes about four hours and asks for every macOS runner
+again. Batch 51246438429 lost two jobs when
 each round re-ran only one: a newer batch started before the second round, and a
 candidate with no failing test was not promoted. GitHub's only request for several
 jobs at once re-runs the run's failed jobs, and its documentation does not say
@@ -1467,9 +1501,10 @@ of the lost jobs, the retry re-runs one job per round as before.
 A completed batch releases the promotion slot, so a waiting scheduled tick would
 start the next candidate before the delay ends. A scheduled tick therefore captures
 nothing when the previous batch lost jobs only for lack of a runner, completed
-within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a retry left. Its
-notice names that batch and `develop` stays unattempted. A manual dispatch never
-waits, and a tick that cannot read the previous batch captures as usual.
+within the last 30 minutes (`RETRY_DEFERRAL_SECONDS`) and has a round left that the
+retry can still start within its time limit. Its notice names that batch and `develop`
+stays unattempted. A manual dispatch never waits, and a tick that cannot read the
+previous batch captures as usual.
 
 GitHub starts far fewer ticks than the schedule asks for: from 2026-12-20 to
 2026-12-23 they came 3 to 10 hours apart. The retry therefore starts the held batch
@@ -1488,10 +1523,10 @@ failed, when **Cancel failed batch** stopped the run, or when a newer batch is
 already validating a later `develop` commit. The native **Ubuntu Clang** gate
 fails whenever a job it reads did not succeed, so neither the retry nor the
 [early stop](#stop-a-failed-batch-early) treats that aggregate failure alone as
-rejecting the candidate. When both rounds find no runner, **Retry jobs that found
-no runner** fails with a capacity error; dispatch the coordinator with **retry**
-once capacity returns. Like every coordinator edit, the retry starts only after
-it reaches `main`.
+rejecting the candidate. When every round or the time limit passes without a runner,
+**Retry jobs that found no runner** fails with a capacity error; dispatch the
+coordinator with **retry** once capacity returns. Like every coordinator edit, the
+retry starts only after it reaches `main`.
 
 The coordinator's API reads, which the retry, the failure watcher and the batch
 outcome share, repeat a request that GitHub answers with HTTP 500, 502, 503 or 504
@@ -1671,7 +1706,10 @@ The Ninja runtime job checks out the candidate and runs the D7 source suite
 on WARP. It checks the exact CTest inventory, fails if a required test is skipped,
 and archives the candidate, Windows build, toolchain, inventory and JUnit results
 under `out/windows-qualification`. The suite includes the DXIL compiler and
-named-pipe [worker protocol](render-graph-authoring.md#windows-worker).
+named-pipe [worker protocol](render-graph-authoring.md#windows-worker). The
+[terrain GPU suite](../modules/graphics/terrain.md) and the two allocation-failure
+suites run only here: `UNSANITIZED_TARGET_TESTS` in
+`tests/build_contract/windows_qualification.py` keeps them out of the MSVC ASan job.
 Separate runtime SDK jobs build Debug, Development, Profile and Release with
 Ninja, relocate each prefix, then build and run the same external consumer with
 both generators. The Development SDK also runs the project create, repair and
@@ -1748,7 +1786,9 @@ job prepares, configures and builds exactly as the pull-request **Editor, shader
 worker and unit tests** job does, with the same preset, cache variant, configure
 flags and build command. It then saves the compiler cache and, when no exact
 match exists, the `linux-clang-development` Conan cache in `develop`'s scope. A
-regression test keeps the two jobs' compile inputs identical.
+regression test keeps the two jobs' compile inputs identical. The job saves the caches
+right after the build and [tests that build](#checks-after-a-merge) afterwards, so pull
+requests do not wait for the tests and a failing test does not discard a cache.
 
 A pull request may restore caches from its base branch, so pull requests targeting
 `develop` start from the newest `develop` commit's objects and recompile little
@@ -1756,14 +1796,44 @@ beyond their own change. The batch, which runs on `main`, cannot read `develop`'
 caches and keeps its own.
 
 Runs are serialized without cancelling: a newer push replaces a pending run, and
-a running one always finishes and saves. A compile failure on `develop` is reported
-as a warning and still saves the objects that compiled, since the next pull
-request, often the fix, reuses them. A failure before the build (for example in
+a running one always finishes and saves. A compile failure on `develop` still saves
+the objects that compiled, since the next pull request, often the fix, reuses them,
+and then fails the run. A failure before the build (for example in
 the native setup's initial Editor build) saves nothing for that commit. The
 **Prune superseded develop caches** job then keeps the newest entry of each family
 on `develop`, with the same rules and `actions: write` scope as the batch's
 pruning job, so `develop` holds about one Editor compiler cache (at most 1.5 GB) and
-one Conan cache. The workflow validates nothing and reports no required check.
+one Conan cache.
+
+### Checks after a merge
+
+Pull requests are tested against the `develop` they started from, on Linux, and only with
+quick tests. A break that two merged changes cause together, that a slower test finds or
+that only MSVC reports used to appear first in a batch, hours later and among other
+changes. Five of the eight batches with real failures from 2026-12-27 to 2026-12-30 had an MSVC
+compile error. Two workflows now check `develop` after each push that changes more than
+documentation:
+
+- **Develop cache and tests** (`develop-cache.yml`) runs the `pull-request` and `develop`
+  [stages](#quick-pull-request-tests) on the Linux Editor build it makes for the
+  [compiler cache](#develop-compiler-cache). It needs no other runner or build. The tests take
+  about 20 minutes, because the Editor suites share a CTest resource lock and run one after
+  another. They start after the caches are saved. The container gets an init process, and the
+  tests give up root's right to write to read-only folders, so they behave as on the batch's machine.
+- **Develop Windows compile** (`develop-windows.yml`) compiles the runtime, the Editor and
+  their tests with MSVC and runs nothing. It calls the
+  [Windows workflow](#windows-direct3d-12-lane) with `compile_only`, and
+  `tests/build_contract/windows_compile.py` takes the runtime targets from the batch's own
+  list. It continues after an error, so one run reports every file that fails.
+
+Each uses one runner at a time, and a newer push replaces a waiting run, so a red run covers
+every merge since the previous run. Neither is a required check, blocks a merge or replaces
+the batch, which still runs every test on every platform. Read the failed step and fix the
+break through a pull request. To check a Windows change before merging it, dispatch the same compile on its branch:
+
+```bash
+gh workflow run windows-direct3d12.yml --ref <task-branch> -f compile_only=true
+```
 
 ### Shared shader stages
 

@@ -205,7 +205,12 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
 {
     constexpr usize LIGHT_COUNT = 40;
     constexpr usize ENVIRONMENT_TEXEL_COUNT = 2;
-    constexpr usize LIGHTING_CASE_COUNT = 4;
+    constexpr usize LIGHTING_CASE_COUNT = 5;
+    constexpr usize ENVIRONMENT_MAP_CASE = 3;
+    // Point and spot lights overflow the cells around the receivers with part of the light list, which those cells
+    // store as a mask. The Slang originals read only the overflow tag, so they still evaluate every light.
+    constexpr usize OVERFLOW_SUBSET_CASE = 4;
+    constexpr usize DISTANT_LIGHT_COUNT = 4;
     // Forward control, deferred, deferred with its depth prepass, and (LUSL L5d wave 2) the deferred graph cooked from
     // the Slang originals of its lit and deferred recipes, which must draw the deferred profile's bytes. Sanitized
     // builds skip the last (SHOULD_DRAW_SLANG_ORIGINALS).
@@ -410,7 +415,8 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
         }
         for (usize lightingCase = 0; lightingCase < LIGHTING_CASE_COUNT; ++lightingCase)
         {
-            const bool hasEnvironmentMap = lightingCase + 1 == LIGHTING_CASE_COUNT;
+            const bool hasEnvironmentMap = lightingCase == ENVIRONMENT_MAP_CASE;
+            const bool hasOverflowSubset = lightingCase == OVERFLOW_SUBSET_CASE;
             inputs.Environment =
                 hasEnvironmentMap == true ? math::Vector3{16, 16, 16} : math::Vector3{.02F, .03F, .01F};
             inputs.EnvironmentWidth = hasEnvironmentMap == true ? 2 : 0;
@@ -419,7 +425,7 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
                 hasEnvironmentMap == true
                     ? BorrowedView<const math::Vector3>{environmentPixels.GetData(), environmentPixels.GetSize()}
                     : BorrowedView<const math::Vector3>{};
-            const bool areDirectional = lightingCase % 2 == 0;
+            const bool areDirectional = hasOverflowSubset == false && lightingCase % 2 == 0;
             // Compare the material paths with no inter-object occlusion in the directional cases.
             items[1].MeshToWorld.Translation.Z = areDirectional == true ? 0.0F : -0.1F;
             fixture.Cameras[0].OrthographicCamera = lightingCase >= 2;
@@ -435,6 +441,14 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
                     areDirectional == true ? renderer::LightKind::Directional : renderer::LightKind::Point;
                 lights[light].Position = {100 + static_cast<float32>(light), 0, 1};
                 lights[light].Range = 0.1F;
+                lights[light].ShouldCastRasterShadows = true;
+                if (hasOverflowSubset == true && light >= DISTANT_LIGHT_COUNT)
+                {
+                    lights[light].Kind = light % 2 == 0 ? renderer::LightKind::Point : renderer::LightKind::Spot;
+                    lights[light].Position = {0, 0, 1};
+                    lights[light].Range = 2;
+                    lights[light].ShouldCastRasterShadows = light + 1 == LIGHT_COUNT;
+                }
             }
             lights[LIGHT_COUNT - 1].Position = {0, 0, 1};
             lights[LIGHT_COUNT - 1].Range = 2;
@@ -443,7 +457,14 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
             const renderer::RenderGraphSceneResourceReport report = fixture.Graph.GetReport().Resources;
             CHECK(report.DroppedLights == 0);
             // MSVC C4389: compare the unsigned report field with unsigned operands.
-            CHECK(report.OverflowClusters == (areDirectional == true ? uint32{512} : uint32{0}));
+            if (hasOverflowSubset == true)
+            {
+                CHECK(report.OverflowClusters > 0);
+            }
+            else
+            {
+                CHECK(report.OverflowClusters == (areDirectional == true ? uint32{512} : uint32{0}));
+            }
             render();
             CHECK(fixture.Pixels[GetPixel(WIDTH / 2, HEIGHT / 2) + 2] > 10);
             const StaticArray<uint8, PIXEL_BYTES> clustered = fixture.Pixels;
@@ -1976,8 +1997,10 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         REQUIRE(update(SCENE_COUNT - 1) == rhi::RasterStatus::Ready);
         // Published faces wait for the first frame, which draws all five within its budgets.
         CHECK(fixture.Graph.GetReport().PendingMeshLightShadowFaces == 5);
+        CHECK(fixture.Graph.HasPendingShadowMaps() == true);
         render();
         CHECK(fixture.Graph.GetReport().PendingMeshLightShadowFaces == 0);
+        CHECK(fixture.Graph.HasPendingShadowMaps() == false);
         const uint8 litRed = fixture.Pixels[center];
         const uint8 litGreen = fixture.Pixels[center + 1];
         CHECK(litRed > 16);

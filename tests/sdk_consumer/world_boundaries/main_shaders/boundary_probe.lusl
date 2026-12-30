@@ -1,0 +1,78 @@
+#include "graph_resources.luslh"
+#include "scene_shader.luslh"
+
+// Compares the boundary rows of a World with the visibility of the same frame (issue 4217). The rows only describe
+// edges. What blocks a ray always comes from the scene.
+
+/// Distance from an edge to the points that test its two sides, in metres.
+static const float32 SIDE_OFFSET_WORLD = 1e-3;
+/// Half length of the ray that crosses the screen beside an edge, in metres.
+static const float32 CROSSING_WORLD = 0.01;
+/// Segment margin at both ends, in metres.
+static const float32 MARGIN_WORLD = 1e-4;
+
+/// Trace through the screen at a signed distance from the edge toward its covered side.
+SceneQuery TraceBesideEdge(in SceneContext scene, inout RayQueryContext queries, in KnifeEdgeData edge,
+                           in float32 offsetWorld)
+{
+    float32x3 normalWorld = normalize(cross(edge.DirectionWorld, edge.CoveredDirectionWorld));
+    Ray crossing = 0;
+    crossing.OriginWorld = edge.OriginWorld + offsetWorld * edge.CoveredDirectionWorld + CROSSING_WORLD * normalWorld;
+    crossing.DirectionWorld = -normalWorld;
+    crossing.MinDistanceWorld = 0.0;
+    crossing.MaxDistanceWorld = 2.0 * CROSSING_WORLD;
+    return TestRayVisibility(scene      = scene,
+                             queries   <=> queries,
+                             segment    = crossing,
+                             exclusions = MakeScenePrimitiveExclusions());
+}
+
+float32x3 CompareBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                            in CompareBoundariesResources resources)
+{
+    BoundaryProbeRecord record = 0;
+    const uint32 capacity = resources.Edges.GetCount();
+    const uint32 activeCount = resources.Edges.GetActiveCount();
+    record.Counts = uint32x4(activeCount, capacity, resources.Edges.GetByteSize() / capacity, 0);
+    if (launch.WorkItemIndex < capacity)
+    {
+        // Rows past the active count are loaded on purpose. Each of them must read zero.
+        KnifeEdgeData edge = resources.Edges.Load(launch.WorkItemIndex);
+        record.OriginAndCovered = uint32x4(asuint(edge.OriginWorld), 0);
+        record.DirectionAndOpen = uint32x4(asuint(edge.DirectionWorld), 0);
+        record.CoveredDirection = uint32x4(asuint(edge.CoveredDirectionWorld), 0);
+        if (launch.WorkItemIndex < activeCount)
+        {
+            record.OriginAndCovered.w = uint32(TraceBesideEdge(scene = scene, queries <=> queries, edge = edge, offsetWorld = SIDE_OFFSET_WORLD));
+            record.DirectionAndOpen.w = uint32(TraceBesideEdge(scene = scene, queries <=> queries, edge = edge, offsetWorld = -SIDE_OFFSET_WORLD));
+        }
+    }
+    SceneDetector detector;
+    if (TryGetSceneDetector(scene = scene, outDetector => detector) == true &&
+        launch.WorkItemIndex < GetSceneDetectorCellCount(detector))
+    {
+        SceneDetectorFootprint footprint = GetSceneDetectorCellFootprint(detector, launch.WorkItemIndex);
+        float32x3 offsetWorld = detector.LightWorld - footprint.CenterWorld;
+        Ray segment = 0;
+        segment.OriginWorld = footprint.CenterWorld;
+        segment.DirectionWorld = normalize(offsetWorld);
+        segment.MinDistanceWorld = MARGIN_WORLD;
+        segment.MaxDistanceWorld = length(offsetWorld) - MARGIN_WORLD;
+        record.OriginAndMinimumWorld = float32x4(segment.OriginWorld, segment.MinDistanceWorld);
+        record.DirectionAndMaximumWorld = float32x4(segment.DirectionWorld, segment.MaxDistanceWorld);
+        record.Counts.w = uint32(TestRayVisibility(scene      = scene,
+                                                   queries   <=> queries,
+                                                   segment    = segment,
+                                                   exclusions = MakeScenePrimitiveExclusions()));
+    }
+    resources.Probe.Store(launch.WorkItemIndex, record);
+    return float32x3(0.0);
+}
+
+/// The picture only shows that the comparison ran. The test reads the records.
+float32x3 DrawBoundaries(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
+                         in DrawBoundariesResources resources)
+{
+    BoundaryProbeRecord record = resources.Probe.Load(launch.PositionPixel.x);
+    return float32x3(float32(record.Counts.x) / float32(record.Counts.y));
+}

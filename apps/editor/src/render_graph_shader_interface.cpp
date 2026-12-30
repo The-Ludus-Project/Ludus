@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -127,6 +128,28 @@ constexpr foundation::int32 BLOCK_INDENT_SPACES = 4;
         }
     }
     return formatted.join(QLatin1Char('\n'));
+}
+
+/// Descriptions by function name from the scene interface's LUSL header. The generated Slang view has no comments. The
+/// header describes an overload set once, before its first declaration.
+[[nodiscard]] QHash<QString, QString> ReadFunctionDescriptions()
+{
+    QHash<QString, QString> descriptions;
+    QFile file(QStringLiteral(":/lusl-sdk/scene_shader.luslh"));
+    if (file.open(QIODevice::ReadOnly) == false)
+    {
+        return descriptions;
+    }
+    const QString header = QString::fromUtf8(file.readAll());
+    const QRegularExpression documented(QStringLiteral("((?:^ *///[^\\n]*\\n)+) *\\w+\\s+([A-Z]\\w*)\\("),
+                                        QRegularExpression::MultilineOption);
+    QRegularExpressionMatchIterator matches = documented.globalMatch(header);
+    while (matches.hasNext() == true)
+    {
+        const QRegularExpressionMatch match = matches.next();
+        descriptions.insert(match.captured(2), match.captured(1).remove(QStringLiteral("///")).simplified());
+    }
+    return descriptions;
 }
 
 QString GetStructDeclaration(const QString& source, QStringView name)
@@ -389,9 +412,16 @@ QString DescribeRayInterface(const QJsonObject& program,
     const QRegularExpression signatures(QStringLiteral("^(\\w+)[ \\n]([A-Z]\\w*(?:<[^>]+>)?\\([^)]*\\))(?=\\s*\\{)"),
                                         QRegularExpression::MultilineOption);
     QRegularExpressionMatchIterator signatureMatches = signatures.globalMatch(api);
+    QHash<QString, QString> descriptions = ReadFunctionDescriptions();
     while (signatureMatches.hasNext() == true)
     {
         const QRegularExpressionMatch match = signatureMatches.next();
+        const QString name = match.captured(2).section(QLatin1Char('('), 0, 0);
+        const QString description = descriptions.take(name);
+        if (description.isEmpty() == false)
+        {
+            functions.append(QStringLiteral("/// ") + description);
+        }
         functions.append(
             CollapseInlineDeclaration(match.captured(1) + QLatin1Char(' ') + match.captured(2) + QLatin1Char(';')));
     }

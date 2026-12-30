@@ -249,7 +249,13 @@ public:
     /// Record `platforms` as the saved project's targets and regenerate its CI workflow while it is still
     /// generated. Requires CanChangePlatforms; PlatformsChangeFinished reports the outcome.
     void ChangePlatforms(const QStringList& platforms);
-    void PackageRelease(const QString& profile, const QString& version, const QString& sdk);
+    /// Package the saved project. Without `sdk`, the project's Release engine is used, or this editor's when it is
+    /// already prepared. When neither exists, ReleaseEngineOffered follows and nothing has changed.
+    /// @param shouldPrepareEngine Build this editor's Release engine first when the project has none.
+    void PackageRelease(const QString& profile,
+                        const QString& version,
+                        const QString& sdk,
+                        bool shouldPrepareEngine = false);
     void Play();
     void BuildReload();
     void ReloadClearConfiguration(const QString& source);
@@ -327,6 +333,9 @@ Q_SIGNALS:
     /// A PinCi job finished. `text` is the tooling summary on success, including whether CI installs
     /// published SDKs or builds the SDK from source; on failure it is the reason.
     void CiPinFinished(bool isSuccessful, const QString& text);
+    /// A Package job stopped because no Release engine is ready. The window asks the user, then packages
+    /// `profile` and `version` again with shouldPrepareEngine.
+    void ReleaseEngineOffered(const QString& profile, const QString& version);
 
 private Q_SLOTS:
     void OnToolEvent(const ProtocolEvent& event);
@@ -370,6 +379,10 @@ private:
     foundation::uint64 mCiPinJob = 0;
     // The confirmed move followed a repair that failed on the project's pin check: repair again after it.
     bool mShouldRepairAfterCiPin = false;
+    // The running Package job's request, repeated when the user agrees to prepare its engine.
+    foundation::uint64 mPackageJob = 0;
+    QString mPackageProfile;
+    QString mPackageVersion;
     QString mPendingCiPinDetails;
     bool SetupCheckPending_ = false;
     PlaySnapshot PlayState_;

@@ -513,8 +513,9 @@ class NativePrerequisiteTests(unittest.TestCase):
         # them gave develop pull requests a key the batch on main never saved.
         native = (self.ROOT / ".github/actions/native-setup/action.yml").read_text()
         macos = (self.ROOT / ".github/actions/macos-setup/action.yml").read_text()
-        keys = re.findall(r"(?m)^        key: conan-[^\n]*$", native + macos)
-        self.assertEqual(len(keys), 3)
+        # native-setup names its key once; the writer and the read-only restore below both use it.
+        keys = re.findall(r"(?mi)^        key: conan-[^\n]*$", native + macos)
+        self.assertEqual(len(keys), 2)
         recipes = sorted(path.parent.name for path in (self.ROOT / "third_party").glob("*/conanfile.py"))
         self.assertIn("catch2", recipes)
         catch2 = (self.ROOT / "third_party/catch2/conanfile.py").read_text()
@@ -531,6 +532,8 @@ class NativePrerequisiteTests(unittest.TestCase):
         writer = native.split("    - name: Cache selected Conan packages\n", 1)[1].split("    - name:", 1)[0]
         reader = native.split("    - name: Restore selected Conan packages without saving\n", 1)[1]
         reader = reader.split("    - name:", 1)[0]
+        for step in (writer, reader):
+            self.assertIn("        key: ${{ steps.conan-key.outputs.key }}\n", step)
         self.assertNotIn("restore-keys", writer)
         self.assertIn("restore-keys: |\n          conan-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-\n",
                       reader)

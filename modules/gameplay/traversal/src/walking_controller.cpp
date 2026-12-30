@@ -4,6 +4,7 @@
 
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/sorted_map.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/physics/collision/queries.h>
@@ -288,6 +289,118 @@ WalkingController::StartStatus WalkingController::Cook(BorrowedView<const Static
     return StartStatus::Ready;
 }
 
+WalkingController::StartStatus
+WalkingController::ReplaceStaticGeometry(BorrowedView<const StaticColliderInstance> instances) noexcept
+{
+    const StartStatus staged = StageStaticGeometry(instances);
+    if (staged == StartStatus::Ready)
+    {
+        PublishStaticGeometry();
+    }
+    return staged;
+}
+
+WalkingController::StartStatus
+WalkingController::StageStaticGeometry(BorrowedView<const StaticColliderInstance> instances) noexcept
+{
+    if (mIsPlaced == false || instances.IsValid() == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.Group != 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+    }
+    for (const StaticColliderInstance& instance : instances)
+    {
+        if (instance.Group != 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+    }
+    WalkingController candidate;
+    const StartStatus built = candidate.build(instances);
+    if (built != StartStatus::Ready && built != StartStatus::NoGeometry)
+    {
+        return built;
+    }
+    if (candidate.castBody(mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions())).IsPenetrating == true ||
+        candidate.isInsideVoxelGrid(mCenterWorld) == true ||
+        candidate.castBody(mSpawnCenterWorld, {}, ComputeHalfExtent(mDimensions.Standing)).IsPenetrating == true ||
+        candidate.isInsideVoxelGrid(mSpawnCenterWorld) == true)
+    {
+        return StartStatus::SpawnObstructed;
+    }
+    // build always makes a permanent set, even when the last triangle was removed.
+    mStagedColliders = Move(candidate.mColliders);
+    return StartStatus::Ready;
+}
+
+void WalkingController::PublishStaticGeometry() noexcept
+{
+    if (mStagedColliders.IsEmpty() == true)
+    {
+        return;
+    }
+    mColliders = Move(mStagedColliders);
+    refreshLowestWorldY();
+    if (hasGeometry() == false)
+    {
+        mLowestWorldY = mCenterWorld.Y;
+    }
+    mIsGrounded = mVerticalSpeed <= 0 && cast(mCenterWorld, {0, -GROUND_SNAP_METRES, 0}).IsWalkable == true;
+}
+
+// An overlap cast alone cannot see a body entirely surrounded by filled cells. Across all sections of
+// each solid, the first crossing from an interior point faces away. Internal chunk faces are absent.
+bool WalkingController::isInsideVoxelGrid(math::Vector3d centerWorld) const noexcept
+{
+    const collision::RaycastInput ray
+    {
+        .OriginMesh = centerWorld,
+        .DirectionMesh = {0, 1, 0},
+        .MaxDistanceMeters = collision::MAX_QUERY_DISTANCE_METERS,
+    };
+    using Crossings = SortedMap<uint32, collision::RaycastResult>;
+    Crossings crossings;
+    for (const ColliderSet& set : mColliders)
+    {
+        if (set.VoxelGrid == 0)
+        {
+            continue;
+        }
+        collision::RaycastResult* closestOrNull = crossings.TryAddInPlace(set.VoxelGrid).Value;
+        if (closestOrNull == nullptr)
+        {
+            return true;
+        }
+        for (const collision::TriangleMesh* mesh : {&set.Support, &set.Obstacle})
+        {
+            collision::RaycastResult hit;
+            if (mesh->IsCooked() == true && mesh->RaycastClosest(ray, hit) != collision::Status::Success)
+            {
+                return true;
+            }
+            if (hit.HasHit == true &&
+                (closestOrNull->HasHit == false || hit.DistanceMeters < closestOrNull->DistanceMeters))
+            {
+                *closestOrNull = hit;
+            }
+        }
+    }
+    for (const Crossings::Entry& crossing : crossings)
+    {
+        if (crossing.Value.HasHit == true && crossing.Value.IsFrontFace == false)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld) noexcept
 {
     if (hasGeometry() == false)
@@ -303,7 +416,8 @@ WalkingController::StartStatus WalkingController::Place(math::Vector3d eyeWorld)
     {
         return StartStatus::SpawnOutOfRange;
     }
-    if (castBody(centerWorld, {}, ComputeHalfExtent(mDimensions.Standing)).IsPenetrating == true)
+    if (castBody(centerWorld, {}, ComputeHalfExtent(mDimensions.Standing)).IsPenetrating == true ||
+        isInsideVoxelGrid(centerWorld) == true)
     {
         return StartStatus::SpawnObstructed;
     }
@@ -375,6 +489,14 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
             return StartStatus::GeometryTooLarge;
         }
         triangleCount += count / TRIANGLE_CORNER_COUNT;
+        if (instance.VoxelGrid != 0)
+        {
+            if (instance.Group != 0)
+            {
+                return StartStatus::GeometryUnavailable;
+            }
+            continue;
+        }
         bool isKnownGroup = false;
         for (const ColliderSet& set : mColliders)
         {
@@ -402,6 +524,24 @@ WalkingController::StartStatus WalkingController::build(BorrowedView<const Stati
             return cooked;
         }
     }
+    for (const StaticColliderInstance& instance : instances)
+    {
+        if (instance.VoxelGrid == 0)
+        {
+            continue;
+        }
+        ColliderSet section;
+        section.VoxelGrid = instance.VoxelGrid;
+        const StartStatus cooked = cookSet({&instance, 1}, section);
+        if (cooked != StartStatus::Ready)
+        {
+            return cooked;
+        }
+        if (mColliders.TryAdd(Move(section)) == false)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+    }
     refreshLowestWorldY();
     return StartStatus::Ready;
 }
@@ -413,7 +553,7 @@ WalkingController::StartStatus WalkingController::cookSet(BorrowedView<const Sta
     usize vertexCount = 0;
     for (const StaticColliderInstance& instance : instances)
     {
-        if (instance.Group != inoutSet.Group)
+        if (instance.Group != inoutSet.Group || instance.VoxelGrid != inoutSet.VoxelGrid)
         {
             continue;
         }
@@ -443,7 +583,7 @@ WalkingController::StartStatus WalkingController::cookSet(BorrowedView<const Sta
     usize obstacleBegin = indices.GetSize();
     for (const StaticColliderInstance& instance : instances)
     {
-        if (instance.Group != inoutSet.Group)
+        if (instance.Group != inoutSet.Group || instance.VoxelGrid != inoutSet.VoxelGrid)
         {
             continue;
         }
@@ -457,11 +597,15 @@ WalkingController::StartStatus WalkingController::cookSet(BorrowedView<const Sta
                 return StartStatus::GeometryUnavailable;
             }
         }
+        const math::Affine3& transform = instance.MeshToWorld;
+        const bool isReflected =
+            instance.VoxelGrid != 0 &&
+            math::Dot(math::Cross(transform.Columns[0], transform.Columns[1]), transform.Columns[2]) < 0;
         for (usize index = 0; index < meshIndices.GetSize(); index += TRIANGLE_CORNER_COUNT)
         {
             const uint32 first = meshIndices[index];
-            const uint32 second = meshIndices[index + 1];
-            const uint32 third = meshIndices[index + 2];
+            const uint32 second = meshIndices[index + (isReflected == true ? 2 : 1)];
+            const uint32 third = meshIndices[index + (isReflected == true ? 1 : 2)];
             if (first >= positionsMesh.GetSize() || second >= positionsMesh.GetSize() ||
                 third >= positionsMesh.GetSize())
             {
@@ -715,6 +859,108 @@ bool WalkingController::SetGroupPose(uint32 group, const ColliderGroupPose& pose
         return true;
     }
     return false;
+}
+
+WalkingController::StartStatus
+WalkingController::ReplaceGroups(BorrowedView<const uint32> groups,
+                                 BorrowedView<const StaticColliderInstance> instances) noexcept
+{
+    // Groups remain after a replacement empties them, so a World that lost its last surface accepts new ones.
+    if (mColliders.IsEmpty() == true)
+    {
+        return StartStatus::NoGeometry;
+    }
+    if (groups.IsValid() == false || instances.IsValid() == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
+    for (const StaticColliderInstance& instance : instances)
+    {
+        bool isListed = false;
+        for (const uint32 group : groups)
+        {
+            isListed = isListed == true || group == instance.Group;
+        }
+        if (isListed == false || instance.PositionsMesh.IsValid() == false ||
+            instance.TriangleIndices.IsValid() == false ||
+            instance.TriangleIndices.GetSize() % TRIANGLE_CORNER_COUNT != 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+    }
+    Array<ColliderSet> candidates;
+    if (candidates.TryResize(groups.GetSize()) == false ||
+        mColliders.TryEnsureCapacity(mColliders.GetSize() + groups.GetSize()) == false)
+    {
+        return StartStatus::GeometryUnavailable;
+    }
+    for (usize index = 0; index < groups.GetSize(); ++index)
+    {
+        ColliderSet& candidate = candidates[index];
+        if (groups[index] == 0)
+        {
+            return StartStatus::GeometryUnavailable;
+        }
+        candidate.Group = groups[index];
+        const ColliderSet* currentOrNull = findGroupOrNull(groups[index]);
+        if (currentOrNull != nullptr)
+        {
+            candidate.Pose = currentOrNull->Pose;
+            candidate.InverseRotation = currentOrNull->InverseRotation;
+            candidate.IsEnabled = currentOrNull->IsEnabled;
+            candidate.HasNonIdentityPose = currentOrNull->HasNonIdentityPose;
+            candidate.HasRotation = currentOrNull->HasRotation;
+        }
+        const StartStatus cooked = cookSet(instances, candidate);
+        if (cooked != StartStatus::Ready)
+        {
+            return cooked;
+        }
+        if (mIsPlaced == true && candidate.IsEnabled == true)
+        {
+            Hit support;
+            Hit obstacle;
+            castSet(candidate, mCenterWorld, {}, ComputeHalfExtent(getBodyDimensions()), support, obstacle);
+            if (support.IsPenetrating == true || obstacle.IsPenetrating == true)
+            {
+                return StartStatus::BodyObstructed;
+            }
+        }
+    }
+    for (ColliderSet& candidate : candidates)
+    {
+        ColliderSet* currentOrNull = nullptr;
+        for (ColliderSet& set : mColliders)
+        {
+            currentOrNull = set.Group == candidate.Group ? &set : currentOrNull;
+        }
+        if (currentOrNull != nullptr)
+        {
+            *currentOrNull = Move(candidate);
+        }
+        else
+        {
+            // Capacity was reserved for every listed group, so this never allocates.
+            [[maybe_unused]] const bool isAdded = mColliders.TryAdd(Move(candidate));
+            LUDUS_ASSERT(isAdded == true);
+        }
+    }
+    const float64 previousLowestWorldY = mLowestWorldY;
+    refreshLowestWorldY();
+    mLowestWorldY = math::Min(previousLowestWorldY, mLowestWorldY);
+    return StartStatus::Ready;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a box is a center and half its size.
+bool WalkingController::GetBodyBox(math::Vector3d& outCenterWorld, math::Vector3d& outHalfExtentsMetres) const noexcept
+{
+    if (mIsPlaced == false)
+    {
+        return false;
+    }
+    outCenterWorld = mCenterWorld;
+    outHalfExtentsMetres = ComputeHalfExtent(getBodyDimensions());
+    return true;
 }
 
 WalkingController::Hit WalkingController::chooseNearest(const Hit& first, const Hit& second) noexcept

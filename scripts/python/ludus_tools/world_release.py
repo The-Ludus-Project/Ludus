@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import shutil
 import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from . import behavior_cook, world_graph_tools
@@ -36,6 +38,9 @@ MAX_PLAY_START_BYTES = 16 * 1024
 MAX_WORLD_PATH_BYTES = 4096
 MAX_SPAWN_BYTES = 128
 MAX_SNAPSHOT_HEADER_BYTES = 8 * 1024 * 1024
+# The same namespace as a project's own native release target (release_template.py).
+IDENTIFIER_NAMESPACE = "org.ludus.game"
+IDENTIFIER_DIGEST_CHARACTERS = 8
 
 
 def profile_for_host() -> tuple[ReleaseProfile, str]:
@@ -47,6 +52,32 @@ def profile_for_host() -> tuple[ReleaseProfile, str]:
     platform = "macos-arm64" if target_for_profile(preset) == "arm64-apple-darwin" else "macos-x64"
     profile = ReleaseProfile(platform, "release", EXECUTABLE, "", ENTRY_POINT, preset)
     return profile, sha256(canonical({"profile": PROFILE, "targetPlatform": platform, "schemaVersion": 1}))
+
+
+def bundle_identifier(name: str) -> str:
+    """Return the macOS bundle identifier for the project called name.
+
+    macOS keeps an app's preferences under this identifier, so two games must not share one. It accepts ASCII
+    letters, digits, hyphens and periods and ignores case. A name that needs any change to fit carries a
+    digest of the original, which keeps "Room 1" and "Room-1" apart.
+    """
+    readable = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if readable != name:
+        digest = sha256(name.encode("utf-8"))[:IDENTIFIER_DIGEST_CHARACTERS]
+        readable = f"{readable}-{digest}" if readable else f"game-{digest}"
+    return f"{IDENTIFIER_NAMESPACE}.{readable}"
+
+
+def application_info(name: str) -> dict[str, str]:
+    """Return the packaged app's Info.plist, which presents the project rather than Ludus."""
+    return {
+        "CFBundleName": name,
+        "CFBundleDisplayName": name,
+        "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIdentifier": bundle_identifier(name),
+        "CFBundlePackageType": "APPL",
+        "LSMinimumSystemVersion": "14.0",
+    }
 
 
 def _require_regular(root: Path, relative: str, recovery: str) -> Path:
@@ -194,6 +225,8 @@ def package_bound_graph(*, root: Path, start: SavedStart, payload: Path, scratch
              "SDK's player only draws Engine Raster. Select an SDK with PlayableWorldBoundGraphs, or bind Engine "
              "Raster as the Starting World's default.", "SdkIncompatible")
     output = scratch / "bound-graphs"
+    if root_compiler is None:
+        root_compiler = partial(bound.compile_root, runtime_profile=BOUND_GRAPH_PROFILE)
     try:
         result = bound.cook(project=root, output=output, worlds=(world,), graph=resolved["graph"],
                             configuration=resolved["configuration"], profile=BOUND_GRAPH_PROFILE,
@@ -265,7 +298,9 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution, graph_tools,
     if editor is None or not editor.is_absolute() or not editor.is_file() or not os.access(editor, os.X_OK):
         fail("Open Release in an installed Ludus Editor, or pass its absolute executable path with --editor.", "MissingTools")
     if SDK_FEATURE not in resolution.identity.features:
-        fail("Select a macOS Release SDK that includes the built-in Raster World player.", "SdkIncompatible")
+        fail("The selected Release SDK has no built-in Raster World player. Select one that includes it, or run 'ludus "
+             "project repair <project> --tools <Ludus checkout> --profile macos-clang-release' to prepare one.",
+             "SdkIncompatible")
     share = resolution.prefix / "share/Ludus"
     player = share / "players" / EXECUTABLE
     if not player.is_file() or not os.access(player, os.X_OK):
@@ -306,14 +341,7 @@ def prepare_payload(*, editor: Path | None, root: Path, resolution, graph_tools,
     shutil.copy2(player, entry)
     copy_player_frameworks(resolution.prefix, payload, runner, env)
     (payload / SPAWN).write_bytes(start.spawn.encode("utf-8"))
-    (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps({
-        "CFBundleName": name,
-        "CFBundleDisplayName": name,
-        "CFBundleExecutable": EXECUTABLE,
-        "CFBundleIdentifier": "org.ludus.playable-world",
-        "CFBundlePackageType": "APPL",
-        "LSMinimumSystemVersion": "14.0",
-    }))
+    (payload / APP / "Contents/Info.plist").write_bytes(plistlib.dumps(application_info(name)))
     shutil.copytree(share / "licenses", payload / "licenses/Ludus")
     notice = root / "NOTICE.txt"
     if notice.is_file() and notice.resolve() == notice and notice.stat().st_size != 0:

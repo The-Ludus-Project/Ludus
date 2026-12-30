@@ -339,9 +339,15 @@ def export_target(manifest, output, source, *, helper, compiler, context=None, r
     finally:
         shutil.rmtree(work, ignore_errors=True)
     snapshot.verify()
+    # Thanks to Tim Jones, "Introducing Shader Playground", Permalinks
+    # https://timjones.io/blog/archive/2018/05/19/introducing-shader-playground#permalinks
+    # Preserve the selection and settings locally. A header can disappear from the
+    # line map, and the displayed assembly is separate from the binary being identified.
     payload = {'version': 1, 'contexts': candidates, 'context': selected, 'stage': program['stage'],
                'target': target, 'profiles': profiles, 'entry': result.get('entry', ''),
                'manifest': Path(manifest).resolve().relative_to(snapshot.root).as_posix(),
+               'source': source, 'source_sha256': build.digest(snapshot.files[source]),
+               'artifact_sha256': result['sha256'], 'compiler_options': result.get('compiler_options'),
                'text': text, 'files': files, 'lines': lines}
     if target == 'metal' and is_lusl and not program.get('shader_debug'):
         payload['line_mapping_note'] = LUSL_METAL_MAPPING_NOTE

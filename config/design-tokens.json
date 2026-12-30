@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Single source of Ludus colour and spacing tokens. Read by the Qt editor (generated header at configure time), the init window (scripts/python/init_theme.py) and the browser editor (generated block in apps/editor/browser/editor.css; refresh it with scripts/python/design_tokens.py --write). Every pair in `contrast` is checked in both appearances by the editor tests and scripts/python/test_design_tokens.py. The `highContrast` colours replace the listed tokens when the system asks for more contrast (or LUDUS_HIGH_CONTRAST=1); each pair also holds its `highContrastMinimum` there. Every colour is in at least one pair or names why it is exempt in `contrastExempt` (decorative or inactive only); scripts/python/design_tokens.py rejects the file otherwise. `size` holds fixed control sizes in logical pixels. `type` holds font-size multipliers of the system font.",
+  "description": "Single source of Ludus colour and spacing tokens. Read by the Qt editor (generated header at configure time), the init window (scripts/python/init_theme.py), the browser editor and the wiki (generated blocks in apps/editor/browser/editor.css and docs/wiki/assets/wiki.css; refresh them with scripts/python/design_tokens.py --write). Every pair in `contrast` is checked in both appearances by the editor tests and scripts/python/test_design_tokens.py. The `highContrast` colours replace the listed tokens when the system asks for more contrast (or LUDUS_HIGH_CONTRAST=1); each pair also holds its `highContrastMinimum` there. Every colour is in at least one pair or names why it is exempt in `contrastExempt` (decorative or inactive only); scripts/python/design_tokens.py rejects the file otherwise. `size` holds fixed control sizes in logical pixels. `type` holds font-size multipliers of the system font.",
   "colours": {
     "surface.workspace": {
       "dark": "#15191e",
@@ -111,7 +111,7 @@
     "accent.primaryActive": {
       "dark": "#6fd8cd",
       "light": "#0f5f58",
-      "use": "Primary action while hovered or pressed"
+      "use": "Primary action, selected segment and lit switch while pressed"
     },
     "accent.onPrimary": {
       "dark": "#15191e",
@@ -419,7 +419,7 @@
       "graph.rayTracing": "#3a3a8c",
       "surface.input": "#000000",
       "surface.hover": "#26323a",
-      "surface.pressed": "#1c262c",
+      "surface.pressed": "#33424c",
       "scroll.thumb": "#9fb0b5",
       "scroll.thumbActive": "#d3dfe2"
     },
@@ -916,6 +916,13 @@
       "label": "Focus ring on a hovered surface",
       "foreground": "accent.primary",
       "background": "surface.hover",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Focus ring and checked edge on a pressed surface",
+      "foreground": "accent.primary",
+      "background": "surface.pressed",
       "minimum": 3,
       "highContrastMinimum": 4.5
     },

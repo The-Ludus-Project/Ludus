@@ -337,7 +337,8 @@ Status LoadFont(FontSystem* system, std::span<const uint8> bytes, uint32 faceInd
         return Status::InvalidArgument;
     }
     *outFont = FontId{};
-    if (system == nullptr || bytes.empty())
+    // FreeType's index is signed; on targets with a 32-bit long the top bit would ask it to probe the file instead.
+    if (system == nullptr || bytes.empty() || faceIndex > MAX_FACE_INDEX)
     {
         return Status::InvalidArgument;
     }

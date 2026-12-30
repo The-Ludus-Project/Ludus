@@ -97,8 +97,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Full history and tags: the release notes list changes since the previous published SDK.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:

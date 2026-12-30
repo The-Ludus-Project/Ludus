@@ -29,6 +29,8 @@
 #    include <emscripten.h>
 #    include <ludus/foundation/base/pointer.hpp>
 #    include <ludus/platform/base/window.h>
+#else
+#    include "foliage_player.h"
 #endif
 
 namespace
@@ -75,6 +77,7 @@ enum class Failure : uint8
     Record,
     Readback,
     Image,
+    Foliage,
 };
 
 struct MaterialTexture final
@@ -745,6 +748,13 @@ void Advance() noexcept
         ++gCase;
         if (gCase == CASE_COUNT)
         {
+#if !defined(LUDUS_PLATFORM_WEB)
+            if (ludus::gameplay::foliage::sample::TryPlayBorder(gDevice, gSurface) == false)
+            {
+                Stop(Failure::Foliage);
+                return;
+            }
+#endif
             Stop(Failure::None);
             return;
         }

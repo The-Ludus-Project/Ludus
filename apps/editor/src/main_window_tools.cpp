@@ -21,12 +21,15 @@
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_canvas.h"
+#include "internal/render_graph_defaults.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_job.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
 #include "internal/startup_sound.h"
 #include "internal/state_view.h"
+#include "internal/theme_preferences.h"
+#include "internal/workspace_style.h"
 #include "internal/world_coverage.h"
 #include "internal/world_data_document.h"
 #include "internal/world_workspace.h"
@@ -512,9 +515,11 @@ void MainWindow::updateContextStrip()
                           mDocuments->GetSplitOrientation() == Qt::Horizontal;
     Renderer_->SetRenderingWorkspaceVisible(isRenderingWorkspaceVisible());
     World_->SetChromeVisible(mIsViewportFocused == false && isPaired == false);
-    // The render-graph group stays in place whichever document is active, so switching tabs never reflows the
-    // toolbar row; only Focus Viewport hides it, with every other toolbar.
-    const bool shouldShow = mIsViewportFocused == false;
+    // Keep cancellation reachable even after the author switches away from the graph.
+    const bool shouldShow =
+        mIsViewportFocused == false && (mPinGraphToolbarAction->isChecked() == true || isCodeCurrent == true ||
+                                        mDocuments->IsDocumentCurrent(Renderer_) == true ||
+                                        Renderer_->IsJobActive() == true || Renderer_->IsBuildPending() == true);
     if (mRenderGraphToolbar->isHidden() == shouldShow)
     {
         mRenderGraphToolbar->setVisible(shouldShow);
@@ -523,8 +528,7 @@ void MainWindow::updateContextStrip()
 
 void MainWindow::renderDocumentTitles()
 {
-    // Tabs show the document's file, and a dot in place of the close cross while it has unsaved changes, like VS
-    // Code; the title itself stays the file name so it does not shift as edits come and go.
+    // The unsaved dot is independent of the title so tabs do not shift as edits come and go.
     const auto title = [](const QString& name, const QString& path) {
         const QString file = QFileInfo(path).fileName();
         return file.isEmpty() == true ? name : file;
@@ -535,9 +539,12 @@ void MainWindow::renderDocumentTitles()
     };
     const RenderGraphDocument& graph = Renderer_->GetDocument();
     render(World_, title(QStringLiteral("World"), World_->Path()), World_->Dirty());
-    render(Renderer_,
-           title(QStringLiteral("Render Graph"), graph.IsLoaded() == true ? graph.GetRootGraph() : QString()),
-           Renderer_->IsDirty());
+    const QString graphPath = Renderer_->GetProjectRootGraphPath();
+    const QString graphTitle = graphPath.isEmpty() == false
+                                   ? GetProjectGraphLabel(graphPath)
+                                   : title(QStringLiteral("Render Graph"), graph.GetRootGraph());
+    mDocuments->SetDocumentTitle(Renderer_, graphTitle, graphPath);
+    mDocuments->SetDocumentModified(Renderer_, Renderer_->IsDirty());
     render(Scripts_, QStringLiteral("Scripts"), Scripts_->Dirty());
     render(ProjectSettings_,
            QStringLiteral("Project Settings"),
@@ -571,6 +578,8 @@ void MainWindow::showOptions()
 {
     OptionsDialog* dialog = new OptionsDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->SetAppearance(GetSavedThemePreferences());
+    dialog->SetKeymapProfile(mKeymap.GetActiveProfile());
     dialog->SetBuildSettings(Renderer_->GetBuildSettings());
     dialog->SetResolvedBuildTools(Renderer_->GetResolvedSdk(), Renderer_->GetResolvedBuildTools());
     dialog->SetPlaysStartupSound(ReadStartupSoundSetting(QSettings()));
@@ -578,6 +587,18 @@ void MainWindow::showOptions()
     // dialog is open discards them.
     const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
     connect(dialog, &QDialog::accepted, this, [this, dialog, epoch]() {
+        const ThemePreferences before = GetSavedThemePreferences();
+        const ThemePreferences after = dialog->GetAppearance();
+        if (after.IsHighContrast != before.IsHighContrast || after.IsReducedMotion != before.IsReducedMotion)
+        {
+            SaveThemePreferences(after);
+            UpdateWorkspaceStyle(this);
+        }
+        if (dialog->GetKeymapProfile() != mKeymap.GetActiveProfile())
+        {
+            mKeymap.SetActiveProfile(dialog->GetKeymapProfile());
+            applyKeymap();
+        }
 #if !defined(Q_OS_WASM)
         // The startup sound is an editor-wide preference, kept whatever project is open.
         QSettings settings;

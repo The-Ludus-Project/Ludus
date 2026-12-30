@@ -253,7 +253,7 @@ TEST_CASE("Strict source reading rejects malformed and conflicting content", "[s
     }
     SECTION("unknown version")
     {
-        REQUIRE(ReadText(Replace(FIXTURE, {"\"version\": 1", "\"version\": 3"}), error) ==
+        REQUIRE(ReadText(Replace(FIXTURE, {"\"version\": 1", "\"version\": 4"}), error) ==
                 SequenceContentStatus::UnsupportedVersion);
     }
     SECTION("unknown channel")

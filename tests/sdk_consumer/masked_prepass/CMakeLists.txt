@@ -12,8 +12,9 @@ target_compile_options(ludus_sdk_masked_prepass PRIVATE -Wall -Wextra -Wpedantic
 ludus_compile_renderer_shaders(TARGET ludus_sdk_masked_prepass SHADERS renderer_composite)
 cmake_path(GET Ludus_SDK_MANIFEST PARENT_PATH sdk_data_directory)
 set(staged "${CMAKE_CURRENT_BINARY_DIR}/default")
-foreach(file main.lurender.json rasterize.lurender.json main.lushader.json
+set(default_files main.lurender.json rasterize.lurender.json main.lushader.json
         main_shaders/geometry.lusl main_shaders/color.lusl main_shaders/depth.lusl main_shaders/lighting.lusl)
+foreach(file IN LISTS default_files)
     configure_file("${sdk_data_directory}/render-graphs/default/${file}" "${staged}/${file}" COPYONLY)
 endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../renderer/linear_graph.cmake")
@@ -28,14 +29,18 @@ if(LUDUS_BUILD_SDK_EXPOSURE_CAPTURE AND (APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Li
     set(LUDUS_SDK_CAPTURE_LIGHTING_SOURCE "" CACHE FILEPATH "Authored resolve for the standalone shader revision trial")
     foreach(variant ExposureLow ExposureHigh)
         set(exposure_graph "${CMAKE_CURRENT_BINARY_DIR}/${variant}")
-        foreach(file main.lurender.json rasterize.lurender.json main.lushader.json
-                main_shaders/geometry.slang main_shaders/color.slang main_shaders/depth.slang main_shaders/lighting.slang)
+        foreach(file IN LISTS default_files)
             configure_file("${sdk_data_directory}/render-graphs/default/${file}" "${exposure_graph}/${file}" COPYONLY)
         endforeach()
-        file(APPEND "${exposure_graph}/main_shaders/geometry.slang" "\n// synthetic-g5-shader-comment-marker\n")
+        file(APPEND "${exposure_graph}/main_shaders/geometry.lusl" "\n// synthetic-g5-shader-comment-marker\n")
         if(variant STREQUAL "ExposureLow")
             set(exposure 1)
             if(LUDUS_SDK_CAPTURE_LIGHTING_SOURCE)
+                # Only the edited resolve is authored in Slang. Keep the installed LUSL inputs for the other stages.
+                set(manifest "${exposure_graph}/main.lushader.json")
+                file(READ "${manifest}" programs)
+                string(REPLACE "main_shaders/lighting.lusl" "main_shaders/lighting.slang" programs "${programs}")
+                file(WRITE "${manifest}" "${programs}")
                 configure_file("${LUDUS_SDK_CAPTURE_LIGHTING_SOURCE}" "${exposure_graph}/main_shaders/lighting.slang" COPYONLY)
             endif()
         else()

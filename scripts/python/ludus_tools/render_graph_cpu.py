@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 
+from . import render_graph as graph
 from . import render_graph_buffers as buffers
 from . import render_graph_build as build
 from . import render_graph_language as language
@@ -76,6 +77,7 @@ LAYOUT_FILE_NAME = 'layout.bin'
 KERNEL_PRELUDE_NAME = 'cpu_kernel_prelude.h'
 
 CPU_TARGET = 'cpu'
+CPU_STAGE_TARGET = 'cpu-stages'
 CPU_PACKAGE_KIND = 'CpuArtifactPackage'
 CPU_FORMAT_NAME = 'shader-sharedlib'
 DEFAULT_FP_MODE = 'precise'
@@ -211,6 +213,9 @@ _FUNCTION_HEAD = re.compile(
 _STRUCT_HEAD = re.compile(r'\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^{]+)?\{')
 _CONST_DECL = re.compile(
     r'(?:^|[;\n}])\s*(?:static\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);')
+# A scene kernel includes each authored source in its own namespace and calls its functions by qualified name.
+_AUTHORED_CALLBACK = re.compile(r'\bGraphSource[0-9]+::([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+_LINE_DIRECTIVE = re.compile(r'#line ([0-9]+) "([^"]+)"')
 _CONTROL_KEYWORDS = frozenset(('if', 'for', 'while', 'switch', 'else', 'do', 'return', 'struct', 'class', 'namespace', 'cbuffer'))
 _NON_CODE_FILES = ('.json', '.h')
 
@@ -432,6 +437,19 @@ def _collect_global_storage(closure, snapshot):
     return storage
 
 
+def _map_lowered_finding(finding, snapshot):
+    """Name the authored file and line of a finding in Slang that luslc lowered, from its #line directives."""
+    if not finding['source'].endswith('.lusl.slang'):
+        return finding
+    lines = snapshot.files[finding['source']].decode('utf-8').split('\n')
+    for index in range(finding['line'] - 2, -1, -1):
+        directive = _LINE_DIRECTIVE.match(lines[index])
+        if directive is not None:
+            # The directive numbers the line after it.
+            return {**finding, 'source': directive[2], 'line': int(directive[1]) + finding['line'] - index - 2}
+    return finding
+
+
 def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     """Derive semantic feature requirements by walking only definitions reachable from entry_names."""
     functions, structs, constants = _extract_definitions(closure, snapshot)
@@ -487,9 +505,11 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         for source, line, body in functions[current]:
             check_snippet(source, line, body)
 
-    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated), scan only the
-    # entry file itself for explicit requirement tokens while ignoring comments and strings.
-    if not visited_functions and entry_names:
+    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated, or defined by a scene
+    # kernel's generated wrapper), scan only the files that name it for explicit requirement tokens while
+    # ignoring comments and strings.
+    unresolved = [name for name in entry_names if name not in functions]
+    if unresolved:
         for relative in closure:
             if relative.endswith(_NON_CODE_FILES):
                 continue
@@ -500,7 +520,7 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                 text = _strip_comments_and_strings(raw.decode('utf-8'))
             except UnicodeError:
                 continue
-            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in entry_names):
+            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in unresolved):
                 reachable_storage.update({name: value for name, value in global_storage.items() if value[2] == relative})
                 for feature, pattern in (
                     ('float64', _FLOAT64_TOKEN),
@@ -533,14 +553,15 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         'storage_atomics': bool(findings['storage_atomics']),
         'group_atomics': bool(findings['group_atomics']),
         'derivatives': bool(findings['derivatives']),
-        'evidence': {key: value[0] for key, value in findings.items() if value},
+        'evidence': {key: _map_lowered_finding(value[0], snapshot) for key, value in findings.items() if value},
     }
 
 
 def _program_entry_names(program):
     if 'ray_wrapper' in program:
-        names = ['EvaluateGraphRay', 'rgEntry', program['function']]
-        return names
+        # Only the generated wrapper calls the authored callbacks, and it is not part of the captured closure.
+        callbacks = sorted(set(_AUTHORED_CALLBACK.findall(program['ray_wrapper'])))
+        return ['EvaluateGraphRay', 'rgEntry', program['function'], *callbacks]
     if 'forward_wrapper' in program:
         return ['rgEntry', program['function']]
     return [program['function']]
@@ -629,10 +650,13 @@ def describe_ray_pass(plan, operation, technique, programs, ray_profiles):
     }
 
 
-def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=()):
+def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, host, settings=(), ray_profiles=(),
+                 stage_nodes=None):
     """Derive requirements, source mappings and whole-plan admission against one CPU profile.
 
     Validates every reachable pass and program before any compilation or dispatch.
+    A stage-only build checks just the requested shader nodes against the original linked configuration.
+    Resource limits for such a build belong to per-pass eligibility at the requested view size.
     Never modifies the plan, never falls back to another device or lower precision,
     and collects all violations into the returned report. ray_profiles, the linked ray kernels
     from prepare_sources, adds the kernel, callback program and traversal of each portable ray pass.
@@ -655,7 +679,7 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
     settings_digest = build.identity(list(settings))
 
     # Resource-level limits checked against the single CPU profile.
-    resources = plan.get('resources', {})
+    resources = plan.get('resources', {}) if stage_nodes is None else {}
     for resource_name, resource in sorted(resources.items()):
         kind = resource.get('type', '')
         owner_pass = next((operation for operation in plan['passes']
@@ -665,7 +689,13 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
         if kind == 'Buffer':
             byte_capacity = resource.get('width', 0)
             if 'stride' in resource and 'count' in resource:
-                byte_capacity = max(byte_capacity, resource['stride'] * resource['count'])
+                if resource['count'] == 'ColorTarget':
+                    owner_pass = next((operation for operation in plan['passes']
+                                       if any(use['resource'] == resource_name
+                                              for use in operation.get('buffers', {}).values())), None)
+                    if owner_pass is None:
+                        continue
+                byte_capacity = max(byte_capacity, graph.resolve_structured_buffer_bytes(resources, owner_pass, resource))
             if byte_capacity > host['max_storage_bytes']:
                 violations.append(_make_violation(
                     configuration, node_id, source, 'resource_limit.max_storage_bytes',
@@ -683,6 +713,8 @@ def analyze_plan(plan, programs, techniques, schemas, closures, snapshot, *, hos
 
     for operation in plan['passes']:
         node_id = operation['id']
+        if stage_nodes is not None and node_id not in stage_nodes:
+            continue
         kind = operation['kind']
         source = operation.get('source', plan.get('asset', configuration))
         technique_id = operation.get('technique')
@@ -1380,12 +1412,22 @@ def _cpu_tool_identity(helper, compiler, *, luslc=None, hash_file=build.file_has
     return hashes, paths
 
 
-def _prelude_arguments(prelude, host):
-    """Return slangc arguments that force-include the checked prelude in the downstream C++ compiler."""
-    if host['os'] == 'windows':
-        return ['-Xvisualstudio', f'/FI{prelude}']
-    # Slang passes these options to whichever GCC or Clang driver it selects.
-    return ['-Xgenericcpp', '-include', '-Xgenericcpp', str(prelude)]
+def _include_prelude(code, prelude, *, phased):
+    """Include the checked prelude before Slang's generated C++.
+
+    An include works for every downstream compiler. slangc puts its Visual Studio options after `/link`, where
+    cl.exe does not see them, so `/FI` and `/D` would have no effect.
+    """
+    define = '#define LUDUS_CPU_PHASED\n' if phased else ''
+    return f'{define}#include "{Path(prelude).resolve().as_posix()}"\n{code}'
+
+
+def _downstream_environment(host, *, phased):
+    """Return the environment for slangc, with coroutines enabled for a synchronizing kernel on Windows."""
+    if host['os'] != 'windows' or not phased:
+        return None
+    # slangc fixes /std:c++17 for Visual Studio. cl.exe reads further options from CL, before its command line.
+    return {**os.environ, 'CL': f"/await:strict {os.environ.get('CL', '')}".strip()}
 
 
 def _read_driver_identity(executable):
@@ -1584,10 +1626,11 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     reflection_path = output_dir / 'reflection.json'
     depfile_path = output_dir / 'stage.d'
 
-    def compile_stage(command):
+    def compile_stage(command, environment=None):
         build.checkpoint(cancel)
         try:
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS,
+                                       check=False, env=environment)
         except (OSError, subprocess.TimeoutExpired) as error:
             _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
         if completed.returncode != 0:
@@ -1614,24 +1657,21 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
                      'does not evaluate; use SampleLevel or select a GPU target',
                      location={'source': _program_source_label(program)})
     code, phased = _lower_cpu_group(emitted, entry, workgroup_size, program['id'], host)
-    cpp_path.write_text(_adapt_cpu_range(code, entry, program['id']), encoding='utf-8')
-    flags = _prelude_arguments(prelude, host)
-    if phased:
-        if host['os'] == 'windows':
-            flags += ['-Xvisualstudio', '/std:c++20', '-Xvisualstudio', '/DLUDUS_CPU_PHASED']
-        else:
-            flags += ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-DLUDUS_CPU_PHASED',
-                      '-Xgenericcpp', '-fno-exceptions']
+    code = _include_prelude(_adapt_cpu_range(code, entry, program['id']), prelude, phased=phased)
+    cpp_path.write_text(code, encoding='utf-8')
+    flags = []
+    if phased and host['os'] != 'windows':
+        flags = ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-fno-exceptions']
     compile_stage([str(compiler), '-lang', 'cpp', str(cpp_path), *options, '-pass-through', 'genericcpp',
-                   '-target', host['target_format'], '-o', str(artifact_path), *flags])
+                   '-target', host['target_format'], '-o', str(artifact_path), *flags],
+                  _downstream_environment(host, phased=phased))
     build.require(artifact_path.is_file(), 'Compiler', program['id'], 'CPU compiler produced no artifact library')
     artifact_bytes = artifact_path.stat().st_size
     _require_cpu(artifact_bytes <= host['max_artifact_bytes'], 'Capacity', program['id'],
                  f"CPU artifact size {artifact_bytes} exceeds limit {host['max_artifact_bytes']} bytes")
-    # Without the prelude every index is unchecked. slangc ignores options for a compiler it did not select, so
-    # check the result instead of the command.
+    # Without the prelude every index is unchecked, so check the library that the host C++ compiler produced.
     _require_cpu(CPU_KERNEL_FAILURE_SYMBOL.encode('ascii') in artifact_path.read_bytes(), 'Compiler', program['id'],
-                 'the host C++ compiler ignored the checked kernel prelude; install the C++ compiler that the pinned '
+                 'the kernel library does not export its access check; install the C++ compiler that the pinned '
                  'slangc selects by default (GCC or Clang on macOS and Linux, Visual Studio on Windows)')
     (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
     return output_dir, artifact_name, reflection_path
@@ -1659,13 +1699,17 @@ def _checked_cpu_cache(path, expected_identity, host):
 
 
 def build_cpu_package(manifest, output, *, helper, compiler, configuration='Default', root=None, cancel=None,
-                      luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=()):
+                      luslc=None, lusl_style=None, bounds_checks=False, host=None, saved_buffer_layouts=(),
+                      stage_nodes=None):
     """Build and atomically publish CPU artifacts for one selected configuration.
 
     Does not run any GPU compiler or enumerate GPU devices; slangc only reflects the layout of Buffer records, so
     that CPU and GPU kernels address the same bytes. Rejects unmet requirements
     for the whole configuration plan before compiling any stage. Preserves the prior
     `current.json` pointer on any error, stale input or cancellation.
+
+    With stage_nodes, publish a separately signable stage set under output/stages.
+    It cannot replace or execute as a whole CPU configuration.
     """
     started = time.monotonic()
     manifest = Path(manifest).resolve()
@@ -1685,9 +1729,17 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
     manifest_label = manifest.relative_to(snapshot.root).as_posix()
     settings = value.get('settings', [])
 
-    # Whole-plan admission BEFORE any stage compilation or output writes.
+    if stage_nodes is not None:
+        live = {entry['id'] for entry in plan['passes'] if entry['kind'] in ('Raster', 'RayTracing')}
+        _require_cpu(isinstance(stage_nodes, (list, tuple)) and 0 < len(stage_nodes) <= len(live) and
+                     all(isinstance(node, str) and node in live for node in stage_nodes) and
+                     len(stage_nodes) == len(set(stage_nodes)), 'Configuration', configuration,
+                     'select unique live shader pass IDs for a CPU stage package')
+        stage_nodes = frozenset(stage_nodes)
+        output = output / 'stages'
+    # Validate all requested shaders before compilation. A whole CPU run still checks every pass.
     analysis = analyze_plan(plan, programs, techniques, schemas, closures, snapshot, host=resolved_host,
-                            settings=settings, ray_profiles=ray_profiles)
+                            settings=settings, ray_profiles=ray_profiles, stage_nodes=stage_nodes)
     _raise_if_violations(analysis)
 
     hash_file = build.ToolFileHashes()
@@ -1840,7 +1892,7 @@ def build_cpu_package(manifest, output, *, helper, compiler, configuration='Defa
                 'version': CPU_ARTIFACT_VERSION,
                 'adapter_version': CPU_ADAPTER_VERSION,
                 'kind': CPU_PACKAGE_KIND,
-                'target': CPU_TARGET,
+                'target': CPU_TARGET if stage_nodes is None else CPU_STAGE_TARGET,
                 'target_format': resolved_host['target_format'],
                 'id': value['id'],
                 'configuration': configuration,
@@ -1965,7 +2017,7 @@ def verify_cpu_package(path):
     plan = build.document(build.read(path / 'plan.json', MAX_CPU_ARTIFACT_BYTES), 'cpu plan')
     _require_cpu(type(plan) is dict and plan.get('kind') == CPU_PACKAGE_KIND and
                  plan.get('version') == CPU_ARTIFACT_VERSION and
-                 plan.get('target') == CPU_TARGET,
+                 plan.get('target') in (CPU_TARGET, CPU_STAGE_TARGET),
                  'Package', str(path), 'invalid CPU package descriptor')
     return plan
 
@@ -2069,7 +2121,8 @@ def _verify_trust(generation_path, plan, trust_policy, *, expected_project_id=No
 
 
 def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=None, expected_sources=None,
-                      expected_settings_digest=None, expected_tools=None, expected_project_id=None, cancel=None):
+                      expected_settings_digest=None, expected_tools=None, expected_project_id=None, cancel=None,
+                      allow_stage_package=False):
     """Admit a CPU artifact package for a single CPU host without loading native code.
 
     Verifies authentication, integrity, host compatibility, freshness, requirements and
@@ -2080,6 +2133,8 @@ def admit_cpu_package(path, *, host, trust_policy=None, expected_plan_digest=Non
     generation_path = resolve_cpu_generation(path)
     policy = trust_policy if trust_policy is not None else {'mode': DEFAULT_TRUST_MODE}
     plan = verify_cpu_package(generation_path)
+    _require_cpu(plan['target'] == CPU_TARGET or allow_stage_package, 'Configuration', str(generation_path),
+                 'stage packages are for executor inspection. Build the whole configuration for a CPU run')
     authentication = _verify_trust(generation_path, plan, policy, expected_project_id=expected_project_id)
     build.checkpoint(cancel)
 

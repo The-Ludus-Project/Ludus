@@ -96,6 +96,8 @@ uint32 GetTexelBytes(TexelEncoding encoding) noexcept
             return RGBA8_TEXEL_BYTES;
         case TexelEncoding::Rgba16Float:
             return RGBA16_TEXEL_BYTES;
+        case TexelEncoding::Rgba32Float:
+            return MAX_TEXEL_CHANNELS * sizeof(float32);
         case TexelEncoding::Depth32Float:
             return DEPTH32_TEXEL_BYTES;
     }
@@ -109,7 +111,7 @@ uint32 GetChannelCount(TexelEncoding encoding) noexcept
 
 bool IsHighDynamicRange(TexelEncoding encoding) noexcept
 {
-    return encoding == TexelEncoding::Rgba16Float;
+    return encoding == TexelEncoding::Rgba16Float || encoding == TexelEncoding::Rgba32Float;
 }
 
 bool IsChannelAvailable(TexelEncoding encoding, TextureChannel channel) noexcept
@@ -125,6 +127,8 @@ QString GetEncodingName(TexelEncoding encoding)
             return QStringLiteral("RGBA8Unorm");
         case TexelEncoding::Rgba16Float:
             return QStringLiteral("RGBA16Float");
+        case TexelEncoding::Rgba32Float:
+            return QStringLiteral("RGBA32Float");
         case TexelEncoding::Depth32Float:
             return QStringLiteral("Depth32Float");
     }
@@ -188,9 +192,14 @@ TexelValue DecodeTexel(TexelEncoding encoding, const uint8* bytes) noexcept
                 value.Channels[channel] = DecodeHalf(half);
             }
             break;
+        case TexelEncoding::Rgba32Float:
         case TexelEncoding::Depth32Float:
-            value.Channels[0] = DecodeFloat(bytes[0], bytes[1], bytes[2], bytes[RGBA8_TEXEL_BYTES - 1]);
-            value.Bits[0] = std::bit_cast<uint32>(value.Channels[0]);
+            for (uint32 channel = 0; channel < value.ChannelCount; ++channel)
+            {
+                const uint8* word = bytes + static_cast<usize>(channel) * sizeof(float32);
+                value.Channels[channel] = DecodeFloat(word[0], word[1], word[2], word[sizeof(float32) - 1]);
+                value.Bits[channel] = std::bit_cast<uint32>(value.Channels[channel]);
+            }
             break;
     }
     return value;
@@ -330,6 +339,7 @@ QString DescribeChannels(const TexelValue& value, TexelEncoding encoding, uint32
                             .arg(static_cast<float64>(value.Channels[channel]), 0, 'g', FLOAT_DIGITS)
                             .arg(value.Bits[channel], HALF_HEX_DIGITS, HEX_BASE, QLatin1Char('0'));
                 break;
+            case TexelEncoding::Rgba32Float:
             case TexelEncoding::Depth32Float:
                 text += QStringLiteral("  %1 %2 (0x%3)")
                             .arg(name)

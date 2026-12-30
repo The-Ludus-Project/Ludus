@@ -58,6 +58,8 @@ struct RayPathCamera final
 {
     /// Graph camera world-to-clip transform (conventional depth: clip z 0 near, 1 far).
     foundation::math::Matrix4 WorldToClip = foundation::math::Matrix4::Identity();
+    /// Position of that camera in World metres; the frustum is unprojected about it.
+    foundation::math::Vector3 CameraPositionWorld{};
     /// Launch extent of the traced ray pass, in pixels; zero hides the footprint.
     QSize LaunchExtent;
     foundation::uint32 PixelX = 0; ///< Launch pixel column.

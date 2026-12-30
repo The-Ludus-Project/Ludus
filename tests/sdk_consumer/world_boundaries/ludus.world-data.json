@@ -1,0 +1,103 @@
+{
+    "version": 1,
+    "world_data": [
+        {
+            "extraction": {
+                "cardinality": "array",
+                "coverage": "complete",
+                "element_type": "Finite Segment",
+                "input_domain": "Evaluated Geometry",
+                "max_elements": 32,
+                "operation": "Enumerate Boundaries",
+                "provider": "planarContours",
+                "space": "world"
+            },
+            "graph": "graphs/room/main.lurender.json",
+            "id": "edges",
+            "input": "Main/edges",
+            "mapping": [
+                {
+                    "field": "BeginWorld",
+                    "source": "element.Begin",
+                    "space": "World",
+                    "unit": "m"
+                },
+                {
+                    "field": "EndWorld",
+                    "source": "element.End",
+                    "space": "World",
+                    "unit": "m"
+                },
+                {
+                    "field": "CoveredDirectionWorld",
+                    "source": "element.CoveredDirection",
+                    "space": "World"
+                }
+            ],
+            "name": "edges",
+            "scheduling": {
+                "scope": "world",
+                "trigger": "inputs-changed"
+            },
+            "selection": {
+                "capacity": 16,
+                "cardinality": "array",
+                "component": "analyticSurface",
+                "enabled": "enabled",
+                "source": "component",
+                "tag": "DiffractionGeometry"
+            }
+        },
+        {
+            "extraction": {
+                "cardinality": "array",
+                "coverage": "complete",
+                "element_type": "Corner",
+                "input_domain": "Evaluated Geometry",
+                "max_elements": 32,
+                "operation": "Enumerate Corners",
+                "provider": "planarContours",
+                "space": "world"
+            },
+            "graph": "graphs/room/main.lurender.json",
+            "id": "corners",
+            "input": "Main/corners",
+            "mapping": [
+                {
+                    "field": "PositionWorld",
+                    "source": "element.Position",
+                    "space": "World",
+                    "unit": "m"
+                },
+                {
+                    "field": "FirstDirectionWorld",
+                    "source": "element.FirstDirection",
+                    "space": "World"
+                },
+                {
+                    "field": "SecondDirectionWorld",
+                    "source": "element.SecondDirection",
+                    "space": "World"
+                },
+                {
+                    "field": "NormalWorld",
+                    "source": "element.SurfaceNormal",
+                    "space": "World"
+                }
+            ],
+            "name": "corners",
+            "scheduling": {
+                "scope": "world",
+                "trigger": "inputs-changed"
+            },
+            "selection": {
+                "capacity": 16,
+                "cardinality": "array",
+                "component": "analyticSurface",
+                "enabled": "enabled",
+                "source": "component",
+                "tag": "DiffractionGeometry"
+            }
+        }
+    ]
+}

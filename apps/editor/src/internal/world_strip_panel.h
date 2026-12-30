@@ -53,6 +53,9 @@ private:
     QComboBox* mNodesOrNull = nullptr;
     QComboBox* mBoundariesOrNull = nullptr;
     QLineEdit* mCentreOrNull = nullptr;
+    QLineEdit* mCentreVOrNull = nullptr;
+    QLineEdit* mHeightOrNull = nullptr;
+    QLineEdit* mRotationOrNull = nullptr;
     QLineEdit* mWidthOrNull = nullptr;
     QLineEdit* mPitchOrNull = nullptr;
     QLineEdit* mCountOrNull = nullptr;

@@ -481,7 +481,7 @@ TEST_CASE("An edge-on knife and detector remain selectable by their outlines", "
     worldToClip.Columns[2].Z = 0.125F;
     worldToClip.Columns[3].Z = 0.5F;
     worldToClip.Columns[3].W = 1;
-    interaction.SetPresentedView(worldToClip);
+    interaction.SetPresentedView(worldToClip, {});
     for (const QString& id : {bench.EdgeId, bench.DetectorId})
     {
         interaction.SetWorld(bench.World, id, true);

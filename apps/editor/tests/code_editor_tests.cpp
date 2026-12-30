@@ -1,3 +1,4 @@
+#include "internal/code_diagnostic_callout.h"
 #include "internal/code_editor.h"
 #include "internal/code_editor_panel.h"
 #include "internal/code_syntax_highlighter.h"
@@ -6,11 +7,13 @@
 #include <algorithm>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -21,16 +24,20 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPalette>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QStringList>
 #include <QSysInfo>
 #include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolButton>
 #include <QToolTip>
 
 using namespace ludus::editor;
@@ -58,10 +65,49 @@ void TriggerAction(CodeEditor& inoutEditor, const QString& label)
     FAIL("Missing code editor action");
 }
 
+// Open the source context menu over a document position, as the platform does for a right click or the
+// menu key, and run the enabled command labelled `label`. Returns whether the menu offered it.
+bool RunMenuCommandAt(CodeEditor& inoutEditor, int32 position, QContextMenuEvent::Reason reason, const QString& label)
+{
+    QTextCursor target(inoutEditor.document());
+    target.setPosition(position);
+    const QPoint point = inoutEditor.cursorRect(target).center();
+    bool hasRun = false;
+    QTimer::singleShot(0, &inoutEditor, [&hasRun, &label]() {
+        QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menuOrNull == nullptr)
+        {
+            return;
+        }
+        for (QAction* action : menuOrNull->actions())
+        {
+            if (action->text() == label && action->isEnabled() == true)
+            {
+                hasRun = true;
+                action->trigger();
+                break;
+            }
+        }
+        menuOrNull->close();
+    });
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mousePress(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    QContextMenuEvent event(reason, point, inoutEditor.viewport()->mapToGlobal(point));
+    QApplication::sendEvent(inoutEditor.viewport(), &event);
+    if (reason == QContextMenuEvent::Mouse)
+    {
+        QTest::mouseRelease(inoutEditor.viewport(), Qt::RightButton, Qt::NoModifier, point);
+    }
+    return hasRun;
+}
+
 constexpr int32 CALLOUT_TEST_RED_EXCESS = 15;
 constexpr int32 WIDE_EDITOR_WIDTH = 1100;
 constexpr int32 NARROW_EDITOR_WIDTH = 320;
 constexpr int32 EDITOR_HEIGHT = 400;
+constexpr int32 FONT_TEST_POINTS = 17;
 
 void FinishHighlighting()
 {
@@ -681,6 +727,146 @@ TEST_CASE("the diagnostic callout reserves its full height below its line and le
     CHECK(nextLinesWithCallout == editor.viewport()->grab(plainLinesArea).toImage());
 }
 
+TEST_CASE("the diagnostic callout bounds an aggregated report to the caret line", "[editor][text][diagnostics]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Slang);
+    QString source = QStringLiteral("float a;\nSampleLight(scene, ray);\n");
+    constexpr int32 FOLLOWING_LINES = 40;
+    for (int32 index = 0; index < FOLLOWING_LINES; ++index)
+    {
+        source += QStringLiteral("float next;\n");
+    }
+    editor.setPlainText(source);
+
+    QStringList report;
+    constexpr int32 REPORT_COUNT = 12;
+    for (int32 index = 0; index < REPORT_COUNT; ++index)
+    {
+        const int32 line = index < 2 ? 2 : index + 10;
+        report.append(QStringLiteral("main_shaders/slab.luslh:%1:%2: error: LUSL0562 problem %3")
+                          .arg(line)
+                          .arg(index + 2)
+                          .arg(index + 1));
+    }
+    const QString aggregate = QStringLiteral("main_shaders/trace.lusl: ") + report.join(QChar::LineFeed);
+
+    SECTION("wide")
+    {
+        editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    SECTION("narrow")
+    {
+        editor.resize(NARROW_EDITOR_WIDTH, EDITOR_HEIGHT);
+    }
+    editor.show();
+    FinishHighlighting();
+    editor.GoToLine(4, 1);
+    FinishHighlighting();
+    const auto nextLineTop = [&editor]() {
+        return editor.cursorRect(QTextCursor(editor.document()->findBlockByNumber(2))).top();
+    };
+    const int32 plainTop = nextLineTop();
+    editor.SetDiagnostics({{ .Line = 2, .Column = 2, .Length = 5, .Message = aggregate }}, true);
+    editor.GoToLine(2, 2);
+    FinishHighlighting();
+    const int32 reserved = nextLineTop() - plainTop;
+    constexpr int32 MAXIMUM_RESERVED_LINES = 8;
+    CHECK(reserved > 0);
+    CHECK(reserved <= editor.fontMetrics().lineSpacing() * MAXIMUM_RESERVED_LINES);
+    CHECK(editor.GetDiagnosticCount() == 1);
+    CHECK(editor.DescribeLineDiagnostics(1).contains(aggregate) == true);
+
+    // Hovering the callout returns the complete original report.
+    const QFontMetrics metrics(editor.font());
+    const QRect caret = editor.cursorRect(editor.textCursor());
+    bool hasFullTooltip = false;
+    for (int32 y = caret.bottom() + 1; y < nextLineTop(); ++y)
+    {
+        for (int32 x = 0; x < editor.viewport()->width(); x += qMax(1, metrics.averageCharWidth()))
+        {
+            const QPoint point(x, y);
+            QToolTip::hideText();
+            QHelpEvent help(QEvent::ToolTip, point, editor.viewport()->mapToGlobal(point));
+            QCoreApplication::sendEvent(editor.viewport(), &help);
+            if (QToolTip::text().contains(report.last().toHtmlEscaped()) == true)
+            {
+                hasFullTooltip = true;
+                break;
+            }
+        }
+        if (hasFullTooltip == true)
+        {
+            break;
+        }
+    }
+    CHECK(hasFullTooltip == true);
+    QToolTip::hideText();
+
+    // A single very long message is bounded too.
+    const QString longMessage =
+        QStringLiteral("A long diagnostic explanation ").repeated(static_cast<qsizetype>(REPORT_COUNT) * REPORT_COUNT);
+    editor.SetDiagnostics({{ .Line = 2, .Column = 2, .Length = 5, .Message = longMessage }}, true);
+    editor.GoToLine(2, 2);
+    FinishHighlighting();
+    CHECK(nextLineTop() - plainTop > 0);
+    CHECK(nextLineTop() - plainTop <= metrics.lineSpacing() * MAXIMUM_RESERVED_LINES);
+    CHECK(editor.DescribeLineDiagnostics(1).contains(longMessage.trimmed()) == true);
+
+    editor.GoToLine(3, 1);
+    editor.SetDiagnostics({}, true);
+    FinishHighlighting();
+}
+
+TEST_CASE("the diagnostic callout text keeps this line's messages and says how many are hidden",
+          "[editor][text][diagnostics][code-callout]")
+{
+    const QFont font;
+    constexpr int32 WIDTH = 1000;
+    constexpr int32 LINE = 106;
+    constexpr int32 OTHER_LINE = 118;
+    const QString aggregate =
+        QStringLiteral("main_shaders/trace.lusl: main_shaders/slab.luslh:106:22: error: LUSL0562 first problem\n"
+                       "main_shaders/slab.luslh:118:25: error: LUSL0562 second problem\n"
+                       "main_shaders/slab.luslh:106:29: error: LUSL0562 third problem\n"
+                       "main_shaders/slab.luslh:118:32: warning: LUSL0562 fourth problem");
+    const CodeDiagnosticCalloutText first = MakeCodeDiagnosticCalloutText({aggregate}, LINE, 1, font, WIDTH);
+    CHECK(first.Text.contains(QStringLiteral("error: LUSL0562 first problem")) == true);
+    CHECK(first.Text.contains(QStringLiteral("error: LUSL0562 third problem")) == true);
+    CHECK(first.Text.contains(QStringLiteral("second problem")) == false);
+    CHECK(first.Text.contains(QStringLiteral("slab.luslh")) == false);
+    CHECK(first.Text.endsWith(QStringLiteral("+2 more, see Error List")) == true);
+
+    const CodeDiagnosticCalloutText other = MakeCodeDiagnosticCalloutText({aggregate}, OTHER_LINE, 1, font, WIDTH);
+    CHECK(other.Text.contains(QStringLiteral("second problem")) == true);
+    CHECK(other.Text.contains(QStringLiteral("fourth problem")) == true);
+    CHECK(other.Text.contains(QStringLiteral("first problem")) == false);
+
+    const CodeDiagnosticCalloutText plain = MakeCodeDiagnosticCalloutText({QStringLiteral("expected"),
+                                                                           QStringLiteral("repair"),
+                                                                           QStringLiteral("third"),
+                                                                           QStringLiteral("fourth"),
+                                                                           QStringLiteral("fifth")},
+                                                                          LINE,
+                                                                          1,
+                                                                          font,
+                                                                          WIDTH);
+    CHECK(plain.Text.endsWith(QStringLiteral("+2 more, see Error List")) == true);
+
+    constexpr int32 NARROW_WIDTH = 240;
+    const QString longMessage = QStringLiteral("unbroken").repeated(WIDTH);
+    const CodeDiagnosticCalloutText shortened =
+        MakeCodeDiagnosticCalloutText({longMessage}, LINE, 1, font, NARROW_WIDTH);
+    CHECK(shortened.Text.contains(QStringLiteral("Message shortened, see Error List")) == true);
+    CHECK(shortened.Size.width() <= NARROW_WIDTH);
+    constexpr int32 MAXIMUM_LINES = 6;
+    CHECK(shortened.Text.split(QChar::LineFeed).size() <= MAXIMUM_LINES);
+
+    const CodeDiagnosticCalloutText shortMessage =
+        MakeCodeDiagnosticCalloutText({QStringLiteral("short message")}, LINE, 1, font, WIDTH);
+    CHECK(shortMessage.Text == QStringLiteral("short message"));
+}
+
 TEST_CASE("diagnostic hover shows escaped messages over text and gutter", "[editor][text][diagnostics]")
 {
     CodeEditor editor;
@@ -845,6 +1031,91 @@ TEST_CASE("presentation preferences preserve source selection and undo", "[edito
     editor->SetIndentGuidesVisible(true);
 }
 
+TEST_CASE("an installed fixed-width font is chosen from the strip and kept for later views", "[editor][text][font]")
+{
+    const QString preference = QStringLiteral("codeEditor/fontFamily");
+    QSettings().remove(preference);
+    CodeEditor* editor = new CodeEditor;
+    CodeEditorPanel panel(editor);
+    editor->setPlainText(QStringLiteral("\tfloat4 Color();"));
+    editor->SetFontPointSize(FONT_TEST_POINTS);
+    CHECK(editor->GetFontFamily().isEmpty() == true);
+    const QString systemFamily = editor->font().family();
+
+    const QToolButton* button = panel.findChild<QToolButton*>(QStringLiteral("codeEditorFont"));
+    REQUIRE(button != nullptr);
+    QMenu* menu = button->menu();
+    REQUIRE(menu != nullptr);
+    const auto findChoice = [menu](const QString& family) -> QAction* {
+        for (QAction* action : menu->actions())
+        {
+            if (action->isSeparator() == false && action->data().toString() == family)
+            {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+    Q_EMIT menu->aboutToShow();
+    REQUIRE(findChoice(QString()) != nullptr);
+    CHECK(findChoice(QString())->isChecked() == true);
+    const QStringList families = CodeEditor::GetFixedPitchFontFamilies();
+    for (const QString& family : families)
+    {
+        CHECK(QFontDatabase::isFixedPitch(family) == true);
+        CHECK(findChoice(family) != nullptr);
+    }
+
+    // Hosts without a second fixed-width font still check the default and the rejections below.
+    for (const QString& family : families)
+    {
+        if (family == systemFamily)
+        {
+            continue;
+        }
+        INFO("Chosen family: " << family.toStdString());
+        findChoice(family)->trigger();
+        CHECK(editor->GetFontFamily() == family);
+        CHECK(editor->font().family() == family);
+        CHECK(editor->font().pointSize() == FONT_TEST_POINTS);
+        CHECK(editor->toPlainText() == QStringLiteral("\tfloat4 Color();"));
+        CHECK(editor->CanUndo() == false);
+        CHECK(button->toolTip().contains(family) == true);
+        const CodeEditor reopened;
+        CHECK(reopened.GetFontFamily() == family);
+        CHECK(reopened.font().family() == family);
+        Q_EMIT menu->aboutToShow();
+        REQUIRE(findChoice(QString()) != nullptr);
+        CHECK(findChoice(family)->isChecked() == true);
+        findChoice(QString())->trigger();
+        CHECK(editor->font().family() == systemFamily);
+        CHECK(QSettings().contains(preference) == false);
+        break;
+    }
+
+    // A family that is not installed changes nothing, and a saved one waits for its return.
+    const QString missing = QStringLiteral("Ludus Missing Test Font");
+    CHECK(editor->SetFontFamily(missing) == false);
+    CHECK(editor->font().family() == systemFamily);
+    CHECK(QSettings().contains(preference) == false);
+    QSettings().setValue(preference, missing);
+    const CodeEditor fallback;
+    CHECK(fallback.GetFontFamily().isEmpty() == true);
+    CHECK(fallback.font().family() == systemFamily);
+    CHECK(QSettings().value(preference).toString() == missing);
+    // Columns align only when every advance is equal, so a proportional family is refused.
+    for (const QString& family : QFontDatabase::families())
+    {
+        if (QFontDatabase::isFixedPitch(family) == false && QFontDatabase::isPrivateFamily(family) == false)
+        {
+            CHECK(editor->SetFontFamily(family) == false);
+            break;
+        }
+    }
+    QSettings().remove(preference);
+    editor->SetFontPointSize(CodeEditor::DEFAULT_FONT_POINTS);
+}
+
 TEST_CASE("diagnostic navigation orders unsorted messages and wraps without changing text",
           "[editor][text][diagnostics]")
 {
@@ -909,4 +1180,47 @@ TEST_CASE("automatic bracket pairs respect comments strings and native undo", "[
     const QString before = editor.toPlainText();
     QTest::keyClicks(&editor, QStringLiteral("("));
     CHECK(editor.toPlainText() == before);
+}
+
+TEST_CASE("the source context menu acts on the text under the pointer", "[editor][text][context-menu]")
+{
+    const QString source = QStringLiteral("alpha beta\ngamma delta\n");
+    const int32 inBeta = static_cast<int32>(source.indexOf(QStringLiteral("beta"))) + 2;
+    const int32 inDelta = static_cast<int32>(source.indexOf(QStringLiteral("delta"))) + 2;
+    const QString duplicate = QStringLiteral("Duplicate Lines");
+    // The two menus are built separately: one for a document that owns the history, one for a plain view.
+    const bool hasDocumentHistory = GENERATE(false, true);
+    CAPTURE(hasDocumentHistory);
+    CodeEditor editor;
+    editor.resize(WIDE_EDITOR_WIDTH, EDITOR_HEIGHT);
+    editor.setPlainText(source);
+    editor.SetDocumentHistory(hasDocumentHistory);
+    editor.show();
+    editor.setFocus();
+    FinishHighlighting();
+    SelectText(editor, 0, 0);
+
+    SECTION("a right click moves the caret there first")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\ngamma delta\ngamma delta\n"));
+    }
+    SECTION("a right click inside the selection keeps it")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inBeta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().selectedText() == QStringLiteral("alpha beta"));
+    }
+    SECTION("a right click outside the selection replaces it with the caret")
+    {
+        SelectText(editor, 0, static_cast<int32>(source.indexOf(QLatin1Char('\n'))));
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Mouse, QStringLiteral("Find")) == true);
+        CHECK(editor.textCursor().hasSelection() == false);
+        CHECK(editor.textCursor().position() == inDelta);
+    }
+    SECTION("the menu key keeps the caret and acts there")
+    {
+        REQUIRE(RunMenuCommandAt(editor, inDelta, QContextMenuEvent::Keyboard, duplicate) == true);
+        CHECK(editor.toPlainText() == QStringLiteral("alpha beta\nalpha beta\ngamma delta\n"));
+    }
 }

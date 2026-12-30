@@ -480,7 +480,7 @@ class AssemblyPreview final : public QDialog
 public:
     explicit AssemblyPreview(QWidget& inoutParent) : QDialog(&inoutParent)
     {
-        setWindowTitle(QStringLiteral("Character Families, Wardrobe & Chassis Assembly (P3)"));
+        setWindowTitle(QStringLiteral("Character, Wardrobe & Chassis Assembly"));
         setMinimumSize(DIALOG_MIN_WIDTH, DIALOG_MIN_HEIGHT);
         (void)mSession.Initialize();
 
@@ -492,6 +492,7 @@ public:
         tabs->addTab(buildWardrobeTab(), QStringLiteral("Wardrobe && Outfits"));
         tabs->addTab(buildAquaticTab(), QStringLiteral("Aquatic Rig && Swim"));
         tabs->addTab(buildChassisTab(), QStringLiteral("Chassis && Physics"));
+        tabs->addTab(CreateCollarPreview(*this), QStringLiteral("Storm Collar"));
 
         refreshWardrobe();
         refreshAquatic();

@@ -4,6 +4,8 @@
 #include "../src/internal/reference_data.h"
 #include "../src/internal/render_graph_ray_scene.h"
 #include "compiled_kernel.hpp"
+#include "environment_sampling_cases.h"
+#include "environment_sampling_checks.h"
 #include "rg2/restir_di_proposal/rooms.h"
 #include "scene_query_case_checks.h"
 #include "scene_query_cases.h"
@@ -669,6 +671,40 @@ TEST_CASE("The CPU miss callback reads the frozen environment", "[render-graph-c
             REQUIRE(sample.Z == 1);
         }
     }
+}
+
+TEST_CASE("CPU SampleLight draws the environment by the CPU distribution", "[render-graph-cpu][environment-sampling]")
+{
+    const testing::SampledEnvironment kind = GENERATE(testing::SampledEnvironment::Map,
+                                                      testing::SampledEnvironment::BlackMap,
+                                                      testing::SampledEnvironment::Constant);
+    CAPTURE(static_cast<uint32>(kind));
+    const PackagePass casesKernel("environment_sampling/cases");
+    REQUIRE(casesKernel.WorkItemCount == ENVIRONMENT_SAMPLING_CASE_COUNT);
+    const testing::EnvironmentSamplingScene source(kind);
+    renderer::RenderGraphSceneDescription description;
+    description.Meshes = {source.Meshes.GetData(), source.Meshes.GetSize()};
+    description.Items = {source.Items.GetData(), source.Items.GetSize()};
+    description.Inputs = source.Inputs;
+    description.HasMaterialInterface = true;
+    description.SourceGeneration = 1;
+    Harness harness(1);
+    renderer::CpuRayScene scene;
+    REQUIRE(scene.Prepare(description, SCENE_BYTES) == rhi::RasterStatus::Ready);
+    REQUIRE(scene.Publish(harness.Store) == CpuGraphStatus::Success);
+    renderer::CpuRayPass cases;
+    REQUIRE(cases.Initialize(harness.Store, scene, casesKernel.Library.Kernel, casesKernel.Describe()) ==
+            CpuGraphStatus::Success);
+    GraphBuffer records(harness.Store, ENVIRONMENT_SAMPLING_CASE_COUNT * sizeof(testing::EnvironmentSamplingRecord));
+    CpuPass pass;
+    const renderer::CpuRayBinding written = records.Update();
+    REQUIRE(cases.Encode({&written, 1}, pass) == CpuGraphStatus::Success);
+    renderer::CpuRayPass* rayPass = &cases;
+    REQUIRE(Run(harness, {&rayPass, 1}, {&pass, 1}, &records) == CpuGraphStatus::Success);
+    CHECK(CountFailures(cases) == 0);
+    testing::CheckEnvironmentSamplingRecords(
+        ReadAll<testing::EnvironmentSamplingRecord>(harness.Store, records.Get(), ENVIRONMENT_SAMPLING_CASE_COUNT),
+        source);
 }
 
 TEST_CASE("CPU ray passes report failed pixels and recover from failed plans", "[render-graph-cpu][failure]")

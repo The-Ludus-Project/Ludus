@@ -72,12 +72,30 @@ WorldStripPanel::WorldStripPanel(QWidget& inoutParent,
             connect(button, &QPushButton::clicked, this, [this, isCutter]() { request(MakeStripScreen(isCutter), 0); });
             layout->addWidget(button);
         }
+        for (const bool isPlate : {false, true})
+        {
+            QPushButton* button =
+                new QPushButton(isPlate == true ? tr("Cut rectangle in finite plate") : tr("Cut rectangle in plane"),
+                                this);
+            button->setObjectName(isPlate == true ? QStringLiteral("rectanglePlate")
+                                                  : QStringLiteral("rectanglePlane"));
+            connect(button, &QPushButton::clicked, this, [this, isPlate]() {
+                request(MakeRectangleScreen(isPlate), 0);
+            });
+            layout->addWidget(button);
+        }
         layout->addWidget(mMessage);
         return;
     }
+    const bool isContour = screen.value("version"_L1).toInt() == SCREEN_CONTOUR_VERSION;
     QComboBox* mode = new QComboBox(this);
     mode->setObjectName(QStringLiteral("stripMode"));
     mode->addItems({tr("Edit operands"), tr("Inspect boundaries"), tr("Root transform"), tr("Draw strip width")});
+    if (isContour == true)
+    {
+        mode->removeItem(static_cast<int32>(StripMode::Draw));
+        setToolTip(tr("Drag the centre or a side. Arrows move 1 mm. Shift+arrows resize. Enter applies dimensions."));
+    }
     mode->setCurrentIndex(static_cast<int32>(mSelection.Mode));
     connect(mode, &QComboBox::currentIndexChanged, this, [this](int32 index) {
         mSelection.Mode = static_cast<StripMode>(index);
@@ -109,7 +127,7 @@ WorldStripPanel::WorldStripPanel(QWidget& inoutParent,
     layout->addWidget(mNodesOrNull);
     QComboBox* resize = new QComboBox(this);
     resize->setObjectName(QStringLiteral("stripResize"));
-    resize->addItems({tr("Symmetric width"), tr("Independent edges")});
+    resize->addItems({tr("Symmetric resize"), tr("Independent edges")});
     resize->setCurrentIndex(mSelection.IsIndependent == true ? 1 : 0);
     connect(resize, &QComboBox::currentIndexChanged, this, [this](int32 index) {
         mSelection.IsIndependent = index == 1;
@@ -128,8 +146,18 @@ WorldStripPanel::WorldStripPanel(QWidget& inoutParent,
         connect(edit, &QLineEdit::returnPressed, this, &WorldStripPanel::submitFields);
         return edit;
     };
-    mCentreOrNull = addField(QStringLiteral("stripCentre"), tr("Centre (mm)"));
+    mCentreOrNull =
+        addField(QStringLiteral("stripCentre"), isContour == true ? tr("Centre U (mm)") : tr("Centre (mm)"));
+    if (isContour == true)
+    {
+        mCentreVOrNull = addField(QStringLiteral("rectangleCentreV"), tr("Centre V (mm)"));
+    }
     mWidthOrNull = addField(QStringLiteral("stripWidth"), tr("Width (mm)"));
+    if (isContour == true)
+    {
+        mHeightOrNull = addField(QStringLiteral("rectangleHeight"), tr("Height (mm)"));
+        mRotationOrNull = addField(QStringLiteral("rectangleRotation"), tr("Rectangle (°)"));
+    }
     mAngleOrNull = addField(QStringLiteral("stripAngle"), tr("Frame (°)"));
     mAngleOrNull->setText(FormatNumber(screen.value("angleDegrees"_L1).toDouble()));
     mOnlySelectedOrNull = new QCheckBox(tr("Rotate selected strip only"), this);
@@ -146,9 +174,16 @@ WorldStripPanel::WorldStripPanel(QWidget& inoutParent,
     flags->addWidget(mCentredOrNull);
     flags->addWidget(mStrictOrNull);
     layout->addLayout(flags);
+    if (isContour == true)
+    {
+        fields->setRowVisible(mCountOrNull, false);
+        fields->setRowVisible(mPitchOrNull, false);
+        mCentredOrNull->hide();
+        mStrictOrNull->hide();
+    }
     mGapOrNull = MakeLabel(*this);
     layout->addWidget(mGapOrNull);
-    QPushButton* apply = new QPushButton(tr("Apply strip edit"), this);
+    QPushButton* apply = new QPushButton(isContour == true ? tr("Apply rectangle edit") : tr("Apply strip edit"), this);
     apply->setObjectName(QStringLiteral("stripApply"));
     connect(apply, &QPushButton::clicked, this, &WorldStripPanel::submitFields);
     layout->addWidget(apply);
@@ -173,6 +208,14 @@ WorldStripPanel::WorldStripPanel(QWidget& inoutParent,
     mDuplicateOrNull =
         addAction(*operations, QStringLiteral("stripDuplicate"), tr("Duplicate"), StripAction::Duplicate);
     mRemoveOrNull = addAction(*operations, QStringLiteral("stripRemove"), tr("Remove…"), StripAction::Remove);
+    if (isContour == true)
+    {
+        mArrayOrNull->hide();
+        for (int32 index = 0; index < order->count(); ++index)
+        {
+            order->itemAt(index)->widget()->hide();
+        }
+    }
     mBoundariesOrNull = new QComboBox(this);
     mBoundariesOrNull->setObjectName(QStringLiteral("stripBoundary"));
     layout->addWidget(mBoundariesOrNull);
@@ -200,10 +243,20 @@ void WorldStripPanel::selectNode(int32 id)
     const bool hasStrip = mGuides.Strip != 0;
     const bool hasArray = mGuides.Array != 0;
     const bool isStrip = mGuides.Strip == mSelection.Id && hasStrip == true;
+    if (mGuides.IsContour == true)
+    {
+        mCentreVOrNull->setText(FormatNumber(mGuides.CentreV * MILLIMETRES_PER_METRE));
+        mHeightOrNull->setText(FormatNumber(mGuides.Height * MILLIMETRES_PER_METRE));
+        mRotationOrNull->setText(FormatNumber(mGuides.AngleDegrees));
+        for (QLineEdit* field : {mCentreVOrNull, mHeightOrNull, mRotationOrNull})
+        {
+            field->setEnabled(isStrip);
+        }
+    }
     mOnlySelectedOrNull->setVisible(mGuides.Lines.size() > 2 || mGuides.Count > 1);
     mOnlySelectedOrNull->setChecked(false);
-    mCentreOrNull->setEnabled(hasStrip);
-    mWidthOrNull->setEnabled(hasStrip);
+    mCentreOrNull->setEnabled(mGuides.IsContour == true ? isStrip : hasStrip);
+    mWidthOrNull->setEnabled(mGuides.IsContour == true ? isStrip : hasStrip);
     mCentreOrNull->setText(FormatNumber(mGuides.Centre * MILLIMETRES_PER_METRE));
     mWidthOrNull->setText(FormatNumber(mGuides.Width * MILLIMETRES_PER_METRE));
     mPitchOrNull->setEnabled(hasArray);
@@ -224,6 +277,20 @@ void WorldStripPanel::selectNode(int32 id)
     mRemoveOrNull->setEnabled(isStrip == true || node.contains("enabled"_L1) == true);
     mDuplicateOrNull->setEnabled(isStrip == true || (hasArray == true && mSelection.Id == mGuides.Array));
     mBoundariesOrNull->clear();
+    if (mGuides.IsContour == true)
+    {
+        qsizetype corners = 0;
+        for (const ContourGuide& guide : mGuides.Sides)
+        {
+            mBoundariesOrNull->addItem(guide.Key, guide.Key);
+            if (guide.CornerKey.isEmpty() == false)
+            {
+                mBoundariesOrNull->addItem(guide.CornerKey, guide.CornerKey);
+                ++corners;
+            }
+        }
+        mGapOrNull->setText(tr("%1 sides · %2 corners · opaque on right").arg(mGuides.Sides.size()).arg(corners));
+    }
     for (const ScreenBoundary& line : mGuides.Lines)
     {
         mBoundariesOrNull->addItem(tr("%1 mm · opaque %2U")
@@ -238,7 +305,7 @@ void WorldStripPanel::selectNode(int32 id)
     }
     const int32 index = mBoundariesOrNull->findData(mSelection.BoundaryKey);
     mBoundariesOrNull->setCurrentIndex(index < 0 && mSelection.BoundaryKey.isEmpty() == true ? 0 : index);
-    mOwnerOrNull->setText(mGuides.Lines.isEmpty() == true            ? tr("Opaque plane")
+    mOwnerOrNull->setText(mBoundariesOrNull->count() == 0            ? tr("Opaque plane")
                           : mSelection.BoundaryKey.isEmpty() == true ? tr("Choose a boundary to inspect its source.")
                           : index < 0                                ? tr("Boundary changed. Select a line to rebind.")
                                                                      : mSelection.BoundaryKey);
@@ -246,6 +313,16 @@ void WorldStripPanel::selectNode(int32 id)
 
 void WorldStripPanel::SelectBoundary(const QString& key)
 {
+    for (const ContourGuide& guide : mGuides.Sides)
+    {
+        if (key.isEmpty() == false && (guide.Key == key || guide.CornerKey == key))
+        {
+            mSelection.BoundaryKey = key;
+            selectNode(guide.Operand);
+            Q_EMIT SelectionChanged();
+            return;
+        }
+    }
     for (const ScreenBoundary& line : mGuides.Lines)
     {
         if (line.Owners == key)
@@ -285,7 +362,7 @@ void WorldStripPanel::submitFields()
         return;
     }
     QJsonObject screen = mScreen;
-    screen.insert("version"_L1, SCREEN_ARRAY_VERSION);
+    screen.insert("version"_L1, mGuides.IsContour == true ? SCREEN_CONTOUR_VERSION : SCREEN_ARRAY_VERSION);
     if (mAngleOrNull->isModified() == false)
     {
         angle = mScreen.value("angleDegrees"_L1).toDouble();
@@ -318,6 +395,30 @@ void WorldStripPanel::submitFields()
         ReplaceScreenNode(screen, array);
     }
     QJsonObject strip = GetScreenNode(screen, mGuides.Strip);
+    if (mGuides.IsContour == true)
+    {
+        float64 v = 0;
+        float64 height = 0;
+        float64 rotation = 0;
+        if (ReadNumber(*mCentreVOrNull, v) == false || ReadNumber(*mHeightOrNull, height) == false ||
+            ReadNumber(*mRotationOrNull, rotation) == false || height <= 0)
+        {
+            ShowError(tr("Enter a finite V centre, positive height in mm and a rectangle angle in degrees."));
+            return;
+        }
+        if (mCentreVOrNull->isModified() == true)
+        {
+            strip.insert("centreV"_L1, v / MILLIMETRES_PER_METRE);
+        }
+        if (mHeightOrNull->isModified() == true)
+        {
+            strip.insert("height"_L1, height / MILLIMETRES_PER_METRE);
+        }
+        if (mRotationOrNull->isModified() == true)
+        {
+            strip.insert("angleDegrees"_L1, rotation);
+        }
+    }
     if (mCentreOrNull->isModified() == true)
     {
         strip.insert("centreU"_L1, centre / MILLIMETRES_PER_METRE);
