@@ -322,6 +322,12 @@ struct CrownShape final
     fine.AppendTrunk(height, radius, radius * TAPER, SIDES);
     PlantMesh coarse(id + QStringLiteral("-lod"));
     coarse.AppendTrunk(height, radius, radius * TAPER, LOD_SIDES);
+    // Collidable trunks remain anchored under all wind speeds and gusts.
+    const graphics::renderer::FoliageWindProfile trunkWind
+    {
+        .IsAnchored = true,
+        .ReferenceHeightMetres = height,
+    };
     return
     {
         .SpeciesKey = speciesKey,
@@ -329,6 +335,7 @@ struct CrownShape final
         .Mesh = fine.Take(),
         .LodMesh = coarse.Take(),
         .LodPixels = TREE_LOD_PIXELS,
+        .Wind = trunkWind,
     };
 }
 
@@ -344,7 +351,8 @@ struct CrownShape final
                                  const QString& id,
                                  const CrownShape& fine,
                                  const CrownShape& coarse,
-                                 float32 lodPixels) {
+                                 float32 lodPixels,
+                                 const graphics::renderer::FoliageWindProfile& wind) {
         assets.Parts.append(
         {
             .SpeciesKey = key,
@@ -352,12 +360,24 @@ struct CrownShape final
             .Mesh = MakeCrown(id, key, fine),
             .LodMesh = MakeCrown(id + QStringLiteral("-lod"), key, coarse),
             .LodPixels = lodPixels,
+            .Wind = wind,
         });
     };
     constexpr float32 BROADLEAF_TRUNK_METRES = 2.6F;
     constexpr float32 BROADLEAF_TRUNK_RADIUS_METRES = 0.16F;
     constexpr CrownShape BROADLEAF_CROWN{36, 1.8F, 4.6F, 1.35F, 0.65F, false};
     constexpr CrownShape BROADLEAF_COARSE{10, 2.0F, 4.4F, 0.9F, 1.1F, false};
+    constexpr graphics::renderer::FoliageWindProfile BROADLEAF_CROWN_WIND
+    {
+        .ReferenceHeightMetres = 5.25F,
+        .MainBendMetresPerMetrePerSecond = 0.025F,
+        .MaximumMainBendMetres = 0.35F,
+        .DetailBendAmplitudeMetres = 0.04F,
+        .DetailBendFrequencyHz = 1.4F,
+        .MaximumDetailBendMetres = 0.08F,
+        .DetailFadeStartMetres = 16.0F,
+        .DetailFadeEndMetres = 48.0F,
+    };
     assets.Parts.append(MakeTrunk(foliage_species::BROADLEAF,
                                   QStringLiteral("foliage-broadleaf-trunk"),
                                   BROADLEAF_TRUNK_METRES,
@@ -367,11 +387,23 @@ struct CrownShape final
                 QStringLiteral("foliage-broadleaf-crown"),
                 BROADLEAF_CROWN,
                 BROADLEAF_COARSE,
-                TREE_LOD_PIXELS);
+                TREE_LOD_PIXELS,
+                BROADLEAF_CROWN_WIND);
     constexpr float32 CONIFER_TRUNK_METRES = 5.2F;
     constexpr float32 CONIFER_TRUNK_RADIUS_METRES = 0.14F;
     constexpr CrownShape CONIFER_CROWN{40, 0.9F, 5.5F, 1.15F, 0.6F, true};
     constexpr CrownShape CONIFER_COARSE{12, 1.2F, 5.3F, 0.8F, 1.0F, true};
+    constexpr graphics::renderer::FoliageWindProfile CONIFER_CROWN_WIND
+    {
+        .ReferenceHeightMetres = 6.1F,
+        .MainBendMetresPerMetrePerSecond = 0.02F,
+        .MaximumMainBendMetres = 0.28F,
+        .DetailBendAmplitudeMetres = 0.03F,
+        .DetailBendFrequencyHz = 1.2F,
+        .MaximumDetailBendMetres = 0.06F,
+        .DetailFadeStartMetres = 16.0F,
+        .DetailFadeEndMetres = 48.0F,
+    };
     assets.Parts.append(MakeTrunk(foliage_species::CONIFER,
                                   QStringLiteral("foliage-conifer-trunk"),
                                   CONIFER_TRUNK_METRES,
@@ -381,18 +413,42 @@ struct CrownShape final
                 QStringLiteral("foliage-conifer-crown"),
                 CONIFER_CROWN,
                 CONIFER_COARSE,
-                TREE_LOD_PIXELS);
+                TREE_LOD_PIXELS,
+                CONIFER_CROWN_WIND);
     constexpr CrownShape SHRUB_CROWN{14, 0.25F, 0.85F, 0.45F, 0.35F, false};
     constexpr CrownShape SHRUB_COARSE{5, 0.3F, 0.75F, 0.3F, 0.5F, false};
+    constexpr graphics::renderer::FoliageWindProfile SHRUB_WIND
+    {
+        .ReferenceHeightMetres = 1.2F,
+        .MainBendMetresPerMetrePerSecond = 0.018F,
+        .MaximumMainBendMetres = 0.16F,
+        .DetailBendAmplitudeMetres = 0.025F,
+        .DetailBendFrequencyHz = 1.8F,
+        .MaximumDetailBendMetres = 0.05F,
+        .DetailFadeStartMetres = 10.0F,
+        .DetailFadeEndMetres = 32.0F,
+    };
     appendCrown(foliage_species::SHRUB,
                 PlantMaterial::Leaves,
                 QStringLiteral("foliage-shrub"),
                 SHRUB_CROWN,
                 SHRUB_COARSE,
-                SHRUB_LOD_PIXELS);
+                SHRUB_LOD_PIXELS,
+                SHRUB_WIND);
     constexpr float32 GRASS_HALF_WIDTH_METRES = 0.28F;
     constexpr float32 GRASS_HEIGHT_METRES = 0.42F;
     constexpr uint32 GRASS_CARDS = 3;
+    constexpr graphics::renderer::FoliageWindProfile GRASS_WIND
+    {
+        .ReferenceHeightMetres = GRASS_HEIGHT_METRES,
+        .MainBendMetresPerMetrePerSecond = 0.022F,
+        .MaximumMainBendMetres = 0.14F,
+        .DetailBendAmplitudeMetres = 0.02F,
+        .DetailBendFrequencyHz = 2.4F,
+        .MaximumDetailBendMetres = 0.04F,
+        .DetailFadeStartMetres = 8.0F,
+        .DetailFadeEndMetres = 24.0F,
+    };
     assets.Parts.append(
     {
         .SpeciesKey = foliage_species::GRASS,
@@ -404,6 +460,7 @@ struct CrownShape final
         .LodMesh =
             MakeCrossedCards(QStringLiteral("foliage-grass-lod"), 1, GRASS_HALF_WIDTH_METRES, GRASS_HEIGHT_METRES),
         .LodPixels = GRASS_LOD_PIXELS,
+        .Wind = GRASS_WIND,
     });
     return assets;
 }

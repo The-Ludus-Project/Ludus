@@ -23,6 +23,7 @@
 
 namespace ludus::graphics::renderer
 {
+struct FoliageWindDescription;
 namespace internal
 {
 struct Access;
@@ -428,6 +429,8 @@ struct ShadowAtlasDescription final
     const ShadowRegion* Regions = nullptr;
     /// Positive count, at most SHADOW_REGION_CAPACITY; cascades may share one directional light identity.
     ludus::foundation::usize Count = 0;
+    /// Optional presentation wind snapshot for shadow caster deformation; null keeps rest geometry.
+    const FoliageWindDescription* FoliageWindOrNull = nullptr;
 };
 /// Fit a stabilized directional light projection to finite receiver/caster bounds.
 /// Snaps the light-space XY center to the texel grid, widens collapsed axes in light space

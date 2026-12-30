@@ -1,11 +1,14 @@
 // Environment tool wind preview: the runtime's authoritative wind query and cloud displacement at one preview tick.
 #include "internal/world_wind_preview.h"
 
+#include "internal/world_foliage_species.h"
+
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/weather/wind.h>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 
 namespace ludus::editor
 {
@@ -114,14 +117,59 @@ WorldWindPreview PreviewWorldWind(const weather::Climate& climate, uint64 tick, 
     }
     const math::Vector3d windWorld = weather::ConvertWindVelocity(sample.Velocity);
     AppendArrow(positionWorld, windWorld, preview.LinesWorld);
-    preview.Text = QStringLiteral("Wind at height %1 m: %2 m/s%3\nClimate %4, gust %5, %6 source(s) %7 m/s\n")
+    const float64 windSpeed = math::Length(windWorld);
+    const float32 horizontalSpeed =
+        static_cast<float32>(math::Sqrt(windWorld.X * windWorld.X + windWorld.Z * windWorld.Z));
+    preview.Text = QStringLiteral("Wind at height %1 m: %2 m/s (speed %3 m/s)%4\n"
+                                  "Climate %5, gust %6, %7 source(s) %8 m/s\n")
                        .arg(positionWorld.Y, 0, 'f', 1)
-                       .arg(FormatVector(windWorld),
-                            sample.IsCapped == true ? QStringLiteral(", held at the speed cap") : QString(),
+                       .arg(FormatVector(windWorld))
+                       .arg(windSpeed, 0, 'f', 2)
+                       .arg(sample.IsCapped == true ? QStringLiteral(", held at the speed cap") : QString(),
                             FormatVector(weather::ConvertWindVelocity(sample.Mean)),
                             FormatVector(weather::ConvertWindVelocity(sample.Gust)))
                        .arg(sample.SourceCount)
                        .arg(FormatVector(weather::ConvertWindVelocity(sample.Sources)));
+    if (windSpeed <= 0)
+    {
+        preview.Text += QStringLiteral("Foliage wind: calm (rest pose, 0.00 m max bend; trunks anchored)\n");
+    }
+    else
+    {
+        constexpr int DECIMALS = 2;
+        const WorldFoliageAssets& assets = GetWorldFoliageAssets();
+        QStringList bounds;
+        for (const WorldFoliageSpecies& species : GetWorldFoliageSpecies())
+        {
+            float32 maximumBend = 0;
+            bool hasAnchoredPart = false;
+            for (const WorldFoliagePart& part : assets.Parts)
+            {
+                if (part.SpeciesKey != species.Key)
+                {
+                    continue;
+                }
+                if (part.Wind.IsAnchored == true)
+                {
+                    hasAnchoredPart = true;
+                }
+                else
+                {
+                    const float32 mainBend = math::Min(horizontalSpeed * part.Wind.MainBendMetresPerMetrePerSecond,
+                                                       part.Wind.MaximumMainBendMetres);
+                    const float32 detailBend = part.Wind.MaximumDetailBendMetres;
+                    maximumBend = math::Max(maximumBend, mainBend + detailBend);
+                }
+            }
+            bounds.append(hasAnchoredPart == true ? QStringLiteral("%1 <= %2 m (trunk anchored)")
+                                                        .arg(species.Name)
+                                                        .arg(static_cast<float64>(maximumBend), 0, 'f', DECIMALS)
+                                                  : QStringLiteral("%1 <= %2 m")
+                                                        .arg(species.Name)
+                                                        .arg(static_cast<float64>(maximumBend), 0, 'f', DECIMALS));
+        }
+        preview.Text += QStringLiteral("Foliage deformation bounds: %1\n").arg(bounds.join(QStringLiteral(", ")));
+    }
     if (tick > MAX_CLOUD_TRACER_TICKS)
     {
         preview.Text += QStringLiteral("Cloud movement is shown up to %1 ticks. Choose an earlier preview time to see "

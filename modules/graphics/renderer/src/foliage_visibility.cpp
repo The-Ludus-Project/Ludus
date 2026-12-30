@@ -45,7 +45,8 @@ Status SelectFoliage(const FoliageStand& stand,
                      const ViewDescription& view,
                      BorrowedView<const FoliageChoice> previous,
                      BorrowedView<FoliageChoice> choices,
-                     FoliageSelection& outSelection) noexcept
+                     FoliageSelection& outSelection,
+                     float32 windMargin) noexcept
 {
     const bool isCamera = view.Reference == false && view.ShadowCasters == false;
     const bool canThin = isCamera == true && stand.IsCosmetic == true;
@@ -55,12 +56,15 @@ Status SelectFoliage(const FoliageStand& stand,
         (previous.IsEmpty() == false && previous.GetSize() != choices.GetSize()) ||
         math::IsFinite(view.FoliageDensity) == false || view.FoliageDensity < 0 || view.FoliageDensity > 1 ||
         math::IsFinite(view.FoliageDensityPixels) == false || view.FoliageDensityPixels < 0 ||
+        math::IsFinite(windMargin) == false || windMargin < 0 ||
         (shouldProject == true && (view.LodWidth == 0 || view.LodHeight == 0)))
     {
         return Status::InvalidDescription;
     }
     FoliageSelection selection;
-    const float32 radius = GetFoliageRadius(boundsMesh);
+    const float32 radius = GetFoliageRadius(boundsMesh) + windMargin;
+    const math::Vector3 cullPadding{windMargin, windMargin, windMargin};
+    const math::Aabb3 cullBoundsMesh{boundsMesh.Min - cullPadding, boundsMesh.Max + cullPadding};
     for (const FoliageStand::Run& run : stand.Runs)
     {
         math::FrustumRelation relation = math::FrustumRelation::Inside;
@@ -94,8 +98,13 @@ Status SelectFoliage(const FoliageStand& stand,
             }
             if (shouldTest == true)
             {
+                math::Aabb3 cullBounds;
+                if (math::TryTransformAabb(root.Transform, cullBoundsMesh, cullBounds) != math::MathStatus::Success)
+                {
+                    return Status::InvalidDescription;
+                }
                 math::FrustumRelation test;
-                if (math::TryClassifyAabb(frustum, bounds, view.CullMargin, test) != math::MathStatus::Success)
+                if (math::TryClassifyAabb(frustum, cullBounds, view.CullMargin, test) != math::MathStatus::Success)
                 {
                     return Status::InvalidDescription;
                 }

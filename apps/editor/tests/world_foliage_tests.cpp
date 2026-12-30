@@ -915,4 +915,28 @@ TEST_CASE("The SDK foliage scene is the current cook", "[editor][world][foliage]
                                                       .toString());
 }
 
+TEST_CASE("Built-in foliage species define valid wind profiles with anchored trunks", "[editor][world][foliage][wind]")
+{
+    const WorldFoliageAssets& assets = GetWorldFoliageAssets();
+    bool hasAnchoredTrunk = false;
+    bool hasBendingCrownOrGrass = false;
+    for (const WorldFoliagePart& part : assets.Parts)
+    {
+        CHECK(graphics::renderer::IsValidFoliageWindProfile(part.Wind) == true);
+        if (part.Mesh.Id.contains(QStringLiteral("trunk")) == true)
+        {
+            CHECK(part.Wind.IsAnchored == true);
+            hasAnchoredTrunk = true;
+        }
+        else
+        {
+            CHECK(part.Wind.IsAnchored == false);
+            CHECK(part.Wind.MaximumMainBendMetres > 0.0F);
+            hasBendingCrownOrGrass = true;
+        }
+    }
+    CHECK(hasAnchoredTrunk == true);
+    CHECK(hasBendingCrownOrGrass == true);
+}
+
 } // namespace ludus::editor

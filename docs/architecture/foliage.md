@@ -1073,3 +1073,59 @@ contracts. Its performance targets require new measurements.
   LOD transitions, so they set no Ludus budget.
   [Blog](https://github.com/NVIDIA-RTX/Whitepapers/tree/main/blogs_demos/forest_blog),
   [paper](https://doi.org/10.1145/3820021).
+
+## Foliage wind deformation (F3, #1697)
+
+`Ludus::GraphicsRenderer` consumes an immutable `FoliageWindDescription`
+presentation snapshot (mean wind, bounded gusts, climate/override layers and
+local sources in m/s) without adding a dependency on `GameplayWeather`.
+
+- **Default calm and ABI safety:** Calm is the default (exact rest pose, rest
+  normals and zero wind buffer upload). Active stands share one vertex-stage
+  `StructuredBuffer<float4>` at slot `11` (`LUDUS_FOLIAGE_WIND_BINDING`,
+  mutually exclusive with `LUDUS_SKIN_INFLUENCE_BINDING`), preserving the
+  existing `material_layout` ABI and keeping `Instance` at 192 bytes.
+- **Root-preserving motion and anchored trunks:** `foliage_wind.cpp` and its
+  LUSL twin `foliage_wind.luslh` evaluate quadratic root-preserving main bend
+  (strictly zero for `y <= 0`, flat-clamped above `ReferenceHeightMetres`),
+  optional bounded near-field detail flutter faded over distance, and the exact
+  cofactor inverse-transpose normal / Jacobian tangent transform. Per-instance
+  phase comes from Philox on `(Domain, CellX, CellZ, Layer, Slot)` dimension
+  `1`, remaining invariant across World rebases and long clocks. Built-in tree
+  trunks set `IsAnchored = true`.
+- **Pass parity and fallback:** Color, depth prepass, directional shadow atlas
+  and picking passes share `ApplyFoliageWind` and the same `ViewDescription::FoliageWind`
+  snapshot. Lower-capability profiles lacking vertex storage buffers, explicit
+  `FoliageWindMode::CalmFallback`, invalid snapshots, and rigid shaders under
+  active wind keep the exact rest pose and report
+  `ViewReport::IsFoliageWindCalmFallback`. The Environment wind preview lists
+  the local wind vector and per-species deformation bounds (noting anchored
+  trunks).
+- **Measured verification (Apple M5, macOS 26.6, Metal):**
+  - `ludus_renderer_tests "[foliage]"`: **406/406 assertions in 9 test cases**
+    (`ComputeFoliageInstanceWind`: **174.5 ns/instance**), including calm,
+    anchored trunks, rebase/long-clock phase invariance, I3D '01 LOD-switch
+    continuity (holding World time, wind snapshot and placement IDs fixed),
+    and the lit vertical ribbon normal check (`x = 0`, `y in [0, 1]`, bend
+    `0.5 * y^2` along `+X`, 45° tip tilt, forward vs centered finite
+    differences).
+  - `ludus_foliage_wind_render_tests` (Metal): **727/727 assertions** —
+    pixel-exact picking parity (`0` mismatch pixels), color/depth-prepass parity
+    (`0` mismatch pixels), calm fallback and anchored trunk parity (`0` diff
+    pixels), lit ribbon luminance shift (`7.36 -> 78.16`, `2,246` moved
+    pixels), shadow receiver shift (`1,687` moved pixels, centroid X
+    `71.78 -> 86.64`), and 10-frame 192×192 depth+color timing (`19.29 ms` calm
+    vs `20.89 ms` active, dominated by readback sync).
+  - `ludus_editor_tests "[foliage]"`: **21 passed, 1 Linux-only skipped,
+    4,137/4,137 assertions**, including built-in species wind profile and
+    anchored-trunk checks.
+
+![Foliage wind GPU pass parity contact sheet on Metal](../assets/foliage/wind-evidence.png)
+
+*Contact sheet from `ludus_foliage_wind_render_tests` (192×192 tiles on Apple M5 Metal). Top row: calm unlit color, active unlit color, colorized active picking mask (from key `(1, 0, 0)`), calm lit ribbon. Bottom row: active lit ribbon (`J^{-T}` normal gradient from root to tip), calm shadow receiver, active shadow receiver (curved ribbon shadow arcing `+X`), and shadow difference mask (red, 1,687 moved pixels).*
+
+**Conditional trials kept deferred:** precomputed branch response (EG '97),
+rotating wind basis (EG '09), curve-skeleton bend (TVCG 29(8)), baked pivot
+chains (SIGGRAPH '16), static-pose projected-motion cutoff (NVIDIA forest demo),
+and nonuniform branch sampling (SIGGRAPH Asia '14). None is triggered by the
+current bounded species profiles.

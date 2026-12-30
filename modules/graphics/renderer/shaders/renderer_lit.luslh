@@ -16,6 +16,7 @@
 //   shading a G-buffer sample. Its includer declares `deferredView` (renderer_deferred_lighting.lusl).
 // - LUDUS_ATMOSPHERE_SURFACE: the deferred resolve with an Atmosphere sky (renderer_atmosphere_surface.slang).
 // - LUDUS_SKINNED: matrix-palette skinning in the vertex stage (renderer_lit_skinned.lusl, renderer_skinning.luslh).
+// - LUDUS_FOLIAGE_WIND: vertex-stage World wind deformation (renderer_lit_foliage_wind.lusl, foliage_wind.luslh).
 // - LUDUS_DEFERRED_SKY_VISIBILITY_INPUT: set by the Atmosphere configurations only. 1 reads the direction table or
 //   the grid with its appended direction rows. 0 builds the direction table.
 #pragma once
@@ -27,6 +28,9 @@
 #include "terrain_layer_layout.luslh"
 #if LUDUS_SKINNED != 0
 #    include "renderer_skinning.luslh"
+#endif
+#if LUDUS_FOLIAGE_WIND != 0
+#    include "foliage_wind.luslh"
 #endif
 #if LUDUS_DEFERRED_MESH_LIGHTS != 0
 // The mesh-light and sky visibility constants; the Slang libraries of the resolve read them from this module.
@@ -304,6 +308,9 @@ struct Varying
 #    if LUDUS_SKINNED != 0
 [stage(vertex)]
 Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
+#    elif LUDUS_FOLIAGE_WIND != 0
+[stage(vertex)]
+Varying VertexMain(in Input input, in uint32 instanceIndex : InstanceIndex)
 #    else
     [stage(vertex)]
     Varying VertexMain(in Input input)
@@ -315,6 +322,23 @@ Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
     SkinTransform skin = BlendSkin(LoadSkinInfluence(vertexIndex));
     float32x4 p = float32x4(TransformSkinPoint(skin, input.PositionMesh), 1);
     float32x3 normalMesh = TransformSkinNormal(skin, input.NormalMesh);
+#    elif LUDUS_FOLIAGE_WIND != 0
+    float32x3 deformedPosition = float32x3(0.0);
+    float32x3 normalMesh = float32x3(0.0);
+    float32x4 deformedTangentMesh = float32x4(1.0, 0.0, 0.0, 1.0);
+#        if LUDUS_AUTHORED_INPUTS != 0
+    float32x4 sourceTangentMesh = input.TangentMesh;
+#        else
+    float32x4 sourceTangentMesh = float32x4(1.0, 0.0, 0.0, 1.0);
+#        endif
+    ApplyFoliageWind(record = LoadFoliageWind(instanceIndex),
+                     positionMesh = input.PositionMesh,
+                     normalMesh = input.NormalMesh,
+                     tangentMesh = sourceTangentMesh,
+                     deformedPositionMesh => deformedPosition,
+                     deformedNormalMesh => normalMesh,
+                     deformedTangentMesh => deformedTangentMesh);
+    float32x4 p = float32x4(deformedPosition, 1);
 #    else
     float32x4 p = float32x4(input.PositionMesh, 1);
     float32x3 normalMesh = input.NormalMesh;
@@ -346,6 +370,8 @@ Varying VertexMain(in Input input, in uint32 vertexIndex : VertexIndex)
     // A mirroring blend flips the handedness as a mirrored object transform does.
     float32x4 tangentMesh = float32x4(TransformSkinVector(skin, input.TangentMesh.xyz),
                                       input.TangentMesh.w * ComputeSkinOrientation(skin));
+#        elif LUDUS_FOLIAGE_WIND != 0
+    float32x4 tangentMesh = deformedTangentMesh;
 #        else
     float32x4 tangentMesh = input.TangentMesh;
 #        endif

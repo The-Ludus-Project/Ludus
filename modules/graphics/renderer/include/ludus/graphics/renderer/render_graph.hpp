@@ -609,6 +609,8 @@ struct RenderGraphItem final
     foundation::uint32 FoliageLodMesh = 0;
     /// Projected diameter in pixels below which the coarse mesh is eligible. Zero disables it.
     foundation::float32 FoliageLodPixels = 0;
+    /// Optional wind deformation profile for FoliageOrNull. Trunks set IsAnchored = true.
+    FoliageWindProfile FoliageWind{};
 };
 /// @brief Lets a large ray scene read the borrowed inputs of one RenderGraph::Update after Update returns.
 ///

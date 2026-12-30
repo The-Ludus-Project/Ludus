@@ -22,6 +22,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/foliage.hpp>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/rain.hpp>
@@ -126,6 +127,8 @@ struct PreviewObject final
     /// Authored coarse part, used only for a positive projected diameter threshold.
     foundation::uint32 FoliageLodMesh = 0;
     foundation::float32 FoliageLodPixels = 0;
+    /// Per-part wind deformation profile. Trunks keep IsAnchored = true.
+    graphics::renderer::FoliageWindProfile FoliageWind{};
 };
 /// Sprites drawn over the raster viewport in place of the objects marked PreviewObject::IsSprite.
 struct PreviewSprites final

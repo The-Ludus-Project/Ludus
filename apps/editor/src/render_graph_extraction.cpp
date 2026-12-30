@@ -210,6 +210,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
             item.FoliageOrNull = &object.FoliageOrNull;
             item.FoliageLodMesh = object.FoliageLodMesh;
             item.FoliageLodPixels = object.FoliageLodPixels;
+            item.FoliageWind = object.FoliageWind;
         }
         item.Material.Color = color;
         // An authored masked renderable asks for DefaultStaticMasked techniques whatever its tint.
@@ -462,6 +463,7 @@ bool ExcludeFoliageItems(QVector<renderer::RenderGraphItem>& inoutItems)
             item.FoliageOrNull = nullptr;
             item.FoliageLodMesh = 0;
             item.FoliageLodPixels = 0;
+            item.FoliageWind = {};
             item.IsIntentionallyExcluded = true;
             hasFoliage = true;
         }

@@ -314,6 +314,10 @@
       "reason": "Previous-pose palette slot of the skinned motion recipe (renderer_motion.lusl), which follows the manual slots of renderer_skinning_bindings.slang"
     },
     {
+      "path": "modules/graphics/renderer/shaders/renderer_foliage_wind_bindings.slang",
+      "reason": "Vertex-stage storage slot of foliage wind deformation (foliage_wind.luslh, #1697), sharing slot 11 with skinning because the lit recipes keep manual slots and LUSL numbers bindings in declaration order"
+    },
+    {
       "path": "modules/graphics/renderer/shaders/renderer_deferred_material.slang",
       "reason": "Differential oracle of the LUSL recipe renderer_deferred_material (renderer_deferred_material.lusl, L5d wave 2): the default-graph pixel suites cook the default graph from it and require the LUSL recipe's pixels"
     },

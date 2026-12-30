@@ -5,6 +5,7 @@
 #include <ludus/content/foliage_cook/foliage_cook.h>
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/vector.hpp>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 
 #include <QList>
 #include <QString>
@@ -61,11 +62,12 @@ struct WorldFoliageMaterial final
 /// One mesh of a species with its coarse replacement, both in metres with the root at the origin and +Y up.
 struct WorldFoliagePart final
 {
-    foundation::uint64 SpeciesKey = 0; ///< Species that draws this part.
-    foundation::int32 Material = 0;    ///< Index into WorldFoliageAssets::Materials.
-    PreviewMesh Mesh;                  ///< Mesh near the camera.
-    PreviewMesh LodMesh;               ///< Mesh below LodPixels.
-    foundation::float32 LodPixels = 0; ///< Projected plant diameter in pixels that selects LodMesh.
+    foundation::uint64 SpeciesKey = 0;             ///< Species that draws this part.
+    foundation::int32 Material = 0;                ///< Index into WorldFoliageAssets::Materials.
+    PreviewMesh Mesh;                              ///< Mesh near the camera.
+    PreviewMesh LodMesh;                           ///< Mesh below LodPixels.
+    foundation::float32 LodPixels = 0;             ///< Projected plant diameter in pixels that selects LodMesh.
+    graphics::renderer::FoliageWindProfile Wind{}; ///< Root-preserving wind response; trunks stay anchored.
 };
 /// Render assets of every built-in species.
 struct WorldFoliageAssets final

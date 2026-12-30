@@ -12,6 +12,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/deferred_layout.h>
 #include <ludus/graphics/renderer/foliage.hpp>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 #include <ludus/graphics/renderer/gpu_preview.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/materials.hpp>
@@ -305,6 +306,8 @@ struct SceneItem final
     ludus::foundation::int32 SortLayer = 0;
     /// Optional shared World roots. Transform is then identity and Geometry denotes one mesh part.
     foundation::SharedPtr<const FoliageStand> FoliageOrNull = nullptr;
+    /// Optional wind deformation profile for FoliageOrNull. Trunks set IsAnchored = true; default stays rigid.
+    FoliageWindProfile FoliageWind{};
     /// Pose of a skinned Geometry, created for exactly that mesh; null for a rigid one. A skinned item is Opaque and
     /// needs a Surface of a skinned lit program, and its bounds follow the pose. Transform is applied once, after
     /// skinning. Baked charts, refraction, raster water and foliage do not combine with skinning (Unsupported).
@@ -483,6 +486,8 @@ struct ViewDescription final
     /// RGB holds the one-based index into ViewReport detail output, least significant byte first.
     /// Preserve the color view's geometry, alpha cutoffs, LOD, hysteresis and density inputs.
     bool ShouldEncodePicking = false;
+    /// Immutable presentation wind snapshot for foliage deformation. Calm by default.
+    FoliageWindDescription FoliageWind{};
     /// Default five-centimetre contact allowance for regular World terrain meshes.
     static constexpr foundation::float64 DEFAULT_TERRAIN_ERROR_METRES = 0.05;
     /// Maximum geometric deviation in world metres from the uploaded terrain triangles.
@@ -498,6 +503,12 @@ struct ViewReport final
     foundation::usize InstanceBytes = 0;
     /// Optional per-instance picking output, using DetailCapacity. Non-foliage entries have domain zero.
     FoliageKey* FoliageKeysOrNull = nullptr;
+    /// True when foliage wind used explicit calm fallback (requested, invalid snapshot, or unsupported device/program).
+    bool IsFoliageWindCalmFallback = false;
+    /// Number of visible foliage instances deformed by active wind in this view.
+    foundation::uint32 DeformedFoliageInstances = 0;
+    /// Largest conservative mesh-local displacement bound among deformed foliage instances, in metres.
+    foundation::float32 MaximumFoliageDisplacementMetres = 0;
     /// Number of submitted snapshot objects.
     ludus::foundation::uint32 Submitted = 0;
     /// Retained visible objects, including overlays.

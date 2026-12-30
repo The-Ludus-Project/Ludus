@@ -1,0 +1,130 @@
+// Vertex-stage foliage wind deformation for raster passes (color, depth, shadow and picking).
+// Every pass that draws a deformed stand runs this same function so positions and normals agree.
+//
+// Thanks to Tiago Sousa, "Vegetation Procedural Animation and Shading in Crysis", GPU Gems 3, ch. 16,
+// https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-16-vegetation-procedural-animation-and-shading-crysis,
+// for root-preserving main bend combined with bounded near-field detail flutter.
+//
+// CPU counterpart: EvaluateFoliageWindVertex in ludus/graphics/renderer/foliage_wind.hpp.
+#pragma once
+
+#include "foliage_wind_layout.luslh"
+#include "foundation_math.luslh"
+
+extern slang "renderer_foliage_wind_bindings.slang"
+{
+    StructuredBuffer<float32x4> foliageWindInstances;
+};
+
+static const float32 FOLIAGE_WIND_MINIMUM_DETERMINANT = 1.0e-6;
+static const float32 FOLIAGE_WIND_MINIMUM_NORMAL_LENGTH = 1.0e-6;
+
+struct FoliageWindRecord
+{
+    float32x4 BendAndHeight;
+    float32x4 DetailDirectionAndPhase;
+    float32x4 DetailWaveAndLimit;
+};
+
+FoliageWindRecord LoadFoliageWind(in uint32 instanceIndex)
+{
+    uint32 word = instanceIndex * LUDUS_FOLIAGE_WIND_WORDS;
+    FoliageWindRecord record = void;
+    record.BendAndHeight = foliageWindInstances[word + LUDUS_FOLIAGE_WIND_BEND_WORD];
+    record.DetailDirectionAndPhase = foliageWindInstances[word + LUDUS_FOLIAGE_WIND_DETAIL_WORD];
+    record.DetailWaveAndLimit = foliageWindInstances[word + LUDUS_FOLIAGE_WIND_WAVE_WORD];
+    return record;
+}
+
+float32x3 SafeNormalizeFoliageVector(in float32x3 value, in float32x3 fallback)
+{
+    float32 lengthValue = length(value);
+    return lengthValue > FOLIAGE_WIND_MINIMUM_NORMAL_LENGTH ? value * (1.0 / lengthValue) : fallback;
+}
+
+void ApplyFoliageWind(in FoliageWindRecord record,
+                      in float32x3 positionMesh,
+                      in float32x3 normalMesh,
+                      in float32x4 tangentMesh,
+                      out float32x3 deformedPositionMesh,
+                      out float32x3 deformedNormalMesh,
+                      out float32x4 deformedTangentMesh)
+{
+    float32 bendX = record.BendAndHeight.x;
+    float32 bendZ = record.BendAndHeight.y;
+    float32 referenceHeight = record.BendAndHeight.z;
+    float32 detailAmplitude = record.BendAndHeight.w;
+    bool hasMainBend = bendX != 0.0 || bendZ != 0.0;
+    bool hasDetailBend = detailAmplitude > 0.0;
+    if ((hasMainBend == false && hasDetailBend == false) || referenceHeight <= 0.0 || positionMesh.y <= 0.0)
+    {
+        deformedPositionMesh = positionMesh;
+        deformedNormalMesh = normalMesh;
+        deformedTangentMesh = tangentMesh;
+        return;
+    }
+
+    // Main bend: quadratic on [0, referenceHeight], strictly zero at and below y = 0, flat-clamped above.
+    float32 clampedHeight = min(positionMesh.y, referenceHeight);
+    float32 heightSquared = clampedHeight * clampedHeight;
+    float32 mainSlopeX = positionMesh.y <= referenceHeight ? 2.0 * bendX * positionMesh.y : 0.0;
+    float32 mainSlopeZ = positionMesh.y <= referenceHeight ? 2.0 * bendZ * positionMesh.y : 0.0;
+    float32x3 displacement = float32x3(bendX * heightSquared, 0.0, bendZ * heightSquared);
+
+    // Deformation Jacobian J = I + d(displacement)/d(positionMesh), stored by columns.
+    float32x3 column0 = float32x3(1.0, 0.0, 0.0);
+    float32x3 column1 = float32x3(mainSlopeX, 1.0, mainSlopeZ);
+    float32x3 column2 = float32x3(0.0, 0.0, 1.0);
+
+    if (hasDetailBend == true)
+    {
+        float32x3 detailDirection = record.DetailDirectionAndPhase.xyz;
+        float32x3 wave = record.DetailWaveAndLimit.xyz;
+        float32 normalizedHeight = clampedHeight / referenceHeight;
+        float32 detailWeightSlopeY = positionMesh.y <= referenceHeight ? 1.0 / referenceHeight : 0.0;
+        float32 phase = record.DetailDirectionAndPhase.w + dot(wave, positionMesh);
+        float32 sine = sin(phase);
+        float32 cosine = cos(phase);
+        displacement += detailDirection * (detailAmplitude * normalizedHeight * sine);
+
+        float32 dScalarDx = detailAmplitude * normalizedHeight * cosine * wave.x;
+        float32 dScalarDy = detailAmplitude * (detailWeightSlopeY * sine + normalizedHeight * cosine * wave.y);
+        float32 dScalarDz = detailAmplitude * normalizedHeight * cosine * wave.z;
+        column0 += detailDirection * dScalarDx;
+        column1 += detailDirection * dScalarDy;
+        column2 += detailDirection * dScalarDz;
+    }
+
+    float32 maxLimit = record.DetailWaveAndLimit.w;
+    if (maxLimit > 0.0)
+    {
+        float32 displacementLength = length(displacement);
+        if (displacementLength > maxLimit)
+        {
+            displacement *= (maxLimit / displacementLength);
+        }
+    }
+
+    deformedPositionMesh = positionMesh + displacement;
+
+    // Exact cofactor (inverse-transpose) normal transform; matches centered finite differences.
+    float32x3 cofactor0 = cross(column1, column2);
+    float32x3 cofactor1 = cross(column2, column0);
+    float32x3 cofactor2 = cross(column0, column1);
+    float32 determinant = dot(column0, cofactor0);
+    if (abs(determinant) > FOLIAGE_WIND_MINIMUM_DETERMINANT)
+    {
+        float32 orientation = determinant < 0.0 ? -1.0 : 1.0;
+        float32x3 transformedNormal =
+            (cofactor0 * normalMesh.x + cofactor1 * normalMesh.y + cofactor2 * normalMesh.z) * orientation;
+        deformedNormalMesh = SafeNormalizeFoliageVector(transformedNormal, normalMesh);
+        float32x3 transformedTangent = column0 * tangentMesh.x + column1 * tangentMesh.y + column2 * tangentMesh.z;
+        float32x3 unitTangent = SafeNormalizeFoliageVector(transformedTangent, tangentMesh.xyz);
+        deformedTangentMesh = float32x4(unitTangent, tangentMesh.w * orientation);
+    }
+    else
+    {
+        deformedNormalMesh = normalMesh;
+        deformedTangentMesh = tangentMesh;
+    }
+}
