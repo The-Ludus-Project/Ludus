@@ -1,6 +1,8 @@
 /out/
 /CMakeUserPresets.json
 /compile_commands.json
+# Written by scripts/python/pull_request_tests.py for the batch definition on main.
+/config/pull_request_tests.txt
 
 __pycache__/
 *.pyc

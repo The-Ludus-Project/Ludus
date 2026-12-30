@@ -1,0 +1,15 @@
+# Unit and Editor tests that first run later than they qualify for, because they are slow.
+# scripts/python/pull_request_tests.py runs every other test as early as its CTest labels and
+# properties allow, so a new test needs no entry here
+# (docs/development/continuous-integration.md#quick-pull-request-tests).
+#
+# One "<CTest name> <stage>" per line, sorted by name:
+#   develop  took more than 10 s in the batch's Linux Editor job; first runs after the merge.
+#   batch    renders for minutes; only the batch runs it.
+ludus_editor_reference_measurements batch
+ludus_editor_world_graphs batch
+ludus_game_host_session_tests develop
+ludus_reference_material_tests develop
+ludus_render_graph_live_build_tests develop
+ludus_renderer_tests develop
+ludus_shader_worker_protocol develop

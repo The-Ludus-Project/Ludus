@@ -1365,15 +1365,17 @@ jobs:
       # build produces, so integration pull requests check them here rather than in a batch.
       - name: Check checked-in generated sources
         run: out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^generated-source$' --output-on-failure --no-tests=error
-      # The build above already produced every unit and Editor test. Sub-second ones run on
+      # The build above already produced every unit and Editor test. Every quick one runs on
       # every pull request, so a change and the test it breaks meet before the batch; the
       # batch's full run below excludes them (docs/development/continuous-integration.md#quick-pull-request-tests).
+      # They need no GPU or shared resource, so four run at once.
       - name: Run quick unit and Editor tests
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest
-          out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/config/pull_request_tests.txt" --timeout 120 --output-on-failure --no-tests=error
+          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py out/build/linux-clang-development --ctest out/host-tools/venv/bin/ctest --output out/quick-tests.txt
+          out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-from-file "$PWD/out/quick-tests.txt" --parallel "$CMAKE_BUILD_PARALLEL_LEVEL" --timeout 120 --output-on-failure --no-tests=error --output-junit "$PWD/out/quick-tests.xml"
+          out/host-tools/venv/bin/python scripts/python/pull_request_tests.py --report-slow out/quick-tests.xml
       - name: Run advisory RenderGraph camera pilot
         if: needs.changes.outputs.validation_tier == 'integration' && needs.changes.outputs.camera_pilot == 'true'
         continue-on-error: true
@@ -1383,7 +1385,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^(unit|editor)$' --label-exclude '^generated-source$' --exclude-from-file "$PWD/config/pull_request_tests.txt" --no-tests=error --output-junit "$RUNNER_TEMP/editor-tests.xml"
+          out/host-tools/venv/bin/ctest --preset linux-clang-development --label-regex '^(unit|editor)$' --label-exclude '^generated-source$' --exclude-from-file "$PWD/out/quick-tests.txt" --no-tests=error --output-junit "$RUNNER_TEMP/editor-tests.xml"
           out/host-tools/venv/bin/ctest --preset linux-clang-development --tests-regex '^ludus_target_detection$' --output-on-failure --no-tests=error
       - name: Report CTest timeout headroom
         if: always() && needs.changes.outputs.validation_tier != 'integration'
