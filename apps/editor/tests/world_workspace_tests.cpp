@@ -6458,6 +6458,9 @@ TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopeni
         reopenedWeighted.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/intensity/1/intensityPercent"));
     REQUIRE(flashOrNull != nullptr);
     REQUIRE(cutoutIntensityOrNull != nullptr);
+    // The light's new identity seeds its pattern, and about one light in forty flashes too often at the default 5%.
+    cutoutOrNull->setValue(0);
+    CHECK(remainingOrNull->text() == QStringLiteral("100% remaining at full brightness"));
     CHECK(flashOrNull->isHidden() == true);
     // Half of the ten draws a second cut out, so the light passes three flashes within the first minute.
     cutoutOrNull->setValue(50);
