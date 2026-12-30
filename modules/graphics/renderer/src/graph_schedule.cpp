@@ -195,6 +195,7 @@ struct Planner final
         for (uint32 index = 0; index < Plan.Passes.GetSize(); ++index)
         {
             GraphScheduledPass& pass = Plan.Passes[index];
+            pass.IsOutput = Graph.Passes[index].IsOutput;
             if (pass.Owner == GRAPH_ABSENT)
             {
                 pass.Owner = Request.DefaultOwner;
@@ -232,6 +233,7 @@ struct Planner final
         const GraphOwnerLimits& owner = Request.Owners[copy.Owner];
         copy.Generation = owner.Generation;
         copy.Format = storage.Format;
+        copy.IsHistory = storage.IsHistory;
         copy.Width = storage.Width;
         copy.Height = storage.Height;
         copy.ElementBytes = storage.ElementBytes;
@@ -455,7 +457,11 @@ struct Planner final
             outBinding.Input = local;
             GraphResidentCopy& copy = Plan.Copies[local];
             copy.Readers.Set(use.Pass);
-            copy.IsRetained = copy.IsRetained == true || Graph.Passes[use.Pass].IsOutput == true;
+            if (pass.IsOutput == true)
+            {
+                copy.IsRetained = true;
+                copy.IsPublished = true;
+            }
             state.Readers.Set(use.Pass);
         }
         if (use.Write != GRAPH_ABSENT)
@@ -527,6 +533,7 @@ struct Planner final
                     return Reject(GraphPlanError::Version);
                 }
                 Plan.Copies[current].IsRetained = true;
+                Plan.Copies[current].IsPublished = true;
             }
         }
         GraphPassSet done;

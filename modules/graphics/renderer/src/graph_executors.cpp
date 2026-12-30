@@ -264,6 +264,7 @@ GraphEligibilityStatus DescribeGraphExecutors(const GraphExecutorPlan& plan,
     GraphEligibilityStatus status = GraphEligibilityStatus::Ready;
     for (usize pass = 0; pass < result.PassCount; ++pass)
     {
+        result.Operations[pass] = plan.Passes[pass].Operation;
         bool hasCandidate = false;
         for (usize owner = 0; owner < result.ExecutorCount; ++owner)
         {
