@@ -940,6 +940,79 @@ Status CountTreeFiles(std::string_view path, usize maximum, usize& outCount) noe
     return status;
 }
 
+Status
+ListDirectoryEntries(std::string_view path, usize maximum, foundation::Array<DirectoryEntry>& outEntries) noexcept
+{
+    outEntries.Clear();
+    WidePath wide;
+    if (TryMakeWidePath(path, wide) == false)
+    {
+        return Status::Invalid;
+    }
+    const DWORD attributes = GetFileAttributesW(wide.GetData());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        return IsMissingError(GetLastError()) == true ? Status::Ok : Status::IoError;
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+    {
+        return Status::IoError;
+    }
+    const usize length = std::wstring_view(wide.GetData()).size();
+    if (length + SEARCH_SUFFIX_UNITS > wide.GetSize())
+    {
+        return Status::Invalid;
+    }
+    wide[length] = L'\\';
+    wide[length + 1] = L'*';
+    wide[length + 2] = L'\0';
+    WIN32_FIND_DATAW entry{};
+    const HANDLE search = FindFirstFileExW(wide.GetData(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, 0);
+    if (search == INVALID_HANDLE_VALUE)
+    {
+        return IsMissingError(GetLastError()) == true ? Status::Ok : Status::IoError;
+    }
+    Status status = Status::Ok;
+    foundation::Array<DirectoryEntry> entries;
+    do
+    {
+        const std::wstring_view name(entry.cFileName);
+        if (name == L"." || name == L"..")
+        {
+            continue;
+        }
+        if (entries.GetSize() >= maximum)
+        {
+            status = Status::Limit;
+            break;
+        }
+        NativePath utf8Name;
+        if (EncodeUtf8(name, utf8Name) == false)
+        {
+            status = Status::Invalid;
+            break;
+        }
+        DirectoryEntry* addedOrNull = entries.TryAddInPlace();
+        if (addedOrNull == nullptr || addedOrNull->Name.TryAssign(utf8Name.GetView()) != foundation::StringStatus::Ok)
+        {
+            status = Status::OutOfMemory;
+            break;
+        }
+        addedOrNull->IsDirectory = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+                                   (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    } while (status == Status::Ok && FindNextFileW(search, &entry) != FALSE);
+    if (status == Status::Ok && GetLastError() != ERROR_NO_MORE_FILES)
+    {
+        status = Status::IoError;
+    }
+    (void)FindClose(search);
+    if (status == Status::Ok)
+    {
+        outEntries = std::move(entries);
+    }
+    return status;
+}
+
 Status RemoveTree(std::string_view path) noexcept
 {
     WidePath wide;
