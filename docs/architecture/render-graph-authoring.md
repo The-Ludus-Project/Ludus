@@ -225,9 +225,9 @@ An executor running the same shader cannot replace the independent CPU reference
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
-The SDK can now report eligible executors for each live pass. Placement, transfers,
-scheduling and multi-device frame execution below remain proposed. Existing runs
-still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+The SDK can report eligible executors, preflight explicit placement and track
+versioned copies. Transfer execution, automatic placement and multi-device
+frame execution remain proposed. Existing runs still select one executor. The graph, configuration, settings and shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -279,6 +279,68 @@ the pass needs one. The renderer refuses the same graphs on that GPU.
 simultaneous storage, shader pipeline readiness or launch success. Two sessions
 can have the same physical identity. `CompareGraphAdapters` reports unknown
 when identities are unavailable or incomparable.
+
+### Preflight an explicit schedule
+
+Use the same generated header and eligibility result. The following example
+places the entire graph on the first permitted executor. Supply the effective
+limits after other live allocations and a new frame number for each attempt.
+
+```cpp
+const GraphOwnerLimits owner{.Generation = sessionEpoch, .Bytes = availableBytes};
+const GraphScheduleRequest request{
+    .Frame = {frameNumber, sceneRevision, settingsRevision, true},
+    .DefaultOwner = 0,
+    .Owners = {&owner, 1},
+};
+GraphSchedule schedule;
+GraphPlanFailure failure;
+if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false)
+{
+    ReportPlacementError(failure, GetGraphPlanRepair(failure.Error));
+}
+```
+
+For multiple owners supply one `GraphOwnerLimits` per executor and a
+`GraphPin` for each override. Use a full node ID from the selected description,
+or pass `groups={node_id: "lighting", other_id: "lighting"}` to
+`executor_header` and pin `"lighting"` with `IsGroup` set. Fused transforms
+share their producer's group. An explicit export retains its copy on the
+export pass owner. A presentation target must stay on the surface owner.
+Pins, groups and limits are external to the authored graph.
+
+Declare exact transfer masks with `GetGraphFormatBit`, row alignment and a
+host `StagingBytes` limit. Give owners sharing a budget the same `Heap`
+index and provide `Heaps` in bytes. Include any additional per-pass working
+storage in `Scratch` and subtract persistent scene and pipeline allocations
+from available budgets. Serial plans use inclusive lifetimes. With
+`CanOverlap`, admission conservatively reserves every pass's scratch and
+every outstanding copy together. Equal nonzero `Aliases` on one owner may
+share storage only for matching layouts with proven disjoint lifetimes.
+Device storage limits also cap each GPU reservation.
+
+Use `Inputs` for ready import and prior history versions, including the owner
+generation, revision and padded row pitch. Ordered ray `Buffer` slots and
+accumulation keep history on one owner. The separate `StructuredBuffer`
+profile starts with per-job storage. On the first frame set
+`ShouldResetHistory`. For a later reset supply the old committed allocation
+too, so its storage stays charged until publication. The planner freezes the
+view in the selected identity and includes the frame revisions, assignments,
+dependencies, layouts and budgets in `Digest`. Rebuild when they change.
+
+On rejection the previous schedule survives. Look up `failure.Pass`,
+`Predecessor` and `Resource` in the topology, and `Owner` and `Pin` in the
+request, ignoring `GRAPH_ABSENT`. Inspect `Exclusion` for an ineligible pass.
+On success inspect `Order`, each pass's `Waits`, the local bindings in
+`Uses`, the routes in `Copies` and the reserved bytes in `Peak`.
+
+Keep the schedule immutable while `GraphResidency` tracks completion. Call
+`Begin` once and report observed owner completions through `CompletePass`
+and `CompleteTransfer` on the tracking thread. Check `IsReady` before running
+a pass, `CanRelease` before recycling storage and `CanPublish` against the
+current frame before committing. The application owns session epochs and
+must retire an abandoned attempt before reusing storage. These checks do
+not allocate RHI resources, transfer data, run passes or publish a frame.
 
 ### Keep the first CPU delivery small
 
