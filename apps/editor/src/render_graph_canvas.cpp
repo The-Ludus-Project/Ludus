@@ -1682,6 +1682,8 @@ QString RenderGraphCanvas::GetNavigationProblem() const
 void RenderGraphCanvas::scrollContentsBy(int deltaX, int deltaY)
 {
     QGraphicsView::scrollContentsBy(deltaX, deltaY);
+    // Scrolling moves the viewport's child widgets too; keep the minimap in its corner before placing notices.
+    placeMinimap();
     placeStageBar();
     if (mLinkPreviewOrNull != nullptr && mLinkPreviewOrNull->isVisible() == true)
     {
