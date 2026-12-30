@@ -2032,6 +2032,42 @@ for pass timing, clock calibration and later process targets.
 
 ### Find the authored operation for a GPU timing sample
 
+In a fresh project, choose **Performance Analysis**, open a World and cook the
+project graph. Wait for the World to draw. In **Profiling**, choose **Both**
+to include CPU preparation, or **GPU** for device timings alone. Use
+**Ctrl+Alt+F9** (**Cmd+Alt+F9** on macOS), move the camera, then use the same
+shortcut to stop. After the save completes, select **Inspect GPU costs…**.
+Use **Open trace…** for another Editor Perfetto JSON file up to 64 MiB.
+
+1. Choose the recorded device session and frame. The viewer starts on the first
+   frame with a duration. Each row identifies a scope and physical pass index.
+   **Group only** gives one duration for all the operations underneath it.
+   Compare CPU preparation on Perfetto's CPU tracks separately.
+2. Use the arrow keys to select a qualified operation and expand its shader
+   stages. Two instances ending in `draw` can have different configurations.
+   Copy the full program ID, manifest, entry point or runtime hash from the
+   details. The stages describe cooked bindings. Only a graphics debugger can
+   establish which shader ran at a particular pixel.
+3. Choose **Verify source…** and locate the graph or shader file from the
+   recorded build. The read-only pane displays files up to 2 MiB whose SHA-256
+   matches the recorded digest. For a stale file, locate the original revision.
+   Change and rebuild the live graph, then return to the same recording. Its
+   selections and timings stay pinned. Navigation leaves unsaved edits intact.
+4. For execution history, **Frame capture controls** minimizes the viewer and
+   focuses [Capture target](#capture-a-gpu-frame-for-xcode-or-renderdoc).
+   Check the live target, revision and capability before capturing a new frame.
+   The debugger cannot replay a historical timing sample.
+
+**Missing timing** means the plan supplied a scope but the recording supplied
+no duration. **Culled** identifies an omitted pass or subgraph instance.
+An unsupported device can still report frame times. If the plan is unavailable
+or the scope disagrees with it, the viewer preserves observed counters without
+guessing membership. Rebuild and record again for missing source metadata.
+The export embeds at most 16 distinct cooked plans. For older recordings and
+offline analysis, keep a copy of each original sidecar.
+
+#### Look up a scope offline
+
 Keep the original Editor Perfetto JSON export and the
 `.lurgrt.resources.json` sidecar from the cooked World graph. Each recorded
 World graph frame carries the SHA-256 of the cooked package submitted on that
@@ -2076,10 +2112,10 @@ scope rows, and each frame reports `operation_not_in_plan`. Frame rows carry a
 passes the frame omitted for query capacity; the Editor export reports drops
 only for the whole recording.
 
-The World viewport records each authored raster operation in its own scope,
-so its samples never report a group. Merged groups need renderer pass merging,
-which the [RG4 optimization gates](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
-keep separate from this lookup.
+The World viewport records physical groups from the renderer's submission
+report when [raster merging](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
+is active. Two frames with the same cooked package can have different groups.
+Both the viewer and the offline lookup use the group recorded on each frame.
 
 To produce a real recording with repeated pass names on macOS, run the hidden
 `[.profiling-gpu]` case **World graph GPU scopes resolve same-named instances

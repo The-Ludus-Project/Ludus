@@ -567,6 +567,16 @@ class ExecutionTests(unittest.TestCase):
             {'scope_identity': index, 'operations': [name]}
             for index, name in enumerate(pass_names, start=1)
         ])
+        timing = names['timing_context']
+        self.assertEqual(timing['manifest'], self.manifest.name)
+        self.assertEqual(timing['configuration'], 'Default')
+        context = timing['contexts']['Main/raster/draw']
+        self.assertEqual(context['path'], 'rasterize.lurender.json')
+        self.assertEqual(context['sha256'], build.digest((self.graph.parent / context['path']).read_bytes()))
+        self.assertEqual({(row['program'], row['function']) for row in context['stages']},
+                         {('Geometry', 'VSMain'), ('Color', 'PSMain')})
+        for row in context['stages']:
+            self.assertEqual(row['sha256'], build.digest((self.graph.parent / row['path']).read_bytes()))
         header = self.root / 'named.hpp'
         execution.emit_runtime(self.output, header)
         self.assertIn('PASS_NAMES.GetData()', header.read_text())

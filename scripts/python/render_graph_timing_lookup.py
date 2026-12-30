@@ -30,34 +30,64 @@ def read_plan(path):
     return revision, scopes
 
 
+class EditorFrames(dict):
+    """Keep physical groups per submission. A recook is not required to change the execution mode."""
+
+    def __init__(self):
+        super().__init__()
+        self.groups = {}
+
+    def resolve(self, key, plan):
+        groups = self.groups.get(key, [])
+        if plan is None or not groups:
+            return plan
+        resolved = dict(plan)
+        for group in groups:
+            if (not isinstance(group, list) or len(group) < 2
+                    or any(type(identity) is not int or identity < 1 for identity in group)
+                    or group != list(range(group[0], group[0] + len(group)))
+                    or any(len(resolved.get(identity, ())) != 1 for identity in group)):
+                raise ValueError(f"Invalid physical group for frame {key}")
+            resolved[group[0]] = [resolved.pop(identity)[0] for identity in group]
+        return resolved
+
+
 def read_editor_trace(path):
     trace = json.loads(path.read_text(encoding="utf-8"))
-    frames = {}
+    frames = EditorFrames()
     for row in trace.get("ludusGpuGraphFrames", []):
         key = row["deviceSession"], row["frameId"]
         revision = row["runtime_sha256"]
         if not SHA256.fullmatch(revision) or (key in frames and frames[key] != revision):
             raise ValueError(f"{path}: invalid or conflicting cooked plan SHA-256 for frame {key}")
+        groups = row.get("mergedScopes", [])
+        if not isinstance(groups, list) or (key in frames and frames.groups[key] != groups):
+            raise ValueError(f"{path}: invalid or conflicting physical groups for frame {key}")
+        frames.groups[key] = groups
         frames[key] = revision
     samples = []
-    previous = {}
-    for event in trace["traceEvents"]:
+    events = trace["traceEvents"]
+    for index, event in enumerate(events):
         if event.get("name") == "GPU sample identity" and event.get("pid") == 2 and event.get("ph") == "i":
             identity = event["args"]
             key = identity["deviceSession"], identity["frameId"]
             frames.setdefault(key, None)
             scope = identity["scopeIdentity"]
             if scope:
-                # Perfetto export pairs each identity with the immediately preceding
-                # counter. Submission timestamps alone cannot distinguish multiple passes.
-                is_paired = (previous.get("ph") == "C" and previous.get("pid") == event["pid"]
-                             and previous.get("tid") == event["tid"] and previous.get("ts") == event["ts"]
-                             and previous.get("name", "").startswith(f"GPU/Pass/{identity['passName']} ["
-                                                                      f"{scope}:{identity['scopePassIndex']}:"))
-                duration = previous["args"]["value"] if is_paired else None
+                # The duration can precede up to three raster statistics for the same physical pass.
+                kind = "NativeRT" if identity.get("isRayTracing") else "Compute" if identity.get("isCompute") else "Raster"
+                prefix = f"GPU/Pass/{identity['passName']} [{scope}:{identity['scopePassIndex']}:{kind}]/"
+                duration = None
+                for counter in reversed(events[max(0, index - 4):index]):
+                    if (counter.get("ph") != "C" or counter.get("pid") != event["pid"]
+                            or counter.get("tid") != event["tid"] or counter.get("ts") != event["ts"]
+                            or not counter.get("name", "").startswith(prefix)):
+                        break
+                    if counter["name"] == prefix + "DurationNanoseconds":
+                        duration = counter["args"]["value"]
+                        break
                 samples.append((key, scope, identity["scopePassIndex"], identity["logicalPassCount"],
                                 identity["passName"], duration))
-        previous = event
     # The Editor export omits passes without an available duration and reports drops only per recording.
     return frames, samples, None, {}
 
@@ -122,6 +152,8 @@ def build_report(capture, frames, samples, preparation_nanoseconds, dropped_pass
               "status": "plan_unavailable" if revision not in plans else "timing_unavailable"}
         for key, revision in frames.items() if first <= key[1] <= last
     }
+    frame_plans = {key: frames.resolve(key, plans.get(frame["runtime_sha256"])) if isinstance(frames, EditorFrames)
+                   else plans.get(frame["runtime_sha256"]) for key, frame in frame_rows.items()}
     scopes = []
     seen = set()
     sampled_scopes = set()
@@ -135,7 +167,7 @@ def build_report(capture, frames, samples, preparation_nanoseconds, dropped_pass
         sampled_scopes.add((key, scope))
         frame = frame_rows[key]
         revision = frame["runtime_sha256"]
-        plan = plans.get(revision)
+        plan = frame_plans[key]
         declared_members = plan.get(scope, []) if plan is not None else []
         if operation is not None and operation not in declared_members:
             continue
@@ -184,7 +216,7 @@ def build_report(capture, frames, samples, preparation_nanoseconds, dropped_pass
     # A planned scope with no captured sample is a known member set without a measurement.
     for key, frame in frame_rows.items():
         revision = frame["runtime_sha256"]
-        plan = plans.get(revision)
+        plan = frame_plans[key]
         if plan is None:
             continue
         for scope, members in sorted(plan.items()):
@@ -206,12 +238,12 @@ def build_report(capture, frames, samples, preparation_nanoseconds, dropped_pass
                            "duration": "not_observed", "duration_reason": duration_reason})
 
     if operation is not None:
-        for frame in frame_rows.values():
-            plan = plans.get(frame["runtime_sha256"])
+        for key, frame in frame_rows.items():
+            plan = frame_plans[key]
             if plan is not None and not any(operation in members for members in plan.values()):
                 frame["status"] = "operation_not_in_plan"
-    for frame in frame_rows.values():
-        frame["reason"] = describe_frame(frame, plans.get(frame["runtime_sha256"]), operation)
+    for key, frame in frame_rows.items():
+        frame["reason"] = describe_frame(frame, frame_plans[key], operation)
     scopes.sort(key=lambda row: (row["frame"], row["device_session"] or 0, row["scope_identity"],
                                  -1 if row["scope_pass_index"] is None else row["scope_pass_index"]))
 

@@ -1703,6 +1703,10 @@ TEST_CASE("World preview records the RG4b pair serially and merged with the dire
     const renderer::RenderGraphExecutionReport merged = present(renderer::RenderGraphExecution::MergedOrderedGraph);
     CHECK(merged.RasterPasses == 1);
     CHECK(merged.MergedPasses == 1);
+    CHECK(GetMergedGpuScopes(serial).isEmpty() == true);
+    const QJsonArray groups = GetMergedGpuScopes(merged);
+    REQUIRE(groups.size() == 1);
+    CHECK(groups.first().toArray() == QJsonArray{1, 2});
     CHECK(preview.GetImage() == direct);
     const QString summary = preview.GetStatistics().GetExecution();
     CHECK(summary.contains(QStringLiteral("Merged ordered graph: 2 passes, 1 physical")) == true);
