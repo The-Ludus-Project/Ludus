@@ -2486,7 +2486,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         target_sources(ludus_editor_tests PRIVATE tests/viewport_performance_tests.cpp tests/viewport_density_tests.cpp
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
-            tests/large_world_sky_tests.cpp
+            tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
