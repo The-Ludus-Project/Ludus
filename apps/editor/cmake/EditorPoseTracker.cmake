@@ -2,7 +2,8 @@
 # Use Xcode's Swift SDK, independently of the engine's pinned Clang toolchain.
 set(tracker "${PROJECT_SOURCE_DIR}/apps/pose_tracker")
 set(pose_sources "${tracker}/Link.swift" "${CMAKE_CURRENT_SOURCE_DIR}/tracking/Host.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tracking/Offer.swift")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tracking/Offer.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tracking/MotionGuide.swift")
 set(bridge "${CMAKE_CURRENT_SOURCE_DIR}/tracking/Bridge.swift")
 set(host_library "${CMAKE_CURRENT_BINARY_DIR}/libLudusPoseHost.a")
 set(swift_arch "${CMAKE_OSX_ARCHITECTURES}")

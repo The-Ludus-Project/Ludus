@@ -150,16 +150,17 @@ Management** on the iPad before trusting it. Launch the Mac Editor with
    iPad. Choose **Start sharing pose**. If Camera access was refused,
    use **Open Settings**, allow Camera and pair again. Scanning a code
    does not start motion sharing. Images stay on the iPad. When
-   tracking is ready, hold the device steady and choose **Calibrate from
-   current view** on the Mac. Move right, up and forward, then pan, tilt
-   and roll. One metre moves one World unit. Orbit the primary view to see
-   the frustum. An applied edit appears without saving.
+   tracking is ready, frame your subject in the World view. Hold the iPad
+   where you want to start and choose **Calibrate from current view**
+   once. **Live · Starting position set** confirms that this position
+   is zero. You can shoot immediately. One metre moves one World unit.
+   Orbit the primary view to see the frustum. An applied edit appears without saving.
 4. If the shot holds, uncover the camera and move slowly in a well-lit
    space. **Reset tracking** on iPad starts a new origin. After tracking
    recovers choose **Resume here** on the Mac to keep the last displayed
-   framing. **Calibrate from current view** instead takes the observer’s
-   framing. On disconnect, pair again and resume. Replacing the World
-   closes the monitor and requires a new selection.
+   framing. To replace the shot with the observer’s framing, choose
+   **Details → Reframe from World view** outside a check. On disconnect,
+   pair again and resume. Replacing the World closes the monitor and requires a new selection.
 5. **Stop sharing** on iPad cancels locally even when disconnected.
    Check for **Sharing stopped** before handing over the device. Leaving
    the app during sharing also stops it. **Revoke**, switching to replay
@@ -179,6 +180,33 @@ scan or paste before you need a fresh code.
 These iPad Simulator layouts use synthetic state. Check that the recipient
 and **Stop sharing** appear together and that the stopped screen requires
 a fresh code. Physical tracking and the operator trial require a real iPad.
+
+### Try the guided checks
+
+After calibration, the Mac shows one instruction at a time. Both checks
+are optional. **End check** returns to shooting. To stop sending motion,
+use **Stop sharing** on the iPad.
+
+- **Check motion** advances as the iPad moves sideways, up and forward,
+  then pans, tilts and rolls. Next, cover the rear camera until the
+  shot pauses. Uncover it and choose **Resume here** when the Mac offers
+  it. Repeat with **Reset tracking** on the iPad. Compare the framing
+  yourself. The guide detects changes in tracking but cannot tell what
+  caused a pause or whether the framing looked right.
+- **Measure travel** uses two real tape marks on a table. **Set mark A**
+  starts a separate measurement without moving the shot. Follow the
+  direction and countdown on the Mac. A round trip counts after a steady
+  pause at each end. The last step reports the largest travel error and
+  return drift across ten trips. If tracking pauses, resume the shot,
+  end the interrupted check and start again at A.
+- **Details** shows the recipient, distance from calibration, rotation,
+  sample age, clock uncertainty, discards and holds. The travel check
+  measures from A, which can differ from the camera calibration point.
+
+![The optional travel guide shows how to place A and B before setting zero](../assets/editor/virtual-camera-guide.png)
+
+The synthetic shot stays visible while the guide explains where to
+place the two marks. **Set mark A** is available only during setup.
 
 ### Recover a connection
 
@@ -224,9 +252,8 @@ These views show the TLS loopback test on an Apple M5 running Metal.
 The test opens `room.world.json` directly, moves the player start to
 X = −3 and applies the change without saving. Look for the yellow frustum
 in the World overview and the yellow square to the left of the red square
-in the independent monitor. The age and displacement readouts describe
-synthetic motion on this Mac. They cannot establish physical tracking
-accuracy or motion-to-display latency.
+in the independent monitor. The test uses synthetic motion on this Mac.
+It cannot establish physical tracking accuracy or motion-to-display latency.
 
 ![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
 
@@ -245,8 +272,8 @@ The test did not record which network interface carried the session.
 
 Compare the yellow frustum in the orbiting overview with the tilted
 board in the iPad-driven shot. The yellow player square is left of the
-red square. The monitor shows an early measurement window. The Mac ID
-is omitted.
+red square. This capture predates the guided checks. It shows an early
+measurement window with the Mac ID omitted.
 
 ![World overview with the tracked Session Camera frustum](../assets/editor/virtual-camera-ipad-world.png)
 
@@ -266,7 +293,7 @@ Use the following VC1 acceptance targets for a physical run.
 - Use synthetic names and an applied unsaved edit in a non-starting World.
   Put two pieces of tape 0.50 m apart on a table. Hold the iPad upright
   with its rear camera facing the room. Line up the left edge with the
-  first mark and click **Calibrate from current view** once to set zero.
+  first mark. In **Measure travel**, choose **Set mark A** once to set zero.
   Slide right to the second mark and back ten times without turning the
   iPad. Pause for two seconds at each end to record distance and angle.
   Aim for at most 0.03 m travel error and 0.02 m and 2° drift

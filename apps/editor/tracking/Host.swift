@@ -48,7 +48,9 @@ final class PoseHost {
     private var status = "Preparing pairing…"
     var message: String {
         if phase == .sharing && pose == nil {
-            return status + " · Held. Uncover the camera, move slowly or reset tracking, then calibrate or resume."
+            return holds == 0 && mark == nil
+                ? "Finding the room · Point the rear camera at a well-lit surface and move slowly."
+                : "Shot paused · Uncover the rear camera. Move slowly until tracking returns, or tap Reset tracking on iPad."
         }
         return status
     }
@@ -63,6 +65,7 @@ final class PoseHost {
     private let queue: DispatchQueue
     private let maximumAge: UInt64
     private var lastRead: PoseMeasurement?
+    var guide = MotionGuide()
     private var mark: PoseMeasurement?
     private var ages: [UInt64] = []
     private var nextAge = 0
@@ -77,6 +80,7 @@ final class PoseHost {
     }
 
     func calibrate() {
+        guide.resume(lastRead)
         mark = lastRead
         ages.removeAll(keepingCapacity: true)
         nextAge = 0
@@ -155,7 +159,7 @@ final class PoseHost {
             self.listener = nil
             self.key = ""
             self.phase = .approval
-            self.status = "iPad request for \(self.offer.recipient) · Check this ID on the iPad before approving."
+            self.status = "2 of 4 · Match \(self.offer.recipient) on the iPad before approving."
         }
         candidate.start(on: queue)
     }
@@ -179,7 +183,7 @@ final class PoseHost {
     func approve() {
         guard phase == .approval, checkDeadline() else { return }
         phase = .waiting
-        status = "\(offer.recipient) · Choose Start sharing pose on iPad."
+        status = "3 of 4 · Tap Start sharing pose on iPad for \(offer.recipient)."
         poll()
     }
 
@@ -201,7 +205,8 @@ final class PoseHost {
                 self.expireSample(now: now)
                 switch self.admission.admit(reply, for: request, now: now, maxAge: self.maximumAge) {
                 case .accepted(let value):
-                    if let old = self.pose, old.measurement.origin != value.measurement.origin { self.holds += 1 }
+                    if let old = self.pose, old.measurement.origin != value.measurement.origin { self.hold() }
+                    self.guide.observe(value.measurement)
                     self.pose = value
                 case .lost:
                     self.hold()
@@ -223,6 +228,7 @@ final class PoseHost {
     }
 
     private func hold() {
+        guide.hold()
         if pose != nil { holds += 1 }
         pose = nil
     }
@@ -236,6 +242,8 @@ final class PoseHost {
         link = nil
         key = ""
         hold()
+        statistics = ""
+        guide = MotionGuide()
         status = reason + " Choose Pair iPad to show a fresh code."
     }
 }

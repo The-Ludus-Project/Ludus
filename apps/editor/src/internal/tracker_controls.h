@@ -29,6 +29,10 @@ public:
     {
         return mIsSelected;
     }
+    [[nodiscard]] LUDUS_INLINE bool IsShowingCode() const noexcept
+    {
+        return mPort != 0;
+    }
     [[nodiscard]] LUDUS_INLINE foundation::uint64 GetEpoch() const noexcept
     {
         return mEpoch;
@@ -41,6 +45,8 @@ private:
     void showOffer();
     void calibrate(bool shouldResume);
     void hold();
+    void beginCheck(bool shouldMeasure);
+    void showGuidance(const QString& message, const QString& prompt, bool canSetMark);
 
     QPointer<RenderPreview> mPreview;
     foundation::uint64 mWorldId;
@@ -56,7 +62,14 @@ private:
     QLabel* mCode;
     QLabel* mCountdown;
     QPushButton* mCopy;
+    QLabel* mInstruction;
     QLabel* mInformation;
+    QPushButton* mMovement;
+    QPushButton* mTravel;
+    QPushButton* mSetMark;
+    QPushButton* mEndCheck;
+    QPushButton* mDetails;
+    QString mCalibrationFailure;
     QPushButton* mPair;
     QPushButton* mApprove;
     QPushButton* mCalibrate;

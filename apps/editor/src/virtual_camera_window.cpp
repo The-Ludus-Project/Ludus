@@ -128,6 +128,8 @@ private:
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Stop();
         mTracker->setEnabled(false);
+        mImage->show();
+        mStatus->show();
 #endif
         mTimer.stop();
         releaseCapture();
@@ -140,6 +142,8 @@ private:
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker->Stop();
         mTracker->setEnabled(true);
+        mImage->show();
+        mStatus->show();
         setWindowTitle(QStringLiteral("Virtual Camera · Replay"));
 #endif
         releaseCapture();
@@ -197,7 +201,8 @@ private:
         if (mTracker->IsSelected() == true)
         {
             setWindowTitle(QStringLiteral("Virtual Camera · Session Camera"));
-            mStatus->setText(QStringLiteral("Session Camera · Orbit the World view to see its frustum."));
+            mImage->setVisible(mTracker->IsShowingCode() == false);
+            mStatus->hide();
         }
 #endif
         // Only the producer holding an unfinished frame can resume it on the shared surface.

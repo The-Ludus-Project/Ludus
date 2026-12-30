@@ -77,7 +77,7 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
         guard phase == .sharing else { return }
         retireSession()
         origin += 1
-        guidance = "Move slowly in a well-lit area. Then calibrate or resume on the Mac."
+        guidance = "Finding the room · Point the rear camera at a well-lit surface and move slowly."
         let next = ARSession()
         session = next
         next.delegateQueue = .main
@@ -99,7 +99,7 @@ final class Tracker: NSObject, ObservableObject, ARSessionDelegate {
         }
         let transform = frame.camera.transform
         let position = transform.columns.3
-        if latest == nil { guidance = "Tracking ready · Calibrate or resume on the Mac." }
+        if latest == nil { guidance = "Tracking ready · Follow the current step in Virtual Camera on the Mac." }
         latest = PoseMeasurement(origin: origin,
                                  captureUs: UInt64(frame.timestamp * Double(PosePolicy.microseconds)),
                                  position: [position.x, position.y, position.z],

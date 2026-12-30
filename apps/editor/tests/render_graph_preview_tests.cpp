@@ -8494,6 +8494,18 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
         QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
         QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
+        QLabel* instructionOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInstruction"));
+        QPushButton* movementOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerMovement"));
+        QPushButton* travelOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerTravel"));
+        QPushButton* markOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerSetMark"));
+        QPushButton* endOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerEndCheck"));
+        QPushButton* detailsOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerDetails"));
+        REQUIRE(instructionOrNull != nullptr);
+        REQUIRE(movementOrNull != nullptr);
+        REQUIRE(travelOrNull != nullptr);
+        REQUIRE(markOrNull != nullptr);
+        REQUIRE(endOrNull != nullptr);
+        REQUIRE(detailsOrNull != nullptr);
         REQUIRE(pairOrNull != nullptr);
         REQUIRE(informationOrNull != nullptr);
         REQUIRE(approveOrNull != nullptr);
@@ -8510,15 +8522,60 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
                       {QStringLiteral("--simulate-tracker")});
         REQUIRE(tracker.waitForStarted() == true);
         tracker.write(image.data().toBase64() + '\n');
-        tracker.closeWriteChannel();
         REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
         REQUIRE(codeOrNull->isVisible() == false);
         REQUIRE(codeOrNull->pixmap().isNull() == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("2 of 4")) == true);
         approveOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("3 of 4")) == true);
+        tracker.write("start\n");
+        tracker.closeWriteChannel();
         REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("4 of 4")) == true);
         calibrateOrNull->click();
         REQUIRE(QTest::qWaitFor([&]() { return informationOrNull->text().contains(QStringLiteral("age p50/p95")); },
                                 TIMEOUT_MILLISECONDS) == true);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Starting position set")) == true);
+        REQUIRE(informationOrNull->isVisible() == false);
+        REQUIRE(calibrateOrNull->isVisible() == false);
+        REQUIRE(movementOrNull->isVisible() == true);
+        movementOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Slide")) == true);
+        QPushButton* resumeOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerResume"));
+        REQUIRE(resumeOrNull != nullptr);
+        // A busy test host can exceed the freshness budget. Exercise the
+        // operator's recovery path without changing the camera time limits.
+        const bool hasAdvanced = QTest::qWaitFor(
+            [&]() {
+                if (resumeOrNull->isVisible() == true)
+                {
+                    resumeOrNull->click();
+                }
+                return instructionOrNull->text().contains(QStringLiteral("Lift"));
+            },
+            TIMEOUT_MILLISECONDS);
+        INFO(instructionOrNull->text().toStdString());
+        REQUIRE(hasAdvanced == true);
+        endOrNull->click();
+        REQUIRE(travelOrNull->isVisible() == true);
+        travelOrNull->click();
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("50 cm")) == true);
+        REQUIRE(markOrNull->isVisible() == true);
+        const QString guideCapture = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+        if (guideCapture.isEmpty() == false)
+        {
+            QCoreApplication::processEvents();
+            REQUIRE(monitorOrNull->grab().save(QDir(guideCapture).filePath(QStringLiteral("guide.png"))) == true);
+        }
+        markOrNull->click();
+        REQUIRE(markOrNull->isVisible() == false);
+        REQUIRE(instructionOrNull->text().contains(QStringLiteral("Trip 1")) == true);
+        endOrNull->click();
+        REQUIRE(endOrNull->isVisible() == false);
+        detailsOrNull->click();
+        REQUIRE(informationOrNull->isVisible() == true);
+        detailsOrNull->click();
+        REQUIRE(informationOrNull->isVisible() == false);
     }
 #    endif
     const QImage first = imageOrNull->pixmap().toImage();

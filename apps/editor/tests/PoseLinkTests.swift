@@ -1,6 +1,7 @@
 import CoreImage
 import Foundation
 import Network
+import simd
 @testable import LudusPoseHost
 
 @main
@@ -58,9 +59,77 @@ struct PoseTests {
         }
         sender.pair(offer)
         wait("Editor approval") { sender.phase == .approved }
+        // Let the Editor assert the wait-for-local-Start step before granting.
+        guard readLine() == "start" else { exit(1) }
         sender.start(hasPermission: true)
         while sender.phase == .sharing {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    static func checkGuide() {
+        var guide = MotionGuide()
+        var pose = PoseMeasurement(origin: 1, captureUs: 1, position: .zero, rotation: [0, 0, 0, 1])
+        func update(_ position: SIMD3<Float>) {
+            pose.captureUs += 20_000
+            pose.position = position
+            guide.observe(pose)
+        }
+        func rest(_ x: Float) {
+            for _ in 0...100 { update([x, 0, 0]) }
+        }
+        precondition(guide.prompt.isEmpty)
+        guide.beginMovement()
+        update(.zero)
+        update([0.01, 0, 0])
+        precondition(guide.step == .move(0))
+        update([0.1, 0, 0])
+        update([0.1, 0.1, 0])
+        update([0.1, 0.1, -0.1])
+        precondition(guide.step == .move(3))
+        let axes: [SIMD3<Float>] = [[0, 1, 0], [1, 0, 0], [0, 0, 1]]
+        for axis in axes {
+            let turn = simd_quatf(angle: 0.3, axis: axis)
+            pose.rotation = (turn * simd_quatf(vector: pose.rotation)).vector
+            update(pose.position)
+        }
+        precondition(guide.step == .cover)
+        guide.hold()
+        guide.resume(pose)
+        precondition(guide.step == .reset)
+        guide.hold()
+        guide.resume(pose)
+        precondition(guide.step == .reset)
+        guide.hold()
+        pose.origin += 1
+        guide.resume(pose)
+        precondition(guide.step == .finished)
+
+        pose.rotation = [0, 0, 0, 1]
+        pose.position = .zero
+        guide.beginTravel()
+        precondition(guide.step == .setup)
+        guide.setMark(pose)
+        rest(-0.50)
+        precondition(guide.step == .outward)
+        update([0.5, 0, 0])
+        for _ in 0...110 { guide.observe(pose) }
+        precondition(guide.step == .outward && guide.prompt.contains("Stay still"))
+        guide.hold()
+        guide.resume(pose)
+        precondition(guide.step == .interrupted)
+        for travel: Float in [0.5, 0.55] {
+            guide.beginTravel()
+            pose.position = .zero
+            guide.setMark(pose)
+            for _ in 0..<10 {
+                precondition(guide.step == .outward)
+                rest(travel)
+                precondition(guide.step == .returning)
+                rest(0.01)
+            }
+            precondition(guide.step == .results)
+            precondition(guide.prompt.contains(travel == 0.5 ? "Within targets" : "Outside targets"))
         }
     }
 
@@ -70,6 +139,7 @@ struct PoseTests {
             return
         }
         checkOffers()
+        checkGuide()
         let age: UInt64 = 100_000
         var gate = PoseAdmission()
         let sample = PoseMeasurement(origin: 2, captureUs: 90_000, position: .zero, rotation: [0, 0, 0, 1])
