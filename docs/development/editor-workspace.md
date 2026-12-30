@@ -7838,8 +7838,10 @@ palette's button text colour. Disabled icons use disabled button text; Play and
 Stop are filled to identify live-state actions. No SVG is parsed while painting,
 and no Qt SVG module is needed. One bounded pixmap cache keys entries by icon,
 size, device pixel ratio, mode and colour. The parser supports `path`, `circle`
-and `rect` elements and the M, L, H, V, C, S, Q, T, A and Z path commands; a new
-icon that needs anything else fails the icon tests. The one drawing that used
+and `rect` elements and the M, L, H, V, C, S, Q, T, A and Z path commands, all drawn
+with the one round stroke set on the root element. A new icon that needs anything
+else fails the icon tests: another element or command, a filled root, or a
+`transform`, `stroke-dasharray`, `style` or stroke of its own on a shape. The one drawing that used
 `line` elements (`timer`) has them written as equivalent two-point paths.
 
 To add an icon:
@@ -7867,6 +7869,16 @@ token.
 Engine concepts that Lucide has no drawing for (entity, probe, cook) will be
 drawn in house on the same grid and stroke. List their attribution here when
 added.
+
+Export the centre lines of an in-house icon with their strokes live. Do not outline
+the strokes: the Editor sets the stroke width and would draw a contour around each
+outlined shape. Dashes and repeated transforms are quick ways to divide a circle or
+build a symmetric shape while drawing; expand them into plain paths before export.
+Where one line passes behind another, end its path short of the crossing instead of
+subtracting shapes. Thanks to Marc Edwards for the constructions in
+[Vector icon speedruns](https://bjango.com/articles/iconspeedruns/) (Bjango, 2017;
+Linked rings, Radioactive and Snowflake). The article finishes some icons as
+outlined shapes; Ludus keeps strokes because one drawing serves every size and theme.
 
 ## macOS validation
 
