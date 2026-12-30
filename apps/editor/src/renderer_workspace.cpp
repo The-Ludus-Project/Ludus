@@ -15,6 +15,7 @@
 #include "internal/code_editor_panel.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_navigation.h"
+#include "internal/device_demo_graph_state.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/graph_bindings_document.h"
@@ -6958,6 +6959,94 @@ QString RendererWorkspace::GetProjectRootGraphPath() const
         return {};
     }
     return relative;
+}
+
+DeviceDemoGraphState RendererWorkspace::GetDeviceDemoGraphState() const
+{
+    DeviceDemoGraphState state;
+    state.IsLoaded = mDocument.IsLoaded();
+    state.IsBuiltIn = mDocument.IsBuiltIn();
+    state.IsDirty = IsDirty();
+    state.IsJobActive = IsJobActive();
+    state.IsBuildPending = IsBuildPending();
+    state.Configuration = GetConfiguration();
+    state.BuildProblem = GetRenderProblem();
+    state.BuildSettings = mBuildSettings;
+    if (state.IsLoaded == false || state.IsBuiltIn == true || mProjectRoot.isEmpty() == true)
+    {
+        return state;
+    }
+    const QString rootAbsolute =
+        QFileInfo(QDir(mDocument.GetPackageRoot()).filePath(mDocument.GetRootGraph())).canonicalFilePath();
+    if (rootAbsolute.isEmpty() == false)
+    {
+        const QString relativeRoot = QDir(mProjectRoot).relativeFilePath(rootAbsolute);
+        if (relativeRoot.isEmpty() == false && relativeRoot.startsWith(QStringLiteral("../")) == false &&
+            QDir::isAbsolutePath(relativeRoot) == false)
+        {
+            state.RootGraphPath = relativeRoot;
+        }
+    }
+    const QString manifestRelativeName = manifestFile();
+    const QString manifestAbsolute =
+        QFileInfo(QDir(mDocument.GetPackageRoot()).filePath(manifestRelativeName)).canonicalFilePath();
+    if (manifestAbsolute.isEmpty() == false)
+    {
+        const QString relativeManifest = QDir(mProjectRoot).relativeFilePath(manifestAbsolute);
+        if (relativeManifest.isEmpty() == false && relativeManifest.startsWith(QStringLiteral("../")) == false &&
+            QDir::isAbsolutePath(relativeManifest) == false)
+        {
+            state.GraphManifestPath = relativeManifest;
+        }
+        QFile manifestFileHandle(manifestAbsolute);
+        if (manifestFileHandle.open(QIODevice::ReadOnly) == true)
+        {
+            const QJsonObject manifestObject =
+                QJsonDocument::fromJson(manifestFileHandle.read(MAX_DEVICE_DEMO_MANIFEST_BYTES)).object();
+            const QJsonArray settingsArray = manifestObject.value(QStringLiteral("settings")).toArray();
+            QStringList settingParts;
+            for (const QJsonValue entry : settingsArray)
+            {
+                const QJsonObject setting = entry.toObject();
+                const QString id = setting.value(QStringLiteral("id")).toString();
+                if (id.isEmpty() == true)
+                {
+                    continue;
+                }
+                const QJsonValue value = setting.value(QStringLiteral("value"));
+                const QString text =
+                    value.isBool() == true
+                        ? (value.toBool() == true ? QStringLiteral("true") : QStringLiteral("false"))
+                        : (value.isDouble() == true ? QString::number(value.toDouble()) : value.toString());
+                settingParts.append(QStringLiteral("%1=%2").arg(id, text));
+            }
+            state.SettingsSummary = settingParts.join(QStringLiteral(", "));
+        }
+    }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0 &&
+        mPreviewOrNull->HasPresentedCatalogue() == true)
+    {
+        const RenderGraphPreviewSource& source = mPreviewOrNull->GetActiveSource();
+        const QString expectedRuntime = GetRuntimePackagePath();
+        const QString activeRuntime = mPreviewOrNull->GetActivePackagePath();
+        state.IsPreviewPresented = true;
+        state.PresentedGeneration = mPreviewOrNull->GetPresentedGeneration();
+        state.PresentedSourceRevision = source.SourceRevision;
+        state.PresentedInputIdentity = source.InputIdentity;
+        state.IsPreviewFallback =
+            expectedRuntime.isEmpty() == false && activeRuntime.isEmpty() == false &&
+            QFileInfo(activeRuntime).canonicalFilePath() != QFileInfo(expectedRuntime).canonicalFilePath();
+        state.IsPreviewCurrent = source.InputIdentity.isEmpty() == false &&
+                                 source.InputIdentity == getBuildIdentity(RenderGraphSource::Draft) &&
+                                 state.IsPreviewFallback == false;
+        if (state.IsPreviewFallback == false && expectedRuntime.isEmpty() == false)
+        {
+            state.PresentedBuildTreePath = buildDirectory();
+        }
+    }
+#endif
+    return state;
 }
 
 void RendererWorkspace::renderCanvas()

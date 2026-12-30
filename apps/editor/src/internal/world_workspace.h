@@ -179,6 +179,21 @@ public:
     {
         return SavePending_;
     }
+    /// True when the entity inspector holds edits that have not been applied to the World document yet.
+    [[nodiscard]] LUDUS_INLINE bool HasUnappliedEdits() const noexcept
+    {
+        return Pending_;
+    }
+    /// Number of unapplied inspector field edits waiting for Apply or Reset.
+    [[nodiscard]] LUDUS_INLINE foundation::int32 GetUnappliedEditCount() const
+    {
+        return countUnappliedFields();
+    }
+    /// True while a blocking scene assembly or validation operation runs.
+    [[nodiscard]] LUDUS_INLINE bool IsSceneBusy() const noexcept
+    {
+        return SceneBusy();
+    }
     [[nodiscard]] bool CanSave() const noexcept
     {
         return Document_.Loaded() && SceneBusy() == false;

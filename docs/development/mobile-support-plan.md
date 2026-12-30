@@ -42,7 +42,7 @@ Development installation can proceed independently of M6 store distribution.
 | [#3610 Cook the World and graph](https://github.com/The-Ludus-Project/Ludus/issues/3610) | A moved package retains the camera, applied World and target shaders with no source checkout. See [Prepare a device demo package](../architecture/playable-world-workflow.md#prepare-a-device-demo-package). |
 | [#3611 Deploy to a selected iPad](https://github.com/The-Ludus-Project/Ludus/issues/3611) | Sign, install and launch the existing fixture on one chosen device. Test this in parallel with the cook. See [Deploy to a selected device](#deploy-to-a-selected-device). |
 | [#3612 Run the graph on iPad Metal](https://github.com/The-Ludus-Project/Ludus/issues/3612) | Load the cooked package, draw with the authored shader and navigate using touch. See [Run a demo on an iPad](../architecture/playable-world-workflow.md#run-a-demo-on-an-ipad). |
-| [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Combine the player and deployment job and complete the offline journey below. |
+| [#3613 Integrate the Editor action](https://github.com/The-Ludus-Project/Ludus/issues/3613) | Editor **Play → Play on Device...** and **Deploy Current View to Device** combine preparation, deployment and **Reinstall Previous Demo** with local `QSettings`; physical iPad offline journey pending. |
 | [#3614 Qualify iPhone](https://github.com/The-Ludus-Project/Ludus/issues/3614) | Select the phone with both Apple devices attached. Check safe areas and touch at phone size. |
 | [#3615 Add Android Vulkan](https://github.com/The-Ludus-Project/Ludus/issues/3615) | Cook for Vulkan, deploy a development APK to the chosen Galaxy and verify rotation and Activity recreation. |
 
