@@ -5330,7 +5330,7 @@ TEST_CASE("The interactive World keeps drawing during a rejected sampling edit a
     QWidget evidence;
     RendererWorkspace workspace({QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
     RenderPreview source;
-    PreviewViewport viewport(&source, static_cast<QWidget*>(nullptr), false);
+    PreviewViewport viewport(&source);
     viewport.UseProjectGraph(workspace);
     workspace.SetPreviewSource(&source);
     workspace.SetProject(project.path(), 1);
@@ -5353,9 +5353,9 @@ TEST_CASE("The interactive World keeps drawing during a rejected sampling edit a
     RenderGraphProviderLibraryWindow library;
     workspace.SetProviderLibraryWindow(&library);
     QHBoxLayout layout(&evidence);
-    layout.addWidget(&viewport, 1);
-    layout.addWidget(&library, 1);
-    evidence.resize(1500, 820);
+    layout.addWidget(&viewport, 4);
+    layout.addWidget(&library, 5);
+    evidence.resize(1800, 880);
     evidence.show();
     RenderGraphPreview* previewOrNull = workspace.GetPreviewOrNull();
     REQUIRE(previewOrNull != nullptr);
@@ -5391,24 +5391,41 @@ TEST_CASE("The interactive World keeps drawing during a rejected sampling edit a
         REQUIRE(workspace.BuildAndPreview() == true);
         REQUIRE(waitFor([&]() { return workspace.IsJobActive() == false; }) == true);
     };
+    const auto isPresented = [&]() {
+        const QByteArray expected = workspace.GetLastResult()
+                                        .Payload.value(QStringLiteral("runtime"))
+                                        .toObject()
+                                        .value(QStringLiteral("generation"))
+                                        .toString()
+                                        .toLatin1();
+        return expected.isEmpty() == false && previewOrNull->GetActiveSource().Generation == expected &&
+               previewOrNull->HasPresentedCatalogue() == true && viewOrNull->GetImage().isNull() == false &&
+               viewOrNull->GetImage().cacheKey() == previewOrNull->GetImage().cacheKey();
+    };
     REQUIRE(source.SetScene(MakeScene({0, 1, 1, 1})) == true);
     REQUIRE(source.Start() == true);
     build();
     INFO(workspace.GetLastResult().Message.toStdString());
     REQUIRE(workspace.GetLastResult().IsSuccessful == true);
-    REQUIRE(waitFor([&]() {
-                return previewOrNull->GetPresentedGeneration() != 0 && viewOrNull->GetImage().isNull() == false &&
-                       workspace.IsUsingDefaultRenderer() == false;
-            }) == true);
+    REQUIRE(waitFor(isPresented) == true);
+    REQUIRE(workspace.IsUsingDefaultRenderer() == false);
     const uint64 generation = previewOrNull->GetPresentedGeneration();
     const uint64 revision = previewOrNull->GetPresentedRevision();
     const QImage first = viewOrNull->GetImage();
+    const QColor firstColor = first.pixelColor(first.rect().center());
+    CHECK(firstColor.blue() > firstColor.red());
     RenderScene changed = MakeScene({1, .5F, 0, 1});
     changed.Identity = QByteArrayLiteral("proposal-edited-world");
     REQUIRE(source.SetScene(changed) == true);
     REQUIRE(waitFor([&]() {
                 return previewOrNull->GetPresentedRevision() > revision && viewOrNull->GetImage() != first;
             }) == true);
+    const auto hasEditedMaterial = [&]() {
+        const QImage& current = viewOrNull->GetImage();
+        const QColor color = current.pixelColor(current.rect().center());
+        return color.red() > color.green() && color.green() > color.blue();
+    };
+    REQUIRE(waitFor(hasEditedMaterial) == true);
     const QString program = QStringLiteral("EstimateUniform / Bounce / receiver / Opaque");
     const RenderGraphNodeSelection caller{QStringLiteral("transport.lurender.json"),
                                           QStringLiteral("Uniform"),
@@ -5440,7 +5457,8 @@ TEST_CASE("The interactive World keeps drawing during a rejected sampling edit a
     source.Orbit(10, 5);
     REQUIRE(waitFor([&]() { return previewOrNull->GetPresentedRevision() > beforeNavigation; }) == true);
     CHECK(previewOrNull->GetPresentedGeneration() == generation);
-    CHECK(viewOrNull->GetImage().isNull() == false);
+    REQUIRE(viewOrNull->GetImage().isNull() == false);
+    CHECK(hasEditedMaterial() == true);
     library.Refresh();
     REQUIRE(waitFor([&]() { return library.IsCurrent(); }) == true);
     REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Cosine"), program) == true);
@@ -5458,7 +5476,9 @@ TEST_CASE("The interactive World keeps drawing during a rejected sampling edit a
     REQUIRE(workspace.Save() == true);
     build();
     REQUIRE(workspace.GetLastResult().IsSuccessful == true);
-    REQUIRE(waitFor([&]() { return previewOrNull->GetPresentedGeneration() > generation; }) == true);
+    REQUIRE(waitFor(isPresented) == true);
+    CHECK(previewOrNull->GetPresentedGeneration() > generation);
+    CHECK(hasEditedMaterial() == true);
     library.Refresh();
     REQUIRE(waitFor([&]() { return library.IsCurrent(); }) == true);
     REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Cosine"), program) == true);
