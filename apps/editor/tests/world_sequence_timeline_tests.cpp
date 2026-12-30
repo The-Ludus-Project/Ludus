@@ -613,6 +613,85 @@ TEST_CASE("A generated middle pose previews, compares and commits as one edit",
     CheckCaptureSamples(fixture, cube);
 }
 
+TEST_CASE("An eased hinge starts and stops gently and can be eased again from its poses",
+          "[editor][world][sequence-timeline][generator]")
+{
+    TimelineFixture fixture;
+    const QString cube = fixture.Place(QStringLiteral("Cube"), {});
+    fixture.Open(cube);
+    fixture.Timeline.CreateSequence();
+    fixture.Trigger("worldSequenceAddCamera");
+    fixture.PoseKey(QStringLiteral("0 s"), QStringLiteral("rotation"), {0, 0, 0});
+    fixture.PoseKey(QStringLiteral("2 s"), QStringLiteral("rotation"), {0, 80, 0});
+    const uint64 track = TrackOf(fixture.Save(), sequencer::SequenceChannel::Rotation).TrackId;
+    const auto turned = [&](const QString& time) {
+        fixture.Seek(time);
+        const math::Vector3 side = fixture.Sampled(cube).Columns[0];
+        return math::RadiansToDegrees(math::Atan2(-side.Z, side.X));
+    };
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(20).margin(0.01));
+    QString offered;
+    const auto ease = [&](const QString& poses) {
+        fixture.SelectRow(SequenceItemKind::Track, QStringLiteral("Rotation"));
+        QToolButton& edit = fixture.Find<QToolButton>("worldSequenceEditMenu");
+        Q_EMIT edit.menu()->aboutToShow();
+        QString report;
+        bool isValid = false;
+        QTimer::singleShot(0, &fixture.Timeline, [&]() {
+            QWidget* dialogOrNull = QApplication::activeModalWidget();
+            if (dialogOrNull == nullptr)
+            {
+                return;
+            }
+            QComboBox& mode = fixture.Find<QComboBox>("sequenceGeneratorMode");
+            mode.setCurrentIndex(mode.count() - 1);
+            QPlainTextEdit& controls = fixture.Find<QPlainTextEdit>("sequenceControls");
+            offered = controls.toPlainText();
+            if (poses.isEmpty() == false)
+            {
+                controls.setPlainText(poses);
+            }
+            fixture.Find<QPushButton>("sequenceGeneratePreview").click();
+            report = fixture.Find<QLabel>("sequenceGeneratorReport").text();
+            QPushButton& apply = fixture.Find<QPushButton>("sequenceGenerateApply");
+            isValid = apply.isEnabled();
+            if (isValid == true)
+            {
+                apply.click();
+            }
+            else
+            {
+                dialogOrNull->close();
+            }
+        });
+        fixture.Trigger("worldSequenceGenerate");
+        INFO(report.toStdString());
+        REQUIRE(isValid == true);
+        CHECK(report.contains(QStringLiteral("Rests at 2 poses")) == true);
+    };
+    ease({});
+    const sequence::SequenceDocument eased = fixture.Save();
+    const QList<uint64> ticks = KeyTicks(eased, track);
+    CHECK(ticks.size() > 4);
+    CHECK(ticks.first() == 0);
+    CHECK(ticks.last() == 2 * SECOND);
+    CHECK(TrackOf(eased, sequencer::SequenceChannel::Rotation).Generation.View().starts_with("v1 ease") == true);
+    // u²(3 - 2u) reaches 5/32 of the turn after a quarter of the time, where a linear swing is at 1/4.
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(12.5).margin(0.12));
+    CHECK(turned(QStringLiteral("1 s")) == Catch::Approx(40).margin(0.12));
+    CHECK(turned(QStringLiteral("2 s")) == Catch::Approx(80).margin(0.01));
+    fixture.OpenClip("clip.luseq.json");
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(12.5).margin(0.12));
+    // Easing again offers the two poses, not the inserted keys, so changing the open pose keeps one smooth swing.
+    ease(QStringLiteral("0 s: 0, 0, 0\n2 s: 0, 64, 0"));
+    CHECK(offered.count('\n'_L1) == 1);
+    CHECK(turned(QStringLiteral("0.5 s")) == Catch::Approx(10).margin(0.12));
+    fixture.Trigger("worldSequenceUndoKey");
+    CHECK(KeyTicks(fixture.Save(), track) == ticks);
+    CHECK(turned(QStringLiteral("2 s")) == Catch::Approx(80).margin(0.01));
+    CheckCaptureSamples(fixture, cube);
+}
+
 TEST_CASE("Anticipation stays within its lead and pins the main motion",
           "[editor][world][sequence-timeline][generator]")
 {

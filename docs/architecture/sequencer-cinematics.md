@@ -683,6 +683,7 @@ land on whole ticks. Rotation values use the same degrees as the key editor.
 | Between poses | Keep every timed pose, including intermediate poses at uneven intervals. |
 | Transform sweep | Keep only the first and last pose and interpolate between them. |
 | Travel along path | Bake local translation or camera position from the timed controls and a positive duration. |
+| Ease between poses | Start and stop gently at every listed pose, on the same line or arc. Works on position, rotation and scale tracks. |
 | Anticipation | Select an interior translation key. Insert the sampled start of the lead and a pose opposing the next displacement, then return to the selected key at its original time. |
 | Camera relative to selected World object | Select a moving object and a camera position track. Each control time samples the bound object's world transform. The local offset and rotation replace both camera channels. Use a rigid subject with unit scale. |
 
@@ -701,6 +702,28 @@ after moving the subject.
 *The candidate replaces two keys with three. At zero seconds, choose
 **Compare original** to see the previous starting position without applying
 the edit. The revision line identifies the image already on screen.*
+
+### Ease a move
+
+Two keys joined by a **Linear** blend start and stop at full speed. To make a
+door, prop or camera ease in and out:
+
+1. Select its position, rotation or scale track and choose
+   **Edit → Generate editable keys**.
+2. Choose **Ease between poses**. Each listed pose is a place where the motion
+   comes to rest, so remove any line it should pass through at speed.
+3. Choose **Preview**, scrub or compare, then **Replace keys**.
+
+Ease inserts linear keys that follow `u²(3 − 2u)` between each pair of poses.
+The motion never passes a pose or leaves the line or arc between them. **Bake
+error** bounds how far playback may differ from that curve: metres for position,
+degrees for rotation and a factor for scale. The key times and values you
+entered stay unchanged. Repeated poses remain holds.
+
+To retune the move, open the generator again and choose **Ease between poses**.
+It offers the original poses instead of the inserted keys. A track with too many
+poses to record lists every key, so delete the inserted lines first. To ease a
+camera's position and rotation, ease both tracks from the same key times.
 
 ### Bake a timed path
 
