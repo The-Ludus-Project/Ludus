@@ -500,6 +500,11 @@ RasterStatus RasterCreateBuffer(usize slot,
     return MakeWebGlCurrent() == true ? webgl::RasterCreateBuffer(slot, info, bytes, id)
                                       : webgpu::RasterCreateBuffer(slot, info, bytes, id);
 }
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32 request) noexcept
+{
+    return MakeWebGlCurrent() == true ? webgl::RasterWriteBuffer(slot, writes, request)
+                                      : webgpu::RasterWriteBuffer(slot, writes, request);
+}
 RasterStatus
 RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpload& upload, uint32 id) noexcept
 {

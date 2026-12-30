@@ -1443,6 +1443,31 @@ RasterStatus RasterCreateBuffer(usize slot,
                                           bytes,
                                           GetRasterVulkan().Buffers[slot]));
 }
+// Thanks to Khronos Group, "Vulkan Specification", "Host Write Ordering Guarantees": vkQueueSubmit makes earlier host
+// writes visible to the commands it submits, so an idle buffer needs no barrier here.
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    const VmaAllocation allocation = GetRasterVulkan().Buffers[slot].Allocation;
+    VmaAllocationInfo mapped{};
+    vmaGetAllocationInfo(GetRasterVulkan().Allocator, allocation, &mapped);
+    if (mapped.pMappedData == nullptr)
+    {
+        return RasterStatus::Unsupported;
+    }
+    for (const BufferWrite& write : writes)
+    {
+        std::memcpy(static_cast<uint8*>(mapped.pMappedData) + write.Offset,
+                    write.Bytes.GetDataOrNull(),
+                    write.Bytes.GetSize());
+        const VkResult flushed =
+            vmaFlushAllocation(GetRasterVulkan().Allocator, allocation, write.Offset, write.Bytes.GetSize());
+        if (flushed != VK_SUCCESS)
+        {
+            return RasterError(flushed);
+        }
+    }
+    return RasterStatus::Ready;
+}
 RasterStatus
 RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpload& upload, uint32 request) noexcept
 {

@@ -195,12 +195,72 @@ RasterStatus RequestBufferUpdate(DeviceHandle device,
     if (buffer->Indices.GetSize() != 0)
     {
         std::memcpy(buffer->Indices.GetData() + offset, gUploadBytes[slot], size);
+        const usize width = buffer->Buffer.Role == BufferRole::Index16 ? sizeof(uint16) : sizeof(uint32);
+        UpdateIndexBlockMaxima(buffer->Indices, width, offset, size, buffer->IndexBlockMaxima);
     }
     PublishMutation(slot, RasterKind::Buffer, RasterAccess::Slot(handle), RASTER_INVALID, {}, output);
     TransferRecord& request = GetLifetimeState().Uploads[slot];
     request.Size = size;
     request.NativeSize = size;
     return RasterStatus::Pending;
+}
+RasterStatus WriteIdleBuffer(DeviceHandle device, BufferHandle handle, BorrowedView<const BufferWrite> writes) noexcept
+{
+    const RasterStatus admission = MutableAdmission(device);
+    if (admission != RasterStatus::Ready)
+    {
+        return admission;
+    }
+    Record* bufferOrNull = Resolve(handle, RasterKind::Buffer);
+    if (bufferOrNull == nullptr)
+    {
+        return RasterStatus::InvalidHandle;
+    }
+    if (writes.IsValid() == false || writes.IsEmpty() == true)
+    {
+        return RasterStatus::InvalidDescription;
+    }
+    for (const BufferWrite& write : writes)
+    {
+        const usize size = write.Bytes.GetSize();
+        if (write.Bytes.IsValid() == false || size == 0 || write.Offset % internal::BUFFER_ALIGNMENT_BYTES != 0 ||
+            size % internal::BUFFER_ALIGNMENT_BYTES != 0 ||
+            Fits(write.Offset, size, bufferOrNull->Buffer.Size) == false)
+        {
+            return RasterStatus::InvalidDescription;
+        }
+    }
+    const RasterStatus idle = MutableDestination(*bufferOrNull, RasterKind::Buffer);
+    if (idle != RasterStatus::Ready)
+    {
+        return idle;
+    }
+    const RasterStatus written = backend::RasterWriteBuffer(RasterAccess::Slot(handle), writes, bufferOrNull->Request);
+    if (internal::GetStartup().State != StartupState::Ready)
+    {
+        return Admission(device);
+    }
+    if (written != RasterStatus::Ready)
+    {
+        return written;
+    }
+    ++bufferOrNull->BufferRevision;
+    if (bufferOrNull->Indices.GetSize() != 0)
+    {
+        const usize width = bufferOrNull->Buffer.Role == BufferRole::Index16 ? sizeof(uint16) : sizeof(uint32);
+        for (const BufferWrite& write : writes)
+        {
+            std::memcpy(bufferOrNull->Indices.GetData() + write.Offset,
+                        write.Bytes.GetDataOrNull(),
+                        write.Bytes.GetSize());
+            UpdateIndexBlockMaxima(bufferOrNull->Indices,
+                                   width,
+                                   write.Offset,
+                                   write.Bytes.GetSize(),
+                                   bufferOrNull->IndexBlockMaxima);
+        }
+    }
+    return RasterStatus::Ready;
 }
 RasterStatus RequestTextureUpdate(DeviceHandle device,
                                   TextureHandle handle,

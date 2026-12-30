@@ -169,6 +169,29 @@ struct TextureResidency final
                                                const ludus::foundation::uint8* bytes,
                                                ludus::foundation::usize size,
                                                TransferTicket&) noexcept;
+/// One run of replacement bytes for WriteIdleBuffer.
+struct BufferWrite final
+{
+    /// First byte to replace; a multiple of four.
+    ludus::foundation::usize Offset = 0;
+    /// Replacement bytes, nonempty with a size that is a multiple of four. Borrowed until the call returns.
+    ludus::foundation::BorrowedView<const ludus::foundation::uint8> Bytes;
+};
+/// @brief Replace parts of a buffer that nothing uses, between frames. The buffer is Ready when the call returns.
+///
+/// Unlike RequestBufferUpdate, the write needs no ticket, takes any number of runs and is not bounded by
+/// TransferBytes. It costs the written bytes, not the buffer's size. Later frames read the new bytes.
+/// @param device Ready device, on its owner thread.
+/// @param buffer Ready buffer of any role.
+/// @param writes At least one run within the buffer. Runs may not overlap; the result of overlap is unspecified.
+/// @return Ready when every run is written. InvalidState while a CPU lease (binding, batch, graph, ray input or
+/// transfer) or a submitted frame still holds the buffer: poll completion, or write another copy. NotReady while an
+/// earlier mutation is unfinished, which includes a WriteIdleBuffer on D3D12. InvalidDescription for an empty list or
+/// an invalid run. Unsupported for a buffer from RequestUpload, whose memory only the GPU writes. The buffer is
+/// unchanged after each of these. After any other status its contents are unspecified: replace the buffer.
+[[nodiscard]] RasterStatus WriteIdleBuffer(DeviceHandle device,
+                                           BufferHandle buffer,
+                                           ludus::foundation::BorrowedView<const BufferWrite> writes) noexcept;
 /// Copy caller rows into owned staging and submit a bounded RGBA8Unorm mip rectangle update.
 /// Row pitch is a multiple of four, at least Width*4; byteCount must equal RowPitch*Height.
 /// Internal 256-byte row packing must also fit TransferBytes. CPU-retained textures reject Unsupported.
