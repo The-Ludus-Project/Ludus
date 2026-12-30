@@ -27,7 +27,9 @@ struct DeviceSession final
         rhi::StartupInfo failure;
         const rhi::DeviceStatus status =
             rhi::CreateDevice({}, { .Width = RESIZED, .Height = 1 }, description, Device, Surface, &failure);
-        if (status != rhi::DeviceStatus::Ready && failure.Error == rhi::StartupError::AdapterUnavailable)
+        // A host without a Vulkan driver fails instance creation before any adapter is enumerated.
+        if (status != rhi::DeviceStatus::Ready && (failure.Error == rhi::StartupError::AdapterUnavailable ||
+                                                   failure.Error == rhi::StartupError::InstanceUnavailable))
         {
             SKIP("[capability-unavailable:serial-graph] No native device");
         }
