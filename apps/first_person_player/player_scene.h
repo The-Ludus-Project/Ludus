@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/compiler.h>
 
+#include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -10,6 +11,11 @@
 
 namespace ludus::first_person
 {
+inline constexpr gameplay::camera::CameraLookSettings LOOK_SETTINGS{};
+
+/// Resolve the yaw and clamped pitch used for the first Play frame and installed player captures.
+[[nodiscard]] gameplay::camera::CameraControlView ComputeSpawnAim(const PlayerSpawn& spawn) noexcept;
+
 /// The cooked scene's renderer inputs with the Play-only lighting, water and Earth state of one snapshot.
 struct PlayerScene final : cooked_scene::CookedSceneInputs
 {

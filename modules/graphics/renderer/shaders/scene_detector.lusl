@@ -54,6 +54,9 @@ extern slang
     {
         float32x4 BoundariesLocal;
         uint32 BoundaryCount;
+        uint32 FirstSegmentWord;
+        uint32 SegmentCount;
+        bool IsOccupiedAtInfinity;
         bool IsOpenBelow;
     };
     struct SceneAnalyticSurface
@@ -75,6 +78,7 @@ extern slang
         uint32 SurfaceIndex;
         uint32 BoundaryId;
         uint32x2 SourceId;
+        float32 LengthWorld;
         float32 BoundaryLocal;
         float32x3 PointWorld;
         float32x3 TangentWorld;

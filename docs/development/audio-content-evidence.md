@@ -15,6 +15,43 @@ world binding are outside this implementation. Implementation checkboxes describ
 delivered code; the remaining acceptance gates below prevent a release-complete
 claim. The PR remains a draft until those gates are reviewed.
 
+## MIDI reader M1
+
+The [desktop reader](../architecture/midi.md#read-a-score-on-the-host) uses
+the original Arc and Pulse fixtures in `tests/sdk_consumer/audio/midi_fixture.h`.
+Arc holds the sustain pedal through a running-status velocity-zero release.
+Its tracks end at frames 51,000 and 60,000. The measured event frames agree
+across blocks of 1, 127, 480, 24,000 and 65,536 frames. Pulse lands at frames
+26 and 24,001 after ticks 1 and 960. The test checks every intermediate tick.
+
+| Input | Last admitted | First rejected |
+| --- | ---: | ---: |
+| Captured bytes including marker text | 4,194,304 | 4,194,305 |
+| Format 1 tracks | 64 | 65 |
+| Events including skipped metadata and end | 200,000 | 200,001 |
+| Frames before tails at 48 kHz | 8,388,597 | 8,388,598 |
+| Corresponding stereo PCM16 WAV bytes | 33,554,432 | 33,554,436 |
+
+On Linux x86-64 (Core i5-8265U, Clang 23.1.4, Development with `-O1 -g0`),
+`/usr/bin/time -v` recorded 23,704 KiB peak resident memory for one run of
+the entire ten-case test process, including fixture construction and Catch2.
+This measures separate boundary cases. It does not estimate a renderer's
+peak. The dense tempo case reserved exactly 200,000 events and 200,000
+segments. The oversized WAV case returned the required byte count. A chain
+of 4,097 maximum deltas at maximum tempo failed with checked overflow.
+
+Run `ludus_midi_tests` under both the development and ASan/UBSan presets.
+Both passed, including cancellation at each poll of Arc, every truncation
+of Arc and all its single-bit mutations. With `-DLUDUS_BUILD_MIDI_FUZZER=ON`
+on the sanitizer preset, build `ludus_midi_fuzzer` and run it with
+`-runs=200000 -max_len=4096` and a corpus directory containing the two raw
+fixture byte sequences. This run completed without a sanitizer finding.
+The installed SDK's `tests/sdk_consumer/audio` project built
+`ludus_midi_consumer` and passed `ctest -R installed_midi` with both files.
+The main native SDK consumer also calls the same exercise. Other desktop
+platforms remain unmeasured here. Rendering, audition, reimport and packaged
+playback belong to [later milestones](../architecture/audio-content-milestones.md#midi-delivery).
+
 ## A6 packaged browser audio
 
 The dedicated preset builds the common Audio mixer and miniaudio WAV/FLAC decoder

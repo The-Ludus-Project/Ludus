@@ -436,13 +436,12 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
     {
         while (inoutMotion.GetReport().Tick < moment.Tick)
         {
-            if (inoutMotion.TryTick(GetScriptedInput(inoutMotion.GetReport().Tick)) == false)
-            {
-                return 1;
-            }
-            // Present the last ticks so the captured view has the motion history a player would see.
-            if (inoutMotion.GetReport().Tick + 2 > moment.Tick &&
-                session.TryPresent(inoutMotion, moment.Camera) == false)
+            // Only the final pair is presented. The first rebuilds motion history after a gap.
+            // An adjacent capture keeps the preceding frame, even across a mesh level switch.
+            const uint64 tick = inoutMotion.GetReport().Tick;
+            const bool shouldPresent = moment.Tick - tick <= 2;
+            if (inoutMotion.TryTick(GetScriptedInput(tick), shouldPresent) == false ||
+                (shouldPresent == true && session.TryPresent(inoutMotion, moment.Camera) == false))
             {
                 return 1;
             }
@@ -456,7 +455,8 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
         [[maybe_unused]] const CharacterReport& report = inoutMotion.GetReport();
         const bool isShadowed = session.GetScene().GetShadowFallbacks() == 0;
         LUDUS_LOG_INFO(CAPTURE_LOG,
-                       "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}.",
+                       "{}: tick {}, state {} at {}, {} m/s, recoil {}, support hand {} m, level {}, shadows {}, "
+                       "paired capture, last skipped tick {}.",
                        moment.LitName,
                        report.Tick,
                        static_cast<uint32>(report.State),
@@ -465,7 +465,8 @@ int RunCapture(CharacterMotion& inoutMotion, const RunOptions& options) noexcept
                        report.Recoil,
                        report.SupportHandError,
                        session.GetScene().GetPresentedLevel(),
-                       isShadowed == true ? "applied" : "missing");
+                       isShadowed == true ? "applied" : "missing",
+                       report.LastSkippedTick);
         if (isShadowed == false)
         {
             return 1;

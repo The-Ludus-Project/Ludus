@@ -8,6 +8,7 @@ from . import render_graph as graph
 from . import render_graph_build as build
 from . import render_graph_cpu as cpu
 from . import render_graph_execution as execution
+from . import render_graph_forward as forward
 from . import render_graph_ray as ray
 from . import render_graph_ray_invocation as invocation
 
@@ -159,6 +160,11 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
                     len(operation.get('buffers', ())) + int('visibility' in operation) + int('visibility_depth' in operation) +
                     len(operation.get('sampled_textures', ())) + len(operation.get('external_inputs', ())) +
                     len({binding['slot'] for program in live.values() for binding in program.get('bindings', ())}))
+        targets_used = [plan['resources'][use['resource']] for use in operation.get('attachments', {}).values()]
+        samples = max((resource.get('samples', 1) for resource in targets_used), default=1)
+        # Display conversion after a raster pass exists only inside the clustered deferred profile.
+        deferred = kind == 'Raster' and (forward.is_deferred(techniques[operation['technique']]) or
+                                         'tone_mapping' in operation or 'antialiasing' in operation)
         group = cpu._program_workgroup_size(live[selected[0]]) if kind in ('Compute', 'RayPipeline') else [1, 1, 1]
         launch = operation.get('dimensions', [1, 1, 1])
         if kind in ('Compute', 'RayPipeline') and operation['pipeline']['invocation'].get('dimensions') == 'ColorTarget':
@@ -166,7 +172,7 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
             launch = [*graph.resolve_resource_extent(plan['resources'][color], view), 1]
         can_run_on_cpu = ('denoising' not in operation and 'antialiasing' not in operation and
                           not (kind == 'Raster' and 'tone_mapping' in operation) and
-                          not analysis['violations'] and extent <= host['max_texture_extent'] and
+                          not analysis['violations'] and samples == 1 and extent <= host['max_texture_extent'] and
                           storage <= host['max_storage_bytes'] and bindings <= host['max_bindings'] and
                           all(size <= limit for size, limit in zip(group, host['max_workgroup_size'])) and
                           group[0] * group[1] * group[2] <= host['max_workgroup_invocations'] and
@@ -181,7 +187,11 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
                                       'IsFloat64Required': requirements['float64'],
                                       'IsInlineQueryRequired': requirements['hardware_ray_queries'],
                                       'IsRayPipelineRequired': requirements['hardware_ray_pipeline'],
-                                      'TextureExtent': extent, 'StorageBytes': storage, 'Bindings': bindings},
+                                      'TextureExtent': extent, 'StorageBytes': storage, 'Bindings': bindings,
+                                      'IsDeferredRequired': deferred,
+                                      'IsHdrTargetRequired': any(resource['format'] == 'RGBA16Float'
+                                                                 for resource in targets_used),
+                                      'IsDenoisingRequired': 'denoising' in operation, 'SampleCount': samples},
                      'cpu_artifact': has_host, 'artifact_mask': mask, 'layouts': layouts,
                      'group': compiled_group or group, 'launch': launch, 'work_items': operation.get('work_items', 0)})
         for field in ('accumulation', 'tone_mapping', 'denoising', 'antialiasing'):

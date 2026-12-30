@@ -1510,7 +1510,7 @@ the mask fields of the default file; until then a World with a mask names that f
    construction takes over.
 2. In **Edit operands**, drag the white diamond to move the centre.
    The two amber squares control the first copy's edges. **Symmetric
-   width** holds the centre fixed. **Independent edges** holds the opposite
+   resize** holds the centre fixed. **Independent edges** holds the opposite
    edge fixed. **Draw strip width** lets you drag between two points on
    the plane to replace the width and centre together. Release to commit
    once or press Escape to cancel. With the viewport focused, Left and
@@ -1623,6 +1623,56 @@ reload leaves the accepted World and its mask intact.
 To send the remaining edges to a shader,
 [enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
 in World Data.
+
+#### Cut a rectangle in a screen
+
+1. Add **Analytic Plane**, set Transform rotation X to 0°, apply and face it
+   from the front. In **Analytic Surface**, choose **Cut rectangle in plane**
+   or **Cut rectangle in finite plate**. Both start with a centred 100 × 60 mm
+   opening. The plate measures 200 × 140 mm.
+2. In **Edit operands**, select rectangle #2. Drag the centre or any of the
+   four sides. **Symmetric resize** holds the centre fixed. **Independent edges**
+   leaves the opposite side fixed. Release to commit one change or press
+   Escape to cancel. Arrow keys move by 1 mm in the screen frame. Shift with
+   Left or Right changes width by 1 mm. Shift with Down or Up changes height.
+3. Set **Centre U**, **Centre V**, **Width** and **Height** in millimetres.
+   **Rectangle (°)** turns the selected operand about its centre. **Frame (°)**
+   turns the construction about local Z. Press Enter or **Apply rectangle edit**.
+   Choose **Root transform** to move the supporting plane in the World.
+4. Switch to **Inspect boundaries**. Arrows follow each loop with material
+   on the right. Pick a side or a corner to select its source. The middle
+   entry in a side label names its operand and side, flanked by the previous
+   and next sides. A corner names its incoming and outgoing sides. Coincident
+   contributors share one label. The boundary list also reaches features
+   that overlap in the view.
+5. **Duplicate** combines the selected rectangle and its copy by union.
+   For example, on the infinite screen set the second cutter to 40 × 20 mm
+   at (50, 0) mm. The right side of the original hole splits and the opening
+   now has eight sides. If cuts touch at a single corner, separate them or
+   move one farther into the other and apply again. A refused edit keeps the
+   last accepted geometry and history.
+
+In these front views, I1–I4 label the four unique corners of the opening.
+O1–O4 label the plate corners. From each corner follow the arrow to the
+next one, wrapping from 4 to 1. The opening runs counterclockwise and
+the plate clockwise. The labels annotate the Editor's boundary overlay.
+They show the geometry independently of lighting or diffraction.
+
+![Centred 100 × 60 mm opening in a 200 × 140 mm plate with four inner and four outer sides](../assets/editor/screen-plate-before.png)
+
+Set the cutter centre to (12, −6) mm and its size to 80 × 50 mm. Turn the
+cutter 24° in its local frame and the frame −10° in the World. The opening
+now sits at 14° to World X. The outer sides follow only the frame.
+
+![Offset opening rotated within a clockwise-turned plate, with arrows and eight distinct corners](../assets/editor/screen-plate-after.png)
+
+The World stores the construction as version 3 with `strictSlits` false.
+The root, node IDs, backward references, Boolean operations and frame angle
+use the version 2 fields. Use `plane` or `rectangle` for leaves. Each
+rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
+and a local `angleDegrees`. Only the evaluated root reaches the renderer.
+At most 32 directed segments may survive, including the plate boundary.
+See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
 
 ### Place a voxel grid
 
@@ -2802,13 +2852,28 @@ World, even with Properties hidden.
 4. Choose **Resume** to return to live rendering. Closing the panel alone
    leaves the graph paused.
 
+For an explicit CPU step, choose **Step on CPU…** in the same menu or
+inspector. Review the selected graph and its shader sources before choosing
+**Run on CPU**. The Editor runs compiled native code with your permissions.
+It builds a private snapshot of the selected World binding's saved graph or,
+without a binding, the open graph draft. A successful GPU build is unnecessary.
+No graph file or device preference changes. The ordinary **Step** and
+**Resume** commands still use the viewport GPU.
+
+The inspector shows compilation and pass progress. **Cancel CPU step** keeps
+the prior frame and its raw values. Repeat **Step on CPU…** to advance the
+same graph's history once. A change of graph, World, camera or drawable size
+starts a fresh sequence. A rejected requirement names the pass and a repair.
+For example, a hardware inline ray query needs a capable GPU. Select a portable
+ComputeBvh or TriangleLoop configuration to run on CPU.
+
 Values come from the graph attachments before the viewer applies exposure,
 range mapping or overlays. RGBA8Unorm shows the stored bytes and normalized
 channels. Depth32Float shows depth and its exact bits. A display-encoded
 target already contains the graph's display transform. Inspect a linear
 intermediate to see the values before that transform. Discarded or overwritten
-attachments show a reason and a repair in their row. The native reader
-cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
+attachments show a reason and a repair in their row. CPU steps also expose RGBA16Float and RGBA32Float values and their stored bits.
+The GPU reader cannot copy RGBA16Float directly. For a probe, map the diagnostic range into
 an RGBA8Unorm target in the graph and account for its eight-bit precision.
 Buffers have no pixel coordinates. Pixel reads run only while paused.
 
@@ -5975,6 +6040,19 @@ for output channels and [paired reproduction](benchmark-scenes.md#reproduce-the-
 for the exact dimensions and seeds.
 
 #### Capture the render graph
+
+For one CPU frame, open **Capture images**, choose **Render graph · CPU** as the source, set **Long side** and choose **Capture**.
+Confirm only reviewed native shaders. This freezes the current World and
+camera, uses the same configuration and output as [Step on CPU](#pause-the-world-graph-and-inspect-a-pixel)
+and leaves the live viewport alone. **Stop** cancels the run. **Save…** writes
+the displayed frame as a PNG. Use the paused inspector to read raw pixels
+or advance an accumulation.
+
+The native preview build uses the project's selected SDK, Slang compiler
+and a host C++ compiler. Start with **Visibility + secondary rays — barebones**
+and offscreen exports. The [CPU executor limits](../modules/graphics/render-graph-cpu.md#baseline-gaps)
+apply, including opaque static raster geometry. CPU graph execution runs
+the authored shaders. Use **RT1 reference** for the independent path tracer.
 
 In the native editor, the **Render graph** source runs the World viewport's
 render graph, with its package and output, to the requested samples per pixel at
