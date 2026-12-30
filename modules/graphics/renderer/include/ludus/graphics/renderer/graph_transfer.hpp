@@ -55,7 +55,9 @@ public:
     GraphTransferQueue() noexcept;
     /// Drop outstanding notifications. RHI retains in-flight storage until safe.
     ~GraphTransferQueue() noexcept;
+    /// Each pending ticket belongs to exactly one queue.
     GraphTransferQueue(const GraphTransferQueue&) = delete;
+    /// Cancel outstanding work explicitly before binding another frame.
     GraphTransferQueue& operator=(const GraphTransferQueue&) = delete;
 
     /// Preflight every endpoint and reserve staging before submitting anything. The immutable
