@@ -2350,6 +2350,10 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         "LUDUS_EDITOR_TEST_SPIRV_CROSS=\"${LUDUS_SPIRV_CROSS}\""
         # The configured spirv-val (empty without one), for tests that build SPIR-V profiles.
         "LUDUS_EDITOR_TEST_SPIRV_VALIDATOR=\"${LUDUS_SPIRV_VALIDATOR}\"")
+    if(TARGET luslc)
+        set_property(SOURCE tests/world_data_canvas_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+            "LUDUS_EDITOR_TEST_LUSLC=\"$<TARGET_FILE:luslc>\"")
+    endif()
     target_compile_definitions(ludus_editor_tests PRIVATE
         "LUDUS_EDITOR_SDK_MANIFEST=\"${PROJECT_BINARY_DIR}/cmake/LudusSdkManifest.json\"")
     # The cooked World that the installed SDK's foliage consumer mounts (tests/sdk_consumer/cooked_foliage).
@@ -2944,7 +2948,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     set(editor_measurement_filter
         "[reference-capture]~[reference-compute],[reference-power]~[reference-compute],[world-power]~[reference-compute]")
     if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT WIN32)
-        string(APPEND editor_shard_filter "~[detector-sweep]")
+        string(APPEND editor_shard_filter "~[detector-sweep]~[graph-failure-text]")
         add_test(NAME ludus_editor_detector_sweep COMMAND ludus_editor_tests "[detector-sweep]" --durations yes)
         set_tests_properties(ludus_editor_detector_sweep PROPERTIES LABELS "unit;editor"
             TIMEOUT 60 ENVIRONMENT "${editor_test_environment}")
@@ -3007,6 +3011,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             set_tests_properties(ludus_editor_graphics_capture PROPERTIES LABELS "editor;macos;gpu"
                 ENVIRONMENT "${editor_test_environment};MTL_CAPTURE_ENABLED=1" TIMEOUT 180 RESOURCE_LOCK ludus_editor)
         endif()
+        # Compiling this case's ray kernels on the software adapter took 95 s in one run and more than its whole
+        # 150 s limit (batch 52637081539), so it has its own deadline.
+        add_test(NAME ludus_editor_graph_failure_text COMMAND ludus_editor_tests "[graph-failure-text]" --durations yes)
+        set_tests_properties(ludus_editor_graph_failure_text PROPERTIES LABELS "unit;editor;gpu"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         # The fog journey draws full-size viewport images. Its fifteen had not finished after 295 s on Linux ASan's
         # software renderer when ludus_editor_world_graphs reached its 600 s (run 52431629007), so it draws six and
         # has its own deadline.
