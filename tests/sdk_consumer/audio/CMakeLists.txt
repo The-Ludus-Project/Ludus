@@ -21,3 +21,8 @@ target_link_libraries(ludus_midi_consumer PRIVATE Ludus::Midi)
 target_compile_definitions(ludus_midi_consumer PRIVATE LUDUS_SDK_MIDI_STANDALONE=1)
 ludus_apply_app_policy(ludus_midi_consumer)
 add_test(NAME installed_midi COMMAND ludus_midi_consumer)
+
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+find_program(MIDI_TOOL ludus-midi REQUIRED NO_DEFAULT_PATH PATHS "${Ludus_DIR}/../../../bin")
+add_test(NAME installed_midi_render COMMAND "${Python3_EXECUTABLE}" -O
+    "${CMAKE_CURRENT_SOURCE_DIR}/render_midi.py" "${MIDI_TOOL}")

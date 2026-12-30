@@ -1,3 +1,4 @@
+#include "internal/controller.h"
 #include "internal/timeline.h"
 
 #include <ludus/foundation/base/byte_order.hpp>
@@ -43,17 +44,7 @@ enum class Message : uint8
     Bend = 0xE0
 };
 
-enum class Controller : uint8
-{
-    BankHigh = 0,
-    Volume = 7,
-    Pan = 10,
-    Expression = 11,
-    BankLow = 32,
-    Sustain = 64,
-    Silence = 120,
-    ReleaseAll = 123
-};
+using internal::Controller;
 
 enum class Metadata : uint8
 {
