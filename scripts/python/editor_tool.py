@@ -48,7 +48,7 @@ from ludus_tools.build_inputs import BuildInputs
 import editor_project
 from ludus_tools.descriptor import parse_descriptor_bytes
 from ludus_tools.target_platforms import PLATFORMS
-from ludus_tools.errors import ToolingError
+from ludus_tools.errors import RELEASE_ENGINE_MISSING, ToolingError
 from ludus_tools.project_configuration import launch_arguments, prepare_editor_launch
 
 
@@ -1133,6 +1133,9 @@ class Operation:
         except (OSError, subprocess.CalledProcessError) as exc:
             return OperationResult("failed", self._stage, "ReleaseFailed" if self._operation in ("release_init", "package") else "SpawnFailed", str(exc))
         except ToolingError as exc:
+            if exc.code == RELEASE_ENGINE_MISSING:
+                # The Editor offers to prepare the engine and package again with prepare_engine.
+                return OperationResult("failed", self._stage, exc.code, exc.message)
             code = "ReleaseFailed" if self._operation in ("release_init", "package") else exc.code if exc.code in ("MissingTools", "BootstrapStale", "MissingDebugger", "ArtifactInvalid", "ConfigureFailed", "BuildFailed", "Busy", "Conflict") else "InvalidProject"
             return OperationResult("failed", self._stage, code, f"{exc.code}: {exc.message}")
         except editor_project.ProjectError as exc:
@@ -1220,6 +1223,24 @@ class Operation:
         self._supervisor._read_control()
         self._check_cancel()
 
+    def _run_setup_command(self, argv, *, cwd, env):
+        """Run one engine or project setup command and return its captured output."""
+        capture = "--version" in argv or any(arg.startswith("--list-presets=") for arg in argv)
+        self._supervisor.capture_stdout = capture
+        self._supervisor.captured_stdout = ""
+        try:
+            self._check_release_cancel()
+            preparing = len(argv) > 1 and Path(argv[1]).name in ("shader-probe", "bootstrap-spirv-cross")
+            if preparing:
+                self._writer.output("building", "stdout", "Preparing rendering tools…\n")
+            building = (preparing or "--build" in argv or "--install" in argv or
+                        Path(argv[0]).name == "build" or "ctest" in Path(argv[0]).name)
+            self._run_stage("building" if building else "configuring", list(argv), cwd, env,
+                            "BuildFailed" if building else "ConfigureFailed")
+            return self._supervisor.captured_stdout
+        finally:
+            self._supervisor.capture_stdout = False
+
     def _execute_setup(self, descriptor) -> OperationResult:
         from ludus_tools.project_setup import check_project, repair_project, supported_project, select_repair_sdk
         from ludus_tools.create import create_project
@@ -1241,22 +1262,7 @@ class Operation:
             from ludus_tools.ci_setup import tooling_checkout_ref, validate_creation_ci
             ci, tools_ref = "github", tooling_checkout_ref(self._context.tooling_root)
             validate_creation_ci(self._project_path, ci, tools_ref, platforms)
-        def runner(argv, *, cwd, env):
-            capture = "--version" in argv or any(arg.startswith("--list-presets=") for arg in argv)
-            self._supervisor.capture_stdout = capture
-            self._supervisor.captured_stdout = ""
-            try:
-                self._check_release_cancel()
-                preparing = len(argv) > 1 and Path(argv[1]).name in ("shader-probe", "bootstrap-spirv-cross")
-                if preparing:
-                    self._writer.output("building", "stdout", "Preparing rendering tools…\n")
-                building = (preparing or "--build" in argv or "--install" in argv or
-                            Path(argv[0]).name == "build" or "ctest" in Path(argv[0]).name)
-                self._run_stage("building" if building else "configuring", list(argv), cwd, env,
-                                "BuildFailed" if building else "ConfigureFailed")
-                return self._supervisor.captured_stdout
-            finally:
-                self._supervisor.capture_stdout = False
+        runner = self._run_setup_command
         options = dict(tooling_root=self._context.tooling_root, runner=runner, cancel_check=self._check_release_cancel,
                        store=store)
         if descriptor is not None and self._operation == "project_check":
@@ -1460,12 +1466,32 @@ class Operation:
                                       version=self._options["version"], store=SdkStore(),
                                       sdk=Path(self._options["sdk"]) if self._options["sdk"] else None,
                                       editor=self._context.editor_executable,
+                                      select_engine=self._select_release_engine,
                                       run_command=runner, cancel_check=self._check_release_cancel)
         finally:
             os.environ.clear()
             os.environ.update(original_env)
         self._writer.output(self._stage, "stdout", f"Package: {package}\nSHA256: {package.name}\n")
         return OperationResult("success", self._stage, "Ok", "release package verified; directory shown in Output")
+
+    def _select_release_engine(self, profile: str, needs_world_player: bool) -> None:
+        """Give a project without a Release engine this editor's, building it only after the user agreed."""
+        from ludus_tools.creation_engine import prepare_creation_sdk
+        from ludus_tools.project_setup import record_engine_selection, select_release_sdk
+        from ludus_tools.sdkstore import SdkStore
+        root, store = self._context.tooling_root, SdkStore()
+        prepare = None
+        if self._options.get("prepare_engine", False) is True:
+            prepare = lambda prefix: prepare_creation_sdk(
+                root, prefix, runner=self._run_setup_command, profile=profile,
+                environ=engine_setup_environment(root, self._context.engine),
+                cancel_check=self._check_release_cancel)
+        prefix = select_release_sdk(self._project_path, profile=profile, needs_world_player=needs_world_player,
+                                    tooling_root=root, store=store, prepare=prepare)
+        if prefix is not None:
+            self._check_release_cancel()
+            record_engine_selection(self._project_path, prefix, profile=profile, store=store)
+            self._writer.output(self._stage, "stdout", f"Selected Release engine: {prefix}\n")
 
     def _configure_project(self, plan: Plan) -> None:
         argv = configure_argv(plan)
@@ -1934,6 +1960,8 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     if not isinstance(expected, str) or (expected and len(expected) != 64):
         raise ProtocolError("expected_sha256 must be 64 hex characters")
     fields = {"platform": 16, "itch_target": 128} if operation == "release_init" else {"profile": 64, "version": 128, "sdk": 4096} if operation == "package" else {}
+    if operation == "package" and not isinstance(message.get("prepare_engine", False), bool):
+        raise ProtocolError("prepare_engine must be boolean")
     if operation in ("project_setup", "project_create"):
         fields = {"sdk": 4096, "web_sdk": 4096}
         if operation == "project_create":

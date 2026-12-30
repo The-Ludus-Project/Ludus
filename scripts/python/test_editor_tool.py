@@ -1545,6 +1545,57 @@ class ProjectPlatformsOperationTests(unittest.TestCase):
         self.assertEqual((self.project / "ludus.project.json").read_bytes(), before)
 
 
+class PackageEngineTests(unittest.TestCase):
+    """Package reports a missing Release engine, then prepares one only when the Editor's request says so."""
+
+    def package(self, prepare_engine, select):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            options = {"profile": "macos-world-release", "version": "0.1.0", "sdk": "", "prepare_engine": prepare_engine}
+            context = editor_tool.ToolContext(root, Mock(tool_env=Mock(return_value={})), None)
+            operation = editor_tool.Operation(context, Mock(), "0000000000000001", "package",
+                                              root / "ludus.project.json", "", -1, options)
+            packaged = root / "packages/abc"
+
+            def package_project(*_, select_engine, **__):
+                select_engine("macos-clang-release", True)
+                return packaged
+            with patch.object(operation, "_load_clean_descriptor", return_value=Mock(version=2, provider="cmake")), \
+                 patch.object(operation, "_check_release_cancel"), \
+                 patch("ludus_tools.release.package_project", package_project), \
+                 patch("ludus_tools.project_setup.select_release_sdk", side_effect=select) as selected, \
+                 patch("ludus_tools.project_setup.record_engine_selection") as recorded:
+                return operation.execute(), selected.call_args.kwargs, recorded
+
+    def test_a_missing_engine_keeps_its_code_for_the_editor(self):
+        failure = editor_tool.ToolingError("ReleaseEngineMissing", "Packaging needs a Release engine")
+        result, asked, recorded = self.package(False, failure)
+        self.assertEqual(("failed", "ReleaseEngineMissing", "Packaging needs a Release engine"),
+                         (result.outcome, result.code, result.message))
+        self.assertIsNone(asked["prepare"])
+        recorded.assert_not_called()
+
+    def test_a_confirmed_preparation_selects_the_engine_and_packages(self):
+        result, asked, recorded = self.package(True, lambda *_, **__: Path("/store/engine"))
+        self.assertEqual(("success", "Ok"), (result.outcome, result.code))
+        self.assertIsNotNone(asked["prepare"])
+        self.assertEqual(Path("/store/engine"), recorded.call_args.args[1])
+
+    def test_a_failed_preparation_selects_nothing(self):
+        failure = editor_tool._StageFailed("building", "BuildFailed", None, "building failed")
+        result, _, recorded = self.package(True, failure)
+        self.assertEqual("BuildFailed", result.code)
+        recorded.assert_not_called()
+
+    def test_the_request_field_is_an_optional_boolean(self):
+        message = {"protocol": 1, "job": "0123456789abcdef", "operation": "package", "project": "/tmp/game",
+                   "expected_sha256": "", "profile": "macos-world-release", "version": "0.1.0", "sdk": ""}
+        editor_tool._validate_request(message)
+        editor_tool._validate_request({**message, "prepare_engine": True})
+        with self.assertRaises(editor_tool.ProtocolError):
+            editor_tool._validate_request({**message, "prepare_engine": "yes"})
+
+
 class CiPinOperationTests(unittest.TestCase):
     """After Use this editor's engine, the Editor offers and runs the shared ludus project ci pin operation."""
 

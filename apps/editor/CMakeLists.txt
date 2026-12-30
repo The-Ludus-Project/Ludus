@@ -1315,6 +1315,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
     src/main_window_ci_pin.cpp
+    src/main_window_release_engine.cpp
     src/main_window_play.cpp
     src/internal/play_progress.h
     src/play_progress.cpp
