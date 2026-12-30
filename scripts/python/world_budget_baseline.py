@@ -3,8 +3,8 @@
 The hidden Catch2 cases in modules/graphics/terrain/tests/world_budget_baseline.cpp print WB* rows: the
 estimate, the admission decision, each measured metric with its evidence, limit and verdict, the run record
 and the calibration rates. This wrapper runs cold processes, each against an empty cache directory, then warm
-processes against the cooked cache, and writes the rows, the per-metric medians and spreads and the best
-calibration as JSON. The budget table itself is owned by
+processes against the cooked cache, then one process that alternates the terrain submission paths. It writes
+the rows, the per-metric medians and spreads and the best calibration as JSON. The budget table itself is owned by
 Ludus::WorldBudget; this script never restates a limit. See docs/architecture/world-budgets.md.
 """
 
@@ -21,12 +21,16 @@ import tempfile
 COLD_TAG = "[.world-budget-cold]"
 WARM_TAG = "[.world-budget-warm]"
 OVER_TAG = "[.world-budget-over]"
+SUBMISSION_TAG = "[.world-budget-submission]"
+
+# Rows of name=value fields, and the record list each belongs to.
+KEYED_ROWS = {"WBRUN": "run", "WBCALIBRATION": "calibration", "WBSUBMISSION": "submission"}
 
 
 def parse_rows(output):
     """Return the WB* rows of one process as a dictionary of lists keyed by row kind."""
     record = {"metrics": [], "summary": [], "admission": [], "reduction": [], "run": [], "calibration": [],
-              "adapter": [], "renderer": []}
+              "adapter": [], "renderer": [], "submission": []}
     for line in output.splitlines():
         fields = line.strip().split(",")
         kind = fields[0]
@@ -47,12 +51,12 @@ def parse_rows(output):
         elif kind == "WBREDUCTION" and len(fields) == 6:
             record["reduction"].append({"kind": fields[1], "limiting": fields[2], "current": float(fields[3]),
                                         "proposed": float(fields[4]), "steps": int(fields[5])})
-        elif kind in ("WBRUN", "WBCALIBRATION") and len(fields) >= 2:
+        elif kind in KEYED_ROWS and len(fields) >= 2:
             values = {}
             for field in fields[2:]:
                 name, _, value = field.partition("=")
                 values[name] = float(value)
-            record["run" if kind == "WBRUN" else "calibration"].append({"run": fields[1], **values})
+            record[KEYED_ROWS[kind]].append({"run": fields[1], **values})
         elif kind == "WBADAPTER" and len(fields) >= 2:
             record["adapter"].append(",".join(fields[1:]))
         elif kind == "WBRENDERER" and len(fields) == 3:
@@ -102,7 +106,7 @@ def run_case(executable, tag, cache):
     record = parse_rows(completed.stdout)
     # The host's one-minute load around the run: other processes share the CPU and GPU.
     record["load_average"] = {"before": load_before[0], "after": os.getloadavg()[0]}
-    if not record["summary"]:
+    if not record["summary"] and not record["submission"]:
         raise RuntimeError(f"{tag} printed no budget evaluation (skipped?):\n{completed.stdout}")
     return record
 
@@ -135,6 +139,7 @@ def main(argv=None):
         empty_cache()
         result["cold"].append(run_case(arguments.executable, COLD_TAG, cache))
     result["warm"] = [run_case(arguments.executable, WARM_TAG, cache) for _ in range(arguments.warm_runs)]
+    result["submission"] = run_case(arguments.executable, SUBMISSION_TAG, cache)
     result["cold_summary"] = summarize_runs(result["cold"], "cold")
     result["warm_summary"] = summarize_runs(result["warm"], "warm")
     result["calibration"] = calibrate(result["cold"] + result["warm"])
@@ -145,6 +150,10 @@ def main(argv=None):
         print(f"{name}: over={summary['over']} unverified={summary['unverified']} limiting={summary['limiting']}")
     for metric, values in result["warm_summary"].items():
         print(f"warm {metric}: median={values['median']:.6g} range={values['minimum']:.6g}..{values['maximum']:.6g}")
+    for row in result["submission"]["submission"]:
+        print(f"submission {row['run']}: draws<={row['maximum_draws']:.0f} "
+              f"terrain CPU p50={row['terrain_cpu_p50'] * 1e3:.3f} ms p99={row['terrain_cpu_p99'] * 1e3:.3f} ms, "
+              f"thread p99={row['terrain_thread_p99'] * 1e3:.3f} ms")
     print("calibration: " + ", ".join(f"{name}={value:.6g}" for name, value in result["calibration"].items()))
     return 0
 

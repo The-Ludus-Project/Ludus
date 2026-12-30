@@ -5,6 +5,7 @@
 #include "internal/code_text_profile.h"
 #include "internal/document_history.h"
 
+#include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
@@ -137,6 +138,12 @@ public:
     /// Keep Mine to re-anchor against the new on-disk baseline without losing the
     /// user's text. The baseline becomes the current on-disk content.
     void AdoptAsBaseline();
+
+    /// Last accepted load or successful write, without the encoding marker.
+    [[nodiscard]] LUDUS_INLINE const QByteArray& GetSavedBytes() const noexcept
+    {
+        return mSaved;
+    }
 
     /// SHA-256 (raw bytes, not hex) of the current saved baseline, so the
     /// recovery journal records which on-disk content a draft was edited over.

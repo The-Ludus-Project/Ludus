@@ -289,6 +289,12 @@ void CanonicalWriter::Number(float64 value) noexcept
     mWriter.Number(value == 0.0 ? 0.0 : value);
 }
 
+void CanonicalWriter::Boolean(bool isTrue) noexcept
+{
+    separate();
+    mWriter.Boolean(isTrue);
+}
+
 void CanonicalWriter::begin(std::string_view token) noexcept
 {
     separate();

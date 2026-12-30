@@ -365,11 +365,13 @@ again. A plan that fails names the repair and leaves the last map visible.
   water and barriers the species can cross. A barrier changes reachability only.
   Disconnected areas are listed with the barrier that separates them, if one does.
 - **Sites.** The terrain is divided into cells about one spacing wide. Each cell
-  offers its best node, and the seed breaks ties. The best candidates that keep the
-  spacing become proposals, up to the rule's maximum. A proposal's key comes from the
-  seed, species, rule and cell, so a repaint elsewhere keeps it. An authored site
-  keeps its position and key whatever the ground or seed, and is reported when its
-  ground no longer suits the rule.
+  offers its highest-scoring node, and the seed breaks ties. Candidates are taken in
+  score order, up to the rule's `maximum_sites`, and skipped when they lie closer than
+  `spacing_metres` to a site already placed. Authored sites are placed first, whatever
+  their score. **Results** counts both kinds of rejection beside the limit that caused
+  them. A proposal's key comes from the seed, species, rule and cell, so a repaint
+  elsewhere keeps it. An authored site keeps its position and key whatever the ground
+  or seed, and is reported when its ground no longer suits the rule.
 - **Capacity and limits.** A site draws suitable ground within its radius, weighted
   by score, and multiplies it by the authored density. Each connected area supports
   the smaller of its refuge and feeding capacity in its worst season; areas without a

@@ -2,6 +2,7 @@
   "schema": 1,
   "packs": [
     "ludus.ground",
-    "ludus.meadow"
+    "ludus.meadow",
+    "ludus.village"
   ]
 }

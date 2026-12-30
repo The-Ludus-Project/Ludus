@@ -1,5 +1,6 @@
 #include "internal/composition.h"
 
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <limits>
@@ -21,6 +22,15 @@ struct CameraAxes final
     math::Vector3d RightWorld;
     math::Vector3d DownWorld;
     math::Vector3d ForwardWorld;
+};
+
+/// Conservative bounds in normalized framebuffer coordinates.
+struct ImageBounds final
+{
+    float64 Left = 0;
+    float64 Right = 0;
+    float64 Top = 0;
+    float64 Bottom = 0;
 };
 
 [[nodiscard]] math::Vector3d Widen(math::Vector3 value) noexcept
@@ -87,8 +97,10 @@ GetProjectionScale(bool isPerspective, float32 extent, float32 minimumWidth, flo
     math::Vector3d centerCamera{};
     const float64 inverseCount = 1.0 / static_cast<float64>(input.FramingTargets.GetSize());
     bool hasDepthFit = true;
-    for (const CameraFramingTarget& target : input.FramingTargets)
+    foundation::StaticArray<ImageBounds, MAX_CAMERA_FRAMING_TARGETS> targetBounds{};
+    for (usize index = 0; index < input.FramingTargets.GetSize(); ++index)
     {
+        const CameraFramingTarget& target = input.FramingTargets[index];
         const math::Vector3d pointCamera = GetCameraCoordinates(axes, target.CenterWorld - stable.Pose.Position);
         const float64 radius = static_cast<float64>(target.Radius);
         const float64 nearest = pointCamera.Z - radius;
@@ -103,16 +115,23 @@ GetProjectionScale(bool isPerspective, float32 extent, float32 minimumWidth, flo
         centerCamera = centerCamera + pointCamera * inverseCount;
         const float64 nearScale = isPerspective == true ? scale / nearest : scale;
         const float64 farScale = isPerspective == true ? scale / farthest : scale;
-        left = math::Min(left, math::Min((pointCamera.X - radius) * nearScale, (pointCamera.X - radius) * farScale));
-        right = math::Max(right, math::Max((pointCamera.X + radius) * nearScale, (pointCamera.X + radius) * farScale));
-        top = math::Min(top, math::Min((pointCamera.Y - radius) * nearScale, (pointCamera.Y - radius) * farScale));
-        bottom =
-            math::Max(bottom, math::Max((pointCamera.Y + radius) * nearScale, (pointCamera.Y + radius) * farScale));
+        const float64 lowX = pointCamera.X - radius;
+        const float64 highX = pointCamera.X + radius;
+        const float64 lowY = pointCamera.Y - radius;
+        const float64 highY = pointCamera.Y + radius;
+        const ImageBounds bounds
+        {
+            .Left = 0.5 + math::Min(lowX * nearScale, lowX * farScale) / aspect,
+            .Right = 0.5 + math::Max(highX * nearScale, highX * farScale) / aspect,
+            .Top = 0.5 + math::Min(lowY * nearScale, lowY * farScale),
+            .Bottom = 0.5 + math::Max(highY * nearScale, highY * farScale),
+        };
+        targetBounds[index] = bounds;
+        left = math::Min(left, bounds.Left);
+        right = math::Max(right, bounds.Right);
+        top = math::Min(top, bounds.Top);
+        bottom = math::Max(bottom, bounds.Bottom);
     }
-    left = 0.5 + left / aspect;
-    right = 0.5 + right / aspect;
-    top += 0.5;
-    bottom += 0.5;
     const float64 centerScale = isPerspective == true ? scale / centerCamera.Z : scale;
     constexpr float64 MAX_OUTPUT = static_cast<float64>(std::numeric_limits<float32>::max());
     const float64 residualX =
@@ -132,6 +151,16 @@ GetProjectionScale(bool isPerspective, float32 extent, float32 minimumWidth, flo
         .Maximum = {static_cast<float32>(right), static_cast<float32>(bottom)},
     };
     trace.CompositionResidual = {static_cast<float32>(residualX), static_cast<float32>(residualY)};
+    trace.TargetCount = input.FramingTargets.GetSize();
+    for (usize index = 0; index < trace.TargetCount; ++index)
+    {
+        const ImageBounds& bounds = targetBounds[index];
+        trace.TargetBounds[index] =
+        {
+            .Minimum = {static_cast<float32>(bounds.Left), static_cast<float32>(bounds.Top)},
+            .Maximum = {static_cast<float32>(bounds.Right), static_cast<float32>(bounds.Bottom)},
+        };
+    }
     if (hasDepthFit == true && IsInside(left, parameters.SafeRectangle.Minimum.X, parameters.SafeRectangle.Maximum.X) &&
         IsInside(right, parameters.SafeRectangle.Minimum.X, parameters.SafeRectangle.Maximum.X) &&
         IsInside(top, parameters.SafeRectangle.Minimum.Y, parameters.SafeRectangle.Maximum.Y) &&
@@ -253,9 +282,9 @@ bool TryProjectCameraPoint(const CameraPose& pose,
     return true;
 }
 
-void FitCameraFraming(const CameraFramingParameters& parameters,
-                      const CameraFrameInput& input,
-                      CameraSample& inoutSample) noexcept
+CameraFramingLimit FitCameraFraming(const CameraFramingParameters& parameters,
+                                    const CameraFrameInput& input,
+                                    CameraSample& inoutSample) noexcept
 {
     const CameraSample nominal = inoutSample;
     const CameraAxes axes = GetCameraAxes(nominal.Pose.Orientation);
@@ -274,6 +303,10 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
         }
     }
 
+    const CameraFramingLimit limit = maximumDolly < static_cast<float64>(parameters.MaximumDolly)
+                                         ? CameraFramingLimit::FarPlane
+                                         : CameraFramingLimit::AuthoredLimits;
+
     const float64 aspect = static_cast<float64>(input.ViewportAspect);
     float32 extent = GetAuthoredExtent(nominal.Lens);
     CameraSample candidate =
@@ -282,7 +315,7 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
         ProjectFraming(parameters, input, candidate).Status == CameraFramingStatus::Fits)
     {
         inoutSample = candidate;
-        return;
+        return CameraFramingLimit::None;
     }
     candidate = ComposeFraming(nominal,
                                axes,
@@ -303,9 +336,10 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
     }
     if (ValidateCameraSample(candidate) != CameraStatus::Success)
     {
-        return;
+        return limit;
     }
-    if (ProjectFraming(parameters, input, candidate).Status == CameraFramingStatus::Fits)
+    const bool hasFit = ProjectFraming(parameters, input, candidate).Status == CameraFramingStatus::Fits;
+    if (hasFit == true)
     {
         float64 lower = 0;
         float64 upper = maximumDolly;
@@ -330,16 +364,23 @@ void FitCameraFraming(const CameraFramingParameters& parameters,
         }
     }
     inoutSample = candidate;
+    return hasFit == true ? CameraFramingLimit::None : limit;
 }
 
 CameraFramingTrace MeasureCameraFraming(const CameraFramingParameters& parameters,
                                         const CameraFrameInput& input,
-                                        const CameraSample& stable) noexcept
+                                        const CameraSample& stable,
+                                        CameraFramingLimit fitLimit) noexcept
 {
     if (parameters.IsEnabled == false)
     {
         return {};
     }
-    return ProjectFraming(parameters, input, stable);
+    CameraFramingTrace trace = ProjectFraming(parameters, input, stable);
+    if (trace.Status == CameraFramingStatus::FramingLimited)
+    {
+        trace.Limit = fitLimit == CameraFramingLimit::None ? CameraFramingLimit::Collision : fitLimit;
+    }
+    return trace;
 }
 } // namespace ludus::gameplay::camera

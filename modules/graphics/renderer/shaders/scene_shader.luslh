@@ -463,6 +463,7 @@ extern slang
     /// Sample a scene light at a position in world metres or at a SurfaceHit.
     /// Pass launch and dimensions for addressed sampling, or omit them to draw from the invocation stream.
     /// Check Incident.HasSample before using the proposal.
+    /// An HDR environment is sampled in proportion to texel luminance.
     SceneLightSample SampleLight(in SceneContext scene,
                                  in float32x3 positionWorld,
                                  in RayLaunch launch,
@@ -489,6 +490,7 @@ extern slang
     float32 EvaluateLightPdfSolidAngle(in SceneContext scene,
                                        in float32x3 receiverPositionWorld,
                                        in SurfaceHit endpoint);
+    /// EvaluateIncidentEnvironmentPdfSolidAngle times the uniform source PMF.
     float32 EvaluateEnvironmentPdfSolidAngle(in SceneContext scene, in float32x3 directionWorld);
     float32 EvaluateLightSelectionPmf(in SceneContext scene, in uint32 lightIndex);
     float32 EvaluateLightSelectionPmf(in SceneContext scene, in uint32 lightIndex, in LightSelectionPolicy policy);
@@ -504,7 +506,10 @@ extern slang
                                                   in float32x2 barycentric,
                                                   in float32x3 positionWorld);
     float32 GetDistantCoherenceWidth(in SceneContext scene, in uint32 lightIndex);
-    float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene);
+    /// Density per steradian with which SampleLight proposes a unit world direction from the environment, excluding
+    /// the source PMF. An HDR map's density is proportional to texel luminance, and a black texel has none. A constant
+    /// or black environment and an Atmosphere sky have the uniform sphere density.
+    float32 EvaluateIncidentEnvironmentPdfSolidAngle(in SceneContext scene, in float32x3 directionWorld);
     float32 SampleUniformFloat01(in RayLaunch launch, in uint32 dimension);
     float32 SampleUniformFloat01(inout RayQueryContext queries);
     uint32 SampleUniformUInt(inout RayQueryContext queries, in uint32 minimumInclusive, in uint32 maximumExclusive);

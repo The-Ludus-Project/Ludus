@@ -45,6 +45,10 @@ inline constexpr usize MAX_PACK_PROFILES = 16;
 inline constexpr usize MAX_PACK_REQUIREMENTS = 32;
 /// Most definition or recipe files of one pack.
 inline constexpr usize MAX_PACK_FILES = 256;
+/// Most construction kit files of one pack or project.
+inline constexpr usize MAX_PACK_KITS = 16;
+/// Most kit assembly files of one pack or project, and most assemblies of one resolution.
+inline constexpr usize MAX_PACK_ASSEMBLIES = 64;
 /// Most LOD chains of one pack.
 inline constexpr usize MAX_PACK_LOD_CHAINS = 1024;
 /// Most mesh materials of one pack or project.
@@ -179,6 +183,8 @@ struct EnvironmentPackManifest final
     foundation::Array<PackMeshMaterial> Materials;        ///< Materials of bound meshes and LOD levels.
     foundation::Array<PackClimate> Climates;              ///< Optional climates.
     foundation::Array<PackAudio> Audio;                   ///< Optional sound and music bindings.
+    foundation::Array<content::ResourcePath> Kits;        ///< Construction kits (.kit.json); see construction_kit.h.
+    foundation::Array<content::ResourcePath> Assemblies;  ///< Example assemblies (.kitassembly.json).
     foundation::Array<PackCredit> Credits;                ///< Provenance and terms of everything in the pack.
 };
 
@@ -210,6 +216,11 @@ struct EnvironmentProject final
     foundation::Array<PackMeshMaterial> Materials;
     foundation::Array<PackClimate> Climates; ///< Climates that replace pack climates of the same ID, or add one.
     foundation::Array<PackAudio> Audio;      ///< Cues that replace pack audio of the same ID, or add one.
+    /// Kits whose surfaces and pieces replace pack ones of the same ID, or add some. A replacement piece must keep
+    /// every socket. Meshes and materials come from the selected packs or the project's own catalog.
+    foundation::Array<content::ResourcePath> Kits;
+    foundation::Array<content::ResourcePath>
+        Assemblies; ///< Assemblies that replace pack ones of the same ID, or add some.
 };
 
 /// @brief Status of environment pack operations.
@@ -233,6 +244,7 @@ enum class PackFindingCode : uint8
     UnsupportedProfile,       ///< A pack does not support the project's profile.
     MissingReference,         ///< A binding, file, resource or dependency names nothing.
     IncompatibleAsset,        ///< A bound resource has a kind the binding does not accept.
+    IncompatibleConnector,    ///< Two kit sockets do not fit, or a stand-in piece changes a socket.
     CorruptAsset,             ///< A stored artifact is missing or fails its digest.
     ProjectConflict,          ///< The project holds different content where the pack would install.
     RedistributionRestricted, ///< Warning: a bound asset may not ship; packaging the game fails.

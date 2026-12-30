@@ -305,22 +305,12 @@ void RenderScriptController::watchSources()
 #endif
 }
 
-void RenderScriptController::startCheck()
+bool RenderScriptController::stageDraft(const QTemporaryDir& directory, QJsonObject& outInput) const
 {
-    if (mJob.IsActive() == true)
+    if (directory.isValid() == false ||
+        mDocument.WriteSnapshot(directory.path(), RenderGraphSource::Draft) != RenderGraphDocumentStatus::Ok)
     {
-        // The running check is superseded; acceptCheck starts this one.
-        mJob.Cancel();
-        return;
-    }
-    mSnapshotOrNull.reset(new QTemporaryDir);
-    if (mSnapshotOrNull->isValid() == false ||
-        mDocument.WriteSnapshot(mSnapshotOrNull->path(), RenderGraphSource::Draft) != RenderGraphDocumentStatus::Ok)
-    {
-        mProblem = QStringLiteral("The graph draft could not be copied for checking. Free disk space in the system's "
-                                  "temporary folder, then edit or save the graph again.");
-        Q_EMIT Changed();
-        return;
+        return false;
     }
     QJsonObject sources;
     const RenderGraphScriptFiles& files = mDocument.GetScripts();
@@ -346,6 +336,36 @@ void RenderScriptController::startCheck()
             {mContext.Target.Kind == GraphBindingTarget::World ? QStringLiteral("world") : QStringLiteral("scene"),
              mContext.Target.Path}};
     }
+    outInput = {
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("sidecar"),
+         files.IsPresent == true ? QString::fromUtf8(files.Metadata) : QString::fromLatin1(EMPTY_SIDECAR)},
+        {QStringLiteral("sources"), sources},
+        {QStringLiteral("graph"), mContext.Graph},
+        {QStringLiteral("root"), mContext.Root},
+        {QStringLiteral("target"), target},
+    };
+    return true;
+}
+
+void RenderScriptController::startCheck()
+{
+    if (mJob.IsActive() == true)
+    {
+        // The running check is superseded; acceptCheck starts this one.
+        mJob.Cancel();
+        return;
+    }
+    mSnapshotOrNull.reset(new QTemporaryDir);
+    QJsonObject input;
+    if (stageDraft(*mSnapshotOrNull, input) == false)
+    {
+        mProblem = QStringLiteral("The graph draft could not be copied for checking. Free disk space in the system's "
+                                  "temporary folder, then edit or save the graph again.");
+        Q_EMIT Changed();
+        return;
+    }
+    input.insert(QStringLiteral("compile"), true);
     RenderGraphJobRequest request;
     request.Action = QStringLiteral("describe-scripts");
     request.Request = mCheckSerial;
@@ -356,24 +376,81 @@ void RenderScriptController::startCheck()
     {
         request.Arguments.append(QStringLiteral("--configuration=") + mContext.Configuration);
     }
-    request.StandardInput = QJsonDocument(QJsonObject{
-                                              {QStringLiteral("version"), 1},
-                                              {QStringLiteral("sidecar"),
-                                               files.IsPresent == true ? QString::fromUtf8(files.Metadata)
-                                                                       : QString::fromLatin1(EMPTY_SIDECAR)},
-                                              {QStringLiteral("sources"), sources},
-                                              {QStringLiteral("graph"), mContext.Graph},
-                                              {QStringLiteral("root"), mContext.Root},
-                                              {QStringLiteral("target"), target},
-                                              {QStringLiteral("compile"), true},
-                                          })
-                                .toJson(QJsonDocument::Compact);
+    request.StandardInput = QJsonDocument(input).toJson(QJsonDocument::Compact);
     if (mJob.Start(mTooling, request) == false)
     {
         mProblem = QStringLiteral("The project tools are unavailable, so scripts cannot be checked. Start the Editor "
                                   "from an engine checkout or installed SDK with its Python tools.");
     }
     Q_EMIT Changed();
+}
+
+bool RenderScriptController::CaptureResult(RenderResultCapture& outCapture, QString& outError) const
+{
+    if (mContext.IsDrawing == false || mLogic.HasPlan() == false)
+    {
+        outError = QStringLiteral("No values are live. Show this graph in the viewport and wait for its first render.");
+        return false;
+    }
+    if (mLogic.GetReplay().Id.isEmpty() == false)
+    {
+        outError = QStringLiteral("A replay is shown. Choose Return to Live first.");
+        return false;
+    }
+    if (mProblem.isEmpty() == false || mLogic.GetDraftProblem().isEmpty() == false)
+    {
+        outError = QStringLiteral("Your last edit is not live, so the values belong to an earlier version. Repair the "
+                                  "problem above, or undo the edit.");
+        return false;
+    }
+    if (IsChecking() == true || mLogic.IsPreparingDraft() == true)
+    {
+        outError = QStringLiteral("Your last edit is still loading. Try again when the values are current.");
+        return false;
+    }
+    const RenderResultSource source = mPreview.DescribeResult();
+    if (source.Problem.isEmpty() == false)
+    {
+        outError = source.Problem;
+        return false;
+    }
+    QJsonObject request;
+    if (stageDraft(outCapture.Package, request) == false)
+    {
+        outError = QStringLiteral("The graph draft could not be copied. Free disk space in the system's temporary "
+                                  "folder, then try again.");
+        return false;
+    }
+    QJsonArray values;
+    for (const RenderLogicValue& value : mLogic.GetVariables())
+    {
+        values.append(QJsonObject{
+            {QStringLiteral("id"), value.Id},
+            {QStringLiteral("state"), GetRenderLogicStateName(value.State)},
+            {QStringLiteral("problem"), value.Problem},
+            {QStringLiteral("writer"), value.Writer},
+            {QStringLiteral("version"), static_cast<qint64>(value.Version)},
+            {QStringLiteral("source"),
+             QJsonObject{{QStringLiteral("frame"), static_cast<qint64>(value.Source.Frame)},
+                         {QStringLiteral("render"), static_cast<qint64>(value.Source.Render)},
+                         {QStringLiteral("revision"), static_cast<qint64>(value.Source.Revision)},
+                         {QStringLiteral("generation"), static_cast<qint64>(value.Source.Generation)},
+                         {QStringLiteral("sample"), static_cast<qint64>(value.Source.Sample)},
+                         {QStringLiteral("epoch"), static_cast<qint64>(value.Source.Epoch)}}},
+            {QStringLiteral("bytes"), QString::fromLatin1(mLogic.GetPackedValue(value.Id).toHex())},
+        });
+    }
+    request.insert(QStringLiteral("configuration"), mContext.Configuration);
+    request.insert(QStringLiteral("world"), mWorld.isEmpty() == true ? QJsonValue() : QJsonValue(mWorld));
+    request.insert(QStringLiteral("assets"), source.Assets);
+    request.insert(QStringLiteral("view"), source.View.isEmpty() == true ? QJsonValue() : QJsonValue(source.View));
+    request.insert(QStringLiteral("values"), values);
+    request.insert(QStringLiteral("environment"), source.Environment);
+    outCapture.ProjectRoot = mContext.ProjectRoot;
+    outCapture.RootGraph = QDir(outCapture.Package.path()).filePath(mDocument.GetRootGraph());
+    outCapture.Configuration = mContext.Configuration;
+    outCapture.Request = request;
+    return true;
 }
 
 void RenderScriptController::acceptCheck(const RenderGraphJobResult& result)

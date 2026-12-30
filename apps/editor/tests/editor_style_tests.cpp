@@ -461,6 +461,56 @@ TEST_CASE("A primary button fills with the accent even where the platform draws 
     }
 }
 
+TEST_CASE("A dialog fills one button: its primary action, or its default when it declares none", "[editor][style]")
+{
+    // Qt moves the default to the button with keyboard focus, so tabbing to Browse... in New Project filled it beside
+    // Create Project and two buttons competed for the same meaning.
+    QDialog dialog;
+    ApplyWorkspaceStyle(&dialog);
+    QHBoxLayout* layout = new QHBoxLayout(&dialog);
+    QPushButton* browse = new QPushButton(QStringLiteral("Browse..."), &dialog);
+    QPushButton* cancel = new QPushButton(QStringLiteral("Cancel"), &dialog);
+    QPushButton* create = new QPushButton(QStringLiteral("Create Project"), &dialog);
+    create->setProperty("visualRole", QStringLiteral("primary"));
+    for (QPushButton* button : {browse, cancel, create})
+    {
+        layout->addWidget(button);
+    }
+    browse->setDefault(true);
+    dialog.show();
+    QApplication::processEvents();
+    const QColor accent = dialog.palette().color(QPalette::Link);
+    // Between the widest focus ring and the label.
+    constexpr qreal BODY_SAMPLE_X = 5.0;
+    const auto isFilled = [&accent](QPushButton* button) { // ludus-style: inferred-type: closure
+        const QImage image = button->grab().toImage();
+        return image.pixelColor(static_cast<int>(BODY_SAMPLE_X * image.devicePixelRatio()), image.height() / 2) ==
+               accent;
+    };
+    const auto getEdge = [](QPushButton* button) { // ludus-style: inferred-type: closure
+        const QImage image = button->grab().toImage();
+        return image.pixelColor(0, image.height() / 2);
+    };
+    browse->clearFocus();
+    REQUIRE(browse->isDefault() == true);
+    CHECK(isFilled(create) == true);
+    CHECK(isFilled(browse) == false);
+    CHECK(isFilled(cancel) == false);
+    // Return still presses the default, so its edge says which button that is.
+    CHECK(getEdge(browse) == accent);
+    CHECK(getEdge(cancel) != accent);
+
+    // A primary action that is not ready yet does not hand its emphasis to another button.
+    create->setEnabled(false);
+    CHECK(isFilled(create) == false);
+    CHECK(isFilled(browse) == false);
+
+    // One that the dialog does not show leaves the default as the only emphasis.
+    create->hide();
+    CHECK(isFilled(browse) == true);
+    CHECK(isFilled(cancel) == false);
+}
+
 TEST_CASE("Tabs below their content draw the accent rule on the edge facing it", "[editor][style]")
 {
     QWidget root;

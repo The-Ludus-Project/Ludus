@@ -43,6 +43,7 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/parsing/json.hpp>
 
+#include <QHash>
 #include <QJsonDocument>
 #include <QSet>
 #include <QUuid>
@@ -1255,6 +1256,35 @@ QString WorldDocument::GetEntityKey(const QJsonObject& entity) const
 QString WorldDocument::GetEntityLabel(const QJsonObject& entity) const
 {
     return entity.value(GetLabelMember(HasUuidRecords())).toString();
+}
+QStringList WorldDocument::GetEntityChoiceNames(const QList<QJsonObject>& entities) const
+{
+    QStringList names;
+    QStringList labels;
+    for (const QJsonObject& entity : entities)
+    {
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        const QString label = GetEntityLabel(entity);
+        names.append(name.isEmpty() == true ? label : name);
+        labels.append(label);
+    }
+    return MakeChoiceNames(names, labels);
+}
+QStringList MakeChoiceNames(const QStringList& names, const QStringList& labels)
+{
+    LUDUS_ASSERT(names.size() == labels.size());
+    QHash<QString, foundation::int32> nameCounts;
+    for (const QString& name : names)
+    {
+        ++nameCounts[name];
+    }
+    QStringList choices;
+    choices.reserve(names.size());
+    for (qsizetype i = 0; i < names.size(); ++i)
+    {
+        choices.append(nameCounts.value(names[i]) > 1 ? QStringLiteral("%1 (%2)").arg(names[i], labels[i]) : names[i]);
+    }
+    return choices;
 }
 QString WorldDocument::FindEntityKey(const QString& label) const
 {

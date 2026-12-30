@@ -1,7 +1,8 @@
-#include "../internal/lifecycle.h"
 #include "../internal/lifecycle_completion.h"
+#include <ludus/runtime/lifecycle/runner.h>
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/threading/thread.hpp>
 
 #include <catch2/catch_message.hpp>
@@ -16,7 +17,8 @@
 #include <utility>
 
 using namespace ludus::foundation;
-using namespace ludus::smoke::lifecycle;
+using namespace ludus::runtime::lifecycle;
+using ludus::smoke::CompletionRecord;
 
 namespace
 {
@@ -34,9 +36,10 @@ enum class PumpPlacement : uint8
 
 struct PendingFixture
 {
-    std::array<usize, 1> ProviderEdge{PROVIDER};
-    std::array<usize, 1> ConsumerEdge{CONSUMER};
-    std::array<Node, NODE_COUNT> Nodes{
+    static constexpr usize PROVIDER_COUNT = 1;
+    StaticArray<usize, PROVIDER_COUNT> ProviderEdge{{PROVIDER}};
+    StaticArray<usize, PROVIDER_COUNT> ConsumerEdge{{CONSUMER}};
+    StaticArray<Node, NODE_COUNT> Nodes{{
         Node
         {
             .Id = PROVIDER,
@@ -70,9 +73,9 @@ struct PendingFixture
             .BeginStop = StopDependent,
             .PollStop = StopDependent,
         },
-    };
-    std::array<NodeRecord, NODE_COUNT> Records{};
-    std::array<usize, NODE_COUNT> Journal{};
+    }};
+    StaticArray<NodeRecord, NODE_COUNT> Records{};
+    StaticArray<usize, NODE_COUNT> Journal{};
     Runner Lifecycle{Nodes, Records, Journal};
     CompletionRecord<uint32> StartCompletion;
     CompletionRecord<StopResult> StopCompletion;
@@ -543,7 +546,7 @@ Coverage RunSchedule(const Schedule& schedule, PumpPlacement placement, bool sho
     }
     CHECK(fixture.Lifecycle.GetOutcome() == Outcome::Cancelled);
     CHECK(fixture.Lifecycle.GetReport().Cleanup == CleanupOutcome::Complete);
-    CHECK(fixture.Lifecycle.GetRemainingCleanup().empty());
+    CHECK(fixture.Lifecycle.GetRemainingCleanup().IsEmpty());
     CHECK(fixture.Notifications == (shouldNotify == true ? 2 : 1));
     fixture.Lifecycle.RequestStop();
     CHECK(fixture.Lifecycle.Advance() == State::Stopped);

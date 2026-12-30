@@ -3061,6 +3061,7 @@ bool PreviewViewport::CanImportHostedImages() const noexcept
 }
 PreviewViewport::~PreviewViewport()
 {
+    CloseCameraCompositionPreview(*this);
     stopNavigation();
 #if defined(LUDUS_EDITOR_BROWSER_PREVIEW)
     delete mState->BrowserOrNull;

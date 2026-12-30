@@ -2,12 +2,14 @@
 // The headless profile and startup rollback need no GPU. The clear-only, skipped-acquisition and
 // teardown-order cases draw to a headless frame target and skip where no device starts.
 #include "internal/frame_presenter.h"
+#include "internal/host_session.h"
 
 #include <ludus/foundation/base/core.h>
 #include <ludus/foundation/base/pointer.hpp>
 #include <ludus/foundation/base/types.h>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/platform/base/window.h>
+#include <ludus/platform/hosted_surface.h>
 #include <ludus/platform/native_window.h>
 #include <ludus/runtime/game_api/services.h>
 #include <ludus/runtime/game_host/host.h>
@@ -28,6 +30,10 @@ struct FramePresenterAccess
     {
         inoutPresenter.mWindow = core::Move(window);
         return inoutPresenter.startOnWindow();
+    }
+    static lifecycle::Report GetReport(const FramePresenter& presenter) noexcept
+    {
+        return presenter.mLifecycle.GetReport();
     }
     static bool HasWindow(const FramePresenter& presenter) noexcept
     {
@@ -52,9 +58,47 @@ constexpr uint32 TARGET_HEIGHT = 48;
 struct WindowTrace
 {
     bool IsDestroyed = false;
+    usize Destructions = 0;
     /// Status of the presenter's device, queried while the window is being destroyed.
     rhi::DeviceStatus DeviceAtDestruction = rhi::DeviceStatus::Ready;
     rhi::DeviceHandle Device;
+};
+
+// Reject the renderer's first dependency after the actual device was acquired.
+class RefusingChannel final : public platform::HostedSurfaceChannel
+{
+public:
+    RefusingChannel(FramePresenter& inoutPresenter, WindowTrace& inoutTrace) noexcept
+        : mPresenter(inoutPresenter), mTrace(inoutTrace)
+    {
+    }
+    bool TrackFrames() noexcept override
+    {
+        ++Attempts;
+        mTrace.Device = FramePresenterAccess::GetDevice(mPresenter);
+        return false;
+    }
+    platform::HostedSurfaceStatus PublishImages(platform::HostedSurfaceImages&) noexcept override
+    {
+        return platform::HostedSurfaceStatus::Unavailable;
+    }
+    platform::HostedSurfaceStatus Present(uint32, uint32, uint64) noexcept override
+    {
+        return platform::HostedSurfaceStatus::Unavailable;
+    }
+    platform::HostedSurfaceStatus TakeRelease(platform::HostedImageRelease&) noexcept override
+    {
+        return platform::HostedSurfaceStatus::Unavailable;
+    }
+    bool TryGetConsumerAdapter(platform::HostedAdapterIdentity&) const noexcept override
+    {
+        return false;
+    }
+    usize Attempts = 0;
+
+private:
+    FramePresenter& mPresenter;
+    WindowTrace& mTrace;
 };
 
 class TargetWindow final : public platform::WindowBase
@@ -72,11 +116,32 @@ public:
         rhi::DeviceInfo info;
         mTrace.DeviceAtDestruction = rhi::GetDeviceInfo(mTrace.Device, info);
         mTrace.IsDestroyed = true;
+        ++mTrace.Destructions;
+    }
+    void SetChannel(RefusingChannel& inoutChannel) noexcept
+    {
+        mNativeWindowInfo.HostedSurfaceOrNull = &inoutChannel;
     }
     bool HandleEvent(const Event&) noexcept override
     {
+        if (SessionOrNull != nullptr && PresenterOrNull != nullptr && HasReloaded == false &&
+            PresenterOrNull->PresentedFrames() == 1)
+        {
+            HasReloaded = true;
+            AllocationsBefore = SessionOrNull->OutstandingHostAllocations();
+            Rejection = SessionOrNull->ReloadTo(LUDUS_FIXTURE_REJECTED_PATH, 2);
+            AllocationsAfter = SessionOrNull->OutstandingHostAllocations();
+            HasResumed = SessionOrNull->State() == PlayState::Running && SessionOrNull->ActiveGeneration() == 1;
+        }
         return true;
     }
+    HostSession* SessionOrNull = nullptr;
+    FramePresenter* PresenterOrNull = nullptr;
+    bool HasReloaded = false;
+    bool HasResumed = false;
+    uint64 AllocationsBefore = 0;
+    uint64 AllocationsAfter = 0;
+    protocol::CommandStatus Rejection = protocol::CommandStatus::Ok;
     /// Give the target its test extent, or a zero extent that skips acquisition.
     void SetHasArea(bool hasArea) noexcept
     {
@@ -140,6 +205,8 @@ TEST_CASE("a headless presenter acquires neither a window nor a device", "[prese
     CHECK(FramePresenterAccess::HasWindow(presenter) == false);
     CHECK(FramePresenterAccess::GetDevice(presenter) == rhi::DeviceHandle{});
     CHECK(presenter.IsWindowVisible() == true);
+    CHECK(FramePresenterAccess::GetReport(presenter).RunnerState == lifecycle::State::Idle);
+    CHECK(FramePresenterAccess::GetReport(presenter).AttemptedCount == 0);
 
     // The clear-only values are still validated, and nothing is presented.
     CHECK(presenter.Present({}) == RunResult::Ok);
@@ -168,6 +235,117 @@ TEST_CASE("a failed device start keeps its error and releases the window", "[pre
     CHECK(presenter.PresentedFrames() == 0);
     presenter.Stop();
     CHECK(presenter.Windowed() == false);
+}
+
+TEST_CASE("World tracking startup failure retires the acquired device before its window", "[presenter][rollback][gpu]")
+{
+    WindowTrace trace;
+    FramePresenter presenter;
+    RefusingChannel channel(presenter, trace);
+    REQUIRE(presenter.Start(Presentation::Headless, true) == RunResult::Ok);
+    TargetWindow* window = MakeWindow(platform::WindowSystem::Headless, trace);
+    window->SetChannel(channel);
+    const RunResult result = FramePresenterAccess::StartOnWindow(presenter, AdoptWindow(window));
+    const lifecycle::Report report = FramePresenterAccess::GetReport(presenter);
+    if (report.PrimaryFailure.NodeId == 1 && result == RunResult::RenderingUnavailable)
+    {
+        SKIP("[capability-unavailable:portable-raster] Cannot acquire a World device on the headless target");
+    }
+    REQUIRE(result == RunResult::RenderingUnavailable);
+    CHECK(report.Primary == lifecycle::Outcome::StartFailed);
+    CHECK(report.PrimaryFailure.NodeId == 2);
+    CHECK(report.PrimaryFailure.Source == lifecycle::FailureSource::BeginStart);
+    CHECK(report.PrimaryFailure.Error.Value == static_cast<uint32>(result));
+    CHECK(report.AttemptedCount == 3);
+    CHECK(report.StoppedCount == 3);
+    CHECK(report.Cleanup == lifecycle::CleanupOutcome::Complete);
+    CHECK(channel.Attempts == 1);
+    CHECK(trace.Device != rhi::DeviceHandle{});
+    CHECK(trace.DeviceAtDestruction == rhi::DeviceStatus::InvalidHandle);
+    CHECK(trace.Destructions == 1);
+    CHECK(presenter.Windowed() == false);
+    presenter.Stop();
+    CHECK(FramePresenterAccess::GetReport(presenter).PrimaryFailure.Error.Value == static_cast<uint32>(result));
+    CHECK(trace.Destructions == 1);
+}
+
+TEST_CASE("lazy World startup can stop before the first drawable or roll back a failed poll",
+          "[presenter][rollback][gpu]")
+{
+    WindowTrace trace;
+    FramePresenter presenter;
+    REQUIRE(presenter.Start(Presentation::Headless, true) == RunResult::Ok);
+    TargetWindow* window = MakeWindow(platform::WindowSystem::Headless, trace);
+    const RunResult result = FramePresenterAccess::StartOnWindow(presenter, AdoptWindow(window));
+    if (result == RunResult::RenderingUnavailable &&
+        FramePresenterAccess::GetReport(presenter).PrimaryFailure.NodeId == 1)
+    {
+        SKIP("[capability-unavailable:portable-raster] Cannot acquire a World device on the headless target");
+    }
+    REQUIRE(result == RunResult::Ok);
+    trace.Device = FramePresenterAccess::GetDevice(presenter);
+    REQUIRE(FramePresenterAccess::GetReport(presenter).RunnerState == lifecycle::State::Starting);
+    SECTION("stop while the renderer awaits a snapshot")
+    {
+        presenter.Stop();
+        CHECK(FramePresenterAccess::GetReport(presenter).Primary == lifecycle::Outcome::Cancelled);
+    }
+    SECTION("the first poll needs the engine Raster programs")
+    {
+        // Supplying the test window bypasses the production profile's early availability check.
+        if (WorldRaster::IsAvailable() == false)
+        {
+            WorldSubmission submission{};
+            uint64 frame = 0;
+            REQUIRE(presenter.SubmitWorld({}, {}, submission, frame) == RunResult::RenderingUnavailable);
+            const lifecycle::Report failure = FramePresenterAccess::GetReport(presenter);
+            CHECK(failure.PrimaryFailure.NodeId == 2);
+            CHECK(failure.PrimaryFailure.Source == lifecycle::FailureSource::PollStart);
+            CHECK(failure.Cleanup == lifecycle::CleanupOutcome::Complete);
+        }
+    }
+    presenter.Stop();
+    CHECK(FramePresenterAccess::GetReport(presenter).StoppedCount == 3);
+    CHECK(trace.Destructions == 1);
+    CHECK(trace.DeviceAtDestruction == rhi::DeviceStatus::InvalidHandle);
+}
+
+TEST_CASE("a rejected checkpoint resumes the drawing game on the same presenter", "[presenter][reload][gpu]")
+{
+    WindowTrace trace;
+    FramePresenter presenter;
+    TargetWindow& window = StartOnHeadlessTarget(presenter, trace);
+    HostSession session(1, 1, -1);
+    REQUIRE(session.LoadInitial(LUDUS_FIXTURE_A_PATH));
+    window.SessionOrNull = &session;
+    window.PresenterOrNull = &presenter;
+    const rhi::SurfaceHandle surface = FramePresenterAccess::GetSurface(presenter);
+    const lifecycle::Report before = FramePresenterAccess::GetReport(presenter);
+    REQUIRE(before.RunnerState == lifecycle::State::Ready);
+    REQUIRE(session.RunLoop(2, &presenter) == RunResult::Ok);
+    REQUIRE(trace.Destructions == 0);
+    const lifecycle::Report after = FramePresenterAccess::GetReport(presenter);
+    CHECK(after.Generation == before.Generation);
+    CHECK(after.RunnerState == lifecycle::State::Ready);
+    CHECK(after.StoppedCount == 0);
+    CHECK(window.HasReloaded == true);
+    CHECK(window.Rejection == protocol::CommandStatus::ReloadRejected);
+    CHECK(window.HasResumed == true);
+    CHECK(window.AllocationsBefore == 1);
+    CHECK(window.AllocationsAfter == window.AllocationsBefore);
+    CHECK(session.SimTicks() == 2);
+    CHECK(presenter.PresentedFrames() == 2);
+    CHECK(FramePresenterAccess::GetDevice(presenter) == trace.Device);
+    CHECK(FramePresenterAccess::GetSurface(presenter) == surface);
+    CHECK(GetSurfaceInfo(presenter).SubmittedFrames == 2);
+    presenter.Stop();
+    presenter.Stop();
+    const lifecycle::Report stopped = FramePresenterAccess::GetReport(presenter);
+    CHECK(stopped.AttemptedCount == 3);
+    CHECK(stopped.StoppedCount == 3);
+    CHECK(stopped.Cleanup == lifecycle::CleanupOutcome::Complete);
+    CHECK(trace.Destructions == 1);
+    CHECK(trace.DeviceAtDestruction == rhi::DeviceStatus::InvalidHandle);
 }
 
 TEST_CASE("the clear-only path presents on the explicit device and surface", "[presenter][gpu]")
