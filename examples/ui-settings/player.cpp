@@ -46,6 +46,11 @@ class Player final : public QWidget
 {
 public:
     // The system request only decides for a player who has not chosen yet. A saved choice wins either way.
+    // Thanks to Colin Eagan and Jeffrey MacIntyre, "Personalization Pyramid: A Framework for Designing with User
+    // Data", A List Apart, December 8, 2022, "User Segments",
+    // https://alistapart.com/article/personalization-pyramid/. Adapted: plan what a person sees while nothing is
+    // known about them. The article covers marketing sites. Following the system contrast is our own choice, and
+    // its segments, campaigns and behavior data are not used.
     Player(const QString& path, const QString& profile, bool isExpanded, bool isSystemHigh)
         : mPath(path), mProfile(profile, QSettings::IniFormat)
     {
