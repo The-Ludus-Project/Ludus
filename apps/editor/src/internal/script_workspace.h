@@ -79,8 +79,13 @@ public:
     void Redo();
     void Send(const QString& action);
 
+    /// Offer the main window's existing New Script action in the empty state.
+    void EnableScriptCreation();
+
 Q_SIGNALS:
     void DocumentChanged();
+    /// The empty state's New Script action was chosen.
+    void NewScriptRequested();
     void CookDiagnosticsChanged();
 
 private:
@@ -89,6 +94,8 @@ private:
     void RenderGraph();
     /// Shows the "No script selected" state in place of the editor while no script is chosen.
     void renderEmptyState();
+    /// Give expanded debugger or replay controls a usable share below the editor.
+    void arrangeTools(bool isExpanded);
     /// Greys the controls that need a script, with a tooltip saying why, while none is chosen.
     void applyScriptAvailability();
     void refreshCookDiagnostics();
@@ -170,6 +177,9 @@ private:
     QList<QByteArray> Undo_;
     QList<QByteArray> Redo_;
     InspectorSection* mDebugger;
+    /// Whether the lower pane was last arranged with an expanded group.
+    bool mAreToolsExpanded = false;
+    bool mCanCreateScript = false;
     /// Replay and capture controls, in their own collapsible group below the debugger.
     InspectorSection* mReplay;
     bool mWasPlaying = false;

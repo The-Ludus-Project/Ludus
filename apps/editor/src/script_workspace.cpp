@@ -30,7 +30,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -67,11 +66,15 @@ constexpr qsizetype SCRIPT_SIDECAR_FIELD_COUNT = 4;
 /// Rows of header height the editor pane keeps, so the script text never collapses to a line or two.
 constexpr foundation::int32 EDITOR_PANE_MINIMUM_ROWS = 4;
 /// Rows of row height the call stack and variables keep, so their headers never collapse to a sliver.
-constexpr foundation::int32 DEBUG_INSPECTION_MINIMUM_ROWS = 5;
-/// Control rows the debugger and replay pane keeps before it scrolls.
-constexpr foundation::int32 TOOLS_PANE_MINIMUM_ROWS = 3;
-/// Share of spare splitter height the editor pane takes, against 1 for the panels below it.
-constexpr foundation::int32 EDITOR_PANE_STRETCH = 3;
+constexpr foundation::int32 DEBUG_INSPECTION_MINIMUM_ROWS = 8;
+/// Header rows that show both collapsed groups in full.
+constexpr foundation::int32 TOOLS_PANE_COLLAPSED_ROWS = 4;
+/// Header rows the expanded debugger and replay pane keeps before it scrolls.
+constexpr foundation::int32 TOOLS_PANE_EXPANDED_ROWS = 5;
+/// Shares of the splitter when a lower group is expanded: the editor keeps the larger share.
+constexpr foundation::int32 EDITOR_EXPANDED_SHARE = 3;
+constexpr foundation::int32 TOOLS_EXPANDED_SHARE = 2;
+constexpr foundation::int32 SPLITTER_SHARES = EDITOR_EXPANDED_SHARE + TOOLS_EXPANDED_SHARE;
 /// What a disabled control says while no script is chosen.
 const QString NO_SCRIPT_TOOLTIP = QStringLiteral("Choose a script first. This needs a script to act on.");
 QByteArray Read(const QString& path)
@@ -179,8 +182,10 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     emptyStateRow->addStretch();
     emptyStateRow->addWidget(mEmptyState, 1);
     emptyStateRow->addStretch();
+    emptyPageLayout->addStretch();
     emptyPageLayout->addLayout(emptyStateRow);
     emptyPageLayout->addStretch();
+    connect(mEmptyState, &StateView::ActionTriggered, this, &ScriptWorkspace::NewScriptRequested);
     editorLayout->addWidget(mEmptyPage, 1);
     Assistance_ = new ScriptLanguageService(*Text_,
                                             *SourceController_,
@@ -341,13 +346,21 @@ ScriptWorkspace::ScriptWorkspace(EditorController* controller, QWidget* parent)
     replayLayout->setSpacing(design::SPACING_SMALL);
     replayLayout->addWidget(mPlayCapture);
     toolsLayout->addStretch();
-    Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), tools);
+    // Status stays below the scrolling groups so cooking and debugging messages remain readable.
+    Status_ = new QLabel(QStringLiteral("Open a project with ludus.scripts.json."), this);
     Status_->setObjectName(QStringLiteral("scriptStatus"));
     Status_->setWordWrap(true);
-    toolsLayout->addWidget(Status_);
-    toolsScroll->setMinimumHeight(design::SIZE_CONTROL * TOOLS_PANE_MINIMUM_ROWS);
-    mSplitter->setStretchFactor(0, EDITOR_PANE_STRETCH);
-    mSplitter->setStretchFactor(1, 1);
+    layout->addWidget(Status_);
+    arrangeTools(false);
+    const auto updateTools = [this]() {
+        const bool isExpanded = mDebugger->IsCollapsed() == false || mReplay->IsCollapsed() == false;
+        if (isExpanded != mAreToolsExpanded)
+        {
+            arrangeTools(isExpanded);
+        }
+    };
+    connect(mDebugger, &InspectorSection::CollapsedChanged, this, updateTools);
+    connect(mReplay, &InspectorSection::CollapsedChanged, this, updateTools);
     connect(Assets_, &QComboBox::currentIndexChanged, this, [this]() {
         if (Rendering_ == false)
         {
@@ -846,6 +859,36 @@ void ScriptWorkspace::refreshCookDiagnostics()
     Text_->SetDiagnostics(markers, Dirty_ == false);
 }
 
+void ScriptWorkspace::EnableScriptCreation()
+{
+    mCanCreateScript = true;
+    if (mEmptyState != nullptr)
+    {
+        renderEmptyState();
+    }
+}
+void ScriptWorkspace::arrangeTools(bool isExpanded)
+{
+    mAreToolsExpanded = isExpanded;
+    const foundation::int32 collapsedHeight = design::SIZE_CONTROL * TOOLS_PANE_COLLAPSED_ROWS;
+    if (isExpanded == false)
+    {
+        // Collapsed groups take only the height of their headers and give the rest to the editor.
+        mToolsPane->setFixedHeight(collapsedHeight);
+        mSplitter->setStretchFactor(0, 1);
+        mSplitter->setStretchFactor(1, 0);
+        return;
+    }
+    mToolsPane->setMaximumHeight(QWIDGETSIZE_MAX);
+    const foundation::int32 minimumHeight = design::SIZE_HEADER * TOOLS_PANE_EXPANDED_ROWS;
+    mToolsPane->setMinimumHeight(minimumHeight);
+    mSplitter->setStretchFactor(0, EDITOR_EXPANDED_SHARE);
+    mSplitter->setStretchFactor(1, TOOLS_EXPANDED_SHARE);
+    const foundation::int32 available = mSplitter->height();
+    const foundation::int32 proportional = available * TOOLS_EXPANDED_SHARE / SPLITTER_SHARES;
+    const foundation::int32 toolsHeight = proportional > minimumHeight ? proportional : minimumHeight;
+    mSplitter->setSizes({available - toolsHeight, toolsHeight});
+}
 void ScriptWorkspace::renderEmptyState()
 {
     const bool hasScript = Path_.isEmpty() == false;
@@ -854,6 +897,7 @@ void ScriptWorkspace::renderEmptyState()
     // stands alone instead of sitting above a wall of disabled buttons and a stale-source-map warning.
     mAssetActions->setVisible(hasScript == true);
     mToolsPane->setVisible(hasScript == true);
+    Status_->setVisible(hasScript == true);
     // A dropdown with nothing in it has nothing to choose, so it says why instead of staying blank.
     Assets_->setEnabled(Assets_->count() > 0);
     Assets_->setPlaceholderText(Assets_->count() > 0 ? QString{} : QStringLiteral("No scripts in this project"));
@@ -864,10 +908,25 @@ void ScriptWorkspace::renderEmptyState()
     StateViewContent content;
     content.Icon = EditorIcon::Code;
     content.Message = QStringLiteral("No script selected");
-    content.Cause = Assets_->count() > 0
-                        ? QStringLiteral("Choose a script from the list above to edit it here.")
-                        : QStringLiteral("This project has no scripts yet. Open a project with a ludus.scripts.json "
-                                         "file, then choose a script to edit it here.");
+    if (Assets_->count() > 0)
+    {
+        content.Cause = QStringLiteral("Choose a script from the list above to edit it here.");
+    }
+    else if (Root_.isEmpty() == true)
+    {
+        content.Cause =
+            QStringLiteral("Open a project from the File menu, then choose a script from Project Explorer.");
+    }
+    else
+    {
+        content.Cause = QStringLiteral("This project has no scripts yet. In Project Explorer, right-click Scripts and "
+                                       "choose New Script... or Add Existing File... to add one.");
+        content.Fix = QStringLiteral("Register the script in the project's script package to edit it here.");
+        if (mCanCreateScript == true)
+        {
+            content.ActionLabel = QStringLiteral("New Script...");
+        }
+    }
     mEmptyState->SetContent(content);
 }
 void ScriptWorkspace::applyScriptAvailability()

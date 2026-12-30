@@ -8,11 +8,13 @@
 
 #include <ludus/foundation/base/types.h>
 
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStyle>
+#include <QStyleOptionSpinBox>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -44,21 +46,87 @@ QJsonArray GetDecisions(const QJsonObject& traceOrCapture)
     return decisions;
 }
 
+/// An expectation field that also fits its special text, which Qt's size hint does not measure.
+class ExpectationSpinBox final : public QSpinBox
+{
+public:
+    explicit ExpectationSpinBox(QWidget* parent) : QSpinBox(parent) {}
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return expanded(QSpinBox::sizeHint());
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        return expanded(QSpinBox::minimumSizeHint());
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QSpinBox::showEvent(event);
+        updateMinimumWidth();
+    }
+    void changeEvent(QEvent* event) override
+    {
+        QSpinBox::changeEvent(event);
+        if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange)
+        {
+            updateMinimumWidth();
+        }
+    }
+
+private:
+    [[nodiscard]] foundation::int32 getRequiredWidth(const QSize& size) const
+    {
+        QStyleOptionSpinBox option;
+        initStyleOption(&option);
+        option.rect = QRect(QPoint(0, 0), size);
+        const QRect field = style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this);
+        const foundation::int32 chrome = size.width() - field.width();
+        const QMargins margins = lineEdit()->textMargins();
+        return fontMetrics().horizontalAdvance(specialValueText()) + chrome + margins.left() + margins.right() +
+               design::SPACING_SMALL;
+    }
+    [[nodiscard]] QSize expanded(const QSize& hint) const
+    {
+        const foundation::int32 required = getRequiredWidth(hint);
+        return QSize(hint.width() > required ? hint.width() : required, hint.height());
+    }
+    void updateMinimumWidth()
+    {
+        setMinimumWidth(sizeHint().width());
+        updateGeometry();
+        if (parentWidget() != nullptr)
+        {
+            parentWidget()->updateGeometry();
+        }
+    }
+};
+
 QSpinBox* MakeExpectation(QWidget* parent, const QString& name, int maximum)
 {
-    QSpinBox* value = new QSpinBox(parent);
+    QSpinBox* value = new ExpectationSpinBox(parent);
     value->setObjectName(name);
     value->setRange(UNSTATED, maximum);
     value->setValue(UNSTATED);
     value->setSpecialValueText(QStringLiteral("Not stated"));
-    // The size hint fits the largest number, not the longer special text, so "Not stated" lost its first letter.
-    // Keep room for the special text, the frame and the step buttons.
-    const foundation::int32 textWidth =
-        static_cast<foundation::int32>(value->fontMetrics().horizontalAdvance(QStringLiteral("Not stated")));
-    const foundation::int32 stepButtons = value->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, value);
-    const foundation::int32 frame = value->style()->pixelMetric(QStyle::PM_SpinBoxFrameWidth, nullptr, value);
-    value->setMinimumWidth(textWidth + stepButtons + (frame * 2) + (design::SPACING_SMALL * 2));
     return value;
+}
+
+/// Keep each expectation beside its label when the controls wrap.
+QWidget* MakeLabelledExpectation(QWidget* parent, const QString& caption, QSpinBox* value)
+{
+    QWidget* group = new QWidget(parent);
+    QHBoxLayout* layout = new QHBoxLayout(group);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(design::SPACING_SMALL);
+    QLabel* label = new QLabel(caption, group);
+    label->setBuddy(value);
+    value->setAccessibleName(caption);
+    layout->addWidget(label);
+    layout->addWidget(value);
+    return group;
 }
 } // namespace
 
@@ -71,13 +139,12 @@ PlayCapturePanel::PlayCapturePanel(EditorController& inoutController, QWidget* p
     FlowLayout* row = new FlowLayout(nullptr, design::SPACING_SMALL);
     row->setContentsMargins(0, 0, 0, 0);
     row->SetKeepsNaturalWidths(true);
+    row->SetCentresItemsVertically(true);
     layout->addLayout(row);
-    row->addWidget(new QLabel(QStringLiteral("Expected commands"), this));
     mCommands = MakeExpectation(this, QStringLiteral("playCaptureCommands"), MAX_EXPECTED_COMMANDS);
-    row->addWidget(mCommands);
-    row->addWidget(new QLabel(QStringLiteral("at tick"), this));
+    row->addWidget(MakeLabelledExpectation(this, QStringLiteral("Expected commands"), mCommands));
     mTick = MakeExpectation(this, QStringLiteral("playCaptureTick"), MAX_EXPECTED_TICK);
-    row->addWidget(mTick);
+    row->addWidget(MakeLabelledExpectation(this, QStringLiteral("at tick"), mTick));
     mCapture = new QPushButton(QStringLiteral("Capture Play"), this);
     mCapture->setToolTip(QStringLiteral("Save this Play run's inputs and decisions, the stated expectation and a "
                                         "bookmark at the selected rule or line before the last interaction."));
