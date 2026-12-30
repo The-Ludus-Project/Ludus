@@ -12074,7 +12074,8 @@ clustered lighting resolve. Its three single-sample RGBA16F targets store world
 normal/roughness, linear base color/metallic, and emission/coverage. The resolve
 reconstructs world position from sampled depth and the inverse camera transform,
 then shares the forward renderer's GGX and environment evaluation. The host inverts
-the camera transform about the camera position rather than the world origin: with a
+the camera transform about the camera position rather than the world origin
+(FoundationMath's `TryInverseAboutPoint`, which editor picking also uses): with a
 1 cm near plane, a camera about 100 m or more from the origin makes the world-to-clip
 matrix itself too ill-conditioned for the checked inverse, which used to reject
 preparation (the Sample project's Bistro camera), while the camera-relative matrix

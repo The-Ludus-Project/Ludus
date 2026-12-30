@@ -13,6 +13,7 @@
 #include "mesh_silhouette.h"
 #include "selection_outline_request.h"
 #include "terrain_probe_overlay.h"
+#include "view_unprojection.h"
 #include "viewport_analytic_surface.h"
 #include "viewport_object_overlay.h"
 #include "viewport_strip.h"
@@ -212,7 +213,9 @@ public:
     /// Project picking, the wire cage and handles through the camera of the shown image instead of
     /// the live navigation camera, so they stay on its pixels while a newer camera still renders.
     /// Only clip x/y and the [0, w] depth range are read, so a conventional-depth view is accepted.
-    void SetPresentedView(const foundation::math::Matrix4& worldToClip);
+    /// @param worldToClip World-to-clip matrix of the shown image.
+    /// @param cameraWorld Camera position of the shown image, in World metres; pick rays are built about it.
+    void SetPresentedView(const foundation::math::Matrix4& worldToClip, foundation::math::Vector3 cameraWorld);
     /// Follow the live navigation camera again, for images rendered synchronously with it.
     void ClearPresentedView();
     /// Track the pointer without a button: the handle within reach of positionPixel is highlighted.
@@ -356,7 +359,16 @@ private:
         foundation::int32 NormalAxis = 0;
         ViewportHandleFill::Corners CornersPixel{};
     };
-    [[nodiscard]] bool describe(const QRectF& framePixel, foundation::math::Matrix4& outWorldToClip) const;
+    /// The World-to-clip matrix and camera position of the shown image; unchanged when it returns false.
+    [[nodiscard]] bool describe(const QRectF& framePixel,
+                                foundation::math::Matrix4& outWorldToClip,
+                                foundation::math::Vector3& outCameraWorld) const;
+    /// False only for a described view whose projection gives positionPixel no ray.
+    [[nodiscard]] bool canMakePixelRay(QPointF positionPixel, const QRectF& framePixel) const;
+    /// After a gesture found nothing: when the cause is that positionPixel has no ray, show that there and return true.
+    [[nodiscard]] bool reportUnavailableRay(QPointF positionPixel, const QRectF& framePixel);
+    /// Show the reported problem while the shown camera still has it.
+    void appendRayProblem(const QRectF& framePixel, ViewportObjectOverlay& inoutOverlay);
     [[nodiscard]] bool project(foundation::math::Vector3 positionWorld, QPointF& outPositionPixel) const;
     [[nodiscard]] QRectF resolveFrame(const QRectF& framePixel) const;
     /// Pixel position of a clip-space point whose w is positive, in the frame of the last describe.
@@ -525,6 +537,9 @@ private:
     foundation::math::Affine3 mBaseParentToWorld;
     foundation::math::Matrix4 mWorldToClip;
     foundation::math::Matrix4 mPresentedWorldToClip;
+    /// Camera positions of the two views above, in World metres.
+    foundation::math::Vector3 mCameraWorld;
+    foundation::math::Vector3 mPresentedCameraWorld;
     QRectF mFramePixel;
     QSize mImageSize;
     QPointF mPressPixel;
@@ -549,7 +564,7 @@ private:
     bool mHasUniformHandle = false;
     /// The plane a plane drag moves in: through the pivot as pressed, with the world directions of its two parent
     /// axes, and where the pointer met it when pressed.
-    foundation::math::Matrix4 mDragClipToWorld;
+    ViewUnprojection mDragUnprojection;
     foundation::math::Vector3 mDragPlaneOriginWorld;
     foundation::math::Vector3 mDragPlaneNormalWorld;
     foundation::math::Vector3 mDragPlaneStartWorld;
@@ -588,6 +603,9 @@ private:
     bool mCanEdit = false;
     bool mIsActive = true;
     bool mHasPresentedView = false;
+    /// A click that needed a ray had none at mRayProblemPixel.
+    bool mHasRayProblem = false;
+    QPointF mRayProblemPixel;
     bool mIsGpuOutlineEnabled = false;
     bool mHasReportedGpuOutline = false;
 };

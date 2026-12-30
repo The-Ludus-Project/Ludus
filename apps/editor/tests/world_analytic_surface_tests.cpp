@@ -697,7 +697,7 @@ TEST_CASE("Strip handles use the presented camera and commit one edit on release
     front.Columns[0].X = 5;
     front.Columns[2].Z = 1;
     front.Columns[3].Z = 0.5F;
-    interaction.SetPresentedView(front);
+    interaction.SetPresentedView(front, {});
     QJsonObject committed;
     foundation::int32 edits = 0;
     QObject::connect(&interaction,
@@ -770,7 +770,7 @@ TEST_CASE("Strip handles use the presented camera and commit one edit on release
     math::Matrix4 edgeOn = front;
     edgeOn.Columns[0] = {0, 0, 1, 0};
     edgeOn.Columns[2] = {1, 0, 0, 0};
-    interaction.SetPresentedView(edgeOn);
+    interaction.SetPresentedView(edgeOn, {});
     REQUIRE(interaction.Press(FRAME_PIXEL.center(), FRAME_PIXEL) == true);
     CHECK(owner == guides.Lines.first().Owners);
     selection.BoundaryKey = owner;
@@ -799,7 +799,7 @@ TEST_CASE("Rectangle handles, nudges and picks use the presented frame", "[edito
     front.Columns[0].X = 5;
     front.Columns[1].Y = 5;
     front.Columns[3].Z = 0.5F;
-    interaction.SetPresentedView(front);
+    interaction.SetPresentedView(front, {});
     QJsonObject committed;
     QObject::connect(&interaction,
                      &ViewportObjectInteraction::StripCommitted,
@@ -1104,7 +1104,7 @@ static void CheckScreenWorkflow(bool isContour)
         math::Matrix4 front = math::Matrix4::Identity();
         front.Columns[0].X = 5;
         front.Columns[3].Z = 0.5F;
-        interaction.SetPresentedView(front);
+        interaction.SetPresentedView(front, {});
         ViewportObjectOverlay overlay;
         interaction.BuildOverlay(FRAME_PIXEL, overlay);
         REQUIRE(overlay.HandleFills.GetSize() == 8);
