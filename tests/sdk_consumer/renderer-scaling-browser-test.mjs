@@ -26,6 +26,9 @@ try {
   const pin = JSON.parse(await readFile(new URL('../../config/shader_toolchain.json',import.meta.url))).wgsl_validator;
   assert.equal(browser.version(),pin.chromium_version);
   report.version = browser.version();
+  // Auto and its fallback select a backend that already drew the same scenario for all 120 frames, so they stop once
+  // their image and selection are checked. Drawing every frame in software took 890 s on a slow hosted processor, and
+  // the 25-minute job ran out of time (batch 52743995151). Stopping there takes 558 s.
   // Scenario 3 mixes light kinds, overflows some cells with part of the list and leaves half the image outside the grid.
   for (const scenario of [0,1,2,3]) {
     for (const ldr of [true,false]) {
@@ -42,7 +45,10 @@ try {
           page.on('console',m => {if (m.type() === 'error') errors.push(m.text());});
           await page.goto(`http://127.0.0.1:${server.address().port}/renderer-scaling.html?scenario=${scenario}&backend=${backend === 'fallback'?'auto':backend}${reference?'&reference=1':''}${ldr?'&ldr=1':''}`);
           console.log('L5 page loaded');
-          for (const frame of ['5','80']) {
+          const isSelection = backend === 'auto' || backend === 'fallback';
+          const selected = backend === 'fallback' ? 'webgl2' : backend === 'auto' ? 'webgpu' : backend;
+          let final;
+          for (const frame of isSelection ? ['5'] : ['5','80']) {
             try { await page.waitForFunction(frame => document.querySelector('#status').dataset.frames === frame || document.querySelector('#status').dataset.state === 'failed',frame,{timeout:30000}); }
             catch (error) { throw new Error(JSON.stringify({scenario,backend,reference,ldr,frame,state:await page.locator('#status').evaluate(n=>({...n.dataset})),errors}),{cause:error}); }
             const state = await page.locator('#status').evaluate(n => ({...n.dataset}));
@@ -51,12 +57,15 @@ try {
               images.push(PNG.sync.read(await page.locator('#canvas').screenshot()));
               await writeFile(resolve(output,`l5-${scenario}-${backend}-${ldr?'ldr':'hdr'}-${reference?'reference':'clustered'}.png`),PNG.sync.write(images.at(-1)));
             }
-            await page.evaluate(() => {globalThis.__qaPause = false;});
+            final = state;
+            if (!isSelection) await page.evaluate(() => {globalThis.__qaPause = false;});
           }
-          await page.waitForFunction(() => ['passed','failed'].includes(document.querySelector('#status').dataset.state),{},{timeout:30000});
-          const final = await page.locator('#status').evaluate(n => ({...n.dataset}));
-          assert.equal(final.state,'passed'); assert.equal(final.frames,'120');
-          assert.equal(final.backend,backend==='fallback'?'webgl2':backend==='auto'?'webgpu':backend);
+          if (!isSelection) {
+            await page.waitForFunction(() => ['passed','failed'].includes(document.querySelector('#status').dataset.state),{},{timeout:30000});
+            final = await page.locator('#status').evaluate(n => ({...n.dataset}));
+            assert.equal(final.state,'passed'); assert.equal(final.frames,'120');
+          }
+          assert.equal(final.backend,selected);
           assert.deepEqual(errors,[]);
           report.cases.push({scenario,backend,reference,ldr,...final});
           console.log(`L5 ${scenario} ${backend} ${ldr?'ldr':'hdr'} ${reference?'reference':'clustered'} passed`);
