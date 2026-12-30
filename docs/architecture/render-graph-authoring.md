@@ -945,7 +945,9 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 
 #### Publish related projections together
 
-A consumer can require several outputs of one evaluated source. For the
+A consumer can require several outputs of one evaluated source. The
+[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
 [boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
