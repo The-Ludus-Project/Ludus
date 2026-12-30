@@ -183,6 +183,65 @@ class StudyDecisionAndCliTests(unittest.TestCase):
             payload = json.loads(output_path.read_text(encoding="utf-8"))
             self.assertEqual(payload["scenarios"][0]["decision"], pc0.DECISION_RETAIN_FLAT)
 
+    def test_custom_config_reports_overridden_metadata_and_stereographic_radius(self) -> None:
+        moon_radius = 1_737_400.0
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "moon.json"
+            json_output = Path(temp_dir) / "moon.json.out"
+            md_output = Path(temp_dir) / "moon.md"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "name": "lunar-basin",
+                        "description": "Custom non-Earth body.",
+                        "route_description": "Rover traverse.",
+                        "anchor_label": "South pole",
+                        "latitude_degrees": -89.0,
+                        "longitude_degrees": 0.0,
+                        "body_radius_metres": moon_radius,
+                        "output_width": 3840,
+                        "output_height": 2160,
+                        "vertical_fov_degrees": 90.0,
+                        "extent_x_metres": 4000.0,
+                        "extent_z_metres": 4000.0,
+                        "sample_spacing_metres": 2.0,
+                        "relief_range_metres": 200.0,
+                        "highest_viewpoint_metres": 2.0,
+                        "longest_sight_line_metres": 2000.0,
+                        "thresholds": {
+                            "vertical_drop_metres": 1.0,
+                            "up_tilt_degrees": 0.25,
+                            "horizon_occlusion_metres": 1.0,
+                            "screen_displacement_pixels": 2.0,
+                            "shoreline_height_error_metres": 1.0,
+                            "landmark_displacement_metres": 1.0,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(pc0.main(["--config", str(config_path), "--json", "--output", str(json_output)]), 0)
+            payload = json.loads(json_output.read_text(encoding="utf-8"))
+            self.assertEqual(payload["body_radius_metres"], moon_radius)
+            self.assertEqual(payload["body_radius_source"], "custom scenario")
+            self.assertEqual(payload["output_resolution"], "3840x2160")
+            self.assertEqual(payload["vertical_fov_degrees"], 90.0)
+            self.assertEqual(payload["stereographic_radius_metres"], moon_radius)
+            expected_ratio = 2000.0 / (2.0 * moon_radius)
+            expected_drop = -(2.0 * expected_ratio * expected_ratio) / (1.0 + expected_ratio * expected_ratio) * moon_radius
+            by_distance = {row["distance_metres"]: row for row in payload["stereographic_float32_check"]}
+            self.assertAlmostEqual(by_distance[2000.0]["exact_drop_metres"], expected_drop, places=9)
+
+            self.assertEqual(pc0.main(["--config", str(config_path), "--output", str(md_output)]), 0)
+            markdown = md_output.read_text(encoding="utf-8")
+            self.assertIn("`1737400 m` (`custom scenario`)", markdown)
+            self.assertIn("`3840x2160`", markdown)
+            self.assertIn("vFOV `90°`", markdown)
+            self.assertNotIn("6360000 m", markdown)
+            self.assertNotIn("1920x1080", markdown)
+            self.assertNotIn("vFOV `60°`", markdown)
+            self.assertNotIn("renderer_atmosphere_layout.h", markdown)
+
 
 if __name__ == "__main__":
     unittest.main()

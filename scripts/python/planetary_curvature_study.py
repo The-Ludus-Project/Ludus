@@ -1012,18 +1012,30 @@ def load_scenario_from_json(path: Path, constants: RepoConstants) -> ScenarioSpe
 def run_study(repo_root: Path = DEFAULT_REPO_ROOT, config_path: Path | None = None) -> dict[str, Any]:
     """Run PC0 evaluation across default scenarios (or one custom JSON scenario)."""
     constants = load_repo_constants(repo_root)
+    is_custom_config = config_path is not None
     scenarios = (
         [load_scenario_from_json(config_path, constants)]
-        if config_path is not None
+        if is_custom_config
         else build_default_scenarios(constants)
     )
     results = [evaluate_scenario(spec, constants) for spec in scenarios]
-    stereographic_checks = evaluate_stereographic_float32(constants.ground_radius_metres)
+    primary = scenarios[0]
+    body_radius_metres = primary.body_radius_metres
+    body_radius_source = (
+        "renderer_atmosphere_layout.h"
+        if is_custom_config == False or body_radius_metres == constants.ground_radius_metres
+        else "custom scenario"
+    )
+    output_resolution = f"{primary.output_width}x{primary.output_height}"
+    vertical_fov_degrees = primary.vertical_fov_degrees
+    stereographic_checks = evaluate_stereographic_float32(body_radius_metres)
     return {
-        "body_radius_metres": constants.ground_radius_metres,
-        "output_resolution": f"{constants.output_width}x{constants.output_height}",
+        "body_radius_metres": body_radius_metres,
+        "body_radius_source": body_radius_source,
+        "output_resolution": output_resolution,
         "frame_rate_hertz": constants.frame_rate_hertz,
-        "vertical_fov_degrees": DEFAULT_VERTICAL_FOV_DEGREES,
+        "vertical_fov_degrees": vertical_fov_degrees,
+        "stereographic_radius_metres": body_radius_metres,
         "scenarios": results,
         "stereographic_float32_check": stereographic_checks,
     }
@@ -1031,10 +1043,11 @@ def run_study(repo_root: Path = DEFAULT_REPO_ROOT, config_path: Path | None = No
 
 def render_markdown(report: dict[str, Any]) -> str:
     """Format the PC0 study report as concise Markdown tables."""
+    radius_source = report.get("body_radius_source", "renderer_atmosphere_layout.h")
     lines = [
-        f"Body radius: `{report['body_radius_metres']:.0f} m` (`renderer_atmosphere_layout.h`); "
-        f"profile: `{report['output_resolution']}` at `{report['frame_rate_hertz']:.0f} Hz`, "
-        f"vFOV `{report['vertical_fov_degrees']:.0f}°`.",
+        f"Body radius: `{report['body_radius_metres']:.0f} m` (`{radius_source}`); "
+        f"profile: `{report['output_resolution']}` at `{report['frame_rate_hertz']:g} Hz`, "
+        f"vFOV `{report['vertical_fov_degrees']:g}°`.",
         "",
         "| Scenario | Side drop | Corner drop | Corner up tilt | Horizon hidden | Screen shift | Decision |",
         "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
