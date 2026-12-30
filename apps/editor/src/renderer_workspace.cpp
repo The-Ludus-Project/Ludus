@@ -1553,7 +1553,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         documentEdited(mDocument.RemoveNode(mCanvas->GetFile(), mCanvas->GetConfiguration(), node));
     });
     connect(mCanvas, &RenderGraphCanvas::LinkRejected, this, [this](const QString& reason) {
-        mStatus->setText(QStringLiteral("Link rejected - %1").arg(reason));
+        // A released wire takes its hint with it, so the canvas keeps the reason where the author dropped it.
+        const QString message = QStringLiteral("Link rejected - %1").arg(reason);
+        mStatus->setText(message);
+        mCanvas->ShowNavigationProblem(message);
     });
     connect(mCanvas, &RenderGraphCanvas::LayoutRejected, this, [this](const QString& reason) {
         mStatus->setText(QStringLiteral("Layout rejected - %1").arg(reason));

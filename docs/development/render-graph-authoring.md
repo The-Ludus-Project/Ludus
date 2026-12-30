@@ -16563,9 +16563,12 @@ compatible pre-check or red for a rejection. A nearby text hint gives the reason
 including type, cycle or attachment-contract mismatches. For a valid drop on an
 occupied input, the hint names the current source, proposed source and destination.
 A dashed stroke follows the wire that will be removed, including its reroute
-points. Moving off the canvas clears the cue. Drop commits the replacement in
-one edit. Undo restores the previous connection and route. Rejection or Escape
-preserves the draft and history. Hovering never saves or starts a build.
+points. Scrolling while you hold a wire updates the hint and stroke for whatever
+moves under the pointer. Moving off the canvas clears the cue. Drop commits the
+replacement in one edit. Undo restores the previous connection and route.
+Rejection or Escape preserves the draft and history. After a rejected drop, the
+canvas shows the reason until you start another wire, make a connection or change
+the selection. Hovering never saves or starts a build.
 
 ### Add configurations and reuse node groups
 
