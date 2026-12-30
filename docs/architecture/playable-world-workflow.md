@@ -209,6 +209,23 @@ makes the next package a new app to macOS. `build-info.json` records the SDK
 and target identities, World and start digests, and the exact runtime snapshot
 digest.
 
+**Tell the recipient how to open it.** The app is not notarized by Apple, so
+macOS blocks a downloaded copy the first time it is opened. The archive is
+not damaged. Send these steps with it, for someone who knows and trusts you:
+
+1. Extract `game.zip`, open **Ludus World.app** once and dismiss the warning.
+2. Open **System Settings → Privacy & Security**, scroll to **Security** and
+   click **Open Anyway**. The button stays for about an hour after the attempt.
+3. Confirm with the Mac's login password. Later launches open normally.
+
+From macOS 15, Control-clicking the app no longer skips this check. A Mac managed
+by a company or school may not offer the button. Apple describes the steps in
+[Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)
+and the change in
+[Updates to runtime protection in macOS Sequoia](https://developer.apple.com/news/?id=saqachfa).
+[#4685](https://github.com/The-Ludus-Project/Ludus/issues/4685) tracks signed
+and notarized packages, which open without this.
+
 **Review gap for bound graphs.** The player can come from an explicit
 Release SDK while graph helpers are resolved again from the project default.
 For [#4257](https://github.com/The-Ludus-Project/Ludus/issues/4257), verify the [SDK inputs used during the cook](project-sdk-workflow.md#match-configured-built-and-packaged-sdk-inputs)
