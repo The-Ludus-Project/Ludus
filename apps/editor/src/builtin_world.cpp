@@ -592,6 +592,10 @@ QString GetVoxelComponentId()
 {
     return QStringLiteral("voxel");
 }
+QString GetGeneratedHumanComponentId()
+{
+    return QStringLiteral("generatedHuman");
+}
 QString GetDistanceFieldComponentId()
 {
     return QStringLiteral("distanceField");
@@ -750,6 +754,23 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
             QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
                         {component, MakeDefaultValues(inoutWorld, component)}},
             "Add Voxel Grid");
+    }
+    if (preset == QStringLiteral("Generated Human"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Use the default World schema to place a Generated Human.");
+            return false;
+        }
+        const QString component = GetGeneratedHumanComponentId();
+        return inoutWorld.CreateEntity(
+            entropy,
+            outError,
+            preset,
+            outId,
+            QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
+                        {component, MakeDefaultValues(inoutWorld, component)}},
+            "Add Generated Human");
     }
     if (preset == QStringLiteral("Distance Field"))
     {

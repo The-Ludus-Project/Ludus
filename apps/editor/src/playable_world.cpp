@@ -344,6 +344,29 @@ bool EncodeDayNight(const RenderScene& scene, QJsonObject& inoutObserver, QStrin
     inoutObserver.insert("moonSourceId"_L1, QString::number(scene.Atmosphere.MoonSourceId));
     return true;
 }
+/// Take the Generated Humans out of a World copy. Play lists them as left out, so their geometry must not ship and a
+/// missing human file must not stop the game.
+bool RemoveGeneratedHumans(WorldDocument& inoutWorld, QString& outError)
+{
+    const QString component = GetGeneratedHumanComponentId();
+    const QJsonArray entities = inoutWorld.Draft().value("entities"_L1).toArray();
+    for (const QJsonValue value : entities)
+    {
+        const QJsonObject entity = value.toObject();
+        QJsonObject components = entity.value("components"_L1).toObject();
+        if (components.contains(component) == false)
+        {
+            continue;
+        }
+        components.remove(component);
+        const QString name = entity.value("name"_L1).toString();
+        if (inoutWorld.Edit(inoutWorld.GetEntityKey(entity), components, name, outError) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 QList<RasterPlayOmission> CollectRasterPlayOmissions(const WorldDocument& world)
@@ -453,12 +476,14 @@ bool PreparePlayableWorld(const QString& root,
     bool hasSwitches = false;
     uint32 manifestVersion = 0;
     RenderScene authored;
+    WorldDocument drawn = world;
     if (CheckCancellation(cancelOrNull, outError) == false ||
         EncodeClimate(world, relativeWorld, climate, outError) == false ||
         ExtractEntities(world, entities, warnings, manifestVersion, outError) == false ||
         EncodeWorldPlaySwitches(world, entities, hasSwitches, outError) == false ||
         EncodeWorldPlayBehaviors(world, cookedBehaviorPackage, entities, behaviorPackage, outError) == false ||
-        RenderScene::Load(root, world, authored, outError, false) == false)
+        RemoveGeneratedHumans(drawn, outError) == false ||
+        RenderScene::Load(root, drawn, authored, outError, false) == false)
     {
         return false;
     }

@@ -12,6 +12,7 @@ add_library(ludus_procedural_character STATIC
     src/human_face_model.cpp
     src/human_family.cpp
     src/human_hair.cpp
+    src/human_hair_choice.cpp
     src/human_hair_fit.cpp
     src/human_hair_model.cpp
     src/human_mesh.cpp
@@ -37,6 +38,7 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/human_face.h
         include/ludus/content/procedural/character/human_family.h
         include/ludus/content/procedural/character/human_hair.h
+        include/ludus/content/procedural/character/human_hair_choice.h
         include/ludus/content/procedural/character/human_motion.h
         include/ludus/content/procedural/character/human_population.h
         include/ludus/content/procedural/character/human_rig.h
@@ -94,6 +96,7 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         tests/human_body_tests.cpp
         tests/human_face_tests.cpp
         tests/human_family_tests.cpp
+        tests/human_hair_choice_tests.cpp
         tests/human_hair_tests.cpp
         tests/human_motion_tests.cpp
         tests/human_population_tests.cpp

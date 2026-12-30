@@ -870,7 +870,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Generated Human**](#place-a-generated-human), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -1668,6 +1668,35 @@ for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
 `VoxelGrids` natively). Play collision for edited voxels remains tracked in
 [#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+
+### Place a generated human
+
+A generated human is cooked from a folder of face, surface and hair files. You
+choose the style and dye of each hair region in Properties.
+
+1. Copy a human's folder into the project. The Ludus sources have one in
+   `tests/scenes/characters/neutral-human`.
+2. Choose **Add World Preset → Generated Human**, then **Choose Human Folder…**
+   in the **Generated Human** section. The first human has the folder's neutral
+   face, plain appearance and first styles, without facial hair.
+3. Choose a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
+   **Brows**, **Lashes** and **Facial hair**, choose a style, or **None**, and a
+   dye. Each choice applies immediately and is one undo step.
+4. Select the lock beside a region to protect its style and dye. No other choice
+   changes a locked region. You can still change it yourself.
+5. Save the World. It stores the choices, so keep the human's folder with the
+   project.
+
+Some styles grow on the same skin. For example, the bob covers the sideburns
+that the full beard needs. The list marks such a style with the part that
+blocks it, and choosing it asks first:
+
+![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+If the human cannot be cooked, the view keeps the last one and Properties names
+the cause, such as a missing file. Play leaves generated humans out. See
+[Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
+for what is stored and which rules decide a conflict.
 
 ### Place a distance field
 

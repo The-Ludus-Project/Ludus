@@ -505,6 +505,7 @@ bool LevelWorkspace::Start(const QString& operation, const QString& path, const 
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
     mPreviousFoliage = mPresentedScene.Foliage;
+    mPreviousHumans = mPresentedScene.Humans;
     Success_ = false;
     Cancelling_ = false;
     Source_ = source;
@@ -960,7 +961,8 @@ void LevelWorkspace::decodeCandidate()
                                   Error_,
                                   false,
                                   mPreviousMaterials,
-                                  mPreviousFoliage) &&
+                                  mPreviousFoliage,
+                                  mPreviousHumans) &&
                 RenderScene::MergeLoaded(authored, bytes, Candidate_, Scene_, Scene_, Error_, CandidateRevisions_);
         }
         // The World's switched-off lights; missing sources are listed by the World's light panel.
@@ -1549,6 +1551,7 @@ void LevelWorkspace::startPlacementValidation()
     Scene_ = {};
     mPreviousMaterials = mPresentedScene.TerrainMaterials;
     mPreviousFoliage = mPresentedScene.Foliage;
+    mPreviousHumans = mPresentedScene.Humans;
     Success_ = false;
     Cancelling_ = false;
     Source_.clear();
