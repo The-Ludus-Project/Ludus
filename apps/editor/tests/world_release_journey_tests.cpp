@@ -34,6 +34,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
@@ -343,6 +344,12 @@ TEST_CASE("Cocoa New Project prepares a Release engine and packages the First Pe
     REQUIRE(before.first().toObject().value("flavor"_L1).toString() == "Development"_L1);
     REQUIRE(ListPackages(project).isEmpty() == true);
 
+    // Cocoa presents QMessageBox as a native sheet without an exposed QWidget. Keep the Editor on screen
+    // and use Qt's message box for this question so the test can capture and press the visible button.
+    const bool hasNonNativeDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    const QScopeGuard restoreDialogs(
+        [hasNonNativeDialogs]() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, hasNonNativeDialogs); });
     REQUIRE(PackageFromDialog(window, package, "0.1.0"_L1, {}, SavePromptAnswer::Cancel) == false);
     QMessageBox* questionOrNull = nullptr;
     const bool hasOffer = QTest::qWaitFor(
