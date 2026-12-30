@@ -139,4 +139,8 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         COMMAND "${CMAKE_COMMAND}" -E env "LUDUS_INSPECT_HUMAN=$<TARGET_FILE:ludus_inspect_human>"
             "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/phone-capture/test_body.py")
     set_tests_properties(ludus_body_take PROPERTIES LABELS "unit;content;procedural" TIMEOUT 60)
+    add_test(NAME ludus_face_take
+        COMMAND "${CMAKE_COMMAND}" -E env "LUDUS_INSPECT_HUMAN=$<TARGET_FILE:ludus_inspect_human>"
+            "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/tools/phone-capture/test_face.py")
+    set_tests_properties(ludus_face_take PROPERTIES LABELS "unit;content;procedural" TIMEOUT 120)
 endif()

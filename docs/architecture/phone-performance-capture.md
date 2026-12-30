@@ -1,6 +1,6 @@
 # Phone performance capture for cinematic games
 
-**Roadmap with a [working body trial](#recover-a-body-take-on-the-neutral-mannequin).** A solo creator records a short performance with an
+**Roadmap with [face](#transfer-a-close-up-to-the-mannequin) and [body trials](#recover-a-body-take-on-the-neutral-mannequin).** A solo creator records a short performance with an
 ordinary phone, transfers it to a character, then directs the shot in Ludus.
 Start with a fixed camera and one face. A second phone, depth sensor, suit,
 live connection or companion app must never be required for that shot.
@@ -8,7 +8,7 @@ live connection or companion app must never be required for that shot.
 Today the [character demo](../examples/character-demo.md) plays skinned
 motion and corrects grips and foot plants. The [example human face](human-character-generation.md#shape-a-face)
 supports [authored dialogue curves](#preview-authored-hesitation) offline. [Sequencer](sequencer-cinematics.md#scope-and-selected-decisions)
-samples cameras and objects. Recording an actor and playing synchronized character and voice tracks remain planned.
+samples cameras and objects. Synchronized character and voice playback remains planned.
 
 ## Preview authored hesitation
 
@@ -92,6 +92,143 @@ tracking or acting accuracy.
 | --- | ---: | ---: | ---: | ---: |
 | A | 1.56 × 10⁻¹⁴ mm or less | 9.9787 mm | 15.1622% | 0 mm |
 | B | 2.80 × 10⁻¹⁴ mm or less | 7.2787 mm | 16.9706% | 0 mm |
+
+## Transfer a close-up to the mannequin
+
+[Take 1](https://github.com/The-Ludus-Project/Ludus/issues/4553) is an offline
+Linux desktop trial. One fixed, unmirrored camera faces one actor. Use a
+local recording from any phone app. The target is H2 identity A and the
+[12 dialogue controls](#edit-the-curves). Head motion is yaw only. Gaze
+is an estimate. No sound, facial identity, weights or video goes into the
+baked curves. World playback and voice binding belong to Take 2.
+
+![Three frames with the covered source, corrected jaw and asymmetric smile beside the H2 replay and control traces](../assets/characters/face-take.png)
+
+The left column is the synthetic hesitation recording. The centre shows
+the native pose drawn by the CPU dialogue preview. On the right, orange
+shows the original solve and teal shows the edited controls. Inspect
+the flagged occlusion at frame 151, jaw opening at 201 and raised left
+mouth corner at 330. The white line follows the output clock.
+
+### Run the two synthetic takes
+
+Build the [Take 0 inspector](#preview-authored-hesitation). Use Python 3.12
+in an active virtual environment, with the system OpenGL ES library
+(`libgles2` on Debian). Supply a trusted local
+[Face Landmarker model bundle](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker#models).
+The tested float16 v1 bundle has SHA-256
+`64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`.
+Review the provider, model and decoder terms for your use. The tool
+loads local weights and does not fetch or redistribute them.
+
+Run from the repository root. Set `model` to the approved file.
+Choose fresh output names on each run.
+
+```bash
+tool=tools/phone-capture
+model=out/face_landmarker.task
+takes=out/face-takes
+inspect=out/build/linux-clang-development/modules/content/procedural/character/ludus_inspect_human
+python -m pip install -r "$tool/face-requirements.txt"
+python "$tool/face_fixture.py" "$takes" "$inspect" "$model"
+for name in hesitation relief; do
+    f="$takes/$name"
+    python "$tool/face.py" track "$f.mkv" "$model" "$f-settings.json" "$f-take.json"
+    python "$tool/face.py" solve "$f.mkv" "$f-take.json" "$f-marks.json" "$f-bake.json" --inspector "$inspect"
+    python "$tool/face.py" preview "$f-bake.json" "$f-review.mp4" --video "$f.mkv" --inspector "$inspect"
+done
+LUDUS_INSPECT_HUMAN="$inspect" LUDUS_TEST_FACE_VIDEO=1 python "$tool/test_face.py" -v
+```
+
+### Prepare and correct a recording
+
+1. Trim to one video track in MP4, MOV or Matroska. Limits are 256 MiB,
+   four total streams, 30 seconds, 1,800 frames and 2,073,600 pixels per
+   frame with each side at most 4,096. Quarter turns in display metadata
+   are applied once. Export mirrored or changing orientations upright first.
+2. Start fresh private settings for each actor. Use an anonymous `subject`,
+   the zero-based source frame `neutral`, the verified `modelSha256` and
+   explicit `modelTerms` and `sourceTerms` including redistribution limits.
+   Set `allowLocalProcessing` to true only after confirming permission.
+   Get separate clearance for review and publication. Keep all media,
+   observations, marks, viewer answers and derived files outside version
+   control. Do not copy synthetic permission statements to real inputs.
+3. Track once. The take stores the source digest, decoder, stream, frame
+   PTS, time base, rotation, provider revision and settings. Each frame
+   uses independent image detection. Zero or multiple detections leave a
+   gap. A partially covered face can still produce plausible scores.
+   Review it visually. The rig subtracts the neutral controls, multiplies
+   by optional per-channel `gains` from 0 to 10 (default 1) and clamps to
+   each control range. Use a new track for a different calibration.
+4. Start the marks file with `{"edits":[]}`. The solve interpolates at
+   30 Hz in presentation time. Missing samples or intervals over 250 ms
+   hold the preceding pose or the first visible pose at the start. The
+   preview flags them in red even after correction. Native validation
+   samples the original and edited curves in overlapping two-second
+   segments and checks the shared pose before accepting the bake.
+5. To adjust only horizontal gaze, add
+   `{"channel":"aim-x","keys":[[148,-0.44],[164,0.13]]}` to `edits`.
+   Each pair is an output frame and an absolute control value. Keys
+   interpolate inside their inclusive interval. Later edits win. Undo
+   by dropping that entry and solving to a fresh name, or reopen the
+   earlier bake. Record measured `artistMinutes` in the marks. Omit it
+   for unknown time. Optional `authored` uses the same edit format on
+   neutral controls for an independent comparison.
+6. Inspect the four variants with `--variant neutral`, `jaw`, `raw` or
+   `corrected`. Add `authored` when supplied. Omit `--video` for a muted
+   character-only MP4, including after removing the private recording,
+   weights and observation cache. Keep the bake, matching rig and inspector.
+   Relink a moved video by passing its new path. A digest mismatch requires
+   restoring the original or tracking a new revision.
+
+Use Ctrl+C or create the path passed to `--cancel` to stop. A candidate
+is staged beside the output and published via a new hard link only after
+checking input revisions. Existing files survive failure, late completion
+and cancellation. The default `--memory-mib 1024` checks the Python
+process peak resident size between steps and frames. Native decoder and
+model allocations may exceed the threshold before a check. The inspector
+runs separately. Use an OS memory limit for hard isolation.
+
+### Interpret the trial
+
+In the marks, `hold` gives the inclusive frame range for root mean square
+second differences in each control's units per frame squared. Each entry
+in `beats` specifies a channel, direction (`up` or `down`), threshold,
+inclusive search window in frames and annotated time in seconds. The
+first threshold crossing gives signed timing error in milliseconds.
+A null means the event was missed. Read missed events alongside the
+worst detected error.
+
+Both synthetic videos have 450 frames over 15 seconds at variable
+intervals. MediaPipe 1.5.0 missed the ten covered samples in each.
+The hold and the return to the output clock flagged frames 148–158.
+On Linux x86-64 with Python 3.12, tracking took about 11–12 seconds
+per take and the tracking process peaked near 223 MiB.
+
+| Take and controls | Gaze departure | Jaw opening | Left smile onset |
+| --- | ---: | ---: | ---: |
+| Either, neutral | missed | missed | missed |
+| Hesitation, raw | +33 ms | +400 ms | missed |
+| Relief, raw | +33 ms | missed | −67 ms |
+| Either, corrected | +33 ms | 0 ms | 0 ms |
+
+Horizontal gaze jitter during frames 115–140 was 0 for neutral,
+0.023 for hesitation and 0.028 for relief, unchanged by edits later in
+the take. Scripted corrections require zero artist minutes on replay.
+They use known fixture timing. These results measure the editing path.
+They do not establish performance accuracy, artist time or recognition
+on phone recordings.
+
+For the [muted comparison](#decide-whether-the-acting-survived), run
+`python tools/phone-capture/face_trial.py --prepare out/private-sheet.json`.
+Keep the randomized sheet with the facilitator. Show the two clips in
+each row's order as A and B without revealing the labels. Use separate
+viewers for source, authored, jaw, raw and corrected pairs. Record an
+anonymous viewer code, `unseen` confirmation, `beats`, `mismatches` and
+`sincere` as A, B or unsure. Run the same command with `--score` in
+place of `--prepare` for counts and the decision rule. Record the final
+continue or revise decision with the measured editing burden. The
+independent viewer comparison remains open.
 
 ## Direct the first shot
 
@@ -180,7 +317,7 @@ for processing, sharing review footage and redistribution. Use cleared
 fixtures or synthetic inputs for public tests. Provide cache deletion and
 relinking. Removing a source prevents reprocessing but leaves an accepted
 bake playable. Review model, weights, decoder and output terms separately
-before selecting or distributing a provider. No provider is selected here.
+before selecting or distributing a provider. The close-up trial uses a local provider. No runtime provider is required.
 
 Key a solve by source digests, stream IDs, trims, calibration, provider
 and model versions, settings and subject. Key the bake additionally by the
