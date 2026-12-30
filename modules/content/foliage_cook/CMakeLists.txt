@@ -2,8 +2,7 @@
 # samples ContentTerrain's canonical quantized surface with exact fixed-point
 # arithmetic, thins addressed lattice candidates by ordered strata and writes
 # canonical LUFOL page sets through Ludus::FoliagePages. Foundation and content
-# only, so it builds for native and browser targets. In-tree only until an
-# SDK consumer needs it. The golden cook is shared with
+# only, so it builds for native and browser targets. Installed for EG3 biome dressing. The golden cook is shared with
 # the WebAssembly math probe.
 add_library(ludus_foliage_cook STATIC
     src/foliage_fixed_point.cpp
@@ -20,6 +19,11 @@ target_link_libraries(ludus_foliage_cook
         Ludus::FoliageFormat Ludus::FoliagePages
     PRIVATE Ludus::Content)
 ludus_apply_project_defaults(ludus_foliage_cook)
+
+set_target_properties(ludus_foliage_cook PROPERTIES EXPORT_NAME FoliageCook)
+install(TARGETS ludus_foliage_cook EXPORT LudusTargets
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(LUDUS_BUILD_TESTS)
     find_package(Catch2 3 REQUIRED CONFIG)

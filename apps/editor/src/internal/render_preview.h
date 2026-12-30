@@ -104,7 +104,7 @@ public:
     explicit RenderPreview(QObject* parent = nullptr);
     ~RenderPreview() override;
     // Reject malformed private snapshots before touching fixed GPU handle arrays.
-    [[nodiscard]] bool SetScene(const RenderScene& scene);
+    [[nodiscard]] bool SetScene(const RenderScene& scene, bool isVoxelEdit = false);
     /// Note that the scene also shows this World state, without another extraction.
     void SetSourceWorld(const QSharedPointer<const WorldDocument>& world);
     /// Show a Sequencer sample without changing the World or the scene. An empty sample shows the World again.
@@ -364,6 +364,9 @@ public:
     /// GUI-thread time, which would stall the Play the author waits for and the replies the game waits for. The view
     /// prepares its current inputs once the game ends.
     [[nodiscard]] bool IsPausedForPlay() const noexcept;
+    /// Reserve the shared device only across ticks of an unfinished monitor submission.
+    /// The primary graph and other captures must yield until its owner finishes or detaches.
+    void SetMonitorSubmissionOpen(bool isOpen) noexcept;
     [[nodiscard]] bool HasOpenViewportSubmission() const noexcept;
     /// Lowest admitted mouse rotation multiplier, relative to the default angular speed.
     static constexpr foundation::float32 MINIMUM_LOOK_SENSITIVITY = 0.1F;
@@ -710,6 +713,8 @@ private:
     EditorCameraController mFirstPersonCamera;
     gameplay::traversal::WalkingController mFirstPersonCollision;
     bool mIsExploringFirstPerson = false;
+    bool mHasPendingWalkGeometry = false;
+    void publishWalkGeometryForFrame() noexcept;
     foundation::float32 mLookSensitivity = 1;
     foundation::float32 mFlySpeed = 1;
     foundation::float32 mRasterExposureStops = 0;
@@ -803,6 +808,7 @@ private:
     bool mHasFrame = false;
     bool mIsPresentationVisible = true;
     bool mIsValidationFrameNeeded = false;
+    bool mIsMonitorSubmissionOpen = false;
     foundation::usize mActiveGpuCaptures = 0;
     bool mIsHostingPlay = false;
     bool mIsPlayingElsewhere = false;

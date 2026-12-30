@@ -33,6 +33,7 @@ int ExerciseInstalledContainers() noexcept;
 int ExerciseInstalledFilesystem() noexcept;
 int ExerciseInstalledContent() noexcept;
 int ExerciseInstalledAudio() noexcept;
+int ExerciseInstalledMidi() noexcept;
 int ExerciseInstalledPack() noexcept;
 int ExerciseInstalledAsync() noexcept;
 int ExerciseInstalledPersistence() noexcept;
@@ -42,10 +43,12 @@ bool ExerciseInstalledFoliagePages() noexcept;
 bool ExerciseInstalledSprites() noexcept;
 bool ExerciseInstalledWeather() noexcept;
 bool ExerciseInstalledVoxel() noexcept;
+bool ExerciseInstalledVoxelPhysics() noexcept;
 bool ExerciseInstalledTerrainReadback() noexcept;
 bool ExerciseInstalledWorldBudget() noexcept;
 bool ExerciseInstalledWorldCells() noexcept;
 bool ExerciseInstalledBiome() noexcept;
+bool ExerciseInstalledBiomeDressing() noexcept;
 bool ExerciseInstalledAmbience() noexcept;
 bool ExerciseInstalledEnvironmentPack() noexcept;
 bool ExerciseInstalledParsing() noexcept;
@@ -63,6 +66,7 @@ bool ExerciseInstalledRigidExample() noexcept;
 bool ExerciseInstalledCurves() noexcept;
 bool ExerciseInstalledGeometry() noexcept;
 bool ExerciseInstalledCamera() noexcept;
+bool ExerciseInstalledTracking() noexcept;
 bool ExerciseInstalledPhysicalCamera() noexcept;
 bool ExerciseInstalledCameraDirector() noexcept;
 bool ExerciseInstalledCameraCollision() noexcept;
@@ -237,7 +241,7 @@ constexpr int TERRAIN_READBACK_FAILURE = 112;
 constexpr int WORLD_BUDGET_FAILURE = 117;
 /// Exit code when the installed biome targets do not validate, write or read back a definition and palette.
 constexpr int BIOME_FAILURE = 118;
-/// Exit code when the installed voxel targets do not reproduce the golden voxel corpus.
+/// Exit code when the installed voxel targets do not reproduce the golden voxel corpus or collide with edited cells.
 constexpr int VOXEL_FAILURE = 119;
 /// Exit code when two projects do not install the SDK's environment packs identically or an override leaks.
 constexpr int ENVIRONMENT_PACK_FAILURE = 120;
@@ -290,7 +294,8 @@ int main()
     {
         return 91;
     }
-    if (ExerciseInstalledCamera() == false || ExerciseInstalledPhysicalCamera() == false)
+    if (ExerciseInstalledCamera() == false || ExerciseInstalledTracking() == false ||
+        ExerciseInstalledPhysicalCamera() == false)
     {
         return 41;
     }
@@ -414,7 +419,7 @@ int main()
     {
         return AMBIENCE_FAILURE;
     }
-    if (ExerciseInstalledBiome() == false)
+    if (ExerciseInstalledBiome() == false || ExerciseInstalledBiomeDressing() == false)
     {
         return BIOME_FAILURE;
     }
@@ -422,13 +427,17 @@ int main()
     {
         return ENVIRONMENT_PACK_FAILURE;
     }
-    if (ExerciseInstalledVoxel() == false)
+    if (ExerciseInstalledVoxel() == false || ExerciseInstalledVoxelPhysics() == false)
     {
         return VOXEL_FAILURE;
     }
     if (PrimitiveContract() == false)
     {
         return 8;
+    }
+    if (const int result = ExerciseInstalledMidi(); result != 0)
+    {
+        return result;
     }
     if (const int result = ExerciseInstalledAudio(); result != 0)
     {

@@ -179,26 +179,6 @@ bool IsWithinUniformHandle(QPointF positionPixel, QPointF centerPixel) noexcept
            math::Abs(positionPixel.y() - centerPixel.y()) <= CENTRE_HIT_HALF_PIXELS;
 }
 
-/// The ray through positionPixel, from the near plane towards the far side; false for a degenerate camera.
-bool TryMakePixelRay(const math::Matrix4& clipToWorld,
-                     const QRectF& framePixel,
-                     QPointF positionPixel,
-                     math::Ray3& outRay)
-{
-    const float32 x = static_cast<float32>((positionPixel.x() - framePixel.left()) / framePixel.width() * 2 - 1);
-    const float32 y = static_cast<float32>(1 - (positionPixel.y() - framePixel.top()) / framePixel.height() * 2);
-    math::Vector3 nearWorld;
-    math::Vector3 middleWorld;
-    if (math::TryPerspectiveDivide(clipToWorld * math::Vector4{x, y, 1, 1}, 0, nearWorld) !=
-            math::MathStatus::Success ||
-        math::TryPerspectiveDivide(clipToWorld * math::Vector4{x, y, 0.5F, 1}, 0, middleWorld) !=
-            math::MathStatus::Success)
-    {
-        return false;
-    }
-    outRay = {nearWorld, middleWorld - nearWorld};
-    return true;
-}
 /// Where ray meets the plane through originWorld with normal normalWorld, in front of the ray's origin.
 bool TryIntersectPlane(const math::Ray3& ray,
                        math::Vector3 originWorld,
@@ -260,16 +240,39 @@ ViewportHandleFill::Corners GrowQuad(const ViewportHandleFill::Corners& cornersP
     return grown;
 }
 } // namespace
-bool TryGetScreenU(const math::Matrix4& clipToScreen, const QRectF& framePixel, QPointF positionPixel, float64& outU)
+bool TryGetScreenPoint(const ScreenUnprojection& unprojection,
+                       const QRectF& framePixel,
+                       QPointF positionPixel,
+                       QPointF& outPoint)
 {
-    math::Ray3 ray;
-    math::Vector3 hit;
-    if (TryMakePixelRay(clipToScreen, framePixel, positionPixel, ray) == false ||
-        TryIntersectPlane(ray, {}, {0, 0, 1}, hit) == false)
+    math::Ray3 rayWorld;
+    if (TryMakePixelRay(unprojection.View, framePixel, positionPixel, rayWorld) == false)
     {
         return false;
     }
-    outU = static_cast<float64>(hit.X);
+    // Subtract the screen's position in the World, so both far from the origin still leave a precise local offset.
+    const math::Ray3 rayScreen{
+        math::TransformVector(unprojection.WorldToScreen, rayWorld.Origin - unprojection.ScreenOriginWorld),
+        math::TransformVector(unprojection.WorldToScreen, rayWorld.Direction)};
+    math::Vector3 hit;
+    if (TryIntersectPlane(rayScreen, {}, {0, 0, 1}, hit) == false)
+    {
+        return false;
+    }
+    outPoint = QPointF(static_cast<float64>(hit.X), static_cast<float64>(hit.Y));
+    return true;
+}
+bool TryGetScreenU(const ScreenUnprojection& unprojection,
+                   const QRectF& framePixel,
+                   QPointF positionPixel,
+                   float64& outU)
+{
+    QPointF local;
+    if (TryGetScreenPoint(unprojection, framePixel, positionPixel, local) == false)
+    {
+        return false;
+    }
+    outU = local.x();
     return true;
 }
 float64 ComputeViewportDistanceSquared(QPointF point, const QLineF& line) noexcept
@@ -546,6 +549,14 @@ void ViewportObjectInteraction::SetClimateOverlay(const QJsonValue& climate,
     mClimateWindLinesWorld = windLinesWorld;
     Q_EMIT Changed();
 }
+void ViewportObjectInteraction::SetCameraFrustum(const QList<QList<math::Vector3>>& linesWorld)
+{
+    if (mCameraFrustum != linesWorld)
+    {
+        mCameraFrustum = linesWorld;
+        Q_EMIT Changed();
+    }
+}
 void ViewportObjectInteraction::SetMapAreaOutlines(const QList<QRectF>& boundsPlan)
 {
     QList<ClimateOutline> outlines;
@@ -622,10 +633,10 @@ void ViewportObjectInteraction::SetStrip(const QJsonObject& screen,
     mStrip.Set(screen, selection, guides);
     Q_EMIT Changed();
 }
-bool ViewportObjectInteraction::NudgeStrip(int32 key)
+bool ViewportObjectInteraction::NudgeStrip(int32 key, bool shouldResize)
 {
     QJsonObject candidate;
-    if (mIsActive == false || mCanEdit == false || mStrip.Nudge(key, candidate) == false)
+    if (mIsActive == false || mCanEdit == false || mStrip.Nudge(key, candidate, shouldResize) == false)
     {
         return false;
     }
@@ -656,14 +667,15 @@ void ViewportObjectInteraction::SetImageSize(QSize size)
         Q_EMIT Changed();
     }
 }
-void ViewportObjectInteraction::SetPresentedView(const math::Matrix4& worldToClip)
+void ViewportObjectInteraction::SetPresentedView(const math::Matrix4& worldToClip, math::Vector3 cameraWorld)
 {
-    if (mHasPresentedView == true && worldToClip == mPresentedWorldToClip)
+    if (mHasPresentedView == true && worldToClip == mPresentedWorldToClip && cameraWorld == mPresentedCameraWorld)
     {
         return;
     }
     // A drag keeps the projection it was pressed with; the next build or press picks this one up.
     mPresentedWorldToClip = worldToClip;
+    mPresentedCameraWorld = cameraWorld;
     mHasPresentedView = true;
     Q_EMIT Changed();
 }
@@ -684,7 +696,9 @@ QRectF ViewportObjectInteraction::resolveFrame(const QRectF& framePixel) const
     const QSizeF size = QSizeF(mImageSize).scaled(framePixel.size(), Qt::KeepAspectRatio);
     return {framePixel.center() - QPointF(size.width() * 0.5, size.height() * 0.5), size};
 }
-bool ViewportObjectInteraction::describe(const QRectF& framePixel, math::Matrix4& outWorldToClip) const
+bool ViewportObjectInteraction::describe(const QRectF& framePixel,
+                                         math::Matrix4& outWorldToClip,
+                                         math::Vector3& outCameraWorld) const
 {
     if (mPreviewOrNull.isNull() == true || mIsActive == false || framePixel.width() < 1 || framePixel.height() < 1)
     {
@@ -706,6 +720,7 @@ bool ViewportObjectInteraction::describe(const QRectF& framePixel, math::Matrix4
     }
     // The live camera can be ahead of an asynchronously rendered image; draw over what is shown.
     outWorldToClip = mHasPresentedView == true ? mPresentedWorldToClip : view.WorldToClip;
+    outCameraWorld = mHasPresentedView == true ? mPresentedCameraWorld : view.CameraPosition;
     return true;
 }
 QPointF ViewportObjectInteraction::convertClipToPixel(const math::Vector4& clip) const
@@ -974,6 +989,13 @@ QString ViewportObjectInteraction::pickOpticalGuide(QPointF positionPixel)
             const content::scene_format::PlanarMaskBoundaries boundaries =
                 content::scene_format::GetPlanarMaskBoundaries(surface.Mask);
             const math::Matrix4 screenToClip = mWorldToClip * math::ToMatrix4(surface.ShapeToWorld);
+            for (uint32 index = 0; index < surface.Mask.SegmentCount; ++index)
+            {
+                const content::scene_format::PlanarMaskSegment& edge = surface.Mask.Segments[index];
+                consider(surface.Id,
+                         {screenToClip * math::Vector4{edge.BeginU, edge.BeginV, 0, 1},
+                          screenToClip * math::Vector4{edge.EndU, edge.EndV, 0, 1}});
+            }
             for (uint32 index = 0; index < boundaries.Count; ++index)
             {
                 const float32 u = boundaries.ValuesLocal[index];
@@ -1023,21 +1045,23 @@ QString ViewportObjectInteraction::Pick(QPointF positionPixel, const QRectF& out
     float64 distance = UNBOUNDED_PICK_DISTANCE;
     QString meshId = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance);
     math::Matrix4 worldToClip;
-    math::Matrix4 clipToWorld;
+    math::Vector3 cameraWorld;
+    ViewUnprojection unprojection;
     math::Ray3 rayWorld;
-    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false)
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip, cameraWorld) == false)
     {
         return meshId;
     }
     mFramePixel = framePixel;
     mWorldToClip = worldToClip;
+    mCameraWorld = cameraWorld;
     if ((mAreAnalyticSurfacesShown == false && mAreVoxelsShown == false && mAreFieldsShown == false) ||
-        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
-        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false ||
+        TryMakeViewUnprojection(worldToClip, cameraWorld, unprojection) == false ||
+        TryMakePixelRay(unprojection, framePixel, positionPixel, rayWorld) == false ||
         TryPickAnalyticSurface(mPreviewOrNull->Scene(),
                                rayWorld,
                                distance,
-                               clipToWorld,
+                               unprojection,
                                mAnalyticSurfacePick,
                                mAreAnalyticSurfacesShown,
                                mAreVoxelsShown,
@@ -1072,11 +1096,12 @@ bool ViewportObjectInteraction::TryPickSurfacePoint(QPointF positionPixel,
     float64 distance = UNBOUNDED_PICK_DISTANCE;
     const bool hasMesh = pick(positionPixel, framePixel, hitMesh, nullptr, nullptr, &distance).isEmpty() == false;
     math::Matrix4 worldToClip;
-    math::Matrix4 clipToWorld;
+    math::Vector3 cameraWorld;
+    ViewUnprojection unprojection;
     math::Ray3 rayWorld;
-    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
-        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success ||
-        TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false)
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip, cameraWorld) == false ||
+        TryMakeViewUnprojection(worldToClip, cameraWorld, unprojection) == false ||
+        TryMakePixelRay(unprojection, framePixel, positionPixel, rayWorld) == false)
     {
         return false;
     }
@@ -1084,7 +1109,7 @@ bool ViewportObjectInteraction::TryPickSurfacePoint(QPointF positionPixel,
     if (TryPickAnalyticSurface(mPreviewOrNull->Scene(),
                                rayWorld,
                                distance,
-                               clipToWorld,
+                               unprojection,
                                analytic,
                                mAreAnalyticSurfacesShown,
                                mAreVoxelsShown,
@@ -1134,14 +1159,15 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
                                         float64* outDistanceOrNull)
 {
     math::Matrix4 worldToClip;
-    math::Matrix4 clipToWorld;
-    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip) == false ||
-        math::TryInverse(worldToClip, clipToWorld) != math::MathStatus::Success)
+    math::Vector3 cameraWorld;
+    ViewUnprojection unprojection;
+    if (framePixel.contains(positionPixel) == false || describe(framePixel, worldToClip, cameraWorld) == false ||
+        TryMakeViewUnprojection(worldToClip, cameraWorld, unprojection) == false)
     {
         return {};
     }
     math::Ray3 rayWorld;
-    if (TryMakePixelRay(clipToWorld, framePixel, positionPixel, rayWorld) == false)
+    if (TryMakePixelRay(unprojection, framePixel, positionPixel, rayWorld) == false)
     {
         return {};
     }
@@ -1162,7 +1188,8 @@ QString ViewportObjectInteraction::pick(QPointF positionPixel,
         {
             continue;
         }
-        const math::Ray3 rayMesh{math::TransformPoint(worldToMesh, rayWorld.Origin),
+        // Subtract the mesh position first: far from the origin, both positions are much larger than their difference.
+        const math::Ray3 rayMesh{math::TransformVector(worldToMesh, rayWorld.Origin - meshToWorld.Translation),
                                  math::TransformVector(worldToMesh, rayWorld.Direction)};
         // An affine map preserves the ray parameter, so mesh-space box entry compares with the world hit.
         math::RayHit boundsHit;
@@ -1565,8 +1592,8 @@ bool ViewportObjectInteraction::beginTerrainDrag(QPointF positionPixel)
     math::Ray3 pressRay;
     return math::TryNormalize(math::Cross(meshToWorld.Columns[0], meshToWorld.Columns[2]), mDragPlaneNormalWorld) ==
                math::MathStatus::Success &&
-           math::TryInverse(mWorldToClip, mDragClipToWorld) == math::MathStatus::Success &&
-           TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, pressRay) == true &&
+           TryMakeViewUnprojection(mWorldToClip, mCameraWorld, mDragUnprojection) == true &&
+           TryMakePixelRay(mDragUnprojection, mFramePixel, positionPixel, pressRay) == true &&
            TryIntersectPlane(pressRay, mDragPlaneOriginWorld, mDragPlaneNormalWorld, mDragPlaneStartWorld) == true;
 }
 
@@ -1574,7 +1601,7 @@ void ViewportObjectInteraction::dragTerrainExtent(QPointF positionPixel)
 {
     math::Ray3 rayWorld;
     math::Vector3 hitWorld;
-    if (TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, rayWorld) == false ||
+    if (TryMakePixelRay(mDragUnprojection, mFramePixel, positionPixel, rayWorld) == false ||
         TryIntersectPlane(rayWorld, mDragPlaneOriginWorld, mDragPlaneNormalWorld, hitWorld) == false)
     {
         return;
@@ -1799,8 +1826,8 @@ bool ViewportObjectInteraction::beginProbeFaceDrag(QPointF positionPixel)
     mDragPlaneOriginWorld = ComputeProbeFaceWorld(mProbeDragBoxWorld, mDragTarget.Index);
     const math::Vector3 axisWorld = WORLD_AXES.Columns[mDragTarget.Index % AXIS_COUNT];
     math::Ray3 pressRay;
-    if (math::TryInverse(mWorldToClip, mDragClipToWorld) != math::MathStatus::Success ||
-        TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, pressRay) == false)
+    if (TryMakeViewUnprojection(mWorldToClip, mCameraWorld, mDragUnprojection) == false ||
+        TryMakePixelRay(mDragUnprojection, mFramePixel, positionPixel, pressRay) == false)
     {
         return false;
     }
@@ -1814,7 +1841,7 @@ void ViewportObjectInteraction::dragProbeFace(QPointF positionPixel)
 {
     math::Ray3 rayWorld;
     math::Vector3 hitWorld;
-    if (TryMakePixelRay(mDragClipToWorld, mProbeDragFramePixel, positionPixel, rayWorld) == false ||
+    if (TryMakePixelRay(mDragUnprojection, mProbeDragFramePixel, positionPixel, rayWorld) == false ||
         TryIntersectPlane(rayWorld, mDragPlaneOriginWorld, mDragPlaneNormalWorld, hitWorld) == false)
     {
         return;
@@ -2044,7 +2071,7 @@ bool ViewportObjectInteraction::Hover(QPointF positionPixel, const QRectF& outer
     if (IsDragging() == false && mIsActive == true && framePixel.contains(positionPixel) == true)
     {
         mFramePixel = framePixel;
-        if (describe(framePixel, mWorldToClip) == true)
+        if (describe(framePixel, mWorldToClip, mCameraWorld) == true)
         {
             buildHandles();
             target = pickHandle(positionPixel);
@@ -2077,8 +2104,8 @@ bool ViewportObjectInteraction::beginPlaneDrag(QPointF positionPixel)
     // The drag keeps the projection it was pressed with, as the axis drags keep their pixel scale.
     return math::TryNormalize(math::Cross(mParentToWorld.Columns[axes.First], mParentToWorld.Columns[axes.Second]),
                               mDragPlaneNormalWorld) == math::MathStatus::Success &&
-           math::TryInverse(mWorldToClip, mDragClipToWorld) == math::MathStatus::Success &&
-           TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, pressRay) == true &&
+           TryMakeViewUnprojection(mWorldToClip, mCameraWorld, mDragUnprojection) == true &&
+           TryMakePixelRay(mDragUnprojection, mFramePixel, positionPixel, pressRay) == true &&
            TryIntersectPlane(pressRay, mDragPlaneOriginWorld, mDragPlaneNormalWorld, mDragPlaneStartWorld) == true;
 }
 void ViewportObjectInteraction::SetLightPickTargets(const QHash<uint64, QString>& targets)
@@ -2142,10 +2169,11 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
     {
         return false;
     }
+    mHasRayProblem = false;
     if (mLightPickTargets.isEmpty() == false)
     {
         mFramePixel = framePixel;
-        if (describe(framePixel, mWorldToClip) == true)
+        if (describe(framePixel, mWorldToClip, mCameraWorld) == true)
         {
             Q_EMIT SelectionRequested(pickLightTarget(positionPixel));
         }
@@ -2156,6 +2184,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
         // The brush owns the press even while sculpting is paused, so a click never falls through to selection.
         if (updateTerrainBrush(positionPixel, outerFramePixel) == false)
         {
+            static_cast<void>(reportUnavailableRay(positionPixel, framePixel));
             return true;
         }
         if (mCanSculptTerrain == false)
@@ -2178,7 +2207,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
         return true;
     }
     mFramePixel = framePixel;
-    if (describe(framePixel, mWorldToClip) == false)
+    if (describe(framePixel, mWorldToClip, mCameraWorld) == false)
     {
         return false;
     }
@@ -2188,6 +2217,10 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
         if (boundary.isEmpty() == false)
         {
             Q_EMIT BoundarySelected(boundary);
+        }
+        else if (mStrip.IsDragging() == false)
+        {
+            static_cast<void>(reportUnavailableRay(positionPixel, framePixel));
         }
         Q_EMIT Changed();
         return true;
@@ -2222,6 +2255,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
             if (beginProbeFaceDrag(positionPixel) == false)
             {
                 Cancel();
+                static_cast<void>(reportUnavailableRay(positionPixel, framePixel));
                 return true;
             }
         }
@@ -2230,6 +2264,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
             if (beginTerrainDrag(positionPixel) == false)
             {
                 Cancel();
+                static_cast<void>(reportUnavailableRay(positionPixel, framePixel));
                 return true;
             }
         }
@@ -2238,6 +2273,7 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
             if (beginPlaneDrag(positionPixel) == false)
             {
                 Cancel();
+                static_cast<void>(reportUnavailableRay(positionPixel, framePixel));
                 return true;
             }
         }
@@ -2255,7 +2291,34 @@ bool ViewportObjectInteraction::Press(QPointF positionPixel, const QRectF& outer
         Q_EMIT Changed();
         return true;
     }
-    Q_EMIT SelectionRequested(Pick(positionPixel, framePixel));
+    const QString picked = Pick(positionPixel, framePixel);
+    // Without a ray nothing was tested, so the click must not clear the selection as empty space would.
+    if (picked.isEmpty() == false || reportUnavailableRay(positionPixel, framePixel) == false)
+    {
+        Q_EMIT SelectionRequested(picked);
+    }
+    return true;
+}
+bool ViewportObjectInteraction::canMakePixelRay(QPointF positionPixel, const QRectF& framePixel) const
+{
+    math::Matrix4 worldToClip;
+    math::Vector3 cameraWorld;
+    ViewUnprojection unprojection;
+    math::Ray3 rayWorld;
+    // A view that cannot be described shows its own problem.
+    return describe(framePixel, worldToClip, cameraWorld) == false ||
+           (TryMakeViewUnprojection(worldToClip, cameraWorld, unprojection) == true &&
+            TryMakePixelRay(unprojection, framePixel, positionPixel, rayWorld) == true);
+}
+bool ViewportObjectInteraction::reportUnavailableRay(QPointF positionPixel, const QRectF& framePixel)
+{
+    if (canMakePixelRay(positionPixel, framePixel) == true)
+    {
+        return false;
+    }
+    mHasRayProblem = true;
+    mRayProblemPixel = positionPixel;
+    Q_EMIT Changed();
     return true;
 }
 void ViewportObjectInteraction::RequestClearSelection()
@@ -2272,7 +2335,9 @@ void ViewportObjectInteraction::RequestFrameAt(QPointF positionPixel, const QRec
     if (id.isEmpty() == false)
     {
         Q_EMIT FrameRequested(id);
+        return;
     }
+    static_cast<void>(reportUnavailableRay(positionPixel, resolveFrame(framePixel)));
 }
 bool ViewportObjectInteraction::TryRequestFramePlayer()
 {
@@ -2339,7 +2404,7 @@ bool ViewportObjectInteraction::dragPlane(QPointF positionPixel, bool shouldSnap
 {
     math::Ray3 ray;
     math::Vector3 hitWorld;
-    if (TryMakePixelRay(mDragClipToWorld, mFramePixel, positionPixel, ray) == false ||
+    if (TryMakePixelRay(mDragUnprojection, mFramePixel, positionPixel, ray) == false ||
         TryIntersectPlane(ray, mDragPlaneOriginWorld, mDragPlaneNormalWorld, hitWorld) == false)
     {
         return false;
@@ -2566,10 +2631,23 @@ void ViewportObjectInteraction::Cancel()
         }
     }
 }
+void ViewportObjectInteraction::appendRayProblem(const QRectF& framePixel, ViewportObjectOverlay& inoutOverlay)
+{
+    // A later camera that can pick answers the message.
+    if (mHasRayProblem == false || canMakePixelRay(mRayProblemPixel, framePixel) == true)
+    {
+        mHasRayProblem = false;
+        return;
+    }
+    inoutOverlay.FramePixel = framePixel;
+    inoutOverlay.ReadoutText = QStringLiteral("Cannot pick from this camera position. Press Home to frame all.");
+    inoutOverlay.ReadoutAnchorPixel = mRayProblemPixel;
+}
 void ViewportObjectInteraction::BuildOverlay(const QRectF& outerFramePixel, ViewportObjectOverlay& outOverlay)
 {
     mGpuOutline = {};
     buildOverlayGeometry(outerFramePixel, outOverlay);
+    appendRayProblem(resolveFrame(outerFramePixel), outOverlay);
     if (mIsGpuOutlineEnabled == true && (mHasReportedGpuOutline == false || mGpuOutline != mGpuOutlineReported))
     {
         mHasReportedGpuOutline = true;
@@ -2628,17 +2706,20 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     outOverlay.ReadoutText.clear();
     outOverlay.FramePixel = {};
     const QRectF framePixel = resolveFrame(outerFramePixel);
-    if (mSelected.isEmpty() == true && (mClimateOutlines.isEmpty() == false || mMapAreaOutlines.isEmpty() == false) &&
-        describe(framePixel, mWorldToClip) == true &&
+    if (mSelected.isEmpty() == true &&
+        (mCameraFrustum.isEmpty() == false || mClimateOutlines.isEmpty() == false ||
+         mMapAreaOutlines.isEmpty() == false) &&
+        describe(framePixel, mWorldToClip, mCameraWorld) == true &&
         outOverlay.OutlineLinesPixel.TryEnsureCapacity(MAX_OUTLINE_LINES) == true)
     {
-        // Without a selection only the Environment tool's climate outlines and the map areas are drawn.
+        // World overlays remain visible without a selection.
         mFramePixel = framePixel;
         outOverlay.FramePixel = framePixel;
+        appendLines(mCameraFrustum, math::Affine3::Identity(), outOverlay);
         appendClimateOutlines(outOverlay);
         return;
     }
-    if (describe(framePixel, mWorldToClip) == false || mSelected.isEmpty() == true ||
+    if (describe(framePixel, mWorldToClip, mCameraWorld) == false || mSelected.isEmpty() == true ||
         outOverlay.OutlineLinesPixel.TryEnsureCapacity(MAX_OUTLINE_LINES) == false ||
         outOverlay.HandleStrokes.TryEnsureCapacity(MAX_HANDLE_STROKES) == false ||
         outOverlay.HandleFills.TryEnsureCapacity(ViewportObjectOverlay::MAX_HANDLE_FILLS) == false)
@@ -2664,12 +2745,19 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     }
     appendPlayerOutline(outOverlay);
     const RenderScene& scene = mPreviewOrNull->Scene();
+    bool hasHumanOutline = false;
     for (const PreviewObject& object : scene.Objects)
     {
         if (mTerrainExtent.X > 0 || object.Id != mSelected || object.Mesh < 0 || object.Mesh >= scene.Meshes.size())
         {
             continue;
         }
+        if (object.IsHumanPart == true && hasHumanOutline == true)
+        {
+            // The skin comes first and spans the body, so it marks the human without tracing every strand of hair.
+            continue;
+        }
+        hasHumanOutline = object.IsHumanPart;
         const math::Affine3 meshToWorld = mDragTarget.IsValid() == true
                                               ? makeTransform(mCandidate)
                                               : mPreviewOrNull->GetObjectPreviewTransform(object);
@@ -2739,6 +2827,7 @@ void ViewportObjectInteraction::buildOverlayGeometry(const QRectF& outerFramePix
     {
         appendPlaneGeometry(plane, outOverlay);
     }
+    appendLines(mCameraFrustum, math::Affine3::Identity(), outOverlay);
     appendTerrainFootprint(outOverlay);
     appendClimateOutlines(outOverlay);
     appendTerrainProbe(outOverlay);

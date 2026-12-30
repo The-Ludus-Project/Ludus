@@ -164,15 +164,10 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     badgeFont.setBold(true);
     mUnsavedBadge->setFont(badgeFont);
     mUnsavedBadge->hide();
-    mNote->setParent(row);
     mNote->setObjectName(QStringLiteral("playProgressNote"));
     mNote->setTextFormat(Qt::PlainText);
     mNote->hide();
-    QVBoxLayout* text = new QVBoxLayout;
-    text->setContentsMargins(0, 0, 0, 0);
-    text->addWidget(mText);
-    text->addWidget(mNote);
-    layout->addLayout(text, 1);
+    layout->addWidget(mText, 1);
     layout->addWidget(mUnsavedBadge);
     mBusy->setParent(row);
     mBusy->setObjectName(QStringLiteral("playProgressBusy"));
@@ -200,6 +195,8 @@ PlayProgressNotice::PlayProgressNotice(QWidget* parent)
     QVBoxLayout* contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->addWidget(row);
+    // Below the row, the note wraps at the strip's whole width rather than beside the session buttons.
+    contentLayout->addWidget(mNote);
     contentLayout->addWidget(mSkyControls);
     addWidget(content);
     connect(mRestart, &QPushButton::clicked, this, &PlayProgressNotice::RestartRequested);

@@ -1,6 +1,8 @@
 #include "internal/graph_executors.hpp"
 #include "internal/external_input.h"
+#include "internal/gpu_denoiser.h"
 #include "internal/gpu_preview_data.h"
+#include "internal/render_graph_deferred.h"
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/graphics/rhi/adapter.h>
@@ -47,6 +49,19 @@ bool ReadExecutor(rhi::DeviceHandle device, rhi::SurfaceHandle surface, GraphExe
            rhi::GetRayCapabilities(device, outExecutor.Rays) == rhi::RasterStatus::Ready;
 }
 
+// The renderer refuses the same missing profiles when it loads a graph package.
+bool HasRasterProfile(const GraphRequirements& requirements, const rhi::DeviceProfile& profile) noexcept
+{
+    const rhi::FormatCapabilities& hdr = profile.Formats[static_cast<usize>(rhi::RasterFormat::Rgba16Float)];
+    const rhi::FormatCapabilities& color = requirements.IsHdrTargetRequired == true
+                                               ? hdr
+                                               : profile.Formats[static_cast<usize>(rhi::RasterFormat::Rgba8Unorm)];
+    return (requirements.IsDeferredRequired == false || internal::HasDeferredProfile(profile, hdr) == true) &&
+           (requirements.IsHdrTargetRequired == false || hdr.Uses.ColorAttachment == true) &&
+           (requirements.SampleCount <= 1 || (color.SampleCounts & requirements.SampleCount) != 0) &&
+           (requirements.IsDenoisingRequired == false || internal::IsGpuDenoisingAvailable() == true);
+}
+
 GraphExclusion
 CheckRequirements(const GraphRequirements& requirements, const GraphExecutor& executor, uint32 target) noexcept
 {
@@ -74,6 +89,10 @@ CheckRequirements(const GraphRequirements& requirements, const GraphExecutor& ex
         return GraphExclusion::Operation;
     }
     const rhi::DeviceProfile& profile = executor.Profile;
+    if (HasRasterProfile(requirements, profile) == false)
+    {
+        return GraphExclusion::Operation;
+    }
     if (requirements.TextureExtent > profile.Raster.MaxTextureDimension2D ||
         requirements.StorageBytes > profile.Compute.MaxStorageRange ||
         requirements.StorageBytes > profile.Raster.MaxBufferSize ||
@@ -82,6 +101,13 @@ CheckRequirements(const GraphRequirements& requirements, const GraphExecutor& ex
         return GraphExclusion::Limit;
     }
     return GraphExclusion::None;
+}
+
+// Every ray image pass allocates this buffer, whether or not the graph accumulates.
+bool HasImageStorage(const GraphPassRequirements& pass, const rhi::ComputeCapabilities& compute) noexcept
+{
+    const foundation::uint64 pixels = foundation::uint64{pass.LaunchSize[0]} * pass.LaunchSize[1];
+    return pass.WorkItems != 0 || pixels <= compute.MaxStorageRange / LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES;
 }
 
 bool IsWorkgroupSupported(const GraphPassRequirements& pass, const rhi::ComputeCapabilities& compute) noexcept
@@ -179,7 +205,8 @@ GraphExclusion internal::CheckGraphExecutor(const GraphRequirements& configurati
                 {
                     return GraphExclusion::Operation;
                 }
-                if (IsWorkgroupSupported(pass, executor.Profile.Compute) == false)
+                if (IsWorkgroupSupported(pass, executor.Profile.Compute) == false ||
+                    HasImageStorage(pass, executor.Profile.Compute) == false)
                 {
                     return GraphExclusion::Limit;
                 }
@@ -237,6 +264,7 @@ GraphEligibilityStatus DescribeGraphExecutors(const GraphExecutorPlan& plan,
     GraphEligibilityStatus status = GraphEligibilityStatus::Ready;
     for (usize pass = 0; pass < result.PassCount; ++pass)
     {
+        result.Operations[pass] = plan.Passes[pass].Operation;
         bool hasCandidate = false;
         for (usize owner = 0; owner < result.ExecutorCount; ++owner)
         {

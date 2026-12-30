@@ -30,6 +30,7 @@
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_grid_save.h"
+#include "internal/world_human_panel.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
@@ -375,6 +376,10 @@ EditorIcon GetComponentIcon(const QString& component)
         name.contains(QStringLiteral("atmosphere")) == true || name.contains(QStringLiteral("sky")) == true)
     {
         return EditorIcon::Lighting;
+    }
+    if (component == GetGeneratedHumanComponentId())
+    {
+        return EditorIcon::Player;
     }
     if (name.contains(QStringLiteral("render")) == true || name.contains(QStringLiteral("mesh")) == true)
     {
@@ -1219,7 +1224,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
         }
     });
 #endif
-    // Named for what it plays: this open World, from its saved file. The main toolbar's Play plays the project's
+    // Named for what it plays: this open World, with its applied edits. The main toolbar's Play plays the project's
     // Starting World instead, and Build and Launch runs the built game outside the editor.
     PlayButton_ = compact(new QPushButton(QStringLiteral("Play This World"), this));
     PlayButton_->setObjectName(QStringLiteral("worldPlay"));
@@ -1359,6 +1364,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             restoreVoxelPreview();
             renderLights();
         }
+        showHumanCookError(isAccepted == true ? QString() : Render_->GetLoadError());
     });
     // The viewport's pauses, Play states and failures reach the window's status bar like the World's own messages.
     connect(Render_, &RenderPanel::StatusAnnounced, this, &WorldWorkspace::StatusMessage);
@@ -1502,6 +1508,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
                                   QStringLiteral("Voxel Grid"),
+                                  QStringLiteral("Generated Human"),
                                   QStringLiteral("Distance Field"),
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
@@ -5755,6 +5762,16 @@ void WorldWorkspace::RenderInspector()
             continue;
         }
         QJsonObject values = attached.value(cid).toObject();
+        if (Document_.HasBuiltInSchema() == true && cid == GetGeneratedHumanComponentId())
+        {
+            // The panel replaces the raw fields: it lists what the human's folder offers and explains conflicts.
+            WorldHumanPanel* panel = new WorldHumanPanel(*group, Root_, values);
+            rows->addRow(panel);
+            bindHumanPanel(*panel);
+            addComponentActions(*section, component);
+            Inspector_->addWidget(section);
+            continue;
+        }
         const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
         if (Document_.HasBuiltInSchema() == true && cid == GetAnalyticSurfaceComponentId() &&
             (hasConstruction == true || IsWorldPlanarMask(values) == true ||
@@ -6433,6 +6450,8 @@ void WorldWorkspace::addComponentActions(InspectorSection& inoutSection, const Q
     const QString cid = component.value(QStringLiteral("id")).toString();
     QAction& reset =
         inoutSection.AddMenuAction(QStringLiteral("Reset to Defaults"), QStringLiteral("worldResetComponent:") + cid);
+    // The Generated Human panel applies each choice itself, so there are no staged fields to reset.
+    reset.setVisible(Document_.HasBuiltInSchema() == false || cid != GetGeneratedHumanComponentId());
     connect(&reset, &QAction::triggered, this, [this, component, cid]() {
         bool hasReset = false;
         for (const QJsonValue value : component.value(QStringLiteral("properties")).toArray())
@@ -7318,6 +7337,11 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         if (hasImportedMesh == true && Document_.HasBuiltInSchema() == true && c.key() == RENDERABLE_COMPONENT)
         {
             // A redundant legacy component did not contribute a draw. Keep its saved values.
+            continue;
+        }
+        if (Document_.HasBuiltInSchema() == true && c.key() == GetGeneratedHumanComponentId())
+        {
+            // The Generated Human panel commits its own choices and stages no fields.
             continue;
         }
         QJsonObject values = c.value().toObject();
@@ -9018,7 +9042,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
     const bool hasWorldChange = candidate.Draft() != Document_.Draft();
     QString error;
     VoxelEditSession& session = mVoxelPanelOrNull->GetSession();
-    if (revisions.isEmpty() == false && session.Replay(revisions, isUndo, error) == false)
+    if (revisions.isEmpty() == false && mVoxelPanelOrNull->ReplayEdits(revisions, isUndo, error) == false)
     {
         mVoxelPanelOrNull->ShowError(error);
         return false;
@@ -9030,7 +9054,7 @@ bool WorldWorkspace::moveWorldHistory(foundation::usize cursor)
         Render();
         Snapshot();
     }
-    if (revisions.isEmpty() == false)
+    if (revisions.isEmpty() == false && session.GetRequestedRevision() != session.GetPublishedRevision())
     {
         static_cast<void>(mVoxelPanelOrNull->TryPublishRebuild(session.GetRequestedRevision(), error));
     }

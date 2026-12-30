@@ -29,6 +29,10 @@ struct GraphRequirements final
     foundation::uint32 TextureExtent = 0; ///< Largest resolved texture axis, in texels.
     foundation::uint64 StorageBytes = 0;  ///< Largest single storage binding, in bytes.
     foundation::uint32 Bindings = 0;      ///< Largest binding layout, in entries.
+    bool IsDeferredRequired = false;      ///< Require the clustered deferred targets, storage and formats.
+    bool IsHdrTargetRequired = false;     ///< Require rendering to RGBA16Float.
+    bool IsDenoisingRequired = false;     ///< Require the optional GPU denoiser in this build.
+    foundation::uint32 SampleCount = 1;   ///< Samples per texel of the color target.
 };
 
 /// Execution unit for capability selection. A raster pair always travels together.
@@ -140,6 +144,7 @@ struct GraphEligibility final
     foundation::usize ExecutorCount = 0;                                          ///< Length of Executors and each row.
     foundation::usize PassCount = 0;                                              ///< Number of decision rows.
     foundation::StaticArray<GraphExecutor, MAX_GRAPH_EXECUTORS> Executors{};      ///< Frozen profiles.
+    foundation::StaticArray<GraphOperation, MAX_GRAPH_OPERATIONS> Operations{};   ///< Selected operation per pass.
     foundation::StaticArray<GraphCandidateRow, MAX_GRAPH_OPERATIONS> Decisions{}; ///< Indexed by pass then executor.
 };
 

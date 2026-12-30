@@ -2,6 +2,7 @@
 
 #include <ludus/content/scene_format/planar_mask.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/geometry/planar_contour.hpp>
 #include <ludus/foundation/geometry/status.hpp>
 
 namespace ludus::graphics::renderer
@@ -133,6 +134,85 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
                       });
     }
     outMask = mask;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryEvaluateContourScreen(const geometry::PlanarConstruction& construction,
+                                                  PlanarMask& outMask,
+                                                  geometry::PlanarContours& outContours,
+                                                  geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarConstruction input = construction;
+    input.ShouldCheckFloat32 = true;
+    geometry::PlanarContours contours;
+    const Status status = geometry::TryEvaluatePlanarContours(input, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    const usize count = contours.Segments.GetSize();
+    const auto reject = [&](Status reason, const char* property) noexcept {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = reason,
+                          .SourceElement = input.Root,
+                          .Property = property,
+                          .RangeStart = static_cast<float64>(count),
+                          .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+                      });
+    };
+    if (count == 0)
+    {
+        outMask = {};
+        outContours = Move(contours);
+        return Status::Success;
+    }
+    if (count > format::MAX_PLANAR_SEGMENTS)
+    {
+        return reject(Status::CapacityExceeded, "Segments");
+    }
+    PlanarMask candidate;
+    candidate.IsOccupiedAtInfinity = contours.IsOccupiedAtInfinity;
+    for (const geometry::PlanarSegment& edge : contours.Segments)
+    {
+        const math::Vector2d begin = contours.Vertices[edge.BeginVertex].Position;
+        const math::Vector2d end = contours.Vertices[edge.EndVertex].Position;
+        candidate.Segments[candidate.SegmentCount++] = {static_cast<float32>(begin.X),
+                                                        static_cast<float32>(begin.Y),
+                                                        static_cast<float32>(end.X),
+                                                        static_cast<float32>(end.Y)};
+    }
+    if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
+    {
+        return reject(Status::OutOfRange, "Coordinate");
+    }
+    outContours = Move(contours);
+    outMask = candidate;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction& construction,
+                                             PlanarMask& outMask,
+                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarContours contours;
+    PlanarMask candidate;
+    const Status status = TryEvaluateContourScreen(construction, candidate, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    if (contours.Segments.IsEmpty() == true)
+    {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = Status::UnsupportedRepresentation,
+                          .SourceElement = construction.Root,
+                          .Property = contours.IsOccupiedAtInfinity == true ? "FullPlane" : "EmptyScreen",
+                          .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+                      });
+    }
+    outMask = candidate;
     return Status::Success;
 }
 } // namespace ludus::graphics::renderer

@@ -870,7 +870,7 @@ navigation controls, including after resize.
 
 In a default World (a project without `authoring/world.schema.json`), use
 **Add World Preset** in the right-click menu or below the entity list to
-create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
+create a **Cube**, **Plane**, **Sphere**, [**Analytic Sphere**, **Analytic Plane**, **Analytic Half-Plane**](#place-analytic-surfaces), [**Analytic Planar Mask**](#place-a-planar-mask), [**Virtual Detector**](#measure-a-field-on-a-virtual-detector), [**Voxel Grid**](#place-a-voxel-grid), [**Generated Human**](#place-a-generated-human), [**Distance Field**](#place-a-distance-field), **Point Light**, **Spot Light**, **Directional Light**, **Sun**,
 **Luminaire** or [**Aperture Slit**](#apertures). Each command
 selects the new entity and creates one undo step. Geometry is one metre across,
 centred at the origin; the plane lies in XZ with its front face toward +Y.
@@ -978,6 +978,10 @@ and elevation computed on the final surface, after sculpt strokes, so a stroke
 that steepens a bank or fills a hollow repaints it. Clear the box to keep one
 plain surface. The baked colour reaches the raster viewport and the path
 tracers through the same World surface.
+
+To generate woodland, scree and rock together, use the
+[Highland preset](../architecture/environment-generation.md#highland-dressing-eg3).
+It uses elevation alone and keeps the marked routes and building footprints clear.
 
 To replace the snow line profile, enable **Paint surface materials**, choose
 **Start with example rules** and edit the JSON in the Terrain panel. For
@@ -1506,7 +1510,7 @@ the mask fields of the default file; until then a World with a mask names that f
    construction takes over.
 2. In **Edit operands**, drag the white diamond to move the centre.
    The two amber squares control the first copy's edges. **Symmetric
-   width** holds the centre fixed. **Independent edges** holds the opposite
+   resize** holds the centre fixed. **Independent edges** holds the opposite
    edge fixed. **Draw strip width** lets you drag between two points on
    the plane to replace the width and centre together. Release to commit
    once or press Escape to cancel. With the viewport focused, Left and
@@ -1620,6 +1624,56 @@ To send the remaining edges to a shader,
 [enumerate the boundaries of the screen](render-graph-authoring.md#enumerate-the-boundaries-of-a-screen)
 in World Data.
 
+#### Cut a rectangle in a screen
+
+1. Add **Analytic Plane**, set Transform rotation X to 0°, apply and face it
+   from the front. In **Analytic Surface**, choose **Cut rectangle in plane**
+   or **Cut rectangle in finite plate**. Both start with a centred 100 × 60 mm
+   opening. The plate measures 200 × 140 mm.
+2. In **Edit operands**, select rectangle #2. Drag the centre or any of the
+   four sides. **Symmetric resize** holds the centre fixed. **Independent edges**
+   leaves the opposite side fixed. Release to commit one change or press
+   Escape to cancel. Arrow keys move by 1 mm in the screen frame. Shift with
+   Left or Right changes width by 1 mm. Shift with Down or Up changes height.
+3. Set **Centre U**, **Centre V**, **Width** and **Height** in millimetres.
+   **Rectangle (°)** turns the selected operand about its centre. **Frame (°)**
+   turns the construction about local Z. Press Enter or **Apply rectangle edit**.
+   Choose **Root transform** to move the supporting plane in the World.
+4. Switch to **Inspect boundaries**. Arrows follow each loop with material
+   on the right. Pick a side or a corner to select its source. The middle
+   entry in a side label names its operand and side, flanked by the previous
+   and next sides. A corner names its incoming and outgoing sides. Coincident
+   contributors share one label. The boundary list also reaches features
+   that overlap in the view.
+5. **Duplicate** combines the selected rectangle and its copy by union.
+   For example, on the infinite screen set the second cutter to 40 × 20 mm
+   at (50, 0) mm. The right side of the original hole splits and the opening
+   now has eight sides. If cuts touch at a single corner, separate them or
+   move one farther into the other and apply again. A refused edit keeps the
+   last accepted geometry and history.
+
+In these front views, I1–I4 label the four unique corners of the opening.
+O1–O4 label the plate corners. From each corner follow the arrow to the
+next one, wrapping from 4 to 1. The opening runs counterclockwise and
+the plate clockwise. The labels annotate the Editor's boundary overlay.
+They show the geometry independently of lighting or diffraction.
+
+![Centred 100 × 60 mm opening in a 200 × 140 mm plate with four inner and four outer sides](../assets/editor/screen-plate-before.png)
+
+Set the cutter centre to (12, −6) mm and its size to 80 × 50 mm. Turn the
+cutter 24° in its local frame and the frame −10° in the World. The opening
+now sits at 14° to World X. The outer sides follow only the frame.
+
+![Offset opening rotated within a clockwise-turned plate, with arrows and eight distinct corners](../assets/editor/screen-plate-after.png)
+
+The World stores the construction as version 3 with `strictSlits` false.
+The root, node IDs, backward references, Boolean operations and frame angle
+use the version 2 fields. Use `plane` or `rectangle` for leaves. Each
+rectangle has `centreU`, `centreV`, positive `width` and `height` in metres
+and a local `angleDegrees`. Only the evaluated root reaches the renderer.
+At most 32 directed segments may survive, including the plate boundary.
+See [visibility probes and clipping controls](../architecture/scene-source-format.md#rectangular-aperture-controls).
+
 ### Place a voxel grid
 
 1. Save the bytes from [TryCookVoxelGrid](../modules/content/voxel.md) in the
@@ -1666,8 +1720,52 @@ color plus emission. Surfaces that the World's first directional light does not
 reach are darker. See [Trace voxel grids](render-graph-authoring.md#trace-voxel-grids)
 for query limits and material behavior. Raster graphs draw the same grid from
 its cached chunk meshes (without duplicating geometry in graphs that trace
-`VoxelGrids` natively). Play collision for edited voxels remains tracked in
-[#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790).
+`VoxelGrids` natively).
+
+To walk on the grid, select its entity, choose **Add Component** →
+**Static Collider** and put the First Person Player above a filled cell.
+In **Explore as Player**, removing the floor makes the player fall. An
+addition overlapping the player or the recovery spawn is rejected. Move
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
+
+### Place a generated human
+
+A generated human is cooked from a folder of face, surface and hair files. You
+choose the style and dye of each hair region in Properties.
+
+1. Copy a human's folder into the project. The Ludus sources have one in
+   `tests/scenes/characters/neutral-human`.
+2. Choose **Add World Preset → Generated Human**, then **Choose Human Folder…**
+   in the **Generated Human** section. The first human has the folder's neutral
+   face, plain appearance and first styles, without facial hair.
+3. Choose a **Face**, an **Appearance** and a **Hairline**. For **Hair**,
+   **Brows**, **Lashes** and **Facial hair**, choose a style, or **None**, and a
+   dye. Each choice applies immediately and is one undo step.
+4. Select the lock beside a region to protect its style and dye. No other choice
+   changes a locked region. You can still change it yourself.
+5. Save the World. It stores the choices, so keep the human's folder with the
+   project.
+
+![The same generated human twice in the World viewport. The bob is dyed black on the left and auburn on the right, with the same strands. A yellow selection outline follows the body on the right.](../assets/editor/generated-human-dye.png)
+
+Some styles grow on the same skin. For example, the bob covers the sideburns
+that the full beard needs. The list marks such a style with the part that
+blocks it, and choosing it asks first:
+
+![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+If the human cannot be cooked, the view keeps the last one and Properties names
+the cause, such as a missing file. Play leaves generated humans out. See
+[Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
+for what is stored and which rules decide a conflict.
 
 ### Place a distance field
 
@@ -3171,8 +3269,15 @@ that preview. Zero-motion input leaves the selected camera unchanged.
 | Shift+Home / **View → Go to start view** | Return to an imported scene's [start view](#scene-start-view) |
 | Escape, right-button release, focus loss or hiding the viewport | Stop fly movement and release mouse capture |
 
-Plain left-drag is reserved for selection/tools. Double-clicking empty space
-leaves the camera in place. An absent, hidden or non-renderable selection makes
+Plain left-drag is reserved for selection/tools. Selection, gizmo drags and
+terrain brushes work from distant cameras too; tests cover up to 5 km from the World
+origin. If the viewport cannot turn a click into a ray from the current camera, it says
+**Cannot pick from this camera position. Press Home to frame all.** at the pointer and
+keeps the selection.
+
+![The label at the pointer when a click cannot become a ray: Cannot pick from this camera position. Press Home to frame all.](../assets/editor/pick-ray-unavailable.png)
+
+Double-clicking empty space leaves the camera in place. An absent, hidden or non-renderable selection makes
 **F** a no-op. Framing uses transformed mesh bounds, fits both viewport axes, and
 preserves orientation. Pan uses the current lens, orbit distance and drawable
 height, so resizing and display scaling do not change the intended displacement.
@@ -7855,7 +7960,8 @@ Text that does not fit is cut where it costs the least, and never silently:
   not around the text alone, which put the ring on the first letter.
 - **Tool window tab bars** show each window's icon and title while they fit. When
   the dock is too narrow for every title, the tab bar switches to icons only; every
-  tab keeps its full title as its tooltip.
+  tab keeps its full title as its tooltip. Each tool window has an icon no other
+  tool window uses, so the tabs stay distinguishable without their titles.
 - Anything that is cut shows its full text as a tooltip.
 
 `PathItemDelegate`, `PathLabel` and `ElidePathText` in `apps/editor/src/path_text.cpp`

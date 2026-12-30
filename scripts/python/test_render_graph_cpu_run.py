@@ -11,7 +11,8 @@ import unittest
 
 from ludus_tools.errors import ToolingError
 from ludus_tools import render_graph_executors as executors
-from ludus_tools.render_graph_cpu_run import _resource, prepare_editor_frame, run_graph, select_frame
+from ludus_tools.render_graph_cpu_run import (_configure_command, _resource, prepare_editor_frame, run_graph,
+                                              select_frame)
 
 
 class SelectedFrameTests(unittest.TestCase):
@@ -25,6 +26,18 @@ class SelectedFrameTests(unittest.TestCase):
                 plan = {'resources': {'hits': resource}}
                 self.assertEqual(executors._limits(plan, operation, view), (0, expected))
                 self.assertEqual(_resource('hits', resource, view)['buffer_bytes'], expected)
+
+    def test_schedule_separates_persistent_slots_from_host_imports(self):
+        operation = {'id': 'trace', 'kind': 'RayTracing', 'dependencies': [],
+                     'persistent_buffers': [{'resource': 'history', 'input_version': 0, 'output_version': 1}],
+                     'external_inputs': [{'resource': 'scene'}]}
+        resource = {'type': 'Buffer', 'format': 'Bytes', 'extent': [512, 1], 'initialized': True}
+        plan = {'configuration': 'Default', 'roots': [], 'passes': [operation],
+                'resources': {'history': resource, 'scene': dict(resource, imported=True)}}
+        description = {'view': (4, 4), 'passes': [{'node': 'trace'}], 'plan': plan}
+        lines = list(executors._topology(description, {}))
+        self.assertIn('true, false, true, GRAPH_ABSENT', next(line for line in lines if '"history"' in line))
+        self.assertIn('true, true, false, GRAPH_ABSENT', next(line for line in lines if '"scene"' in line))
 
     def test_no_implicit_executor_or_native_trust(self):
         for executor, trusted in [('auto', True), ('cpu', False)]:
@@ -67,6 +80,16 @@ class SelectedFrameTests(unittest.TestCase):
                 select_frame(dict(plan, resources={'image': invalid}), 8, 8)
 
 
+class CaptureHostTests(unittest.TestCase):
+    def test_windows_selects_the_sdk_compiler(self):
+        windows = _configure_command('host', 'sdk', os_name='nt', find=lambda name: name)
+        self.assertIn('-DCMAKE_CXX_COMPILER=cl.exe', windows)
+        with self.assertRaisesRegex(ToolingError, 'x64 Native Tools Command Prompt'):
+            _configure_command('host', 'sdk', os_name='nt', find=lambda name: None)
+        other = _configure_command('host', 'sdk', os_name='posix', find=lambda name: None)
+        self.assertFalse([option for option in other if 'CMAKE_CXX_COMPILER' in option])
+
+
 @unittest.skipUnless(os.environ.get('LUDUS_CPU_SDK'), 'set LUDUS_CPU_SDK and put the installed ludus on PATH')
 class InstalledCaptureTests(unittest.TestCase):
     def test_sdk_executor_header_admits_an_authenticated_starter_without_a_gpu(self):
@@ -87,7 +110,8 @@ class InstalledCaptureTests(unittest.TestCase):
             run(cli, 'render-graph', 'new', 'starter', '--template', 'secondary-ray-starter', '--renderer-static',
                 '--output', 'offscreen', '--profiles', 'spirv')
             # Load the SDK's own tools in an isolated interpreter. No imports from the source checkout.
-            run(sys.executable, '-I', '-c', """
+            # Optimized Python drops assert statements, so the script raises explicit errors.
+            run(sys.executable, '-O', '-I', '-c', """
 import os
 from pathlib import Path
 import sys
@@ -97,6 +121,9 @@ sys.path.insert(0, str(tools / 'render_graph'))
 from ludus_tools import render_graph_cpu as cpu, render_graph_executors as executors
 from ludus_tools.render_graph_cpu_run import select_frame
 from ludus_tools.errors import ToolingError
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
 manifest = Path('starter/main.lushader.json')
 options = dict(helper=tools / 'shaders', compiler=Path(sys.argv[2]),
                luslc=sdk / 'bin' / ('luslc.exe' if os.name == 'nt' else 'luslc'))
@@ -111,14 +138,15 @@ stage = cpu.build_cpu_package(manifest, Path('host'), stage_nodes=[node], **opti
 cpu.sign_cpu_package(stage, key_id='test', signing_key=key)
 subset = executors.describe_executor_plan(manifest, view=(32, 24), cpu_package=stage,
     trust_policy={'mode': 'authenticated', 'trusted_keys': {'test': key}}, **options)
-assert [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row] == [node]
-assert cpu.resolve_cpu_generation('host') == Path(generation).resolve()
+admitted = [row['node'] for row in subset['passes'] if row['cpu_artifact'] and 'fused_with' not in row]
+require(admitted == [node], f'stage package admitted {admitted} instead of {node}')
+require(cpu.resolve_cpu_generation('host') == Path(generation).resolve(), 'stage package replaced the CPU frame')
 try:
     select_frame(cpu.verify_cpu_package(stage), 32, 24)
 except ToolingError as error:
-    assert 'rebuild the selected CPU package' in str(error)
+    require('rebuild the selected CPU package' in str(error), f'unexpected rejection: {error}')
 else:
-    raise AssertionError('A partial stage set was accepted as a CPU frame')
+    raise SystemExit('A partial stage set was accepted as a CPU frame')
 """, str(sdk), compiler)
             (root / 'CMakeLists.txt').write_text("""cmake_minimum_required(VERSION 3.29)
 project(ExecutorConsumer LANGUAGES CXX)
@@ -135,14 +163,31 @@ int main()
     using namespace ludus::graphics::renderer;
     GraphEligibility result;
     const GraphEligibilityStatus status = DescribeGraphExecutors(selected_graph::PLAN, {.IsCpuAllowed = true}, result);
-    return status == GraphEligibilityStatus::Ready && result.ExecutorCount == 1 &&
-                   result.Executors[0].IsCpu == true && result.PassCount == selected_graph::PASS_COUNT
-               ? 0
-               : 1;
+    if (status != GraphEligibilityStatus::Ready || result.ExecutorCount != 1 ||
+        result.Executors[0].IsCpu == false || result.PassCount != selected_graph::PASS_COUNT)
+    {
+        return 1;
+    }
+    const GraphOwnerLimits owner{.Generation = 1, .Bytes = 1024 * 1024 * 1024};
+    const GraphScheduleRequest request{.Frame = {1, 1, 1, true}, .DefaultOwner = 0, .Owners = {&owner, 1}};
+    GraphSchedule schedule;
+    GraphPlanFailure failure;
+    if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false ||
+        schedule.Peak.Staging != 0 || schedule.Order.GetSize() != result.PassCount)
+    {
+        return 2;
+    }
+    for (ludus::foundation::usize index = 0; index < result.PassCount; ++index)
+    {
+        if (schedule.Order[index] != index || schedule.Passes[index].Owner != 0)
+        {
+            return 3;
+        }
+    }
+    return 0;
 }
 """, encoding='utf-8')
-            run('cmake', '-G', 'Ninja', '-S', '.', '-B', 'build', f'-DLudus_DIR={sdk / "lib/cmake/Ludus"}',
-                '-DCMAKE_BUILD_TYPE=RelWithDebInfo')
+            run(*_configure_command('.', sdk / 'lib/cmake/Ludus', build='build'))
             run('cmake', '--build', 'build')
             run(str(root / 'build' / ('consumer.exe' if os.name == 'nt' else 'consumer')))
 

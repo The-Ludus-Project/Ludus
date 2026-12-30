@@ -43,7 +43,7 @@ constexpr uint32 UNIFORM_BYTES = 16384;
 #if defined(LUDUS_PLATFORM_MACOS)
 constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::Metal;
 #elif defined(LUDUS_PLATFORM_WINDOWS)
-constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::D3D12;
+constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::Direct3D12;
 #else
 constexpr rhi::Backend NATIVE_BACKEND = rhi::Backend::Vulkan;
 #endif

@@ -837,6 +837,97 @@ TEST_CASE("Fields take the input surface, and hover and pressed take their own s
     }
 }
 
+TEST_CASE("Holding a button changes its fill before the release acts, whatever its role and state",
+          "[editor][style][design-tokens]")
+{
+    const QByteArray previousContrast = qgetenv(HIGH_CONTRAST_VARIABLE);
+    const bool hasPreviousContrast = qEnvironmentVariableIsSet(HIGH_CONTRAST_VARIABLE);
+    const QPalette originalPalette = QApplication::palette();
+    const bool isDark = GENERATE(true, false);
+    const bool isHighContrast = GENERATE(false, true);
+    CAPTURE(isDark, isHighContrast);
+    qputenv(HIGH_CONTRAST_VARIABLE, isHighContrast == true ? QByteArrayLiteral("1") : QByteArrayLiteral("0"));
+    QApplication::setPalette(MakeEditorPalette(originalPalette, isDark, isHighContrast));
+    EditorStyle style;
+    style.Refresh();
+    // Left of the label, inside the edge.
+    constexpr int SAMPLE_X = 5;
+    constexpr QSize BUTTON_SIZE(120, 30);
+    const auto sample = [&style, BUTTON_SIZE](QAbstractButton& inoutButton, bool isHovered, bool isHeld) {
+        inoutButton.setDown(isHeld);
+        QImage image(BUTTON_SIZE, QImage::Format_ARGB32_Premultiplied);
+        image.fill(GetThemeQColour(design::ThemeColour::SurfaceWorkspace));
+        QPainter painter(&image);
+        const auto setPointer = [isHovered](QStyleOption& inoutOption) {
+            inoutOption.state.setFlag(QStyle::State_MouseOver, isHovered);
+            inoutOption.state.setFlag(QStyle::State_HasFocus, false);
+        };
+        if (QPushButton* pushButtonOrNull = qobject_cast<QPushButton*>(&inoutButton); pushButtonOrNull != nullptr)
+        {
+            QStyleOptionButton option;
+            option.initFrom(pushButtonOrNull);
+            option.state.setFlag(QStyle::State_On, pushButtonOrNull->isChecked());
+            option.state.setFlag(QStyle::State_Sunken, pushButtonOrNull->isDown());
+            setPointer(option);
+            style.drawPrimitive(QStyle::PE_PanelButtonCommand, &option, &painter, pushButtonOrNull);
+        }
+        else
+        {
+            QStyleOption option;
+            option.initFrom(&inoutButton);
+            option.state.setFlag(QStyle::State_On, inoutButton.isChecked());
+            option.state.setFlag(QStyle::State_Sunken, inoutButton.isDown());
+            setPointer(option);
+            style.drawPrimitive(QStyle::PE_PanelButtonTool, &option, &painter, &inoutButton);
+        }
+        painter.end();
+        inoutButton.setDown(false);
+        return image.pixelColor(SAMPLE_X, BUTTON_SIZE.height() / 2);
+    };
+    const auto checkHeld = [&sample, BUTTON_SIZE](QAbstractButton& inoutButton, const QString& role, bool isOn) {
+        inoutButton.resize(BUTTON_SIZE);
+        inoutButton.setProperty("visualRole", role);
+        inoutButton.setCheckable(isOn);
+        inoutButton.setChecked(isOn);
+        INFO(inoutButton.metaObject()->className() << " role '" << role.toStdString() << "' on " << isOn);
+        // A pointer is already over the button it presses; the keyboard holds one without hovering it.
+        for (const bool isHovered : {false, true})
+        {
+            CAPTURE(isHovered);
+            CHECK(sample(inoutButton, isHovered, true) != sample(inoutButton, isHovered, false));
+        }
+        inoutButton.setEnabled(false);
+        CHECK(sample(inoutButton, false, true) == sample(inoutButton, false, false));
+        inoutButton.setEnabled(true);
+    };
+    for (const bool isOn : {false, true})
+    {
+        for (const char* role : {"", "primary", "segment", "ghost"})
+        {
+            QPushButton button(QStringLiteral("Label"));
+            checkHeld(button, QString::fromLatin1(role), isOn);
+        }
+        for (const char* role : {"", "toggle"})
+        {
+            QToolButton button;
+            checkHeld(button, QString::fromLatin1(role), isOn);
+        }
+    }
+    QPushButton primary(QStringLiteral("Save"));
+    primary.resize(BUTTON_SIZE);
+    primary.setProperty("visualRole", QStringLiteral("primary"));
+    CHECK(sample(primary, true, true) == GetThemeQColour(design::ThemeColour::AccentPrimaryActive));
+    QApplication::setPalette(originalPalette);
+    if (hasPreviousContrast == true)
+    {
+        qputenv(HIGH_CONTRAST_VARIABLE, previousContrast);
+    }
+    else
+    {
+        qunsetenv(HIGH_CONTRAST_VARIABLE);
+    }
+}
+
 TEST_CASE("Size tokens set icon sizes and the heights of fields, buttons, rows and tab strips",
           "[editor][style][design-tokens]")
 {

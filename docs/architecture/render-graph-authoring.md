@@ -206,9 +206,13 @@ rasterizer nor the graph scheduler.
 instead of evaluating quads. [CPU5](https://github.com/The-Ludus-Project/Ludus/issues/4174) adds
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
-installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
-and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
-exercise that same operation.
+installed SDK. [CPU8](https://github.com/The-Ludus-Project/Ludus/issues/4177) compares unchanged
+raster, starter, UTD, history and binary64 graphs with Metal, Vulkan and Direct3D 12 devices.
+The guide holds the [bounds](../modules/graphics/render-graph-cpu.md#bounds-and-edge-rules),
+[results](../modules/graphics/render-graph-cpu.md#results) and
+[reproducibility limits](../modules/graphics/render-graph-cpu.md#reproducibility).
+[Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176) exercises
+that same operation.
 
 Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
 depth, ray results, history and final outputs. Specify edge masks and error bounds before
@@ -221,9 +225,10 @@ An executor running the same shader cannot replace the independent CPU reference
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
-The SDK can now report eligible executors for each live pass. Placement, transfers,
-scheduling and multi-device frame execution below remain proposed. Existing runs
-still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+The SDK can report eligible executors, preflight explicit placement and track
+versioned copies and execute a serial frame across independent owners.
+Concurrent submission and automatic placement remain proposed. Existing
+single-device entry points still select one executor. The graph, configuration, settings and shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -268,10 +273,175 @@ Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
 with the CPU first when allowed, then devices in request order. A value of
 `GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
 retains all rows so the caller can identify a missing stage, feature or limit.
+`GraphExclusion::Operation` includes a GPU without the clustered deferred profile,
+RGBA16Float rendering, the target's sample count or the optional denoiser when
+the pass needs one. The renderer refuses the same graphs on that GPU.
 `Ready` establishes candidates only. It says nothing about transfer feasibility,
 simultaneous storage, shader pipeline readiness or launch success. Two sessions
 can have the same physical identity. `CompareGraphAdapters` reports unknown
 when identities are unavailable or incomparable.
+
+### Preflight an explicit schedule
+
+Use the same generated header and eligibility result. The following example
+places the entire graph on the first permitted executor. Supply the effective
+limits after other live allocations and a new frame number for each attempt.
+
+```cpp
+const GraphOwnerLimits owner{.Generation = sessionEpoch, .Bytes = availableBytes};
+const GraphScheduleRequest request{
+    .Frame = {frameNumber, sceneRevision, settingsRevision, true},
+    .DefaultOwner = 0,
+    .Owners = {&owner, 1},
+};
+GraphSchedule schedule;
+GraphPlanFailure failure;
+if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false)
+{
+    ReportPlacementError(failure, GetGraphPlanRepair(failure.Error));
+}
+```
+
+For multiple owners supply one `GraphOwnerLimits` per executor and a
+`GraphPin` for each override. Use a full node ID from the selected description,
+or pass `groups={node_id: "lighting", other_id: "lighting"}` to
+`executor_header` and pin `"lighting"` with `IsGroup` set. Fused transforms
+share their producer's group. An explicit export retains its copy on the
+export pass owner. A presentation target must stay on the surface owner.
+Pins, groups and limits are external to the authored graph.
+
+Declare exact transfer masks with `GetGraphFormatBit`, row alignment and a
+host `StagingBytes` limit. Give owners sharing a budget the same `Heap`
+index and provide `Heaps` in bytes. Include any additional per-pass working
+storage in `Scratch` and subtract persistent scene and pipeline allocations
+from available budgets. Serial plans use inclusive lifetimes. With
+`CanOverlap`, admission conservatively reserves every pass's scratch and
+every outstanding copy together. Equal nonzero `Aliases` on one owner may
+share storage only for matching layouts with proven disjoint lifetimes.
+Device storage limits also cap each GPU reservation.
+
+Use `Inputs` for ready import and prior history versions, including the owner
+generation, revision and padded row pitch. Ordered ray `Buffer` slots and
+accumulation keep history on one owner. The separate `StructuredBuffer`
+profile starts with per-job storage. On the first frame set
+`ShouldResetHistory`. For a later reset supply the old committed allocation
+too, so its storage stays charged until publication. The planner freezes the
+view in the selected identity and includes the frame revisions, assignments,
+dependencies, layouts and budgets in `Digest`. Rebuild when they change.
+
+On rejection the previous schedule survives. Look up `failure.Pass`,
+`Predecessor` and `Resource` in the topology, and `Owner` and `Pin` in the
+request, ignoring `GRAPH_ABSENT`. Inspect `Exclusion` for an ineligible pass.
+On success inspect `Order`, each pass's `Waits`, the local bindings in
+`Uses`, the routes in `Copies` and the reserved bytes in `Peak`.
+
+Keep the schedule immutable while `GraphResidency` tracks completion. Call
+`Begin` once and report observed owner completions through `CompletePass`
+and `CompleteTransfer` on the tracking thread. Check `IsReady` before running
+a pass, `CanRelease` before recycling storage and `CanPublish` against the
+current frame before committing. The application owns session epochs and
+must retire an abandoned attempt before reusing storage. These checks do
+not allocate RHI resources, transfer data, run passes or publish a frame.
+
+### Transfer versions between owners
+
+Include `<ludus/graphics/renderer/graph_transfer.hpp>` and use one
+`GraphTransferQueue` on the thread that services the devices. It owns its
+residency tracker. Keep the admitted schedule immutable. For each entry in
+`Copies` that sends or receives a transfer, set the matching
+`GraphTransferBinding` generation and one of the following.
+
+- Supply CPU rows in `Host` with exactly `Bytes` bytes at the scheduled
+  `RowPitch`. Readback clears destination padding.
+- Supply a local `Buffer` of exactly `Bytes` bytes for word-aligned rows.
+  Depth planes, floating-point color and binary64 records move as raw words.
+  Private depth attachments require a producer that exports a buffer.
+- Supply a local single-sample, single-mip RGBA8Unorm 2D `Texture` for
+  `Rgba8`. Initialize the mip before a partial upload. Co-locate uses of
+  opaque resources or provide a transferable representation upstream.
+
+Call `Begin(schedule, bindings)` before submitting any pass. A local plan
+takes an empty view and uses no transfer storage. The queue checks bindings
+against their owners and reserves packed host bytes within `Peak.Staging`.
+Keep destination storage private until publication. The queue splits a row
+wider than a device slot into smaller requests. It never hands an RHI
+ticket or native resource from one device to another.
+
+Between RHI frames, call `Poll` and run passes admitted by `IsReady`.
+After observing a pass completion, call `CompletePass` with the frame,
+owner, generation and next observation ordinal on that owner
+(`GetLastOrdinal(owner) + 1`). Retry `Pending` and service outstanding
+device tickets on `Busy`. `GetProgress` distinguishes completed source
+readback from destination readiness. All readers on a destination share
+one replica. `Ready` covers transfers only. Use `CanRelease` to recycle
+backing and `CanPublish` to check the complete frame.
+
+Inspect `GetReport` for the rejected or blocked copy and the RHI result.
+`LogicalBytes` counts delivered payload once per destination.
+`StagedBytes` counts accepted device requests including both legs of a
+GPU copy and native texture row alignment. A cancellation preserves these
+counters. Call `Cancel` before tearing down devices, discard unpublished
+storage and drain submitted work before reuse. Start a fresh frame after
+loss or cancellation.
+
+### Run a serial frame
+
+Include `<ludus/graphics/renderer/graph_frame.hpp>` and keep a
+`GraphFrameRunner` for each independent history. Use the same selected
+topology and executor plan for the single-owner control and the mixed run.
+Choose the assignments outside the asset. Plan with `CanOverlap = false`
+and a strictly increasing `Frame.Frame` on every admitted attempt.
+
+Supply a `GraphTransferBinding` for **every** scheduled copy, including
+local storage. Reserve private backing for the new exports and history.
+Keep the previous publication alive, and deduct live allocations from
+available memory if they are outside this plan. Pass each committed
+history's `DescribeInput()` to the planner and rebind that exact allocation
+to its `IsPriorHistory` slot. A retired owner returns `IsReady = false`.
+A different view, lost owner or incompatible history needs a fresh plan
+with `ShouldResetHistory`. A reset clears a separate CPU or GPU buffer
+seed before the first pass. The old history remains intact until commit.
+
+Set one `GraphFrameProgram` per original pass ordinal. The runner walks
+`Order`, completes incoming transfers and supplies only the versions
+local to the selected executor. Slots follow the topology's use order,
+with the input before the output of a read/write use.
+
+- A host kernel in `RunOrNull` reads const rows, writes private output rows
+  and joins any workers before returning. Return false to abort.
+- For a storage-buffer dispatch, set `ComputeOrNull` to the admitted shader
+  and `Groups` to the dispatch dimensions. Match slot order to reflection.
+  The runner validates the layout and counts up front, then creates the
+  binding set after uploads finish.
+- For other GPU work, supply `EncodeOrNull` to append a whole operation,
+  including roots, to a fresh RHI ordered graph. The runner compiles and
+  submits it. Supply the owner's surface and logical target extent for
+  either GPU path. Set `ShouldPresentToSurface = false` for intermediate
+  work. Only a final Present encoder can submit to the presentation surface.
+- For a built-in export leave the three implementation fields empty.
+  Assign the export pass to the CPU for a final asynchronous readback.
+
+Call `Begin(schedule, programs, bindings)` on the owner thread. Keep the
+schedule immutable and the borrowed implementations and storage live.
+Between RHI frames call `Poll(currentFrame)` while the status is
+`Pending` or `Draining`. Each poll advances at most one pass. An older
+epoch returns `Stale` without changing the active attempt. Changed
+revisions invalidate the current attempt. Read `GetReport()` for the
+active pass, submission count, device result and transfer bytes.
+
+On `Committed`, `GetPublished()` exposes the new outputs and history
+together. A failed attempt leaves the previous set in place. Check
+`DescribeInput()` before reusing a GPU lease after device loss. To stop
+an attempt call `Cancel()` and keep polling through `Draining` before
+recycling its storage. A submitted presentation cannot be recalled.
+Retry explicitly with a new epoch after re-admission.
+
+The `ludus_graph_frame_device_tests` control uses the same four passes
+for both placements. A depth comparison produces surface IDs, a CPU
+resolve accumulates binary64 increments of 2⁻⁴⁰ or 2⁻³⁹, and a GPU
+dispatch packs the resolved low bits into RGBA8 for CPU export. The test
+compares every raw history and image byte with the CPU-only run, including
+the second accumulated frame, a reset and a resize.
 
 ### Keep the first CPU delivery small
 
@@ -835,7 +1005,9 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 
 #### Publish related projections together
 
-A consumer can require several outputs of one evaluated source. For the
+A consumer can require several outputs of one evaluated source. The
+[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
 [boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
@@ -2161,6 +2333,12 @@ pipeline can cheaply remain resident. Detailed [source findings](renderer-system
 record the departures.
 
 ### Typed shader extension points (proposed)
+
+Today the [triangle query binding](../development/render-graph-authoring.md#bind-triangle-query-providers)
+implements the exclusive traversal case. The [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
+extend this design to project sampling policies and per-representation
+collections. Keep graph dependencies visible to the planner even when the
+compiler inlines a provider.
 
 A graph connection supplies a resource or orders invocations. A shader
 extension point substitutes code **inside** an authored program. Keep these

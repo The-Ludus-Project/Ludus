@@ -88,10 +88,22 @@ enum class EditorIcon : foundation::uint8
     /// Diagonal arrows pointing in: return the viewport to its place among the panels.
     Minimize,
     Search,
+    /// Text lines under a magnifier: the uses of one name.
+    References,
+    /// One box joined to two below it: what depends on a file or asset.
+    UsedBy,
+    /// Binary digits: what a shader compiles to.
+    TargetCode,
+    /// An indented list: the open render graph's passes, stages and includes.
+    ShaderExplorer,
+    /// Books on a shelf: the query providers a pass can bind.
+    AlgorithmLibrary,
+    /// Open padlock: the value may change, and pressing it locks the value.
+    Unlocked,
 };
 
 /// Number of icons in EditorIcon.
-inline constexpr foundation::usize EDITOR_ICON_COUNT = 62;
+inline constexpr foundation::usize EDITOR_ICON_COUNT = 68;
 
 /// Side of the grid every icon is drawn on, in SVG units.
 inline constexpr qreal EDITOR_ICON_GRID = 24.0;

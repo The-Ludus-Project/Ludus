@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/compiler.h>
 
+#include <ludus/gameplay/camera/control.hpp>
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 #include <ludus/gameplay/traversal/walking_controller.h>
 #include <ludus/graphics/renderer/render_graph.hpp>
@@ -10,6 +11,11 @@
 
 namespace ludus::first_person
 {
+inline constexpr gameplay::camera::CameraLookSettings LOOK_SETTINGS{};
+
+/// Resolve the yaw and clamped pitch used for the first Play frame and installed player captures.
+[[nodiscard]] gameplay::camera::CameraControlView ComputeSpawnAim(const PlayerSpawn& spawn) noexcept;
+
 /// The cooked scene's renderer inputs with the Play-only lighting, water and Earth state of one snapshot.
 struct PlayerScene final : cooked_scene::CookedSceneInputs
 {
@@ -51,8 +57,17 @@ struct PlayerScene final : cooked_scene::CookedSceneInputs
     return binding.Objects.IsEmpty() == true ? 0 : GetDoorColliderGroup(binding.Objects[0]);
 }
 
+/// First collider group free for geometry that is not a scene object, such as voxel chunks.
+[[nodiscard]] LUDUS_INLINE foundation::uint32 GetFirstFreeColliderGroup(const PlayableSnapshot& snapshot) noexcept
+{
+    return GetDoorColliderGroup(snapshot.Scene.Objects.GetSize());
+}
+
+/// Cook the snapshot's Static Colliders and place the player at its spawn.
+/// @param additional Further surfaces, such as voxel chunks, borrowed for this call.
 [[nodiscard]] gameplay::traversal::WalkingController::StartStatus
 StartWalking(const PlayableSnapshot& snapshot,
              const PlayerSpawn& spawn,
-             gameplay::traversal::WalkingController& outController) noexcept;
+             gameplay::traversal::WalkingController& outController,
+             foundation::BorrowedView<const gameplay::traversal::StaticColliderInstance> additional = {}) noexcept;
 } // namespace ludus::first_person

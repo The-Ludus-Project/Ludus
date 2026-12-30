@@ -597,6 +597,17 @@ conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
 
+LUSCN v26 adds [finite contours](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+to the planar mask trailer. A zero opening count selects this representation.
+Three little-endian uint32 words give the zero marker, occupancy at infinity
+(1 for a perforated plane or 0 for a finite plate) and the segment count.
+Each of the 1 to 32 segments stores four binary32 coordinates in local metres
+(begin U, begin V, end U, end V). Each loop closes before the next starts.
+The decoder rejects broken chains, zero-length segments, loops shorter than
+three sides and coordinates outside the mask limits before publishing the scene.
+World source retains the editable nodes. Only the evaluated result is cooked.
+Interval masks in the same trailer retain their v25 encoding.
+
 LUSCN v25 admits planar masks (`ANALYTIC_PLANAR_MASK`). After the analytic surface
 records, one 24-byte `PlanarMaskRecord` follows for each mask, in surface order: the
 opening count, the flags for an opening without an end, and two pairs of ends. Ends that

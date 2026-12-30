@@ -2,19 +2,23 @@
 # Editor's preparation tests and hosted Play read prepared content through this one owner
 # (docs/architecture/playable-world-workflow.md#prepare-a-first-person-world-snapshot).
 add_library(ludus_gameplay_playable_world STATIC
-    src/playable_clouds.cpp src/playable_rain.cpp src/playable_snapshot.cpp src/playable_lighting.cpp)
+    src/foliage_stream.cpp src/foliage_frame.cpp
+    src/playable_clouds.cpp src/playable_rain.cpp src/playable_snapshot.cpp src/playable_lighting.cpp
+    src/playable_voxel.cpp)
 add_library(Ludus::GameplayPlayableWorld ALIAS ludus_gameplay_playable_world)
 set_target_properties(ludus_gameplay_playable_world PROPERTIES EXPORT_NAME GameplayPlayableWorld)
 target_sources(ludus_gameplay_playable_world PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include FILES
+    include/ludus/gameplay/playable_world/foliage_stream.h
     include/ludus/gameplay/playable_world/playable_clouds.h
     include/ludus/gameplay/playable_world/playable_lighting.h
     include/ludus/gameplay/playable_world/playable_rain.h
     include/ludus/gameplay/playable_world/playable_resource_keys.h
-    include/ludus/gameplay/playable_world/playable_snapshot.h)
+    include/ludus/gameplay/playable_world/playable_snapshot.h
+    include/ludus/gameplay/playable_world/playable_voxel.h)
 # The decoded snapshot exposes renderer atmosphere and lighting descriptions by value.
 target_link_libraries(ludus_gameplay_playable_world
-    PUBLIC Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather
-           Ludus::GameplayWorld Ludus::SceneFormat Ludus::ContentAmbience "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+    PUBLIC Ludus::GameplayPhysics Ludus::GameplayCamera Ludus::FoundationParsingJson Ludus::Resources Ludus::GameplayWeather
+           Ludus::GameplayWorld Ludus::SceneFormat Ludus::ContentAmbience Ludus::ContentVoxel "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
     PRIVATE Ludus::GraphicsRenderer Ludus::Content)
 ludus_apply_project_defaults(ludus_gameplay_playable_world)
 install(TARGETS ludus_gameplay_playable_world EXPORT LudusTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

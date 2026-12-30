@@ -58,6 +58,8 @@
 #include "internal/viewport_device_description.h"
 #include "internal/viewport_graph_binding.h"
 #include "internal/viewport_graph_capture.h"
+#include "internal/viewport_object_interaction.h"
+#include "internal/viewport_object_overlay.h"
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
@@ -6431,6 +6433,19 @@ TEST_CASE("Selected project World edits reach the delegated graph viewport", "[e
     {
         REQUIRE(world.grab().save(capture) == true);
     }
+    // While a monitor frame is open, the primary graph and other captures must both yield.
+    const uint64 revisionBeforeMonitor = preview->GetPresentedRevision();
+    submitted.clear();
+    source.SetMonitorSubmissionOpen(true);
+    CHECK(source.HasOpenViewportSubmission() == true);
+    source.Orbit(1, 0);
+    workspace.ServicePreview();
+    QTest::qWait(PAUSE_OBSERVATION_MILLISECONDS);
+    CHECK(submitted.count() == 0);
+    source.SetMonitorSubmissionOpen(false);
+    CHECK(source.HasActiveGpuCapture() == false);
+    REQUIRE(waitFor([&]() { return preview->GetPresentedRevision() > revisionBeforeMonitor; }) == true);
+
     world.StopPreview();
     workspace.SetPreviewSource(nullptr);
     rhi::Shutdown();
@@ -8369,6 +8384,125 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
 }
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
+TEST_CASE("Virtual Camera replays the open World without changing its primary viewport",
+          "[editor][render-graph][world-graph][virtual-camera][gpu]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    rhi::Shutdown();
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const std::string_view level = ludus::world_demo::ExampleLevel();
+    const QString path = QFileInfo(WriteBytes(project,
+                                              QStringLiteral("room.world.json"),
+                                              QByteArray(level.data(), static_cast<qsizetype>(level.size()))))
+                             .canonicalFilePath();
+    RendererWorkspace workspace({});
+    WorldWorkspace world;
+    world.UseProjectGraph(workspace);
+    workspace.SetPreviewSource(&world.GetRenderPreview());
+    QObject::connect(&world, &WorldWorkspace::RenderPreviewChanged, &workspace, [&]() {
+        workspace.SetPreviewSource(&world.GetRenderPreview());
+    });
+    workspace.EnableWorldRendering();
+    workspace.SetProject(project.path(), 1);
+    world.SetProject(project.path(), 1);
+    world.resize(1440, 760);
+    world.show();
+    REQUIRE(world.Open(path) == true);
+    world.ResumePreview();
+    PreviewViewport* viewportOrNull = world.findChild<PreviewViewport*>(QStringLiteral("worldViewport"));
+    REQUIRE(viewportOrNull != nullptr);
+    RenderGraphPreview* graphOrNull = workspace.GetPreviewOrNull();
+    REQUIRE(graphOrNull != nullptr);
+    // Shared-device viewports present textures directly and never populate WorldGraphView's CPU image.
+    const auto waitForFrame = [&](uint64 afterRevision) {
+        return QTest::qWaitFor(
+            [&]() {
+                workspace.ServicePreview();
+                if (graphOrNull->GetPresentedRevision() <= afterRevision)
+                {
+                    return false;
+                }
+                if (graphOrNull->HasGpuFrame() == true)
+                {
+                    // A covered window may not get a display tick until the test requests a draw.
+                    QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+                    if (windowOrNull != nullptr)
+                    {
+                        static_cast<void>(windowOrNull->grabWindow());
+                    }
+                    const uint64 serial = graphOrNull->GetDisplayFrames().GetLatestSerial();
+                    return serial != 0 && viewportOrNull->GetPresentedGraphFrameSerial() == serial;
+                }
+                return viewportOrNull->HasRetainedGraphFrame();
+            },
+            TIMEOUT_MILLISECONDS);
+    };
+    REQUIRE(waitForFrame(0) == true);
+    const uint64 beforePerspective = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().SetOrthographic(false);
+    world.GetRenderPreview().Zoom(-5);
+    REQUIRE(waitForFrame(beforePerspective) == true);
+    const QJsonObject navigation = world.GetRenderPreview().Navigation();
+    const bool isInitiallyDirty = world.Dirty();
+    const uint64 revision = world.GetRenderPreview().GetWorldRevision();
+    QAction* replayOrNull = viewportOrNull->findChild<QAction*>(QStringLiteral("viewportVirtualCamera"));
+    REQUIRE(replayOrNull != nullptr);
+    replayOrNull->trigger();
+    QDialog* monitorOrNull = viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay"));
+    REQUIRE(monitorOrNull != nullptr);
+    QLabel* imageOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("virtualCameraImage"));
+    REQUIRE(imageOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([imageOrNull]() { return imageOrNull->pixmap().isNull() == false; },
+                            TIMEOUT_MILLISECONDS) == true);
+    const QImage first = imageOrNull->pixmap().toImage();
+    REQUIRE(QTest::qWaitFor([imageOrNull, &first]() { return imageOrNull->pixmap().toImage() != first; },
+                            TIMEOUT_MILLISECONDS) == true);
+    CHECK(world.GetRenderPreview().Navigation() == navigation);
+    CHECK(world.GetRenderPreview().GetWorldRevision() == revision);
+    CHECK(world.Dirty() == isInitiallyDirty);
+    // Move only the observer back and to one side so the monitor's frustum fits in the World view.
+    const uint64 beforeOrbit = graphOrNull->GetPresentedRevision();
+    world.GetRenderPreview().Orbit(215, 95);
+    world.GetRenderPreview().Zoom(-7);
+    world.GetRenderPreview().Pan(-100, -25);
+    REQUIRE(waitForFrame(beforeOrbit) == true);
+    // This World has no selection, so the camera is the only source of outline segments.
+    const auto countOutlineLines = [&]() {
+        ViewportObjectOverlay overlay;
+        viewportOrNull->GetObjectInteraction().BuildOverlay(viewportOrNull->GetInteractionFrame(), overlay);
+        return overlay.OutlineLinesPixel.GetSize();
+    };
+    if (PreviewViewport::CanPresent() == true)
+    {
+        constexpr usize FRUSTUM_EDGES = 12;
+        REQUIRE(countOutlineLines() == FRUSTUM_EDGES);
+    }
+    const QString captureDirectory = qEnvironmentVariable("LUDUS_EDITOR_VIRTUAL_CAMERA_CAPTURE");
+    if (captureDirectory.isEmpty() == false)
+    {
+        INFO("Use a native display for the World overlay. Qt's offscreen platform disables interaction.");
+        REQUIRE(PreviewViewport::CanPresent() == true);
+        QImage overview;
+        if (graphOrNull->HasGpuFrame() == true)
+        {
+            QQuickWindow* windowOrNull = FindLiveViewportWindowOrNull();
+            REQUIRE(windowOrNull != nullptr);
+            overview = windowOrNull->grabWindow();
+        }
+        else
+        {
+            overview = viewportOrNull->grab().toImage();
+        }
+        REQUIRE(overview.save(QDir(captureDirectory).filePath(QStringLiteral("world.png"))) == true);
+        REQUIRE(monitorOrNull->grab().save(QDir(captureDirectory).filePath(QStringLiteral("camera.png"))) == true);
+    }
+    monitorOrNull->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(countOutlineLines() == 0);
+    CHECK(viewportOrNull->findChild<QDialog*>(QStringLiteral("virtualCameraReplay")) == nullptr);
+}
+
 TEST_CASE("Reference capture window offers the render graph source once the viewport requests its graph",
           "[editor][render-graph][world-graph][reference-capture]")
 {
@@ -11400,7 +11534,7 @@ TEST_CASE("A viewport graph capture decodes its generation's capture profile in 
 }
 
 TEST_CASE("The viewport names the check that turned graph pixels magenta",
-          "[editor][render-graph][render-graph-failures]")
+          "[editor][render-graph][render-graph-failures][graph-failure-text]")
 {
     DeviceFixture device;
     if (device.IsAvailable == false)
@@ -11446,16 +11580,26 @@ TEST_CASE("The viewport names the check that turned graph pixels magenta",
     REQUIRE(preview.Attach(device.Device, device.Surface) == true);
     preview.SetExtraction(extraction);
     REQUIRE(preview.Load(QStringLiteral(LUDUS_EDITOR_POLYGONAL_LIGHT_FIXTURE)) == RenderGraphPreviewLoad::Staged);
+    const auto tickUntil = [&](const auto& isReady, int64 timeout) {
+        QElapsedTimer timer;
+        timer.start();
+        while (isReady() == false && timer.elapsed() < timeout)
+        {
+            preview.Tick();
+            QApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return timer.elapsed();
+    };
+    // A software adapter first compiles the package's ray kernels, for a time that varies several-fold between runs.
+    constexpr int64 FIRST_FRAME_TIMEOUT_MILLISECONDS = LUDUS_EDITOR_REFERENCE_TEST_COLD_TIMEOUT_SECONDS * 1000;
+    const int64 firstFrameMilliseconds =
+        tickUntil([&]() { return preview.GetPresentedGeneration() != 0; }, FIRST_FRAME_TIMEOUT_MILLISECONDS);
     // The preview reads the failure summaries about twice a second, one ray pass at a time.
     constexpr int64 FAILURE_TIMEOUT_MILLISECONDS = 150000;
-    QElapsedTimer timer;
-    timer.start();
-    while (preview.GetFailureText().isEmpty() == true && timer.elapsed() < FAILURE_TIMEOUT_MILLISECONDS)
-    {
-        preview.Tick();
-        QApplication::processEvents();
-        QThread::msleep(1);
-    }
+    const int64 failureMilliseconds =
+        tickUntil([&]() { return preview.GetFailureText().isEmpty() == false; }, FAILURE_TIMEOUT_MILLISECONDS);
+    CAPTURE(firstFrameMilliseconds, failureMilliseconds);
     INFO(preview.GetStatus().toStdString());
     REQUIRE(preview.GetFailureText().isEmpty() == false);
     CHECK(preview.GetFailureText().contains(QStringLiteral("visibility_queries")) == true);

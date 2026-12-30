@@ -56,12 +56,13 @@ enum class ViewportRasterPhase : foundation::uint8
     Failed,    ///< GetError explains why; nothing was captured.
 };
 
-/// One offscreen frame of the World viewport's project graph at a chosen extent and frozen camera.
+/// The World viewport's project graph drawn offscreen at a chosen extent and frozen camera.
 ///
 /// A private RenderGraphPreview on the viewport's device loads the same package, fallback, output
 /// and renderer choice as the live producer, so the image is the current rendering scheme's, not
 /// the built-in raster renderer's. It reads the output back to the CPU and never presents.
-/// A graph that keeps accumulating (a progressive ray-traced graph) is captured after
+/// The capture draws as many frames as the graph's shadow maps need, so no receiver misses a shadow that the
+/// settled viewport shows. A graph that keeps accumulating (a progressive ray-traced graph) is captured after
 /// RASTER_CAPTURE_MAXIMUM_FRAMES frames. Owner (GUI) thread only; Release before the device stops.
 class ViewportRasterCapture final
 {
@@ -88,6 +89,13 @@ public:
     /// ShouldUseConventionalDepth) at the extent Load returned.
     [[nodiscard]] bool
     Begin(const RenderScene& scene, const graphics::renderer::ViewDescription& view, QString& outError);
+    /// Keep the private raster producer attached between frames for a live monitor.
+    /// The owner must Release on device shutdown. Other captures still detach on completion.
+    void EnableContinuousPresentation() noexcept;
+    /// Update only the camera after a completed continuous frame. Reload on World changes.
+    [[nodiscard]] bool AdvanceCamera(const graphics::renderer::ViewDescription& view) noexcept;
+    /// Whether the private graph still owns the device frame between service ticks.
+    [[nodiscard]] bool HasOpenSubmission() const noexcept;
     /// Advance the private producer without waiting; returns the resulting phase.
     ViewportRasterPhase Service() noexcept;
     /// Detach and destroy the private producer, keeping a completed image. Idempotent.
@@ -117,7 +125,8 @@ public:
     {
         return mTexture;
     }
-    /// Frames presented for the captured camera; above one only for accumulating graphs.
+    /// Frames presented for the captured camera; above one for accumulating graphs and for scenes whose shadow maps
+    /// take several frames.
     [[nodiscard]] LUDUS_INLINE foundation::uint32 GetFrameCount() const noexcept
     {
         return mFrameCount;
@@ -140,5 +149,6 @@ private:
     ViewportRasterPhase mPhase = ViewportRasterPhase::Idle;
     bool mWasStillAccumulating = false;
     bool mShouldKeepAntialiasing = false;
+    bool mIsContinuous = false;
 };
 } // namespace ludus::editor

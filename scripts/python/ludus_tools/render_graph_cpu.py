@@ -213,6 +213,9 @@ _FUNCTION_HEAD = re.compile(
 _STRUCT_HEAD = re.compile(r'\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[^{]+)?\{')
 _CONST_DECL = re.compile(
     r'(?:^|[;\n}])\s*(?:static\s+)?const\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);')
+# A scene kernel includes each authored source in its own namespace and calls its functions by qualified name.
+_AUTHORED_CALLBACK = re.compile(r'\bGraphSource[0-9]+::([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+_LINE_DIRECTIVE = re.compile(r'#line ([0-9]+) "([^"]+)"')
 _CONTROL_KEYWORDS = frozenset(('if', 'for', 'while', 'switch', 'else', 'do', 'return', 'struct', 'class', 'namespace', 'cbuffer'))
 _NON_CODE_FILES = ('.json', '.h')
 
@@ -434,6 +437,19 @@ def _collect_global_storage(closure, snapshot):
     return storage
 
 
+def _map_lowered_finding(finding, snapshot):
+    """Name the authored file and line of a finding in Slang that luslc lowered, from its #line directives."""
+    if not finding['source'].endswith('.lusl.slang'):
+        return finding
+    lines = snapshot.files[finding['source']].decode('utf-8').split('\n')
+    for index in range(finding['line'] - 2, -1, -1):
+        directive = _LINE_DIRECTIVE.match(lines[index])
+        if directive is not None:
+            # The directive numbers the line after it.
+            return {**finding, 'source': directive[2], 'line': int(directive[1]) + finding['line'] - index - 2}
+    return finding
+
+
 def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
     """Derive semantic feature requirements by walking only definitions reachable from entry_names."""
     functions, structs, constants = _extract_definitions(closure, snapshot)
@@ -489,9 +505,11 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         for source, line, body in functions[current]:
             check_snippet(source, line, body)
 
-    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated), scan only the
-    # entry file itself for explicit requirement tokens while ignoring comments and strings.
-    if not visited_functions and entry_names:
+    # Fallback: if an entry point wasn't matched syntactically (e.g. macro-generated, or defined by a scene
+    # kernel's generated wrapper), scan only the files that name it for explicit requirement tokens while
+    # ignoring comments and strings.
+    unresolved = [name for name in entry_names if name not in functions]
+    if unresolved:
         for relative in closure:
             if relative.endswith(_NON_CODE_FILES):
                 continue
@@ -502,7 +520,7 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
                 text = _strip_comments_and_strings(raw.decode('utf-8'))
             except UnicodeError:
                 continue
-            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in entry_names):
+            if any(re.search(r'\b' + re.escape(entry) + r'\b', text) for entry in unresolved):
                 reachable_storage.update({name: value for name, value in global_storage.items() if value[2] == relative})
                 for feature, pattern in (
                     ('float64', _FLOAT64_TOKEN),
@@ -535,14 +553,15 @@ def _scan_reachable_requirements(entry_names, closure, snapshot, *, stage):
         'storage_atomics': bool(findings['storage_atomics']),
         'group_atomics': bool(findings['group_atomics']),
         'derivatives': bool(findings['derivatives']),
-        'evidence': {key: value[0] for key, value in findings.items() if value},
+        'evidence': {key: _map_lowered_finding(value[0], snapshot) for key, value in findings.items() if value},
     }
 
 
 def _program_entry_names(program):
     if 'ray_wrapper' in program:
-        names = ['EvaluateGraphRay', 'rgEntry', program['function']]
-        return names
+        # Only the generated wrapper calls the authored callbacks, and it is not part of the captured closure.
+        callbacks = sorted(set(_AUTHORED_CALLBACK.findall(program['ray_wrapper'])))
+        return ['EvaluateGraphRay', 'rgEntry', program['function'], *callbacks]
     if 'forward_wrapper' in program:
         return ['rgEntry', program['function']]
     return [program['function']]
@@ -1393,12 +1412,22 @@ def _cpu_tool_identity(helper, compiler, *, luslc=None, hash_file=build.file_has
     return hashes, paths
 
 
-def _prelude_arguments(prelude, host):
-    """Return slangc arguments that force-include the checked prelude in the downstream C++ compiler."""
-    if host['os'] == 'windows':
-        return ['-Xvisualstudio', f'/FI{prelude}']
-    # Slang passes these options to whichever GCC or Clang driver it selects.
-    return ['-Xgenericcpp', '-include', '-Xgenericcpp', str(prelude)]
+def _include_prelude(code, prelude, *, phased):
+    """Include the checked prelude before Slang's generated C++.
+
+    An include works for every downstream compiler. slangc puts its Visual Studio options after `/link`, where
+    cl.exe does not see them, so `/FI` and `/D` would have no effect.
+    """
+    define = '#define LUDUS_CPU_PHASED\n' if phased else ''
+    return f'{define}#include "{Path(prelude).resolve().as_posix()}"\n{code}'
+
+
+def _downstream_environment(host, *, phased):
+    """Return the environment for slangc, with coroutines enabled for a synchronizing kernel on Windows."""
+    if host['os'] != 'windows' or not phased:
+        return None
+    # slangc fixes /std:c++17 for Visual Studio. cl.exe reads further options from CL, before its command line.
+    return {**os.environ, 'CL': f"/await:strict {os.environ.get('CL', '')}".strip()}
 
 
 def _read_driver_identity(executable):
@@ -1597,10 +1626,11 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
     reflection_path = output_dir / 'reflection.json'
     depfile_path = output_dir / 'stage.d'
 
-    def compile_stage(command):
+    def compile_stage(command, environment=None):
         build.checkpoint(cancel)
         try:
-            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS, check=False)
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=STAGE_TIMEOUT_SECONDS,
+                                       check=False, env=environment)
         except (OSError, subprocess.TimeoutExpired) as error:
             _fail_cpu('Compiler', program['id'], f'CPU shader compilation failed to execute: {error}')
         if completed.returncode != 0:
@@ -1627,24 +1657,21 @@ def _compile_cpu_stage(program, wrapper_source, entry, workgroup_size, closure, 
                      'does not evaluate; use SampleLevel or select a GPU target',
                      location={'source': _program_source_label(program)})
     code, phased = _lower_cpu_group(emitted, entry, workgroup_size, program['id'], host)
-    cpp_path.write_text(_adapt_cpu_range(code, entry, program['id']), encoding='utf-8')
-    flags = _prelude_arguments(prelude, host)
-    if phased:
-        if host['os'] == 'windows':
-            flags += ['-Xvisualstudio', '/std:c++20', '-Xvisualstudio', '/DLUDUS_CPU_PHASED']
-        else:
-            flags += ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-DLUDUS_CPU_PHASED',
-                      '-Xgenericcpp', '-fno-exceptions']
+    code = _include_prelude(_adapt_cpu_range(code, entry, program['id']), prelude, phased=phased)
+    cpp_path.write_text(code, encoding='utf-8')
+    flags = []
+    if phased and host['os'] != 'windows':
+        flags = ['-Xgenericcpp', '-std=c++20', '-Xgenericcpp', '-fno-exceptions']
     compile_stage([str(compiler), '-lang', 'cpp', str(cpp_path), *options, '-pass-through', 'genericcpp',
-                   '-target', host['target_format'], '-o', str(artifact_path), *flags])
+                   '-target', host['target_format'], '-o', str(artifact_path), *flags],
+                  _downstream_environment(host, phased=phased))
     build.require(artifact_path.is_file(), 'Compiler', program['id'], 'CPU compiler produced no artifact library')
     artifact_bytes = artifact_path.stat().st_size
     _require_cpu(artifact_bytes <= host['max_artifact_bytes'], 'Capacity', program['id'],
                  f"CPU artifact size {artifact_bytes} exceeds limit {host['max_artifact_bytes']} bytes")
-    # Without the prelude every index is unchecked. slangc ignores options for a compiler it did not select, so
-    # check the result instead of the command.
+    # Without the prelude every index is unchecked, so check the library that the host C++ compiler produced.
     _require_cpu(CPU_KERNEL_FAILURE_SYMBOL.encode('ascii') in artifact_path.read_bytes(), 'Compiler', program['id'],
-                 'the host C++ compiler ignored the checked kernel prelude; install the C++ compiler that the pinned '
+                 'the kernel library does not export its access check; install the C++ compiler that the pinned '
                  'slangc selects by default (GCC or Clang on macOS and Linux, Visual Studio on Windows)')
     (output_dir / 'wrapper.slang').write_text(wrapper_source, encoding='utf-8')
     return output_dir, artifact_name, reflection_path

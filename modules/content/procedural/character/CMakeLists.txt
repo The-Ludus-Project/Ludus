@@ -7,11 +7,13 @@ add_library(ludus_procedural_character STATIC
     src/human_body_evaluation.cpp
     src/human_body_model.cpp
     src/human_clearance.cpp
+    src/human_dialogue.cpp
     src/human_face.cpp
     src/human_face_evaluation.cpp
     src/human_face_model.cpp
     src/human_family.cpp
     src/human_hair.cpp
+    src/human_hair_choice.cpp
     src/human_hair_fit.cpp
     src/human_hair_model.cpp
     src/human_mesh.cpp
@@ -34,9 +36,11 @@ target_sources(ludus_procedural_character PUBLIC FILE_SET public_headers TYPE HE
         include/ludus/content/procedural/character/aquatic_family.h
         include/ludus/content/procedural/character/human_appearance.h
         include/ludus/content/procedural/character/human_body.h
+        include/ludus/content/procedural/character/human_dialogue.h
         include/ludus/content/procedural/character/human_face.h
         include/ludus/content/procedural/character/human_family.h
         include/ludus/content/procedural/character/human_hair.h
+        include/ludus/content/procedural/character/human_hair_choice.h
         include/ludus/content/procedural/character/human_motion.h
         include/ludus/content/procedural/character/human_population.h
         include/ludus/content/procedural/character/human_rig.h
@@ -51,7 +55,7 @@ install(TARGETS ludus_procedural_character EXPORT LudusTargets
     FILE_SET public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
 if(NOT CMAKE_CROSSCOMPILING)
-    add_executable(ludus_inspect_human src/inspect_human.cpp src/inspect_human_rig.cpp)
+    add_executable(ludus_inspect_human src/inspect_human.cpp src/inspect_human_rig.cpp src/inspect_dialogue.cpp)
     target_link_libraries(ludus_inspect_human PRIVATE Ludus::ProceduralCharacter Ludus::FoundationLogging)
     ludus_apply_project_defaults(ludus_inspect_human)
     # Cooks an appearance and writes the glTF, textures and record that World imports.
@@ -77,6 +81,10 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         COMMAND "${Python3_EXECUTABLE}" -B "${ludus_human_surface_generator}" --check)
     set_tests_properties(ludus_human_surfaces_current PROPERTIES
         LABELS "unit;content;procedural;generated-source" TIMEOUT 120)
+    add_test(NAME ludus_human_dialogue
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/dialogue_preview.py"
+            "$<TARGET_FILE:ludus_inspect_human>" "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human")
+    set_tests_properties(ludus_human_dialogue PROPERTIES LABELS "unit;content;procedural" TIMEOUT 60)
     # The H4 hair library, its parts and strand maps are generated from the H3 surface; stale output fails here.
     set(ludus_human_hair_generator "${PROJECT_SOURCE_DIR}/tests/scenes/characters/neutral-human/generate_hair.py")
     add_custom_target(ludus_generate_human_hair
@@ -94,6 +102,7 @@ if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         tests/human_body_tests.cpp
         tests/human_face_tests.cpp
         tests/human_family_tests.cpp
+        tests/human_hair_choice_tests.cpp
         tests/human_hair_tests.cpp
         tests/human_motion_tests.cpp
         tests/human_population_tests.cpp

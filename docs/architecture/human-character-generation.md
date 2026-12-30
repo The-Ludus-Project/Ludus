@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0–H7 implemented, H8 proposed.** Start with one full-body human family. An artist should
+**H0–H7 implemented, H8 in progress.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -16,7 +16,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
 | Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. [Combine a body and face](#combine-a-body-and-face) with H2a. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. [Choose hair in World](#choose-hair-in-world) for a human that cooks in place. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -404,6 +404,10 @@ and their correctives are added only for the declared pose tests and for
 `TryPoseHumanFace`, which poses a cooked face without publishing anything.
 It first checks that the recipe reproduces the face's positions. A pose
 with every weight zero returns the face's positions SHA-256 exactly.
+
+To animate two saved faces through a turn, [preview authored hesitation](phone-performance-capture.md#preview-authored-hesitation).
+The offline dialogue sampler adds independent lids, gaze, brows and mouth
+controls while keeping the H2 recipes unchanged.
 
 `face.json` (revision 1, 5,521 bytes, SHA-256 `aa3edfa5…80b4c696`) declares
 for the H0 topology:
@@ -1233,6 +1237,46 @@ the candidate's diagnostics beside the edit and label which revision is
 visible. Discard late completions. Publish only a complete ready replacement.
 Cancel restores the accepted draft. Safe repairs may run automatically.
 Changes to authored choices require confirmation and an undoable transaction.
+
+The Editor implements the first part, [choosing hair in World](#choose-hair-in-world).
+[Issue 3517](https://github.com/The-Ludus-Project/Ludus/issues/3517) lists what
+follows: pictures, rerolls and controller input, then body and face controls,
+outfits, skinned motion in Play, and packaging.
+
+#### Choose hair in World
+
+A **Generated Human** is an entity whose component stores a folder, a face, an
+appearance, a hairline and, per region, a style, its fit revision, a dye and a
+lock. The World holds these choices and no cooked geometry. The Editor cooks
+the skin, eyes, mouth and hair when it prepares the view.
+[Place a generated human](../development/editor-workspace.md#place-a-generated-human)
+gives the steps.
+
+The folder holds the libraries that the [export](#fit-hair) reads, with the
+file names of `tests/scenes/characters/neutral-human`. Every path is relative
+to the project.
+
+| Choice | What happens |
+| --- | --- |
+| A style that fits | It applies as one undo step, with the part's current fit revision. |
+| A style another part blocks | The list names the blocking part. Choosing it opens a dialog that offers the cook's repair first. If the blocking part is unlocked, the dialog also offers to change that part. **Cancel** is the default. |
+| A hairline that leaves a style's skin bare | The dialog names the region and offers a style that fits, if the region is unlocked. |
+| **None** | The region is excluded and its lock is cleared. Its dye is kept for the next style. |
+| A dye | Only the hair's definition is cooked again. Its geometry is reused. |
+
+`TryReadHumanHairCatalogue` lists what a library offers, and
+`TryCheckHumanHairRecipe` applies the cook's own rules for names, revisions,
+hairlines and conflicts before anything is fitted. The fit against the face is
+measured during the cook. If it fails there, or a file is missing, the view
+keeps the last human that cooked and Properties shows the reason.
+
+Every drawn part belongs to the entity, so a click on the hair selects the
+person. Each part keeps its own mesh ID for render graphs. The skin, eyes and
+hair use the material models of the [renderer profile](#renderer-profile) and
+hair-card scattering at 90°. The human stands in its rest pose. Play and
+packaged games leave it out and list it among the omitted components.
+
+#### Finish H8
 
 In World, choose a roster member, change proportions, lock the face, reroll
 hair and switch outfits. Exercise keyboard and controller input, invalid

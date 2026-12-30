@@ -1523,6 +1523,25 @@ bool IsNull(TextureHandle handle) noexcept
 {
     return RasterAccess::Owner(handle) == 0;
 }
+RasterStatus GetBufferDescription(DeviceHandle device, BufferHandle handle, BufferDescription& outDescription) noexcept
+{
+    const RasterStatus admission = Admission(device, false);
+    if (admission != RasterStatus::Ready)
+    {
+        return admission;
+    }
+    const Record* recordOrNull = Resolve(handle, RasterKind::Buffer);
+    if (recordOrNull == nullptr)
+    {
+        return RasterStatus::InvalidHandle;
+    }
+    if (recordOrNull->Status != RasterStatus::Ready)
+    {
+        return recordOrNull->Status == RasterStatus::Pending ? RasterStatus::NotReady : recordOrNull->Status;
+    }
+    outDescription = recordOrNull->Buffer;
+    return RasterStatus::Ready;
+}
 RasterStatus GetTextureDescription(DeviceHandle device, TextureHandle handle, TextureDescription& output) noexcept
 {
     const auto admission = Admission(device, false);

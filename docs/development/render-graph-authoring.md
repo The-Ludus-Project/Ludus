@@ -2565,8 +2565,8 @@ edges, and turning them on again restores the same keys. After **Lost** or
 
 Limits:
 
-- Edges are infinite lines on parallel strips. Finite segments and corners are
-  [#4223](https://github.com/The-Ludus-Project/Ludus/issues/4223).
+- The default provider accepts infinite lines on parallel strips. For rectangles,
+  use the [finite provider](#publish-finite-segments-and-corners).
 - A scene surface holds two openings. The Editor gives every opaque interval of a
   larger version 2 construction its own surface, and `Surface` names the one that
   has the edge. A host does the same by filling `WorldScreen::IntervalSourceIds`.
@@ -2580,6 +2580,67 @@ Limits:
 the shader's loads with the packed bytes and traces both sides of every edge.
 They compare edits, motion, failures and repairs with a full extraction.
 The installed fixture is `tests/sdk_consumer/world_elements.cpp`.
+
+### Publish finite segments and corners
+
+A host can expose a plane with a rectangular hole or a plate with clipped
+cuts through two graph inputs. Link `Ludus::WorldBoundaries` and
+`Ludus::WorldDataPublication`. Return `WorldScreenKind::Contours` from
+`ReadScreen` and supply the node table, root, stable surface ID and byte
+budget. The provider evaluates the local construction once per shape
+revision and packs the visibility mask from the same directed segments.
+An empty region contributes no surface. A full plane blocks rays even
+though both arrays have zero rows.
+
+```cpp
+renderer::WorldBoundaryProvider provider(screens, components,
+                                         renderer::WorldBoundaryDomain::FiniteSegment);
+renderer::WorldContourDeclarations pair = provider.MakeContourDeclarations();
+pair[0].Query = selection;
+pair[1].Query = selection;
+pair[0].Layout = edgeLayout;
+pair[1].Layout = cornerLayout;
+pair[0].Elements.MaxElements = maxSegments;
+pair[1].Elements.MaxElements = maxCorners;
+```
+
+Use the [two shader structs](../architecture/rendering-workflows.md#map-two-arrays-on-the-canvas)
+and their reflected layouts for the active target. Keep the provider alive
+through session use. The bounds above apply before filtering. Each layout
+has its own row capacity and active count.
+
+| Operation | What it returns |
+| --- | --- |
+| Enumerate Boundaries, Finite Segment | Ordered endpoints in metres and the direction into the occupied side |
+| Enumerate Corners | Turning vertices, outgoing and reverse-incoming directions and supporting normal |
+| Enumerate Vertices | Every vertex including straight subdivisions, with incident segment and loop indices |
+| Enumerate Boundary Loops | First segment, segment and corner counts, and opening flag |
+
+The last two operations index the original local topology. To follow a
+filtered row use its entity and construction key. Never use a row number
+as an incidence index. Rebind a missing selection after a split or removal.
+Ambiguous repeated provenance fails evaluation. A rigid pose change keeps
+the topology and transforms both projections.
+
+1. Activate the pair in one session. After a ready `Present`, call
+   `provider.PrepareContours(session, consumer, coverage, scene)`. Declare
+   finite sides and corner terms explicitly. An infinite-line consumer is
+   unsupported. Complete coverage rejects filtered rows. Use partial coverage
+   for intentional subsets. Filtering one array preserves the other and
+   the entire visibility mask.
+2. Submit both records and a required `WorldSceneInput::Visibility` at
+   `scene.Revision` to a single publisher. Keep the scene and row owners in
+   the visibility resource. Preparation checks the provider revision and
+   recovers each member's extracted pose with `TryGetElementPose`.
+3. Import both streams from the same ready snapshot. Bind its surfaces and
+   both inputs in one graph update. Keep the previous snapshot during a
+   pending or failed replacement. A frozen view holds its own snapshot.
+
+The installed `world_boundaries` consumer compares raw LUSL loads with
+packed host records and checks both sides of the segments in two views.
+This checks geometry and visibility. It supplies no finite diffraction
+estimator. See [paired publication](../architecture/render-graph-authoring.md#publish-related-projections-together)
+for the revision rules.
 
 ### Publish World Data across frames in flight
 
@@ -7804,7 +7865,7 @@ and every path vertex, and compares raw linear radiance.
 
 ### Read a planar mask in a graph
 
-A **planar mask** is a thin opaque screen with one or two openings. One ordered list
+A **planar mask** is a thin opaque screen. For parallel strips, one ordered list
 of openings decides which points are opaque and where light diffracts, so a graph's
 visibility and its edges cannot disagree
 ([issue 4166](https://github.com/The-Ludus-Project/Ludus/issues/4166)).
@@ -7835,7 +7896,7 @@ Set `MaxBytes` for scratch and result arrays. C++ operands use table indices.
 The [World reader](editor-workspace.md#save-a-planar-construction) resolves the saved
 IDs to those indices. Supply placement on the analytic surface.
 
-Only the root produces a mask. It must leave opaque material and one or two
+Only the root produces a mask. For strips it must leave opaque material and one or two
 openings, including any unbounded ends. Finite boundaries must stay within
 ±1,000,000 local metres and remain strictly ordered in binary32. Over-budget,
 unsupported or collapsed results leave the destination unchanged. Publish
@@ -7855,14 +7916,24 @@ C++ function above still reports capacity when given more than two openings.
 The editable nodes stay in the World. Neither `.luscene.json` v1 nor finite
 mesh apertures change.
 
+**Rectangular cuts.** Pass the construction to `TryBuildContourMask` and put the
+result on one analytic surface. Apply its frame once with `ShapeToWorld`.
+`Mask.SegmentCount` counts directed sides. Use `TryGetContourEdge` with a
+zero-based segment index. Its first endpoint is `PointWorld` and its second
+is `PointWorld + TangentWorld * LengthWorld`. `OpaqueSideWorld` points into
+the material even under mirroring. A finite side owns only its span.
+Rebuild older analytic graphs to enable contour queries.
+
 **In a shader.** `scene_shader.luslh` declares these functions for any ray graph whose
 providers include `Analytic`. `SCENE_PLANAR_MASK_API_VERSION` is their version,
-now 1. A half-plane answers them as a mask with one boundary.
+now 2. A half-plane answers them as a mask with one boundary.
 
 | Function | Purpose |
 | --- | --- |
 | `GetAnalyticSurface(scene, index).Mask`, `IsScenePlanarMaskOpen(mask, x)` | Membership of a local x. A boundary is opaque |
-| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of diffraction edges: zero for a sphere or plane |
+| `IsSceneScreenOpen(mask, positionLocal.xy)` | Membership for both strips and contours. Exact rims are opaque |
+| `GetSceneContourEdge(scene, surfaceIndex, segmentIndex)` | Finite side in World space, indexed up to `Mask.SegmentCount` exclusive |
+| `GetSceneScreenEdgeCount(scene, surfaceIndex)` | Number of unbounded diffraction edges, zero for contours, spheres and planes |
 | `GetSceneScreenEdge(scene, surfaceIndex, edgeIndex)` | One edge: source and boundary identities, a point, the unit tangent and the unit direction into the opaque side |
 | `IsSceneScreenSegmentBlocked(scene, segment, owned)` | Whether an opaque part of any screen crosses a segment. Charges no query |
 | `GetSceneDetectorCellFootprint(detector, cellIndex)` | Centre, half axes and area of a [detector](#measure-a-field-on-a-virtual-detector) cell |
@@ -7888,7 +7959,7 @@ bool isBlocked = IsSceneScreenSegmentBlocked(scene, sourceToEdge, edge) == true 
 
 Leave the same margin out at both ends of a segment and store it in
 `MinDistanceWorld`. The owning screen is skipped only when an end of the segment lies on
-the edge's line within that margin. Every other screen is tested, and naming an edge
+the finite span or unbounded line within that margin. Every other screen is tested, and naming an edge
 never opens the mask to a segment that crosses it. Spheres, planes and meshes do not
 count here. Test them with `TestRayVisibility`.
 
@@ -7896,15 +7967,15 @@ count here. Test them with `TestRayVisibility`.
 
 | Consumer | Support |
 | --- | --- |
-| Saved Worlds and their cells | Yes. A mask is unbounded, so it stays loaded in every cell |
-| Cooked scenes | Yes, from [LUSCN v25](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
+| Saved Worlds and their cells | Yes. Analytic screens stay loaded in every cell |
+| Cooked scenes | Intervals from v25 and contours from [LUSCN v26](../architecture/content-resources.md#typed-source-materials-luscn-v7). A scene without a mask keeps its earlier version and bytes |
 | Ray graphs with the `Analytic` provider | Yes, through interface v2. Graphs built before masks refuse the World and ask for a build |
-| Virtual detector, CPU and GPU | Yes, up to four edges in the scene. The detector itself exists only in the Editor and is not cooked |
+| Virtual detector, CPU and GPU | Up to four unbounded edges. Finite contours report unmodelled geometry. The detector itself exists only in the Editor and is not cooked |
 | Raster passes, CPU reference capture, wave power | No, as for [every analytic surface](#trace-analytic-spheres-and-planes) |
 
 Limits:
 
-- A mask has at most two openings, and its boundaries are parallel.
+- An interval mask has at most two openings. A contour mask has at most 32 directed sides.
 - The screen has no thickness, and the detector treats it as absorbing.
 - Boundary coordinates are at most 10<sup>6</sup> local units.
 
@@ -7918,6 +7989,28 @@ and the field of a double slit with the sum of two Fresnel–Kirchhoff slits. Th
 [shipped double-slit World](../architecture/scene-source-format.md#analytic-diffraction-controls)
 compares four edges with an exact solution of the same model. The
 [coverage ledger](gpu-coverage-ledger.md) records the adapters.
+
+For a detached Linux or macOS test, copy `planar_mask/`, `planar_mask.cpp`,
+`planar_screen_fixture.h` and `rg2/planar_mask/` from `tests/sdk_consumer`,
+preserving their relative paths. From the copy, configure against the
+installed SDK with the matching toolchain and pinned shader tools.
+
+```sh
+cmake -S planar_mask -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_PREFIX_PATH="$LUDUS_PREFIX" \
+  -DLUDUS_SLANG_COMPILER="$LUDUS_SLANG_COMPILER" \
+  -DLUDUS_SPIRV_VALIDATOR="$LUDUS_SPIRV_VALIDATOR"
+cmake --build build
+ctest --test-dir build -V -R '^ludus_sdk_planar_mask$'
+```
+
+After the two slit controls, four sets of 64 rays check the plane, plate,
+reversed plate and plate with a nearer half-plane. The host and shader
+classify the same signed grid, including exact binary32 rims. Compare
+membership, nearest identity, hit distance, facing, decoded hit, visibility
+and endpoint ownership exactly. The fixture compares positions and lengths
+within 2 µm and unit vector components within 0.000002. A capability skip
+leaves the backend unverified.
 
 ### Measure a field on a virtual detector
 
@@ -7954,7 +8047,7 @@ whose providers include `Analytic`:
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
-| `TrySelectDetectorKnife` | Match one three-vector record to a unique half-plane and set its bit in a mask initially zero. Rebuild the mask for every scene. |
+| `TrySelectDetectorKnife` | Match one three-vector record to a unique unbounded edge of a half-plane or planar mask. Start with a zero mask for each scene. An absent, ambiguous or repeated edge fails. See the [mapped slit example](../architecture/rendering-workflows.md#send-the-double-slit-from-csg-to-lusl). |
 | `MeasureSelectedDetectorPoint` | As `MeasureSceneDetectorPoint`, with a final `edgeMask` argument. Bits count boundaries in surface order then local boundary order. All screens still block. |
 | `ApplySceneDetectorResponse` | After a custom point estimate, pass the detector, cell index, sample index within the cell and the sample by `inout` before accumulating. This preserves the calibrated response, including for unresolved cells. |
 | `HasOmittedDetectorEdges(header)` | Whether a measured result left out diffraction terms. The CPU cell and decoded GPU record expose `HasOmittedEdges`. |
@@ -11981,7 +12074,8 @@ clustered lighting resolve. Its three single-sample RGBA16F targets store world
 normal/roughness, linear base color/metallic, and emission/coverage. The resolve
 reconstructs world position from sampled depth and the inverse camera transform,
 then shares the forward renderer's GGX and environment evaluation. The host inverts
-the camera transform about the camera position rather than the world origin: with a
+the camera transform about the camera position rather than the world origin
+(FoundationMath's `TryInverseAboutPoint`, which editor picking also uses): with a
 1 cm near plane, a camera about 100 m or more from the origin makes the world-to-clip
 matrix itself too ill-conditioned for the checked inverse, which used to reject
 preparation (the Sample project's Bistro camera), while the camera-relative matrix
@@ -13159,6 +13253,19 @@ submitted triangles per frame; a single larger face is drawn alone. Undrawn face
 as unoccluded, and `RenderGraphReport::PendingMeshLightShadowFaces` counts the faces
 still to draw. A face draws every triangle of each mesh its frustum and its caster's
 range reach, so a scene of large meshes completes its faces over many frames.
+
+A host that shows or captures a still scene must keep calling `Render` while
+`RenderGraph::HasPendingShadowMaps()` is true. Otherwise some lights stay unshadowed.
+The query covers the directional and sky visibility maps as well as the cube faces. It
+turns false when every map is drawn, and also after a frame that draws no missing map:
+a map with more draws than one frame allows never fits, so more frames would not help.
+`PendingMeshLightShadowFaces` then stays above zero. The World viewport, its raster
+captures and the browser viewport follow this rule and stop drawing afterwards, so a
+still viewport can show shadows filling in over its first frames. A graph paused for
+debugging draws one frame per step. The player renders continuously and needs no check.
+
+![A cube under 48 lights in a still viewport and a one-frame capture. Without the rule both miss part of the shadow; with it both show the same complete shadow.](../assets/renderer/shadow-completion.png)
+
 Camera-only updates reuse the atlas, and masked materials cast through their
 alpha-tested shadow pipeline. The atlas takes the resolve's material base-colour
 slot, which the resolve never samples; the caster table follows the culling grid,

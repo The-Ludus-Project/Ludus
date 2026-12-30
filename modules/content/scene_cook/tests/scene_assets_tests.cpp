@@ -127,14 +127,19 @@ void CheckGolden(const std::map<std::string, GoldenRecord>& goldens, const std::
 }
 
 /// Every regular file below root, as capture.py's tree() listed them.
-std::map<std::string, std::string> ReadTree(const std::filesystem::path& root)
+std::map<std::string, std::string> ReadTree(const std::filesystem::path& root, bool shouldIgnoreCache = false)
 {
     std::map<std::string, std::string> files;
     for (const std::filesystem::directory_entry& entry : std::filesystem::recursive_directory_iterator(root))
     {
         if (entry.is_regular_file())
         {
-            files.emplace(entry.path().lexically_relative(root).generic_string(), ReadWhole(entry.path()));
+            const std::string relative = entry.path().lexically_relative(root).generic_string();
+            if (shouldIgnoreCache == true && (relative == ".cache" || relative.starts_with(".cache/")))
+            {
+                continue;
+            }
+            files.emplace(relative, ReadWhole(entry.path()));
         }
     }
     return files;
@@ -451,7 +456,7 @@ TEST_CASE("Scene asset pipeline is byte-identical to the Python goldens", "[scen
         expectedProject += name.starts_with("project/") ? 1 : 0;
         expectedRelease += name.starts_with("release/") ? 1 : 0;
     }
-    const std::map<std::string, std::string> project = ReadTree(golden.Project);
+    const std::map<std::string, std::string> project = ReadTree(golden.Project, true);
     const std::map<std::string, std::string> releaseFiles = ReadTree(release);
     CHECK(project.size() == expectedProject);
     CHECK(releaseFiles.size() == expectedRelease);
@@ -1639,7 +1644,8 @@ TEST_CASE("Editor import keeps the creator credit a glTF embeds", "[scene_assets
         const std::string author = "\"author\":\"" + std::string(expected.Author) + "\"";
         usize recordCount = 0;
         usize manifestCount = 0;
-        const std::map<std::string, std::string> files = ReadTree(project);
+        // The import cache keeps its own copy of both; it is never packaged.
+        const std::map<std::string, std::string> files = ReadTree(project, true);
         for (const std::pair<const std::string, std::string>& file : files)
         {
             recordCount += file.second == expected.Record ? 1 : 0;

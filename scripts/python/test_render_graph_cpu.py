@@ -405,6 +405,27 @@ class CpuReflectionTests(unittest.TestCase):
                 self.assertEqual(requirements['storage_atomics'], has_storage_atomics)
                 self.assertEqual(requirements['group_atomics'], has_group_atomics)
 
+    def test_scene_callbacks_are_scanned_through_the_generated_wrapper(self):
+        # Only the wrapper, which is not a captured source, calls an authored scene callback.
+        callback = ('float3 Measure(uint index)\n{\n    return float3(float(double(index) * 0.5));\n}\n'
+                    'float3 Unused(uint index)\n{\n    InterlockedAdd(counters[0], 1);\n    return 0;\n}\n')
+        wrapper = 'switch (program) { case 0: return GraphSource0::Measure(index); }'
+        entries = cpu._program_entry_names({'ray_wrapper': wrapper, 'function': 'rgEntry'})
+        self.assertIn('Measure', entries)
+        self.assertNotIn('Unused', entries)
+        files = {
+            'main_shaders/measure.lusl.slang':
+                f'uint LudusHelper()\n{{\n    return 0;\n}}\n#line 41 "main_shaders/measure.lusl"\n{callback}',
+            # The kernel file names the wrapper's own function, so its tokens still count.
+            '_ludus_ray/renderer.slang': 'RWStructuredBuffer<uint> counters;\n// EvaluateGraphRay\n',
+        }
+        snapshot = type('Snapshot', (), {'files': {name: text.encode() for name, text in files.items()}})()
+        requirements = cpu._scan_reachable_requirements(entries, list(files), snapshot, stage='compute')
+        self.assertTrue(requirements['float64'])
+        self.assertFalse(requirements['storage_atomics'])
+        self.assertEqual({'source': 'main_shaders/measure.lusl', 'line': 43, 'symbol': 'double'},
+                         requirements['evidence']['float64'])
+
 
 class CpuArtifactBuildTests(unittest.TestCase):
     def setUp(self):
@@ -519,6 +540,24 @@ class CpuArtifactBuildTests(unittest.TestCase):
         self.assertEqual(raster['requirements']['TextureExtent'], 96)
         self.assertFalse(present['requirements']['IsFloat64Required'])
         self.assertEqual(self.compile_calls, [])
+
+    def test_executor_raster_targets_keep_their_format_and_samples(self):
+        prepare = build.prepare_sources
+        for changes, is_hdr, samples in (({}, False, 1), ({'format': 'RGBA16Float'}, True, 1),
+                                         ({'samples': 4}, False, 4)):
+            def prepare_target(*arguments, **options):
+                prepared = prepare(*arguments, **options)
+                resources = prepared[7][0]['resources'].values()
+                next(item for item in resources if item['type'] == 'ColorTexture').update(changes)
+                return prepared
+
+            with self.subTest(changes=changes), patch.object(build, 'prepare_sources', side_effect=prepare_target):
+                description = executors.describe_executor_plan(self.manifest, helper=self.helper, view=(96, 64))
+                requirements = description['passes'][0]['requirements']
+                self.assertEqual((requirements['IsHdrTargetRequired'], requirements['SampleCount']), (is_hdr, samples))
+                self.assertEqual(requirements['CanRunOnCpu'], samples == 1)
+                self.assertFalse(requirements['IsDeferredRequired'])
+                self.assertFalse(requirements['IsDenoisingRequired'])
 
     def test_build_separates_portable_plan_and_caches_deterministically(self):
         first = self._run_build()
@@ -1392,6 +1431,24 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         generation = Path(report['package'])
         return generation, json.loads((generation / 'plan.json').read_text(encoding='utf-8'))
 
+    def test_executor_requires_the_deferred_profile_of_the_default_graph(self):
+        if self.luslc is None:
+            self.skipTest('luslc is not available locally')
+        source = ROOT / 'modules/graphics/renderer/render_graphs/default'
+        package = self.root / 'default'
+        shutil.copytree(source, package)
+        manifest = package / 'main.lushader.json'
+        manifest.write_text((package / 'main.lushader.json.in').read_text(encoding='utf-8').replace(
+            '@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal"]'), encoding='utf-8')
+        description = executors.describe_executor_plan(manifest, helper=self.helper, compiler=self.slangc,
+                                                       luslc=self.luslc, view=(64, 48))
+        rows = {row['node']: row for row in description['passes']}
+        # Tone mapping and the filter run inside the draw, so they need the same device.
+        for node in ('Main/raster/draw', 'Main/tonemap', 'Main/antialias'):
+            self.assertTrue(rows[node]['requirements']['IsDeferredRequired'])
+        self.assertFalse(rows['Main/output']['requirements']['IsDeferredRequired'])
+        self.assertIn('.IsDeferredRequired = true', executors.executor_header(description))
+
     def test_executor_inventory_keeps_native_queries_local_to_the_visibility_consumer(self):
         if self.luslc is None:
             self.skipTest('luslc not available locally')
@@ -1410,6 +1467,14 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         self.assertFalse(trace['requirements']['CanRunOnCpu'])
         self.assertEqual(tone['fused_with'], trace['node'])
         self.assertEqual(tone['requirements'], trace['requirements'])
+        header = executors.executor_header(description, groups={tone['node']: 'lighting'})
+        self.assertEqual(header.count('{"lighting", 8}'), 2)
+        self.assertIn('GraphStorage::Depth32Float', header)
+        self.assertIn('GraphTopology TOPOLOGY', header)
+        with self.assertRaisesRegex(ToolingError, 'fused passes'):
+            executors.executor_header(description, groups={tone['node']: 'tone', trace['node']: 'lighting'})
+        with self.assertRaisesRegex(ToolingError, 'live pass'):
+            executors.executor_header(description, groups={'stale': 'lighting'})
         self.assertEqual(export['operation'], 'BuiltIn')
         self.assertIn(raster['node'], description['plan']['passes'][1]['dependencies'])
 
@@ -1449,6 +1514,27 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
                 (written,), (read,) = rays['cases']['buffers'], rays['resolve']['buffers']
                 self.assertEqual(written['resource'], read['resource'])
                 self.assertEqual(written['output_version'], read['input_version'])
+
+    def test_binary64_scene_graph_is_rejected_by_a_host_without_it(self):
+        if self.luslc is None:
+            self.skipTest('luslc not available locally')
+        source = self.root / 'optical_path'
+        shutil.copytree(SDK_FIXTURES / 'optical_path', source)
+        manifest = source / 'main.lushader.json'
+        # The WGSL profile has no binary64 either. The CPU build must not depend on it.
+        manifest.write_text((source / 'main.lushader.json.in').read_text(encoding='utf-8')
+                            .replace('@RG2_TEST_PROFILES@', '["wgsl"]'), encoding='utf-8')
+        with patch.object(cpu, '_compile_cpu_stage') as compile_stage, self.assertRaises(ToolingError) as caught:
+            cpu.build_cpu_package(manifest, self.root / 'optical_path-out', helper=self.helper, compiler=self.slangc,
+                                  luslc=self.luslc, host=cpu.host_profile(float64=False))
+        compile_stage.assert_not_called()
+        self.assertEqual('RenderGraphCpuAdmission', caught.exception.code)
+        for diagnostic in caught.exception.diagnostics:
+            self.assertEqual('float64', diagnostic['missing_requirement'])
+            self.assertEqual('main_shaders/optical_path.lusl', diagnostic['source'])
+            self.assertIn('binary64', diagnostic['repair'])
+        self.assertEqual(['OpticalPath/measure', 'OpticalPath/display'],
+                         [diagnostic['node'] for diagnostic in caught.exception.diagnostics])
 
     def test_scene_record_accessors_come_from_reflection(self):
         # The editor's placeholder accessors load zeros and store nothing, so a kernel that kept them would build and
@@ -1547,6 +1633,22 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         cpu.sign_cpu_package(generation, key_id='ci', signing_key=TEST_SIGNING_KEY)
         admitted = cpu.admit_cpu_package(generation, host=self.host, trust_policy=policy)
         self.assertTrue(admitted['requirements']['float64'])
+
+
+class DownstreamCommandTests(unittest.TestCase):
+    def test_prelude_comes_before_the_generated_code_without_compiler_options(self):
+        prelude = Path(tempfile.gettempdir()) / 'a directory' / cpu.KERNEL_PRELUDE_NAME
+        include = f'#include "{prelude.resolve().as_posix()}"\n'
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=False), include + 'int kernel;\n')
+        self.assertEqual(cpu._include_prelude('int kernel;\n', prelude, phased=True),
+                         '#define LUDUS_CPU_PHASED\n' + include + 'int kernel;\n')
+
+    def test_windows_enables_coroutines_through_the_compiler_environment(self):
+        # slangc fixes /std:c++17 and gives cl.exe no other option before /link.
+        with patch.dict(cpu.os.environ, {'CL': '/W3'}):
+            self.assertEqual(cpu._downstream_environment({'os': 'windows'}, phased=True)['CL'], '/await:strict /W3')
+        self.assertIsNone(cpu._downstream_environment({'os': 'windows'}, phased=False))
+        self.assertIsNone(cpu._downstream_environment({'os': 'linux'}, phased=True))
 
 
 if __name__ == '__main__':
