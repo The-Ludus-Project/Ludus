@@ -62,7 +62,7 @@ struct EditedGrid final
     }
 
     /// Prepare the touched chunks of a patch whose cells are in Grid.
-    VoxelChunkMeshUpdate Prepare(const VoxelEditPatch& patch) const
+    [[nodiscard]] VoxelChunkMeshUpdate Prepare(const VoxelEditPatch& patch) const
     {
         Array<VoxelChunkCoordinate> touched;
         REQUIRE(GetTouchedVoxelChunks(Grid, patch, touched).IsSuccess() == true);
