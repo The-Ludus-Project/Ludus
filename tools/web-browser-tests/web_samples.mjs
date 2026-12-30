@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile, mkdir, writeFile} from 'node:fs/promises';
-import {resolve, sep} from 'node:path';
+import {extname, resolve, sep} from 'node:path';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
 
@@ -11,13 +11,14 @@ const output = resolve(process.argv[3] || '../../out/web-sample-qa');
 const samples = process.argv.slice(4);
 if (!samples.length) samples.push('cornell-box', 'live-edit-game', 'scripted-game');
 await mkdir(output, {recursive: true});
+const contentTypes = {'.wasm': 'application/wasm', '.js': 'text/javascript', '.css': 'text/css'};
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
   const file = resolve(root, '.' + (pathname.endsWith('/') ? pathname + 'index.html' : pathname));
   if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
   try {
     const bytes = await readFile(file);
-    const type = file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
+    const type = contentTypes[extname(file)] || 'text/html';
     response.writeHead(200, {'Content-Type': type}).end(bytes);
   } catch { response.writeHead(404).end(); }
 });
@@ -36,6 +37,59 @@ async function shot(page, name) {
   const offset = (Math.floor(png.height / 2) * png.width + Math.floor(png.width / 2)) * 4;
   return {png, pixel: [...png.data.slice(offset, offset + 3)]};
 }
+const layoutSizes = [[320, 568], [375, 667], [640, 720], [1000, 760]];
+
+// The shipped-build notice can wrap independently of the controls inside the player.
+async function checkEditorDialog(sample) {
+  const page = await browser.newPage();
+  // Exercise the packaged shell and its real Play handler without starting Qt or the game.
+  for (const asset of ['ludus_editor.js', 'qtloader.js', 'game.js']) {
+    await page.route('**/' + asset, route => route.abort());
+  }
+  await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
+  const dialog = page.locator('#web-player');
+  assert.equal(await dialog.isVisible(), false, 'The player should be hidden until Play');
+  await page.evaluate(id => globalThis.ludusPlaySample(id), sample);
+  const player = page.frameLocator('#web-player-frame');
+  const canvas = player.locator('#canvas');
+  await canvas.waitFor();
+  await dialog.getByRole('button', {name: 'Stop and close'}).waitFor();
+  await dialog.locator('#web-player-title').waitFor();
+  await dialog.locator('p').waitFor();
+  if (sample !== 'cornell-box') await player.locator('#pause').evaluate(button => { button.hidden = false; });
+  for (const [width, height] of layoutSizes) {
+    await page.setViewportSize({width, height});
+    for (const fontSize of ['', '20px']) {
+      await page.evaluate(size => document.body.style.fontSize = size, fontSize);
+      const label = `${sample} dialog at ${width}x${height}, ${fontSize || 'default'} text`;
+      const layout = await dialog.evaluate(element => {
+        const bounds = element.getBoundingClientRect();
+        const frame = element.querySelector('iframe').getBoundingClientRect();
+        const notice = element.querySelector('p').getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          fits: bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight,
+          overflow: Math.max(element.scrollWidth - element.clientWidth, element.scrollHeight - element.clientHeight),
+          belowNotice: frame.top >= notice.bottom,
+          spare: bounds.bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom) - frame.bottom,
+          frameHeight: frame.height,
+        };
+      });
+      assert.ok(layout.fits, label + ' leaves the viewport');
+      assert.equal(layout.overflow, 0, label + ' needs scrolling');
+      assert.ok(layout.belowNotice && Math.abs(layout.spare) <= 1, label + ' must fill the space below the notice');
+      const box = await canvas.boundingBox();
+      assert.ok(box && box.height >= layout.frameHeight / 2 && box.y + box.height <= height, label + ' hides the canvas');
+    }
+  }
+  await canvas.focus();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state: 'hidden'});
+  await page.waitForFunction(() => document.getElementById('web-player-frame').src === 'about:blank');
+  await page.close();
+  console.log('PASS', sample, 'editor dialog');
+}
+
 // The whole canvas stays on the page when the controls and instructions wrap in a narrow window.
 async function checkLayout(sample) {
   const page = await browser.newPage();
@@ -43,7 +97,7 @@ async function checkLayout(sample) {
   await page.route('**/game.js', route => route.abort());
   await page.goto(`http://127.0.0.1:${server.address().port}/players/${sample}/index.html`, {waitUntil: 'load', timeout: 60000});
   await page.evaluate(() => { document.getElementById('pause').hidden = false; });
-  for (const [width, height] of [[320, 568], [375, 667], [640, 720], [1000, 760]]) {
+  for (const [width, height] of layoutSizes) {
     await page.setViewportSize({width, height});
     const layout = await page.evaluate(() => ({
       hidden: document.documentElement.scrollHeight - innerHeight,
@@ -57,6 +111,7 @@ async function checkLayout(sample) {
 }
 try {
   for (const sample of samples) await checkLayout(sample);
+  for (const sample of samples) await checkEditorDialog(sample);
   for (const sample of samples) for (const backend of ['auto', 'webgl']) {
     // Cornell's direct-light shader is deliberately expensive. Keep software
     // GPU qualification bounded while still checking the actual lit scene.

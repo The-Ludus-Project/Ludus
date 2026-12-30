@@ -313,11 +313,15 @@ main { position: relative; flex: 1; min-height: 0; }
 #loading button { padding: 9px 18px; margin: 8px auto; background: var(--ludus-accent-primary); color: var(--ludus-accent-on-primary); border: 0; border-radius: var(--ludus-radius-control); cursor: pointer; }
 footer { padding: 7px 18px; font-size: 12px; }
 @media (max-width: 640px) { header { flex-wrap: wrap; gap: 8px; } header strong { order: -1; width: 100%; } aside { font-size: 12px; } }
-dialog#web-player { width: min(1100px, 94vw); height: 90vh; max-width: 96vw; max-height: 96vh; padding: 12px; color: var(--ludus-text-primary); background: var(--ludus-surface-panel); border: 1px solid var(--ludus-border-control); }
+/* Thanks to Cathy Dutton, “Designing for the Unexpected”, A List Apart, “Intrinsic layouts”.
+   https://alistapart.com/article/designing-for-the-unexpected/
+   Let the heading and notice set their own heights before sizing the embedded player. */
+dialog#web-player { box-sizing: border-box; width: min(1100px, 94vw); height: 90vh; max-width: 96vw; max-height: 96vh; padding: 12px; color: var(--ludus-text-primary); background: var(--ludus-surface-panel); border: 1px solid var(--ludus-border-control); }
+dialog#web-player[open] { display: flex; flex-direction: column; }
 dialog#web-player::backdrop { background: #000a; }
-.player-heading { display: flex; justify-content: space-between; align-items: center; }
+.player-heading { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
 #web-player p { margin: 8px 0; }
-#web-player-frame { display: block; width: 100%; height: calc(100% - 80px); border: 0; }
+#web-player-frame { display: block; width: 100%; flex: 1 1 0; min-height: 0; border: 0; }
 
 .ludus-render-graph-image {
   object-fit: contain;
