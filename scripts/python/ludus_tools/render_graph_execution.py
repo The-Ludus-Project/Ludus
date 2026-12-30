@@ -17,6 +17,7 @@ from . import render_graph_build as build
 from . import render_graph_ray as ray
 from . import render_graph_forward as forward
 from . import render_graph_domains as domains
+from . import render_graph_operation_plan as operation_plan
 from . import render_graph_buffers as buffers
 from . import render_graph_quality as quality
 from . import render_graph_settings as settings
@@ -1655,6 +1656,9 @@ def encode_resource_names(contents, *, runtime_identity=""):
     # What each pass serves per scene role, and the Scene that supplies it, for tools that explain participation.
     services = [{'operation': operation['id'], 'roles': operation['scene_service']}
                 for operation in plan['passes'] if 'scene_service' in operation]
+    inventory = operation_plan.for_execution(contents, build)
+    if inventory:
+        document['operation_inventory'] = inventory
     if contents.get('external_inputs'):
         document['external_inputs'] = [
             {'name': row['resource'], 'type': plan['resources'][row['resource']]['shader_struct']['type'],
@@ -1690,7 +1694,7 @@ def encode_resource_names(contents, *, runtime_identity=""):
 
 
 def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
-                  runtime_profile=None):
+                  runtime_profile=None, available_capabilities=None):
     contents = _runtime_contents(path, configuration, dropped_exports, runtime_profile=runtime_profile)
     build.require(not contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'diagnostic ray path capture builds are never cooked into runtime packages')
@@ -1699,6 +1703,8 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
     build.require(not is_raster_fallback or all(operation['kind'] != 'RayTracing'
                   for operation in runtime_operations(contents['plan'])),
                   'Configuration', configuration, 'A browser raster fallback cannot contain a compute or ray pass.')
+    if available_capabilities is not None:
+        operation_plan.for_execution(contents, build, available_capabilities)
     data = encode_runtime_package(contents)
     destination = Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1715,19 +1721,22 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
 
 
 def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
-                 runtime_profile=None):
+                 runtime_profile=None, available_capabilities=None):
     """Write a runtime-loadable generation for atomic activation (RG3).
 
     By default, contains the same plan records, uniform tables, stage artifacts and
     interface identity as emit_runtime's header. runtime_profile selects one player
     target before deriving its uniform tables and interface identity.
     The destination is replaced atomically only after full package
-    verification. dropped_exports names diagnostic exports a shipping cook removes with
+    verification. When supplied, available_capabilities checks scoped operation requirements
+    against an explicit device inventory before publication. Actual device admission still
+    runs at activation. dropped_exports names diagnostic exports a shipping cook removes with
     every pass that only they need (render_graph_strip).
     """
     try:
         return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback,
-                             dropped_exports=dropped_exports, runtime_profile=runtime_profile)
+                             dropped_exports=dropped_exports, runtime_profile=runtime_profile,
+                             available_capabilities=available_capabilities)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

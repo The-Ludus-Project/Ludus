@@ -2,6 +2,7 @@
 #include "../external_inputs/consumer.h"
 
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/graphics/renderer/analytic_surface.hpp>
 
 #include <bit>
 #include <string_view>
@@ -11,6 +12,30 @@ namespace
 using namespace external_inputs;
 constexpr int SKIPPED = 77;
 constexpr float32 ABSOLUTE_TOLERANCE = 2e-6F;
+
+bool CheckGenerationReuse(Consumer& inoutView) noexcept
+{
+    const uint64 generation = inoutView.Activation.GetReport().ActiveGeneration;
+    inoutView.View.CameraPosition.X += 1;
+    if (inoutView.Draw(2) == false || inoutView.Activation.GetReport().ActiveGeneration != generation)
+    {
+        return false;
+    }
+    renderer::AnalyticSurface surface;
+    surface.SourceId = 1;
+    surface.Kind = renderer::AnalyticSurfaceKind::Sphere;
+    renderer::SceneShaderInputs scene;
+    scene.AnalyticSurfaces = {&surface, 1};
+    inoutView.SceneOrNull = &scene;
+    ++inoutView.ContentRevision;
+    constexpr uint64 POPULATED_REVISION = 3;
+    const bool hasDrawn = inoutView.Draw(POPULATED_REVISION);
+    inoutView.SceneOrNull = nullptr;
+    ++inoutView.ContentRevision;
+    return hasDrawn == true && inoutView.Activation.GetReport().ActiveGeneration == generation &&
+           inoutView.Draw(POPULATED_REVISION + 1) == true &&
+           inoutView.Activation.GetReport().ActiveGeneration == generation;
+}
 
 bool CheckProposal(Consumer& inoutView, std::string_view path, bool isCosine) noexcept
 {
@@ -41,7 +66,7 @@ bool CheckProposal(Consumer& inoutView, std::string_view path, bool isCosine) no
         maximumError = math::Max(maximumError, math::Abs(sum.Z - density));
     }
     LUDUS_LOG_INFO(LOG_INPUTS, "{} samples, maximum absolute error {} for {}", PIXEL_COUNT, maximumError, path);
-    return maximumError <= ABSOLUTE_TOLERANCE;
+    return maximumError <= ABSOLUTE_TOLERANCE && CheckGenerationReuse(inoutView) == true;
 }
 
 int RunProposals(std::string_view uniform, std::string_view cosine) noexcept

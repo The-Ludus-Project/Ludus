@@ -576,7 +576,7 @@ adding the linear base-color multiplier in the v7 material extension (see
 The Editor uploads surface maps as `Rgba8Unorm`, passes mesh tangents to
 `CreateMesh` and the maps to `LitMaterialDescription::SurfaceMap`, `NormalScale`
 and `EmissionMap` in Lit and the debug views; area-light proxies of
-texture-modulated emitters use the emission map's mean. Composed Worlds are
+texture-modulated emitters use the emission map averaged over the emitting surface. Composed Worlds are
 version 7 when source material extensions are present; authored schema meshes
 carry absent tangents.
 

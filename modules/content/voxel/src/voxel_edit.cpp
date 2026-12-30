@@ -1,6 +1,7 @@
 #include <ludus/content/voxel/voxel_edit.h>
 
 #include <ludus/foundation/containers/sort.hpp>
+#include <ludus/foundation/math/scalar.hpp>
 
 #include "internal/voxel_detail.h"
 
@@ -138,9 +139,34 @@ void DeduplicateSortedChunks(foundation::Array<VoxelChunkCoordinate>& inoutChunk
     return VoxelResult{};
 }
 
+/// Check that every cell of one chunk inside a grid of valid layout is empty or names a palette entry.
+[[nodiscard]] VoxelResult ValidateChunkCells(const VoxelGrid& grid, const VoxelChunkCoordinate& chunk) noexcept
+{
+    constexpr uint32 EDGE = voxel_format::CHUNK_EDGE_CELLS;
+    const usize paletteCount = grid.Palette.GetSize();
+    const uint32 endX = foundation::math::Min((chunk.X + 1) * EDGE, grid.SizeX);
+    const uint32 endY = foundation::math::Min((chunk.Y + 1) * EDGE, grid.SizeY);
+    const uint32 endZ = foundation::math::Min((chunk.Z + 1) * EDGE, grid.SizeZ);
+    for (uint32 z = chunk.Z * EDGE; z < endZ; ++z)
+    {
+        for (uint32 y = chunk.Y * EDGE; y < endY; ++y)
+        {
+            for (uint32 x = chunk.X * EDGE; x < endX; ++x)
+            {
+                const usize cellIndex = GetVoxelCellIndex(grid, x, y, z);
+                if (grid.Cells[cellIndex] > paletteCount)
+                {
+                    return detail::MakeFailure(VoxelStatus::OutOfRange, "cells", VOXEL_UNKNOWN_OFFSET, cellIndex);
+                }
+            }
+        }
+    }
+    return VoxelResult{};
+}
+
 [[nodiscard]] VoxelResult TryApplyPatch(VoxelGrid& inoutGrid, const VoxelEditPatch& patch, bool isUndo) noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(inoutGrid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(inoutGrid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -178,7 +204,7 @@ void SwapChunkMesh(VoxelChunkMesh& inoutDestination, VoxelChunkMesh& inoutSource
 VoxelResult
 InspectVoxelCell(const VoxelGrid& grid, const VoxelCellCoordinate& cell, VoxelCellInspection& outInspection) noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(grid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(grid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -188,6 +214,13 @@ InspectVoxelCell(const VoxelGrid& grid, const VoxelCellCoordinate& cell, VoxelCe
         return detail::MakeFailure(VoxelStatus::OutOfRange, "cell");
     }
     const uint16 material = GetVoxelCell(grid, cell.X, cell.Y, cell.Z);
+    if (material > grid.Palette.GetSize())
+    {
+        return detail::MakeFailure(VoxelStatus::OutOfRange,
+                                   "cells",
+                                   VOXEL_UNKNOWN_OFFSET,
+                                   GetVoxelCellIndex(grid, cell.X, cell.Y, cell.Z));
+    }
     VoxelCellInspection inspection;
     inspection.Cell = cell;
     inspection.Block = VoxelBlockCoordinate
@@ -217,7 +250,7 @@ VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
                                   const VoxelCellBox& box,
                                   foundation::Array<VoxelChunkCoordinate>& outChunks) noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(grid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(grid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -340,7 +373,7 @@ VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
                                   const VoxelEditPatch& patch,
                                   foundation::Array<VoxelChunkCoordinate>& outChunks) noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(grid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(grid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -368,7 +401,7 @@ VoxelResult GetTouchedVoxelChunks(const VoxelGrid& grid,
 
 VoxelResult TryApplyVoxelEdit(VoxelGrid& inoutGrid, const VoxelEditRequest& request, VoxelEditPatch& outPatch) noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(inoutGrid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(inoutGrid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -398,7 +431,12 @@ VoxelResult TryApplyVoxelEdit(VoxelGrid& inoutGrid, const VoxelEditRequest& requ
         {
             for (uint32 x = request.Box.Minimum.X; x <= request.Box.Maximum.X; ++x)
             {
-                const uint16 previous = inoutGrid.Cells[GetVoxelCellIndex(inoutGrid, x, y, z)];
+                const usize cellIndex = GetVoxelCellIndex(inoutGrid, x, y, z);
+                const uint16 previous = inoutGrid.Cells[cellIndex];
+                if (previous > inoutGrid.Palette.GetSize())
+                {
+                    return detail::MakeFailure(VoxelStatus::OutOfRange, "cells", VOXEL_UNKNOWN_OFFSET, cellIndex);
+                }
                 uint16 updated = previous;
                 switch (request.Operation)
                 {
@@ -585,7 +623,7 @@ VoxelResult VoxelChunkMeshCache::TryPrepareUpdate(const VoxelGrid& grid,
                                                   foundation::BorrowedView<const VoxelChunkCoordinate> chunks,
                                                   VoxelChunkMeshUpdate& outUpdate) const noexcept
 {
-    const VoxelResult gridValidation = ValidateVoxelGrid(grid);
+    const VoxelResult gridValidation = detail::ValidateGridLayout(grid);
     if (gridValidation.IsSuccess() == false)
     {
         return gridValidation;
@@ -606,6 +644,11 @@ VoxelResult VoxelChunkMeshCache::TryPrepareUpdate(const VoxelGrid& grid,
         if (chunk.X >= counts.X || chunk.Y >= counts.Y || chunk.Z >= counts.Z)
         {
             return detail::MakeFailure(VoxelStatus::OutOfRange, "chunk", VOXEL_UNKNOWN_OFFSET, index);
+        }
+        const VoxelResult cellValidation = ValidateChunkCells(grid, chunk);
+        if (cellValidation.IsSuccess() == false)
+        {
+            return cellValidation;
         }
         const VoxelResult built = TryBuildVoxelChunkMesh(grid, chunk, update.Meshes[index]);
         if (built.IsSuccess() == false)

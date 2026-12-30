@@ -154,7 +154,11 @@ def percentile(values, fraction):
 
 def summarize(edits):
     rows = {}
-    for key in ("rebuildMilliseconds", "editToCollisionMilliseconds", "drawGeometryMilliseconds"):
+    # Collision and drawing publish in turn, so their sum is the whole edit.
+    edits = [{**row, "wholeEditMilliseconds": row["editToCollisionMilliseconds"] + row["drawGeometryMilliseconds"]}
+             for row in edits]
+    for key in ("rebuildMilliseconds", "editToCollisionMilliseconds", "drawGeometryMilliseconds",
+                "wholeEditMilliseconds"):
         values = [row[key] for row in edits]
         rows[key] = dict(median=percentile(values, 0.5), p95=percentile(values, 0.95), maximum=max(values))
     return dict(edits=len(edits), rebuiltMeshes=max(row["rebuiltMeshes"] for row in edits),
