@@ -1915,10 +1915,11 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # (88% of 180 s) in batch 45442382423.
         set(graph_configuration_timeout 300)
     endif()
-    if(APPLE AND LUDUS_ENABLE_ASAN)
+    if((APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND LUDUS_ENABLE_ASAN)
         # With four Editor shards the slowest took 428 s on hosted macOS (batch 51922793372) and passed
-        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. Halve the
-        # cases per shard and keep declaration order.
+        # 600 s on a slower runner (batch 51879492022): its second half alone took 455 s. On Linux it
+        # took 542 s and 572 s (batches 52566244722 and 52637780392). Halve the cases per shard and
+        # keep declaration order.
         set(editor_shard_count 8)
     endif()
     if(WIN32 AND LUDUS_ENABLE_ASAN)
