@@ -3,12 +3,15 @@
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <QVector>
 
 namespace ludus::editor
 {
+struct RenderGraphDeviceProfile;
+
 /// How much of a graph a template creates.
 enum class RenderGraphTemplateKind : foundation::uint8
 {
@@ -52,6 +55,13 @@ struct RenderGraphTemplate final
 [[nodiscard]] QString GetRenderGraphTemplateCategoryLabel(const QString& category);
 /// Display name of a requirement identity, such as "Native ray tracing"; empty for unknown identities.
 [[nodiscard]] QString GetRenderGraphTemplateRequirementLabel(const QString& requirement);
+
+/// Preview limits shared by New Render Graph and Quick Add. An unprobed GPU makes no capability claim.
+[[nodiscard]] QHash<QString, QString> GetUnavailableTemplateRequirements(const RenderGraphDeviceProfile& profile,
+                                                                         const QString& denoiserWarning);
+/// First unavailable requirement in catalog order, or empty if none is known to be missing.
+[[nodiscard]] QString GetTemplateRequirementWarning(const RenderGraphTemplate& entry,
+                                                    const QHash<QString, QString>& messages);
 
 /// Ordered catalog of built-in render graph templates: complete graphs, snippets and node types.
 /// The editor's New Graph dialog, Apply Configuration Template dialog, Add Node controls and

@@ -1701,6 +1701,7 @@ void RenderGraphCanvas::SetDeviceProfile(const RenderGraphDeviceProfile& profile
 {
     mDeviceProfile = profile;
     refreshFeedback();
+    Q_EMIT DeviceProfileChanged();
 }
 
 void RenderGraphCanvas::SetScriptNotes(const QMap<QString, RenderGraphScriptNote>& notes)

@@ -14031,8 +14031,13 @@ compatibility is never inferred from those labels.
 
 In the native editor, open your game project and choose **File → New Render Graph...**.
 (Without any graph, the Render Graph document already shows the
-[engine default](#start-customizing-the-renderer).) Enter a graph name and
-choose **Create**. The editor creates `graphs/<name>/` inside the selected game
+[engine default](#start-customizing-the-renderer).) Choose a **Template**.
+Below its description, **Needs** lists any special preview requirements.
+If the current device lacks a requirement, the dialog explains where you can
+preview the graph. You can still choose **Create** to work on it for another
+device.
+
+Enter a graph name and choose **Create**. The editor creates `graphs/<name>/` inside the selected game
 project, including `main.lurender.json`, the reusable `rasterize.lurender.json`,
 `main.lushader.json` and editable `main_shaders/*.slang` functions, then opens the
 graph on the canvas. The Raster starter copies the same canonical package used by

@@ -997,6 +997,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_script_sources.h src/render_script_sources.cpp
     src/internal/render_script_worker.h src/render_script_worker.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
+    src/internal/new_render_graph_dialog.h src/new_render_graph_dialog.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
     src/internal/render_graph_quick_add_graphs.h src/render_graph_quick_add_graphs.cpp
@@ -3229,7 +3230,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Authoring uses the real workspace/document without requiring a viewport device.
     add_executable(ludus_render_graph_configuration_tests
         tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_scene_domains_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
-        tests/render_graph_availability_tests.cpp
+        tests/render_graph_availability_tests.cpp tests/new_render_graph_dialog_tests.cpp
         tests/render_graph_focused_wire_study_tests.cpp
         tests/render_graph_wire_replacement_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
