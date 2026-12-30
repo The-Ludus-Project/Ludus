@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0–H5 implemented, H6–H8 proposed.** Start with one full-body human family. An artist should
+**H0–H7 implemented, H8 in progress.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -16,7 +16,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
 | Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. [Combine a body and face](#combine-a-body-and-face) with H2a. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. [Choose hair in World](#choose-hair-in-world) for a human that cooks in place. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -353,6 +353,10 @@ the accepted body.
 
 ### H2 Facial identity
 
+The proposed [performance rig](phone-performance-capture.md#transfer-and-edit-motion)
+extends the expression controls beyond the H2 test poses. Its first trial
+checks an authored reaction on two identities before fitting phone footage.
+
 Author neutral face targets for eye spacing, cheek volume, nose, lips and
 jaw, with optional left and right residuals. Keep a constrained transition
 band at the neck. Combine body and head changes once in the shared space.
@@ -400,6 +404,10 @@ and their correctives are added only for the declared pose tests and for
 `TryPoseHumanFace`, which poses a cooked face without publishing anything.
 It first checks that the recipe reproduces the face's positions. A pose
 with every weight zero returns the face's positions SHA-256 exactly.
+
+To animate two saved faces through a turn, [preview authored hesitation](phone-performance-capture.md#preview-authored-hesitation).
+The offline dialogue sampler adds independent lids, gaze, brows and mouth
+controls while keeping the H2 recipes unchanged.
 
 `face.json` (revision 1, 5,521 bytes, SHA-256 `aa3edfa5…80b4c696`) declares
 for the H0 topology:
@@ -1085,17 +1093,82 @@ held-out evidence for the rig.
 
 ### H6 Wardrobe
 
-Consume the [wardrobe rules](procedural-content-generation.md#clothing-and-garment-construction).
-Pass the measured surface, anchors, rig revision and coverage regions to
-the fitter. Choose a validated size and layer combination, bind the garment
-and attach an accessory to a named socket. Use the unmasked body to test
-clearance before applying visibility masks.
+Use `<ludus/content/procedural/character/human_wardrobe.h>` from
+`Ludus::ProceduralCharacter`. The [shared assembly](procedural-content-generation.md#clothing-and-garment-construction)
+resolves part, slot, socket and material IDs. The human fitter adds a
+shell for each garment and one rigid accessory. It qualifies the supplied
+static poses. Live cloth and interpolation between poses are outside this check.
 
-Fit two outfits on both builds in neutral, reach and seated poses. Record
-penetration depth, seam error and accessory drift. Exercise the
-[failed jacket edit](#worked-edit), undo it and compare saved IDs and
-assignments with a native consumer. A successful static fit makes no claim
-about cloth dynamics.
+1. Cook an H5 rig and evaluate the poses with Animation. Use the full mesh.
+   Pin the library to the rig name, revision and family triangle digest.
+   Rebuild P3 socket placements with `TryGetHumanSocketFrame` after a body edit.
+2. Give each garment part a unique layer in its outfit. List its panels by
+   canonical body triangle ID. An anchor shared across panels defines a seam.
+   Each size sets a shoulder breadth ceiling and outward ease in metres.
+   The smallest fitting ceiling wins unless the slot has a size lock.
+   A shell uses its source vertex's skin influences and the full mesh palette.
+   Leave its P3 local offset at identity. The rigid part instead composes its
+   offset with the named H5 socket in joint space.
+3. Call `TryFitHumanWardrobe` with a P3 cache, the last accepted outfit and
+   one to 32 evaluated component poses. On success, use `HiddenFaces` for
+   visibility. On failure, keep the accepted body and outfit together.
+   Inspect `HumanFitReport` for the part, slot, failed measurement and limit.
+   Size alternatives are breadth-compatible IDs. Qualify the chosen repair
+   against all poses before accepting it.
+4. Keep the original recipe, locks and dyes together for undo. For a dye
+   change, pass the accepted fit back in. A matching `FitKey` preserves the
+   geometry buffers and measurements. Save the build and library identities,
+   selections and P3 bindings. Refit on reopen and compare the IDs.
+
+#### Two outfits across two builds
+
+The native consumer in `tests/sdk_consumer/human_wardrobe` runs in the
+source tree and against the installed SDK. Run the two phases locally
+from the source root after configuring a native test build.
+
+```sh
+cmake --build out/build/macos-clang-development --target ludus_human_wardrobe_replay
+ctest --test-dir out/build/macos-clang-development -R ludus_human_wardrobe --output-on-failure -V
+```
+
+The fixture uses revision 1 of the neutral-adult family, rig, reach and
+seated clips and the wardrobe library. The choices are explicit and use
+no random seed. Trail (31) uses a vest (11). Winter (32) adds the jacket
+(12). Both put part 13 on `left-grip` (104). The Small and Large ceilings
+are 395 and 460 mm. Vest ease is 6 or 7 mm and jacket ease is 15 or 17 mm.
+The panels cover 50 body faces for Trail and 98 for Winter.
+
+![Twelve unmasked fits with the vest in teal, the outer jacket in red and the left grip accessory origin in gold.](../assets/characters/human-wardrobe-fit.png)
+
+Compare the arm openings at full reach and the jacket hem above the bent
+hips. This CPU projection uses the posed triangles with the entire body
+visible. The dot marks the attachment origin. The rows show rest, reach
+at one second and seated at one second.
+
+The fitter samples signed distance to the unmasked skin at each garment
+vertex, edge midpoint and face centre. It checks the outward separation
+at shared layer anchors and tests triangle crossings between samples.
+The minimum gap is 1 mm for both checks. The seam limit is 0.5 mm.
+Drift measures the joint anchor against the skinned centroid after removing
+the authored offsets. The H5 limit is 20 mm.
+
+| Build and shoulder breadth | Size | Minimum body gap, both outfits | Minimum Winter layer gap | Largest drift |
+| --- | --- | ---: | ---: | ---: |
+| Held-out, 391.0225 mm | Small (21) | 5.573 mm | 8.774 mm | 0.000134 mm |
+| Neutral, 400 mm | Large (22) | 6.253 mm | 9.744 mm | 0.000067 mm |
+
+These macOS arm64 Development measurements use Clang 23.1.3. All twelve
+cases had zero sampled penetration and seam separation. Extending the
+jacket to the hip fails seated clearance. Closing an arm opening introduces
+penetration. Separating the panels by 2 mm fails the seam check.
+
+For the [locked jacket edit](#worked-edit), the consumer starts with Small
+locked on slot 2. Changing to the neutral build exceeds that size by 5 mm.
+The diagnostic offers Large. The consumer unlocks the slot, refits, undoes
+both changes together, replays the repair and dyes the jacket teal (41).
+A second process reorders the catalog and size rows, reconstructs the outfit
+and compares the size IDs, fit key and entire P3 binary. The consumer also
+checks rejection of a corrupted record.
 
 ### H7 Populations and aging
 
@@ -1164,6 +1237,46 @@ the candidate's diagnostics beside the edit and label which revision is
 visible. Discard late completions. Publish only a complete ready replacement.
 Cancel restores the accepted draft. Safe repairs may run automatically.
 Changes to authored choices require confirmation and an undoable transaction.
+
+The Editor implements the first part, [choosing hair in World](#choose-hair-in-world).
+[Issue 3517](https://github.com/The-Ludus-Project/Ludus/issues/3517) lists what
+follows: pictures, rerolls and controller input, then body and face controls,
+outfits, skinned motion in Play, and packaging.
+
+#### Choose hair in World
+
+A **Generated Human** is an entity whose component stores a folder, a face, an
+appearance, a hairline and, per region, a style, its fit revision, a dye and a
+lock. The World holds these choices and no cooked geometry. The Editor cooks
+the skin, eyes, mouth and hair when it prepares the view.
+[Place a generated human](../development/editor-workspace.md#place-a-generated-human)
+gives the steps.
+
+The folder holds the libraries that the [export](#fit-hair) reads, with the
+file names of `tests/scenes/characters/neutral-human`. Every path is relative
+to the project.
+
+| Choice | What happens |
+| --- | --- |
+| A style that fits | It applies as one undo step, with the part's current fit revision. |
+| A style another part blocks | The list names the blocking part. Choosing it opens a dialog that offers the cook's repair first. If the blocking part is unlocked, the dialog also offers to change that part. **Cancel** is the default. |
+| A hairline that leaves a style's skin bare | The dialog names the region and offers a style that fits, if the region is unlocked. |
+| **None** | The region is excluded and its lock is cleared. Its dye is kept for the next style. |
+| A dye | Only the hair's definition is cooked again. Its geometry is reused. |
+
+`TryReadHumanHairCatalogue` lists what a library offers, and
+`TryCheckHumanHairRecipe` applies the cook's own rules for names, revisions,
+hairlines and conflicts before anything is fitted. The fit against the face is
+measured during the cook. If it fails there, or a file is missing, the view
+keeps the last human that cooked and Properties shows the reason.
+
+Every drawn part belongs to the entity, so a click on the hair selects the
+person. Each part keeps its own mesh ID for render graphs. The skin, eyes and
+hair use the material models of the [renderer profile](#renderer-profile) and
+hair-card scattering at 90°. The human stands in its rest pose. Play and
+packaged games leave it out and list it among the omitted components.
+
+#### Finish H8
 
 In World, choose a roster member, change proportions, lock the face, reroll
 hair and switch outfits. Exercise keyboard and controller input, invalid

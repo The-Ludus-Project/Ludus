@@ -8,11 +8,13 @@
 
 #include <ludus/graphics/rhi/rhi.h>
 
-#include "lifecycle.h"
+#include <ludus/runtime/lifecycle/runner.h>
+
 #include "simulation.h"
 
 namespace ludus::smoke
 {
+namespace lifecycle = runtime::lifecycle;
 enum class State : foundation::uint8
 {
     Stopped,

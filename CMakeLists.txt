@@ -96,6 +96,7 @@ option(LUDUS_BUILD_NETWORK_QUALIFICATION "Build the N5 browser interoperability 
 option(LUDUS_BUILD_WEB_AUDIO "Build the isolated shared-memory browser audio package" OFF)
 option(LUDUS_BUILD_WEB_PROBES "Build browser feasibility probes" ON)
 option(LUDUS_BUILD_WEB_EDGE_PARITY "Build the browser edge record parity probe, which needs the host shader tools" OFF)
+option(LUDUS_BUILD_WEB_REFERENCE_PARITY "Build the RT1 browser parity probe with the host shader tools" OFF)
 include(EngineInitOptions)
 include(EngineEditorOptions)
 if(LUDUS_BUILD_BEHAVIOR)
@@ -498,6 +499,13 @@ add_subdirectory(modules/physics/rigid)
 # GameplayCameraPhysics adapts PhysicsCollision read views to camera collision queries (native and web).
 add_subdirectory(modules/gameplay/camera/physics)
 add_subdirectory(modules/foundation/time)
+option(LUDUS_PHYSICS_WORKLOAD_PROBES "Instrument private P5 comparisons in a dedicated SDK build" OFF)
+if(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    foreach(target IN ITEMS ludus_physics_collision ludus_physics_rigid)
+        target_compile_definitions(${target} PRIVATE LUDUS_PHYSICS_WORKLOAD_PROBES)
+        target_link_libraries(${target} PRIVATE Ludus::FoundationTime)
+    endforeach()
+endif()
 if(LUDUS_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(apps/mobile)
 endif()
@@ -527,6 +535,9 @@ add_subdirectory(third_party/miniaudio)
 # miniaudio dependency; it does not depend on Platform/RHI/Input/Text. It builds
 # for both native and web targets (same production renderer; design section 1).
 add_subdirectory(modules/audio)
+if(NOT EMSCRIPTEN)
+    add_subdirectory(modules/audio/midi)
+endif()
 add_subdirectory(third_party/yyjson)
 add_subdirectory(modules/foundation/parsing)
 add_subdirectory(modules/tooling/shader_compiler)
@@ -626,11 +637,19 @@ add_subdirectory(modules/content/procedural/climate)
 add_subdirectory(modules/gameplay/wildlife)
 # Ambience zones generated from biome weights and terrain water (WB10); native and web.
 add_subdirectory(modules/content/procedural/ambience)
+# Shared socket assembly, wardrobe binding resolution and chassis validation (P3); Core and Math.
+add_subdirectory(modules/content/procedural/spatial)
+# Cooked regional plan contract and its planner-free runtime reader (P5); native and web.
+add_subdirectory(modules/content/plan_format)
+add_subdirectory(modules/content/region_tiles)
 # Modular assembly stages on the procedural executor (P1); Foundation-only, native and web.
 add_subdirectory(modules/content/procedural/architecture)
 # Stored-block PNG encoder shared by the human exporter and sequence capture.
 add_subdirectory(modules/content/png)
 add_subdirectory(modules/content/procedural/character)
+add_subdirectory(modules/content/garment_format)
+add_subdirectory(modules/content/procedural/garment)
+add_subdirectory(modules/physics/garment)
 # Persistent procedural generation cache store on Content's file adapter (P1).
 add_subdirectory(modules/content/procedural/storage)
 # Scene cooker (pbrt-reference-v1). The library builds for every target; its
@@ -656,6 +675,7 @@ add_subdirectory(modules/runtime/resources)
 # so it is available to both native and browser configures; the native GameHost
 # runtime library and the loader live under the native branch below.
 add_subdirectory(modules/runtime/game_api)
+add_subdirectory(modules/runtime/lifecycle)
 add_subdirectory(modules/runtime/property_binding)
 add_subdirectory(modules/runtime/render_variables)
 add_subdirectory(modules/runtime/render_callbacks)
@@ -683,6 +703,7 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-rhi-probe)
         add_subdirectory(tools/web-frame-probe)
         add_subdirectory(tools/web-platform-probe)
+        add_subdirectory(tools/ui-scroll-trials EXCLUDE_FROM_ALL)
         add_subdirectory(tools/web-foundation-probe)
         add_subdirectory(tools/web-math-probe)
         add_subdirectory(tools/web-localization-probe)
@@ -692,8 +713,12 @@ if(EMSCRIPTEN)
         add_subdirectory(tools/web-voxel-probe)
         add_subdirectory(tools/web-catch2)
         add_subdirectory(tools/web-render-variables-probe)
+        add_subdirectory(tools/web-region-probe)
         if(LUDUS_BUILD_WEB_EDGE_PARITY)
             add_subdirectory(tools/web-edge-parity-probe)
+        endif()
+        if(LUDUS_BUILD_WEB_REFERENCE_PARITY)
+            add_subdirectory(tools/web-reference-parity-probe)
         endif()
         add_subdirectory(tools/web-observability-probe)
     endif()
@@ -774,12 +799,13 @@ add_subdirectory(apps/device_player)
 
 # Skeletal animation A5 (#1181): the playable character, also installed as a standalone SDK sample.
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST AND
-        (LUDUS_BUILD_EDITOR OR (LUDUS_SLANG_COMPILER AND (LUDUS_BUILD_SMOKE_APP OR LUDUS_BUILD_TESTS))))
+        (LUDUS_BUILD_EDITOR OR LUDUS_BUILD_TESTS OR (LUDUS_SLANG_COMPILER AND LUDUS_BUILD_SMOKE_APP)))
     add_subdirectory(examples/character-demo)
 endif()
 if(NOT EMSCRIPTEN AND NOT LUDUS_MOBILE_HOST)
     set(character_demo_install "${CMAKE_INSTALL_DATADIR}/Ludus/examples/character-demo")
     install(FILES examples/character-demo/CMakeLists.txt examples/character-demo/CMakePresets.json
+        examples/character-demo/profile_skinning.py
         DESTINATION "${character_demo_install}")
     install(DIRECTORY examples/character-demo/src examples/character-demo/shaders
         DESTINATION "${character_demo_install}")
@@ -885,10 +911,12 @@ write_basic_package_version_file(
 # Public exported components (one per installed Ludus:: module target).
 foreach(_component
     FoundationBase FoundationMemory FoundationHash FoundationIdentity FoundationStrings FoundationContainers FoundationThreading FoundationFilesystem FoundationParsing FoundationParsingJson FoundationMath FoundationGeometry FoundationTime FoundationLogging ShaderCompilerClient ShaderLanguage
-    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent)
+    FoundationProfiling FoundationThreadingProfiling FoundationReflection FoundationSerialization FoundationConfig FoundationConfigJson RuntimeConfiguration GamePropertyBinding NetworkCore NetworkReplication Input Audio Content ContentIdentity WorldRestore ProceduralCore ProceduralSpatial ProceduralEnvironment ProceduralBiome ProceduralClimate ProceduralAmbience ProceduralArchitecture ProceduralCharacter GarmentFormat ProceduralGarment PhysicsGarment ProceduralStorage SceneFormat GeometryFormat GeometryContent RenderGraphFormat RenderGraphCpu PhysicalCameraSource SceneSource SequenceFormat StringDictionaryFormat StringDictionary StringDictionaryWriter SpriteFormat SpriteAtlas SpriteAtlasWriter FoliageFormat FoliagePages TerrainFormat ContentTerrain GameplayTerrain GameplayPhysics WorldBudget WorldCellFormat WorldCells WeatherFormat ContentWeather GameplayWeather ContentAmbience GameplayAmbience GameplayWildlife VoxelFormat ContentVoxel AudioContent Resources GameplayWorld GameplayCamera GameplayTraversal GameplaySequencer Animation AnimationFormat AnimationCook GameApi RenderVariables RenderCallbacks RenderScriptStaging WorldData PhysicsFluid PhysicsCollision PhysicsRigid GameplayCameraPhysics Ui UiAuthoring Localization LocalizationContent PlanFormat RegionTiles)
     ludus_sdk_register_component(${_component})
     ludus_sdk_register_feature(${_component})
 endforeach()
+ludus_sdk_register_component(FoliageCook)
+ludus_sdk_register_feature(FoliageCook)
 # Audio configuration and the engine schema catalog (configuration C4), kept
 # apart from the shared list above.
 foreach(_component AudioConfiguration RuntimeConfigurationSchemas)
@@ -907,7 +935,7 @@ if(LUDUS_BUILD_UNICODE)
     ludus_sdk_register_dependency(ICU4C "78.3" "Unicode-3.0" bundled)
 endif()
 if(NOT EMSCRIPTEN)
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
+    foreach(_component Midi Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -918,7 +946,7 @@ if(NOT EMSCRIPTEN)
         ludus_sdk_register_feature(ShaderDevelopment)
     endif()
 else()
-    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
+    foreach(_component Platform PlatformEntropy PlatformPacing GraphicsRhi WorldDataPublication WorldPreparation WorldBoundaries GraphicsRenderer GameplayPlayableWorld GraphicsTerrain GraphicsText GraphicsSprites UiRender UiText)
         ludus_sdk_register_component(${_component})
         ludus_sdk_register_feature(${_component})
     endforeach()
@@ -981,7 +1009,7 @@ if(NOT APPLE AND NOT WIN32)
     endif()
 endif()
 ludus_sdk_register_dependency(yyjson "0.10.0" "MIT" bundled)
-ludus_sdk_register_dependency(miniaudio "0.11.23" "MIT-0" bundled)
+ludus_sdk_register_dependency(miniaudio "0.11.26" "MIT-0" bundled)
 ludus_sdk_register_dependency(stb_image "2.30" "MIT-or-Unlicense" bundled)
 ludus_sdk_register_dependency(MikkTSpace "3e895b49d05ea07e4c2133156cfa94369e19e409" "Zlib" bundled)
 ludus_sdk_register_dependency(xxHash "0.8.3" "BSD-2-Clause" bundled)
@@ -1062,11 +1090,14 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_quality.py
     scripts/python/ludus_tools/render_graph_diagnostics.py
     scripts/python/ludus_tools/render_graph_build.py scripts/python/ludus_tools/render_graph_build_inventory.py
+    scripts/python/ludus_tools/render_graph_cpu.py scripts/python/ludus_tools/render_graph_cpu_run.py
     scripts/python/ludus_tools/render_graph_stage_cache.py
     scripts/python/ludus_tools/render_graph_sampled_resources.py
     scripts/python/ludus_tools/render_graph_execution.py
+    scripts/python/ludus_tools/render_graph_executors.py
     scripts/python/ludus_tools/render_graph_pipeline.py scripts/python/ludus_tools/render_graph_options.py scripts/python/ludus_tools/render_graph_ray.py
     scripts/python/ludus_tools/render_graph_ray_invocation.py scripts/python/ludus_tools/render_graph_query_slots.py scripts/python/ludus_tools/render_graph_query_catalog.py
+    scripts/python/ludus_tools/render_graph_operations.py
     scripts/python/ludus_tools/render_graph_metal_ray.py
     scripts/python/ludus_tools/render_graph_compute.py
     scripts/python/ludus_tools/render_graph_forward.py scripts/python/ludus_tools/render_graph_domains.py
@@ -1075,6 +1106,8 @@ install(FILES scripts/python/ludus_tools/__init__.py scripts/python/ludus_tools/
     scripts/python/ludus_tools/render_graph_template_update.py
     scripts/python/ludus_tools/slang_format.py
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/render_graph/ludus_tools")
+install(FILES tools/cpu_graph/CMakeLists.txt tools/cpu_graph/main.cpp
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Ludus/render_graph/cpu_host")
 foreach(template_directory IN ITEMS default forward_lit restir_di visibility_buffer visibility_secondary_rays hybrid_shadows
         hybrid_reflections hybrid_indirect_diffuse tiled_vbuffer_nee compute_ray_tracing simple_compute_ray_tracing mixed_geometry
         virtual_detector

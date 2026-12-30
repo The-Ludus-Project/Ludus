@@ -166,14 +166,14 @@
     --ludus-diff-deleted: #b42318;
   }
 }
-@media (prefers-contrast: more) {
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root {
     --ludus-surface-workspace: #000000;
     --ludus-surface-panel: #0b0f12;
     --ludus-surface-raised: #1c262c;
     --ludus-surface-input: #000000;
     --ludus-surface-hover: #26323a;
-    --ludus-surface-pressed: #1c262c;
+    --ludus-surface-pressed: #33424c;
     --ludus-surface-log: #000000;
     --ludus-text-primary: #ffffff;
     --ludus-text-secondary: #e6eef0;

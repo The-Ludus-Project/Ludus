@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -84,17 +85,41 @@ class WindowsQualificationTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "inventory mismatch"):
                         qualification.run_editor_tests("preset", report)
                     self.assertEqual(len(commands), 1, "the tests must not run with an incomplete inventory")
+            # The sanitized lane runs every Editor shard but leaves the configuration suite to the other lanes.
+            sanitized = [test for test in listed if test["name"] != f"{configuration}_0"]
+            commands.clear()
+            with mock.patch.object(qualification, "run", lambda *command, **options:
+                                   run_ctest(sanitized, *command, **options)):
+                qualification.run_editor_tests(qualification.ASAN_PRESET, report)
+            selection = commands[1][commands[1].index("--tests-regex") + 1]
+            self.assertNotRegex(f"{configuration}_0", selection)
+            for test in sanitized:
+                self.assertRegex(test["name"], selection)
+
+    def test_the_develop_compile_builds_the_runtime_and_editor_targets(self):
+        sys.path.insert(0, str(RUNNER.parent))
+        try:
+            import windows_compile
+        finally:
+            sys.path.remove(str(RUNNER.parent))
+        targets = windows_compile.targets()
+        self.assertEqual(len(targets), len(set(targets)))
+        self.assertEqual(targets[-2:], ("ludus_editor", "ludus_editor_tests"))
+        self.assertLessEqual(set(qualification.TARGET_TESTS + qualification.OTHER_TARGETS + qualification.CPU_GRAPH_TARGETS), set(targets))
+        self.assertNotIn("ludus_asan_control_child", targets)
+        self.assertIn("ludus_asan_control_child", qualification.runtime_targets(is_sanitized=True))
 
     def test_both_lanes_require_the_dxil_frame_and_shader_suites(self):
         self.assertIn("ludus_render_graph_dxil_tests", qualification.SHARDED_TARGET_TESTS)
         required_common = ("ludus_render_graph_dxil_skin_parity", "ludus_render_graph_dxil_deferred_shadow_parity",
-                           "ludus_render_graph_dxil_system_warp_tests", "ludus_renderer_render_tests",
+                           "ludus_renderer_terrain_layer_pixels", "ludus_render_graph_dxil_system_warp_tests",
+                           "ludus_renderer_render_tests",
                            "ludus_shader_language_target_tests", "ludus_shader_target_dxil",
                            "ludus_gameplay_weather_tests")
         sanitizer_tests = qualification.SANITIZER_TARGET_TESTS + ("ludus_asan_control",)
         for is_sanitized, required, excluded in (
-                (False, qualification.ALLOCATION_TARGET_TESTS, ("ludus_asan_control",)),
-                (True, sanitizer_tests, qualification.ALLOCATION_TARGET_TESTS)):
+                (False, qualification.UNSANITIZED_TARGET_TESTS, ("ludus_asan_control",)),
+                (True, sanitizer_tests, qualification.UNSANITIZED_TARGET_TESTS)):
             with self.subTest(is_sanitized=is_sanitized):
                 expected = qualification.select_tests(is_sanitized)
                 for test in required_common + required:
@@ -102,6 +127,11 @@ class WindowsQualificationTests(unittest.TestCase):
                 for test in excluded:
                     self.assertNotIn(test, expected)
                 self.assertEqual(len(expected), len(set(expected)))
+
+    def test_terrain_raster_runs_only_in_the_uninstrumented_lane(self):
+        suite = "ludus_graphics_terrain_gpu_tests"
+        self.assertIn(suite, qualification.select_tests(False))
+        self.assertNotIn(suite, qualification.select_tests(True))
 
     def test_required_ctest_cases_must_run_and_pass(self):
         with tempfile.TemporaryDirectory() as directory:

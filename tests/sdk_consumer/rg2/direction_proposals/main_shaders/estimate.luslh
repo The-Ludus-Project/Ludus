@@ -1,0 +1,12 @@
+#include "scene_shader.luslh"
+
+// Integrate cos(theta) / pi over the hemisphere. Report half the estimate
+// and both densities for an independent check of sampling and replay.
+float32x3 Estimate(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
+{
+    float32x2 unitSample = (float32x2(launch.PositionPixel) + 0.5) / float32x2(launch.ExtentPixel);
+    DirectionSample draw = SampleDirection(unitSample);
+    float32 replay = EvaluateDirectionDensity(draw.DirectionTangent);
+    float32 weighted = draw.Density > 0 ? draw.DirectionTangent.z * INV_PI / draw.Density : 0.0;
+    return float32x3(0.5 * weighted, draw.Density, replay);
+}

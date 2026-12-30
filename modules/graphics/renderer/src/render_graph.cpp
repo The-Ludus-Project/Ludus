@@ -12,6 +12,7 @@
 #include "internal/gpu_preview_graph.h"
 #include "internal/light_transformer_graph.h"
 #include "internal/ltc_table_data.h"
+#include "internal/raster_mesh_light_shadows.h"
 #include "internal/render_graph_deferred.h"
 #include "internal/render_graph_failure_words.h"
 #include "internal/render_graph_metalfx.h"
@@ -214,24 +215,6 @@ Status CheckDevice(rhi::DeviceHandle device) noexcept
         return rhi::ToRasterStatus(status);
     }
     return information.FrameOpen == true ? Status::InvalidState : Status::Ready;
-}
-/// Artifact target whose uniform layout records describe the selected backend's emitted shaders.
-format::ShaderTarget GetTarget(rhi::Backend backend) noexcept
-{
-    switch (backend)
-    {
-        case rhi::Backend::Metal:
-            return format::ShaderTarget::Metal;
-        case rhi::Backend::WebGPU:
-            return format::ShaderTarget::Wgsl;
-        case rhi::Backend::WebGL2:
-            return format::ShaderTarget::GlslEs;
-        case rhi::Backend::Direct3D12:
-            return format::ShaderTarget::Dxil;
-        case rhi::Backend::Vulkan:
-            break;
-    }
-    return format::ShaderTarget::Spirv;
 }
 /// Largest carried block of one binding: the uniform range the layout must admit on every target.
 usize GetBindingBytes(const RenderGraphPlan& plan, usize binding) noexcept
@@ -2619,11 +2602,12 @@ struct RenderGraph::State final
     }
     void CommitShadowRecording() noexcept
     {
-        if (HasRecordedShadowAtlas == true)
+        internal::DeferredShadowAtlas* atlasOrNull =
+            Current->ForwardGeneration.Get() != nullptr ? Current->ForwardGeneration->GetShadowAtlasOrNull() : nullptr;
+        LUDUS_ASSERT(HasRecordedShadowAtlas == false || atlasOrNull != nullptr);
+        if (atlasOrNull != nullptr)
         {
-            internal::DeferredShadowAtlas* atlasOrNull = Current->ForwardGeneration->GetShadowAtlasOrNull();
-            LUDUS_ASSERT(atlasOrNull != nullptr);
-            atlasOrNull->Submitted = atlasOrNull->Recording;
+            internal::CommitShadowAtlasFrame(*atlasOrNull, HasRecordedShadowAtlas);
         }
     }
     Status FinishFrame(rhi::SubmissionToken& outCompletion) noexcept
@@ -2812,7 +2796,7 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
         {
             const format::ExternalInput& declared = state.ExternalInputs[input];
             RenderGraphExternalInput empty;
-            const Status published = empty.Publish(
+            const Status published = empty.create(
                 state.Device,
                 {
                     .Target = state.Target,
@@ -2821,12 +2805,12 @@ Status RenderGraph::BindEmptyExternalInputs() noexcept
                     .Capacity = declared.Count,
                     .Revision = internal::EMPTY_EXTERNAL_INPUT_REVISION,
                     .Records = {},
-                });
+                },
+                RenderGraphExternalInput::DataSource::Placeholder);
             if (IsAccepted(published) == false)
             {
                 return published;
             }
-            empty.mPublication->IsPlaceholder = true;
             requested = empty.mPublication;
         }
         const Status ready = rhi::GetStatus(state.Device, requested->Buffer);
@@ -3407,12 +3391,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
         {
             return formatStatus;
         }
-        if (information.Profile.Interface.MaxColorAttachments < DEFERRED_TARGET_COUNT ||
-            information.Profile.Interface.MaxBindings < DEFERRED_BINDING_COUNT ||
-            information.Profile.Compute.MaxStorageBindings < 2 ||
-            information.Profile.Compute.MaxStorageRange < sizeof(internal::LTC_TABLE) ||
-            formatCapabilities.DepthSampled == false || formatCapabilities.AttachmentViews == false ||
-            formatCapabilities.Uses.ColorAttachment == false)
+        if (internal::HasDeferredProfile(information.Profile, formatCapabilities) == false)
         {
             return Status::Unsupported;
         }
@@ -3532,7 +3511,7 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
     {
         return Status::NotReady;
     }
-    const format::ShaderTarget target = GetTarget(information.Startup.SelectedBackend);
+    const format::ShaderTarget target = internal::GetShaderTarget(information.Startup.SelectedBackend);
     status = ValidateTargetUniforms(plan, target);
     if (status != Status::Ready)
     {
@@ -4597,7 +4576,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         if (state.Programs.HasClusteredDeferred == false)
         {
             if (admittedCamera.Rain.Intensity > 0 || admittedCamera.Rain.Wetness > 0 ||
-                admittedCamera.Rain.ReceiverWetness > 0)
+                admittedCamera.Rain.ReceiverWetness > 0 || admittedCamera.Rain.SnowCover > 0)
             {
                 unrenderedWorldFeatures |= GetWorldFeatureBit(WorldFeature::Rain);
             }
@@ -5073,13 +5052,16 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             outReport = state.Report;
             return Status::Unsupported;
         }
-        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false) &&
+        if ((state.Programs.HasHalfPlaneQueries == false || state.Programs.HasPlanarMaskQueries == false ||
+             state.Programs.HasContourQueries == false) &&
             isAnalyticExcluded == false)
         {
             for (const AnalyticSurface& surface : sceneInputsOrNull->AnalyticSurfaces)
             {
                 if ((surface.Kind == AnalyticSurfaceKind::HalfPlane && state.Programs.HasHalfPlaneQueries == false) ||
-                    (surface.Kind == AnalyticSurfaceKind::PlanarMask && state.Programs.HasPlanarMaskQueries == false))
+                    (surface.Kind == AnalyticSurfaceKind::PlanarMask &&
+                     (state.Programs.HasPlanarMaskQueries == false ||
+                      (surface.Mask.SegmentCount != 0 && state.Programs.HasContourQueries == false))))
                 {
                     state.LastRejection = RenderGraphSceneRejection::AnalyticSurfaceProvider;
                     state.Report.SceneDiagnostics.AnalyticError = AnalyticSurfaceError::StaleProvider;
@@ -5879,6 +5861,16 @@ RenderGraphReport RenderGraph::GetReport() const noexcept
     }
     return report;
 }
+bool RenderGraph::HasPendingShadowMaps() const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr ||
+        mState->Current->ForwardGeneration.Get() == nullptr)
+    {
+        return false;
+    }
+    const internal::DeferredShadowAtlas* atlasOrNull = mState->Current->ForwardGeneration->GetShadowAtlasOrNull();
+    return atlasOrNull != nullptr && internal::HasDrawableShadowMaps(*atlasOrNull);
+}
 SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
 {
     SkyVisibilityReport report;
@@ -5949,6 +5941,10 @@ bool RenderGraph::HasDrawableDynamicDiffuse() const noexcept
 uint64 RenderGraph::GetDrawableSceneRevision() const noexcept
 {
     return mState.Get() == nullptr || mState->Current.Get() == nullptr ? 0 : mState->Current->Revision;
+}
+bool RenderGraph::HasOpenFrame() const noexcept
+{
+    return mState.Get() != nullptr && mState->Recording.IsOpen() == true;
 }
 bool RenderGraph::HasPendingSamples() const noexcept
 {

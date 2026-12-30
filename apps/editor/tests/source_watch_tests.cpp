@@ -10,6 +10,10 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+
+#include <atomic>
+#include <memory>
 
 #if defined(Q_OS_WIN)
 #    include <ludus/foundation/filesystem/filesystem.hpp>
@@ -86,6 +90,37 @@ TEST_CASE("source watch coalesces edits during builds and rearms atomic saves", 
     Save(source, QByteArrayLiteral("E"));
     QTest::qWait(550);
     REQUIRE(builds.size() == 2);
+}
+
+TEST_CASE("source watch survives atomic saves while it lists the folder", "[editor][watch]")
+{
+    constexpr int WATCHED_MILLISECONDS = 1500;
+    constexpr int SAVE_INTERVAL_MILLISECONDS = 1;
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    REQUIRE(QDir(project.path()).mkdir(QStringLiteral("src")) == true);
+    Save(project.filePath(QStringLiteral("ludus.play.json")), QByteArrayLiteral("{\"watch_roots\":[\"src\"]}"));
+    const QString source = project.filePath(QStringLiteral("src/game.cpp"));
+    Save(source, QByteArrayLiteral("A"));
+    SourceWatch watch;
+    QSignalSpy errors(&watch, &SourceWatch::Failed);
+    REQUIRE(watch.Start(project.path()) == true);
+    // Each save writes a temporary file beside the source, then renames it away.
+    std::atomic<bool> shouldStop = false;
+    const std::unique_ptr<QThread> writer(QThread::create([&source, &shouldStop]() {
+        while (shouldStop.load() == false)
+        {
+            QString error;
+            static_cast<void>(WriteEditorFileAtomically(source, QByteArrayLiteral("B"), error));
+            QThread::msleep(SAVE_INTERVAL_MILLISECONDS);
+        }
+    }));
+    writer->start();
+    static_cast<void>(QTest::qWaitFor([&errors]() { return errors.isEmpty() == false; }, WATCHED_MILLISECONDS));
+    shouldStop.store(true);
+    REQUIRE(writer->wait() == true);
+    CHECK(errors.isEmpty() == true);
+    CHECK(watch.Active() == true);
 }
 
 TEST_CASE("source watch rejects paths outside its project", "[editor][watch]")

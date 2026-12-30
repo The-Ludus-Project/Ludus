@@ -61,6 +61,8 @@ BROWSER_TESTS_JOB = "Packaged browser tests (software GPU)"
 PENDING_PROMOTION_SUCCESSORS: dict[tuple[str, str], str] = {
     ("native", "Clang static analysis (0)"): "Clang static analysis",
     ("native", "Clang static analysis (1)"): "Clang static analysis",
+    # Half of the renderer suite; main's job still runs all of it.
+    ("native", "Vulkan pixels with validation layers"): "Vulkan renderer programs with validation layers",
 }
 WORKFLOW_DIRECTORY = Path(".github/workflows")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
@@ -315,6 +317,18 @@ def dispatch_command(suite: str, branch: str, job: str = "", root: Path | None =
     return f"gh workflow run {workflow} --ref {branch}{options}"
 
 
+def skips_native_matrix(jobs: list[dict], names: set[str], attempt: int) -> bool:
+    """A skipped matrix has its unexpanded display name instead of individual shards."""
+    skipped = [job["name"] for job in jobs if job["conclusion"] == "skipped"
+               and job.get("run_attempt", 1) == attempt and "${{ matrix." in job["name"]]
+    if not skipped:
+        return False
+    workflow = (Path(__file__).resolve().parents[2] / WORKFLOW_DIRECTORY / PULL_REQUEST_WORKFLOW).read_text(
+        encoding="utf-8")
+    identifiers = {native_job_id(workflow, name) for name in skipped} - {None}
+    return all(native_job_id(workflow, name) in identifiers for name in names)
+
+
 def has_evidence(client, suite: str, job_name: str, head_sha: str) -> bool:
     """Whether the owning workflow's job, or its develop successor, succeeded on exactly this head commit."""
     workflow = SUITE_WORKFLOWS[suite]
@@ -324,12 +338,31 @@ def has_evidence(client, suite: str, job_name: str, head_sha: str) -> bool:
     runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
     if not isinstance(runs, list):
         raise HealthError(f"The {workflow} run listing is unavailable.")
-    for run in sorted((run for run in runs if isinstance(run, dict) and isinstance(run.get("id"), int)
-                       and run.get("head_sha") == head_sha), key=lambda run: run["id"], reverse=True):
+    total = listing.get("total_count", len(runs))
+    if type(total) is not int or len(runs) != min(total, MAX_EVIDENCE_RUNS):
+        raise HealthError(f"Incomplete {workflow} dispatch listing. Refresh the evidence listing.")
+    if any(not isinstance(run, dict) or type(run.get("id")) is not int
+           or not run.get("head_sha") or not run.get("status") for run in runs):
+        raise HealthError(f"Incomplete {workflow} dispatch metadata. Refresh the evidence listing.")
+    for run in sorted(runs, key=lambda run: run["id"], reverse=True):
+        if run["head_sha"] != head_sha:
+            continue
         # A later failed or unfinished proof supersedes an older success. A
         # dispatch scoped to another job leaves this job skipped.
-        matches = [job for job in list_jobs(client, run["id"])
-                   if job["name"] in names and job["conclusion"] != "skipped"]
+        jobs = list_jobs(client, run["id"])
+        scoped = [job for job in jobs if job["name"] in names]
+        # Before matrix expansion the workflow may list only Classify changes.
+        # During a retry filter=latest can still show the prior attempt's jobs.
+        attempt = run.get("run_attempt", 1)
+        if not scoped and workflow == PULL_REQUEST_WORKFLOW and run["status"] != "completed":
+            if skips_native_matrix(jobs, names, attempt):
+                continue
+        is_pending = run["status"] != "completed" and (
+            not scoped or any(job.get("run_attempt", 1) != attempt for job in scoped))
+        if not jobs or is_pending:
+            raise HealthError(f"Cannot verify {job_name} in dispatch {run['id']}. "
+                              "Wait for its jobs to appear and re-run Develop health.")
+        matches = [job for job in scoped if job["conclusion"] != "skipped"]
         if matches:
             return all(job["conclusion"] == "success" for job in matches)
     return False

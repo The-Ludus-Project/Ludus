@@ -2,6 +2,10 @@
 
 #include "internal/mesh_arithmetic.h"
 
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+#    include "../../benchmarks/partition.h"
+#endif
+
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/containers/array.hpp>
@@ -117,6 +121,8 @@ public:
     Cook(const TriangleMeshSource& source, const TriangleMeshCookSettings& settings, TriangleMesh& outMesh) noexcept;
 
 private:
+    using TriangleList = foundation::Array<TriangleMesh::Triangle>;
+
     struct PendingNode final
     {
         uint32 First = 0;
@@ -126,6 +132,7 @@ private:
     };
 
     static TriangleCheck checkTriangle(const TriangleMeshSource& source,
+                                       foundation::BorrowedView<const uint32> indices,
                                        const TriangleMeshCookSettings& settings,
                                        usize triangle,
                                        Status& outStatus) noexcept;
@@ -133,21 +140,29 @@ private:
                                            const TriangleMeshCookSettings& settings,
                                            uint32& outAdmittedCount) noexcept;
     [[nodiscard]] static bool copyTriangles(const TriangleMeshSource& source, TriangleMesh& inoutMesh) noexcept;
+    /// Append the admitted neighbour triangles; their source indices continue after the last source triangle.
+    [[nodiscard]] static bool addNeighbours(const TriangleMeshSource& source, TriangleList& inoutTriangles) noexcept;
+    /// Source vertex index of one corner of a source or neighbour triangle.
+    [[nodiscard]] static uint32
+    getVertex(const TriangleMeshSource& source, const TriangleMesh::Triangle& triangle, uint32 corner) noexcept;
     [[nodiscard]] static math::Vector3d getCorner(const TriangleMesh::Triangle& triangle, uint32 corner) noexcept;
     [[nodiscard]] static uint8 classifySharedEdge(const TriangleMeshSource& source,
-                                                  const TriangleMesh& mesh,
+                                                  const TriangleList& triangles,
                                                   const EdgeRecord& first,
                                                   const EdgeRecord& second,
                                                   float64 activeEdgeCosine) noexcept;
-    [[nodiscard]] static Status classifyEdges(const TriangleMeshSource& source,
-                                              const TriangleMeshCookSettings& settings,
-                                              TriangleMesh& inoutMesh) noexcept;
+    [[nodiscard]] static Status
+    classifyEdges(const TriangleMeshSource& source, float64 activeEdgeCosine, TriangleList& inoutTriangles) noexcept;
+    [[nodiscard]] static Status classifyMesh(const TriangleMeshSource& source,
+                                             const TriangleMeshCookSettings& settings,
+                                             TriangleMesh& inoutMesh) noexcept;
     static uint32
     partition(TriangleMesh& inoutMesh, const math::Aabb3& boundsMesh, uint32 first, uint32 count) noexcept;
     [[nodiscard]] static Status buildHierarchy(TriangleMesh& inoutMesh) noexcept;
 };
 
 TriangleCheck TriangleMeshBuilder::checkTriangle(const TriangleMeshSource& source,
+                                                 foundation::BorrowedView<const uint32> indices,
                                                  const TriangleMeshCookSettings& settings,
                                                  usize triangle,
                                                  Status& outStatus) noexcept
@@ -156,7 +171,7 @@ TriangleCheck TriangleMeshBuilder::checkTriangle(const TriangleMeshSource& sourc
     StaticArray<math::Vector3, TRIANGLE_CORNER_COUNT> cornersMesh{};
     for (usize corner = 0; corner < TRIANGLE_CORNER_COUNT; ++corner)
     {
-        const uint32 index = source.Indices[triangle * TRIANGLE_CORNER_COUNT + corner];
+        const uint32 index = indices[triangle * TRIANGLE_CORNER_COUNT + corner];
         if (index >= positionCount)
         {
             outStatus = Status::IndexOutOfRange;
@@ -192,10 +207,12 @@ TriangleMeshCookResult TriangleMeshBuilder::validate(const TriangleMeshSource& s
                                                      uint32& outAdmittedCount) noexcept
 {
     if (source.PositionsMesh.IsValid() == false || source.Indices.IsValid() == false ||
-        source.Indices.GetSize() % TRIANGLE_CORNER_COUNT != 0 ||
+        source.Indices.GetSize() % TRIANGLE_CORNER_COUNT != 0 || source.NeighbourIndices.IsValid() == false ||
+        source.NeighbourIndices.GetSize() % TRIANGLE_CORNER_COUNT != 0 ||
         (settings.DegeneratePolicy != DegenerateTrianglePolicy::Reject &&
          settings.DegeneratePolicy != DegenerateTrianglePolicy::Skip) ||
         (settings.EdgePolicy != InternalEdgePolicy::Classify && settings.EdgePolicy != InternalEdgePolicy::KeepAll) ||
+        (settings.Sidedness != TriangleSidedness::TwoSided && settings.Sidedness != TriangleSidedness::SolidBoundary) ||
         math::IsFinite(settings.ActiveEdgeCosine) == false || math::Abs(settings.ActiveEdgeCosine) > 1.0)
     {
         return { .Result = Status::InvalidArgument };
@@ -205,7 +222,8 @@ TriangleMeshCookResult TriangleMeshBuilder::validate(const TriangleMeshSource& s
     {
         return { .Result = Status::NoGeometry };
     }
-    if (triangleCount > MAX_TRIANGLE_MESH_TRIANGLES)
+    const usize neighbourCount = source.NeighbourIndices.GetSize() / TRIANGLE_CORNER_COUNT;
+    if (triangleCount > MAX_TRIANGLE_MESH_TRIANGLES || neighbourCount > MAX_TRIANGLE_MESH_TRIANGLES - triangleCount)
     {
         return { .Result = Status::CapacityExceeded };
     }
@@ -213,7 +231,7 @@ TriangleMeshCookResult TriangleMeshBuilder::validate(const TriangleMeshSource& s
     for (usize triangle = 0; triangle < triangleCount; ++triangle)
     {
         Status status = Status::Success;
-        const TriangleCheck check = checkTriangle(source, settings, triangle, status);
+        const TriangleCheck check = checkTriangle(source, source.Indices, settings, triangle, status);
         if (check == TriangleCheck::Failed)
         {
             return { .Result = status, .TriangleIndex = static_cast<uint32>(triangle) };
@@ -226,6 +244,17 @@ TriangleMeshCookResult TriangleMeshBuilder::validate(const TriangleMeshSource& s
     if (admittedCount == 0)
     {
         return { .Result = Status::NoGeometry };
+    }
+    TriangleMeshCookSettings neighbourSettings = settings;
+    neighbourSettings.DegeneratePolicy = DegenerateTrianglePolicy::Skip;
+    for (usize triangle = 0; triangle < neighbourCount; ++triangle)
+    {
+        Status status = Status::Success;
+        if (checkTriangle(source, source.NeighbourIndices, neighbourSettings, triangle, status) ==
+            TriangleCheck::Failed)
+        {
+            return { .Result = status };
+        }
     }
     outAdmittedCount = admittedCount;
     return {};
@@ -259,6 +288,39 @@ bool TriangleMeshBuilder::copyTriangles(const TriangleMeshSource& source, Triang
     return true;
 }
 
+bool TriangleMeshBuilder::addNeighbours(const TriangleMeshSource& source, TriangleList& inoutTriangles) noexcept
+{
+    const usize sourceCount = source.Indices.GetSize() / TRIANGLE_CORNER_COUNT;
+    const usize neighbourCount = source.NeighbourIndices.GetSize() / TRIANGLE_CORNER_COUNT;
+    for (usize triangle = 0; triangle < neighbourCount; ++triangle)
+    {
+        const usize base = triangle * TRIANGLE_CORNER_COUNT;
+        const TriangleMesh::Triangle copy
+        {
+            .FirstMesh = source.PositionsMesh[source.NeighbourIndices[base]],
+            .SecondMesh = source.PositionsMesh[source.NeighbourIndices[base + 1]],
+            .ThirdMesh = source.PositionsMesh[source.NeighbourIndices[base + 2]],
+            .SourceIndex = static_cast<uint32>(sourceCount + triangle),
+        };
+        const bool isDegenerate =
+            IsDegenerate({ .FirstMesh = copy.FirstMesh, .SecondMesh = copy.SecondMesh, .ThirdMesh = copy.ThirdMesh });
+        if (isDegenerate == false && inoutTriangles.TryAdd(copy) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint32 TriangleMeshBuilder::getVertex(const TriangleMeshSource& source,
+                                      const TriangleMesh::Triangle& triangle,
+                                      uint32 corner) noexcept
+{
+    const usize index = static_cast<usize>(triangle.SourceIndex) * TRIANGLE_CORNER_COUNT + corner;
+    const usize sourceCount = source.Indices.GetSize();
+    return index < sourceCount ? source.Indices[index] : source.NeighbourIndices[index - sourceCount];
+}
+
 math::Vector3d TriangleMeshBuilder::getCorner(const TriangleMesh::Triangle& triangle, uint32 corner) noexcept
 {
     if (corner == 0)
@@ -271,18 +333,16 @@ math::Vector3d TriangleMeshBuilder::getCorner(const TriangleMesh::Triangle& tria
 // The sides on which an edge shared by exactly two triangles is active, seen from the first triangle. Consistently
 // wound neighbours traverse the edge in opposite directions and share their front side.
 uint8 TriangleMeshBuilder::classifySharedEdge(const TriangleMeshSource& source,
-                                              const TriangleMesh& mesh,
+                                              const TriangleList& triangles,
                                               const EdgeRecord& first,
                                               const EdgeRecord& second,
                                               float64 activeEdgeCosine) noexcept
 {
-    const TriangleMesh::Triangle& firstTriangle = mesh.mTriangles[first.TriangleAndEdge >> EDGE_SLOT_BITS];
-    const TriangleMesh::Triangle& secondTriangle = mesh.mTriangles[second.TriangleAndEdge >> EDGE_SLOT_BITS];
+    const TriangleMesh::Triangle& firstTriangle = triangles[first.TriangleAndEdge >> EDGE_SLOT_BITS];
+    const TriangleMesh::Triangle& secondTriangle = triangles[second.TriangleAndEdge >> EDGE_SLOT_BITS];
     const uint32 firstEdge = first.TriangleAndEdge & EDGE_SLOT_MASK;
     const uint32 secondEdge = second.TriangleAndEdge & EDGE_SLOT_MASK;
-    const usize firstBase = static_cast<usize>(firstTriangle.SourceIndex) * TRIANGLE_CORNER_COUNT;
-    const usize secondBase = static_cast<usize>(secondTriangle.SourceIndex) * TRIANGLE_CORNER_COUNT;
-    if (source.Indices[firstBase + firstEdge] == source.Indices[secondBase + secondEdge])
+    if (getVertex(source, firstTriangle, firstEdge) == getVertex(source, secondTriangle, secondEdge))
     {
         // Both triangles traverse the edge the same way: their fronts face opposite sides of the surface.
         return BOTH_SIDES;
@@ -309,25 +369,21 @@ uint8 TriangleMeshBuilder::classifySharedEdge(const TriangleMeshSource& source,
     return oppositeSide > 0.0 ? BACK_SIDE : BOTH_SIDES;
 }
 
-// Adjacency by source indices, in linear time: edge records are counted and scattered into one bucket per lower
-// vertex index, each bucket is sorted by the higher index, and equal neighbours in a bucket share an edge.
+// The triangles are the mesh's own, then its neighbours'. Adjacency by source indices, in linear time: edge records are
+// counted and scattered into one bucket per lower vertex index, each bucket is sorted by the higher index, and equal
+// neighbours in a bucket share an edge.
 Status TriangleMeshBuilder::classifyEdges(const TriangleMeshSource& source,
-                                          const TriangleMeshCookSettings& settings,
-                                          TriangleMesh& inoutMesh) noexcept
+                                          float64 activeEdgeCosine,
+                                          TriangleList& inoutTriangles) noexcept
 {
-    if (settings.EdgePolicy == InternalEdgePolicy::KeepAll)
-    {
-        return Status::Success; // Triangles are copied with every feature active.
-    }
-    const usize triangleCount = inoutMesh.mTriangles.GetSize();
+    const usize triangleCount = inoutTriangles.GetSize();
     const uint32 cornerCount = static_cast<uint32>(TRIANGLE_CORNER_COUNT);
     usize vertexCount = 0;
-    for (const TriangleMesh::Triangle& triangle : inoutMesh.mTriangles)
+    for (const TriangleMesh::Triangle& triangle : inoutTriangles)
     {
-        const usize base = static_cast<usize>(triangle.SourceIndex) * TRIANGLE_CORNER_COUNT;
-        for (usize corner = 0; corner < TRIANGLE_CORNER_COUNT; ++corner)
+        for (uint32 corner = 0; corner < cornerCount; ++corner)
         {
-            vertexCount = math::Max(vertexCount, static_cast<usize>(source.Indices[base + corner]) + 1);
+            vertexCount = math::Max(vertexCount, static_cast<usize>(getVertex(source, triangle, corner)) + 1);
         }
     }
     foundation::Array<uint32> bucketEnds;
@@ -342,14 +398,14 @@ Status TriangleMeshBuilder::classifyEdges(const TriangleMeshSource& source,
     // Count each bucket one slot ahead, then turn the counts into bucket starts.
     for (usize index = 0; index < triangleCount; ++index)
     {
-        const usize base = static_cast<usize>(inoutMesh.mTriangles[index].SourceIndex) * TRIANGLE_CORNER_COUNT;
+        const TriangleMesh::Triangle& triangle = inoutTriangles[index];
         for (uint32 edge = 0; edge < cornerCount; ++edge)
         {
-            const uint32 start = source.Indices[base + edge];
-            const uint32 end = source.Indices[base + (edge + 1) % cornerCount];
+            const uint32 start = getVertex(source, triangle, edge);
+            const uint32 end = getVertex(source, triangle, (edge + 1) % cornerCount);
             ++bucketEnds[static_cast<usize>(math::Min(start, end)) + 1];
         }
-        inoutMesh.mTriangles[index].Features = 0;
+        inoutTriangles[index].Features = 0;
     }
     for (usize vertex = 0; vertex < vertexCount; ++vertex)
     {
@@ -358,11 +414,11 @@ Status TriangleMeshBuilder::classifyEdges(const TriangleMeshSource& source,
     // Scatter: each bucket's start advances to its end, which is the next bucket's start.
     for (usize index = 0; index < triangleCount; ++index)
     {
-        const usize base = static_cast<usize>(inoutMesh.mTriangles[index].SourceIndex) * TRIANGLE_CORNER_COUNT;
+        const TriangleMesh::Triangle& triangle = inoutTriangles[index];
         for (uint32 edge = 0; edge < cornerCount; ++edge)
         {
-            const uint32 start = source.Indices[base + edge];
-            const uint32 end = source.Indices[base + (edge + 1) % cornerCount];
+            const uint32 start = getVertex(source, triangle, edge);
+            const uint32 end = getVertex(source, triangle, (edge + 1) % cornerCount);
             records[bucketEnds[math::Min(start, end)]++] =
             {
                 .High = math::Max(start, end),
@@ -393,15 +449,14 @@ Status TriangleMeshBuilder::classifyEdges(const TriangleMeshSource& source,
             }
             // One triangle is a boundary and three or more are nonmanifold: both stay active on both sides.
             const uint8 sides = groupEnd - groupStart == 2 ? classifySharedEdge(source,
-                                                                                inoutMesh,
+                                                                                inoutTriangles,
                                                                                 records[groupStart],
                                                                                 records[groupStart + 1],
-                                                                                settings.ActiveEdgeCosine)
+                                                                                activeEdgeCosine)
                                                            : BOTH_SIDES;
             for (usize member = groupStart; member < groupEnd; ++member)
             {
-                TriangleMesh::Triangle& triangle =
-                    inoutMesh.mTriangles[records[member].TriangleAndEdge >> EDGE_SLOT_BITS];
+                TriangleMesh::Triangle& triangle = inoutTriangles[records[member].TriangleAndEdge >> EDGE_SLOT_BITS];
                 triangle.Features |=
                     MakeFeatureBits(sides, EDGE_SHIFTS, records[member].TriangleAndEdge & EDGE_SLOT_MASK);
             }
@@ -411,13 +466,45 @@ Status TriangleMeshBuilder::classifyEdges(const TriangleMeshSource& source,
         }
         bucketStart = bucketEnd;
     }
-    for (TriangleMesh::Triangle& triangle : inoutMesh.mTriangles)
+    for (TriangleMesh::Triangle& triangle : inoutTriangles)
     {
-        const usize base = static_cast<usize>(triangle.SourceIndex) * TRIANGLE_CORNER_COUNT;
         for (uint32 corner = 0; corner < cornerCount; ++corner)
         {
-            triangle.Features |= MakeFeatureBits(vertexSides[source.Indices[base + corner]], CORNER_SHIFTS, corner);
+            triangle.Features |=
+                MakeFeatureBits(vertexSides[getVertex(source, triangle, corner)], CORNER_SHIFTS, corner);
         }
+    }
+    return Status::Success;
+}
+
+// Neighbours are classified together with a copy of the mesh's triangles, so the mesh never stores them.
+Status TriangleMeshBuilder::classifyMesh(const TriangleMeshSource& source,
+                                         const TriangleMeshCookSettings& settings,
+                                         TriangleMesh& inoutMesh) noexcept
+{
+    if (settings.EdgePolicy == InternalEdgePolicy::KeepAll)
+    {
+        return Status::Success; // Triangles are copied with every feature active.
+    }
+    if (source.NeighbourIndices.GetSize() == 0)
+    {
+        return classifyEdges(source, settings.ActiveEdgeCosine, inoutMesh.mTriangles);
+    }
+    const usize ownCount = inoutMesh.mTriangles.GetSize();
+    TriangleList surface;
+    if (surface.TryEnsureCapacity(ownCount + source.NeighbourIndices.GetSize() / TRIANGLE_CORNER_COUNT) == false ||
+        surface.TryAddRange(inoutMesh.mTriangles.AsView()) == false || addNeighbours(source, surface) == false)
+    {
+        return Status::AllocationFailure;
+    }
+    const Status status = classifyEdges(source, settings.ActiveEdgeCosine, surface);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    for (usize index = 0; index < ownCount; ++index)
+    {
+        inoutMesh.mTriangles[index].Features = surface[index].Features;
     }
     return Status::Success;
 }
@@ -462,6 +549,9 @@ uint32 TriangleMeshBuilder::partition(TriangleMesh& inoutMesh,
 Status TriangleMeshBuilder::buildHierarchy(TriangleMesh& inoutMesh) noexcept
 {
     StaticArray<PendingNode, MAX_TRIANGLE_MESH_HIERARCHY_DEPTH + 1> pending{};
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+    benchmark::Trial.StackBytes = sizeof(pending);
+#endif
     usize pendingCount = 0;
     pending[pendingCount++] = { .First = 0, .Count = static_cast<uint32>(inoutMesh.mTriangles.GetSize()), .Depth = 1 };
     while (pendingCount > 0)
@@ -494,7 +584,21 @@ Status TriangleMeshBuilder::buildHierarchy(TriangleMesh& inoutMesh) noexcept
         {
             return Status::CapacityExceeded;
         }
-        const uint32 middle = partition(inoutMesh, boundsMesh, node.First, node.Count);
+        uint32 middle = 0;
+#if defined(LUDUS_PHYSICS_WORKLOAD_PROBES)
+        if (benchmark::TryPartition(inoutMesh.mTriangles,
+                                    boundsMesh,
+                                    node.First,
+                                    node.Count,
+                                    node.Depth,
+                                    node.Count / MIN_PARTITION_DIVISOR,
+                                    CENTROID_WEIGHT,
+                                    IncludePoint,
+                                    middle) == false)
+#endif
+        {
+            middle = partition(inoutMesh, boundsMesh, node.First, node.Count);
+        }
         inoutMesh.mNodes[nodeIndex].Count = 0;
         LUDUS_ASSERT(pendingCount + 2 <= pending.GetSize());
         pending[pendingCount++] =
@@ -532,7 +636,7 @@ TriangleMeshCookResult TriangleMeshBuilder::Cook(const TriangleMeshSource& sourc
         return { .Result = Status::AllocationFailure };
     }
     // Edges are classified in source order, before the hierarchy reorders the triangles.
-    const Status edgeStatus = classifyEdges(source, settings, candidate);
+    const Status edgeStatus = classifyMesh(source, settings, candidate);
     if (edgeStatus != Status::Success)
     {
         return { .Result = edgeStatus };
@@ -542,6 +646,7 @@ TriangleMeshCookResult TriangleMeshBuilder::Cook(const TriangleMeshSource& sourc
     {
         return { .Result = hierarchyStatus };
     }
+    candidate.mSidedness = settings.Sidedness;
     outMesh = foundation::Move(candidate);
     return {};
 }
@@ -575,6 +680,7 @@ Status TriangleMesh::TryClone(TriangleMesh& outMesh) const noexcept
         return Status::AllocationFailure;
     }
     copy.mHierarchyDepth = mHierarchyDepth;
+    copy.mSidedness = mSidedness;
     copy.mSkippedTriangleCount = mSkippedTriangleCount;
     outMesh = foundation::Move(copy);
     return Status::Success;

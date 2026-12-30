@@ -41,13 +41,24 @@ QList<WorldClimateTerrain> ListClimateTerrains(const WorldDocument& world)
     {
         return terrains;
     }
+    QList<QJsonObject> entities;
     for (const QJsonValue value : world.Draft().value("entities"_L1).toArray())
     {
         const QJsonObject entity = value.toObject();
         if (entity.value(COMPONENTS).toObject().contains(GetTerrainComponentId()) == true)
         {
-            terrains.append({ .Key = world.GetEntityKey(entity), .Name = entity.value("name"_L1).toString() });
+            entities.append(entity);
         }
+    }
+    const QStringList choiceNames = world.GetEntityChoiceNames(entities);
+    for (qsizetype i = 0; i < entities.size(); ++i)
+    {
+        terrains.append(
+        {
+            .Key = world.GetEntityKey(entities[i]),
+            .Name = entities[i].value("name"_L1).toString(),
+            .ChoiceName = choiceNames[i],
+        });
     }
     return terrains;
 }

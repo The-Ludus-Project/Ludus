@@ -1,3 +1,4 @@
+#include "internal/editor_style.h"
 #include "internal/inspector_fields.h"
 #include "internal/world_workspace.h"
 
@@ -9,6 +10,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -19,6 +21,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPoint>
+#include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -27,6 +30,7 @@
 #include <QTreeWidget>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace ludus::editor;
 using ludus::foundation::float32;
@@ -348,6 +352,78 @@ TEST_CASE("A colour swatch follows its fields and writes the picked colour back"
     CHECK(std::abs(swatch.GetDisplayColour().red() - DISPLAY_GREY) <= SWATCH_TOLERANCE);
 }
 
+TEST_CASE("The colour picker writes the fields while it is open and Cancel restores their exact text",
+          "[editor][inspector]")
+{
+    // More digits than a picker colour holds, so a rounded copy would not pass for the original.
+    const QString originalRed = QStringLiteral("0.123456");
+    QWidget host;
+    QLineEdit red(originalRed, &host);
+    QLineEdit green(QStringLiteral("0.5"), &host);
+    QLineEdit blue(QStringLiteral("0.25"), &host);
+    ColourSwatch swatch(red, green, blue, &host);
+    host.show();
+    QSignalSpy started(&swatch, &ColourSwatch::PickStarted);
+    QSignalSpy picked(&swatch, &ColourSwatch::Picked);
+    QSignalSpy reverted(&swatch, &ColourSwatch::PickReverted);
+    const auto open = [&swatch]() {
+        swatch.click();
+        return swatch.findChild<QColorDialog*>(QStringLiteral("inspectorColourPicker"));
+    };
+
+    SECTION("Cancel after a drag")
+    {
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        CHECK(started.count() == 1);
+        CHECK(picked.count() == 0);
+        picker->setCurrentColor(QColor(DISPLAY_GREY, DISPLAY_GREY, DISPLAY_GREY));
+        CHECK(red.text().toDouble() == Catch::Approx(GREY_LINEAR).margin(0.001));
+        CHECK(picked.count() == 1);
+        picker->setCurrentColor(QColor(255, 0, 0));
+        CHECK(red.text() == QStringLiteral("1"));
+        CHECK(picked.count() == 2);
+        CHECK(reverted.count() == 0);
+        picker->reject();
+        CHECK(red.text() == originalRed);
+        CHECK(green.text() == QStringLiteral("0.5"));
+        CHECK(blue.text() == QStringLiteral("0.25"));
+        CHECK(reverted.count() == 1);
+    }
+    SECTION("Accept a new colour")
+    {
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        picker->setCurrentColor(QColor(255, 0, 0));
+        picker->accept();
+        CHECK(red.text() == QStringLiteral("1"));
+        CHECK(green.text() == QStringLiteral("0"));
+        // The preview already wrote this colour.
+        CHECK(picked.count() == 1);
+        CHECK(reverted.count() == 0);
+    }
+    SECTION("Accept the opening colour")
+    {
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        picker->accept();
+        CHECK(red.text() == originalRed);
+        CHECK(picked.count() == 0);
+        CHECK(reverted.count() == 0);
+    }
+    SECTION("Cancel restores text that is not a number")
+    {
+        blue.setText(QStringLiteral("-"));
+        QPointer<QColorDialog> picker = open();
+        REQUIRE(picker != nullptr);
+        picker->setCurrentColor(QColor(255, 0, 0));
+        CHECK(blue.text() == QStringLiteral("0"));
+        picker->reject();
+        CHECK(blue.text() == QStringLiteral("-"));
+        CHECK(reverted.count() == 1);
+    }
+}
+
 TEST_CASE("Linear and display colours convert both ways", "[editor][inspector]")
 {
     CHECK(ConvertLinearToDisplayColour(0.0, 0.0, 0.0) == QColor(0, 0, 0));
@@ -364,6 +440,9 @@ TEST_CASE("Linear and display colours convert both ways", "[editor][inspector]")
 
 TEST_CASE("The world inspector shows compact transform rows and short identifiers", "[editor][inspector][world]")
 {
+    // The main window installs the Editor style before it builds World. Without it, the native fields can be too wide
+    // for one line in the narrower window of a small screen.
+    InstallEditorStyle();
     QTemporaryDir dir;
     const QString path = MakeStarterProject(dir);
     WorldWorkspace view;
@@ -387,6 +466,7 @@ TEST_CASE("The world inspector shows compact transform rows and short identifier
     const QRect x = GetRectangleIn(*window, *find("transform/x"));
     const QRect y = GetRectangleIn(*window, *find("transform/y"));
     const QRect z = GetRectangleIn(*window, *find("transform/z"));
+    CAPTURE(view.width(), x.width(), find("transform/x")->minimumWidth());
     CHECK(x.top() < y.bottom());
     CHECK(y.top() < x.bottom());
     CHECK(y.top() < z.bottom());
@@ -525,6 +605,73 @@ TEST_CASE("The world inspector shows a swatch beside colour channels", "[editor]
     swatchOrNull->SetDisplayColour(QColor(0, 0, 0));
     CHECK(redOrNull->text() != before);
     CHECK(view.Dirty() == true);
+}
+
+TEST_CASE("World previews a colour while its picker is open and Cancel leaves nothing to apply",
+          "[editor][inspector][world]")
+{
+    QTemporaryDir dir;
+    const QString path = MakeStarterProject(dir);
+    WorldWorkspace view;
+    view.SetProject(dir.path(), 1);
+    REQUIRE(view.Open(path));
+    view.resize(WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    view.show();
+    QTreeWidget* listOrNull = view.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    REQUIRE(listOrNull != nullptr);
+    listOrNull->setCurrentItem(listOrNull->topLevelItem(0), 0, QItemSelectionModel::ClearAndSelect);
+    QAction* lightOrNull = view.window()->findChild<QAction*>(QStringLiteral("worldAttach:light"));
+    REQUIRE(lightOrNull != nullptr);
+    lightOrNull->trigger();
+    QTest::qWait(SETTLE_MILLISECONDS);
+    ColourSwatch* swatchOrNull = view.window()->findChild<ColourSwatch*>(QStringLiteral("inspectorColourSwatch"));
+    REQUIRE(swatchOrNull != nullptr);
+    QLineEdit* redOrNull = view.window()->findChild<QLineEdit*>(QStringLiteral("worldField:light/r"));
+    QLineEdit* intensityOrNull = view.window()->findChild<QLineEdit*>(QStringLiteral("worldField:light/intensity"));
+    QWidget* footerOrNull = view.window()->findChild<QWidget*>(QStringLiteral("worldCommitFooter"));
+    REQUIRE(redOrNull != nullptr);
+    REQUIRE(intensityOrNull != nullptr);
+    REQUIRE(footerOrNull != nullptr);
+    REQUIRE(footerOrNull->isHidden() == true);
+    REQUIRE(listOrNull->isEnabled() == true);
+    const QString before = redOrNull->text();
+    const QJsonObject applied = view.Document().Draft();
+    const bool hasPendingEdit = GENERATE(false, true);
+    CAPTURE(hasPendingEdit);
+    if (hasPendingEdit == true)
+    {
+        intensityOrNull->setText(QStringLiteral("7"));
+        Q_EMIT intensityOrNull->textEdited(intensityOrNull->text());
+        REQUIRE(footerOrNull->isHidden() == false);
+    }
+
+    QSignalSpy drawn(&view, &WorldWorkspace::DrawnDraftChanged);
+    swatchOrNull->click();
+    QPointer<QColorDialog> picker = swatchOrNull->findChild<QColorDialog*>(QStringLiteral("inspectorColourPicker"));
+    REQUIRE(picker != nullptr);
+    if (hasPendingEdit == true)
+    {
+        REQUIRE(drawn.wait() == true);
+        drawn.clear();
+    }
+    picker->setCurrentColor(QColor(0, 0, 0));
+    CHECK(redOrNull->text() == QStringLiteral("0"));
+    // The viewport draws the draft with the dialog still open, and the document keeps its colour.
+    REQUIRE(drawn.wait() == true);
+    CHECK(picker->isVisible() == true);
+    CHECK(view.Document().Draft() == applied);
+
+    drawn.clear();
+    picker->reject();
+    CHECK(redOrNull->text() == before);
+    CHECK(footerOrNull->isHidden() == (hasPendingEdit == false));
+    CHECK(listOrNull->isEnabled() == (hasPendingEdit == false));
+    REQUIRE(drawn.wait() == true);
+    CHECK(view.Document().Draft() == applied);
+    if (hasPendingEdit == true)
+    {
+        CHECK(intensityOrNull->text() == QStringLiteral("7"));
+    }
 }
 
 namespace

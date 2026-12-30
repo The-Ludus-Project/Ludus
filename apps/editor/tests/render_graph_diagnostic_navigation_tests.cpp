@@ -30,6 +30,7 @@
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTabWidget>
@@ -493,9 +494,14 @@ TEST_CASE("Render Preview fits a narrow dock: a compact World features list and 
     QWidget dock;
     QVBoxLayout* layout = new QVBoxLayout(&dock);
     layout->setContentsMargins(0, 0, 0, 0);
-    panelOrNull->setParent(&dock);
-    layout->addWidget(panelOrNull);
-    panelOrNull->show();
+    // As in the main window, the dock scrolls when the panel is taller than it. Without the scroll area, a short dock
+    // squeezes the list and hides its last row.
+    QScrollArea* scroll = new QScrollArea(&dock);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(workspace.TakePreviewPanel(scroll));
+    layout->addWidget(scroll);
     constexpr int DOCK_WIDTH = 240;
     constexpr int DOCK_HEIGHT = 640;
     dock.resize(DOCK_WIDTH, DOCK_HEIGHT);
@@ -508,7 +514,7 @@ TEST_CASE("Render Preview fits a narrow dock: a compact World features list and 
     CHECK(tableOrNull->isColumnHidden(3) == true);
     // It fits the dock: no sideways scrolling, every row one line, and the whole list shown without scrolling.
     CHECK(tableOrNull->horizontalScrollBar()->isVisible() == false);
-    CHECK(tableOrNull->width() <= dock.width());
+    CHECK(tableOrNull->width() <= scroll->viewport()->width());
     const int lineHeight = tableOrNull->fontMetrics().height();
     for (int row = 0; row < tableOrNull->rowCount(); ++row)
     {
@@ -516,7 +522,7 @@ TEST_CASE("Render Preview fits a narrow dock: a compact World features list and 
     }
     CHECK(tableOrNull->verticalScrollBar()->maximum() == 0);
     CHECK(detailOrNull->isVisible() == true);
-    CHECK(detailOrNull->width() <= dock.width());
+    CHECK(detailOrNull->width() <= scroll->viewport()->width());
     // Without a frame the preview is one caption line, not a black box taking the dock's height.
     CHECK(imageOrNull->isVisible() == true);
     CHECK(imageOrNull->height() < 2 * lineHeight);

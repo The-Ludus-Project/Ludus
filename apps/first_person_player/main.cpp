@@ -12,8 +12,10 @@
 #include "player_render_text.h"
 #include "player_renderer.h"
 #include "player_route.h"
+#include "player_scene.h"
 #include "player_sky_control.h"
 #include "player_sky_protocol.h"
+#include "player_voxel_record.h"
 #include "player_world.h"
 #include "route_hitch.h"
 #include "walk_trial.h"
@@ -115,6 +117,7 @@ struct Controls final
     bool ShouldJump = false;
     bool ShouldCapture = false;
     bool ShouldRelease = false;
+    bool IsPointerCaptured = false;
 };
 constexpr input::ActionId INTERACT_ACTION = 0;
 constexpr input::Binding INTERACT_BINDINGS[] = {
@@ -153,6 +156,11 @@ void ResetControls(void* context, input::ResetReason reason, const input::FocusB
     controls.ShouldJump = false;
     controls.ShouldCapture = false;
     controls.ShouldRelease = false;
+    // Cocoa gives the pointer back itself when the window loses focus.
+    if (baseline.Focused == false)
+    {
+        controls.IsPointerCaptured = false;
+    }
 }
 // The keyboard sink borrows Controls, including on a failed frame or a cancelled launch.
 struct InputAttachment final
@@ -203,6 +211,7 @@ void NameCapturedWorld(rhi::HostedGraphicsCapture& inoutCapture, const PlayerWor
 constexpr std::string_view WALK_OPTION = "--verify-walk";
 WalkTrial gWalk;
 AmbienceTrace gAmbienceTrace;
+PlayerVoxelRecord gVoxelRecord;
 
 /// Press the player's own keys, so the walk also checks the input map.
 void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::RelativePointerMotion& outMotion) noexcept
@@ -264,6 +273,36 @@ void DriveWalk(const WalkControls& walk, Controls& inoutControls, input::Relativ
         gWalk.PublishRecord("ambience.json", bytes.AsView()) == false)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER, "No ambience record saved. Start again with an empty writable directory.");
+        return false;
+    }
+    return true;
+}
+
+/// Save what the walk's voxel edits did beside its path. A plan without voxel steps has nothing to save.
+[[nodiscard]] bool FinishVoxels(const PlayerVoxels& voxels) noexcept
+{
+    if (gVoxelRecord.IsEmpty() == true)
+    {
+        return true;
+    }
+    Array<uint8> bytes;
+    if (gVoxelRecord.TryWrite(voxels, bytes) == false || gWalk.PublishRecord("voxels.json", bytes.AsView()) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER, "No voxel record saved. Start again with an empty writable directory.");
+        return false;
+    }
+    return true;
+}
+
+/// Time the current view and save its last frame. After a walk plan, that view is where the walk ended.
+[[nodiscard]] bool
+RunRasterTrial(PlayerWorld& inoutWorld, rhi::SurfaceHandle surface, const rr::ViewDescription& view) noexcept
+{
+    if (inoutWorld.Renderer.MeasureRaster(surface, gRasterTrialDirectory, inoutWorld.Scene, view) == false)
+    {
+        LUDUS_LOG_ERROR(LOG_PLAYER,
+                        "Raster trial failed. Use a visible window, an empty output directory "
+                        "and a device supporting frame and pass timestamps.");
         return false;
     }
     return true;
@@ -550,7 +589,7 @@ PresentWhenReady(PlayerRenderer& inoutRenderer, rhi::SurfaceHandle surface, floa
         return {};
     }
     static_cast<void>(candidate->RenderLogic.BeginRender(candidate->Renderer, RENDER_LOGIC_CAMERA, {}));
-    if (candidate->Renderer.Update(candidate->Scene, view, candidate->Simulation.Fluids.GetRevision()) !=
+    if (candidate->Renderer.Update(candidate->Scene, view, candidate->Simulation.GetGeometryRevision()) !=
         rhi::RasterStatus::Ready)
     {
         LUDUS_LOG_ERROR(LOG_PLAYER,
@@ -640,6 +679,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
     uint64 trialFocusStart = 0;
     uint32 firstWorldFrame = 0;
     DoorPrompt prompt = DoorPrompt::None;
+    PlayerPrompt titlePrompt;
     const WorldDoorway* promptedDoorwayOrNull = nullptr;
     uint32 nextSwitchFixtureFrame = 0;
     DoorwayTransition transition;
@@ -696,7 +736,8 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                     ? TICK_SECONDS
                                 : shouldSimulate == true && wasPaused == false && hasPresented == true ? frameSeconds
                                                                                                        : 0;
-        const uint64 previousFluidRevision = world.Simulation.Fluids.GetRevision();
+        const uint64 previousGeometryRevision = world.Simulation.GetGeometryRevision();
+        const uint64 previousVoxelRevision = world.Simulation.Voxels.GetRevision();
         const uint64 previousTick = world.Simulation.GetTick();
         // A scripted fixture presents tick zero first. Real-time frames, including hidden and paused frames,
         // go through the same bounded World driver so no presentation interval is consumed twice.
@@ -723,7 +764,6 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                             "depth or increase its surface dimensions, then prepare the World again.");
             return false;
         }
-        const bool hasFluidChange = previousFluidRevision != world.Simulation.Fluids.GetRevision();
         if (native.Width == 0 || native.Height == 0)
         {
             threading::SleepFor(time::Milliseconds(1));
@@ -749,16 +789,25 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         if (controls.ShouldCapture == true)
         {
-            if (native.System == platform::WindowSystem::Cocoa && inoutWindow.TryCaptureRelativePointer() == false)
+            if (native.System == platform::WindowSystem::Cocoa)
             {
-                LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                controls.IsPointerCaptured = inoutWindow.TryCaptureRelativePointer();
+                if (controls.IsPointerCaptured == false)
+                {
+                    LUDUS_LOG_INFO(LOG_PLAYER, "Focus the game window and press Enter to capture the pointer.");
+                }
             }
             controls.ShouldCapture = false;
         }
         if (controls.ShouldRelease == true)
         {
             inoutWindow.ReleaseRelativePointer();
+            controls.IsPointerCaptured = false;
             controls.ShouldRelease = false;
+        }
+        if (hasPresented == true)
+        {
+            titlePrompt.ShowControls(native, controls.IsPointerCaptured);
         }
         input::RelativePointerMotion motion = inoutWindow.TakeRelativePointerMotion();
         if (isPaused == true || wasPaused == true)
@@ -790,11 +839,27 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     .Yaw = world.Aim.Yaw,
                     .SpeedMetresPerSecond = world.Spawn.Speed,
                 };
-                DriveWalk(gWalk.Sample(pose), controls, motion);
+                const WalkControls walk = gWalk.Sample(pose);
+                DriveWalk(walk, controls, motion);
+                if (gVoxelRecord.Apply(walk.Voxels,
+                                       world.Simulation.GetTick(),
+                                       world.Simulation.Voxels,
+                                       world.Walk,
+                                       world.Scene) == false)
+                {
+                    LUDUS_LOG_ERROR(LOG_PLAYER, "No memory to record the voxel edits. Shorten the walk plan.");
+                    return false;
+                }
                 if (gWalk.GetOutcome() != WalkOutcome::Walking)
                 {
                     const bool hasReached = FinishWalk(world.EyeWorld);
-                    return FinishAmbience(ambience) == true && hasReached == true;
+                    // No time passes, so this is the view that the last frame drew.
+                    rr::ViewDescription lastView;
+                    return FinishAmbience(ambience) == true && FinishVoxels(world.Simulation.Voxels) == true &&
+                           (gRasterTrialDirectory.empty() == true ||
+                            (world.BuildView({ .Width = width, .Height = height }, 0, lastView) == true &&
+                             RunRasterTrial(world, surface, lastView) == true)) &&
+                           hasReached == true;
                 }
             }
         }
@@ -954,7 +1019,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                                                        : DoorPrompt::None;
             if (nextPrompt != prompt || doorwayOrNull != promptedDoorwayOrNull)
             {
-                ShowDoorPrompt(native, nextPrompt);
+                titlePrompt.Show(native, nextPrompt);
                 if (shouldVerifyRoute == true && doorwayOrNull != nullptr)
                 {
                     LUDUS_LOG_INFO(LOG_PLAYER,
@@ -1018,7 +1083,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     controls.ShouldJump = false;
                     prompt = DoorPrompt::None;
                     promptedDoorwayOrNull = nullptr;
-                    ShowDoorPrompt(native, DoorPrompt::None);
+                    titlePrompt.Show(native, DoorPrompt::None);
                     LUDUS_LOG_INFO(LOG_PLAYER,
                                    "Entered World {} at spawn {}.",
                                    inoutActive->GetIdentity(),
@@ -1033,7 +1098,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                     }
                     continue;
                 }
-                ShowDoorPrompt(native, DoorPrompt::Repair);
+                titlePrompt.Show(native, DoorPrompt::Repair);
             }
             simulationSeconds = static_cast<float64>(world.Simulation.GetElapsedTicks()) * TICK_SECONDS;
             if (pickupOrNull != nullptr && hasInteractionEdge == true)
@@ -1081,8 +1146,12 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         }
         const bool hasFlickerChange = (shouldSimulate == true || hasSkyChange == true) &&
                                       world.Scene.SampleLightFlicker(simulationSeconds) == true;
-        const bool hasInstanceChange =
-            stagedPickupOrNull != nullptr || hasSequenceChange == true || behaviorStage.HasDoorChange == true;
+        const bool hasGeometryChange = previousGeometryRevision != world.Simulation.GetGeometryRevision();
+        const bool hasBoxChange = world.Simulation.Voxels.SyncBoxes(world.Scene);
+        // A voxel edit also shows or hides the items of palette materials.
+        const bool hasInstanceChange = stagedPickupOrNull != nullptr || hasSequenceChange == true ||
+                                       behaviorStage.HasDoorChange == true || hasBoxChange == true ||
+                                       previousVoxelRevision != world.Simulation.Voxels.GetRevision();
         const bool hasCameraChange = isResized == true || hasPresented == false || world.EyeWorld != priorEyeWorld ||
                                      (shouldSimulate == true && (motion.Horizontal != 0 || motion.Vertical != 0));
         const bool hasLightChange =
@@ -1092,7 +1161,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                                           (hasCameraChange == true ? RENDER_LOGIC_CAMERA : 0) |
                                           (hasLightChange == true ? RENDER_LOGIC_LIGHTS : 0) |
                                           (hasInstanceChange == true ? RENDER_LOGIC_INSTANCES : 0) |
-                                          (hasFluidChange == true ? RENDER_LOGIC_GEOMETRY : 0);
+                                          (hasGeometryChange == true ? RENDER_LOGIC_GEOMETRY : 0);
         // Scripts see every presented frame, also one that repeats the last view.
         const bool hasRenderLogicChange = world.RenderLogic.BeginRender(
             world.Renderer,
@@ -1101,21 +1170,21 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 .PresentationSeconds = elapsed,
                 .SimulationSeconds = static_cast<float64>(world.Simulation.GetTick() - previousTick) * TICK_SECONDS,
             });
+        rr::ViewDescription view;
         if (hasRenderLogicChange == true || hasInstanceChange == true || hasInteractionLightChange == true ||
-            hasFlickerChange == true || hasFluidChange == true || isResized == true || hasPresented == false ||
+            hasFlickerChange == true || hasGeometryChange == true || isResized == true || hasPresented == false ||
             world.EyeWorld != priorEyeWorld ||
             (shouldSimulate == true &&
              (motion.Horizontal != 0 || motion.Vertical != 0 || world.HasAnimatedAtmosphere() == true)) ||
             hasSkyChange == true)
         {
-            rr::ViewDescription view;
             if (world.BuildView({ .Width = width, .Height = height }, elapsed, view) == false)
             {
                 return false;
             }
             rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
                                                               view,
-                                                              world.Simulation.Fluids.GetRevision(),
+                                                              world.Simulation.GetGeometryRevision(),
                                                               hasLightChange,
                                                               hasInstanceChange);
             if (behaviorStage.HasLightChange == true || behaviorStage.HasDoorChange == true)
@@ -1140,7 +1209,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 if (updated == rhi::RasterStatus::Ready)
                 {
                     prompt = DoorPrompt::None;
-                    ShowDoorPrompt(native, prompt);
+                    titlePrompt.Show(native, prompt);
                     if (shouldVerifyRoute == true)
                     {
                         LUDUS_LOG_INFO(LOG_PLAYER, "Pickup prompt cleared at frame {}.", frames);
@@ -1157,7 +1226,7 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
                 static_cast<void>(world.Scene.SampleLightFlicker(simulationSeconds));
                 updated = world.Renderer.Update(world.Scene,
                                                 view,
-                                                world.Simulation.Fluids.GetRevision(),
+                                                world.Simulation.GetGeometryRevision(),
                                                 hasLightChange,
                                                 hasInstanceChange);
             }
@@ -1206,16 +1275,9 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
         {
             return false;
         }
-        if (gRasterTrialDirectory.empty() == false)
+        if (gRasterTrialDirectory.empty() == false && gWalk.IsEnabled() == false)
         {
-            if (world.Renderer.MeasureRaster(surface, gRasterTrialDirectory) == false)
-            {
-                LUDUS_LOG_ERROR(LOG_PLAYER,
-                                "Raster trial failed. Use a visible window, an empty output directory "
-                                "and a device supporting frame and pass timestamps.");
-                return false;
-            }
-            return true;
+            return RunRasterTrial(world, surface, view);
         }
         world.RenderLogic.OnPresented(world.Renderer);
         transition.OnPresented();
@@ -1706,7 +1768,11 @@ int main(int argc, char** argv)
     const int originalCount = argc;
     constexpr int TRIAL_ARGUMENTS = 2;
     constexpr int REQUIRED_ARGUMENTS = 3;
-    if ((argc == 1 + TRIAL_ARGUMENTS || argc == REQUIRED_ARGUMENTS + TRIAL_ARGUMENTS) &&
+    constexpr int WALK_OPTION_ARGUMENTS = 3;
+    const bool hasWalkBeforeTrial =
+        argc > WALK_OPTION_ARGUMENTS + TRIAL_ARGUMENTS &&
+        std::string_view(argv[argc - TRIAL_ARGUMENTS - WALK_OPTION_ARGUMENTS]) == WALK_OPTION;
+    if ((argc == 1 + TRIAL_ARGUMENTS || argc == REQUIRED_ARGUMENTS + TRIAL_ARGUMENTS || hasWalkBeforeTrial == true) &&
         std::string_view(argv[argc - TRIAL_ARGUMENTS]) == "--raster-trial")
     {
         gRasterTrialDirectory = argv[argc - 1];
@@ -1739,12 +1805,16 @@ int main(int argc, char** argv)
         gSkyControlDirectory = argv[argc - 1];
         argc -= SKY_OPTION_ARGUMENTS;
     }
-    constexpr int WALK_OPTION_ARGUMENTS = 3;
     if (argc > WALK_OPTION_ARGUMENTS && std::string_view(argv[argc - WALK_OPTION_ARGUMENTS]) == WALK_OPTION)
     {
         if (gWalk.Open(argv[argc - 2], argv[argc - 1]) == false)
         {
-            LUDUS_LOG_ERROR(LOG_PLAYER, "Use {} <plan.json> <existing empty directory>.", WALK_OPTION);
+            LUDUS_LOG_ERROR(LOG_PLAYER,
+                            "Use {} <plan.json> <existing empty directory>. A plan has 1 to {} steps in at most {} "
+                            "bytes; docs/architecture/playable-world-workflow.md lists them.",
+                            WALK_OPTION,
+                            WalkTrial::MAX_STEPS,
+                            WalkTrial::MAX_PLAN_BYTES);
             logging::LogSystem::Shutdown();
             return 1;
         }

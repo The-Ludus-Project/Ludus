@@ -126,6 +126,7 @@ bool CanAttachWorldStaticCollider(const QJsonObject& entity)
     return components.contains(GetStaticColliderComponentId()) == false &&
            (ReadWorldRenderable(entity).Source != WorldRenderableSource::None ||
             components.contains(GetTerrainComponentId()) == true ||
+            components.contains(GetVoxelComponentId()) == true ||
             components.contains(GetApertureComponentId()) == true);
 }
 QSet<QString> GetWorldStaticColliderEntityIds(const WorldDocument& world)
@@ -523,7 +524,7 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
         outError = QStringLiteral("Reduce the fixture's authored emission power or increase its surface area.");
         return false;
     }
-    radiance = math::Hadamard(radiance, surface.EmissionMapMean);
+    radiance = math::Hadamard(radiance, ComputeEmissionMapMean(presented, object));
     const float32 peak = math::Max(radiance.X, math::Max(radiance.Y, radiance.Z));
     const math::Vector3 hue = peak > 0 ? radiance / peak : math::Vector3{1, 1, 1};
     // A spot starts at the surface's on-axis intensity. A point distributes the
@@ -591,6 +592,10 @@ bool CreateWorldSubstituteLight(WorldDocument& inoutWorld,
 QString GetVoxelComponentId()
 {
     return QStringLiteral("voxel");
+}
+QString GetGeneratedHumanComponentId()
+{
+    return QStringLiteral("generatedHuman");
 }
 QString GetDistanceFieldComponentId()
 {
@@ -750,6 +755,23 @@ bool CreateWorldObject(WorldDocument& inoutWorld,
             QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
                         {component, MakeDefaultValues(inoutWorld, component)}},
             "Add Voxel Grid");
+    }
+    if (preset == QStringLiteral("Generated Human"))
+    {
+        if (inoutWorld.HasBuiltInSchema() == false)
+        {
+            outError = QStringLiteral("Use the default World schema to place a Generated Human.");
+            return false;
+        }
+        const QString component = GetGeneratedHumanComponentId();
+        return inoutWorld.CreateEntity(
+            entropy,
+            outError,
+            preset,
+            outId,
+            QJsonObject{{QStringLiteral("transform"), MakeDefaultValues(inoutWorld, QStringLiteral("transform"))},
+                        {component, MakeDefaultValues(inoutWorld, component)}},
+            "Add Generated Human");
     }
     if (preset == QStringLiteral("Distance Field"))
     {

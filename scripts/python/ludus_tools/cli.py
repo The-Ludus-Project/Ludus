@@ -645,8 +645,33 @@ def _render_callbacks(args) -> int:
     return EXIT_OK
 
 
+def _render_results(args) -> int:
+    from . import render_results as results
+    if args.graph_action == "list-results":
+        payload = results.list_records(args.project)
+        print(_json.dumps({"schema": 1, "results": payload} if args.json else payload, indent=None if args.json else 2))
+        return EXIT_OK
+    if args.graph_action == "compare-results":
+        report = results.compare_files(args.baseline, args.result, allows_method_change=args.allow_method_change,
+                                       project=args.project)
+    else:
+        data = sys.stdin.buffer.read(results.MAX_CAPTURE_BYTES + 1)
+        if args.graph_action == "save-result":
+            saved = results.save(args.project, args.graph, data, root=args.root, replace=args.replace)
+            print(_json.dumps({"schema": 1, "result": saved}) if args.json else f"Saved {saved['path']}")
+            return EXIT_OK
+        report = results.compare_capture(args.project, args.baseline, args.graph, data, root=args.root,
+                                         allows_method_change=args.allow_method_change)
+    text = results.describe(report)
+    print(_json.dumps({"schema": 1, "comparison": {**report, "text": text}}) if args.json else text)
+    return EXIT_FAILED if args.check and report["verdict"] != "Passed" else EXIT_OK
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
+
+    if args.graph_action in ("list-results", "save-result", "compare-result", "compare-results"):
+        return _render_results(args)
 
     if args.graph_action == "save-scripts":
         from . import render_graph_scripts as scripts
@@ -836,6 +861,28 @@ def cmd_render_graph(args) -> int:
             if args.project:
                 options['cancel']()  # Recheck the SDK selection after compilation too.
             human = payload['text']
+    elif args.graph_action == "prepare-cpu-frame":
+        from .render_graph_cpu_run import prepare_editor_frame
+        options = dict(helper=args.helper, compiler=args.compiler)
+        if args.project:
+            from .render_graph_project import resolve_build_tools
+            options, _ = resolve_build_tools(args.project, args.tooling_root, args.manifest,
+                                             **options, assistance_only=True, store=_store(args))
+        if not options['helper'] or not options['compiler']:
+            raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
+        payload = {"frame": prepare_editor_frame(args.manifest, args.output, width=args.width, height=args.height,
+                                                 configuration=args.configuration, trust_source=args.trust_source,
+                                                 **options)}
+        if args.project:
+            options['cancel']()
+        human = _json.dumps(payload, indent=2)
+    elif args.graph_action == "run":
+        from .render_graph_cpu_run import run_graph
+        payload = {"run": run_graph(args.manifest, args.output, executor=args.executor, sdk=args.sdk,
+                                    compiler=args.compiler, configuration=args.configuration, frames=args.frames,
+                                    width=args.width, height=args.height, trust_source=args.trust_source,
+                                    reset_at=args.reset_at)}
+        human = _json.dumps(payload, indent=2)
     elif args.graph_action in ("build-cpu", "verify-cpu-package"):
         from . import render_graph_cpu
         if args.graph_action == "verify-cpu-package":
@@ -1243,6 +1290,29 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--project", required=True, help="project root directory")
     session.add_argument("--configuration", help="explicit root configuration ID")
     session.set_defaults(func=cmd_render_graph)
+    listed = graphs.add_parser("list-results", help="list the saved render result baselines of a project")
+    listed.add_argument("--project", required=True, help="project root directory")
+    listed.set_defaults(func=cmd_render_graph)
+    captured = argparse.ArgumentParser(add_help=False)
+    captured.add_argument("graph", help="root .lurender.json that was drawn, saved or staged")
+    captured.add_argument("--root", help="package directory for imports (default: the graph's directory)")
+    captured.add_argument("--project", required=True, help="project root directory")
+    result = graphs.add_parser("save-result", parents=[captured],
+                               help="save a captured render result from JSON on stdin as a named project baseline")
+    result.add_argument("--replace", metavar="SHA256", help="replace the baseline that has exactly these bytes")
+    result.set_defaults(func=cmd_render_graph)
+    result = graphs.add_parser("compare-result", parents=[captured],
+                               help="compare a captured render result from JSON on stdin with a project baseline")
+    result.add_argument("--baseline", required=True, help="project-relative baseline path")
+    files = graphs.add_parser("compare-results", help="compare two saved render results without a project or a device")
+    files.add_argument("baseline", help="saved baseline file")
+    files.add_argument("result", help="saved result file")
+    files.add_argument("--project", help="also check the capture record that the baseline links in this project")
+    for parser_ in (result, files):
+        parser_.add_argument("--allow-method-change", action="store_true",
+                             help="accept another graph, shader, event or method setting for the same quantity")
+        parser_.add_argument("--check", action="store_true", help="exit with 1 unless every value passed")
+        parser_.set_defaults(func=cmd_render_graph)
     callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
                                   help="write typed C++ views and the static registry of the selected render callbacks")
     callbacks.add_argument("--output", required=True, help="directory that receives only generated files")
@@ -1491,6 +1561,32 @@ def build_parser() -> argparse.ArgumentParser:
     verify_graph = graphs.add_parser("verify-package", help="verify complete generation inventory without shader tools")
     verify_graph.add_argument("package")
     verify_graph.set_defaults(func=cmd_render_graph)
+    frame = graphs.add_parser("prepare-cpu-frame", help="prepare a private native Editor graph from trusted source")
+    frame.add_argument("manifest")
+    frame.add_argument("output")
+    frame.add_argument("--project")
+    frame.add_argument("--tooling-root")
+    frame.add_argument("--helper")
+    frame.add_argument("--compiler")
+    frame.add_argument("--configuration", required=True)
+    frame.add_argument("--width", type=int, required=True)
+    frame.add_argument("--height", type=int, required=True)
+    frame.add_argument("--trust-source", action="store_true")
+    frame.set_defaults(func=cmd_render_graph)
+    run_graph = graphs.add_parser("run", help="run a trusted configuration headlessly and export raw frames")
+    run_graph.add_argument("manifest", help="trusted .lushader.json with a sibling .lurender.json")
+    run_graph.add_argument("output", help="new directory for the complete capture")
+    run_graph.add_argument("--executor", choices=("cpu",), required=True, help="explicit single-device execution")
+    run_graph.add_argument("--sdk", required=True, help="native installed SDK prefix")
+    run_graph.add_argument("--compiler", required=True, help="pinned slangc executable")
+    run_graph.add_argument("--configuration", default="Default")
+    run_graph.add_argument("--frames", type=int, default=1)
+    run_graph.add_argument("--width", type=int, default=640)
+    run_graph.add_argument("--height", type=int, default=480)
+    run_graph.add_argument("--reset-at", type=int, help="restart history on this one-based frame")
+    run_graph.add_argument("--trust-source", action="store_true",
+                           help="allow compiling and executing this source as native code with your privileges")
+    run_graph.set_defaults(func=cmd_render_graph)
     build_cpu_graph = graphs.add_parser("build-cpu", help="build offline CPU shader artifacts for one selected configuration")
     build_cpu_graph.add_argument("manifest", help=".lushader.json manifest; sibling .lurender.json root")
     build_cpu_graph.add_argument("output", help="owned CPU build tree, cache and immutable generations")

@@ -540,9 +540,15 @@ void PreviewViewport::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+    if (mIsFlying == false && event->modifiers() == Qt::ShiftModifier &&
+        mObjectInteraction->NudgeStrip(event->key(), true) == true)
+    {
+        event->accept();
+        return;
+    }
     if (mIsFlying == false && event->modifiers() == Qt::NoModifier)
     {
-        if (TrySelectObjectTool(*event) == true)
+        if (mObjectInteraction->NudgeStrip(event->key()) == true || TrySelectObjectTool(*event) == true)
         {
             event->accept();
             return;

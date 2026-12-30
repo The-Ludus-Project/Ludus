@@ -1,11 +1,13 @@
 #include "../src/internal/environment_data.h"
 #include "../src/internal/foliage.h"
 #include "../src/internal/half_float.h"
+#include "../src/internal/light_cluster_texture.h"
 #include "../src/internal/reference_data.h"
 #include "foliage_fixture.h"
 #include "internal/lifecycle.h"
 #include "internal/resources.h"
 #include "reference_raster.h"
+#include "reference_renderer_session.h"
 #include "resource_mesh.h"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -23,7 +25,9 @@
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/memory/shared_ptr.hpp>
 #include <ludus/foundation/time/time.hpp>
+#include <ludus/gameplay/physics/interactive_tree.h>
 #include <ludus/graphics/renderer/foliage.hpp>
+#include <ludus/graphics/renderer/lighting_layout.h>
 #include <ludus/graphics/renderer/overlays.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/renderer.hpp>
@@ -38,131 +42,9 @@
 using namespace ludus::foundation;
 namespace rr = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
-namespace ludus::graphics::rhi::backend
-{
-extern uint32 PendingToken;
-extern StartupError ImmediateError;
-extern FrameStatus NextFrame;
-extern Backend ActiveKind;
-extern bool IsSelectionSupported;
-} // namespace ludus::graphics::rhi::backend
-namespace
-{
-// The reference backend records raster commands without executing shader code. Its RHI registry
-// still requires an artifact for the selected API, including a SPIR-V module header for Vulkan.
-rhi::ShaderDescription
-MakeFixtureShaderArtifact(rhi::ShaderStage stage, std::string_view source, std::string_view entry) noexcept
-{
-    constexpr uint32 SPIRV_VERSION_1_3 = 0x00010300U;
-    static constexpr StaticArray<uint32, rhi::internal::SPIRV_HEADER_WORDS>
-        SPIRV_MODULE_HEADER{rhi::internal::SPIRV_MAGIC, SPIRV_VERSION_1_3, 0, 1, 0};
-    return
-    {
-        .Stage = stage,
-        .Spirv = {SPIRV_MODULE_HEADER.GetData(), SPIRV_MODULE_HEADER.GetSize()},
-        .Wgsl = source,
-        .SpirvEntry = entry,
-        .WgslEntry = entry,
-        .Msl = source,
-        .MslEntry = entry,
-    };
-}
-
-struct Session
-{
-    rhi::DeviceHandle Device;
-    rhi::SurfaceHandle Surface;
-    rr::Renderer Renderer;
-    rr::Mesh Mesh;
-    explicit Session(bool hdrAvailable = true,
-                     const rr::Limits& limits = {},
-                     const rhi::StorageLimits& storage = {},
-                     bool isComputeAvailable = true,
-                     bool hasLineFill = true,
-                     rhi::Backend backend = rhi::Backend::WebGPU)
-    {
-        rhi::Shutdown();
-        rhi::reference::Reset();
-        rhi::reference::HdrAvailable = hdrAvailable;
-        rhi::reference::ComputeAvailable = isComputeAvailable;
-        rhi::reference::HasLineFill = hasLineFill;
-        rhi::backend::ImmediateError = rhi::StartupError::None;
-        rhi::backend::NextFrame = rhi::FrameStatus::Ready;
-        rhi::backend::ActiveKind = backend;
-        rhi::backend::IsSelectionSupported = true;
-        rhi::DeviceDescription deviceDescription;
-        deviceDescription.Storage = storage;
-        REQUIRE(rhi::CreateDevice({}, {}, deviceDescription, Device, Surface) == rhi::DeviceStatus::Pending);
-        rhi::internal::Complete(rhi::backend::PendingToken, rhi::StartupError::None, {4096, 16384});
-        Initialize(Renderer, limits);
-        const math::Vector3 positions[]{{-.1F, -.1F, .5F}, {.1F, -.1F, .5F}, {0, .1F, .5F}};
-        const uint32 indices[]{0, 1, 2};
-        REQUIRE(Renderer.CreateMesh({positions, 3, indices, 3}, Mesh) == rhi::RasterStatus::Ready);
-    }
-    void Initialize(rr::Renderer& renderer, const rr::Limits& limits = {})
-    {
-        REQUIRE(InitializeStatus(renderer, limits) == rhi::RasterStatus::Ready);
-    }
-    rhi::RasterStatus InitializeStatus(rr::Renderer& renderer, const rr::Limits& limits)
-    {
-        rhi::RasterShaderInput inputs[6];
-        for (uint32 i = 0; i < 6; ++i)
-        {
-            inputs[i] = {i, i == 0 ? rhi::RasterVertexFormat::Float3 : rhi::RasterVertexFormat::Float4};
-        }
-        rhi::RasterShaderDescription vertex, fragment;
-        vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "flat vertex fixture", "vertexMain");
-        vertex.Inputs = inputs;
-        fragment.Artifact =
-            MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "flat fragment fixture", "fragmentMain");
-        return renderer.Initialize(Device, vertex, fragment, limits);
-    }
-    void EnableViews()
-    {
-        const rhi::RasterShaderInput inputs[]{{0, rhi::RasterVertexFormat::Float4}};
-        const rhi::RasterBinding bindings[]{{0, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
-                                            {1, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0}};
-        rhi::RasterShaderDescription vertex, fragment;
-        vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "composite vertex fixture", "vertexMain");
-        vertex.Inputs = inputs;
-        fragment.Artifact =
-            MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "composite fragment fixture", "fragmentMain");
-        fragment.Bindings = bindings;
-        REQUIRE(Renderer.InitializeViews(vertex, fragment) == rhi::RasterStatus::Ready);
-    }
-    rhi::RasterStatus EnableGrid()
-    {
-        rhi::RasterShaderInput inputs[12];
-        for (uint32 i = 0; i < 12; ++i)
-        {
-            inputs[i] = {i, i == 0 ? rhi::RasterVertexFormat::Float3 : rhi::RasterVertexFormat::Float4};
-        }
-        rhi::RasterShaderDescription vertex;
-        rhi::RasterShaderDescription fragment;
-        vertex.Artifact.Stage = rhi::ShaderStage::Vertex;
-        vertex.Artifact.Wgsl = "grid vertex fixture";
-        vertex.Artifact.WgslEntry = "vertexMain";
-        vertex.Inputs = inputs;
-        fragment.Artifact.Stage = rhi::ShaderStage::Fragment;
-        fragment.Artifact.Wgsl = "grid fragment fixture";
-        fragment.Artifact.WgslEntry = "fragmentMain";
-        return Renderer.InitializeGrid(vertex, fragment);
-    }
-    ~Session()
-    {
-        Renderer.Reset();
-        rhi::Shutdown();
-    }
-    [[nodiscard]] rr::SceneItem Item(uint64 id, math::Vector3 translation = {}) const
-    {
-        rr::SceneItem item;
-        item.Geometry = Mesh;
-        item.SourceId = id;
-        item.Transform.Translation = translation;
-        return item;
-    }
-};
-} // namespace
+using rr::testing::LitFixture;
+using rr::testing::MakeFixtureShaderArtifact;
+using Session = rr::testing::ReferenceRendererSession;
 using RasterResult = rhi::RasterStatus;
 using rr::testing::MakeSeamStand;
 TEST_CASE("Cooked foliage shares one draw across a page seam and culls independently for shadows",
@@ -216,6 +98,97 @@ TEST_CASE("Cooked foliage shares one draw across a page seam and culls independe
     CHECK(session.Renderer.PrepareView(snapshot, {}, rejected, report) == RasterResult::CapacityExceeded);
     CHECK(keys[0].CellX == 4);
     CHECK(session.Renderer.GetStatus(view) == RasterResult::Ready);
+}
+
+TEST_CASE("A harvested trunk stays gone while a culled view or failed upload lags behind", "[renderer][foliage]")
+{
+    using namespace ludus::gameplay::foliage;
+    namespace pages = ludus::content::foliage_pages;
+    namespace collision = ludus::physics::collision;
+    namespace world = ludus::gameplay::world;
+    Session session;
+    const pages::FoliagePageSetDescription scene = rr::testing::MakeSeamScene();
+    pages::FoliagePageDiagnostic diagnostic;
+    Array<uint8> bytes;
+    usize size = 0;
+    REQUIRE(pages::GetFoliagePageSetBytes(scene, {}, size, diagnostic) == pages::FoliagePageStatus::Ok);
+    REQUIRE(bytes.TryResize(size) == true);
+    usize written = 0;
+    REQUIRE(pages::WriteFoliagePageSet(scene, {}, bytes.AsView(), written, diagnostic) == pages::FoliagePageStatus::Ok);
+    pages::FoliagePageSetView pagesView;
+    REQUIRE(pages::ReadFoliagePageSet(bytes.AsView(),
+                                      {scene.Header.DomainId, scene.Header.TerrainRevision},
+                                      {},
+                                      pagesView,
+                                      diagnostic) == pages::FoliagePageStatus::Ok);
+    world::EntityRegistry registry;
+    collision::GeometryStore geometry;
+    collision::CollisionWorld collisionWorld;
+    REQUIRE(registry.TryInitialize(1) == world::Status::Success);
+    REQUIRE(geometry.TryInitialize({1}) == collision::Status::Success);
+    REQUIRE(collisionWorld.TryInitialize(geometry, {1}) == collision::Status::Success);
+    InteractiveTree tree(registry, geometry, collisionWorld);
+    constexpr TreeRecipe RECIPE{ .Key = {11, -1, 0, 1, 0}, .SpeciesKey = 7, .HeightMetres = 2, .RadiusMetres = 0.1F };
+    REQUIRE(tree.TryInstall(pagesView, RECIPE) == world::Status::Success);
+    const TreeFrame& frame = tree.GetFrame();
+    REQUIRE(tree.TryCommit(frame.Version, true, TreeAction::UpdateDemand) == world::Status::Success);
+    rr::SceneItem item = session.Item(1);
+    rr::FoliageExtraction extraction{ .SpeciesKey = RECIPE.SpeciesKey, .MaximumBytes = 1024, .MaximumPages = 2 };
+    rr::FoliageResidency residency;
+    REQUIRE(rr::ExtractFoliage(pagesView, extraction, item.FoliageOrNull, residency) == RasterResult::Ready);
+    REQUIRE(residency.Placements == rr::testing::SEAM_ROOT_COUNT);
+    CHECK(item.FoliageOrNull->Roots[1].Transform == frame.RootToWorld);
+    collision::ColliderDescription trunk;
+    REQUIRE(collisionWorld.TryGetCollider(frame.Trunk, trunk) == collision::Status::Success);
+    CHECK(trunk.Pose.PositionWorld == math::Vector3d{-0.5, 1, 0});
+    rr::Snapshot standing;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, standing) == RasterResult::Ready);
+    StaticArray<rr::FoliageKey, rr::testing::SEAM_ROOT_COUNT> keys{};
+    rr::ViewReport report;
+    report.DetailCapacity = keys.GetSize();
+    report.FoliageKeysOrNull = keys.GetData();
+    rr::PreparedView displayed;
+    REQUIRE(session.Renderer.PrepareView(standing, {}, displayed, report) == RasterResult::Ready);
+    REQUIRE(report.Visible == 4);
+    CHECK(keys[1] == RECIPE.Key);
+    const TreeVersion displayedVersion = frame.Version;
+    rr::ViewDescription away;
+    away.WorldToClip.Columns[3].X = -2;
+    rr::PreparedView culled;
+    REQUIRE(session.Renderer.PrepareView(standing, away, culled, report) == RasterResult::Ready);
+    CHECK(report.Visible == 1);
+    CHECK(keys[0] != RECIPE.Key);
+    CHECK(collisionWorld.GetColliderCount() == 1);
+    REQUIRE(tree.TryCommit(frame.Version, true, TreeAction::Harvest) == world::Status::Success);
+    extraction.SuppressedKey = frame.SuppressedKey;
+    REQUIRE(rr::ExtractFoliage(pagesView, extraction, item.FoliageOrNull, residency) == RasterResult::Ready);
+    REQUIRE(residency.Placements == rr::testing::SEAM_ROOT_COUNT - 1);
+    rr::Snapshot harvested;
+    REQUIRE(session.Renderer.CreateSnapshot(&item, 1, harvested) == RasterResult::Ready);
+    rr::ViewDescription delayed;
+    delayed.ScheduledUpload = true;
+    rr::PreparedView pending;
+    REQUIRE(session.Renderer.PrepareView(harvested, delayed, pending, report) == RasterResult::Pending);
+    CHECK(displayedVersion != frame.Version);
+    CHECK(collisionWorld.GetColliderCount() == 0);
+    for (RasterResult& transfer : rhi::reference::Transfers[0])
+    {
+        transfer = RasterResult::Failed;
+    }
+    REQUIRE(rhi::PollLifetime(session.Device) == RasterResult::Ready);
+    CHECK(session.Renderer.GetStatus(pending) == RasterResult::Failed);
+    REQUIRE(session.Renderer.GetStatus(displayed) == RasterResult::Ready);
+    CHECK(registry.IsActive(frame.Harvest) == true);
+    CHECK(collisionWorld.GetColliderCount() == 0);
+    rr::PreparedView retry;
+    REQUIRE(session.Renderer.PrepareView(harvested, {}, retry, report) == RasterResult::Ready);
+    REQUIRE(report.Visible == 3);
+    for (usize index = 0; index < report.Visible; ++index)
+    {
+        CHECK(keys[index] != RECIPE.Key);
+    }
+    rhi::SubmissionToken completion;
+    CHECK(session.Renderer.Submit(retry, session.Surface, completion) == RasterResult::Ready);
 }
 
 TEST_CASE("Foliage hysteresis belongs to the accepted camera and failed uploads preserve it", "[renderer][foliage]")
@@ -1206,99 +1179,6 @@ TEST_CASE("L3 pending publication and failed validation keep the ready material 
     REQUIRE(session.Renderer.PublishMaterial(candidate, current) == rhi::RasterStatus::Ready);
     REQUIRE(session.Renderer.Release(current) == rhi::RasterStatus::Ready);
 }
-namespace
-{
-struct LitFixture final
-{
-    rhi::RasterShaderInput Inputs[16];
-    // The two unlisted entries use RasterBinding's default member initializers.
-    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
-    rhi::RasterBinding Bindings[8]{{0, rhi::RasterBindingKind::UniformBuffer, rhi::RasterVisibility::Fragment, 8336},
-                                   {1, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
-                                   {2, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0},
-                                   {3, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
-                                   {4, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
-                                   {5, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0}};
-    rhi::RasterUniformMember Members[14];
-    rhi::RasterShaderDescription Vertex, Fragment, Shadow;
-    LitFixture(bool clustered = false)
-    {
-        for (uint32 i = 0; i < 16; ++i)
-        {
-            Inputs[i] = {i,
-                         (i == 0 || i == 7)    ? rhi::RasterVertexFormat::Float3
-                         : (i == 6 || i == 15) ? rhi::RasterVertexFormat::Float2
-                                               : rhi::RasterVertexFormat::Float4};
-        }
-        const char* names[]{"Tint",
-                            "UvTransform",
-                            "Options",
-                            "Pbr",
-                            "Emission",
-                            "EnvironmentIrradiance",
-                            "EnvironmentRadiance",
-                            "BakeScale",
-                            "BakeUv",
-                            "Lights",
-                            "ShadowData"};
-        for (usize i = 0; i < 11; ++i)
-        {
-            Members[i] = {0,
-                          names[i],
-                          i == 10 ? 656 : i * 16,
-                          i >= 9 ? rhi::RasterUniformShape::Float4Array : rhi::RasterUniformShape::Float4};
-        }
-        Vertex.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Vertex, "lit vertex", "vertexMain");
-        Vertex.Inputs = Inputs;
-        Fragment.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "lit fragment", "fragmentMain");
-        if (clustered)
-        {
-            Bindings[0].MinSize = 16096;
-            Bindings[6] = {6, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0};
-            Bindings[7] = {7, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0};
-            Members[10].Offset = 8336;
-            Members[11] = {0, "GridRows", 16016, rhi::RasterUniformShape::Float4Array};
-            Members[12] = {0, "GridMinimum", 16064, rhi::RasterUniformShape::Float4};
-            Members[13] = {0, "GridScale", 16080, rhi::RasterUniformShape::Float4};
-        }
-        Fragment.Bindings = {Bindings, clustered ? 8U : 6U};
-        Fragment.UniformMembers = {Members, clustered ? 14U : 11U};
-        Shadow = Fragment;
-        Shadow.Artifact = MakeFixtureShaderArtifact(rhi::ShaderStage::Fragment, "masked shadow", "fragmentMain");
-        Shadow.Bindings = {Bindings, 3};
-    }
-    void Enable(Session& session)
-    {
-        session.EnableViews();
-        const rhi::RasterShaderInput input[]{{0, rhi::RasterVertexFormat::Float4}};
-        const rhi::RasterBinding bindings[]{
-            {0, rhi::RasterBindingKind::UniformBuffer, rhi::RasterVisibility::Fragment, 16},
-            {1, rhi::RasterBindingKind::Texture2D, rhi::RasterVisibility::Fragment, 0},
-            {2, rhi::RasterBindingKind::Sampler, rhi::RasterVisibility::Fragment, 0}};
-        const rhi::RasterUniformMember members[]{{0, "Output", 0, rhi::RasterUniformShape::Float4}};
-        auto vertex = Vertex;
-        vertex.Inputs = input;
-        auto fragment = Fragment;
-        fragment.Bindings = bindings;
-        fragment.UniformMembers = members;
-        auto shadow = Shadow;
-        shadow.Bindings = {};
-        shadow.UniformMembers = {};
-        REQUIRE(session.Renderer.InitializeLighting(vertex, fragment, shadow) == rhi::RasterStatus::Ready);
-    }
-    rr::MaterialProgram Prewarm(Session& session)
-    {
-        rr::MaterialProgram program;
-        auto status = session.Renderer.PrewarmLitProgram(Vertex, Fragment, Shadow, program);
-        for (usize i = 0; i < 20 && status == rhi::RasterStatus::Pending; ++i)
-        {
-            status = session.Renderer.GetStatus(program);
-        }
-        REQUIRE(status == rhi::RasterStatus::Ready);
-        return program;
-    }
-};
-} // namespace
 TEST_CASE("lit depth prepass shares the retained color vertex and omits material shading",
           "[renderer][clustered-prepass]")
 {
@@ -1839,6 +1719,92 @@ TEST_CASE("L5 conservative clusters preserve lights, boundaries and overflow", "
     CHECK(clusters.Assignments == 8); // Cone pruning must not miss transparent recipients.
 }
 
+TEST_CASE("L5 texture overflow masks retain exact ordered membership and legacy fallback", "[renderer][l5]")
+{
+    constexpr float32 GRID_EXTENT = 8;
+    constexpr usize KIND_COUNT = 3;
+    constexpr float32 LIGHT_RANGE = .1F;
+    rr::LightClusterDescription description;
+    description.Bounds = {{0, 0, 0}, {GRID_EXTENT, GRID_EXTENT, GRID_EXTENT}};
+    // Sources arrive in descending order. Two thirds reach the first cell only, as mixed point and spot lights; the
+    // rest are outside the grid.
+    StaticArray<rr::DirectLight, rr::MAX_DIRECT_LIGHTS> lights;
+    const auto reachesFirstCell = [](usize sourceId) { return sourceId % KIND_COUNT != 0; };
+    for (usize i = 0; i < lights.GetSize(); ++i)
+    {
+        rr::DirectLight& light = lights[i];
+        light.SourceId = lights.GetSize() - i;
+        light.Kind = light.SourceId % KIND_COUNT == 1 ? rr::LightKind::Point : rr::LightKind::Spot;
+        light.Position = reachesFirstCell(light.SourceId) == true ? math::Vector3{.5F, .5F, .5F}
+                                                                  : math::Vector3{GRID_EXTENT + 1, 0, 0};
+        light.Range = LIGHT_RANGE;
+    }
+    // A directional light reaches every cell without overflowing the others.
+    lights[0].Kind = rr::LightKind::Directional;
+    rr::LightClusters inspection;
+    rr::LightClusters texture;
+    const auto build = [&](usize count) {
+        REQUIRE(rr::BuildLightClusters(description, lights.GetData(), count, inspection) == rhi::RasterStatus::Ready);
+        REQUIRE(rr::internal::BuildLightClusterTexture(description, lights.GetData(), count, texture) ==
+                rhi::RasterStatus::Ready);
+        CHECK(texture.Count == inspection.Count);
+        CHECK(texture.OverflowCells == inspection.OverflowCells);
+        CHECK(texture.Assignments == inspection.Assignments);
+        CHECK(std::memcmp(texture.Counts, inspection.Counts, sizeof(texture.Counts)) == 0);
+        for (usize i = 0; i < texture.Count; ++i)
+        {
+            CHECK(texture.Lights[i].SourceId == inspection.Lights[i].SourceId);
+        }
+    };
+    build(lights.GetSize());
+    CHECK(texture.OverflowCells == 1);
+    CHECK(inspection.Texels[0] == rr::CLUSTER_OVERFLOW_TAG);
+    CHECK(inspection.Texels[1] <= rr::CLUSTERED_LIGHT_COUNT);
+    CHECK(texture.Texels[0] == rr::CLUSTER_OVERFLOW_TAG);
+    CHECK(texture.Texels[1] == rr::CLUSTER_OVERFLOW_MASK_TAG);
+    for (usize i = 0; i < texture.Count; ++i)
+    {
+        const uint64 sourceId = texture.Lights[i].SourceId;
+        CHECK(sourceId == i + 1);
+        const uint8 byte = texture.Texels[rr::CLUSTER_TEXEL_BYTES + i / rr::CLUSTER_MASK_BYTE_BITS];
+        const bool hasLight = (byte & (1U << (i % rr::CLUSTER_MASK_BYTE_BITS))) != 0;
+        CHECK(hasLight == (reachesFirstCell(sourceId) == true || sourceId == lights.GetSize()));
+    }
+    // Every other cell keeps the payload that older shaders and the inspection API read.
+    CHECK(std::memcmp(texture.Texels + rr::CLUSTER_CELL_BYTES,
+                      inspection.Texels + rr::CLUSTER_CELL_BYTES,
+                      sizeof(texture.Texels) - rr::CLUSTER_CELL_BYTES) == 0);
+
+    // A cell that every light reaches gains nothing from a mask, at the index list's capacity or past it.
+    for (rr::DirectLight& light : lights)
+    {
+        light.Kind = rr::LightKind::Directional;
+    }
+    for (const usize count : {usize{rr::CLUSTER_CELL_BYTES}, usize{rr::CLUSTER_CELL_BYTES + 1}, lights.GetSize()})
+    {
+        CAPTURE(count);
+        build(count);
+        CHECK((texture.OverflowCells != 0) == (count > rr::CLUSTER_CELL_BYTES));
+        CHECK(std::memcmp(texture.Texels, inspection.Texels, sizeof(texture.Texels)) == 0);
+    }
+    // One light outside the cell makes the subset strict, so the smallest overflow gets a mask.
+    lights[0].Kind = rr::LightKind::Point;
+    lights[0].Position = {GRID_EXTENT + 1, 0, 0};
+    build(rr::CLUSTER_CELL_BYTES + 1);
+    CHECK(texture.OverflowCells == 0);
+    build(rr::CLUSTER_CELL_BYTES + 2);
+    CHECK(texture.OverflowCells == sizeof(texture.Counts));
+    CHECK(texture.Texels[1] == rr::CLUSTER_OVERFLOW_MASK_TAG);
+
+    // Failure preserves the previous output.
+    lights[1].SourceId = lights[0].SourceId;
+    const rr::LightClusters preserved = texture;
+    CHECK(rr::internal::BuildLightClusterTexture(description, lights.GetData(), lights.GetSize(), texture) ==
+          rhi::RasterStatus::InvalidDescription);
+    CHECK(texture.OverflowCells == preserved.OverflowCells);
+    CHECK(std::memcmp(texture.Texels, preserved.Texels, sizeof(texture.Texels)) == 0);
+}
+
 TEST_CASE("Terrain LOD follows camera motion on a retained snapshot", "[renderer][terrain]")
 {
     Session session;
@@ -2173,6 +2139,12 @@ TEST_CASE("RT1 capture replay, target continuation, resets and retained lifetime
     CHECK(hdr[0] == 'L');
     CHECK(hdr[24] == 3);
     CHECK(hdr[268] == 2);
+    constexpr usize FLAGS_OFFSET = 44;
+    constexpr uint32 SPHERICAL_CAP_VNDF_FLAG = 2097152;
+    const uint32 defaultFlags =
+        static_cast<uint32>(hdr[FLAGS_OFFSET]) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 1]) << 8U) |
+        (static_cast<uint32>(hdr[FLAGS_OFFSET + 2]) << 16U) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 3]) << 24U);
+    CHECK((defaultFlags & SPHERICAL_CAP_VNDF_FLAG) == 0);
     description.TargetSamples = 4;
     REQUIRE(session.Renderer.UpdateReferenceCapture(first, snapshot, description) == rhi::RasterStatus::Pending);
     finish(first);
@@ -2189,6 +2161,17 @@ TEST_CASE("RT1 capture replay, target continuation, resets and retained lifetime
     REQUIRE(session.Renderer.GetReferenceCaptureInfo(first, info) == rhi::RasterStatus::Ready);
     CHECK(info.Revision == 2);
     CHECK(info.CommittedSamples == 0);
+    description.VisibleNormalProposal = rr::ReferenceVisibleNormalProposal::SphericalCap;
+    REQUIRE(session.Renderer.UpdateReferenceCapture(first, snapshot, description) == rhi::RasterStatus::Ready);
+    REQUIRE(session.Renderer.GetReferenceCaptureInfo(first, info) == rhi::RasterStatus::Ready);
+    CHECK(info.Revision == 3);
+    CHECK(info.VisibleNormalProposal == rr::ReferenceVisibleNormalProposal::SphericalCap);
+    CHECK(info.CommittedSamples == 0);
+    REQUIRE(session.Renderer.EncodeReferenceHdr(first, hdr, sizeof(hdr), written) == rhi::RasterStatus::Ready);
+    const uint32 sphericalCapFlags =
+        static_cast<uint32>(hdr[FLAGS_OFFSET]) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 1]) << 8U) |
+        (static_cast<uint32>(hdr[FLAGS_OFFSET + 2]) << 16U) | (static_cast<uint32>(hdr[FLAGS_OFFSET + 3]) << 24U);
+    CHECK((sphericalCapFlags & SPHERICAL_CAP_VNDF_FLAG) != 0);
     REQUIRE(session.Renderer.Release(snapshot) == rhi::RasterStatus::Ready);
     finish(first);
     REQUIRE(session.Renderer.CopyReferencePixels(first, pixels, 6) == rhi::RasterStatus::Ready);
@@ -2705,17 +2688,23 @@ TEST_CASE("Raster viewport works without compute and retries an exhausted frame 
     CHECK(viewport.Render(session.Surface, earlier) == rhi::RasterStatus::InvalidDescription);
     rhi::FrameInfo closed;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, closed) == rhi::DeviceStatus::InvalidState);
+    CHECK(viewport.HasOpenFrame() == false);
     rhi::reference::Submission = rhi::RasterStatus::CapacityExceeded;
     rhi::SubmissionToken partial;
     CHECK(partial.IsNull());
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
     rhi::FrameInfo frameInfo;
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::Ready);
+    CHECK(viewport.HasOpenFrame() == true);
+    // A retry that is refused again keeps the same frame.
+    CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == true);
     rhi::reference::Completed = rhi::reference::Submitted;
     rhi::reference::Submission = rhi::RasterStatus::Ready;
     // Retry closes exactly the owned frame, preserves the recording failure and
     // publishes completion for any accepted partial work; no false image success.
     CHECK(viewport.Render(session.Surface, partial) == rhi::RasterStatus::CapacityExceeded);
+    CHECK(viewport.HasOpenFrame() == false);
     CHECK(rhi::GetFrameInfo(session.Device, session.Surface, frameInfo) == rhi::DeviceStatus::InvalidState);
     rhi::reference::Completed = rhi::reference::Submitted;
     REQUIRE(viewport.Poll() == rhi::RasterStatus::Ready);

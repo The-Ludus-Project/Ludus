@@ -89,8 +89,11 @@ and platform evidence; this proposal does not invent unverified new capacities.
 
 ## Mixed geometry queries (proposed v2)
 
-The [rendering algorithm composition proposal](rendering-algorithms.md)
-uses this opt-in interface. Version 1 retains its triangle identity, callbacks,
+See [the delivered v2 profile](../development/render-graph-authoring.md#query-scenes-through-interface-v2)
+for supported calls. The [Stage 2 proposal](rendering-algorithms.md#resolve-one-choice-or-many)
+uses these hit and exclusion rules when reducing project-defined collections.
+The broader contract below includes proposed extensions.
+Version 1 retains its triangle identity, callbacks,
 primary records, budgets and exclusion rules. A v1 implementation can serve a
 declared triangle subset through an adapter. Reject a v1 pass that claims an
 entire mixed domain and would lose an instance. Never invent a triangle for a
@@ -599,10 +602,12 @@ with PMF `1 / sourceCount`. Selection uses the existing addressed bounded-intege
 sampler. Within a mesh emitter choose a triangle proportional to its positive
 world-space area, then sample uniformly on that triangle. If the group's total
 area is A, conditional area density is `1/A`; splitting a triangle does not change
-the group's selection probability or spatial density. Constant/HDR environments
-start with uniform-sphere directional sampling, density `1/(4*pi)`, with radiance
-evaluated at that direction. Importance distributions can be added by versioned
-policy, without changing the meaning of the PDF API.
+the group's selection probability or spatial density. A constant environment has
+uniform-sphere directional sampling, density `1/(4*pi)`. An HDR environment is
+sampled in proportion to texel luminance times solid angle
+([Sample the environment](../development/render-graph-authoring.md#sample-the-environment)),
+so its density depends on the direction. Other distributions can be added by
+versioned policy, without changing the meaning of the PDF API.
 
 For a sampled emitter endpoint y seen from receiver x, let d be its distance and
 c be the absolute emitter geometric-normal cosine. The continuous joint density

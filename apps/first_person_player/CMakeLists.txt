@@ -29,16 +29,32 @@ target_link_libraries(ludus_player_cloud_weather
     PUBLIC Ludus::GameplayPlayableWorld Ludus::GameplayWeather Ludus::FoundationMath "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 ludus_apply_project_defaults(ludus_player_cloud_weather)
 
+# Collidable voxel grids: their edits publish the player's colliders, the boxes' colliders and the draw geometry together.
+add_library(ludus_player_voxels STATIC player_voxels.cpp)
+target_include_directories(ludus_player_voxels PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_voxels
+    PUBLIC Ludus::GameplayPhysics Ludus::GameplayPlayableWorld Ludus::GameplayTraversal Ludus::ContentVoxel
+        "$<COMPILE_ONLY:Ludus::GraphicsRenderer>"
+    PRIVATE Ludus::FoundationTime Ludus::RenderGraphFormat Ludus::SceneFormat)
+ludus_apply_project_defaults(ludus_player_voxels)
+
 add_library(ludus_player_simulation STATIC player_simulation.cpp player_file.cpp player_ambience_listener.cpp)
 target_link_libraries(ludus_player_simulation PUBLIC ludus_player_cloud_weather ludus_player_fluid_surface
-    Ludus::GameplayAmbience Ludus::GameplayWildlife PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
+    ludus_player_voxels Ludus::GameplayAmbience Ludus::GameplayWildlife PRIVATE Ludus::GameplayPlayableWorld Ludus::ContentAmbience Ludus::SceneFormat Ludus::FoundationFilesystem)
 ludus_apply_project_defaults(ludus_player_simulation)
 
+# Composes a standalone window's title from the current prompt and the player's key bindings.
+add_library(ludus_player_prompt STATIC player_prompt.cpp)
+target_include_directories(ludus_player_prompt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ludus_player_prompt PUBLIC Ludus::FoundationStrings "$<COMPILE_ONLY:Ludus::Platform>"
+    PRIVATE Ludus::Input)
+ludus_apply_project_defaults(ludus_player_prompt)
+
 # Walks a route through the player's controls and reports where it stops.
-add_library(ludus_player_walk_trial STATIC walk_trial.cpp)
+add_library(ludus_player_walk_trial STATIC walk_trial.cpp player_voxel_record.cpp)
 target_include_directories(ludus_player_walk_trial PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ludus_player_walk_trial
-    PUBLIC Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::Input
+    PUBLIC Ludus::FoundationFilesystem Ludus::FoundationMath Ludus::Input Ludus::ContentVoxel ludus_player_voxels
     PRIVATE ludus_player_simulation Ludus::SceneFormat Ludus::FoundationParsingJson Ludus::GameplayCamera)
 ludus_apply_project_defaults(ludus_player_walk_trial)
 
@@ -191,6 +207,16 @@ if(LUDUS_BUILD_TESTS)
     add_test(NAME ludus_player_fluid_surface_tests COMMAND ludus_player_fluid_surface_tests)
     set_tests_properties(ludus_player_fluid_surface_tests PROPERTIES LABELS "unit;world;fluid" TIMEOUT 30)
 
+    add_executable(ludus_player_voxels_tests tests/player_voxels_tests.cpp)
+    target_include_directories(ludus_player_voxels_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
+        "${PROJECT_SOURCE_DIR}/tests/support")
+    target_link_libraries(ludus_player_voxels_tests PRIVATE ludus_player_walk_trial ludus_player_simulation
+        Ludus::Content Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_player_voxels_tests)
+    ludus_enable_test_exceptions(ludus_player_voxels_tests)
+    add_test(NAME ludus_player_voxels_tests COMMAND ludus_player_voxels_tests)
+    set_tests_properties(ludus_player_voxels_tests PROPERTIES LABELS "unit;world;collision" TIMEOUT 60)
+
     add_executable(ludus_first_person_walking_tests tests/walking_controller_tests.cpp)
     target_include_directories(ludus_first_person_walking_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/traversal")
     target_link_libraries(ludus_first_person_walking_tests PRIVATE Ludus::GameplayTraversal Catch2::Catch2WithMain)
@@ -213,6 +239,13 @@ if(LUDUS_BUILD_TESTS)
     ludus_enable_test_exceptions(ludus_first_person_view_tests)
     add_test(NAME ludus_first_person_view_tests COMMAND ludus_first_person_view_tests)
     set_tests_properties(ludus_first_person_view_tests PROPERTIES LABELS "unit")
+
+    add_executable(ludus_first_person_prompt_tests tests/player_prompt_tests.cpp)
+    target_link_libraries(ludus_first_person_prompt_tests PRIVATE ludus_player_prompt Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_first_person_prompt_tests)
+    ludus_enable_test_exceptions(ludus_first_person_prompt_tests)
+    add_test(NAME ludus_first_person_prompt_tests COMMAND ludus_first_person_prompt_tests)
+    set_tests_properties(ludus_first_person_prompt_tests PROPERTIES LABELS "unit" TIMEOUT 30)
 
     add_executable(ludus_first_person_device_tests tests/player_device_tests.cpp)
     target_include_directories(ludus_first_person_device_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -276,7 +309,7 @@ if(APPLE AND NOT EMSCRIPTEN AND LUDUS_BUILD_SHADER_WORKER)
         route_hitch.h player_graph_selection.h player_render_providers.h player_render_results.h player_render_text.h)
     target_link_libraries(ludus_first_person_player PRIVATE Ludus::GameplayTraversal Ludus::GameplayPlayableWorld
         ludus_player_ambience ludus_player_pickups ludus_player_graph_bindings ludus_player_walk_trial ludus_player_render_logic
-        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky
+        ludus_player_simulation ludus_player_sequences ludus_player_switches ludus_player_earth_sky ludus_player_prompt
         ludus_cooked_scene Ludus::GraphicsRenderer Ludus::Platform Ludus::FoundationFilesystem Ludus::FoundationTime
         Ludus::FoundationLogging Ludus::FoundationProfiling Ludus::SceneFormat)
     ludus_apply_project_defaults(ludus_first_person_player)

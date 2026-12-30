@@ -481,7 +481,7 @@ TEST_CASE("An edge-on knife and detector remain selectable by their outlines", "
     worldToClip.Columns[2].Z = 0.125F;
     worldToClip.Columns[3].Z = 0.5F;
     worldToClip.Columns[3].W = 1;
-    interaction.SetPresentedView(worldToClip);
+    interaction.SetPresentedView(worldToClip, {});
     for (const QString& id : {bench.EdgeId, bench.DetectorId})
     {
         interaction.SetWorld(bench.World, id, true);
@@ -572,6 +572,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
         .PositionWorld = measurement.Cells[1].PositionWorld,
         .HasBlockedPath = true,
     };
+    measurement.Cells[0].HasOmittedEdges = true;
     const QByteArray bytes = EncodeDetectorMeasurement(measurement);
     DetectorMeasurement reopened;
     REQUIRE(DecodeDetectorMeasurement(bytes, reopened) == QString());
@@ -581,6 +582,7 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
     CHECK(reopened.SourceName == QStringLiteral("Point Light"));
     CHECK(reopened.Name == QStringLiteral("Virtual Detector"));
     RequireEqualCells(measurement, reopened);
+    CHECK(reopened.Cells[0].HasOmittedEdges == true);
     CHECK(EncodeDetectorMeasurement(reopened) == bytes);
     const DetectorDifference difference = CompareDetectors(measurement, reopened);
     CHECK(difference.Compared == measurement.Cells.size() - 1);
@@ -592,9 +594,22 @@ TEST_CASE("A detector measurement file keeps its values, units, frame and cohere
               .toObject()
               .value(QStringLiteral("footprintAreaSquareMetres"))
               .toDouble() == Catch::Approx(1.2 / 128 * 0.3 / 32));
+    QJsonObject legacy = root;
+    legacy.insert(QStringLiteral("version"), 1);
+    legacy.insert(QStringLiteral("powerQuantity"), QStringLiteral("mean |field|^2 over the cell footprint"));
+    QJsonObject window = root.value(QStringLiteral("detector")).toObject();
+    window.remove(QStringLiteral("response"));
+    legacy.insert(QStringLiteral("detector"), window);
+    REQUIRE(DecodeDetectorMeasurement(QJsonDocument(legacy).toJson(), reopened).isEmpty() == true);
+    CHECK(reopened.Detector.Response == renderer::VirtualDetectorResponse::UniformV1);
     // Damaged files and other quantities leave the output as it was.
     CHECK(DecodeDetectorMeasurement(bytes.left(bytes.size() / 2), reopened).isEmpty() == false);
     QJsonObject other = root;
+    window.insert(QStringLiteral("response"), QStringLiteral("unknownV2"));
+    other.insert(QStringLiteral("detector"), window);
+    CHECK(DecodeDetectorMeasurement(QJsonDocument(other).toJson(), reopened).contains(QStringLiteral("response")) ==
+          true);
+    other = root;
     other.insert(QStringLiteral("unit"), QStringLiteral("W/m2"));
     CHECK(DecodeDetectorMeasurement(QJsonDocument(other).toJson(), reopened).contains(QStringLiteral("unit")) == true);
     other = root;
@@ -945,11 +960,15 @@ TEST_CASE("The slit experiment replays exact detector centres and keeps point an
     CHECK(offset.Trials[1].Cell == 0);
     CHECK(PlanDetectorSweep(full, 5 * 121 + 6, QSize(11, 11)).Error.isEmpty() == false);
     // Keep the raw JSON round-trip small. The tab journey exercises the complete authored grid.
+    const renderer::VirtualDetectorResponse response =
+        GENERATE(renderer::VirtualDetectorResponse::UniformV1, renderer::VirtualDetectorResponse::LinearXV1);
     QString error;
     REQUIRE(EditComponent(world,
                           full.Detector.Id,
                           GetVirtualDetectorComponentId(),
-                          {{QStringLiteral("columns"), 11}, {QStringLiteral("rows"), 11}},
+                          {{QStringLiteral("columns"), 11},
+                           {QStringLiteral("rows"), 11},
+                           {QStringLiteral("response"), GetDetectorResponseName(response)}},
                           error) == true);
     const RenderScene scene = LoadScene(world);
     const DetectorSweep plan = PlanDetectorSweep(scene, SLIT_CENTRE, QSize(7, 7));
@@ -1015,7 +1034,11 @@ TEST_CASE("The slit experiment replays exact detector centres and keeps point an
     REQUIRE(offline.Trials.size() == DETECTOR_TRIAL_COUNT);
     for (qsizetype index = 0; index < offline.Trials.size(); ++index)
     {
-        RequireEqualCells(results.Trials[index].Measurement, offline.Trials[index].Measurement);
+        const DetectorTrial& trial = offline.Trials[index];
+        CHECK(trial.Measurement.Detector.Response == response);
+        REQUIRE(trial.Measurement.Paths.size() == trial.Measurement.Cells.size());
+        CHECK(trial.Measurement.Paths[trial.Cell].EdgeCount == (trial.OpeningWorld == 0 ? 0U : 2U));
+        RequireEqualCells(results.Trials[index].Measurement, trial.Measurement);
     }
     CHECK(DecodeDetectorSweep(evidence.left(evidence.size() / 2), {}).Error.isEmpty() == false);
 }

@@ -212,6 +212,12 @@ extern slang "renderer_reference_bindings.slang"
                                              in float32 rotation,
                                              in float32x3 viewWorld,
                                              in float32x2 disk);
+    float32x3 SampleDirectionalGgxSphericalCapReflection(in float32x2 widths,
+                                                         in float32x3 normalWorld,
+                                                         in float32x4 tangentWorld,
+                                                         in float32 rotation,
+                                                         in float32x3 viewWorld,
+                                                         in float32x2 samples);
     float32 ComputeMaterialSpecularProbability(in MaterialModel model, in float32 metallic);
     float32 ComputePlanetPointWeight(in float32x3 directionWorld,
                                      in float32x3 planetWorld,

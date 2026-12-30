@@ -6,15 +6,16 @@ search:
 
 # Build your first world in Ludus
 
-Ludus is a C++ game engine and editor. Open a World, move its light, and see
-the change in the viewport.
+Ludus is a C++ game engine and editor, built first for people who develop and
+test rendering methods. Open a World, move its light, and see the change in the
+viewport.
 
 [Install the editor](getting-started/install.md){ .md-button .md-button--primary }
 [Try the browser preview](guides/browser-editor.md){ .md-button }
 
 <figure class="render-study-hero" markdown="1">
 [![Afternoon sunlight crosses a plaster wall and jade tile above limestone steps.](../assets/renderer/the-landing-daylight.webp){: width="1920" height="1200" }](architecture/rendering.md)
-<figcaption markdown="1">**The Landing · Daylight** — captured in Ludus with the RT1 reference renderer.</figcaption>
+<figcaption markdown="1">**The Landing · Daylight** — rendered by the reference path tracer in Ludus.</figcaption>
 </figure>
 
 ## See Ludus in action
@@ -29,7 +30,7 @@ the change in the viewport.
   <source src="engineering/assets/renderer/the-landing-time-lapse.mp4" type="video/mp4">
   <source src="engineering/assets/renderer/the-landing-time-lapse.webm" type="video/webm">
 </video>
-<figcaption markdown="1">**Afternoon to blue hour.** Sunlight climbs the folded wall and fades as the sky cools. [Download the silent RT1 time-lapse](../assets/renderer/the-landing-time-lapse.mp4).</figcaption>
+<figcaption markdown="1">**Afternoon to blue hour.** Sunlight climbs the folded wall and fades as the sky cools. [Download the silent time-lapse](../assets/renderer/the-landing-time-lapse.mp4).</figcaption>
 </figure>
 
 [See all three lighting setups and the aurora clip](architecture/rendering.md).
@@ -37,6 +38,14 @@ the change in the viewport.
 ## Find your next step
 
 <div class="grid cards" markdown>
+
+- **Change how a World is rendered**
+
+    Edit a render graph and its shader beside the World, then compare the image
+    with another graph's.
+
+    [Edit a graph and shader →](../development/render-graph-authoring.md#edit-a-graph-and-shader-beside-world) ·
+    [Compare render graphs →](../development/editor-workspace.md#compare-several-render-graphs)
 
 - **Make your first project**
 

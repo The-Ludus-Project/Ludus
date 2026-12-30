@@ -14,8 +14,6 @@ namespace
 {
 constexpr usize WORD_BYTES = 4;
 constexpr usize TEXEL_BYTES = 4;
-/// The RHI stages texture readback rows at this pitch (lifetime.h RequestTextureReadback).
-constexpr usize STAGING_ROW_ALIGNMENT = 256;
 constexpr float64 UNORM8_MAXIMUM = 255.0;
 
 usize GetElementBytes(ReadbackElement element) noexcept
@@ -93,11 +91,11 @@ bool GetSliceBytes(const ReadbackSource& source, usize& outBytes) noexcept
     }
     const usize rowBytes = static_cast<usize>(source.Region.Width) * TEXEL_BYTES;
     usize paddedRow = 0;
-    if (TryAdd(rowBytes, STAGING_ROW_ALIGNMENT - 1, paddedRow) == false)
+    if (TryAdd(rowBytes, rhi::STAGING_ROW_ALIGNMENT_BYTES - 1, paddedRow) == false)
     {
         return false;
     }
-    paddedRow -= paddedRow % STAGING_ROW_ALIGNMENT;
+    paddedRow -= paddedRow % rhi::STAGING_ROW_ALIGNMENT_BYTES;
     return TryMultiply(paddedRow, static_cast<usize>(source.Region.Height), outBytes);
 }
 

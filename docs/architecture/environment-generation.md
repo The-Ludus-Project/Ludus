@@ -249,6 +249,79 @@ the saved recipe, the same library and the same terrain and climate inputs.
 Classification itself draws no random numbers. Keep the seed of any upstream
 terrain generator fixed when comparing results.
 
+### Highland dressing (EG3)
+
+Use this fictional preset on a terrain with a steep face and a flatter apron.
+In the Terrain panel, enable **Paint surface materials**, choose **Start with
+example rules** and replace the rules with this JSON.
+
+```json
+{
+  "seed": 1,
+  "highland": {"clear": [[12, 0, 13, 16], [0, 0, 4, 4]]},
+  "rules": [
+    {"name": "Woodland", "material": 1, "weight": 1, "physicalId": 17},
+    {"name": "Talus", "material": 2, "weight": 1},
+    {"name": "Cliff", "material": 3, "weight": 1}
+  ]
+}
+```
+
+Use **Add layer** once each for **Broadleaf tree**, **Shrub**, **Outcrop rock**
+and **Scree** in the foliage controls. Set **Coverage without strokes** to 1
+on each layer and choose **Apply Source Changes**. Each species uses its
+existing density, slope limits and placement lattice. Trees and shrubs share
+the woodland mask. Rock and scree have separate masks. Painted coverage and
+clearings still apply within those masks.
+
+Adjust `clear` to suit the terrain origin. It accepts up to 64 rectangles
+`[minX, minZ, maxX, maxZ]` in terrain-local metres. Use `[]` for open ground.
+The example protects a path and a hut. Each rectangle expands by one sample
+spacing to cover the corners of intersected cells, even for a narrow path.
+Allow extra room for overhanging branches. Water and bank exclusions apply
+independently. Exclusions affect roots only.
+
+The preset needs one rule each for grass, dirt and rock in any order. Ordinary
+rules still determine physical surface IDs. Highland replaces the three visual
+weights before paint. Remove `highland` to use the rules' own visual weights.
+If paint introduces a fifth material, the palette error identifies the patch
+and contributing rules. Undo the offending paint or reduce its extent. For an
+incomplete mask, rebuild the named layer's ground from the rules. For an
+unknown species, restore a supported layer. Failed cooks keep the previous
+accepted output.
+
+The installed `ludus/content/procedural/biome/biome_dressing.h` exposes
+`TryBuildHighlandDressing` for elevation alone and `TryComposeBiomeDressing`
+for a complete EG2 classification with a designated rock biome. Supply one
+exclusion byte per sample, marking every corner of protected cells. Classify
+the whole terrain before splitting it into tiles. Rock suitability rises
+linearly from 0 to 1 between gradients of 0.35 and 0.85. Each of the four
+uphill neighbours supplies its rock fraction scaled by the uphill gradient
+divided by 0.25, clamped to unity. The strongest supply takes that share of
+the remaining ground as scree. Woodland takes the rest. Feed the three
+planes to the terrain palette builder and the 16-bit masks to
+[`Ludus::FoliageCook`](foliage.md#terrain-cook).
+
+#### Two-patch measurement
+
+![Plan of cooked placements across the seam and a side view of their root heights](../assets/terrain/highland-dressing.svg)
+
+The Editor test uses 33 × 17 samples at 1 m spacing. Elevation stays at zero
+through Z = 6 m, reaches 0.5 m at 7 m and climbs to 9.5 m at 16 m. Across
+the seam at X = 16 m the woodland, dirt and rock bytes are (51, 204, 0)
+at Z = 6 m and (0, 51, 204) at Z = 7 m. The views plot the cooked data.
+The 136 roots comprise 9 trees, 40 shrubs, 38 rocks and 49 scree stones.
+
+On a four-vCPU Linux x86-64 host with Clang 23 and Qt 6.8, 30 fresh cooks
+after one warm-up took a median 1.20 ms for materials including classification,
+2.36 ms for placement and serialization, and 3.70 ms end to end. The isolated
+Editor test process peaked at 11,948 KiB RSS. The three float planes and
+three masks contain 10,098 bytes and the LUFOL manifest occupies 4,792 bytes.
+These figures describe this fixture with the engine built at `-O2` and
+Editor sources at `-O1`. The Editor test restores opposite halves in either
+order. The installed consumer reverses tile and page jobs. Both compare
+material results and complete placement bytes within their own recipes.
+
 ### Rivers and shores (EG4, implemented)
 
 [`Ludus::ContentTerrain`](../modules/content/terrain.md#rivers-lakes-and-shores)
@@ -263,8 +336,7 @@ after sculpt strokes; see
 The solved ground and the water surface use the terrain's existing mesh, cooked
 pages and water material, so the installed player needs no new format.
 
-The exclusion mask is an output for later stages. Nothing in the editor places
-foliage from it yet; EG3 will consume it. Water has no waves, flow or buoyancy.
+The foliage cook excludes wet ground and the protected banks. Water has no waves, flow or buoyancy.
 A domain larger than one editor terrain needs the complete height field in
 memory, so rivers across separately loaded World cells remain future work.
 
@@ -357,19 +429,21 @@ again. A plan that fails names the repair and leaves the last map visible.
   An absent site reports the best ground, its score and what the rule needs.
 - **Optional inputs.** Terrain alone is enough. Without water or cover, their
   factors are listed as ignored. `drainage_water` derives streams and lakes from the
-  terrain's drainage. Nothing produces cover yet; callers can bind it, and
-  [EG3](https://github.com/The-Ludus-Project/Ludus/issues/3461) owns the masks. A
+  terrain's drainage. Callers can derive cover from the
+  [Highland masks](#highland-dressing-eg3) and bind it explicitly. A
   terrain without a habitat recipe needs none of these inputs.
 - **Eligibility and reachability.** Eligible ground scores high enough and lies
   outside no-spawn regions. It is reachable when it connects to a refuge over slopes,
   water and barriers the species can cross. A barrier changes reachability only.
   Disconnected areas are listed with the barrier that separates them, if one does.
 - **Sites.** The terrain is divided into cells about one spacing wide. Each cell
-  offers its best node, and the seed breaks ties. The best candidates that keep the
-  spacing become proposals, up to the rule's maximum. A proposal's key comes from the
-  seed, species, rule and cell, so a repaint elsewhere keeps it. An authored site
-  keeps its position and key whatever the ground or seed, and is reported when its
-  ground no longer suits the rule.
+  offers its highest-scoring node, and the seed breaks ties. Candidates are taken in
+  score order, up to the rule's `maximum_sites`, and skipped when they lie closer than
+  `spacing_metres` to a site already placed. Authored sites are placed first, whatever
+  their score. **Results** counts both kinds of rejection beside the limit that caused
+  them. A proposal's key comes from the seed, species, rule and cell, so a repaint
+  elsewhere keeps it. An authored site keeps its position and key whatever the ground
+  or seed, and is reported when its ground no longer suits the rule.
 - **Capacity and limits.** A site draws suitable ground within its radius, weighted
   by score, and multiplies it by the authored density. Each connected area supports
   the smaller of its refuge and feeding capacity in its worst season; areas without a
@@ -399,8 +473,10 @@ ludus-cook habitat inspect ROOT valley.habitat.json --terrain terrain --biome-re
 recipes. The fixture `modules/content/procedural/biome/tests/data/valley.habitat.json`
 holds two contrasting species.
 
-Coordinated dressing (EG3), override-preserving regeneration of the other stages
-(EG6, EG8 and EG9) and geographic evidence (EG10) remain proposed below.
+Override-preserving regeneration of the other stages
+(EG6 and EG8) and geographic evidence (EG10) remain proposed below.
+[Winter precipitation and snow cover](../modules/gameplay/weather.md#winter-precipitation-and-snow-cover)
+(EG9) consume the resolved climate at runtime without rewriting generated terrain or foliage.
 
 ## Geographic evidence
 

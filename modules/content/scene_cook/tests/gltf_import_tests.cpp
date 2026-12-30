@@ -66,6 +66,20 @@ bool HasSkippedPrimitiveMessage(const DiagnosticLog& log, std::string_view text)
     return false;
 }
 
+/// Occurrences recorded for exactly this code, warning severity and message.
+uint32 CountMessages(const DiagnosticLog& log, std::string_view code, std::string_view message)
+{
+    for (const Diagnostic& diagnostic : log.GetEntries())
+    {
+        if (diagnostic.Code.GetView() == code && diagnostic.Severity == DiagnosticSeverity::Warning &&
+            diagnostic.Message.GetView() == message)
+        {
+            return diagnostic.Count;
+        }
+    }
+    return 0;
+}
+
 /// A minimal valid asset: one triangle from a base64 buffer, with optional extra
 /// top-level members and replacement mesh/accessor JSON.
 std::string
@@ -398,6 +412,585 @@ TEST_CASE("glTF base colour factors apply once to sampled and constant textures"
     }
 }
 
+namespace
+{
+constexpr usize UV_AXES = 2;
+constexpr uint32 GL_REPEAT = 10497;
+constexpr uint32 GL_CLAMP_TO_EDGE = 33071;
+constexpr uint32 GL_MIRRORED_REPEAT = 33648;
+
+/// Red, green / blue, white: every texel differs, so a missing or misplaced reflection changes a sample.
+constexpr std::string_view QUADRANT_IMAGE =
+    R"({"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC"})";
+constexpr uint32 QUADRANT_EXTENT = 2;
+/// Colors by row, then column.
+constexpr ludus::foundation::StaticArray<ludus::foundation::StaticArray<uint32, QUADRANT_EXTENT>, QUADRANT_EXTENT>
+    QUADRANT_RGB{{{{0xff0000, 0x00ff00}}, {{0x0000ff, 0xffffff}}}};
+/// Three positions, then UVs (-1,-1) (2,-1) (-1,2): one and a half reflected cells around the origin.
+constexpr std::string_view WIDE_UV_BUFFER =
+    "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAvwAAgL8AAABAAACAvwAAgL8AAABA";
+/// The same positions with UVs (0,0) (1,0) (0,1), inside one tile.
+constexpr std::string_view UNIT_UV_BUFFER =
+    "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/";
+
+/// One textured triangle per material; `buffers[i]` holds its positions and UVs.
+std::string MakeTexturedTriangles(std::span<const std::string_view> buffers, std::string_view textureMembers)
+{
+    std::string primitives;
+    std::string data;
+    std::string views;
+    std::string accessors;
+    for (usize i = 0; i < buffers.size(); ++i)
+    {
+        const std::string separator = i == 0 ? "" : ",";
+        const std::string position = std::to_string(i * 2);
+        const std::string texcoord = std::to_string(i * 2 + 1);
+        const std::string buffer = std::to_string(i);
+        primitives.append(separator).append(R"({"attributes":{"POSITION":)").append(position);
+        primitives.append(R"(,"TEXCOORD_0":)").append(texcoord).append(R"(},"material":)").append(buffer).append("}");
+        data.append(separator).append(R"({"byteLength":60,"uri":"data:application/octet-stream;base64,)");
+        data.append(buffers[i]).append(R"("})");
+        views.append(separator).append(R"({"buffer":)").append(buffer).append(R"(,"byteLength":36},{"buffer":)");
+        views.append(buffer).append(R"(,"byteOffset":36,"byteLength":24})");
+        accessors.append(separator).append(R"({"bufferView":)").append(position);
+        accessors.append(R"(,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":)").append(texcoord);
+        accessors.append(R"(,"componentType":5126,"count":3,"type":"VEC2"})");
+    }
+    return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+           R"("meshes":[{"primitives":[)" +
+           primitives + R"(]}],"buffers":[)" + data + R"(],"bufferViews":[)" + views + R"(],"accessors":[)" +
+           accessors + R"(],"images":[)" + std::string(QUADRANT_IMAGE) + "]," + std::string(textureMembers) + "}";
+}
+
+std::string MakeSampler(uint32 wrapS, uint32 wrapT)
+{
+    return R"({"wrapS":)" + std::to_string(wrapS) + R"(,"wrapT":)" + std::to_string(wrapT) + "}";
+}
+
+/// Texels and wrap mode along one texture axis.
+struct WrappedAxis final
+{
+    uint32 Extent = 0;
+    uint32 Mode = GL_REPEAT;
+};
+
+/// Texel that nearest sampling selects, written from the glTF 2.0 / OpenGL wrap definitions rather than the importer.
+uint32 WrapTexel(float64 coordinate, const WrappedAxis& axis)
+{
+    const float64 tile = std::floor(coordinate);
+    float64 fraction = coordinate - tile;
+    if (axis.Mode == GL_MIRRORED_REPEAT && std::fmod(std::fabs(tile), 2.0) == 1.0)
+    {
+        fraction = 1.0 - fraction;
+    }
+    return static_cast<uint32>(fraction * axis.Extent);
+}
+
+/// Authored KHR_texture_transform values; the default changes nothing.
+struct AuthoredTransform final
+{
+    math::Vector2d Offset{};
+    float64 Rotation = 0;
+    math::Vector2d Scale{1, 1};
+};
+
+/// The extension's steps one at a time: scale, turn counter-clockwise as seen with v pointing down, then move.
+math::Vector2d TransformAuthored(math::Vector2d uv, const AuthoredTransform& transform)
+{
+    const math::Vector2d scaled{uv.X * transform.Scale.X, uv.Y * transform.Scale.Y};
+    const float64 cosine = std::cos(transform.Rotation);
+    const float64 sine = std::sin(transform.Rotation);
+    return math::Vector2d{scaled.X * cosine + scaled.Y * sine, scaled.Y * cosine - scaled.X * sine} + transform.Offset;
+}
+
+std::string MakeTransform(const AuthoredTransform& transform)
+{
+    return R"("extensions":{"KHR_texture_transform":{"offset":[)" + std::to_string(transform.Offset.X) + "," +
+           std::to_string(transform.Offset.Y) + R"(],"rotation":)" + std::to_string(transform.Rotation) +
+           R"(,"scale":[)" + std::to_string(transform.Scale.X) + "," + std::to_string(transform.Scale.Y) + "]}}";
+}
+
+/// Whether a coordinate is too close to a texel border for float32 and authored coordinates to agree on the texel.
+bool IsNearTexelBorder(float64 coordinate)
+{
+    constexpr float64 MARGIN = 1.0e-4; // Texels; the cooked coordinates carry float32 rounding.
+    const float64 texel = coordinate * QUADRANT_EXTENT;
+    return std::fabs(texel - std::round(texel)) < MARGIN;
+}
+
+/// Compare a cooked triangle with the authored sampler on a grid of points, away from texel borders.
+void CheckAuthoredSampling(const ludus::resources::SceneMesh& mesh,
+                           const ludus::resources::SceneTexture& texture,
+                           uint32 wrapS,
+                           uint32 wrapT,
+                           const AuthoredTransform& transform = {})
+{
+    constexpr uint32 STEPS = 24;
+    constexpr float64 OFFSET = 0.3; // Not a multiple of a half texel, so no sample sits on a border.
+    constexpr float64 UV_ORIGIN = -1.0;
+    constexpr float64 UV_SPAN = 3.0;
+    REQUIRE(mesh.Texcoords.GetSize() == 3);
+    uint32 compared = 0;
+    uint32 skipped = 0;
+    for (uint32 j = 0; j < STEPS; ++j)
+    {
+        for (uint32 i = 0; i + j + 1 < STEPS; ++i)
+        {
+            const float64 s = (i + OFFSET) / STEPS;
+            const float64 t = (j + OFFSET) / STEPS;
+            const math::Vector2d authored =
+                TransformAuthored({UV_ORIGIN + UV_SPAN * s, UV_ORIGIN + UV_SPAN * t}, transform);
+            if (IsNearTexelBorder(authored.X) == true || IsNearTexelBorder(authored.Y) == true)
+            {
+                ++skipped;
+                continue;
+            }
+            // Object position (s, t) carries authored UV (-1 + 3s, -1 + 3t); interpolate the cooked UV there.
+            ludus::foundation::StaticArray<float64, UV_AXES> cooked{};
+            for (usize corner = 0; corner < 3; ++corner)
+            {
+                const ludus::foundation::math::Vector3& position = mesh.Positions[corner];
+                const float64 weight = position.X > 0.5F ? s : position.Y > 0.5F ? t : 1.0 - s - t;
+                cooked[0] += weight * static_cast<float64>(mesh.Texcoords[corner].X);
+                cooked[1] += weight * static_cast<float64>(mesh.Texcoords[corner].Y);
+            }
+            const uint32 x = WrapTexel(cooked[0], { .Extent = texture.Width });
+            const uint32 y = WrapTexel(cooked[1], { .Extent = texture.Height });
+            const usize texel = (usize{y} * texture.Width + x) * ludus::content::scene_format::TEXEL_BYTES;
+            const uint32 actual = uint32{texture.Pixels[texel]} << 16 | uint32{texture.Pixels[texel + 1]} << 8 |
+                                  uint32{texture.Pixels[texel + 2]};
+            const uint32 column = WrapTexel(authored.X, { .Extent = QUADRANT_EXTENT, .Mode = wrapS });
+            const uint32 row = WrapTexel(authored.Y, { .Extent = QUADRANT_EXTENT, .Mode = wrapT });
+            CAPTURE(s, t, x, y, column, row);
+            REQUIRE(actual == QUADRANT_RGB[row][column]);
+            ++compared;
+        }
+    }
+    CHECK(compared + skipped == STEPS * (STEPS - 1) / 2);
+    CHECK(skipped < compared / 10); // ludus-style: magic-number the grid must stay mostly away from borders
+}
+
+void ImportTextured(const std::string& document, ludus::resources::SceneDefinition& outScene, std::string& outReport)
+{
+    ScratchDirectory scratch;
+    WriteFile(scratch.GetPath("scene.gltf"), document);
+    BestEffortResult result;
+    CookError error;
+    REQUIRE(ImportGltfBestEffort(scratch.GetPath("scene.gltf"), {}, result, error) == true);
+    REQUIRE(ludus::resources::SceneDefinition::Decode(result.Bundle.GetData(), result.Bundle.GetSize(), outScene) ==
+            ludus::resources::Status::Ok);
+    outReport.assign(reinterpret_cast<const char*>(result.Report.GetData()), result.Report.GetSize());
+}
+} // namespace
+
+TEST_CASE("glTF mirrored-repeat samplers keep their reflection on each axis", "[scene_cook][gltf][mirrored]")
+{
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
+    for (const uint32 wrapS : {GL_REPEAT, GL_MIRRORED_REPEAT})
+    {
+        for (const uint32 wrapT : {GL_REPEAT, GL_MIRRORED_REPEAT})
+        {
+            CAPTURE(wrapS, wrapT);
+            ludus::resources::SceneDefinition scene;
+            std::string report;
+            ImportTextured(
+                MakeTexturedTriangles(
+                    buffers,
+                    R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"emissiveFactor":[1,1,1],)"
+                    R"("emissiveTexture":{"index":1}}],"textures":[{"source":0,"sampler":0},{"source":0}],"samplers":[)" +
+                        MakeSampler(wrapS, wrapT) + "]"),
+                scene,
+                report);
+            REQUIRE(scene.Meshes.GetSize() == 1);
+            REQUIRE(scene.Materials.GetSize() == 1);
+            const ludus::resources::SceneMaterial& material = scene.Materials[0];
+            const ludus::resources::SceneTexture& base = scene.Textures[material.Texture];
+            CHECK(base.Width == (wrapS == GL_MIRRORED_REPEAT ? 2 : 1) * QUADRANT_EXTENT);
+            CHECK(base.Height == (wrapT == GL_MIRRORED_REPEAT ? 2 : 1) * QUADRANT_EXTENT);
+            CheckAuthoredSampling(scene.Meshes[0], base, wrapS, wrapT);
+            // A plain repeating map of the same material shares the halved coordinates.
+            REQUIRE(material.EmissionTexture != ludus::content::scene_format::NO_TEXTURE);
+            CheckAuthoredSampling(scene.Meshes[0], scene.Textures[material.EmissionTexture], GL_REPEAT, GL_REPEAT);
+            CHECK(report.find(codes::TEXTURE_APPROXIMATED) == std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("glTF mirrored cells are baked only for materials whose coordinates leave the tile",
+          "[scene_cook][gltf][mirrored]")
+{
+    const ludus::foundation::StaticArray<std::string_view, 2> buffers{{WIDE_UV_BUFFER, UNIT_UV_BUFFER}};
+    ludus::resources::SceneDefinition scene;
+    std::string report;
+    ImportTextured(MakeTexturedTriangles(
+                       buffers,
+                       R"("materials":[{"name":"Wide","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},)"
+                       R"({"name":"Unit","pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":{"index":0}}}],)"
+                       R"("textures":[{"source":0,"sampler":0}],"samplers":[)" +
+                           MakeSampler(GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT) + "]"),
+                   scene,
+                   report);
+    REQUIRE(scene.Objects.GetSize() == 2);
+    REQUIRE(scene.Materials.GetSize() == 2);
+    for (const ludus::resources::SceneObject& object : scene.Objects)
+    {
+        const ludus::resources::SceneMaterial& material = scene.Materials[object.Material];
+        const ludus::resources::SceneTexture& texture = scene.Textures[material.Texture];
+        const bool isWide = material.Metallic == 1.0F;
+        CAPTURE(isWide);
+        CHECK(texture.Width == (isWide == true ? 2 : 1) * QUADRANT_EXTENT);
+        if (isWide == true)
+        {
+            CheckAuthoredSampling(scene.Meshes[object.Mesh], texture, GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT);
+        }
+        else
+        {
+            float32 largest = 0;
+            for (const ludus::foundation::math::Vector2& texcoord : scene.Meshes[object.Mesh].Texcoords)
+            {
+                largest = std::fmax(largest, texcoord.X);
+            }
+            CHECK(largest == 1.0F); // The unit material's coordinates are not halved.
+        }
+    }
+    CHECK(report.find(codes::TEXTURE_APPROXIMATED) == std::string::npos);
+}
+
+TEST_CASE("glTF mirrored wrapping beside a clamped map is reported with its material", "[scene_cook][gltf][mirrored]")
+{
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
+    ludus::resources::SceneDefinition scene;
+    std::string report;
+    ImportTextured(MakeTexturedTriangles(
+                       buffers,
+                       R"("materials":[{"name":"Tiled wall","pbrMetallicRoughness":{"baseColorTexture":{"index":0}},)"
+                       R"("emissiveFactor":[1,1,1],"emissiveTexture":{"index":1}}],)"
+                       R"("textures":[{"source":0,"sampler":0},{"source":0,"sampler":1}],"samplers":[)" +
+                           MakeSampler(GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT) + "," +
+                           MakeSampler(GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE) + "]"),
+                   scene,
+                   report);
+    CHECK(scene.Textures[scene.Materials[0].Texture].Width == QUADRANT_EXTENT);
+    CHECK(report.find(codes::TEXTURE_APPROXIMATED) != std::string::npos);
+    CHECK(report.find("Tiled wall") != std::string::npos);
+    CHECK(report.find("another texture of the material clamps") != std::string::npos);
+}
+
+TEST_CASE("A KHR_texture_transform shared by a material's maps is baked before mirrored cells",
+          "[scene_cook][gltf][texture_transform]")
+{
+    constexpr float64 QUARTER_TURN = math::kPi / 2;
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
+    const AuthoredTransform transforms[] = {
+        { .Offset = {0.3, -0.2} },
+        { .Scale = {4, 2.5} },
+        { .Rotation = 0.4 },
+        { .Rotation = QUARTER_TURN },
+        { .Offset = {0, 1}, .Scale = {1, -1} },
+        { .Offset = {0.15, 0.35}, .Rotation = -0.7, .Scale = {3, 1.5} },
+    };
+    for (const AuthoredTransform& transform : transforms)
+    {
+        const std::string extension = MakeTransform(transform);
+        for (const uint32 wrap : {GL_REPEAT, GL_MIRRORED_REPEAT})
+        {
+            CAPTURE(extension, wrap);
+            ludus::resources::SceneDefinition scene;
+            std::string report;
+            // The occlusion map is not stored, so its missing transform does not matter.
+            std::string document = R"("extensionsUsed":["KHR_texture_transform"],)"
+                                   R"("extensionsRequired":["KHR_texture_transform"],)"
+                                   R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,)";
+            document += extension;
+            document += R"(}},"emissiveFactor":[1,1,1],"emissiveTexture":{"index":1,)";
+            document += extension;
+            document += R"(},"occlusionTexture":{"index":1}}],)"
+                        R"("textures":[{"source":0,"sampler":0},{"source":0}],"samplers":[)";
+            document += MakeSampler(wrap, wrap);
+            document += ']';
+            ImportTextured(MakeTexturedTriangles(buffers, document), scene, report);
+            REQUIRE(scene.Meshes.GetSize() == 1);
+            REQUIRE(scene.Materials.GetSize() == 1);
+            const ludus::resources::SceneMaterial& material = scene.Materials[0];
+            CheckAuthoredSampling(scene.Meshes[0], scene.Textures[material.Texture], wrap, wrap, transform);
+            REQUIRE(material.EmissionTexture != ludus::content::scene_format::NO_TEXTURE);
+            CheckAuthoredSampling(scene.Meshes[0],
+                                  scene.Textures[material.EmissionTexture],
+                                  GL_REPEAT,
+                                  GL_REPEAT,
+                                  transform);
+            CHECK(report.find(codes::TEXTURE_APPROXIMATED) == std::string::npos);
+            CHECK(report.find(codes::EXTENSION_IGNORED) == std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("glTF mirrored cells are baked by the transformed coordinates", "[scene_cook][gltf][texture_transform]")
+{
+    struct Case final
+    {
+        std::string_view Buffer;
+        AuthoredTransform Transform;
+        uint32 Copies = 1;
+    };
+    const Case cases[] = {
+        // Unit coordinates leave the tile once scaled, and wide ones fit inside it.
+        { .Buffer = UNIT_UV_BUFFER, .Transform = { .Scale = {3, 3} }, .Copies = 2 },
+        { .Buffer = WIDE_UV_BUFFER, .Transform = { .Offset = {0.5, 0.5}, .Scale = {0.25, 0.25} }, .Copies = 1 },
+    };
+    for (const Case& current : cases)
+    {
+        CAPTURE(current.Copies);
+        const ludus::foundation::StaticArray<std::string_view, 1> buffers{{current.Buffer}};
+        ludus::resources::SceneDefinition scene;
+        std::string report;
+        ImportTextured(MakeTexturedTriangles(buffers,
+                                             R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,)" +
+                                                 MakeTransform(current.Transform) +
+                                                 R"(}}}],"textures":[{"source":0,"sampler":0}],"samplers":[)" +
+                                                 MakeSampler(GL_MIRRORED_REPEAT, GL_MIRRORED_REPEAT) + "]"),
+                       scene,
+                       report);
+        CHECK(scene.Textures[scene.Materials[0].Texture].Width == current.Copies * QUADRANT_EXTENT);
+    }
+}
+
+TEST_CASE("The KHR_texture_transform rotation example selects the lower left quadrant",
+          "[scene_cook][gltf][texture_transform]")
+{
+    // The extension's README describes this transform in words, which fixes the direction of rotation.
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{UNIT_UV_BUFFER}};
+    ludus::resources::SceneDefinition scene;
+    std::string report;
+    ImportTextured(MakeTexturedTriangles(
+                       buffers,
+                       R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{)"
+                       R"("KHR_texture_transform":{"offset":[0,1],"rotation":1.57079632679,"scale":[0.5,0.5]}}}}}],)"
+                       R"("textures":[{"source":0}])"),
+                   scene,
+                   report);
+    math::Vector2 sum{};
+    for (const math::Vector2& texcoord : scene.Meshes[0].Texcoords)
+    {
+        CHECK(texcoord.X >= -1.0e-6F);
+        CHECK(texcoord.X <= 0.500001F);
+        CHECK(texcoord.Y >= 0.499999F);
+        CHECK(texcoord.Y <= 1.000001F);
+        sum = sum + texcoord;
+    }
+    CHECK(std::fabs(sum.X - 0.5F) < 1.0e-5F);
+    CHECK(std::fabs(sum.Y - 2.5F) < 1.0e-5F);
+}
+
+TEST_CASE("Different KHR_texture_transform values follow the base color map and name the material",
+          "[scene_cook][gltf][texture_transform]")
+{
+    const AuthoredTransform baseTransform{ .Offset = {0.25, 0}, .Scale = {3, 3} };
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
+    ludus::resources::SceneDefinition scene;
+    std::string report;
+    ImportTextured(
+        MakeTexturedTriangles(buffers,
+                              R"("materials":[{"name":"Tiled wall","pbrMetallicRoughness":{"baseColorTexture":{)"
+                              R"("index":0,)" +
+                                  MakeTransform(baseTransform) +
+                                  R"(}},"emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}}],)"
+                                  R"("textures":[{"source":0}])"),
+        scene,
+        report);
+    CheckAuthoredSampling(scene.Meshes[0],
+                          scene.Textures[scene.Materials[0].Texture],
+                          GL_REPEAT,
+                          GL_REPEAT,
+                          baseTransform);
+    INFO(report);
+    CHECK(report.find(codes::TEXTURE_APPROXIMATED) != std::string::npos);
+    CHECK(report.find("All follow the base color texture. Re-export with one transform for every texture. "
+                      "Material: Tiled wall") != std::string::npos);
+}
+
+TEST_CASE("A KHR_texture_transform texCoord selects the imported set or falls back to the core mapping",
+          "[scene_cook][gltf][texture_transform]")
+{
+    const AuthoredTransform scaled{ .Scale = {2, 2} };
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{WIDE_UV_BUFFER}};
+    const auto importInfo =
+        [&buffers](std::string_view info, ludus::resources::SceneDefinition& outScene, std::string& outReport) {
+            ImportTextured(MakeTexturedTriangles(buffers,
+                                                 R"("materials":[{"name":"Tiled wall","pbrMetallicRoughness":{)"
+                                                 R"("baseColorTexture":{"index":0,)" +
+                                                     std::string(info) + R"(}}}],"textures":[{"source":0}])"),
+                           outScene,
+                           outReport);
+        };
+    ludus::resources::SceneDefinition overridden;
+    std::string report;
+    importInfo(R"("texCoord":1,"extensions":{"KHR_texture_transform":{"texCoord":0,"scale":[2,2]}})",
+               overridden,
+               report);
+    CheckAuthoredSampling(overridden.Meshes[0],
+                          overridden.Textures[overridden.Materials[0].Texture],
+                          GL_REPEAT,
+                          GL_REPEAT,
+                          scaled);
+    CHECK(report.find(codes::TEXTURE_DROPPED) == std::string::npos);
+
+    ludus::resources::SceneDefinition fallback;
+    importInfo(R"("extensions":{"KHR_texture_transform":{"texCoord":1,"scale":[2,2]}})", fallback, report);
+    CheckAuthoredSampling(fallback.Meshes[0], fallback.Textures[fallback.Materials[0].Texture], GL_REPEAT, GL_REPEAT);
+    INFO(report);
+    CHECK(report.find("uses TEXCOORD_0 untransformed") != std::string::npos);
+    CHECK(report.find("Material: Tiled wall") != std::string::npos);
+}
+
+/// glTF of one triangle in the XY plane per material, given as JSON objects. Position (x, y) has texture
+/// coordinates (x, y), a +Z normal and the authored tangent +X with a negative sign; texture 0 is QUADRANT_IMAGE.
+std::string MakeTangentTriangles(std::string_view mapped, std::string_view flat)
+{
+    std::string source =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[
+                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":0},
+                {"attributes":{"POSITION":0,"NORMAL":1,"TANGENT":2,"TEXCOORD_0":3},"material":1}]}],
+            "buffers":[{"byteLength":120,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAACAvwAAgD8AAAAAAAAAAAAAgL8AAIA/AAAAAAAAAAAAAIC/"}],
+            "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},
+                {"buffer":0,"byteOffset":72,"byteLength":48},{"buffer":0,"byteLength":36,"byteStride":12}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+                {"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
+                {"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}],
+            "images":[)";
+    source += QUADRANT_IMAGE;
+    source += R"(],"textures":[{"source":0}],"materials":[)";
+    source += mapped;
+    source += ',';
+    source += flat;
+    source += "]}";
+    return source;
+}
+
+TEST_CASE("A turned KHR_texture_transform turns the tangents of a normal map only",
+          "[scene_cook][gltf][texture_transform]")
+{
+    struct Case final
+    {
+        std::string_view Transform;
+        math::Vector4 Mapped;
+        bool IsGenerated = false;
+    };
+    // Position (x, y) has texture coordinates (x, y) and the authored tangent +X with a negative sign.
+    const Case cases[] = {
+        { .Transform = R"("offset":[0.5,0],"scale":[2,3])", .Mapped = {1, 0, 0, -1} },
+        // A quarter turn samples u along +Y; reflecting u points it along -X and changes the handedness.
+        { .Transform = R"("rotation":1.5707963267948966)", .Mapped = {0, 1, 0, -1}, .IsGenerated = true },
+        { .Transform = R"("offset":[1,0],"scale":[-1,1])", .Mapped = {-1, 0, 0, 1}, .IsGenerated = true },
+        // A collapsed coordinate has no direction to follow.
+        { .Transform = R"("scale":[0,1])", .Mapped = {1, 0, 0, -1} },
+    };
+    for (const Case& current : cases)
+    {
+        CAPTURE(current.Transform);
+        const std::string info =
+            R"({"index":0,"extensions":{"KHR_texture_transform":{)" + std::string(current.Transform) + "}}}";
+        std::string mapped = R"({"normalTexture":)";
+        mapped += info;
+        mapped += '}';
+        std::string flat = R"({"pbrMetallicRoughness":{"metallicFactor":0,"baseColorTexture":)";
+        flat += info;
+        flat += "}}";
+        const std::string source = MakeTangentTriangles(mapped, flat);
+        ludus::resources::SceneDefinition scene;
+        std::string report;
+        ImportTextured(source, scene, report);
+        INFO(report);
+        CHECK((report.find(codes::TANGENTS_GENERATED) != std::string::npos) == current.IsGenerated);
+        REQUIRE(scene.Objects.GetSize() == 2);
+        for (const ludus::resources::SceneObject& object : scene.Objects)
+        {
+            const bool isMapped =
+                scene.Materials[object.Material].SurfaceTexture != ludus::content::scene_format::NO_TEXTURE;
+            CAPTURE(isMapped);
+            const math::Vector4 expected = isMapped == true ? current.Mapped : math::Vector4{1, 0, 0, -1};
+            REQUIRE(scene.Meshes[object.Mesh].Tangents.GetSize() == 3);
+            for (const math::Vector4& tangent : scene.Meshes[object.Mesh].Tangents)
+            {
+                CAPTURE(tangent.X, tangent.Y, tangent.Z, tangent.W);
+                CHECK(math::Length(tangent - expected) < 1.0e-5F);
+            }
+        }
+    }
+}
+
+TEST_CASE("A turned normal map does not turn the brush of an anisotropic metal",
+          "[scene_cook][gltf][anisotropy][texture_transform]")
+{
+    namespace format = ludus::content::scene_format;
+    struct Case final
+    {
+        std::string_view Transform;
+        bool IsMappedBrushed = false;
+    };
+    const Case cases[] = {
+        { .Transform = R"("offset":[0.5,0],"scale":[2,3])", .IsMappedBrushed = true },
+        { .Transform = R"("rotation":1.5707963267948966)" },
+        { .Transform = R"("offset":[1,0],"scale":[-1,1])" },
+    };
+    constexpr std::string_view BRUSH = R"("extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.5}}})";
+    for (const Case& current : cases)
+    {
+        CAPTURE(current.Transform);
+        std::string info = R"({"index":0,"extensions":{"KHR_texture_transform":{)";
+        info += current.Transform;
+        info += "}}}";
+        std::string mapped = R"({"name":"Mapped brush","normalTexture":)";
+        mapped += info;
+        mapped += ',';
+        mapped += BRUSH;
+        std::string flat = R"({"name":"Flat brush","pbrMetallicRoughness":{"baseColorTexture":)";
+        flat += info;
+        flat += "},";
+        flat += BRUSH;
+        ludus::resources::SceneDefinition scene;
+        std::string report;
+        ImportTextured(MakeTangentTriangles(mapped, flat), scene, report);
+        INFO(report);
+        CHECK((report.find("Mapped brush: KHR_materials_anisotropy uses the isotropic fallback") ==
+               std::string::npos) == current.IsMappedBrushed);
+        CHECK(report.find("Flat brush: KHR_materials_anisotropy") == std::string::npos);
+        REQUIRE(scene.Objects.GetSize() == 2);
+        for (const ludus::resources::SceneObject& object : scene.Objects)
+        {
+            const ludus::resources::SceneMaterial& material = scene.Materials[object.Material];
+            const bool isBrushed = material.SurfaceTexture == format::NO_TEXTURE || current.IsMappedBrushed == true;
+            CHECK((material.Scattering.Model == format::MaterialModel::AnisotropicMetal) == isBrushed);
+            // The brush direction is the authored tangent wherever the material keeps its anisotropy.
+            for (const math::Vector4& tangent : scene.Meshes[object.Mesh].Tangents)
+            {
+                CHECK((isBrushed == false || tangent == math::Vector4{1, 0, 0, -1}));
+            }
+        }
+    }
+}
+
+TEST_CASE("glTF rejects KHR_texture_transform values it cannot apply", "[scene_cook][gltf][texture_transform]")
+{
+    const ludus::foundation::StaticArray<std::string_view, 1> buffers{{UNIT_UV_BUFFER}};
+    for (const std::string_view transform :
+         {R"("offset":[0])", R"("scale":2)", R"("rotation":"left")", R"("texCoord":-1)", R"("scale":[1e300,1])"})
+    {
+        CAPTURE(transform);
+        SceneIr scene;
+        DiagnosticLog log;
+        CHECK(ReadGltf(MakeTexturedTriangles(
+                           buffers,
+                           R"("materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{)"
+                           R"("KHR_texture_transform":{)" +
+                               std::string(transform) + R"(}}}}}],"textures":[{"source":0}])"),
+                       scene,
+                       log) == Status::Invalid);
+        CHECK(HasCode(log, codes::MALFORMED_INPUT));
+    }
+}
+
 TEST_CASE("glTF alphaMode MASK cooks a LUSCN v5 mask; BLEND stays opaque", "[scene_cook][gltf]")
 {
     namespace format = ludus::content::scene_format;
@@ -635,6 +1228,34 @@ TEST_CASE("glTF JSON with external files and the equivalent GLB cook identical b
     const std::string_view jpegReport(reinterpret_cast<const char*>(jpeg.Report.GetData()), jpeg.Report.GetSize());
     CHECK(jpegReport.find("\"texture\": \"scene.gltf#images[0]\"") != std::string_view::npos);
     CHECK(jpegReport.find("\"texture_width\": 8") != std::string_view::npos);
+}
+
+TEST_CASE("glTF keeps a bounded creator credit and explains one that is too long", "[scene_cook][gltf]")
+{
+    constexpr std::string_view VERSION = R"("version":"2.0")";
+    const auto makeCredited = [&](const std::string& credit) {
+        std::string text = MakeTriangle();
+        text.insert(text.find(VERSION), R"("copyright":")" + credit + R"(",)");
+        return text;
+    };
+    SceneIr kept;
+    DiagnosticLog keptLog;
+    REQUIRE(ReadGltf(makeCredited(R"(\u00a9 Ada \"A\" Example)"), kept, keptLog) == Status::Ok);
+    CHECK(kept.Copyright.GetView() == "\xc2\xa9 Ada \"A\" Example");
+    CHECK(HasCode(keptLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr longest;
+    DiagnosticLog longestLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES, 'a')), longest, longestLog) == Status::Ok);
+    CHECK(longest.Copyright.GetView().size() == gltf::MAX_CREDIT_BYTES);
+    CHECK(HasCode(longestLog, codes::METADATA_IGNORED) == false);
+
+    SceneIr dropped;
+    DiagnosticLog droppedLog;
+    REQUIRE(ReadGltf(makeCredited(std::string(gltf::MAX_CREDIT_BYTES + 1, 'a')), dropped, droppedLog) == Status::Ok);
+    CHECK(dropped.Copyright.IsEmpty() == true);
+    CHECK(dropped.Meshes.GetSize() == 1);
+    CHECK(droppedLog.CountOccurrences(codes::METADATA_IGNORED) == 1);
 }
 
 TEST_CASE("glTF attribute reports distinguish unsupported data from mismatched counts", "[scene_cook][gltf]")
@@ -1033,6 +1654,141 @@ TEST_CASE("Optional glTF iridescence cooks the base material and explains the fa
     CHECK(texture.Pixels[0] == FULL_SRGB_BYTE);
     CHECK(texture.Pixels[1] == HALF_LINEAR_SRGB_BYTE);
     CHECK(texture.Pixels[2] == 0);
+}
+
+TEST_CASE("Skipped glTF material extensions name the source material, the repair and the core fallback",
+          "[scene_cook][gltf]")
+{
+    constexpr std::string_view MATERIALS =
+        R"("materials":[{"name":"Plain"},)"
+        R"({"name":"Tinted","pbrMetallicRoughness":{"baseColorFactor":[1,0.5,0,1],"metallicFactor":0.25,)"
+        R"("roughnessFactor":0.75},"extensions":{"KHR_materials_pbrSpecularGlossiness":)"
+        R"({"diffuseFactor":[0,0,1,1],"specularFactor":[0,1,0],"glossinessFactor":1}}},)"
+        R"({"name":"Glass","extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}},)"
+        R"({"name":"Paint","extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1}}}])";
+    // The primitives visit the materials out of order, so an import-order index would differ from the source index.
+    constexpr std::string_view PRIMITIVES = R"(,"material":3},{"attributes":{"POSITION":0},"material":1},)"
+                                            R"({"attributes":{"POSITION":0},"material":2},)"
+                                            R"({"attributes":{"POSITION":0},"material":0)";
+    constexpr std::string_view USED =
+        R"("extensionsUsed":["KHR_materials_pbrSpecularGlossiness","KHR_materials_transmission",)"
+        R"("KHR_materials_clearcoat"],)";
+    constexpr std::string_view TINTED_WARNING =
+        "materials[1]: Re-export with core metallic-roughness inputs. KHR_materials_pbrSpecularGlossiness was "
+        "skipped. The imported material uses the base metallic-roughness inputs.";
+    constexpr std::string_view GLASS_WARNING =
+        "materials[2]: Re-export with core metallic-roughness inputs. KHR_materials_transmission was skipped. The "
+        "imported material uses the base metallic-roughness inputs.";
+    constexpr std::string_view PAINT_WARNING =
+        "materials[3]: Re-export with core metallic-roughness inputs. KHR_materials_clearcoat was skipped. The "
+        "imported material uses the base metallic-roughness inputs.";
+    const std::string source = MakeTriangle("," + std::string(USED) + std::string(MATERIALS), {}, PRIMITIVES);
+
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(source, scene, log) == Status::Ok);
+    CHECK(CountMessages(log, codes::MATERIAL_APPROXIMATED, TINTED_WARNING) == 1);
+    CHECK(CountMessages(log, codes::MATERIAL_APPROXIMATED, PAINT_WARNING) == 1);
+    CHECK(CountMessages(log, codes::TRANSMISSION_DROPPED, GLASS_WARNING) == 1);
+    CHECK(log.CountOccurrences(codes::MATERIAL_APPROXIMATED) == 2);
+    CHECK(log.CountOccurrences(codes::TRANSMISSION_DROPPED) == 1);
+
+    // The skipped values must not reach the core inputs.
+    REQUIRE(scene.Materials.GetSize() == 4);
+    const IrMaterial& tinted = scene.Materials[1];
+    REQUIRE(tinted.Name.GetView() == "Tinted");
+    CHECK(tinted.BaseColour[0] == 1.0);
+    CHECK(tinted.BaseColour[1] == 0.5);
+    CHECK(tinted.BaseColour[2] == 0.0);
+    CHECK(tinted.Metallic == 0.25);
+    CHECK(tinted.Roughness == 0.75);
+    CHECK(tinted.IsApproximated == true);
+    REQUIRE(scene.Materials[3].Name.GetView() == "Plain");
+    CHECK(scene.Materials[3].IsApproximated == false);
+
+    ScratchDirectory scratch;
+    const std::string entry = scratch.GetPath("scene.gltf");
+    WriteFile(entry, source);
+    EditorSceneRequest request;
+    request.Operation = EditorSceneOperation::PreviewImport;
+    request.Source = scratch.Path;
+    AssetOptions options;
+    options.SourceEntry = "scene.gltf";
+    EditorSceneResult preview;
+    AssetError previewError;
+    REQUIRE(OperateEditorScene(request, options, preview, previewError) == true);
+    const std::string_view previewText(reinterpret_cast<const char*>(preview.Response.GetData()),
+                                       preview.Response.GetSize());
+    BestEffortResult cooked;
+    CookError error;
+    REQUIRE(ImportGltfBestEffort(entry, {}, cooked, error) == true);
+    CHECK(cooked.Bundle.IsEmpty() == false);
+    const std::string_view report(reinterpret_cast<const char*>(cooked.Report.GetData()), cooked.Report.GetSize());
+    for (const std::string_view warning : {TINTED_WARNING, GLASS_WARNING, PAINT_WARNING})
+    {
+        CAPTURE(warning);
+        CHECK(previewText.find(warning) != std::string_view::npos);
+        CHECK(report.find(warning) != std::string_view::npos);
+    }
+
+    WriteFile(entry,
+              MakeTriangle(R"(,"extensionsRequired":["KHR_materials_pbrSpecularGlossiness"],)" + std::string(USED) +
+                               std::string(MATERIALS),
+                           {},
+                           PRIMITIVES));
+    BestEffortResult rejected;
+    CHECK(ImportGltfBestEffort(entry, {}, rejected, error) == false);
+    CHECK(rejected.Bundle.IsEmpty() == true);
+    const std::string_view rejectedReport(reinterpret_cast<const char*>(rejected.Report.GetData()),
+                                          rejected.Report.GetSize());
+    CHECK(rejectedReport.find(codes::EXTENSION_REQUIRED) != std::string_view::npos);
+    CHECK(rejectedReport.find(codes::MATERIAL_APPROXIMATED) == std::string_view::npos);
+}
+
+TEST_CASE("A long glTF material extension name cannot displace the material index and repair", "[scene_cook][gltf]")
+{
+    const std::string name = "VENDOR_materials_" + std::string(400, 'x');
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(MakeTriangle(R"(,"materials":[{"extensions":{")" + name + R"(":{}}}])", {}, R"(,"material":0)"),
+                     scene,
+                     log) == Status::Ok);
+    REQUIRE(log.GetEntries().GetSize() == 1);
+    const Diagnostic& warning = log.GetEntries()[0];
+    CHECK(warning.Code.GetView() == codes::MATERIAL_APPROXIMATED);
+    CHECK(warning.Severity == DiagnosticSeverity::Warning);
+    CHECK(warning.Message.GetView().starts_with(
+              "materials[0]: Re-export with core metallic-roughness inputs. VENDOR_materials_xxx") == true);
+    CHECK(warning.Message.GetView().size() < name.size());
+}
+
+TEST_CASE("Skipped glTF material extensions keep the diagnostics cap and the full count", "[scene_cook][gltf]")
+{
+    constexpr usize MATERIAL_COUNT = 20;
+    constexpr usize ENTRY_CAP = 16;
+    std::string materials = R"(,"materials":[)";
+    std::string primitives = R"(,"material":0)";
+    for (usize i = 0; i < MATERIAL_COUNT; ++i)
+    {
+        materials += i == 0 ? "" : ",";
+        materials += R"({"extensions":{"KHR_materials_pbrSpecularGlossiness":{}}})";
+        if (i != 0)
+        {
+            primitives += R"(},{"attributes":{"POSITION":0},"material":)" + std::to_string(i);
+        }
+    }
+    SceneIr scene;
+    DiagnosticLog log;
+    REQUIRE(ReadGltf(MakeTriangle(materials + "]", {}, primitives), scene, log) == Status::Ok);
+    CHECK(scene.Materials.GetSize() == MATERIAL_COUNT);
+    REQUIRE(log.GetEntries().GetSize() == ENTRY_CAP);
+    CHECK(log.CountOccurrences(codes::MATERIAL_APPROXIMATED) == MATERIAL_COUNT);
+    for (usize i = 0; i < ENTRY_CAP; ++i)
+    {
+        CAPTURE(i);
+        CHECK(log.GetEntries()[i].Message.GetView().starts_with("materials[" + std::to_string(i) + "]: Re-export") ==
+              true);
+    }
 }
 
 TEST_CASE("glTF malformed containers, JSON and references fail without partial output", "[scene_cook][gltf]")

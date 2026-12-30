@@ -33,6 +33,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QSet>
+#include <QSharedPointer>
 #include <QVector>
 
 namespace ludus::graphics::renderer
@@ -43,6 +44,7 @@ struct ViewDescription;
 namespace ludus::editor
 {
 class WorldDocument;
+class HumanCookSession;
 struct PreviewGroom;
 
 /// Where a World's render extraction comes from; one World has at most one source.
@@ -96,9 +98,6 @@ struct PreviewSurface final
     foundation::int32 TerrainColorAtlas = -1;
     foundation::int32 TerrainSurfaceAtlas = -1; ///< Linear normal, roughness and metallic atlas.
     foundation::int32 TerrainControl = -1;      ///< Linear layer records, palettes, weights and broad tint.
-    /// Linear mean RGB of EmissionTexture (one without a map): scales the area-light proxy
-    /// of a texture-modulated emitter, which emits that mean on average.
-    foundation::math::Vector3 EmissionMapMean{1, 1, 1};
 };
 struct PreviewObject final
 {
@@ -116,6 +115,15 @@ struct PreviewObject final
     bool IsGeneratedAperture = false;
     /// Derived from a voxel grid's chunk mesh cache; omitted when a graph traces VoxelGrids natively.
     bool IsVoxelChunkMesh = false;
+    /// Skin, eye, mouth or hair of a Generated Human. The parts share the entity's Id; the mesh ID tells them apart.
+    bool IsHumanPart = false;
+    /// Whether Surface, not Tint, holds the authored material, and the mesh ID identifies the object.
+    [[nodiscard]] LUDUS_INLINE bool HasGeneratedSurface() const noexcept
+    {
+        return IsVoxelChunkMesh == true || IsHumanPart == true;
+    }
+    /// Palette index whose faces a voxel chunk mesh object draws; zero for every other object.
+    foundation::uint16 VoxelPalette = 0;
     /// Drawn by RenderScene::Sprites in the Albedo view, where this object's mesh is omitted. Picking, bounds and
     /// every other view keep using the mesh.
     bool IsSprite = false;
@@ -279,6 +287,7 @@ struct PreviewVoxel final
 {
     QString Id;
     foundation::SharedPtr<const graphics::renderer::VoxelAsset> Asset;
+    QByteArray AssetSha256; ///< Digest of the asset file's bytes; empty for a grid edited since it was read.
     graphics::renderer::VoxelInstance Instance;
     foundation::uint64 Revision = 1;
 };
@@ -324,6 +333,18 @@ struct PreviewAnalyticSurface final
     foundation::float32 Roughness = 1;            ///< Perceptual roughness in [0.045,1].
 };
 using TerrainMaterialCache = QHash<QString, TerrainMaterialLayers>;
+/// Cook caches of Generated Humans by entity, shared by successive extractions (internal/world_human_cook.h).
+using WorldHumanCache = QHash<QString, QSharedPointer<HumanCookSession>>;
+
+/// Read a bounded regular file inside a project folder.
+/// @param relative Project-relative path; parent folders and links are refused.
+/// @param outBytes Replaced on success.
+/// @param outError Names the file and what is wrong with it.
+[[nodiscard]] bool ReadProjectAsset(const QString& projectRoot,
+                                    const QString& relative,
+                                    QByteArray& outBytes,
+                                    QString& outError,
+                                    foundation::int64 maximumBytes);
 
 // Private extraction adapter: project bindings name existing World properties.
 // Load validates every file before replacing output; no game code is executed.
@@ -342,6 +363,9 @@ struct RenderScene final
     // bake). The last holder to release it, on any thread, destroys it.
     foundation::SharedPtr<const resources::SceneDefinition> Definition;
     QString LogicalId;
+    /// World draft that this scene shows, or null for a scene without a World. World Data reads the same draft, so
+    /// records and visibility always describe one World state.
+    QSharedPointer<const WorldDocument> SourceWorld;
     /// Requested configuration first, followed by raster fallbacks in author preference order.
     QVector<PreviewBrowserGraphChoice> BrowserGraphChoices;
     QString BrowserGraphProblem;
@@ -432,6 +456,8 @@ struct RenderScene final
     QHash<QString, QList<QList<foundation::math::Vector3>>> TerrainWaterLines;
     /// Cooked foliage by terrain entity, for the Paint Foliage dock and the next incremental cook.
     WorldFoliageCache Foliage;
+    /// Cook caches of the Generated Humans in this scene, for the next extraction.
+    WorldHumanCache Humans;
     /// Foliage page sets and the parts drawn from them, after every object.
     QVector<PreviewFoliageSet> FoliageSets;
     QVector<PreviewFoliagePart> FoliageParts;
@@ -478,7 +504,8 @@ struct RenderScene final
                                    QString& outError,
                                    bool shouldComposeLighting = true,
                                    const TerrainMaterialCache& previousMaterials = {},
-                                   const WorldFoliageCache& previousFoliage = {});
+                                   const WorldFoliageCache& previousFoliage = {},
+                                   const WorldHumanCache& previousHumans = {});
     /// Derive a private capture scene omitting one mesh instance by editor ID. Geometry and material bindings
     /// for the other objects and the original World are preserved. Failure leaves outScene unchanged.
     [[nodiscard]] bool TryExcludeCaptureObject(const QString& objectId, RenderScene& outScene, QString& outError) const;
@@ -517,6 +544,8 @@ struct RenderScene final
 /// The stable nonzero source identity RenderScene::Load gives the light, luminaire or object of World entity key
 /// entityKey (WorldDocument::GetEntityKey).
 [[nodiscard]] foundation::uint64 ComputeRenderSceneSourceId(const QString& entityKey);
+/// Source identity of one surface of a screen that needs several. The first keeps ComputeRenderSceneSourceId.
+[[nodiscard]] foundation::uint64 ComputeScreenIntervalSourceId(const QString& entityKey, qsizetype interval);
 /// Mesh-local positions of scene mesh meshIndex, from the cooked Definition when the scene has one and from the
 /// authored PreviewMesh otherwise. meshIndex must index scene.Meshes; the view borrows the scene's storage.
 [[nodiscard]] foundation::BorrowedView<const foundation::math::Vector3>
@@ -530,6 +559,19 @@ GetRenderSceneMeshPositions(const RenderScene& scene, foundation::int32 meshInde
 /// Triangle-list indices of scene mesh meshIndex, from the same storage as GetRenderSceneMeshPositions.
 [[nodiscard]] foundation::BorrowedView<const foundation::uint32>
 GetRenderSceneMeshIndices(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// Mip-zero texture coordinates of scene mesh meshIndex, one per position, from the same storage as
+/// GetRenderSceneMeshPositions.
+[[nodiscard]] foundation::BorrowedView<const foundation::math::Vector2>
+GetRenderSceneMeshUvs(const RenderScene& scene, foundation::int32 meshIndex) noexcept;
+/// @brief Linear RGB factor that object's emission map applies to its emission, averaged over the placed surface.
+///
+/// Scales the substitute light and lighting totals of a texture-modulated emitter. Texels outside the object's texture
+/// coordinates do not count, so a lamp that uses part of a shared image keeps its own brightness. Triangles are
+/// weighted by world area. Texels are blended and addressed like the renderer's linear sampler, within a fixed sample
+/// budget, so a map with more texels than samples gives a close estimate. Alpha masks are ignored.
+/// @return One without an emission map or a surface with area.
+[[nodiscard]] foundation::math::Vector3 ComputeEmissionMapMean(const RenderScene& scene,
+                                                               const PreviewObject& object) noexcept;
 /// Area-weighted vertex normals for an authored PreviewMesh, whose document carries none.
 /// Lit programs and the render-graph forward path need a normal per vertex. A vertex that only
 /// degenerate triangles use gets +Y, so every normal is unit length. Triangles with an index outside

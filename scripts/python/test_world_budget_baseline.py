@@ -13,6 +13,7 @@ WBSUMMARY,warm,1,3,stall_frames
 WBREDUCTION,coarser_sample_spacing,peak_gpu_bytes,0.25,1,2
 WBRUN,warm,frames=11521,gpu_samples=11500,route_metres=1152
 WBCALIBRATION,warm,read_bytes_per_second=1.5e9,startup_seconds=0.2
+WBSUBMISSION,fallback,frames=2881,maximum_draws=170,terrain_record_p50=2.5e-4
 WBADAPTER,Apple M5
 WBRENDERER,over,capacity_exceeded
 Catch2 noise,not,a,row
@@ -31,6 +32,8 @@ class ParseRowsTest(unittest.TestCase):
         self.assertEqual(record["reduction"][0]["steps"], 2)
         self.assertEqual(record["run"][0]["frames"], 11521)
         self.assertEqual(record["calibration"][0]["read_bytes_per_second"], 1.5e9)
+        self.assertEqual(record["submission"], [{"run": "fallback", "frames": 2881, "maximum_draws": 170,
+                                                 "terrain_record_p50": 2.5e-4}])
         self.assertEqual(record["adapter"], ["Apple M5"])
         self.assertEqual(record["renderer"][0]["status"], "capacity_exceeded")
 

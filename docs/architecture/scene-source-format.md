@@ -415,8 +415,11 @@ GPU's three, the exact real and imaginary parts, and the power without interfere
 `python tests/sdk_consumer/diffraction_worlds/plot.py knife.log slit.log double.log plot.png`
 draws the figure above from three such logs with Matplotlib.
 
-The [detector response test](https://github.com/The-Ludus-Project/Ludus/issues/4168)
-can start with the first pair.
+The SDK [compares detector responses](../development/render-graph-authoring.md#calibrate-a-planar-detector)
+on each saved World. With the screen and light fixed, it switches from uniform
+to linear sensitivity on a 5 × 5 grid of 4 × 4 footprints, then moves only the
+detector 0.1 m along X. Worlds without `virtualDetector.response`
+use `uniformV1`. Choose `linearXV1` for the calibrated ramp.
 
 ##### Equivalent slit constructions
 
@@ -448,7 +451,8 @@ input revision, model, tolerances and units with the detector plot.
 
 ##### Rectangular aperture controls
 
-**Proposed World fixture for the [rectangular aperture walkthrough](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl).**
+[Cut a rectangle in the World editor](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+to reproduce this visibility control.
 Keep the point source, detector and axes from the
 [analytic controls](#analytic-diffraction-controls). Subtract a centred
 100 × 60 mm rectangle from the z = 0 plane. Retain a zero-thickness screen.

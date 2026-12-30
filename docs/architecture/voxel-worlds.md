@@ -7,8 +7,11 @@ Ludus can trace a cooked grid on the CPU and GPU through the
 [import a voxel file as triangle meshes](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)
 for the viewport, Play and packaged games, and
 [edit cells of a placed voxel grid in the World](../development/editor-workspace.md#place-a-voxel-grid)
-with undo, redo and incremental chunk rebuilds. Voxel collision remains future
-work. The design covers three uses.
+with undo, redo and incremental chunk rebuilds. With a **Static Collider**, bodies
+and the player [collide with the cells in Play](#collide-in-play), and the player
+walks on the grid while you
+[edit it in Explore as Player](../modules/content/voxel.md#collide-with-a-voxel-grid).
+The design covers three uses.
 
 - **Rendering research.** A voxel grid is another surface that an unchanged path
   tracer can query beside meshes, analytic shapes and distance fields.
@@ -217,20 +220,121 @@ for every backend, including WebGPU and mobile.
 
 V4 implements this product as a scene import. Meshes are built chunk by chunk,
 then joined into one object per palette entry, so a World holds a few objects
-instead of one per chunk and material. V5 needs separate chunks to replace only
-the edited ones.
+instead of one per chunk and material. A placed grid is drawn the same way. In
+**Explore as Player**, a grid with a **Static Collider** collides with these drawn
+meshes, which share one `StaticColliderInstance::VoxelGrid` value because together
+they close the grid's surface. Play collides with the cells instead, as
+[Collide in Play](#collide-in-play) describes.
 
 Both products come from the same cells, so a ray must hit the same face with
 the same material in each. Compare chunk-mesh triangle hits with native
 traversal for the same rays; faces at integer cell coordinates make this
 check exact up to a declared distance tolerance.
 
-An edit changes the CPU cells, then remeshes and rebuilds only the touched
-chunks. Every frame keeps the last published, drawable revision until its
+An edit remeshes the touched chunks and seam neighbours. While exploring, the
+walking controller cooks a replacement set from all the resulting static sections,
+including unchanged ones. It tests the current body and recovery spawn before
+publishing. A box overlap catches intersecting faces. A ray from the centre
+that first crosses an outward face from behind catches a body enclosed by
+solid cells, even across material boundaries. Mirrored transforms
+reverse the winding during cooking. The controller keeps its pose and velocity
+on success and rechecks support. A rejected addition leaves the active walk
+and drawable scene together. Each frame keeps the last drawable revision until its
 replacement is ready, as the
 [viewport acceptance rule](../../AGENTS.md#review-feedback-and-viewport-acceptance)
 requires. A native voxel collision shape is added only if per-chunk triangle
-colliders miss a measured edit budget (V6).
+colliders miss a [measured edit budget](#edit-budget).
+
+## Collide in Play
+
+A Voxel Grid with a **Static Collider** collides in Play. The Play snapshot then
+carries its cells beside the drawn meshes, and one owner per grid,
+`gameplay::voxel::VoxelSimulation` in `Ludus::GameplayPhysics`, holds the cells,
+their chunk meshes, the static colliders and the bodies that stand on them.
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells)
+shows the API.
+
+**One surface.** Each chunk with a face is one static triangle mesh, cooked from
+the same chunk mesh that is drawn. A chunk also lists its neighbours' triangles
+at the seam, so [edge classification](physics-collision.md#internal-edges) treats
+the seam like the inside of a mesh and a body slides across it. The player's
+walking controller takes the same surfaces, one collider group per chunk.
+
+**One revision.** An edit has two stages. The first applies the cells, rebuilds the
+touched chunks, cooks their colliders beside the current ones and copies their draw
+faces. The second
+publishes the cells, the body colliders, the player's colliders and the draw
+meshes together, between two ticks, and raises the revision by one. A failure in
+the first stage changes nothing. The rebuild runs on the simulation thread, so no
+tick and no frame can see new cells with old collision.
+
+**Filling occupied cells is refused.** An edit that would add cells where a body
+or the player stands returns `Occupied` and changes nothing. Pushing a body out
+instead has no safe answer when it is enclosed on every side, and it moves
+a body that nobody pushed. A game that wants to build under the player moves the
+player first. Removing cells is always allowed, and what stood on them falls.
+
+**Rays.** `VoxelSimulation::Raycast` returns the cell and face behind a collider
+hit. The tests compare it with the cell oracle `RaycastVoxelCells` for a fixed set
+of rays, before and after edits.
+
+**Clock.** The player's `PlayerSimulation` steps every grid at 60 Hz in its World
+tick, after the fluid surfaces. Edits run after the player's controls are read and
+before the player moves.
+
+Current limits:
+
+- A body meets the grid it was added to and that grid's other bodies. It does not
+  meet other Static Colliders, other grids or the player.
+- Bodies use [continuous collision](physics-rigid.md#continuous-collision) and
+  do not sleep.
+- Each grid keeps a small record per chunk, filled or not. An edit checks only the
+  cells it reads. The whole grid is checked when it is cooked and when Play opens it.
+- A World with a colliding grid uses realtime lighting, because cooked lighting
+  cannot follow an edit. The Editor says so when it prepares Play.
+- Play has no digging control yet. A [walk plan](playable-world-workflow.md#walk-a-route-without-a-participant)
+  or game code makes the edits.
+
+### Edit budget
+
+The budget, declared before the first measurement: in a Release package of Voxel
+Courtyard, the 95th percentile of the time from an edit to the new collision is at
+most 16.67 ms, one 60 Hz tick, for edits that touch up to eight chunks.
+
+**Per-chunk triangle colliders meet it, so there is no native voxel shape.** On the
+larger grid, collision and draw geometry together also fit one tick.
+Measured on 2026-12-30 on an otherwise idle Apple M5 with macOS 26.6, in the packaged
+app. One run makes 96 edits: a corner of open air shared by eight chunks, the ground, a
+tree crown and a wall. The ranges cover six runs of each app, alternating between
+`731995de1` (before) and `7292a3b08` (after).
+
+| 95th percentile, ms | Courtyard, before | Courtyard, after | Tiled 2 × 2, before | Tiled 2 × 2, after |
+| --- | --- | --- | --- | --- |
+| Rebuild the chunk meshes and colliders | 3.6 to 4.1 | 2.5 to 3.1 | 6.9 to 7.0 | 3.4 to 3.8 |
+| Edit to collision | 4.3 to 4.8 | **3.3 to 3.9** | 7.6 to 7.7 | **4.4 to 4.9** |
+| Then update the draw geometry | 3.4 to 4.0 | 0.1 | 14.0 to 15.0 | 0.1 |
+| Whole edit | 7.7 to 8.2 | **3.3 to 3.9** | 21.1 to 22.3 | **4.4 to 4.9** |
+
+Voxel Courtyard has 128 × 48 × 128 cells and the tiled grid 256 × 48 × 256. The slowest
+of the 576 edits on the larger grid took 8.6 ms.
+
+Before this change, every edit checked each cell of the grid and gathered every chunk
+again for each edited draw mesh. Now an edit checks the cells it reads and replaces the
+faces of the chunks it rebuilt. After "Edit to collision" ends, only the publication of
+those faces is left, because they are staged before the colliders are published.
+
+**The renderer still depends on the size of the grid.** The table ends when the scene
+has its new draw geometry. For the next frame, the renderer compares each mesh with the
+ones it holds, byte for byte, computes the bounds of all vertices and uploads each
+changed mesh whole. A temporary timer around that step gave, for the same edits on the
+larger grid, a median of 30 ms and a 95th percentile of 43 to 44 ms in three runs. Before
+the change it was 28 ms and 39 to 40 ms. A profile puts most of it in bounds and in
+copies of whole meshes. An edit there therefore still delays a frame. A game with
+frequent edits should keep each grid near the size of the courtyard until the renderer
+follows the edited ranges too.
+
+[Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
+the table's measurement.
 
 ## Illumination
 
@@ -481,7 +585,7 @@ them.
 | V3 [#3787](https://github.com/The-Ludus-Project/Ludus/issues/3787) | Measure directional empty-space bounds against bare and Chebyshev traversal | V2 |
 | V4 [#3788](https://github.com/The-Ludus-Project/Ludus/issues/3788) | Chunk mesh product drawn in the World viewport, Play and a packaged game ([module guide](../modules/content/voxel.md#draw-a-voxel-file-in-a-world)) | V1 |
 | V5 [#3789](https://github.com/The-Ludus-Project/Ludus/issues/3789) | Edit cells in the World with undo and incremental chunk updates | V4 |
-| V6 [#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790) | Collide with edited voxels in Play | V5 |
+| V6 [#3790](https://github.com/The-Ludus-Project/Ludus/issues/3790) | Collide with edited voxels in Play ([design and measurements](#collide-in-play)) | V5 |
 | V7 [#3791](https://github.com/The-Ludus-Project/Ludus/issues/3791) | Real-time indirect lighting over a voxel World, measured against the ReSTIR GI baseline | V2, V4 |
 
 Moving voxel entities overlaid on the grid (NAADF §3.6), streaming large

@@ -86,8 +86,9 @@ headless jobs and debugging. This section is the execution contract. The offline
 builder and [`Ludus::RenderGraphCpu`](../modules/graphics/render-graph-cpu.md), which runs
 ordered compute and raster passes over host memory, are available today. So are
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes) with
-ComputeBvh or TriangleLoop queries. Whole configurations are not, and there is no CPU device
-selector in the shipping player, CLI or Editor yet.
+ComputeBvh or TriangleLoop queries. The CLI and installed SDK can
+[run complete offscreen configurations](../modules/graphics/render-graph-cpu.md#capture-a-configuration-on-the-cpu)
+with one explicitly selected CPU executor. Player and Editor selection remain separate work.
 
 ### One graph across devices
 
@@ -205,9 +206,13 @@ rasterizer nor the graph scheduler.
 instead of evaluating quads. [CPU5](https://github.com/The-Ludus-Project/Ludus/issues/4174) adds
 [scene compute passes](../modules/graphics/render-graph-cpu.md#run-scene-compute-passes).
 [CPU6](https://github.com/The-Ludus-Project/Ludus/issues/4175) joins them in the CLI and
-installed SDK. [Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176)
-and [host and device qualification](https://github.com/The-Ludus-Project/Ludus/issues/4177)
-exercise that same operation.
+installed SDK. [CPU8](https://github.com/The-Ludus-Project/Ludus/issues/4177) compares unchanged
+raster, starter, UTD, history and binary64 graphs with Metal, Vulkan and Direct3D 12 devices.
+The guide holds the [bounds](../modules/graphics/render-graph-cpu.md#bounds-and-edge-rules),
+[results](../modules/graphics/render-graph-cpu.md#results) and
+[reproducibility limits](../modules/graphics/render-graph-cpu.md#reproducibility).
+[Editor capture and stepping](https://github.com/The-Ludus-Project/Ludus/issues/4176) exercises
+that same operation.
 
 Compare unchanged secondary-ray-starter and float32 UTD configurations, including raw identity,
 depth, ray results, history and final outputs. Specify edge masks and error bounds before
@@ -219,11 +224,267 @@ An executor running the same shader cannot replace the independent CPU reference
 ## Heterogeneous multi-device execution
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
-starts implementation **after** [#4175](https://github.com/The-Ludus-Project/Ludus/issues/4175)
-runs a whole configuration on one CPU through the CLI and installed SDK.
-The design below is proposed. A caller can eventually select a CPU, multiple
-GPUs or a mixture on one host. Placement and scheduling belong to the execution
-request. The graph, configuration, settings and shader sources stay unchanged.
+builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
+The SDK can report eligible executors, preflight explicit placement and track
+versioned copies and execute serial or concurrent frames across independent
+owners. Automatic placement remains proposed. Existing single-device entry
+points still select one executor. The graph, configuration, settings and
+shader sources stay unchanged.
+
+### Inspect eligible executors
+
+Use the installed host tools to describe one configuration at the intended view
+size. For example, a trusted CPU deployment can inspect which passes have
+admitted host stages without installing a GPU package.
+
+```python
+from pathlib import Path
+from ludus_tools import render_graph_executors as executors
+
+description = executors.describe_executor_plan(
+    manifest, configuration="Default", view=(1280, 720),
+    helper=sdk / "lib/cmake/Ludus/shaders", compiler=slangc, luslc=sdk / "bin/luslc",
+    cpu_package=cpu_generation, trust_policy=policy, expected_project_id=project_id)
+Path("selected_graph.hpp").write_text(executors.executor_header(description), encoding="utf-8")
+```
+
+If another pass requires hardware queries, first describe the graph without
+packages. Pick the live shader node IDs for which `CanRunOnCpu` is true.
+Pass those IDs as `stage_nodes` to `render_graph_cpu.build_cpu_package`.
+This builds only those stages under `output/stages` and preserves the current
+whole-frame package. Sign the returned generation and supply it as
+`cpu_package` above. A stage package cannot run as a single-device CPU frame.
+
+Supply the [CPU trust policy](#admission-and-native-boundary) for the deployment
+and the same sources used to build the package. To include GPU artifacts, supply
+`gpu_package` and an independently trusted `expected_gpu_generation` digest.
+Omit a package to leave its stage sets unavailable. The tool checks the selected
+configuration, source hashes and package integrity. It never loads executable
+code. Keep the returned plan with the header for node names and dependencies.
+
+Link `Ludus::GraphicsRenderer`, include the generated header and call
+`DescribeGraphExecutors(selected_graph::PLAN, request, result)` in
+`ludus::graphics::renderer` between frames on the RHI owner thread. Set
+`request.IsCpuAllowed` to include the host and pass only the RHI sessions
+the caller permits in `request.Devices`. For presentation, also supply
+`request.Presentation`. The snapshot borrows these handles. Keep them alive
+and call `IsGraphInventoryCurrent` with the current plan identity before reuse.
+
+Read `result.Decisions[pass][executor]` in the order of `description["passes"]`,
+with the CPU first when allowed, then devices in request order. A value of
+`GraphExclusion::None` means the candidate passed these checks. `NoCandidate`
+retains all rows so the caller can identify a missing stage, feature or limit.
+`GraphExclusion::Operation` includes a GPU without the clustered deferred profile,
+RGBA16Float rendering, the target's sample count or the optional denoiser when
+the pass needs one. The renderer refuses the same graphs on that GPU.
+`Ready` establishes candidates only. It says nothing about transfer feasibility,
+simultaneous storage, shader pipeline readiness or launch success. Two sessions
+can have the same physical identity. `CompareGraphAdapters` reports unknown
+when identities are unavailable or incomparable.
+
+### Preflight an explicit schedule
+
+Use the same generated header and eligibility result. The following example
+places the entire graph on the first permitted executor. Supply the effective
+limits after other live allocations and a new frame number for each attempt.
+
+```cpp
+const GraphOwnerLimits owner{.Generation = sessionEpoch, .Bytes = availableBytes};
+const GraphScheduleRequest request{
+    .Frame = {frameNumber, sceneRevision, settingsRevision, true},
+    .DefaultOwner = 0,
+    .Owners = {&owner, 1},
+};
+GraphSchedule schedule;
+GraphPlanFailure failure;
+if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false)
+{
+    ReportPlacementError(failure, GetGraphPlanRepair(failure.Error));
+}
+```
+
+For multiple owners supply one `GraphOwnerLimits` per executor and a
+`GraphPin` for each override. Use a full node ID from the selected description,
+or pass `groups={node_id: "lighting", other_id: "lighting"}` to
+`executor_header` and pin `"lighting"` with `IsGroup` set. Fused transforms
+share their producer's group. An explicit export retains its copy on the
+export pass owner. A presentation target must stay on the surface owner.
+Pins, groups and limits are external to the authored graph.
+
+Declare exact transfer masks with `GetGraphFormatBit`, row alignment and a
+host `StagingBytes` limit. Give owners sharing a budget the same `Heap`
+index and provide `Heaps` in bytes. Include any additional per-pass working
+storage in `Scratch` and subtract persistent scene and pipeline allocations
+from available budgets. Serial plans use inclusive lifetimes. With
+`CanOverlap`, admission conservatively reserves every pass's scratch and
+every outstanding copy together. Equal nonzero `Aliases` on one owner may
+share storage only for matching layouts with proven disjoint lifetimes.
+Device storage limits also cap each GPU reservation.
+
+Use `Inputs` for ready import and prior history versions, including the owner
+generation, revision and padded row pitch. Ordered ray `Buffer` slots and
+accumulation keep history on one owner. The separate `StructuredBuffer`
+profile starts with per-job storage. On the first frame set
+`ShouldResetHistory`. For a later reset supply the old committed allocation
+too, so its storage stays charged until publication. The planner freezes the
+view in the selected identity and includes the frame revisions, assignments,
+dependencies, layouts and budgets in `Digest`. Rebuild when they change.
+
+On rejection the previous schedule survives. Look up `failure.Pass`,
+`Predecessor` and `Resource` in the topology, and `Owner` and `Pin` in the
+request, ignoring `GRAPH_ABSENT`. Inspect `Exclusion` for an ineligible pass.
+On success inspect `Order`, each pass's `Waits`, the local bindings in
+`Uses`, the routes in `Copies` and the reserved bytes in `Peak`.
+
+Keep the schedule immutable while `GraphResidency` tracks completion. Call
+`Begin` once and report observed owner completions through `CompletePass`
+and `CompleteTransfer` on the tracking thread. Check `IsReady` before running
+a pass, `CanRelease` before recycling storage and `CanPublish` against the
+current frame before committing. The application owns session epochs and
+must retire an abandoned attempt before reusing storage. These checks do
+not allocate RHI resources, transfer data, run passes or publish a frame.
+
+### Transfer versions between owners
+
+Include `<ludus/graphics/renderer/graph_transfer.hpp>` and use one
+`GraphTransferQueue` on the thread that services the devices. It owns its
+residency tracker. Keep the admitted schedule immutable. For each entry in
+`Copies` that sends or receives a transfer, set the matching
+`GraphTransferBinding` generation and one of the following.
+
+- Supply CPU rows in `Host` with exactly `Bytes` bytes at the scheduled
+  `RowPitch`. Readback clears destination padding.
+- Supply a local `Buffer` of exactly `Bytes` bytes for word-aligned rows.
+  Depth planes, floating-point color and binary64 records move as raw words.
+  Private depth attachments require a producer that exports a buffer.
+- Supply a local single-sample, single-mip RGBA8Unorm 2D `Texture` for
+  `Rgba8`. Initialize the mip before a partial upload. Co-locate uses of
+  opaque resources or provide a transferable representation upstream.
+
+Call `Begin(schedule, bindings)` before submitting any pass. A local plan
+takes an empty view and uses no transfer storage. The queue checks bindings
+against their owners and reserves packed host bytes within `Peak.Staging`.
+Keep destination storage private until publication. The queue splits a row
+wider than a device slot into smaller requests. It never hands an RHI
+ticket or native resource from one device to another.
+
+Between RHI frames, call `Poll` and run passes admitted by `IsReady`.
+After observing a pass completion, call `CompletePass` with the frame,
+owner, generation and next observation ordinal on that owner
+(`GetLastOrdinal(owner) + 1`). Retry `Pending` and service outstanding
+device tickets on `Busy`. `GetProgress` distinguishes completed source
+readback from destination readiness. All readers on a destination share
+one replica. `Ready` covers transfers only. Use `CanRelease` to recycle
+backing and `CanPublish` to check the complete frame.
+
+Inspect `GetReport` for the rejected or blocked copy and the RHI result.
+`LogicalBytes` counts delivered payload once per destination.
+`StagedBytes` counts accepted device requests including both legs of a
+GPU copy and native texture row alignment. A cancellation preserves these
+counters. On failure or cancellation, call `Drain` until it returns true
+before reusing storage. Another route may still be running. Use `Cancel`
+to drop the tickets when abandoning the storage before teardown. Start a
+fresh frame after loss or cancellation.
+
+### Run a serial frame
+
+Include `<ludus/graphics/renderer/graph_frame.hpp>` and keep a
+`GraphFrameRunner` for each independent history. Use the same selected
+topology and executor plan for the single-owner control and the mixed run.
+Choose the assignments outside the asset. Plan with `CanOverlap = false`
+and a strictly increasing `Frame.Frame` on every admitted attempt.
+
+Supply a `GraphTransferBinding` for **every** scheduled copy, including
+local storage. Reserve private backing for the new exports and history.
+Keep the previous publication alive, and deduct live allocations from
+available memory if they are outside this plan. Pass each committed
+history's `DescribeInput()` to the planner and rebind that exact allocation
+to its `IsPriorHistory` slot. A retired owner returns `IsReady = false`.
+A different view, lost owner or incompatible history needs a fresh plan
+with `ShouldResetHistory`. A reset clears a separate CPU or GPU buffer
+seed before the first pass. The old history remains intact until commit.
+
+Set one `GraphFrameProgram` per original pass ordinal. The runner walks
+`Order`, completes incoming transfers and supplies only the versions
+local to the selected executor. Slots follow the topology's use order,
+with the input before the output of a read/write use.
+
+- A host kernel in `RunOrNull` reads const rows, writes private output rows
+  and joins any workers before returning. Return false to abort.
+- For a storage-buffer dispatch, set `ComputeOrNull` to the admitted shader
+  and `Groups` to the dispatch dimensions. Match slot order to reflection.
+  The runner validates the layout and counts up front, then creates the
+  binding set after uploads finish.
+- For other GPU work, supply `EncodeOrNull` to append a whole operation,
+  including roots, to a fresh RHI ordered graph. The runner compiles and
+  submits it. Supply the owner's surface and logical target extent for
+  either GPU path. Set `ShouldPresentToSurface = false` for intermediate
+  work. Only a final Present encoder can submit to the presentation surface.
+- For a built-in export leave the three implementation fields empty.
+  Assign the export pass to the CPU for a final asynchronous readback.
+
+Call `Begin(schedule, programs, bindings)` on the owner thread. Keep the
+schedule immutable and the borrowed implementations and storage live.
+Between RHI frames call `Poll(currentFrame)` while the status is
+`Pending` or `Draining`. Each poll advances at most one pass. An older
+epoch returns `Stale` without changing the active attempt. Changed
+revisions invalidate the current attempt. Read `GetReport()` for the
+active pass, submission count, device result and transfer bytes.
+
+On `Committed`, `GetPublished()` exposes the new outputs and history
+together. A failed attempt leaves the previous set in place. Check
+`DescribeInput()` before reusing a GPU lease after device loss. To stop
+an attempt call `Cancel()` and keep polling through `Draining` before
+recycling its storage. A submitted presentation cannot be recalled.
+Retry explicitly with a new epoch after re-admission.
+
+The `ludus_graph_frame_device_tests` control uses the same four passes
+for both placements. A depth comparison produces surface IDs, a CPU
+resolve accumulates binary64 increments of 2⁻⁴⁰ or 2⁻³⁹, and a GPU
+dispatch packs the resolved low bits into RGBA8 for CPU export. The test
+compares every raw history and image byte with the CPU-only run, including
+the second accumulated frame, a reset and a resize.
+
+### Overlap independent passes
+
+Set `GraphScheduleRequest::CanOverlap` before planning. Keep the same
+placement, programs and frame inputs as the serial control. The planner
+reserves simultaneous storage and checks aliases against dependency paths.
+Changing the flag on an existing schedule invalidates that proof.
+
+Call the same `GraphFrameRunner` methods on the device owner thread.
+Each poll collects active passes, advances transfers, then scans the
+stable plan order for ready work. There is one active pass slot per
+executor. A pass needs every predecessor and its exact local versions.
+A delayed upload holds back its readers while unrelated branches can
+proceed. A join reads slots in authored use order regardless of which
+branch finished first. Present also waits for every other pass to finish,
+even when it has no data edge from an independent branch.
+
+The runner starts a reusable Foundation worker on first admission of a
+concurrent host kernel. `WorkerUnavailable` means no work was submitted.
+Choose a native host with a worker or explicitly plan a serial run. The
+kernel must finish without calling the runner, touching an RHI session,
+or waiting for another pass. Give it immutable inputs and private writable
+state. GPU encoding and completion polling stay on the owner thread.
+Cancellation stops dispatch. Keep the context and all backing alive
+through `Draining`, including while a running host kernel returns.
+
+Read `GetIntervals()` by original pass index and `GetReport().PeakInFlight`
+to inspect progress. Worker intervals bound callback execution. Queue
+intervals include submission overhead, scheduling and observation latency.
+Overlapping queue intervals establish concurrent requests only.
+
+`ludus_graph_fork_device_tests` checks four frames of history against
+serial execution with identical assignments. One case also runs a CPU-only
+control. The second binds two independent GPU owners, which may share a
+physical adapter. For a separate timing experiment run
+`ludus_graph_transfer_device_tests "[.graph-fork-timing]" -s` on a host
+with GPU timing enabled. The test requires a positive RHI frame sample
+with both submission and observed retirement inside the independent host
+kernel's interval. This establishes GPU execution during that invocation
+without comparing clock origins. It does not measure simultaneous busy
+cycles, prove a speedup or qualify two physical GPUs.
 
 ### Keep the first CPU delivery small
 
@@ -685,9 +946,9 @@ Compile these six operations into one plan. They describe data dependencies
 and need no separate GPU pass or intermediate buffer per step.
 
 `WorldDataSession` runs all six for host records. Providers implement
-`WorldElementProvider`. The evaluated screen adapter is
-[#4217](https://github.com/The-Ludus-Project/Ludus/issues/4217). The Editor controls
-below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
+`WorldElementProvider`. `WorldBoundaryProvider` in `Ludus::WorldBoundaries`
+enumerates the [boundaries of evaluated screens](../development/render-graph-authoring.md#enumerate-the-boundaries-of-a-screen).
+The Editor controls below are [#4207](https://github.com/The-Ludus-Project/Ludus/issues/4207).
 
 1. **Select** entities by component predicate, collection or explicit list.
    Resolve stable IDs and deduplicate instances. A zero-field tag tests
@@ -757,6 +1018,23 @@ nothing to undo.
 A row is identified by its entity and element key. Rows of an unaffected source
 are copied from the published version, even when they shift.
 
+#### Identify a boundary of an evaluated screen
+
+One evaluation of a screen yields both its visibility mask and its boundary list.
+Each boundary carries three identities with different lifetimes:
+
+| Identity | Made from | Lifetime |
+| --- | --- | --- |
+| Element key | The generating operand's node ID, its side and the enclosing array copies | Survives motion, spacing, width, another root and an added Boolean operation |
+| Boundary index | Position in the evaluated mask | One evaluation. It matches the edge that a visibility query excludes |
+| Row | Position after filtering and compaction | One published version |
+
+Operand sides that end at the same line share one boundary, whose key combines
+theirs. A saved key of a single side then resolves to **Ambiguous** instead of
+picking the merged line. A seam covered by another operand has no boundary, so
+it is never listed. A resolved owner also names the evaluation it was read from,
+and a lookup after the next evaluation reports it as stale.
+
 Show **Matched entities → Extracted elements → Active records → Capacity**
 and explain any reduction. Keep a **Locate** path from a packed row to the
 source and generating element. Compare incremental results with a full
@@ -770,7 +1048,9 @@ devices in the [execution plan](#heterogeneous-multi-device-execution).
 
 #### Publish related projections together
 
-A consumer can require several outputs of one evaluated source. For the
+A consumer can require several outputs of one evaluated source. The
+[finite screen provider](../development/render-graph-authoring.md#publish-finite-segments-and-corners)
+implements this contract for host sessions. For the
 [rectangular aperture](rendering-workflows.md#send-a-rectangular-aperture-from-csg-to-lusl)
 select the screen once logically. Share its immutable
 [boundary topology](rendering-algorithms.md#boundary-topology-for-rectangular-openings)
@@ -939,6 +1219,14 @@ record buffers. See the [usage guide](../development/render-graph-authoring.md#p
 Accumulation resets and scene input preparation stay with the host. The RHI
 remains the only lifetime ledger.
 
+The Editor viewport applies the same rule to a scene and its records. Each
+extracted scene names the World state that it came from, and World Data packs
+that state. The next graph update binds both. While records upload, the
+viewport keeps the previous image with its own records. It also keeps that
+image while a mapping fails for the changed World, or until a graph that
+refuses the new records is built again, because the old records describe
+another World.
+
 | State | Held | Ends when |
 | --- | --- | --- |
 | Waiting | At most one submission, copied to host memory | A newer complete submission replaces it, or it is frozen |
@@ -972,14 +1260,20 @@ keys so a removed output cannot hide a later source change. Both use the usual
 checked packing plan and publish atomically. Only World columns can be inputs.
 Luau, visual producers and related multi-buffer writes remain future work.
 
-For expensive dynamic data, compare CPU packing with a GPU preparation
-subgraph that reads static local geometry and changing transforms. Schedule
-the producer at a declared boundary and persist only its explicit outputs.
-Keep transient passes inside the subgraph. A later texture producer needs
-its own format, extent, access and initialization checks. Use
-[ordered readback](#resource-access-and-ownership) for requested host results
-and explicit later-render feedback. Reading the array in LUSL causes no
-host transfer.
+WD10 adds an optional [GPU preparation subgraph](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu).
+One World activation owns the producer. It joins two streams of a frozen
+snapshot by row after checking their ordered owners. First use or a changed
+stream version creates a new persistent output. Views, resize and camera
+motion do not trigger work. The RHI ordered graph imports both streams for
+reading and exports a new version of the output after one compute pass.
+Only a completed submission can replace the shared named input. Each graph
+and capture retains its own copy of the publication. A declared asynchronous
+readback is the only path back to the host.
+
+This boundary admits a single writer and no feedback from a consuming graph.
+A future texture producer needs its own format, extent, access and
+initialization checks. Use [ordered readback](#resource-access-and-ownership)
+for explicit later-render feedback.
 
 ### World Data delivery
 
@@ -987,7 +1281,7 @@ The first end-to-end milestone ends at WD8. GitHub **Blocked by** tracks
 prerequisites. WD9 and WD10 extend the producer choices. WD11 adds bounded
 expansion without requiring a custom script. It works on host records with any
 provider. The [evaluated screen adapter](https://github.com/The-Ludus-Project/Ludus/issues/4217)
-is the first planned one.
+is the first one.
 
 | Issue | Review boundary |
 | --- | --- |
@@ -999,9 +1293,9 @@ is the first planned one.
 | [Snapshot imports](https://github.com/The-Ludus-Project/Ludus/issues/4408) | Two graphs, short buffers, activation changes, capture replay and upload bytes during motion |
 | [WD6 · Editor](https://github.com/The-Ludus-Project/Ludus/issues/4207) | Author, inspect, repair and reopen with Properties hidden |
 | [WD7 · Optical geometry](https://github.com/The-Ludus-Project/Ludus/issues/4208) | [Oriented half-plane, source and passive frame](../development/render-graph-authoring.md#resolve-world-optical-geometry) in the SDK and [Editor](../development/editor-workspace.md#measure-a-field-on-a-virtual-detector) |
-| [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | Editor and installed SDK controls with paired CPU and GPU evidence |
+| [WD8 · Moving knife](https://github.com/The-Ludus-Project/Ludus/issues/4209) | [Tagged half-planes and a passive detector](rendering-workflows.md#send-tagged-knife-edges-to-lusl) in the native Editor and [installed SDK](rendering-workflows.md#reproduce-the-knife-in-an-installed-project), with raw CPU and GPU comparisons |
 | [WD9 · Custom extraction](https://github.com/The-Ludus-Project/Ludus/issues/4210) | Replace a field mapping without changing consumers |
-| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | Share prepared results and compare measured costs |
+| [WD10 · GPU preparation](https://github.com/The-Ludus-Project/Ludus/issues/4211) | [Share a prepared array across graphs and measure its cost](../development/render-graph-authoring.md#prepare-world-collections-on-the-gpu) |
 | [WD11 · Element extraction](https://github.com/The-Ludus-Project/Ludus/issues/4221) | Expand, transform and filter several elements per source while preserving ownership |
 
 ## Project render scripts and debug text
@@ -1367,6 +1661,15 @@ A changed sampling domain requires fresh inputs.
 
 #### Save an accepted reference
 
+[Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline)
+for the desktop Editor and the command line. One comparator,
+`ludus_tools/render_results.py`, owns the `ludus.render-result` version 1 record,
+its checks and the verdict. The Editor only freezes the live values and shows the
+report. Scene, unit, fixed input and fixed view changes reject a comparison;
+graph, shader, event and free input changes need consent; samples and machine
+are evidence. The host exposes no seed of its own, so a seed is compared as the
+Graph setting or variable that holds it.
+
 Use **Save as baseline** on a completed result. Reuse the
 [render comparison workflow](../development/editor-workspace.md#capture-the-render-graph)
 and its frozen capture identity. Add a versioned project result record
@@ -1561,7 +1864,7 @@ a blocking wait in a percentile. Use the
 | [RV2 · Dependency scheduling](https://github.com/The-Ludus-Project/Ludus/issues/3918) | First use, coalesced changes, phase ordering, publication and stale work |
 | [RV3 · Editor authoring](https://github.com/The-Ludus-Project/Ludus/issues/3919) | Variables and Events, field picking, reusable operations and inspection. [Delivered](../development/render-graph-authoring.md#author-variables-and-events) for Luau events in the desktop Editor |
 | [RV4 · Native iteration](https://github.com/The-Ludus-Project/Ludus/issues/3920) | Author, build, run and repair C++ entirely in the desktop editor. [Delivered](../development/render-graph-authoring.md#write-a-render-callback-in-c) for variable callbacks |
-| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results |
+| [RV5 · Baselines](https://github.com/The-Ludus-Project/Ludus/issues/3921) | Save, relocate, reopen, verify provenance and compare scalar results. [Delivered](../development/render-graph-authoring.md#save-and-compare-a-baseline) in the desktop Editor and the command line |
 | [RS1 · Resource contracts](https://github.com/The-Ludus-Project/Ludus/issues/3889) | Resolver matrix, typed permissions, invalid ranges and deterministic installed tooling |
 | [RS2 · Callback host](https://github.com/The-Ludus-Project/Ludus/issues/3890) | Native and Luau traces agree through two views, pause, rejection and reload |
 | [RS3 · Readback](https://github.com/The-Ludus-Project/Ludus/issues/3891) | Exact snapshot, bounded overload, delayed completion, cancellation and resize |
@@ -2073,6 +2376,12 @@ pipeline can cheaply remain resident. Detailed [source findings](renderer-system
 record the departures.
 
 ### Typed shader extension points (proposed)
+
+Today the [triangle query binding](../development/render-graph-authoring.md#bind-triangle-query-providers)
+implements the exclusive traversal case. The [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
+extend this design to project sampling policies and per-representation
+collections. Keep graph dependencies visible to the planner even when the
+compiler inlines a provider.
 
 A graph connection supplies a resource or orders invocations. A shader
 extension point substitutes code **inside** an authored program. Keep these
@@ -2714,13 +3023,21 @@ architecture fits Ludus or that current features exist on our pinned tools.
   techniques by material family and role. It does not derive the filter from a
   material's queue number: coverage class is a required contract that a query
   filter must not hide (see [scene coverage](#cameras-reusable-raster-graphs-and-scene-coverage)).
-  A pass that draws transparent items therefore declares that selection and its
-  back-to-front order on its Graphics Pipeline node, and coverage still reports
-  every unselected item. Per-object data follows the scene-interface functions
-  a compiled kernel calls rather than per-draw flags. Admission still rejects
-  Transparent items; [issue 2980](https://github.com/The-Ludus-Project/Ludus/issues/2980)
-  tracks the node fields.
+  In a flat `RendererStatic` graph, a second Graphics Pipeline can
+  [select `Transparent` items in `BackToFront` order](../development/render-graph-authoring.md#select-and-order-draw-items).
+  It loads the opaque pass's color and depth, blends premultiplied color and
+  leaves depth unchanged. The default lit graph cannot use this unlit pass.
+  Coverage still reports intended items that no pass draws. The scene-interface
+  functions a compiled kernel calls determine which per-object data it needs.
   [Archived post](https://web.archive.org/web/20180202205816/https://blogs.unity3d.com/2018/01/31/srp-overview/)
+- Thanks to Aras Pranckevičius, [**Programmability of Graphics Pipelines**](https://aras-p.info/texts/files/2018-i3D-ProgrammabilityOfGraphicsPipelines.pdf#page=58),
+  I3D 2018, slides 58–66, for separating project control of passes from native
+  culling and drawing, and illustrating pipelines with different hardware
+  requirements. In Ludus, the project can author a compute configuration and
+  [ordered raster alternatives](../development/render-graph-authoring.md#choose-a-browser-raster-fallback)
+  over the same World. When WebGL 2 cannot run the request, the renderer selects
+  the first compatible alternative or reports the missing capabilities. The
+  saved request survives so a later WebGPU launch can use it again.
 
 ## Delivery, optimization gates and acceptance
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world_strip.h"
 #include "world_switch_inspector.h"
 
 #include <ludus/foundation/base/core.h>
@@ -54,6 +55,8 @@ struct SceneMaterial;
 namespace ludus::editor
 {
 class WorldPropertyEditor;
+class WorldStripPanel;
+class WorldHumanPanel;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -171,6 +174,21 @@ public:
     [[nodiscard]] bool Save();
     [[nodiscard]] bool ConfirmDiscard();
     [[nodiscard]] bool Dirty() const noexcept;
+    /// Whether the inspector holds unapplied or incomplete field edits that must be applied or corrected before Play.
+    [[nodiscard]] LUDUS_INLINE bool HasPendingInspectorEdits() const noexcept
+    {
+        return Pending_;
+    }
+    /// Whether the applied World draft differs from its saved file on disk.
+    [[nodiscard]] bool HasUnsavedAppliedEdits() const noexcept;
+    /// Whether the open World has never been saved to a regular file yet and needs a save path before Play.
+    [[nodiscard]] bool NeedsSavePath() const noexcept;
+    /// Focus the pending or invalid inspector edit without changing the applied World document.
+    /// @return The explanation shown to the author; empty when no inspector edit is pending.
+    [[nodiscard]] QString FocusPendingInspectorEdit();
+    /// Choose the project-relative save path for a never-saved World before saving it for Play.
+    /// @return False with outError when the World already has a saved file or path is invalid.
+    [[nodiscard]] bool SetNewWorldSavePath(const QString& path, QString& outError);
     /// Whether a save accepted by Save() still waits for the imported scene's asset validation before it writes the
     /// World. Dirty() turns false once the deferred save writes; it stays true if that save fails.
     [[nodiscard]] LUDUS_INLINE bool IsSavePending() const noexcept
@@ -210,7 +228,8 @@ public:
     [[nodiscard]] QString GetPlayUnavailableText() const;
     /// Save the World and emit PlayRequested when the saved document is ready for its configured game.
     void SaveAndRequestPlay(PlayMode mode);
-    /// Check that the open built-in World is saved inside the project and has the First Person Player spawn.
+    /// Check that the open built-in World has a saved path inside the project, has no pending inspector edits,
+    /// and has the First Person Player spawn. Applied unsaved edits are allowed.
     /// @param spawn Entity key of the spawn the project's Play start names.
     /// @param outWorld The World's project-relative path; set only on success.
     /// @param outError How to repair the World or the Play start; set only on failure.
@@ -219,6 +238,12 @@ public:
     /// Add Object > First Person Player does. False, with the reason in the status, when the World cannot be
     /// edited or is not a default World; the World is then unchanged.
     [[nodiscard]] bool PlacePlayerSpawn();
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    /// Add an installed kit assembly's pieces as one undoable edit and select them. False, with the reason and its
+    /// repair in the status, leaves the World unchanged.
+    /// @param assembly Assembly ID, for example "valley".
+    [[nodiscard]] bool AddKitAssembly(const QString& assembly);
+#endif
     /// Copy what CheckSpawnFooting needs to test First Person Player spawn: the running World viewport's published
     /// scene, with its Static Collider surfaces, and the spawn's eye in world metres. The copy shares the scene's
     /// storage, so a worker thread may check it while the viewport moves on.
@@ -483,6 +508,9 @@ private:
     void initializeTerrainAuthoring();
     /// @param isPaintingFoliage Open the panel as the Paint Foliage dock of an existing terrain.
     void showTerrainAuthoring(const QString& key = {}, bool isPaintingFoliage = false);
+#if LUDUS_TARGET_OS != LUDUS_OS_WEB
+    void populateKitAssemblies(QMenu& inoutMenu);
+#endif
     void updateTerrainActions();
     void queueTerrainPreview();
     void prepareTerrainPreview();
@@ -693,6 +721,18 @@ private:
     /// The World's Renderable binding from the shown preview (RenderScene::RenderableBinding).
     [[nodiscard]] QJsonObject getRenderableBinding();
     void updateViewportInteraction();
+    void bindStripPanel(WorldStripPanel& inoutPanel);
+    void refreshStripGuides();
+    void commitStrip(const QString& id, const QJsonObject& screen, foundation::int32 selected);
+    QPointer<WorldStripPanel> mStripPanelOrNull;
+    void bindHumanPanel(WorldHumanPanel& inoutPanel);
+    /// Apply a choice of the Generated Human panel as one undo step.
+    void commitHuman(const QString& id, const QJsonObject& human);
+    /// Show why the viewport could not cook the selected human beside its choices; empty clears it.
+    void showHumanCookError(const QString& error);
+    QPointer<WorldHumanPanel> mHumanPanelOrNull;
+    StripSelection mStripSelection;
+    QString mStripEntity;
     void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
     void refreshSequenceTimeline(bool canEdit);
     void exploreFirstPerson();
@@ -752,6 +792,8 @@ private:
     void markInspectorPending();
     void markInspectorPendingWithoutPreview();
     void setInspectorPending(bool shouldPreview);
+    /// A colour picker closed without a change: preview the fields as they were, pending only if they were before.
+    void revertPickedColour();
     /// Offer Create Render Variable on a scalar field of the schema.
     void addRenderVariableMenu(QWidget& inoutField, const QString& component, const QString& property);
     void requestRenderVariable(const QString& component, const QString& property);
@@ -845,6 +887,8 @@ private:
     bool DraftPreview_ = false;
     /// Apply was clicked while the draft preview assembled; it runs when that preview finishes.
     bool mIsApplyQueued = false;
+    /// The inspector already had unapplied fields when a colour picker opened.
+    bool mWasPendingBeforePick = false;
     /// The Apply button: apply now, or once a running draft preview finishes.
     void requestApply();
     QPushButton* Import_ = nullptr;

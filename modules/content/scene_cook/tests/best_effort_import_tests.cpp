@@ -1397,6 +1397,23 @@ TEST_CASE("TGA colour maps with unsupported entry depths are rejected", "[scene_
     CHECK(DecodeImage("bad.tga", std::span<const uint8>(data, sizeof(data)), image, message) != ImageResult::Ok);
 }
 
+TEST_CASE("PBRT import warns that an area light's image is not imported", "[scene-cook][lighting]")
+{
+    for (const bool hasImage : {true, false})
+    {
+        CAPTURE(hasImage);
+        const std::string text = std::string("WorldBegin\nAreaLightSource \"diffuse\" ") +
+                                 (hasImage == true ? R"("string filename" "bands.png")" : R"("rgb L" [ 1 1 1 ])") +
+                                 "\nShape \"disk\"\n";
+        SceneIr scene;
+        DiagnosticLog log;
+        REQUIRE(pbrt::ReadSceneFromMemory({AsBytes(text), {}, "lamp.pbrt"}, scene, log) == ludus::content::Status::Ok);
+        CHECK(log.HasErrors() == false);
+        REQUIRE(scene.Lights.Area == 1);
+        CHECK(log.CountOccurrences(codes::EMISSION_APPROXIMATED) == (hasImage == true ? 1 : 0));
+    }
+}
+
 TEST_CASE("Authored analytic positions, cones and emitter sidedness survive PBRT parsing", "[scene-cook][lighting]")
 {
     const std::string_view text =

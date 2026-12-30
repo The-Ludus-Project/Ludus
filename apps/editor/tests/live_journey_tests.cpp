@@ -280,10 +280,16 @@ TEST_CASE("native editor installed SDK build play edit reload asset and reopen",
     REQUIRE(code.contains("kCheckpointSchema = 1"));
     code.replace("kCheckpointSchema = 1", "kCheckpointSchema = 2");
     Write(source, code);
-    REQUIRE(Wait([&]() {
+    const bool isRestartRequired = Wait([&]() {
         return controller.PlayState().Message.contains(QStringLiteral("RestartRequired")) &&
                controller.CanBuildReload();
-    }));
+    });
+    {
+        const bool isWatching = controller.AutoReloadEnabled();
+        CAPTURE(isWatching, controller.PlayState().Message.toStdString());
+        INFO(controller.JobDetails().toStdString());
+        REQUIRE(isRestartRequired == true);
+    }
     REQUIRE(controller.PlayState().Generation == acceptedGeneration);
     REQUIRE(controller.PlayState().Phase == PlayPhase::Paused);
     REQUIRE(SpeedIs(controller, 0.25F));

@@ -136,6 +136,8 @@ struct ShadowAtlasProgress final
     bool IsCleared = false;
     /// Leading directional and sky visibility regions already drawn.
     foundation::uint32 DrawnDirectional = 0;
+
+    [[nodiscard]] bool operator==(const ShadowAtlasProgress&) const noexcept = default;
 };
 
 /// GPU state of one prepared scene's shadow atlas. The scene generation creates the texture and its sampled view;
@@ -175,7 +177,17 @@ struct DeferredShadowAtlas final
     ShadowAtlasProgress Submitted;
     ShadowAtlasProgress Recording;
     bool HasPackets = false;
+    /// The latest submission drew nothing new, so repeating it cannot finish the maps still missing.
+    bool IsStalled = false;
 };
+/// Whether every leading region and cube face has been drawn by a submitted frame.
+[[nodiscard]] bool HasCompletedShadowAtlas(const DeferredShadowAtlas& atlas) noexcept;
+/// Whether another frame of the same view can draw maps that are still missing.
+[[nodiscard]] bool HasDrawableShadowMaps(const DeferredShadowAtlas& atlas) noexcept;
+/// Record one submitted frame of the atlas's scene. A frame that adds nothing stalls the atlas until a later frame,
+/// for example of a view that leaves more of the draw budget, adds something again.
+/// @param hasRecordedAtlas Whether that frame recorded the atlas; Recording is ignored otherwise.
+void CommitShadowAtlasFrame(DeferredShadowAtlas& inoutAtlas, bool hasRecordedAtlas) noexcept;
 /// Counts describing one clustering.
 struct MeshLightShadowReport final
 {

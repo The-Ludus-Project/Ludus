@@ -53,6 +53,8 @@ public:
     void Dismiss();
 
 protected:
+    /// Re-anchors the overlay when the editor's viewport changes size.
+    bool eventFilter(QObject* watched, QEvent* event) override;
     /// Accepts every key its fields leave unhandled (Return after a find, for
     /// example), so typing in the overlay never edits the editor beneath it.
     void keyPressEvent(QKeyEvent* event) override;
@@ -75,6 +77,10 @@ private:
     /// Qt edit-block fallback. Honors in-selection, regex, whole word and
     /// preserve case. Returns the number replaced through the status label.
     void replaceAll();
+    /// Show the result of a search or replacement, whole, in the overlay's last row; empty text hides the row.
+    void showStatus(const QString& text);
+    /// Anchor the overlay to the top right of the editor's viewport, as tall as its rows need at that width.
+    void fitToViewport();
     /// Recompute and show the match count ("N of M", or "M matches", or an empty
     /// query clears it). Counts in one pass over the decoded text.
     void refreshMatchCount();

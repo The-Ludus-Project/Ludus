@@ -1,9 +1,9 @@
+#include <ludus/content/environment_pack/construction_kit.h>
 #include <ludus/content/environment_pack/environment_pack.h>
 
-#include "internal/pack_json.h"
+#include "internal/source_elements.h"
 
 #include <ludus/content/procedural/biome/biome_source.h>
-#include <ludus/foundation/containers/sort.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <utility>
@@ -12,7 +12,6 @@ namespace ludus::content::environment_pack
 {
 namespace
 {
-using parsing::JsonArrayReader;
 using parsing::JsonValue;
 
 constexpr usize VERSION_FIELD_COUNT = 3;
@@ -20,82 +19,6 @@ constexpr uint64 VERSION_RADIX = 10;
 constexpr uint64 MAX_VERSION_FIELD = 0xffffffffU;
 constexpr std::string_view CLIMATE_SUFFIX = ".luwth";
 constexpr std::string_view CLIMATE_COVER_PREFIX = "climate/";
-
-/// Append an element, reporting an allocation failure.
-template <typename ElementType>
-[[nodiscard]] bool
-TryAppend(foundation::Array<ElementType>& inoutItems, ElementType element, FindingCollector& inoutFindings) noexcept
-{
-    if (inoutItems.TryAdd(std::move(element)) == false)
-    {
-        inoutFindings.FailAllocation();
-        return false;
-    }
-    return true;
-}
-
-/// Read each element of an array member through a callable that takes (element, path) and returns whether it is valid.
-/// Every element is read, so one pass reports each problem.
-template <typename ReadType>
-[[nodiscard]] bool ReadElements(SourceReader& inoutReader,
-                                JsonValue object,
-                                std::string_view path,
-                                const char* member,
-                                bool isRequired,
-                                usize maximum,
-                                const ReadType& read) noexcept
-{
-    JsonValue array;
-    if (inoutReader.ReadArray(object, path, member, isRequired, maximum, array) == false)
-    {
-        return false;
-    }
-    const PackBindingPath arrayPath = MakeMemberPath(path, member);
-    JsonArrayReader elements(array);
-    bool isOk = true;
-    usize index = 0;
-    for (JsonValue element = elements.ReadNext(); element.Valid() == true; element = elements.ReadNext())
-    {
-        const PackBindingPath elementPath = MakeElementPath(arrayPath.GetView(), index);
-        isOk = read(element, elementPath.GetView()) == true && isOk == true;
-        ++index;
-    }
-    return isOk;
-}
-
-template <typename ElementType, typename GetType>
-void SortByIdentity(foundation::Array<ElementType>& inoutItems, const GetType& getIdentity) noexcept
-{
-    foundation::Sort(inoutItems.GetData(),
-                     inoutItems.GetSize(),
-                     [&](const ElementType& left, const ElementType& right) noexcept {
-                         return getIdentity(left) < getIdentity(right);
-                     });
-}
-
-/// Report the first two elements that share an identity.
-template <typename ElementType, typename GetType>
-[[nodiscard]] bool AreUnique(const foundation::Array<ElementType>& items,
-                             std::string_view member,
-                             const GetType& getIdentity,
-                             FindingCollector& inoutFindings) noexcept
-{
-    for (usize i = 0; i < items.GetSize(); ++i)
-    {
-        for (usize j = 0; j < i; ++j)
-        {
-            if (getIdentity(items[i]) == getIdentity(items[j]))
-            {
-                inoutFindings.Reject(PackFindingCode::DuplicateIdentifier,
-                                     {MakeElementPath(member, i)},
-                                     {"'", getIdentity(items[i]), "' appears twice in '", member, "'."},
-                                     {"Remove or rename one of the two entries."});
-                return false;
-            }
-        }
-    }
-    return true;
-}
 
 [[nodiscard]] bool ReadRequirements(SourceReader& inoutReader,
                                     JsonValue root,
@@ -207,33 +130,32 @@ ReadClimates(SourceReader& inoutReader, JsonValue root, foundation::Array<PackCl
                findings) == true;
 }
 
-/// Read an array of contained path strings with a required suffix.
-[[nodiscard]] bool ReadFiles(SourceReader& inoutReader,
-                             JsonValue root,
-                             const char* member,
-                             std::string_view suffix,
-                             foundation::Array<content::ResourcePath>& outPaths) noexcept
+void ReadKitFiles(SourceReader& inoutReader,
+                  JsonValue root,
+                  foundation::Array<content::ResourcePath>& outKits,
+                  foundation::Array<content::ResourcePath>& outAssemblies) noexcept
 {
-    FindingCollector& findings = inoutReader.GetFindings();
-    const auto read = [&](JsonValue element, std::string_view path) noexcept {
-        content::ResourcePath file{};
-        std::string_view text;
-        if (element.String(text) == false || content::ValidPath(text) == false || text.ends_with(suffix) == false ||
-            file.Set(text) == false)
-        {
-            inoutReader.Malformed({path},
-                                  {"Expected a contained relative path ending in ", suffix, "."},
-                                  {"Write the file's path below the pack directory with '/' separators."});
-            return false;
-        }
-        return TryAppend(outPaths, file, findings);
-    };
-    return ReadElements(inoutReader, root, {}, member, false, MAX_PACK_FILES, read) == true &&
-           AreUnique(
-               outPaths,
-               member,
-               [](const content::ResourcePath& value) noexcept { return value.View(); },
-               findings) == true;
+    static_cast<void>(ReadFiles(inoutReader, root, "kits", CONSTRUCTION_KIT_SUFFIX, MAX_PACK_KITS, outKits));
+    static_cast<void>(
+        ReadFiles(inoutReader, root, "assemblies", KIT_ASSEMBLY_SUFFIX, MAX_PACK_ASSEMBLIES, outAssemblies));
+}
+
+/// Write a set of file paths unless it is empty.
+void WriteFiles(CanonicalWriter& inoutWriter,
+                std::string_view member,
+                const foundation::Array<content::ResourcePath>& paths) noexcept
+{
+    if (paths.IsEmpty() == true)
+    {
+        return;
+    }
+    inoutWriter.Key(member);
+    inoutWriter.BeginArray();
+    for (const content::ResourcePath& path : paths)
+    {
+        inoutWriter.Text(path.View());
+    }
+    inoutWriter.EndArray();
 }
 
 [[nodiscard]] bool
@@ -452,19 +374,6 @@ ReadCredits(SourceReader& inoutReader, JsonValue root, foundation::Array<PackCre
                findings) == true &&
            CheckCoverage(outCredits, findings) == true;
 }
-
-template <typename ElementType>
-[[nodiscard]] bool TryCopy(const foundation::Array<ElementType>& source,
-                           foundation::Array<ElementType>& outCopy) noexcept
-{
-    foundation::Array<ElementType> copy;
-    if (copy.TryAddRange(source.AsView()) == false)
-    {
-        return false;
-    }
-    outCopy.Swap(copy);
-    return true;
-}
 } // namespace
 
 bool IsPackVersionLess(const PackVersion& left, const PackVersion& right) noexcept
@@ -545,6 +454,8 @@ TryReadEnvironmentPack(std::string_view text, EnvironmentPackManifest& outManife
                              "materials",
                              "climates",
                              "audio",
+                             "kits",
+                             "assemblies",
                              "credits"}) == true)
     {
         // Read every section, so one check reports each problem of the manifest.
@@ -566,15 +477,21 @@ TryReadEnvironmentPack(std::string_view text, EnvironmentPackManifest& outManife
                                 {"Remove the entry; a pack may always bind its own assets."});
             }
         }
+        static_cast<void>(ReadFiles(reader,
+                                    root,
+                                    "definitions",
+                                    procedural::BIOME_DEFINITION_SUFFIX,
+                                    MAX_PACK_FILES,
+                                    manifest.Definitions));
         static_cast<void>(
-            ReadFiles(reader, root, "definitions", procedural::BIOME_DEFINITION_SUFFIX, manifest.Definitions));
-        static_cast<void>(ReadFiles(reader, root, "recipes", procedural::BIOME_RECIPE_SUFFIX, manifest.Recipes));
+            ReadFiles(reader, root, "recipes", procedural::BIOME_RECIPE_SUFFIX, MAX_PACK_FILES, manifest.Recipes));
         static_cast<void>(
             reader.ReadPath(root, {}, "palette", false, procedural::BIOME_PALETTE_SUFFIX, manifest.Palette));
         static_cast<void>(ReadLods(reader, root, manifest.Lods));
         static_cast<void>(ReadMaterials(reader, root, manifest.Materials));
         static_cast<void>(ReadClimates(reader, root, manifest.Climates));
         static_cast<void>(ReadAudio(reader, root, manifest.Audio));
+        ReadKitFiles(reader, root, manifest.Kits, manifest.Assemblies);
         static_cast<void>(ReadCredits(reader, root, manifest.Credits));
     }
     const PackStatus status = findings.GetStatus();
@@ -602,6 +519,8 @@ TryReadEnvironmentProject(std::string_view text, EnvironmentProject& outProject,
                              "materials",
                              "climates",
                              "audio",
+                             "kits",
+                             "assemblies",
                              "pins",
                              "recipe_source",
                              "seed",
@@ -615,6 +534,7 @@ TryReadEnvironmentProject(std::string_view text, EnvironmentProject& outProject,
         static_cast<void>(ReadMaterials(reader, root, project.Materials));
         static_cast<void>(ReadClimates(reader, root, project.Climates));
         static_cast<void>(ReadAudio(reader, root, project.Audio));
+        ReadKitFiles(reader, root, project.Kits, project.Assemblies);
     }
     const PackStatus status = findings.GetStatus();
     if (status == PackStatus::Success)
@@ -631,9 +551,12 @@ PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundat
     foundation::Array<PackMeshMaterial> materials;
     foundation::Array<PackClimate> climates;
     foundation::Array<PackAudio> audio;
+    foundation::Array<content::ResourcePath> kits;
+    foundation::Array<content::ResourcePath> assemblies;
     if (TryCopy(project.Pins, pins) == false || TryCopy(project.Packs, packs) == false ||
         TryCopy(project.Materials, materials) == false || TryCopy(project.Climates, climates) == false ||
-        TryCopy(project.Audio, audio) == false)
+        TryCopy(project.Audio, audio) == false || TryCopy(project.Kits, kits) == false ||
+        TryCopy(project.Assemblies, assemblies) == false)
     {
         return PackStatus::AllocationFailed;
     }
@@ -643,6 +566,9 @@ PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundat
     SortByIdentity(materials, [](const PackMeshMaterial& value) noexcept { return value.Mesh.View(); });
     SortByIdentity(climates, getId);
     SortByIdentity(audio, getId);
+    const auto getPath = [](const content::ResourcePath& path) noexcept { return path.View(); };
+    SortByIdentity(kits, getPath);
+    SortByIdentity(assemblies, getPath);
     const auto write = [&](CanonicalWriter& inoutWriter) noexcept {
         inoutWriter.BeginObject();
         inoutWriter.Key("schema");
@@ -728,6 +654,8 @@ PackStatus TryWriteEnvironmentProject(const EnvironmentProject& project, foundat
             }
             inoutWriter.EndArray();
         }
+        WriteFiles(inoutWriter, "kits", kits);
+        WriteFiles(inoutWriter, "assemblies", assemblies);
         inoutWriter.EndObject();
     };
     foundation::Array<uint8> bytes;

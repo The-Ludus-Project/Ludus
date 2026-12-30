@@ -15,6 +15,7 @@
 #include <ludus/physics/rigid/commands.h>
 #include <ludus/physics/rigid/contacts.h>
 #include <ludus/physics/rigid/rigid_world.h>
+#include <ludus/physics/rigid/sleep.h>
 #include <ludus/physics/rigid/solver.h>
 #include <ludus/physics/rigid/status.h>
 
@@ -129,6 +130,7 @@ struct SceneSettings final
     rigid::ContactSolverSettings Solver{};
     uint32 MaxJoints = 0;
     float64 TickSeconds = TICK;
+    rigid::SleepSettings Sleep{};
 };
 
 struct BodyRequest final
@@ -169,6 +171,7 @@ public:
                                              .MaxMaterialPairOverrides = SCENE_MATERIALS,
                                              .Solver = settings.Solver,
                                              .MaxJoints = settings.MaxJoints,
+                                             .Sleep = settings.Sleep,
                                          }) == rigid::Status::Success &&
                      mPoints.TryResize(SCENE_POINTS) == true;
         return mIsHealthy;

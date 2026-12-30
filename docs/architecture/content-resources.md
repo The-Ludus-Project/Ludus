@@ -576,7 +576,7 @@ adding the linear base-color multiplier in the v7 material extension (see
 The Editor uploads surface maps as `Rgba8Unorm`, passes mesh tangents to
 `CreateMesh` and the maps to `LitMaterialDescription::SurfaceMap`, `NormalScale`
 and `EmissionMap` in Lit and the debug views; area-light proxies of
-texture-modulated emitters use the emission map's mean. Composed Worlds are
+texture-modulated emitters use the emission map averaged over the emitting surface. Composed Worlds are
 version 7 when source material extensions are present; authored schema meshes
 carry absent tangents.
 
@@ -596,6 +596,17 @@ the v7 record. `AlphaU` holds the coat's GGX alpha and `AlphaV` the conductor's.
 conductor's complex index. Every field keeps the shared bounds of
 `IsMaterialScatteringValid`. See the
 [coated conductor layer](renderer-systems.md#coated-conductor-layer).
+
+LUSCN v26 adds [finite contours](../development/editor-workspace.md#cut-a-rectangle-in-a-screen)
+to the planar mask trailer. A zero opening count selects this representation.
+Three little-endian uint32 words give the zero marker, occupancy at infinity
+(1 for a perforated plane or 0 for a finite plate) and the segment count.
+Each of the 1 to 32 segments stores four binary32 coordinates in local metres
+(begin U, begin V, end U, end V). Each loop closes before the next starts.
+The decoder rejects broken chains, zero-length segments, loops shorter than
+three sides and coordinates outside the mask limits before publishing the scene.
+World source retains the editable nodes. Only the evaluated result is cooked.
+Interval masks in the same trailer retain their v25 encoding.
 
 LUSCN v25 admits planar masks (`ANALYTIC_PLANAR_MASK`). After the analytic surface
 records, one 24-byte `PlanarMaskRecord` follows for each mask, in surface order: the

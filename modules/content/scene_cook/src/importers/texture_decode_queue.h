@@ -87,9 +87,9 @@ public:
     /// @return false when the plan cannot grow (out of memory).
     [[nodiscard]] bool TryPlan(uint32 texture) noexcept;
 
-    /// The decode of a texture with an image: the next planned result when it matches
-    /// (prefetching a batch as needed), otherwise an inline decode. A file read is
-    /// also recorded for GetFileReads.
+    /// The decode of a texture with an image, laid out in IrTexture::CopyCount copies: the next planned result when it
+    /// matches (prefetching a batch as needed), otherwise an inline decode. A file read is also recorded for
+    /// GetFileReads.
     /// @param outDecode Replaced on Ok; per-image read and decode failures are in its fields.
     /// @return Ok; OutOfMemory for queue storage; or Cancelled when the hook asked to stop
     ///         before more image bytes were read.
