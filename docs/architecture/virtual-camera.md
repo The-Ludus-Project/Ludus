@@ -166,6 +166,12 @@ Management** on the iPad before trusting it. Launch the Mac Editor with
    or closing the monitor ends the Mac grant. A fresh key, Mac approval
    and local Start are required to share again.
 
+![Mac pairing panel with an inactive example code and two-minute countdown](../assets/editor/virtual-camera-pair.png)
+
+Scan the code in your own Editor window. This example uses an inactive
+code and a synthetic Mac ID. The countdown shows how long you have to
+scan or paste before you need a fresh code.
+
 | Sharing pose | Sharing stopped |
 | --- | --- |
 | ![Active sharing, Mac ID, camera and Stop sharing button](../assets/editor/virtual-camera-sharing.png) | ![Stopped state offering Scan Mac code and Paste](../assets/editor/virtual-camera-stopped.png) |
@@ -208,7 +214,8 @@ A rebase starts a new measurement window.
 
 Run the [replay capture](#check-the-live-replay) with
 `LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
-sender over TLS. The test applies an unsaved edit, checks the moving view
+sender over TLS. The sender reads the QR image from the panel. The test
+applies an unsaved edit, checks the moving view
 and frustum, undoes the edit and replaces the World. Run
 `out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
 for admission, refusal, expiry, malformed input, revoke and Stop cases.
@@ -225,14 +232,44 @@ accuracy or motion-to-display latency.
 
 ![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
 
+### Inspect a physical iPad run
+
+On 30 December 2026, an 11-inch iPad Pro (M4, iPadOS 27.2.1) paired
+by QR with an Apple M5 Mac (macOS 26.6, Metal, 60 Hz). A temporary
+test harness used the Editor World workspace and monitor at `6a276f4ca`.
+It opened the synthetic Studio project's starting World, switched to
+`room.world.json` and applied the player start edit at X = −3 without
+saving. The monitor requested 640 × 360 from the engine default raster
+graph. Bonjour discovered the local service with peer-to-peer enabled.
+The test did not record which network interface carried the session.
+
+Compare the yellow frustum in the orbiting overview with the tilted
+board in the iPad-driven shot. The yellow player square is left of the
+red square. The monitor shows an early measurement window. The Mac ID
+is omitted.
+
+![World overview with the tracked Session Camera frustum](../assets/editor/virtual-camera-ipad-world.png)
+
+![Live Session Camera with the unsaved player start edit](../assets/editor/virtual-camera-ipad-monitor.png)
+
+The first complete 300-extraction window after recalibration measured
+**49.7 ms p50 and 63.0 ms p95** sample age. The median missed the
+35 ms target. The 95th percentile met the 75 ms target. At that point
+the host counted one hold and 67 discards, including 66 before the
+first tracked pose. These figures measure age at extraction. Measuring
+motion to visible response still requires an external recording.
+
 ### Measure a physical run
 
-Use the following VC1 acceptance targets for a physical run. These are
-budgets awaiting device measurements.
+Use the following VC1 acceptance targets for a physical run.
 
 - Use synthetic names and an applied unsaved edit in a non-starting World.
-  Mark the iPad position and orientation. Slide 0.50 m right and return
-  ten times. Aim for at most 0.03 m travel error and 0.02 m and 2° drift
+  Put two pieces of tape 0.50 m apart on a table. Hold the iPad upright
+  with its rear camera facing the room. Line up the left edge with the
+  first mark and click **Calibrate from current view** once to set zero.
+  Slide right to the second mark and back ten times without turning the
+  iPad. Pause for two seconds at each end to record distance and angle.
+  Aim for at most 0.03 m travel error and 0.02 m and 2° drift
   on return. Check the other five axes, occlusion, reset, suspension,
   reconnect and World replacement. Capture the frustum and shot together.
 - Target sample age p50/p95 of 35/75 ms. Film the physical mark and Mac
