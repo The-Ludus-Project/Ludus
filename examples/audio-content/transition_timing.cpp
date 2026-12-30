@@ -2,6 +2,7 @@
 // section's single transient. Capture both through the production stereo mixer.
 #include <ludus/audio/audio_system.h>
 #include <ludus/audio/content/music_director.h>
+#include <ludus/content/content.h>
 
 #include <cstdio>
 #include <cstring>
@@ -97,8 +98,10 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
     constexpr uint32 BAR_BEATS = 4;
     const uint32 accepted =
         score.Transitions[0].Quantize == content::MusicBoundary::Bar ? BAR_BEATS * BEAT_FRAMES : BEAT_FRAMES;
+    // Give listeners two complete bars regardless of the selected boundary.
+    constexpr uint32 AUDITION_FRAMES = 2 * BAR_BEATS * BEAT_FRAMES;
     const uint32 last = operation == Operation::Distant    ? DISTANT_FRAME + BEAT_FRAMES
-                        : operation == Operation::Accepted ? accepted + BEAT_FRAMES
+                        : operation == Operation::Accepted ? AUDITION_FRAMES
                                                            : LAST_FRAME;
     if (outSamples.TryResize(last * CHANNEL_COUNT) == false)
     {
@@ -156,15 +159,6 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
                 }
                 ++markers;
             }
-        }
-        if (operation == Operation::Accepted)
-        {
-            std::printf("request=%u accepted=%u observed=%llu markers=%u expected_marker=%u\n",
-                        request,
-                        boundary,
-                        static_cast<unsigned long long>(director.GetTransport().AppliedFrame),
-                        markers,
-                        boundary + MARKER_OFFSET);
         }
         return markers == 1;
     }
@@ -281,14 +275,29 @@ bool Capture(std::string_view root, Operation operation, uint32 block, Array<flo
 int main(int argumentCount, char** arguments)
 {
     constexpr int WITH_CAPTURE = 3;
+    constexpr int WITH_ACCEPTED_DIRECTORY = WITH_CAPTURE + 1;
+    if ((argumentCount == WITH_CAPTURE || argumentCount == WITH_ACCEPTED_DIRECTORY) &&
+        std::string_view(arguments[2]) == "--accepted")
+    {
+        Array<float32> samples;
+        if (Capture(arguments[1], Operation::Accepted, REGULAR_BLOCK, samples) == false)
+        {
+            return 1;
+        }
+        if (argumentCount == WITH_ACCEPTED_DIRECTORY)
+        {
+            const std::span<const uint8> bytes{reinterpret_cast<const uint8*>(samples.GetData()),
+                                               samples.GetSize() * sizeof(float32)};
+            return ludus::content::SaveFile(arguments[WITH_CAPTURE], "accepted.f32", bytes, nullptr) ==
+                           ludus::content::Status::Ok
+                       ? 0
+                       : 1;
+        }
+        return 0;
+    }
     if (argumentCount != 2 && argumentCount != WITH_CAPTURE)
     {
         return 1;
-    }
-    if (argumentCount == WITH_CAPTURE && std::string_view(arguments[2]) == "--accepted")
-    {
-        Array<float32> samples;
-        return Capture(arguments[1], Operation::Accepted, REGULAR_BLOCK, samples) == true ? 0 : 1;
     }
     for (const uint32 block : {REGULAR_BLOCK, IRREGULAR_BLOCK})
     {

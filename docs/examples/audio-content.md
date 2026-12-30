@@ -254,8 +254,23 @@ run only its saved edge. Set `$VALIDATOR` to the built `ludus_content_validate`.
 ```sh
 revision=$(scripts/package-audio-content --validator "$VALIDATOR" \
   --content "$CONTENT" --output out/score-release music/journey)
-examples/audio-content/out/development/audio_transition_timing "$revision" --accepted
+player=examples/audio-content/out/development/audio_transition_timing
+"$player" "$revision" --accepted
 ```
+
+To listen to the saved version, pass the expected timing to the verifier.
+For a saved bar run the following command. For a saved beat, replace
+`bar` with `beat` in both the filename and the expected timing.
+
+```sh
+python3 examples/audio-content/verify_transition_capture.py "$player" "$revision" \
+  out/saved-bar.wav --accepted bar
+```
+
+The timing argument checks the result. It never overrides the packaged score.
+The verifier writes two bars at 48 kHz for either choice and preserves the
+last WAV if the expected timing is wrong. Listen to the left channel for
+the section change. The right channel carries a single test pulse.
 
 The fixture checks one right-channel transient 384 frames after the applied
 cut. Expect frame 24,384 for the beat or 96,384 for the bar. Keep the original
