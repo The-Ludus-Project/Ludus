@@ -82,6 +82,29 @@ This adapts "Prioritize enablers and blockers" in the
 [Linear Method](https://linear.app/method/prioritize-enablers-and-blockers), with
 thanks to Linear. Ludus adds the check from a clean start.
 
+#### Scope a card so it can finish
+
+Give each card one result that the person doing it can deliver and check. Put
+the smallest version that someone can use first. If the work has no smaller
+useful version, split it into stages, each with its own result, and order them
+with **Blocked by**. There is no fixed time limit.
+
+Do not make a finished feature wait for a trial with other people, such as a
+first-time author, a timed reviewer or an observed player. Put the trial in its
+own card with its question, who it needs and how many, and link the two. Rank it
+by the decision it informs. Close the feature when its other acceptance is met,
+and say there that the trial has not run, so nobody reads the closed card as proof
+that people can use it. When the trial is the result, as in
+[#4656](https://github.com/The-Ludus-Project/Ludus/issues/4656), it is already
+its own card.
+
+This adapts "Scope projects down" in the
+[Linear Method](https://linear.app/method/scope-projects), with thanks to Linear.
+Linear suggests one to three weeks for one to three people. On 2026-12-30, 695 of
+760 completed Ludus issues had closed within three weeks of the first merged pull
+request that named them. Of the 49 in **In Validation** that had taken longer, 15
+were waiting at least partly for people to try them.
+
 Keep P1 for the current focus, at most a few milestones at once. When most
 of the backlog shares one priority, Priority no longer distinguishes work.
 
