@@ -5,17 +5,21 @@
 #include "internal/path_text.h"
 #include "internal/project_files.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QItemSelectionModel>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLatin1StringView>
 #include <QLineEdit>
 #include <QList>
 #include <QMenu>
+#include <QPoint>
+#include <QScrollBar>
 #include <QSet>
 #include <QSize>
 #include <QToolButton>
@@ -71,6 +75,101 @@ constexpr KnownSuffix KNOWN_SUFFIXES[]{
     { .Suffix = LUAU_SCRIPT_SUFFIX, .TypeName = QLatin1StringView("Luau") },
     { .Suffix = LUA_SCRIPT_SUFFIX, .TypeName = QLatin1StringView("Lua") },
 };
+
+/// What identifies a row across a rescan: a file's or graph folder's relative path, or a category's label, which has
+/// no path. The project root has neither, so a project named like a category stays distinct from it. A file's label
+/// is left out because it can gain a folder or type name when another file appears.
+struct RowIdentity final
+{
+    QString RelativePath;
+    QString CategoryLabel;
+
+    [[nodiscard]] bool operator==(const RowIdentity& other) const = default;
+};
+
+[[nodiscard]] RowIdentity GetRowIdentity(const QTreeWidgetItem& item)
+{
+    if (item.parent() == nullptr)
+    {
+        return {};
+    }
+    const QString path = item.data(0, RELATIVE_PATH_ROLE).toString();
+    return { .RelativePath = path, .CategoryLabel = path.isEmpty() == true ? item.text(0) : QString() };
+}
+
+[[nodiscard]] QTreeWidgetItem* FindRow(QTreeWidget& inoutTree, const RowIdentity& identity)
+{
+    for (QTreeWidgetItemIterator iterator(&inoutTree); *iterator != nullptr; ++iterator)
+    {
+        if (GetRowIdentity(**iterator) == identity)
+        {
+            return *iterator;
+        }
+    }
+    return nullptr;
+}
+
+/// Where the user is in the tree. Rows are remembered by identity, not by pixel offset, so files that appear or
+/// disappear above the visible rows do not move them.
+struct TreePlace final
+{
+    /// The rows in view, top first. The first one that survives the rescan returns to the top.
+    QList<RowIdentity> VisibleRows;
+    /// Meaningful only when HasCurrentRow is true.
+    RowIdentity CurrentRow;
+    bool HasCurrentRow = false;
+    int HorizontalOffset = 0;
+};
+
+[[nodiscard]] TreePlace CapturePlace(const QTreeWidget& tree)
+{
+    TreePlace place;
+    place.HorizontalOffset = tree.horizontalScrollBar()->value();
+    if (tree.currentItem() != nullptr)
+    {
+        place.CurrentRow = GetRowIdentity(*tree.currentItem());
+        place.HasCurrentRow = true;
+    }
+    const int bottom = tree.viewport()->height();
+    for (const QTreeWidgetItem* rowOrNull = tree.itemAt(QPoint(0, 0));
+         rowOrNull != nullptr && tree.visualItemRect(rowOrNull).top() < bottom;
+         rowOrNull = tree.itemBelow(rowOrNull))
+    {
+        place.VisibleRows.append(GetRowIdentity(*rowOrNull));
+    }
+    return place;
+}
+
+void RestorePlace(QTreeWidget& inoutTree, const TreePlace& place)
+{
+    // Automatic scrolling would bring the current row into view, expanding a category the user collapsed.
+    const bool hasAutoScroll = inoutTree.hasAutoScroll();
+    inoutTree.setAutoScroll(false);
+    if (place.HasCurrentRow == true)
+    {
+        QTreeWidgetItem* currentOrNull = FindRow(inoutTree, place.CurrentRow);
+        if (currentOrNull != nullptr)
+        {
+            inoutTree.setCurrentItem(currentOrNull, 0, QItemSelectionModel::NoUpdate);
+        }
+    }
+    if (place.VisibleRows.isEmpty() == true)
+    {
+        // Nothing was listed before, as after a project change, so the previous project's offset means nothing here.
+        inoutTree.scrollToTop();
+    }
+    for (const RowIdentity& row : place.VisibleRows)
+    {
+        const QTreeWidgetItem* topOrNull = FindRow(inoutTree, row);
+        if (topOrNull != nullptr)
+        {
+            inoutTree.scrollToItem(topOrNull, QAbstractItemView::PositionAtTop);
+            inoutTree.horizontalScrollBar()->setValue(place.HorizontalOffset);
+            break;
+        }
+    }
+    inoutTree.setAutoScroll(hasAutoScroll);
+}
 
 [[nodiscard]] EditorIcon GetKindIcon(ProjectItemKind kind)
 {
@@ -330,6 +429,7 @@ void ProjectExplorer::Refresh()
     QSet<QString> expandedFolders;
     QStringList expandedCategories;
     const bool hasPreviousTree = mTree->topLevelItemCount() != 0;
+    const TreePlace place = CapturePlace(*mTree);
     for (QTreeWidgetItemIterator iterator(mTree); *iterator != nullptr; ++iterator)
     {
         const QTreeWidgetItem* item = *iterator;
@@ -399,6 +499,7 @@ void ProjectExplorer::Refresh()
         }
     }
     applyFilter();
+    RestorePlace(*mTree, place);
 }
 
 void ProjectExplorer::scan(const ScanFolders& folders)
