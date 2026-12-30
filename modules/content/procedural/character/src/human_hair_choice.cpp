@@ -48,6 +48,7 @@ GenerationStatus TryReadHumanHairCatalogue(BorrowedView<const uint8> library,
     return status;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): each document has its own format, so swapped ones are rejected.
 GenerationStatus TryCheckHumanHairRecipe(BorrowedView<const uint8> library,
                                          BorrowedView<const uint8> recipe,
                                          HumanHairReport& outReport) noexcept

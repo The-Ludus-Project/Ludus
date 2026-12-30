@@ -305,6 +305,33 @@ TEST_CASE("A dye change reuses the cooked hair geometry", "[editor][world][human
     }
 }
 
+TEST_CASE("A hair library with a revision World cannot store is refused by name", "[editor][world][human]")
+{
+    const HumanProject project;
+    QFile file(project.GetPath(u"hair.json"_s));
+    REQUIRE(file.open(QIODevice::ReadOnly) == true);
+    const QByteArray authored = file.readAll();
+    file.close();
+    const QByteArray current = "\"file\": \"hair/bob.json\", \"region\": \"scalp\", \"revision\": 1";
+    REQUIRE(authored.count(current) == 1);
+    const auto load = [&](const QByteArray& revision, HumanHairLibrary& outLibrary, QString& outError) {
+        QByteArray changed = authored;
+        changed.replace(current, QByteArray(current).chopped(1) + revision);
+        REQUIRE(file.open(QIODevice::WriteOnly | QIODevice::Truncate) == true);
+        REQUIRE(file.write(changed) == changed.size());
+        file.close();
+        return HumanHairLibrary::Load(project.Root, HUMAN_FOLDER, outLibrary, outError);
+    };
+    HumanHairLibrary library;
+    QString error;
+    REQUIRE(load("2147483647", library, error) == true);
+    CHECK(library.WithStyle({}, HumanHairRegion::Scalp, u"bob"_s).Hair[0].FitRevision == INT32_MAX);
+    CHECK(load("2147483648", library, error) == false);
+    CAPTURE(error.toStdString());
+    CHECK(error.contains(u"Bob"_s) == true);
+    CHECK(error.contains(u"2147483648"_s) == true);
+}
+
 TEST_CASE("A human that cannot be cooked names the file to restore", "[editor][world][human]")
 {
     const HumanProject project;

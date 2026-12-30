@@ -1,6 +1,7 @@
 #include "internal/world_human.h"
 #include "internal/render_scene.h"
 
+#include <ludus/foundation/base/checked_integer.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
 #include <QDir>
@@ -281,6 +282,19 @@ bool HumanHairLibrary::Load(const QString& projectRoot,
         outError =
             QStringLiteral("%1 is not a valid hair library. Restore it or choose another human folder.").arg(path);
         return false;
+    }
+    for (const HumanHairStyle& style : library.mCatalogue.Styles)
+    {
+        // World stores a fit revision as int32, while the format allows any positive uint64.
+        int32 storedRevision = 0;
+        if (TryIntegerCast(style.Revision, storedRevision) == false)
+        {
+            outError = QStringLiteral("%1 gives %2 revision %3, but World stores revisions up to %4. Lower it.")
+                           .arg(path, GetHumanChoiceName(ToText(style.Id.View())))
+                           .arg(style.Revision)
+                           .arg(INT32_MAX);
+            return false;
+        }
     }
     outLibrary = Move(library);
     outError.clear();
