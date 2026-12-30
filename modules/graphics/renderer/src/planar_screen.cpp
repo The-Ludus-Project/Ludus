@@ -137,9 +137,10 @@ geometry::GeometryStatus TryBuildPlanarMask(const geometry::PlanarConstruction& 
     return Status::Success;
 }
 
-geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction& construction,
-                                             PlanarMask& outMask,
-                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+geometry::GeometryStatus TryEvaluateContourScreen(const geometry::PlanarConstruction& construction,
+                                                  PlanarMask& outMask,
+                                                  geometry::PlanarContours& outContours,
+                                                  geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
 {
     geometry::PlanarConstruction input = construction;
     input.ShouldCheckFloat32 = true;
@@ -162,8 +163,9 @@ geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction&
     };
     if (count == 0)
     {
-        return reject(Status::UnsupportedRepresentation,
-                      contours.IsOccupiedAtInfinity == true ? "FullPlane" : "EmptyScreen");
+        outMask = {};
+        outContours = Move(contours);
+        return Status::Success;
     }
     if (count > format::MAX_PLANAR_SEGMENTS)
     {
@@ -183,6 +185,32 @@ geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction&
     if (format::FindPlanarMaskProblem(candidate).Error != PlanarMaskError::None)
     {
         return reject(Status::OutOfRange, "Coordinate");
+    }
+    outContours = Move(contours);
+    outMask = candidate;
+    return Status::Success;
+}
+
+geometry::GeometryStatus TryBuildContourMask(const geometry::PlanarConstruction& construction,
+                                             PlanarMask& outMask,
+                                             geometry::GeometryDiagnostic* diagnosticOrNull) noexcept
+{
+    geometry::PlanarContours contours;
+    PlanarMask candidate;
+    const Status status = TryEvaluateContourScreen(construction, candidate, contours, diagnosticOrNull);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+    if (contours.Segments.IsEmpty() == true)
+    {
+        return Reject(diagnosticOrNull,
+                      {
+                          .Code = Status::UnsupportedRepresentation,
+                          .SourceElement = construction.Root,
+                          .Property = contours.IsOccupiedAtInfinity == true ? "FullPlane" : "EmptyScreen",
+                          .RangeEnd = format::MAX_PLANAR_SEGMENTS,
+                      });
     }
     outMask = candidate;
     return Status::Success;

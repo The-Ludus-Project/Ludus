@@ -206,7 +206,7 @@ if(EMSCRIPTEN)
     set_source_files_properties(src/render_graph_activation.cpp PROPERTIES COMPILE_OPTIONS -Wframe-larger-than=16384)
 endif()
 # Evaluated screens as World Data elements, for hosts that extract diffraction boundaries (#4217). No RHI work.
-add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp)
+add_library(ludus_world_boundaries STATIC src/world_boundaries.cpp src/world_contours.cpp)
 add_library(Ludus::WorldBoundaries ALIAS ludus_world_boundaries)
 set_target_properties(ludus_world_boundaries PROPERTIES EXPORT_NAME WorldBoundaries)
 target_sources(ludus_world_boundaries PUBLIC FILE_SET public_headers TYPE HEADERS BASE_DIRS include
