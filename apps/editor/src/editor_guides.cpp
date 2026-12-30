@@ -3,7 +3,6 @@
 #include <QAction>
 #include <QClipboard>
 #include <QGuiApplication>
-#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -56,15 +55,16 @@ void AddGuidesAction(QMenu& inoutMenu, QWidget& inoutWindow, GuideOpener openUrl
     });
 }
 
-QLabel* CreateFirstProjectLink(QWidget* parent, GuideOpener openUrl)
+QPushButton* CreateFirstProjectLink(QWidget* parent, GuideOpener openUrl)
 {
     const QUrl address(QString::fromLatin1(GUIDES_HOME) + QString::fromLatin1(FIRST_PROJECT));
-    QLabel* link =
-        new QLabel(QStringLiteral("<a href=\"%1\">Create your first project</a>").arg(address.toString()), parent);
+    // A rich-text QLabel takes an extra Tab to focus its anchor. Keep one stop and the editor's focus ring.
+    QPushButton* link = new QPushButton(QStringLiteral("First project guide"), parent);
     link->setObjectName(QStringLiteral("welcomeFirstProjectGuide"));
-    link->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    link->setProperty("visualRole", QStringLiteral("ghost"));
+    link->setCursor(Qt::PointingHandCursor);
     link->setToolTip(QStringLiteral("Open the first-project guide in your browser."));
-    QObject::connect(link, &QLabel::linkActivated, link, [link, address, openUrl]() {
+    QObject::connect(link, &QPushButton::clicked, link, [link, address, openUrl]() {
         OpenGuide(*link, address, openUrl);
     });
     return link;

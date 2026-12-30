@@ -1089,7 +1089,9 @@ void MainWindow::BuildUi()
     welcomeActions->addWidget(mSampleButtonOrNull);
     welcomeActions->addStretch();
     recentLayout->addLayout(welcomeActions);
-    recentLayout->addWidget(CreateFirstProjectLink(recentPanel), 0, Qt::AlignLeft);
+    QPushButton* firstProjectGuide = CreateFirstProjectLink(recentPanel);
+    firstProjectGuide->setIcon(GetEditorAccentIcon(EditorIcon::Help));
+    recentLayout->addWidget(firstProjectGuide, 0, Qt::AlignLeft);
     mWelcomeNewReasonOrNull = new QLabel(recentPanel);
     mWelcomeNewReasonOrNull->setObjectName(QStringLiteral("welcomeNewProjectReason"));
     mWelcomeNewReasonOrNull->setWordWrap(true);

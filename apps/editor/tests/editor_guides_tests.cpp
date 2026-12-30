@@ -5,12 +5,12 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
-#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTest>
 #include <QUrl>
+#include <QVBoxLayout>
 #include <QWidget>
 
 using namespace ludus::editor;
@@ -41,11 +41,17 @@ TEST_CASE("Guide commands open only on request and keep rejected addresses copya
         CHECK(address.toString() == QStringLiteral("https://the-ludus-project.github.io/Ludus/"));
         return false;
     });
-    QLabel* link = CreateFirstProjectLink(&window, [](const QUrl& address) {
+    QPushButton before(&window);
+    QPushButton* link = CreateFirstProjectLink(&window, [](const QUrl& address) {
         CHECK(address.toString() ==
               QStringLiteral("https://the-ludus-project.github.io/Ludus/getting-started/first-project/"));
         return false;
     });
+    QPushButton after(&window);
+    QVBoxLayout layout(&window);
+    layout.addWidget(&before);
+    layout.addWidget(link);
+    layout.addWidget(&after);
     window.show();
     QApplication::processEvents();
     REQUIRE(window.findChild<QMessageBox*>() == nullptr);
@@ -59,9 +65,23 @@ TEST_CASE("Guide commands open only on request and keep rejected addresses copya
 
     SECTION("Welcome opens the walkthrough")
     {
-        CHECK(link->openExternalLinks() == false);
-        CHECK(link->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard) == true);
         QTest::mouseClick(link, Qt::LeftButton);
+        CheckBrowserFailure(*link,
+                            QStringLiteral("https://the-ludus-project.github.io/Ludus/getting-started/first-project/"));
+    }
+
+    SECTION("The walkthrough is a single Tab stop and opens with Space")
+    {
+        window.activateWindow();
+        REQUIRE(QTest::qWaitForWindowActive(&window) == true);
+        before.setFocus();
+        QTest::keyClick(&before, Qt::Key_Tab);
+        REQUIRE(window.focusWidget() == link);
+        QTest::keyClick(link, Qt::Key_Tab);
+        REQUIRE(window.focusWidget() == &after);
+        QTest::keyClick(&after, Qt::Key_Backtab, Qt::ShiftModifier);
+        REQUIRE(window.focusWidget() == link);
+        QTest::keyClick(link, Qt::Key_Space);
         CheckBrowserFailure(*link,
                             QStringLiteral("https://the-ludus-project.github.io/Ludus/getting-started/first-project/"));
     }
