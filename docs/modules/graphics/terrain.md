@@ -16,6 +16,12 @@ path selects visible patches, changes the index stride and stitches 2:1
 edges. It also accepts finest-cell openings. Layered and painted materials
 belong to T4 and streamed pages to T5. The adapter uses public RHI entry points.
 
+The [native SDK foliage player](../../architecture/foliage.md#native-sdk-player)
+in `ludus_sdk_terrain_static_consumer` advances a 60 Hz replay clock with
+`TickDriver::Step`. It publishes joint terrain and foliage coverage during
+[Commit](../../architecture/frame-update.md#simulation-phase-contract) and
+submits the accepted view in presentation.
+
 ## Stream a finest-detail region
 
 Link `Ludus::GameplayTerrain` and include

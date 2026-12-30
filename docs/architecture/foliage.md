@@ -511,8 +511,7 @@ keep their existing whole-set path.
    Keep presentation inputs fixed while polling, and supply the current
    tree version on every poll. A changed version invalidates prepared work.
    Only Ready installs terrain, physical coverage and the new World view.
-   The fixed-step test uses `TickDriver::Step` at 60 Hz. Camera eviction
-   never releases a simulation-owned trunk.
+   Camera eviction never releases a simulation-owned trunk.
 5. Set the frame target and call `Submit` on the owner thread. The previous
    view remains available during preparation and after rejection. Poll
    `Retire` between frames. A queued frame retains its exact prepared view
@@ -531,6 +530,22 @@ the visual region or explicitly omit optional tiles. Terrain slots, renderer
 pools, shared species assets, scratch space, allocator overhead and driver
 memory have separate costs. Each accepted request rebuilds its visual cut.
 There is no distant canopy representation in this profile.
+
+#### Native SDK player
+
+The native `ludus_sdk_terrain_static_consumer` runs `TryPlayBorder` in
+`tests/sdk_consumer/foliage_player.cpp`. Its replay clock advances one
+1/60-second simulation tick per explicit `TickDriver::Step`. Each step
+receives one tile. During [Commit](frame-update.md#simulation-phase-contract),
+`FoliagePlayer::Commit` applies any tree action, takes the resulting frame
+and polls joint publication once. A pending view leaves gameplay running.
+Presentation submits the accepted view after the step, skipping the first
+tick when no view exists. The four ticks draw revisions 1, 1 and 2.
+The monotonic clock only bounds the final wait for GPU retirement.
+
+The native GPU suite runs this same loop and uses its callback to replay
+tree harvest, eviction and restoration. Run the installed player with
+`ctest -R ludus_sdk_terrain_static_consumer` in the raster consumer build.
 
 #### Streamed seam evidence
 

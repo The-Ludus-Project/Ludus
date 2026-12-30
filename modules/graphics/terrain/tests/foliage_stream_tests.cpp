@@ -1,6 +1,6 @@
+#include "foliage_player.h"
 #include "internal/lifecycle.h"
 #include "internal/readback.h"
-#include "renderer_flat.h"
 #include "terrain_test_device.h"
 #include "terrain_test_fixtures.h"
 #include "test_files.hpp"
@@ -11,7 +11,6 @@
 #include <ludus/foundation/containers/span_compatibility.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
-#include <ludus/foundation/threading/thread.hpp>
 #include <ludus/foundation/time/time.hpp>
 #include <ludus/gameplay/playable_world/foliage_stream.h>
 #include <ludus/gameplay/world/tick_driver.h>
@@ -25,6 +24,7 @@ namespace
 using namespace ludus::foundation;
 using namespace ludus::graphics::terrain::testing;
 using namespace ludus::gameplay::foliage;
+using namespace ludus::gameplay::foliage::sample;
 namespace render = ludus::graphics::renderer;
 namespace rhi = ludus::graphics::rhi;
 namespace pages = ludus::content::foliage_pages;
@@ -35,82 +35,13 @@ namespace collision = ludus::physics::collision;
 namespace world = ludus::gameplay::world;
 using Status = terrain::TerrainStreamStatus;
 using Raster = rhi::RasterStatus;
-using Pair = StaticArray<usize, 2>;
-constexpr Pair BORDER{0, 1};
-constexpr Pair AWAY{2, 3};
-constexpr uint32 CELLS = 2;
-constexpr uint64 DOMAIN = 11;
-constexpr uint64 SPECIES = 7;
-constexpr usize LIMIT = 16384;
-constexpr FoliageStreamBudget BUDGET{LIMIT, LIMIT, LIMIT, LIMIT};
-constexpr uint32 UNIT = format::LATTICE_UNITS_PER_TERRAIN_SAMPLE;
 constexpr int32 HEIGHT = format::ROOT_HEIGHT_UNITS_PER_METRE;
-constexpr usize TILES = 4;
-constexpr usize COLUMNS = CELLS * TILES + 1;
-constexpr usize SAMPLES = COLUMNS * (CELLS + 1);
 
-// Two authored roots a quarter sample either side of the signed seam. Raise its three samples
-// so both roots move by three quarters of the ridge height on the canonical triangles.
-Array<uint8> EncodeTile(uint64 revision, int32 column, int32 height)
+struct Revision final : FieldRevision
 {
-    const int32 cell = column == -1 ? -1 : column * static_cast<int32>(CELLS);
-    const uint16 offset = column == -1 ? 3 * UNIT / 4 : UNIT / 4;
-    const int64 x = int64{cell} * UNIT + offset;
-    const pages::FoliageLayer layer{1, 1, UNIT};
-    const pages::FoliageSpecies species{SPECIES, 1, 1};
-    const pages::FoliagePlacement root
-    {
-        .Layer = 1,
-        .CellX = cell,
-        .CellZ = 1,
-        .OffsetX = offset,
-        .Height = height,
-        .Scale = format::SCALE_UNITS_PER_ONE,
-    };
-    const pages::FoliagePage page{column, 0, 0, 1, {x, UNIT, x, UNIT, height, height}};
-    const pages::FoliagePageSetDescription description
-    {
-        .Header = { .GeneratorVersion = 1, .PageSize = UNIT * CELLS, .DomainId = DOMAIN, .TerrainRevision = revision },
-        .Layers = {&layer, 1},
-        .Species = {&species, 1},
-        .Pages = {&page, 1},
-        .Placements = {&root, 1},
-    };
-    pages::FoliagePageDiagnostic diagnostic;
-    Array<uint8> bytes;
-    usize size = 0;
-    REQUIRE(pages::GetFoliagePageSetBytes(description, {}, size, diagnostic) == pages::FoliagePageStatus::Ok);
-    REQUIRE(bytes.TryResize(size) == true);
-    REQUIRE(pages::WriteFoliagePageSet(description, {}, bytes.AsView(), size, diagnostic) ==
-            pages::FoliagePageStatus::Ok);
-    return bytes;
-}
-
-struct Revision final
-{
-    CookedFixture Field;
-    StaticArray<Array<uint8>, TILES> Plants;
-
     Revision(uint64 revision, int32 elevation)
     {
-        surface::TerrainRevisionLayout layout;
-        layout.Revision = revision;
-        layout.RecipeVersion = 1;
-        layout.FirstPage = {-1, 0};
-        layout.PagesX = TILES;
-        layout.PagesZ = 1;
-        layout.CellsPerPage = CELLS;
-        layout.Codec = {surface::TerrainHeightEncoding::Signed32, 0, 1.0F / HEIGHT};
-        StaticArray<float32, SAMPLES> heights{};
-        for (usize i = CELLS; i < SAMPLES; i += COLUMNS)
-        {
-            heights[i] = static_cast<float32>(elevation);
-        }
-        REQUIRE(TryCookField(layout, heights, Field) == true);
-        for (usize i = 0; i < TILES; ++i)
-        {
-            Plants[i] = EncodeTile(revision, static_cast<int32>(i) - 1, i < 2 ? elevation * HEIGHT * 3 / 4 : 0);
-        }
+        REQUIRE(TryCook(revision, elevation) == true);
     }
 
     uint64 Begin(FoliageStream& inoutStream, Pair pair = BORDER, usize required = 2) const
@@ -123,14 +54,7 @@ struct Revision final
 
     void SupplyTerrain(FoliageStream& inoutStream) const
     {
-        terrain::TerrainPageRequest request;
-        const BorrowedView<const uint8> pack = Field.Revision.GetPagePackBytes();
-        while (inoutStream.GetNext(request) == Status::Pending)
-        {
-            REQUIRE(inoutStream.TrySupply(request, {pack.GetDataOrNull() + request.Offset, request.Bytes}) ==
-                    Status::Success);
-        }
-        REQUIRE(inoutStream.GetNext(request) == Status::Success);
+        REQUIRE(TrySupplyTerrain(inoutStream) == true);
     }
 
     void SupplyPlants(FoliageStream& inoutStream, uint64 ticket, Pair pair = BORDER) const
@@ -160,22 +84,7 @@ struct Session final
     Session()
     {
         REQUIRE_PORTABLE_RASTER(Owner);
-        render::Limits limits;
-        limits.Meshes = 12;
-        limits.Views = 2;
-        REQUIRE(Renderer.Initialize(Owner.Device,
-                                    ludus::shaders::renderer_flat::Vertex(),
-                                    ludus::shaders::renderer_flat::Fragment(),
-                                    limits) == Raster::Ready);
-        const math::Vector3 positions[]{{-0.125F, 0, 0}, {0.125F, 0, 0}, {0, 0.75F, 0}};
-        const uint32 indices[]{0, 1, 2};
-        REQUIRE(Renderer.CreateMesh({positions, 3, indices, 3}, Part.Item.Geometry) == Raster::Ready);
-        Part.SpeciesKey = SPECIES;
-        Part.Item.Material.Color = {0, 1, 0, 1};
-        View.Parts = {&Part, 1};
-        View.Ground.Color = {0, 0, 1, 1};
-        View.Camera.OrthographicCamera = true;
-        View.Camera.WorldToClip = {{{0.5F, 0, 0, 0}, {0, 0.5F, 0, 0}, {0, -0.25F, -0.125F, 0}, {0, -0.125F, 0.75F, 1}}};
+        REQUIRE(TryCreateView(Owner.Device, Renderer, Part, View) == true);
     }
 
     void Connect(FoliageStream& inoutStream, FoliageStreamBudget budget = BUDGET)
@@ -195,15 +104,9 @@ struct Session final
 uint64 Drain(FoliageStream& inoutStream)
 {
     const uint64 start = time::NowTicks();
-    Raster result = inoutStream.Retire();
-    while (result == Raster::Pending && time::NowTicks() - start < 5000000000ULL)
-    {
-        threading::YieldThread();
-        result = inoutStream.Retire();
-    }
+    const bool isReady = TryDrain(inoutStream);
     const uint64 duration = time::NowTicks() - start;
-    REQUIRE(result == Raster::Ready);
-    CHECK(inoutStream.GetRetiredBytes() == 0);
+    REQUIRE(isReady == true);
     return duration;
 }
 
@@ -372,7 +275,8 @@ TEST_CASE("Rejected terrain and foliage replacements keep the drawable pair", "[
     CHECK(stream.TrySupplyFoliage(superseded, 0, next.Plants[2].AsView()) == Status::Stale);
     CHECK(stream.TrySupplyFoliage(ticket, 0, {}) == Status::InvalidArgument);
     CHECK(stream.TrySupplyFoliage(ticket, 0, {next.Plants[0].GetData(), 1}) == Status::Malformed);
-    const Array<uint8> detached = EncodeTile(2, -1, 0);
+    Array<uint8> detached;
+    REQUIRE(TryEncodeTile(2, -1, 0, detached) == true);
     REQUIRE(stream.TrySupplyFoliage(ticket, 0, detached.AsView()) == Status::Success);
     REQUIRE(stream.TrySupplyFoliage(ticket, 1, next.Plants[1].AsView()) == Status::Success);
     next.SupplyTerrain(stream);
@@ -505,21 +409,13 @@ TEST_CASE("Stream recovers the committed pair after a device fault during replac
     }
 }
 
-struct Simulation final
+TEST_CASE("The SDK foliage player keeps the prior cut until Commit receives both products",
+          "[terrain][foliage][f5][gpu]")
 {
-    InteractiveTree& Tree;
-    TreeAction Action = TreeAction::UpdateDemand;
-
-    static world::Status Commit(void* contextOrNull, world::TickInput) noexcept
-    {
-        if (contextOrNull == nullptr)
-        {
-            return world::Status::InvalidConfiguration;
-        }
-        Simulation& simulation = *static_cast<Simulation*>(contextOrNull);
-        return simulation.Tree.TryCommit(simulation.Tree.GetFrame().Version, true, simulation.Action);
-    }
-};
+    DeviceOwner owner;
+    REQUIRE_PORTABLE_RASTER(owner);
+    REQUIRE(TryPlayBorder(owner.Device, owner.Surface) == true);
+}
 
 TEST_CASE("A streamed tree survives camera eviction and replays its harvest before drawing",
           "[terrain][foliage][f5][gpu]")
@@ -528,7 +424,7 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     FoliageStream stream;
     session.Connect(stream);
     const Revision field(1, 0);
-    REQUIRE(stream.TryPublish(field.Stage(stream), session.View) == Raster::Ready);
+    const uint64 initial = field.Stage(stream);
     world::EntityRegistry registry;
     collision::GeometryStore geometry;
     collision::CollisionWorld collisionWorld;
@@ -547,15 +443,17 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     TreeSave save{};
     {
         InteractiveTree tree(registry, geometry, collisionWorld);
-        Simulation simulation{tree};
-        REQUIRE(stream.GetTileOrNull(0) != nullptr);
-        REQUIRE(tree.TryInstall(*stream.GetTileOrNull(0), recipe) == world::Status::Success);
-        REQUIRE(driver.Step({Simulation::Commit, &simulation}) == world::Status::Success);
+        FoliagePlayer simulation{stream, session.View, &tree};
+        REQUIRE(stream.GetPreparedTileOrNull(initial, 0) != nullptr);
+        REQUIRE(tree.TryInstall(*stream.GetPreparedTileOrNull(initial, 0), recipe) == world::Status::Success);
+        REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
         const TreeFrame standing = tree.GetFrame();
         CHECK(standing.RootToWorld.Translation.X == -0.25F);
-        session.View.Tree = standing;
-        REQUIRE(stream.TryPublish(field.Stage(stream, AWAY), session.View) == Raster::Ready);
-        REQUIRE(driver.Step({Simulation::Commit, &simulation}) == world::Status::Success);
+        REQUIRE(simulation.Publication == Raster::Ready);
+        const uint64 away = field.Stage(stream, AWAY);
+        REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
+        REQUIRE(simulation.Publication == Raster::Ready);
+        CHECK(stream.GetActive().Generation == away);
         CHECK(tree.GetFrame().Trunk == standing.Trunk);
         CHECK(tree.GetFrame().Version == standing.Version);
         collision::ColliderDescription trunk;
@@ -563,7 +461,7 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
         CHECK(trunk.Pose.PositionWorld.X == -0.25);
         CHECK(stream.GetTerrain()[0]->GetRecord().Address.X == 1);
         simulation.Action = TreeAction::Harvest;
-        REQUIRE(driver.Step({Simulation::Commit, &simulation}) == world::Status::Success);
+        REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
         REQUIRE(tree.TrySave(save) == true);
         CHECK(collisionWorld.GetColliderCount() == 0);
         CHECK(registry.IsActive(tree.GetFrame().Harvest) == true);
@@ -573,18 +471,18 @@ TEST_CASE("A streamed tree survives camera eviction and replays its harvest befo
     REQUIRE(reloadedOrNull != nullptr);
     InteractiveTree restored(registry, geometry, collisionWorld);
     REQUIRE(restored.TryInstall(*reloadedOrNull, recipe, &save) == world::Status::Success);
-    Simulation simulation{restored};
-    REQUIRE(driver.Step({Simulation::Commit, &simulation}) == world::Status::Success);
-    session.View.Tree = restored.GetFrame();
-    REQUIRE(stream.TryPublish(ticket, session.View) == Raster::Ready);
+    FoliagePlayer simulation{stream, session.View, &restored};
+    REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
+    REQUIRE(simulation.Publication == Raster::Ready);
     CHECK(stream.GetActive().Placements == 1);
     CHECK(registry.IsActive(restored.GetFrame().Harvest) == true);
     CHECK(collisionWorld.GetColliderCount() == 0);
     const Observation suppressed = Observe(session, stream);
+    const uint64 resetTicket = field.Stage(stream);
     simulation.Action = TreeAction::Reset;
-    REQUIRE(driver.Step({Simulation::Commit, &simulation}) == world::Status::Success);
-    session.View.Tree = restored.GetFrame();
-    REQUIRE(stream.TryPublish(field.Stage(stream), session.View) == Raster::Ready);
+    REQUIRE(driver.Step({FoliagePlayer::Commit, &simulation}) == world::Status::Success);
+    REQUIRE(simulation.Publication == Raster::Ready);
+    CHECK(stream.GetActive().Generation == resetTicket);
     CHECK(stream.GetActive().Placements == 2);
     CHECK(collisionWorld.GetColliderCount() == 1);
     const Observation reset = Observe(session, stream);
