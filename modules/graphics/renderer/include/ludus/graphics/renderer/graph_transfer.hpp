@@ -82,6 +82,9 @@ public:
     [[nodiscard]] bool CanPublish(const GraphFrameIdentity& frame) const noexcept;
     /// Inspect failures and byte counts, including after cancellation.
     [[nodiscard]] GraphTransferReport GetReport() const noexcept;
+    /// Stop issuing requests and discard pending results. Call until true before reusing backing.
+    /// Poll and CompletePass cannot advance a draining frame.
+    [[nodiscard]] bool Drain() noexcept;
     /// Invalidate the frame and release all tickets. Use a new frame epoch on retry.
     void Cancel() noexcept;
 

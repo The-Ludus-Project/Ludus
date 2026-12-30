@@ -8062,7 +8062,7 @@ whose providers include `Analytic`:
 | `MeasureSceneDetectorSample(scene, inout queries, sampleIndex)` | Measure one sample. Launch a buffer-only pass of `LUDUS_DETECTOR_MAX_SAMPLES` work items |
 | `AddSceneDetectorSample(inout sum, sample)`, `FinishSceneDetectorCell(scene, detector, cellIndex, sum)` | Resolve a cell's samples into its record |
 | `GetSceneDetectorStatus(header)` | Whether a record holds a measurement, or why not |
-| `TrySelectDetectorKnife` | Match one three-vector record to a unique half-plane and set its bit in a mask initially zero. Rebuild the mask for every scene. |
+| `TrySelectDetectorKnife` | Match one three-vector record to a unique unbounded edge of a half-plane or planar mask. Start with a zero mask for each scene. An absent, ambiguous or repeated edge fails. See the [mapped slit example](../architecture/rendering-workflows.md#send-the-double-slit-from-csg-to-lusl). |
 | `MeasureSelectedDetectorPoint` | As `MeasureSceneDetectorPoint`, with a final `edgeMask` argument. Bits count boundaries in surface order then local boundary order. All screens still block. |
 | `ApplySceneDetectorResponse` | After a custom point estimate, pass the detector, cell index, sample index within the cell and the sample by `inout` before accumulating. This preserves the calibrated response, including for unresolved cells. |
 | `HasOmittedDetectorEdges(header)` | Whether a measured result left out diffraction terms. The CPU cell and decoded GPU record expose `HasOmittedEdges`. |

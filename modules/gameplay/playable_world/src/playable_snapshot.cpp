@@ -1,5 +1,7 @@
 #include <ludus/gameplay/playable_world/playable_snapshot.h>
 
+#include "internal/manifest_reader.h"
+
 #include <ludus/foundation/base/checked_integer.hpp>
 
 #include <ludus/content/content.h>
@@ -16,12 +18,20 @@
 
 namespace ludus::first_person
 {
-namespace
-{
 using namespace ludus::foundation;
 using parsing::JsonValue;
-namespace format = content::scene_format;
 
+namespace
+{
+bool ReadScalar(JsonValue value, float32& outValue) noexcept
+{
+    float64 number = 0;
+    return value.Number(number) == true && math::TryConvertToFloat32(number, outValue) == true;
+}
+} // namespace
+
+namespace detail
+{
 bool MatchesDigest(std::string_view encoded, const content::Digest& digest) noexcept
 {
     constexpr std::string_view DIGITS = "0123456789abcdef";
@@ -41,6 +51,45 @@ bool MatchesDigest(std::string_view encoded, const content::Digest& digest) noex
     }
     return true;
 }
+
+bool ReadAffineFrame(JsonValue value, math::Affine3& outFrame) noexcept
+{
+    constexpr usize AXES = 3;
+    constexpr usize AFFINE_COMPONENTS = AXES * (AXES + 1);
+    if (value.Array() == false || value.Count() != AFFINE_COMPONENTS)
+    {
+        return false;
+    }
+    math::Affine3 frame;
+    for (usize axis = 0; axis < AXES; ++axis)
+    {
+        const usize start = axis * AXES;
+        if (ReadScalar(value.At(start), frame.Columns[axis].X) == false ||
+            ReadScalar(value.At(start + 1), frame.Columns[axis].Y) == false ||
+            ReadScalar(value.At(start + 2), frame.Columns[axis].Z) == false)
+        {
+            return false;
+        }
+    }
+    const usize translation = AXES * AXES;
+    math::Affine3 inverse;
+    if (ReadScalar(value.At(translation), frame.Translation.X) == false ||
+        ReadScalar(value.At(translation + 1), frame.Translation.Y) == false ||
+        ReadScalar(value.At(translation + 2), frame.Translation.Z) == false ||
+        math::TryInverse(frame, inverse) != math::MathStatus::Success)
+    {
+        return false;
+    }
+    outFrame = frame;
+    return true;
+}
+} // namespace detail
+
+namespace
+{
+using detail::MatchesDigest;
+using detail::ReadAffineFrame;
+namespace format = content::scene_format;
 
 bool ReadHashedBytes(JsonValue value, usize maximumBytes, Array<uint8>& outBytes) noexcept
 {
@@ -204,12 +253,6 @@ bool ReadSourceId(JsonValue value, uint64& outId) noexcept
 {
     std::string_view text;
     return value.String(text) == true && ParseUint64(text.data(), text.size(), outId) == NumberParseStatus::Success;
-}
-
-bool ReadScalar(JsonValue value, float32& outValue) noexcept
-{
-    float64 number = 0;
-    return value.Number(number) == true && math::TryConvertToFloat32(number, outValue) == true;
 }
 
 bool ReadVector(JsonValue value, math::Vector3& outValue) noexcept
@@ -712,38 +755,6 @@ bool ReadFluidSurface(JsonValue value, usize objectIndex, PlayableSnapshot& inou
            surface.Damping <= format::MAX_PLAYABLE_FLUID_DAMPING && inoutSnapshot.FluidSurfaces.TryAdd(surface) == true;
 }
 
-bool ReadSequenceFrame(JsonValue value, math::Affine3& outFrame) noexcept
-{
-    constexpr usize AXES = 3;
-    constexpr usize AFFINE_COMPONENTS = AXES * (AXES + 1);
-    if (value.Array() == false || value.Count() != AFFINE_COMPONENTS)
-    {
-        return false;
-    }
-    math::Affine3 frame;
-    for (usize axis = 0; axis < AXES; ++axis)
-    {
-        const usize start = axis * AXES;
-        if (ReadScalar(value.At(start), frame.Columns[axis].X) == false ||
-            ReadScalar(value.At(start + 1), frame.Columns[axis].Y) == false ||
-            ReadScalar(value.At(start + 2), frame.Columns[axis].Z) == false)
-        {
-            return false;
-        }
-    }
-    const usize translation = AXES * AXES;
-    math::Affine3 inverse;
-    if (ReadScalar(value.At(translation), frame.Translation.X) == false ||
-        ReadScalar(value.At(translation + 1), frame.Translation.Y) == false ||
-        ReadScalar(value.At(translation + 2), frame.Translation.Z) == false ||
-        math::TryInverse(frame, inverse) != math::MathStatus::Success)
-    {
-        return false;
-    }
-    outFrame = frame;
-    return true;
-}
-
 bool ReadSequenceBinding(JsonValue value,
                          JsonValue sceneObjects,
                          std::string_view entity,
@@ -761,8 +772,8 @@ bool ReadSequenceBinding(JsonValue value,
         ReadScalar(value.Get("reach"), binding.ReachMetres) == false ||
         binding.ReachMetres < format::MIN_PLAYABLE_INTERACT_REACH_METRES ||
         binding.ReachMetres > format::MAX_PLAYABLE_INTERACT_REACH_METRES ||
-        ReadSequenceFrame(value.Get("pivotToWorld"), binding.PivotToWorld) == false ||
-        ReadSequenceFrame(value.Get("worldToRest"), binding.WorldToRest) == false ||
+        ReadAffineFrame(value.Get("pivotToWorld"), binding.PivotToWorld) == false ||
+        ReadAffineFrame(value.Get("worldToRest"), binding.WorldToRest) == false ||
         ReadHashedBytes(value.Get("clip"), format::MAX_PLAYABLE_MANIFEST_BYTES / 2, binding.Clip) == false ||
         binding.Clip.IsEmpty() == true || objects.Array() == false || objects.Count() > sceneObjects.Count() ||
         binding.Objects.TryEnsureCapacity(objects.Count()) == false)
@@ -857,7 +868,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
     {
         return false;
     }
-    SortedMap<std::string_view, uint32> entitiesById;
+    SortedMap<std::string_view, bool> entitiesById;
     SortedMap<usize, bool> animatedObjects;
     SortedMap<uint64, bool> switchIdentities;
     for (usize i = 0; i < entities.Count(); ++i)
@@ -868,7 +879,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
         {
             return false;
         }
-        if (entitiesById.TryAddInPlace(key, static_cast<uint32>(i + 1)).Inserted == false)
+        if (entitiesById.TryAddInPlace(key, true).Inserted == false)
         {
             return false;
         }
@@ -942,12 +953,7 @@ bool ReadBindings(JsonValue root, uint64 version, PlayableSnapshot& inoutSnapsho
             return false;
         }
         const JsonValue fluidSurface = objects.At(i).Get(format::PLAYABLE_FLUID_SURFACE);
-        const uint32* entityOrNull = entitiesById.Find(key);
-        const JsonValue section = objects.At(i).Get("voxelSection");
-        bool isVoxelSection = false;
-        if (entityOrNull == nullptr ||
-            (section.Valid() == true && (section.Boolean(isVoxelSection) == false || isCollider == false)) ||
-            inoutSnapshot.VoxelGrids.TryAdd(isVoxelSection == true ? *entityOrNull : 0) == false ||
+        if (entitiesById.Contains(key) == false ||
             (isCollider == true && inoutSnapshot.ColliderObjects.TryAdd(i) == false) ||
             (fluidSurface.Valid() == true &&
              (version < format::PLAYABLE_WORLD_FLUID_SURFACE_VERSION || isCollider == true ||
@@ -1015,7 +1021,7 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
          version != format::PLAYABLE_WORLD_AMBIENCE_VERSION &&
          version != format::PLAYABLE_WORLD_WEATHER_START_VERSION &&
          version != format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION &&
-         version != format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION))
+         version != format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION && version != format::PLAYABLE_WORLD_VOXEL_VERSION))
     {
         return;
     }
@@ -1032,19 +1038,21 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const JsonValue sceneBytes = root.Get("sceneBytes");
     // From the ambience version on, every optional member is present and null when the World does not use it.
     const bool hasNullableMembers = version >= format::PLAYABLE_WORLD_AMBIENCE_VERSION;
-    const bool isSessionScoped = version == format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION;
+    const bool hasVoxels = version == format::PLAYABLE_WORLD_VOXEL_VERSION;
+    const JsonValue ambience = root.Get("ambience");
+    const bool isSessionScoped = version == format::PLAYABLE_WORLD_SESSION_AMBIENCE_VERSION ||
+                                 (hasVoxels == true && ambience.Get("scope").Valid() == true);
     const bool hasZoneMember = version >= format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION;
-    const bool hasZones =
-        hasZoneMember == true && (isSessionScoped == false || root.Get("ambienceZones").Null() == false);
+    const bool hasZones = version == format::PLAYABLE_WORLD_AMBIENCE_ZONES_VERSION ||
+                          (hasZoneMember == true && root.Get("ambienceZones").Null() == false);
     const JsonValue weatherStart = root.Get("weatherStart");
     const bool hasWeatherStart = version == format::PLAYABLE_WORLD_WEATHER_START_VERSION ||
                                  (hasZoneMember == true && weatherStart.Null() == false);
-    const JsonValue ambience = root.Get("ambience");
     const bool hasAmbience = hasNullableMembers == true && (version == format::PLAYABLE_WORLD_AMBIENCE_VERSION ||
                                                             isSessionScoped == true || ambience.Null() == false);
     const bool hasLightingFormat =
         version == format::PLAYABLE_WORLD_BAKED_LIGHTING_VERSION ||
-        (hasNullableMembers == true && sceneBytes.Null() == false) ||
+        (hasNullableMembers == true && hasVoxels == false && sceneBytes.Null() == false) ||
         ((version == format::PLAYABLE_WORLD_DAY_NIGHT_VERSION || version == format::PLAYABLE_WORLD_SWITCH_VERSION) &&
          sceneBytes.Valid() == true);
     const JsonValue behaviorPackage = root.Get("behaviorPackage");
@@ -1059,7 +1067,26 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
         version == format::PLAYABLE_WORLD_BEHAVIOR_VERSION ||
         (hasFlickerFormat == true && behaviorPackage.Valid() == true &&
          ((hasLightingFormat == false && hasNullableMembers == false) || behaviorPackage.Null() == false));
-    const bool hasManifestFields = hasZoneMember == true        ? root.Fields({"version",
+    const bool hasManifestFields = hasVoxels == true            ? root.Fields({"version",
+                                                                               "renderer",
+                                                                               "world",
+                                                                               "source",
+                                                                               "worldSha256",
+                                                                               "sceneSha256",
+                                                                               "entities",
+                                                                               "objects",
+                                                                               "artifacts",
+                                                                               "warnings",
+                                                                               "earthObserver",
+                                                                               "atmosphere",
+                                                                               "climate",
+                                                                               "behaviorPackage",
+                                                                               "sceneBytes",
+                                                                               "ambience",
+                                                                               "weatherStart",
+                                                                               "ambienceZones",
+                                                                               "voxelGrids"})
+                                   : hasZoneMember == true      ? root.Fields({"version",
                                                                                "renderer",
                                                                                "world",
                                                                                "source",
@@ -1173,7 +1200,8 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     const usize payloadSize = bytes.GetSize() - end - 1;
     const uint8* payload = bytes.GetDataOrNull() + end + 1;
     uint64 sceneSize = payloadSize;
-    if (hasLightingFormat == true && (sceneBytes.Integer(sceneSize) == false || sceneSize > payloadSize))
+    if ((hasLightingFormat == true || hasVoxels == true) &&
+        (sceneBytes.Integer(sceneSize) == false || sceneSize > payloadSize))
     {
         return;
     }
@@ -1219,11 +1247,18 @@ void DecodePlayableSnapshot(BorrowedView<const uint8> bytes,
     {
         return;
     }
+    const BorrowedView<const uint8> trailing(payload + bundle.size(), payloadSize - bundle.size());
+    if (hasVoxels == true && TryReadPlayableVoxels(root.Get("voxelGrids"),
+                                                   root.Get("objects"),
+                                                   candidate.Scene,
+                                                   trailing,
+                                                   candidate.VoxelGrids) == false)
+    {
+        return;
+    }
     if (hasLightingFormat == true)
     {
-        DecodePlayableLighting({payload + bundle.size(), payloadSize - bundle.size()},
-                               {bytes.GetDataOrNull(), end},
-                               candidate);
+        DecodePlayableLighting(trailing, {bytes.GetDataOrNull(), end}, candidate);
     }
     outDiagnostic.Status = PlayableSnapshotStatus::Ok;
     outSnapshot = Move(candidate);

@@ -49,8 +49,51 @@ fixture byte sequences. This run completed without a sanitizer finding.
 The installed SDK's `tests/sdk_consumer/audio` project built
 `ludus_midi_consumer` and passed `ctest -R installed_midi` with both files.
 The main native SDK consumer also calls the same exercise. Other desktop
-platforms remain unmeasured here. Rendering, audition, reimport and packaged
+platforms remain unmeasured here. Audition, reimport and packaged
 playback belong to [later milestones](../architecture/audio-content-milestones.md#midi-delivery).
+
+## MIDI renderer M2
+
+[Renderer 1 and starter-v1](../architecture/midi.md#render-a-wav-on-the-host)
+were exercised on Linux x86-64 (Core i5-8265U, Clang 23.1.4, Development
+with `-O1 -g0`, warnings as errors). The native MIDI suite and the host
+command regression also passed under ASan/UBSan. Other hosts are unmeasured.
+
+- Arc produced 60,000 stereo frames with peak 8,367. The complete WAV
+  matched across repeated renders and blocks of 1, 127, 128, 480 and 4,096
+  frames. The loop at ticks 480–720 mapped to [24,000, 42,000) and flagged
+  carried notes. Pulse preserved 26 leading silent frames and drained
+  4,800 release frames after frame 24,001.
+- Exact PCM checks cover FIFO overlap, program and bank changes, overrides,
+  sustain, all notes off, all sound off, volume, expression, pan, bend,
+  one-shot percussion, attack, release and silence. A peak of 48,000
+  rejected the candidate. Retrying at gain 682 yielded 32,736.
+- Tests admit 64 simultaneous releases, a 96,000-frame release, 256
+  mappings, 32 MiB of decoded samples and a 33,554,432-byte WAV including
+  its final release. The first additional voice, release frame, mapping,
+  sample or output frame fails. Missing mappings, duplicate rows,
+  invalid sample loops and collapsed or out-of-score Music loops also fail.
+- `/usr/bin/time -v` on `ludus_midi_tests` recorded 111,704 KiB peak RSS
+  across 19 cases including Catch2, generated fixtures and a retained
+  maximum-length WAV. This is a process observation, separate from the
+  payload bound. For cancellation, run `ludus_midi_tests 'MIDI voices*' -s`.
+  Across ten invocations, elapsed time from the last poll before the first
+  128-frame block to cancelled return at the next poll was 0.234–0.311 ms
+  with 64 releasing voices. This includes freeing the candidate. It is
+  neither a scheduling guarantee nor a bound on synchronous disk reads.
+
+After `cmake --install`, bundle the dependencies and move the SDK to a new
+prefix. Configure `tests/sdk_consumer/audio` against that prefix, build
+`ludus_midi_consumer` and run `ctest -R '^installed_midi'`. Both the API
+and command tests passed. The same four original PCM16 values rendered
+identically from project WAV and FLAC. Rejected paths, invalid samples,
+bank revisions and destination conflicts preserved the prior output.
+
+With only the installed binary and Arc in a fresh directory, an empty
+environment and `strace -f -e trace=%network,%file`, rendering opened
+no device, plug-in or system bank and made no network call. The resulting
+WAV matched the build-tree output, SHA-256
+`df005b8fd9c911ed9a0185ee4b1c12880da34f6e9830c6c67e9bffb6b8eebbe5`.
 
 ## A6 packaged browser audio
 

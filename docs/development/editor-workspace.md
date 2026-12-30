@@ -1728,10 +1728,15 @@ To walk on the grid, select its entity, choose **Add Component** →
 **Static Collider** and put the First Person Player above a filled cell.
 In **Explore as Player**, removing the floor makes the player fall. An
 addition overlapping the player or the recovery spawn is rejected. Move
-the player or clear the occupied cells before retrying. Save the grid and
-World before launching **Play** to use the edited surfaces in the player.
-See [voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
+the player or clear the occupied cells before retrying. See
+[voxel collision](../modules/content/voxel.md#collide-with-a-voxel-grid)
 for limits and measurements.
+
+Save the grid and World before launching **Play** to use the edited surfaces in
+the player. Play draws every grid, and the player and other bodies collide with
+the cells of a grid that has a **Static Collider**. Play then follows edits to the
+cells, and the World uses realtime lighting. See
+[Collide with edited cells](../modules/content/voxel.md#collide-with-edited-cells).
 
 ### Place a distance field
 

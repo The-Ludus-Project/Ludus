@@ -11,6 +11,7 @@ add_library(ludus_content_voxel STATIC
     src/voxel_raycast.cpp
     src/voxel_mesh.cpp
     src/voxel_edit.cpp
+    src/voxel_surface.cpp
 )
 add_library(Ludus::ContentVoxel ALIAS ludus_content_voxel)
 set_target_properties(ludus_content_voxel PROPERTIES EXPORT_NAME ContentVoxel)
@@ -22,7 +23,8 @@ target_sources(ludus_content_voxel PUBLIC FILE_SET public_headers TYPE HEADERS B
         include/ludus/content/voxel/voxel_cook.h
         include/ludus/content/voxel/voxel_raycast.h
         include/ludus/content/voxel/voxel_mesh.h
-        include/ludus/content/voxel/voxel_edit.h)
+        include/ludus/content/voxel/voxel_edit.h
+        include/ludus/content/voxel/voxel_surface.h)
 target_link_libraries(ludus_content_voxel
     PUBLIC Ludus::VoxelFormat Ludus::FoundationBase Ludus::FoundationContainers Ludus::FoundationMath
     PRIVATE Ludus::FoundationParsingJson)
