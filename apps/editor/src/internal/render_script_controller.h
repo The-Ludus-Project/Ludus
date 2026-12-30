@@ -114,6 +114,10 @@ public:
     {
         return mContext;
     }
+    [[nodiscard]] const ToolingPaths& GetTooling() const noexcept
+    {
+        return mTooling;
+    }
     /// The viewport opened or reopened a World or scene, possibly the same one: nothing of the old activation carries
     /// over.
     void RestartTarget();

@@ -645,6 +645,83 @@ def _render_callbacks(args) -> int:
     return EXIT_OK
 
 
+def _parse_tolerance_overrides(abs_values, rel_values, min_denom_values) -> dict:
+    overrides: dict = {}
+    for flag, key, items in (("--abs-tol", "absoluteTolerance", abs_values or ()),
+                             ("--rel-tol", "relativeTolerance", rel_values or ()),
+                             ("--min-denom", "minimumDenominator", min_denom_values or ())):
+        for entry in items:
+            if "=" not in entry:
+                raise ToolingError("InvalidBaseline", f"{flag} expects FIELD=VALUE, got {entry!r}.")
+            field_id, raw_number = entry.split("=", 1)
+            try:
+                number = float(raw_number)
+            except ValueError as error:
+                raise ToolingError("InvalidBaseline", f"Invalid numeric value in {flag} {entry!r}.") from error
+            overrides.setdefault(field_id, {})[key] = number
+    return overrides
+
+
+def _render_baselines(args) -> int:
+    from pathlib import Path
+    from . import render_baselines as baselines
+
+    try:
+        if args.graph_action == "save-baseline":
+            if args.input is not None:
+                with Path(args.input).open("rb") as stream:
+                    payload = baselines.read_stdin_json(stream, args.input)
+            else:
+                payload = baselines.read_stdin_json(sys.stdin.buffer, "stdin")
+            saved = baselines.save_baseline(args.project, payload, name=args.name, replace=args.replace,
+                                            capture_manifest=args.capture_manifest)
+            if args.json:
+                print(_json.dumps({"schema": 1, "baseline": saved}))
+            else:
+                print(f"Saved baseline {saved['baseline']['name']} -> {saved['path']}")
+            return EXIT_OK
+        if args.graph_action == "list-baselines":
+            items = baselines.list_baselines(args.project)
+            if args.json:
+                print(_json.dumps({"schema": 1, "baselines": items}))
+            else:
+                if not items:
+                    print("No saved render result baselines.")
+                for entry in items:
+                    if entry["valid"]:
+                        print(f"{entry['name']} ({entry['method']['id']} r{entry['method']['revision']}, "
+                              f"{entry['fieldCount']} field(s)) -> {entry['path']}")
+                    else:
+                        print(f"{entry['name']} [INVALID: {entry['error']}] -> {entry['path']}")
+            return EXIT_OK
+        # compare-baseline
+        _, base_record = baselines.load_baseline(args.project, args.baseline, require_integrity=True)
+        if args.candidate == "-":
+            cand_raw = baselines.read_stdin_json(sys.stdin.buffer, "stdin")
+            cand_record = baselines.normalize_record(cand_raw, require_integrity=False, label="candidate")
+        else:
+            _, cand_record = baselines.load_baseline(args.project, args.candidate, require_integrity=False)
+        overrides = _parse_tolerance_overrides(args.abs_tol, args.rel_tol, args.min_denom)
+        report = baselines.compare_records(base_record, cand_record,
+                                           allowed_methods=args.allow_method or (),
+                                           tolerance_overrides=overrides)
+        if args.report is not None:
+            baselines.write_report(args.report, report)
+        if args.json:
+            print(_json.dumps({"schema": 1, "comparison": report}))
+        else:
+            print(baselines.format_comparison(report))
+        return EXIT_OK if report["verdict"] in ("Pass", "Measured") else EXIT_FAILED
+    except ToolingError as exc:
+        if exc.code in ("CorruptBaseline", "DigestMismatch", "InvalidBaseline"):
+            if getattr(args, "json", False):
+                print(_json.dumps({"schema": 1, "error": {"code": exc.code, "message": exc.message}}))
+            else:
+                print(f"error [{exc.code}]: {exc.message}", file=sys.stderr)
+            return EXIT_USAGE
+        raise
+
+
 def cmd_render_graph(args) -> int:
     from . import render_graph
 
@@ -659,6 +736,8 @@ def cmd_render_graph(args) -> int:
                                   root=args.root, configuration=args.configuration)
         print(_json.dumps({"schema": 1, "scripts": result} if args.json else result, indent=None if args.json else 2))
         return EXIT_OK
+    if args.graph_action in ("save-baseline", "list-baselines", "compare-baseline"):
+        return _render_baselines(args)
     if args.graph_action in ("describe-callbacks", "edit-callbacks", "compile-callbacks"):
         return _render_callbacks(args)
     if args.graph_action in ("cook-bindings", "verify-bindings"):
@@ -1250,6 +1329,31 @@ def build_parser() -> argparse.ArgumentParser:
     session.add_argument("--project", required=True, help="project root directory")
     session.add_argument("--configuration", help="explicit root configuration ID")
     session.set_defaults(func=cmd_render_graph)
+    save_base = graphs.add_parser("save-baseline",
+                                  help="save a frozen render result baseline under render_baselines/")
+    save_base.add_argument("--project", required=True, help="project root directory")
+    save_base.add_argument("--name", help="explicit baseline name (overrides payload name)")
+    save_base.add_argument("--replace", action="store_true", help="allow replacing an existing baseline")
+    save_base.add_argument("--capture-manifest", help="project-relative comparison.json to link")
+    save_base.add_argument("--input", help="JSON payload file (defaults to stdin)")
+    save_base.set_defaults(func=cmd_render_graph)
+    list_base = graphs.add_parser("list-baselines", help="list saved render result baselines in a project")
+    list_base.add_argument("--project", required=True, help="project root directory")
+    list_base.set_defaults(func=cmd_render_graph)
+    compare_base = graphs.add_parser("compare-baseline",
+                                     help="replay a comparison against a saved baseline without rendering")
+    compare_base.add_argument("--project", required=True, help="project root directory")
+    compare_base.add_argument("--baseline", required=True, help="saved baseline name or file path")
+    compare_base.add_argument("--candidate", required=True, help="candidate JSON file path or '-' for stdin")
+    compare_base.add_argument("--allow-method", action="append", help="allow an explicit method ID change")
+    compare_base.add_argument("--abs-tol", action="append", metavar="FIELD=VALUE",
+                              help="display-only absolute tolerance override")
+    compare_base.add_argument("--rel-tol", action="append", metavar="FIELD=VALUE",
+                              help="display-only relative tolerance override")
+    compare_base.add_argument("--min-denom", action="append", metavar="FIELD=VALUE",
+                              help="display-only minimum denominator override")
+    compare_base.add_argument("--report", help="write JSON comparison report without touching the baseline")
+    compare_base.set_defaults(func=cmd_render_graph)
     callbacks = graphs.add_parser("compile-callbacks", parents=[resolve],
                                   help="write typed C++ views and the static registry of the selected render callbacks")
     callbacks.add_argument("--output", required=True, help="directory that receives only generated files")

@@ -10582,9 +10582,9 @@ values. Vectors, records and arrays belong to
 **View > Logic** edits and runs. A World field variable follows the World that
 the viewport draws, including Inspector edits that you have not applied yet. [A built game](#run-render-scripts-in-a-player) keeps the value the World
 was saved with. A value that the next render reads causes one more render, never
-a loop. Saving named baselines is
-[RV5](https://github.com/The-Ludus-Project/Ludus/issues/3921). The browser Editor
-edits variables but cannot run events.
+a loop. Saving and comparing named baselines is documented in
+[Save and compare render result baselines](#save-and-compare-render-result-baselines).
+The browser Editor edits variables but cannot run events.
 
 **Evidence.** Two automated journeys, `[.render-logic-journey]`, start from a
 clean project. A test drives the forms, menus and keys above with Properties
@@ -10620,6 +10620,41 @@ author returned to the Editor. Nobody has typed with a live input method. The
 journeys need a display session: run them with `QT_QPA_PLATFORM=cocoa` and
 `LUDUS_RENDER_SCRIPT_WORKER`. Set `LUDUS_SETUP_TEST_SDK` to an installed SDK prefix
 to use it; without it they take the shader helper from the build tree.
+
+### Save and compare render result baselines
+
+Save a completed live event result as an immutable project baseline (`render_baselines/<name>.luresult.json`) and compare later runs against it across sessions or relocated project folders. The desktop Editor and the headless `ludus render-graph` CLI share one implementation (`scripts/python/ludus_tools/render_baselines.py`).
+
+#### Save from the Variables view
+
+1. Select a completed event (state **Current** or **Previous**, never while viewing a replay) in **Rendering > Variables**.
+2. Click **Save as Baseline...** on the action strip or in the event context menu.
+3. Review the suggested new name (it always avoids collisions), optional label/note, method ID and revision, physical input fingerprints (`sceneFingerprint`, `domainFingerprint`, wavelength, polarization, receiver extent, quadrature), estimator settings (`sampleCount`, `seed`), optional project-relative capture comparison manifest (`comparison.json` v1/v2), and per-field units, uncertainties, tolerances and minimum denominator.
+4. Click **Save Baseline**. If the chosen name already exists, a confirmation dialog defaults to **Cancel** before replacing the record. Writes are atomic via temporary file plus replace, preserving the prior file on failure.
+
+Replays, incomplete states (`Unset`, `Pending`, `Failed`, `Blocked`), nonfinite values, absolute paths, and live context or device-handle fields (`deviceHandle`, `liveContext`, `sessionPtr`, etc.) are rejected before writing.
+
+#### Compare and replay without rendering
+
+Click **Compare Baseline...** on any event in **Rendering > Variables** to compare either its current completed run or a recorded candidate JSON file against a saved baseline. Comparison never renders, uploads, or modifies any baseline file.
+
+- Fields are matched by stable ID and unit (renamed labels do not break comparison).
+- Scene, sampling-domain, wavelength, polarization, receiver-extent, quadrature, unit, type, stale-state, missing-field and World SHA-256 capture-link mismatches are reported as **Incompatible** with repair guidance.
+- Method changes require explicit allowlisting (`Allowed methods` / `--allow-method`). Allowed method changes, method revisions, sample counts and seeds are listed explicitly in the report.
+- Signed, absolute and relative differences are reported per field. Reference magnitudes at or below `minimumDenominator` (default `1e-12`) guard against zero division and cannot pass a relative tolerance check.
+- Uncertainties combine in quadrature; a tolerance straddled by uncertainty or marked unresolved reports **Inconclusive**.
+- Display-only tolerance overrides replay the comparison on frozen data without altering the saved baseline.
+- Export the structured JSON report (`ludus-render-result-comparison` v1) atomically with **Export Report...**.
+
+#### Headless CLI
+
+```bash
+python3 -m ludus_tools --json render-graph save-baseline --project <dir> --name <name> [--replace] [--capture-manifest <relpath>] --input <payload.json>
+python3 -m ludus_tools --json render-graph list-baselines --project <dir>
+python3 -m ludus_tools --json render-graph compare-baseline --project <dir> --baseline <name-or-path> --candidate <file-or--> [--allow-method <id>] [--abs-tol <field>=<val>] [--rel-tol <field>=<val>] [--min-denom <field>=<val>] [--report <out.json>]
+```
+
+Exit codes for `compare-baseline`: `0` for `Pass`/`Measured`, `1` for `Fail`/`Inconclusive`/`Incompatible`, and `2` for usage errors or corrupt/invalid/tampered input files. Every saved record carries a canonical SHA-256 integrity digest; `list-baselines` reports corrupt records explicitly instead of failing the whole list.
 
 ### Run a scalar callback in a source build
 

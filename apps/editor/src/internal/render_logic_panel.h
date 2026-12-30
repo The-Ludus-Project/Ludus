@@ -105,6 +105,7 @@ private:
     QString mSelected;
     bool mIsEvent = false;
     QString mProblem;
+    QString mComparisonSummary;
     /// Repair the status line offers.
     QJsonObject mDraftProblem;
     /// Repair the details offer.
@@ -133,9 +134,12 @@ private:
     QPushButton* mConnect;
     QPushButton* mRun;
     QPushButton* mReplayLast;
+    QPushButton* mSaveBaseline;
+    QPushButton* mCompareBaseline;
     QPushButton* mBypass;
     QPushButton* mCode;
     QPushButton* mRemove;
+    QLabel* mComparisonSummaryText;
     QLabel* mFacts;
     QPlainTextEdit* mLog;
     bool mIsNarrow = false;
