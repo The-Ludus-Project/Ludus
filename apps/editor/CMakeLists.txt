@@ -902,7 +902,6 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_pass_bindings.h src/render_graph_pass_bindings.cpp
     src/internal/render_graph_resource_repair.h src/render_graph_resource_repair.cpp
     src/internal/render_graph_availability.h src/render_graph_availability.cpp
-    src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/render_graph_navigation.h src/render_graph_navigation.cpp
     src/internal/render_graph_new_input.h src/render_graph_new_input.cpp
     src/internal/render_graph_minimap.h src/render_graph_minimap.cpp
@@ -925,7 +924,7 @@ target_link_libraries(ludus_editor_render_graph_canvas
         # The Error List reads the renderer's warning codes and calls nothing.
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 
-# File names and icons shared by the explorers, content browser and Renderer tab.
+# File names, icons and the appearance their colours follow, shared by the explorers, content browser and Renderer tab.
 ludus_editor_add_objects(ludus_editor_presentation
     src/internal/path_text.h src/path_text.cpp
     src/internal/flow_layout.h src/flow_layout.cpp
@@ -935,6 +934,7 @@ ludus_editor_add_objects(ludus_editor_presentation
     src/internal/action_strip.h src/action_strip.cpp
     src/internal/editor_icons.h src/editor_icons.cpp
     src/internal/theme_fonts.h src/theme_fonts.cpp
+    src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/tooltip_text.h src/tooltip_text.cpp)
 target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
 
