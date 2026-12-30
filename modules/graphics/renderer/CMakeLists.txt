@@ -1536,6 +1536,14 @@ function(ludus_add_default_render_graph_fixtures target)
         target_compile_definitions(${target} PRIVATE
             LUDUS_RG3_CLUSTERED_${configuration_constant}_DIRECTORY="${clustered_package_directory}")
     endforeach()
+    set(edited_lighting_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edited_lighting")
+    ludus_stage_linear_default_render_graph("${edited_lighting_staged}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/edited_lighting.lusl"
+        "${edited_lighting_staged}/main_shaders/lighting.lusl" COPYONLY)
+    ludus_compile_render_graph(TARGET ${target} NAME rg2_edited_lighting
+        MANIFEST "${edited_lighting_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+    cmake_path(GET rg2_edited_lighting_RUNTIME_PACKAGE PARENT_PATH edited_lighting_directory)
+    target_compile_definitions(${target} PRIVATE LUDUS_RG3_EDITED_LIGHTING_DIRECTORY="${edited_lighting_directory}")
     # LUSL L5d wave 2: the same default graph cooked from the retained Slang originals of its lit and deferred
     # recipes (renderer_clustered_authored.slang, renderer_deferred_material.slang, renderer_deferred_lighting.slang),
     # which the deferred parity case draws beside the LUSL recipes on one device.

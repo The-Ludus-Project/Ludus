@@ -130,6 +130,12 @@ class DeferredTests(unittest.TestCase):
         self.assertEqual('DeferredLightingFragment', execution.program_member('DeferredLighting', 'fragment'))
         self.assertEqual('DeferredOpaqueGBufferFragment', execution.program_member('DeferredOpaqueGBuffer', 'fragment'))
 
+    def test_atmosphere_fragment_follows_all_per_program_compute_roles(self):
+        last = execution.role(execution.RAY_PROGRAM_COMPUTES[-1], 'compute')
+        self.assertEqual(last + 1, execution.role('DeferredAtmosphereLighting', 'fragment'))
+        self.assertEqual('DeferredAtmosphereLightingFragment',
+                         execution.program_member('DeferredAtmosphereLighting', 'fragment'))
+
     def test_baked_lighting_appends_the_chart_g_buffer_role_after_the_probe_role(self):
         # Version 37 appends the chart G-buffer after version 36's probe G-buffer without renumbering either.
         probe = execution.role('DeferredProbeGBuffer', 'fragment')
@@ -174,6 +180,13 @@ class DeferredTests(unittest.TestCase):
             # (LUDUS_GRAPH_SURFACE_CHART=1 for the chart fragment) instead of defining the macro.
             def recipe_include(program):
                 return program['forward_wrapper'].split('\n')[0]
+            lighting = result['DeferredLighting']
+            atmosphere = result['DeferredAtmosphereLightingFragment']
+            self.assertNotEqual(recipe_include(lighting), recipe_include(atmosphere))
+            for variant in (lighting, atmosphere):
+                self.assertEqual(lighting['source'], variant['source'])
+                self.assertIn('return LightingMain(value);', variant['forward_wrapper'])
+                self.assertTrue(variant['fragment_storage'])
             self.assertRegex(recipe_include(chart),
                              r'^#include "_ludus_forward/renderer_deferred_material\.lusl\.[0-9a-f]+\.slang"$')
             self.assertNotEqual(recipe_include(chart), recipe_include(result['DeferredGBufferFragment']))

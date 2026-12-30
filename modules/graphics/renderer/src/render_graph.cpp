@@ -3306,9 +3306,10 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             return Status::InvalidDescription;
         }
     }
-    // The probe and surface-chart G-buffer fragments are optional and accompany only the deferred profile.
+    // Specialized G-buffer and Atmosphere fragments accompany only the deferred profile.
     if ((HasShaderArtifact(programs.DeferredProbeGBufferFragment) == true ||
-         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true) &&
+         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true ||
+         HasShaderArtifact(programs.DeferredAtmosphereLightingFragment) == true) &&
         programs.HasClusteredDeferred == false)
     {
         return Status::InvalidDescription;
@@ -4362,10 +4363,13 @@ Status RenderGraph::pollPreparation() noexcept
     {
         if (state.HasDeferredProgram == false)
         {
-            const Status status = state.DeferredProgram.Initialize(state.Device,
-                                                                   state.Programs.DeferredLightingVertex,
-                                                                   state.Programs.DeferredLightingFragment,
-                                                                   state.Programs.DeferredDepthCopyFragment);
+            const rhi::RasterShaderDescription& surface = state.Programs.DeferredAtmosphereLightingFragment;
+            const Status status =
+                state.DeferredProgram.Initialize(state.Device,
+                                                 state.Programs.DeferredLightingVertex,
+                                                 state.Programs.DeferredLightingFragment,
+                                                 state.Programs.DeferredDepthCopyFragment,
+                                                 HasShaderArtifact(surface) == true ? &surface : nullptr);
             if (IsAccepted(status) == false)
             {
                 return status;

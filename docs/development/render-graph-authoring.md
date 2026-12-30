@@ -12643,9 +12643,27 @@ changed scene/light inputs prepare immutable replacement materials and lists.
 This first integration uses the existing per-material list texture/upload path,
 not GPU light assignment, projection-shaped clusters or depth occupancy pruning.
 
-Edit `main_shaders/color.slang::MaterialMain` to return the sampled `SurfaceSample`,
-and `main_shaders/lighting.slang::LightingMain` to customize the fullscreen lighting
-callback. Geometry and optional coverage remain separately editable. The fixed
+Edit `MaterialMain` in `main_shaders/color.lusl` to return the sampled `SurfaceSample`.
+Edit `LightingMain` in `main_shaders/lighting.lusl` to change the fullscreen surface
+lighting. Keep the call to `ResolveDeferredLighting(value)` to start from the
+renderer’s result. The graph builds the same callback twice. **Final** uses the
+ordinary variant or, when Atmosphere lights the scene, the variant with the
+sky, transmittance and multiple-scattering tables. Background sky and clouds
+have their own passes. Rebuild older runtime packages to add the Atmosphere
+variant. Until then, an Atmosphere-lit view uses the built-in resolve.
+
+| Feature | Where lighting edits appear |
+| --- | --- |
+| Clear glass | **Final** uses the project callback for the opaque background. The glass pass samples that image and applies refraction and reflection separately. |
+| Skin diffusion | The diffusion pass needs separate diffuse and remaining radiance targets for the whole view. The single-colour callback cannot supply both. Disable diffusion to preview the edit. |
+| Live diffuse bounce (screen space or dynamic probes) | When active, the renderer writes direct radiance for the bounce calculation and composites indirect light in a separate pass. Turn off diffuse bounce to preview the edit. |
+| [Lighting views](#lighting-views) | Each diagnostic isolates a renderer term before the final callback. Select **Final** to see lighting edits. |
+
+When a pass bypasses the project callback, the viewport names the feature
+responsible for the displayed frame. A successful build alone does not mean
+that frame ran the edited callback.
+
+Geometry and optional coverage remain separately editable. The fixed
 G-buffer is renderer-owned; its physical targets are not generic canvas MRT nodes.
 The profile requires three RGBA16F attachments, attachment views, sampled private
 depth and sixteen binding slots. Unsupported devices fail explicitly. The initial
@@ -13410,17 +13428,8 @@ beside the viewport in the Rendering Workspace. It identifies which feature
 replaced the graph's lighting shader in the displayed frame. The caption stays
 with that image while a replacement builds or if the build fails.
 
-For the clustered deferred graph, choose **Final** and check these cases.
-
-- An Atmosphere lighting the scene uses the engine shader that reads sky
-  visibility and scattering tables. To test your edit, disable the Atmosphere
-  entity in a copy of the World. Use the same World for both comparisons.
-- Skin diffusion uses separate diffuse and radiance targets. Test with zero
-  scattering distance. Clear glass alone keeps the graph's lighting shader
-  and changes the render target format.
-- The screen-space GI and DDGI trials use their own composite. Turn the trial
-  off to check graph lighting. The diagnostic views below isolate lighting
-  terms using engine shaders.
+Choose **Final** to preview a [project lighting edit](#default-clustered-deferred-lighting).
+If Atmosphere still replaces the shader, rebuild the graph to add its Atmosphere variant.
 
 `ViewDescription::LightingView` makes the clustered deferred resolve draw one term
 of its lighting instead of the final colour, to see where the light at a pixel
@@ -13436,6 +13445,7 @@ comes from. In the editor, choose them from the World viewport's output menu
 | `AreaLights` | Shadowed light from emissive meshes |
 | `AerialPerspective` | Light the Atmosphere scatters between the camera and the surface |
 | `DominantLight` | Each pixel in the hue of its largest contributor, brighter where the final colour is (from 35% so dim pixels stay readable); black where nothing lights it |
+| `IndirectDiffuse` | Only the diffuse bounce contribution, black when unavailable |
 | `SkyVisibility` | The cosine-weighted sky visibility as grey; magenta without sky visibility maps |
 
 Radiance views keep the pass's ToneMap exposure and curve, so they compare
@@ -13451,8 +13461,10 @@ asks for one, so the first selection can take several updates to appear. The
 resolve that draws the final colour contains no view code. On an Intel UHD Graphics
 620 with Vulkan at 1280 × 720, that lowered its GPU p95 from about 32–35 ms to about
 10–11 ms with identical pixels. A renderer built without offline shader tools has no
-lighting-view shader and reports `Unsupported` for these views. `IndirectDiffuse`
-uses the ordinary resolve.
+lighting-view shader and reports `Unsupported` for these views. The diagnostic stages
+isolate the listed terms independently of project lighting edits.
+`IndirectDiffuse` displays the bounce pass directly or clears the image when
+bounce is unavailable.
 
 ### Mesh-light shadows
 

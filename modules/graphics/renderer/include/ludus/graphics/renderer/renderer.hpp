@@ -329,7 +329,7 @@ enum class DeferredLightingSource : foundation::uint8
     None,
     /// The graph package supplies the lighting fragment.
     Package,
-    /// The engine samples the Atmosphere tables and sky visibility.
+    /// The engine supplies Atmosphere lighting for a package without that variant.
     Atmosphere,
     /// The engine writes separate radiance and diffuse targets for skin diffusion.
     Skin,

@@ -212,6 +212,9 @@ struct RenderGraphPrograms final
     rhi::RasterShaderDescription DeferredLightingVertex{};
     /// Clustered lighting resolve; reads the G-buffer and writes linear color plus scene depth.
     rhi::RasterShaderDescription DeferredLightingFragment{};
+    /// The same lighting callback with Atmosphere tables and an extended view. Empty for legacy packages,
+    /// which keep the renderer's built-in Atmosphere resolve until the graph is rebuilt.
+    rhi::RasterShaderDescription DeferredAtmosphereLightingFragment{};
     /// Optional prepass depth transfer into the G-buffer's private depth owner.
     rhi::RasterShaderDescription DeferredDepthCopyFragment{};
     /// Enable the opaque three-target deferred profile; requires the complete clustered material ABI.

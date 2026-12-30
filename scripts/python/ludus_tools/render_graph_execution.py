@@ -538,6 +538,7 @@ SCENE_DOMAIN_PACKAGE_VERSION = 56
 TERRAIN_LAYER_PACKAGE_VERSION = 57
 # Version 58 appends the external input table and each pass's external slots, written only when a pass reads one.
 EXTERNAL_INPUT_PACKAGE_VERSION = 58
+ATMOSPHERE_LIGHTING_PACKAGE_VERSION = 59
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -584,6 +585,8 @@ def role(program, stage):
     """Numeric StageRole: two consecutive roles (vertex, fragment) per program."""
     if program == 'NativeRayStages':
         return NATIVE_RAY_STAGE_ROLE
+    if program == 'DeferredAtmosphereLighting':
+        return role(RAY_PROGRAM_COMPUTES[-1], 'compute') + 1
     if program == 'RecordReadCompute':
         return role('DeferredSurfaceChartGBuffer', 'fragment') + 1
     if program in RAY_PROGRAM_COMPUTES:
@@ -1463,7 +1466,9 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                   (not contents.get('clustered_deferred', False) or contents.get('point_shadow_face_refinement', False)) and
                   (not contents.get('forward_lit', False) or contents.get('terrain_layers', False)),
                   'Package', 'External inputs', 'the generation predates layered terrain; build the graph again')
-    version = (EXTERNAL_INPUT_PACKAGE_VERSION if external_inputs else
+    has_atmosphere_lighting = any(key[0] == 'DeferredAtmosphereLighting' for key, _ in stages)
+    version = (ATMOSPHERE_LIGHTING_PACKAGE_VERSION if has_atmosphere_lighting else
+               EXTERNAL_INPUT_PACKAGE_VERSION if external_inputs else
                TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
                SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
                SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else

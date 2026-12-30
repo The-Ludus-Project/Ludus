@@ -22,7 +22,7 @@ QString DescribeLightingOverride(graphics::renderer::DeferredLightingSource sour
     switch (source)
     {
         case DeferredLightingSource::Atmosphere:
-            return QStringLiteral("Atmosphere hides lighting edits. Disable the Atmosphere entity.");
+            return QStringLiteral("Atmosphere uses built-in lighting. Rebuild the graph to see lighting edits.");
         case DeferredLightingSource::Skin:
             return QStringLiteral(
                 "Skin diffusion replaces graph lighting. Set scattering distance to zero to see edits.");

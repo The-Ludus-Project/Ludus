@@ -73,7 +73,8 @@ public:
     [[nodiscard]] rhi::RasterStatus Initialize(rhi::DeviceHandle device,
                                                const rhi::RasterShaderDescription& vertex,
                                                const rhi::RasterShaderDescription& lighting,
-                                               const rhi::RasterShaderDescription& depth) noexcept;
+                                               const rhi::RasterShaderDescription& depth,
+                                               const rhi::RasterShaderDescription* surfaceOrNull) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
     /// Create the skin diffusion shaders, kernel and pipelines on first use, then poll them. Unsupported, and stays
     /// so, in builds without the renderer's built-in shaders; a view with skin then shades it as metallic/roughness.

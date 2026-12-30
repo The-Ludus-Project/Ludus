@@ -1157,8 +1157,9 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
         using ludus::graphics::renderer::DeferredLightingSource;
         frame.LightingSource = DeferredLightingSource::Atmosphere;
         retained.SetPresentedFrame(frame);
-        REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Disable the Atmosphere")); }) ==
-                true);
+        REQUIRE(QTest::qWaitFor([&]() {
+                    return retained.text().contains(QStringLiteral("Rebuild the graph to see lighting edits"));
+                }) == true);
         CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
         frame.LightingSource = DeferredLightingSource::Package;
         retained.SetPresentedFrame(frame);
