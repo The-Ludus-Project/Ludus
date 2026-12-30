@@ -210,6 +210,13 @@ until the last reader retires. Bind geometry, influence buffers, palettes, CPU
 upload scratch and driver allocation padding are outside this counter.
 The raster path has zero additional posed vertex streams.
 
+On Intel UHD Graphics 620, the [three installed Release runs](https://github.com/The-Ludus-Project/Ludus/issues/1715#issuecomment-8226939966)
+measured 20.04–20.67 µs for the formation's multipass deformation dispatch.
+Compute reduced shadow time in each run. The additional vertex streams used
+74,880 bytes resident and 112,320 bytes at peak, within the 16 MiB budget.
+Compute p95 frame time ranged from 22.75 to 26.93 ms against 16.67 ms allowed.
+No run achieved 5% median frame savings. Vertex skinning remains the default.
+
 ## Check the Linux Release package
 
 To test relocation, [create a Release project](../development/game-packaging-publishing.md#create-a-project-with-release-files)

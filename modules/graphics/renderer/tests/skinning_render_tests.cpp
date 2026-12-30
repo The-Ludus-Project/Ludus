@@ -129,7 +129,7 @@ struct Stage final
             const Status created = Renderer.InitializeComputeSkinning(shaders::renderer_compute_skinning::Compute());
             if (created == Status::Unsupported)
             {
-                SKIP("[capability-unavailable:compute-storage] Computed skinning requires Vulkan compute storage");
+                SKIP("[capability-unavailable:compute-skinning] Use Vulkan with four compute storage bindings");
             }
             Wait(Device, created, [&] { return Renderer.PollComputeSkinning(); });
         }

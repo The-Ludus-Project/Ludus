@@ -72,6 +72,9 @@
     },
     "vertex-storage-buffers": {
       "gate": "RasterStorageCapabilities::MaxVertexStorageBuffers is at least three, for palette skinning in the vertex stage"
+    },
+    "compute-skinning": {
+      "gate": "Vulkan compute skinning writes posed vertices and reads the previous stream for motion"
     }
   },
   "tests": [
@@ -223,7 +226,8 @@
       "pattern": "^ludus_skinning_render_tests$",
       "capabilities": [
         "portable-raster",
-        "vertex-storage-buffers"
+        "vertex-storage-buffers",
+        "compute-skinning"
       ]
     },
     {
