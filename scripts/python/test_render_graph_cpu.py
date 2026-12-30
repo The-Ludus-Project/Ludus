@@ -1410,6 +1410,14 @@ void EvaluateStage(uint3 index : SV_DispatchThreadID) { outputValues[index.x] = 
         self.assertFalse(trace['requirements']['CanRunOnCpu'])
         self.assertEqual(tone['fused_with'], trace['node'])
         self.assertEqual(tone['requirements'], trace['requirements'])
+        header = executors.executor_header(description, groups={tone['node']: 'lighting'})
+        self.assertEqual(header.count('{"lighting", 8}'), 2)
+        self.assertIn('GraphStorage::Depth32Float', header)
+        self.assertIn('GraphTopology TOPOLOGY', header)
+        with self.assertRaisesRegex(ToolingError, 'fused passes'):
+            executors.executor_header(description, groups={tone['node']: 'tone', trace['node']: 'lighting'})
+        with self.assertRaisesRegex(ToolingError, 'live pass'):
+            executors.executor_header(description, groups={'stale': 'lighting'})
         self.assertEqual(export['operation'], 'BuiltIn')
         self.assertIn(raster['node'], description['plan']['passes'][1]['dependencies'])
 

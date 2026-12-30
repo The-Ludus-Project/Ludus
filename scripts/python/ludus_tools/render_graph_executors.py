@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 from pathlib import Path
+import re
 
 from . import render_graph as graph
 from . import render_graph_build as build
 from . import render_graph_cpu as cpu
+from . import render_graph_endpoints as endpoints
 from . import render_graph_execution as execution
 from . import render_graph_ray as ray
 from . import render_graph_ray_invocation as invocation
@@ -192,11 +195,118 @@ def describe_executor_plan(manifest, *, helper, view, configuration='Default', c
               'configuration': {'CanRunOnCpu': True, 'TargetMask': _target_mask(targets)},
               'cpu_generation': admitted.get('generation'), 'gpu_generation': expected_gpu_generation if gpu else None,
               'passes': rows}
+    if any('accumulation' in operation for operation in plan['passes']):
+        layout = (Path(helper) / 'renderer_gpu_preview_layout.h').read_text(encoding='utf-8')
+        stride = re.search(r'^#define LUDUS_GPU_PREVIEW_ACCUMULATION_BYTES (\d+)$', layout, re.MULTILINE)
+        build.require(stride, 'Package', str(helper), 'install the matching accumulation layout')
+        result['accumulation_stride'] = int(stride.group(1))
     return {**result, 'identity': build.identity(result)}
 
 
-def executor_header(description):
-    """Emit numeric C++ inputs only. The ordered plan retains node IDs and dependencies for diagnostics."""
+def _topology(description, groups):
+    """Lower only live resources, in first use order, preserving all semantic dependencies."""
+    plan = description['plan']
+    view = description['view']
+    rows = description['passes']
+    indices = {row['node']: index for index, row in enumerate(rows)}
+    fused = {row['node']: row['fused_with'] for row in rows if 'fused_with' in row}
+    assignments = {}
+    for node, group in groups.items():
+        build.require(node in indices and isinstance(group, str) and group.isascii() and group.isprintable()
+                      and group, 'Configuration', node, 'assign a live pass to a nonempty ASCII group')
+        producer = fused.get(node, node)
+        build.require(assignments.setdefault(producer, group) == group, 'Configuration', node,
+                      'assign all fused passes to the same group')
+    for producer in fused.values():
+        assignments.setdefault(producer, producer)
+
+    # Explicit output passes bind the copy on their chosen owner. Implicit configuration
+    # outputs keep the final version on its producer.
+    exports = {root['resource']: root['version'] for root in plan['roots'] if root['id'] not in indices}
+    # Ordered ray Buffer slots survive frames. StructuredBuffer jobs initialize separately.
+    persistent = {use['resource'] for operation in plan['passes']
+                  for use in operation.get('persistent_buffers', ())}
+    resources = {}
+    identities = []
+    order = []
+    uses = []
+
+    def name(value):
+        return '{' + json.dumps(value) + ', ' + str(len(value.encode('utf-8'))) + '}'
+
+    def boolean(value):
+        return 'true' if value else 'false'
+
+    def version(value):
+        return 'GRAPH_ABSENT' if value is None else str(value)
+
+    def storage(key, operation):
+        resource = plan['resources'][key]
+        if 'stride' in resource:
+            size = graph.resolve_structured_buffer_bytes(plan['resources'], operation, resource, view)
+            stride = resource['stride']
+            width, height, kind = size // stride, 1, 'Records'
+        else:
+            width, height = graph.resolve_resource_extent(resource, view)
+            if resource['type'] == 'Buffer':
+                size = graph.resolved_buffer_bytes(resource, width, height)
+                stride = resource.get('bytes_per_pixel', 1)
+                width, height, kind = size // stride, 1, 'Records'
+            else:
+                kind = {'RGBA8Unorm': 'Rgba8', 'RGBA16Float': 'Rgba16Float', 'Depth32Float': 'Depth32Float'}[
+                    resource['format']]
+                stride = endpoints.PIXEL_BYTES[resource['format']]
+                if resource['samples'] != 1:
+                    kind, stride = 'Opaque', stride * resource['samples']
+        initialized = resource.get('initialized', 'stride' in resource)
+        return (name(key), 'GraphStorage::' + kind, width, height, stride, boolean(initialized),
+                boolean(resource.get('imported')), boolean(key in persistent and not resource.get('imported')),
+                version(exports.get(key)),
+                boolean(resource.get('presentation')))
+
+    for index, operation in enumerate(plan['passes']):
+        node = operation['id']
+        group = assignments.get(fused.get(node, node), '')
+        output = operation['kind'] in ('Present', 'Export')
+        identities.append((name(node), name(group), boolean(output)))
+        order.extend((indices[before], index) for before in operation['dependencies'])
+        accesses = list(graph._operation_resource_uses(operation))
+        if output:
+            accesses.append((operation['resource'], operation['version'], None, None))
+        for key, read, write, defined in accesses:
+            if key not in resources:
+                resources[key] = (len(resources), storage(key, operation))
+            uses.append((index, resources[key][0], version(read), version(write), boolean(defined is not False)))
+        if 'accumulation' in operation:
+            key = operation['accumulation']['id'] + '/@history'
+            target = plan['resources'][operation['attachments']['color']['resource']]
+            width, height = graph.resolve_resource_extent(target, view)
+            uses.append((index, len(resources), 0, 1, 'true'))
+            resources[key] = (len(resources), (name(key), 'GraphStorage::Opaque', width, height,
+                                               description['accumulation_stride'], 'false', 'false', 'true',
+                                               'GRAPH_ABSENT', 'true'))
+
+    def table(kind, label, values):
+        yield f'inline constexpr foundation::usize {label}_COUNT = {len(values)};'
+        declaration = f'inline constexpr foundation::StaticArray<Graph{kind}, {label}_COUNT> {label}'
+        if not values:
+            yield declaration + '{};'
+            return
+        yield declaration + '{{'
+        for fields in values:
+            yield '    {' + ', '.join(map(str, fields)) + '},'
+        yield '}};'
+
+    yield from table('PassIdentity', 'IDENTITIES', identities)
+    yield from table('Ordering', 'ORDER', order)
+    yield from table('StorageDescription', 'RESOURCES', [value for _, value in resources.values()])
+    yield from table('VersionUse', 'USES', uses)
+    yield ('inline constexpr GraphTopology TOPOLOGY{PLAN.Identity, ' + name(plan['configuration']) +
+           ', IDENTITIES, ORDER, RESOURCES, USES};')
+
+
+def executor_header(description, *, groups=None):
+    """Emit requirements and the selected topology. Optional groups map stable invocation paths to group IDs."""
     def literal(value):
         return str(value).lower()
 
@@ -209,7 +319,7 @@ def executor_header(description):
     count = len(description['passes'])
     build.require(0 < count <= graph.MAX_PASSES, 'Capacity', 'passes', 'select a bounded, nonempty graph')
     lines = ['#pragma once', '#include <ludus/foundation/containers/static_array.hpp>',
-             '#include <ludus/graphics/renderer/graph_executors.hpp>',
+             '#include <ludus/graphics/renderer/graph_schedule.hpp>',
              'namespace ludus::graphics::renderer::selected_graph {',
              f'inline constexpr foundation::usize PASS_COUNT = {count};',
              'inline constexpr foundation::StaticArray<GraphPassRequirements, PASS_COUNT> PASSES{{']
@@ -222,5 +332,7 @@ def executor_header(description):
                      launch + '}, ' + str(row['work_items']) + ', {{' + layouts + '}}},')
     digest = ', '.join(map(str, bytes.fromhex(description['identity'])))
     lines.extend(['}};', 'inline constexpr GraphExecutorPlan PLAN{ {{' + digest + '}}, ' +
-                  requirements(description['configuration']) + ', PASSES };', '}', ''])
+                  requirements(description['configuration']) + ', PASSES };'])
+    lines.extend(_topology(description, groups or {}))
+    lines.extend(['}', ''])
     return '\n'.join(lines)
