@@ -751,7 +751,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     // commands that act on it are the shell's renderGraph.* menu and toolbar commands.
     mPath->setObjectName(QStringLiteral("renderGraphPath"));
     mPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    mPath->SetFolderBoundaryElision(true);
+    static_cast<PathLabel*>(mPath)->SetFolderBoundaryElision(true);
     mConfiguration->setObjectName(QStringLiteral("renderGraphConfiguration"));
     mConfiguration->setToolTip(QStringLiteral("Root configuration to validate and cook; choices are authored."));
     mConfiguration->setSizeAdjustPolicy(QComboBox::AdjustToContents);
