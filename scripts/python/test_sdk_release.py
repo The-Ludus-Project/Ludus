@@ -139,7 +139,8 @@ class PlanTests(unittest.TestCase):
 
 class IdentityTests(unittest.TestCase):
     MANIFEST = {"source_revision": COMMIT, "target_triple": "arm64-apple-darwin", "build_flavor": "Release",
-                "compiler_id": "Clang", "compiler_version": "23.1.5", "sdk_variant": "variant"}
+                "compiler_id": "Clang", "compiler_version": "23.1.5", "sdk_variant": "variant",
+                "features": ["GameplayPlayableWorld", "PlayableWorldRaster"]}
 
     def test_accepts_the_requested_sdk(self):
         sdk_release.check_identity(self.MANIFEST, commit=COMMIT, platform="macos-arm64", flavor="Release",
@@ -153,24 +154,38 @@ class IdentityTests(unittest.TestCase):
                 sdk_release.check_identity(dict(self.MANIFEST, **{field: value}), commit=COMMIT,
                                            platform="macos-arm64", flavor="Release", llvm="23.1.5")
 
+    def test_only_the_macos_release_sdk_needs_the_world_player(self):
+        without_player = dict(self.MANIFEST, features=["GameplayPlayableWorld"])
+        with self.assertRaisesRegex(sdk_release.ReleaseError, "PlayableWorldRaster"):
+            sdk_release.check_identity(without_player, commit=COMMIT, platform="macos-arm64", flavor="Release",
+                                       llvm="23.1.5")
+        for platform, flavor in (("macos-arm64", "Development"), ("linux-x64", "Release")):
+            manifest = dict(without_player, build_flavor=flavor, target_triple=published_sdk.PLATFORMS[platform][1])
+            with self.subTest(platform=platform, flavor=flavor):
+                sdk_release.check_identity(manifest, commit=COMMIT, platform=platform, flavor=flavor, llvm="23.1.5")
+
 
 class BuildTests(unittest.TestCase):
     def build(self, platform: str, flavor: str) -> list[list[str]]:
         """Run the build recipe against a runner whose install step writes the SDK manifest."""
         preset = published_sdk.preset_for(platform, flavor)
         commands: list[list[str]] = []
+        # The engine registers the player's feature only when its shader worker is configured.
+        features: list[str] = []
         with tempfile.TemporaryDirectory() as temporary:
             engine = Path(temporary) / "engine"
 
             def runner(command, **options):
                 self.assertEqual(options["cwd"], engine)
+                if "-DLUDUS_BUILD_SHADER_WORKER=ON" in command:
+                    features.append("PlayableWorldRaster")
                 if str(command[0]) == "./scripts/install-sdk":
                     manifest = engine / "out/install" / preset / "share/Ludus/LudusSdkManifest.json"
                     manifest.parent.mkdir(parents=True)
                     manifest.write_text(json.dumps({
                         "source_revision": COMMIT, "target_triple": published_sdk.PLATFORMS[platform][1],
                         "build_flavor": flavor, "compiler_id": "Clang", "compiler_version": "23.1.5",
-                        "sdk_variant": "variant"}))
+                        "sdk_variant": "variant", "features": features}))
                 commands.append([str(part) for part in command])
                 return Completed(returncode=0, stdout="", stderr="")
 
@@ -187,6 +202,7 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual([Path(command[0]).name for command in commands],
                                  ["init.sh", "shader-probe", "bootstrap-spirv-cross", "cmake", "install-sdk"])
                 self.assertTrue(any(part.startswith("-DLUDUS_SLANG_COMPILER=") for part in commands[3]))
+                self.assertEqual("-DLUDUS_BUILD_SHADER_WORKER=ON" in commands[3], flavor == "Release")
 
     def test_linux_configures_without_shader_tools(self):
         for flavor in published_sdk.FLAVORS:

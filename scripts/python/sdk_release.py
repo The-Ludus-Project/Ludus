@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from ludus_tools import published_sdk
+from ludus_tools.world_release import SDK_FEATURE as WORLD_PLAYER_FEATURE
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -217,6 +218,11 @@ def command_toolchain(arguments, runner: Runner = run) -> int:
 
 # --- build -------------------------------------------------------------------
 
+def includes_world_player(platform: str, flavor: str) -> bool:
+    """Whether this variant ships the player that ``macos-world-release`` packages copy."""
+    return platform.startswith("macos-") and flavor == "Release"
+
+
 def check_identity(manifest: dict, *, commit: str, platform: str, flavor: str, llvm: str) -> None:
     """Reject an installed SDK whose manifest is not the requested commit, target, flavor and compiler."""
     expected = {"source_revision": commit, "target_triple": published_sdk.PLATFORMS[platform][1],
@@ -226,6 +232,9 @@ def check_identity(manifest: dict, *, commit: str, platform: str, flavor: str, l
             raise ReleaseError(f"installed SDK {field} is {manifest.get(field)!r}; expected {value!r}")
     if not manifest.get("sdk_variant"):
         raise ReleaseError("installed SDK has no sdk_variant")
+    if includes_world_player(platform, flavor) and WORLD_PLAYER_FEATURE not in manifest.get("features", ()):
+        raise ReleaseError(f"the {platform} {flavor} SDK has no {WORLD_PLAYER_FEATURE} feature, so projects could not "
+                           f"package a World with it; build it with LUDUS_BUILD_SHADER_WORKER=ON")
 
 
 def archive_prefix(prefix: Path, archive: Path) -> None:
@@ -266,8 +275,10 @@ def build_flavor(engine: Path, commit: str, platform: str, flavor: str, toolchai
         # With Slang, the renderer also compiles recipes that Metal receives through SPIRV-Cross,
         # which the macOS presets expect under out/shader-tools.
         runner(["./scripts/bootstrap-spirv-cross"], cwd=engine, env=environment)
-        runner([cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={engine}/out/shader-tools/slang/bin/slangc"],
-               cwd=engine, env=environment)
+        # The player is built with the shader worker, which is off by default.
+        player = ["-DLUDUS_BUILD_SHADER_WORKER=ON"] if includes_world_player(platform, flavor) else []
+        runner([cmake, "--preset", preset, f"-DLUDUS_SLANG_COMPILER={engine}/out/shader-tools/slang/bin/slangc",
+                *player], cwd=engine, env=environment)
     runner(["./scripts/install-sdk", preset], cwd=engine, env=environment)
     prefix = engine / "out/install" / preset
     manifest = json.loads((prefix / "share/Ludus/LudusSdkManifest.json").read_text(encoding="utf-8"))
