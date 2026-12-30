@@ -108,6 +108,11 @@ struct ResourceState final
     StaticArray<uint32, MAX_GRAPH_EXECUTORS> Replicas{};
 };
 
+bool RequiresOneOwner(const GraphStorageDescription& resource) noexcept
+{
+    return resource.IsLocal == true || resource.IsHistory == true || resource.Format == GraphStorage::Opaque;
+}
+
 struct Planner final
 {
     const GraphTopology& Graph;
@@ -122,7 +127,7 @@ struct Planner final
         return false;
     }
 
-    bool Assign() noexcept
+    bool ApplyPins() noexcept
     {
         if (Request.DefaultOwner != GRAPH_ABSENT && Request.DefaultOwner >= Plan.Inventory.ExecutorCount)
         {
@@ -191,6 +196,15 @@ struct Planner final
             {
                 return Reject(GraphPlanError::UnknownPin);
             }
+        }
+        return true;
+    }
+
+    bool Assign() noexcept
+    {
+        if (ApplyPins() == false)
+        {
+            return false;
         }
         for (uint32 index = 0; index < Plan.Passes.GetSize(); ++index)
         {
@@ -386,8 +400,7 @@ struct Planner final
         {
             state.Owner = owner;
         }
-        if ((resource.IsLocal == true || resource.IsHistory == true || resource.Format == GraphStorage::Opaque) &&
-            state.Owner != owner)
+        if (RequiresOneOwner(resource) == true && state.Owner != owner)
         {
             return Reject(GraphPlanError::LocalOnly);
         }
@@ -728,13 +741,136 @@ const char* GetGraphPlanRepair(GraphPlanError error) noexcept
         case GraphPlanError::Alias:
             return "Give overlapping or incompatible versions separate storage.";
         case GraphPlanError::Overflow:
-            return "Reduce the resource dimensions, pitches or reservation sizes.";
+            return "Check timing units and reduce excessive dimensions, pitches or reservation sizes.";
         case GraphPlanError::Budget:
             return "Reduce concurrent storage or supply enough owner, heap and staging space.";
         case GraphPlanError::Capacity:
             return "Reduce graph complexity or release memory before retrying.";
     }
     return "Rebuild the graph.";
+}
+
+bool internal::ResolveGraphPlacement(const GraphTopology& topology,
+                                     const GraphEligibility& inventory,
+                                     const GraphScheduleRequest& request,
+                                     GraphPlacementDomain& outDomain,
+                                     GraphPlanFailure& outFailure) noexcept
+{
+    if (IsBounded(topology, inventory, request) == false)
+    {
+        outFailure = { .Error = GraphPlanError::InvalidPlan };
+        return false;
+    }
+    GraphSchedule pinned;
+    pinned.Inventory = inventory;
+    if (pinned.Passes.TryResize(inventory.PassCount) == false)
+    {
+        outFailure = { .Error = GraphPlanError::Capacity };
+        return false;
+    }
+    Planner planner{topology, request, pinned, outFailure, {}};
+    if (planner.ApplyPins() == false)
+    {
+        return false;
+    }
+    // Collapse overlapping name groups and local resources onto their earliest member.
+    GraphAssignments& leaders = outDomain.Leaders;
+    for (uint32 pass = 0; pass < inventory.PassCount; ++pass)
+    {
+        leaders[pass] = pass;
+        const GraphName group = topology.Passes[pass].Group;
+        for (uint32 prior = 0; prior < pass && group.IsEmpty() == false; ++prior)
+        {
+            if (AreNamesEqual(group, topology.Passes[prior].Group) == true)
+            {
+                leaders[pass] = prior;
+                break;
+            }
+        }
+        outDomain.Allowed[pass] = (uint32{1} << inventory.ExecutorCount) - 1;
+    }
+    StaticArray<uint32, MAX_GRAPH_RESOURCES> first{};
+    for (uint32& pass : first)
+    {
+        pass = GRAPH_ABSENT;
+    }
+    for (const GraphVersionUse& use : topology.Uses)
+    {
+        if (use.Pass >= inventory.PassCount || use.Resource >= topology.Resources.GetSize())
+        {
+            outFailure = { .Error = GraphPlanError::InvalidPlan, .Pass = use.Pass, .Resource = use.Resource };
+            return false;
+        }
+        if (RequiresOneOwner(topology.Resources[use.Resource]) == false)
+        {
+            continue;
+        }
+        uint32& member = first[use.Resource];
+        if (member == GRAPH_ABSENT)
+        {
+            member = use.Pass;
+        }
+        const uint32 left = leaders[member];
+        const uint32 right = leaders[use.Pass];
+        if (left != right)
+        {
+            for (usize index = 0; index < inventory.PassCount; ++index)
+            {
+                if (leaders[index] == left || leaders[index] == right)
+                {
+                    leaders[index] = left < right ? left : right;
+                }
+            }
+        }
+    }
+    for (const GraphInputVersion& input : request.Inputs)
+    {
+        if (input.Resource >= topology.Resources.GetSize() || input.Owner >= inventory.ExecutorCount)
+        {
+            outFailure = { .Error = GraphPlanError::MissingInput, .Resource = input.Resource, .Owner = input.Owner };
+            return false;
+        }
+        const uint32 pass = first[input.Resource];
+        if (pass != GRAPH_ABSENT &&
+            (topology.Resources[input.Resource].IsHistory == false || request.Frame.ShouldResetHistory == false))
+        {
+            outDomain.Allowed[leaders[pass]] &= uint32{1} << input.Owner;
+        }
+    }
+    for (uint32 pass = 0; pass < inventory.PassCount; ++pass)
+    {
+        const uint32 pin = pinned.Passes[pass].Owner;
+        uint32& mask = outDomain.Allowed[leaders[pass]];
+        if (pin != GRAPH_ABSENT)
+        {
+            mask &= uint32{1} << pin;
+        }
+        if (mask == 0)
+        {
+            outFailure = { .Error = GraphPlanError::LocalOnly, .Pass = pass, .Owner = pin };
+            return false;
+        }
+        for (uint32 owner = 0; owner < inventory.ExecutorCount; ++owner)
+        {
+            if (inventory.Decisions[pass][owner] != GraphExclusion::None)
+            {
+                mask &= ~(uint32{1} << owner);
+                if (mask == 0)
+                {
+                    outFailure =
+                    {
+                        .Error = GraphPlanError::Excluded,
+                        .Pass = pass,
+                        .Owner = owner,
+                        .Exclusion = inventory.Decisions[pass][owner],
+                    };
+                    return false;
+                }
+            }
+        }
+    }
+    outFailure = {};
+    return true;
 }
 
 bool internal::BuildGraphSchedule(const GraphTopology& topology,

@@ -66,7 +66,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_placement.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
@@ -134,6 +134,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/cpu_graph.hpp
     include/ludus/graphics/renderer/graph_executors.hpp
     include/ludus/graphics/renderer/graph_schedule.hpp
+    include/ludus/graphics/renderer/graph_placement.hpp
     include/ludus/graphics/renderer/graph_transfer.hpp
     include/ludus/graphics/renderer/graph_frame.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
@@ -530,6 +531,7 @@ if(LUDUS_BUILD_TESTS)
     add_executable(ludus_renderer_tests
         tests/graph_executors_tests.cpp
         tests/graph_schedule_tests.cpp
+        tests/graph_placement_tests.cpp
         tests/graph_transfer_tests.cpp
         tests/graph_frame_tests.cpp
         tests/renderer_tests.cpp

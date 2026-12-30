@@ -1242,6 +1242,82 @@ $\sqrt{1-u}/\pi$. Each channel must agree with the CPU formula within
 $2\times10^{-6}$ absolute error. This checks a graph extension and leaves
 the reference path tracers unchanged.
 
+### Resolve proposals by scene role
+
+Use this form in a manifest v2 compute program when the implementation depends
+on the [declared Scene classes](#declare-scene-domains-per-role). For example,
+admit `Opaque` and `Analytic` receivers and give the program this binding.
+
+```json
+{
+  "operation": {
+    "id": "Project",
+    "version": 1,
+    "scene_role": "receiver",
+    "selections": [
+      { "id": "Bounce", "class": "Analytic", "provider": "Cosine" }
+    ]
+  }
+}
+```
+
+Declare `Project` and `Bounce` as exclusive direction proposals. Give
+`Project` a provider with `"requires": [{"id":"Bounce","version":1}]`.
+Inside its header, initialize `PROPOSAL_Bounce child = 0;` and delegate
+both methods to that concrete type. Set `"default": "Uniform"` on the
+`Bounce` operation. This makes the analytic receiver use cosine sampling
+and the opaque receiver use uniform sampling.
+
+In the estimator call `SampleDirectionForAnalytic` and
+`EvaluateDirectionDensityForAnalytic` together. The compiler emits the
+same pair for each class. Unsuffixed calls are available when every
+class binds the same specialization. The estimator supplies the dispatch
+logic. One program ID has one static class map across configurations.
+
+- A provider may narrow its scope with `"domains": {"receiver": ["Opaque"]}`.
+  Requirements inherit the role and class. An explicit selection wins over
+  the operation default. A program-level `provider` selects the root for all
+  classes. With neither choice, exactly one provider must cover the domain.
+  A bad choice fails even if another provider would work.
+- Every binding must support all package profiles. Provider `capabilities`
+  can only name capabilities already supplied by the operation. Even an
+  empty class retains its `compute-storage` requirement. Supply
+  `available_capabilities` to Python `cook_runtime` to check a known device
+  before publishing. Runtime admission still checks the actual device.
+- Each operation admits eight providers and each provider four direct
+  dependencies in a manifest of up to eight operations. Set
+  `budgets.operation_specializations` to limit distinct concrete providers
+  including their dependencies (default and maximum 128). The compiler
+  shares identical bindings across callers and configurations. Changing
+  counts or the camera leaves the bindings alone. Changing a header or
+  child binding changes its parent key. The linked stage cache also
+  includes layouts, compiler inputs and target.
+- On failure follow the shortest reported path from configuration and
+  nested pass through role, class and provider requirements. Repair the
+  named edge or choice and rebuild. A rejected build keeps the published
+  generation. Inspect `operation_inventory` in the build report or verified
+  offline package for caller paths, per-class roots, resource and capability
+  obligations, source revisions, generated wrappers and target kernel keys.
+  The runtime resource names file carries the selected subset.
+
+To reproduce the two nested configurations, build the installed SDK
+consumer in `tests/sdk_consumer/direction_proposals`. Put the SDK's
+`lib/cmake/Ludus/render_graph` and the checkout's `scripts/python` on
+`PYTHONPATH` in that order. Set `LUDUS_RG1_HELPER` to the SDK's
+`lib/cmake/Ludus/shaders`, `LUDUS_RG1_SLANG` to the pinned compiler and
+`LUDUS_RG1_CROSS` to the pinned Metal translator. From the consumer build
+directory use a fresh output path.
+
+```sh
+python -c "from test_render_graph_operation_plan import cook_study; cook_study('study', 'metal')"
+./ludus_sdk_direction_proposals study/Uniform.lurgrt study/Cosine.lurgrt
+```
+
+The consumer also moves the camera, inserts one analytic sphere and removes
+it, checking that all three draws reuse the active generation.
+For Linux Vulkan use `spirv` and set `LUDUS_RG1_VALIDATOR` to the pinned
+validator. Both runs use the raw controls and tolerance above.
+
 ### Bind triangle query providers
 
 A **query slot** names a typed LUSL interface in the build manifest. A
