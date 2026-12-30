@@ -2920,6 +2920,22 @@ without a binding, the open graph draft. A successful GPU build is unnecessary.
 No graph file or device preference changes. The ordinary **Step** and
 **Resume** commands still use the viewport GPU.
 
+Choose **World Graph → Execution** to pause and set session controls for
+**Step on CPU…** and Reference CPU captures. Select single, explicit or
+automatic placement and serial or concurrent scheduling. List `cpu`
+first in **Allowed**. For a GPU export add a catalog entry such as
+`gpu:0`, then enter `Main/output=gpu:0` in **Pins**. Separate multiple
+pins with commas. Prefix a group name with `group:`. Host shaders need
+`cpu`. These settings leave graph and project files unchanged.
+
+**Validate only…** checks the current graph and drawable size without
+advancing the displayed frame. Inspect the last accepted pass owners,
+waits, copy routes and bytes. **Copy plan** exports the assignment and
+target requirements as JSON. Use it as
+[execution.json in the CLI](../architecture/render-graph-authoring.md#run-a-trusted-offscreen-capture)
+or choose **Replay from clipboard** at the same resolution. Validation
+checks the original devices again. Editing any field leaves replay mode.
+
 The inspector shows compilation and pass progress. **Cancel CPU step** keeps
 the prior frame and its raw values. Repeat **Step on CPU…** to advance the
 same graph's history once. A change of graph, World, camera or drawable size
@@ -6878,6 +6894,30 @@ re-tracing the scene or changing random samples.
    with **Properties** hidden. The cubic upscale benchmark in
    [#1436](https://github.com/The-Ludus-Project/Ludus/issues/1436) remains
    separate.
+
+#### Compare an edited graph with the original
+
+**Add graph output** lists outputs of the open graph only
+([#4767](https://github.com/The-Ludus-Project/Ludus/issues/4767)). To measure two
+separate graphs, such as `graphs/Main` and an edited `graphs/MyLighting`, capture
+each one against the same reference:
+
+1. Open the World and set the camera. In Project Explorer, expand the first graph's
+   folder and double-click its `main` graph. Return to the World tab and wait until
+   the line below the viewport shows a new image.
+2. In the viewport toolbar, choose **Reference… → Compare with…**. Keep **RT1
+   reference** as the baseline and **Viewport output** as the only output. Choose
+   **Capture**, then **Save…**.
+3. Open the second graph the same way. Leave the camera, the capture settings and
+   the size of the viewport alone. Opening or closing a panel such as **Error List**
+   resizes the viewport and changes the framing. Capture and save under another name.
+4. Open both `<name>.comparison.json` files in a text editor. Check that `width` and
+   `height` match and that `raster.package` names the graph you meant. Then compare
+   `rootMeanSquareError`: the lower value is closer to the reference.
+
+Repeat one capture to see how much the numbers move by themselves. Keep the saved
+PNGs beside the JSON. **Open saved comparison…** does not open the result of a
+one-output comparison.
 
 #### Reopen a saved graph comparison
 

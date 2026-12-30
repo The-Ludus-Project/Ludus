@@ -282,6 +282,15 @@ def has_field_queries(interface):
     return FIELD_QUERY_PROVIDER in interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
 
 
+def query_provider_classes(providers):
+    return ['Opaque' if name in TRIANGLE_QUERY_PROVIDERS else name for name in providers]
+
+
+def _representations(providers, prefix):
+    flags = ['TRIANGLES' if name in TRIANGLE_QUERY_PROVIDERS else name.upper() for name in providers]
+    return ' | '.join(prefix + flag for flag in flags) or '0u'
+
+
 def query_provider_defines(interface):
     """Macros scene_query.slang reads to link the declared providers; none for the default, keeping wrapper bytes."""
     providers = interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
@@ -294,7 +303,13 @@ def query_provider_defines(interface):
         names.append('ANALYTIC_PROVIDER')
         if providers[0] == ANALYTIC_QUERY_PROVIDER:
             names.append('ANALYTIC_FIRST')
-    return ''.join(f'#define LUDUS_SCENE_QUERY_{name} 1\n' for name in names)
+    defines = ''.join(f'#define LUDUS_SCENE_QUERY_{name} 1\n' for name in names)
+    collections = interface.get('query_collections')
+    if collections and collections['surface']['providers'] != collections['blocker']['providers']:
+        for role in ('surface', 'blocker'):
+            mask = _representations(collections[role]['providers'], 'LUDUS_SCENE_REPRESENTATION_')
+            defines += f'#define LUDUS_SCENE_{role.upper()}_COLLECTION ({mask})\n'
+    return defines
 
 
 def resolve_state(state):
@@ -1176,10 +1191,9 @@ float3 EvaluateGraphRay(uint pixel)
     wrapper = wrapper.replace('MAX_SURFACE_QUERIES', str(interface['surface_queries']))
     wrapper = wrapper.replace('MAX_VISIBILITY_QUERIES', str(interface['visibility_queries']))
     # A kernel always asks for every representation it serves; a scene without analytic surfaces binds an empty list.
-    wrapper = wrapper.replace('LUDUS_GRAPH_REPRESENTATIONS', 'SCENE_REPRESENTATION_TRIANGLES' + (
-        ' | SCENE_REPRESENTATION_ANALYTIC' if has_analytic_queries(interface) else '') + (
-        ' | SCENE_REPRESENTATION_VOXEL' if has_voxel_queries(interface) else '') + (
-        ' | SCENE_REPRESENTATION_FIELD' if has_field_queries(interface) else ''), 1)
+    providers = interface.get('scene_query_providers', DEFAULT_SCENE_QUERY_PROVIDERS)
+    ordered = [name for name in SCENE_QUERY_PROVIDERS if name in providers]
+    wrapper = wrapper.replace('LUDUS_GRAPH_REPRESENTATIONS', _representations(ordered, 'SCENE_REPRESENTATION_'), 1)
     # An absent or zero line budget keeps the zero-initialized maximum and omits the assignment, so
     # packages without line queries keep their wrapper bytes.
     line_queries = interface.get('line_queries', 0)

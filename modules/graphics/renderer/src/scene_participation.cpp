@@ -227,7 +227,8 @@ bool SceneRoleRules::IsRaySceneExcluded(format::SceneClass sceneClass) const noe
         for (const format::SceneRole role :
              {format::SceneRole::Receiver, format::SceneRole::Blocker, format::SceneRole::Surface})
         {
-            if (mIsRayPass[pass] == false || IsRoleUsed(mServices[pass], role) == false)
+            if (mIsRayPass[pass] == false ||
+                (IsRoleUsed(mServices[pass], role) == false && format::HasSceneCollection(mIntent, role) == false))
             {
                 continue;
             }
@@ -277,8 +278,9 @@ SceneParticipationRecord SceneRoleRules::Classify(format::SceneRole role, format
     }
     if (IsExcludedByIntent(mIntent, role, sceneClass) == true)
     {
-        // Ray passes share one scene. They still hit a class that another of their roles keeps.
-        const bool isTraced = tracing != NO_SCENE_PASS && IsRaySceneExcluded(sceneClass) == false;
+        // Legacy shared traversal still hits a class another role keeps. A collection masks it per role.
+        const bool isTraced = tracing != NO_SCENE_PASS && format::HasSceneCollection(mIntent, role) == false &&
+                              IsRaySceneExcluded(sceneClass) == false;
         record.Pass = serving != NO_SCENE_PASS ? serving : isTraced == true ? tracing : NO_SCENE_PASS;
         record.Status =
             record.Pass != NO_SCENE_PASS ? SceneParticipation::Conflicting : SceneParticipation::IntentionallyExcluded;
