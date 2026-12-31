@@ -33,6 +33,8 @@ from .toolchain import PINNED_LLVM_MAJOR
 from .shader_tools import REPAIR_MESSAGE, preparation_steps, project_shader_tools, verify_translator
 
 OWNER = "ludus.dev/project-setup/1"
+# Setup adds the missing rules to a project. Checked-in examples list them all, so setup leaves them unchanged.
+IGNORE_RULES = (b"/CMakeUserPresets.json", b"/.ludus/", b"/.ludus-trash/", b"/assets/.scene-writer.lock", b".DS_Store")
 
 
 def read_object(path: Path) -> dict:
@@ -753,8 +755,7 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
         # Preserve custom rules and line endings byte for byte, even on repeated repair.
         contents = ignore.read_bytes() if ignore.exists() else b""
         lines = contents.splitlines()
-        rules = (b"/CMakeUserPresets.json", b"/.ludus/", b"/.ludus-trash/", b"/assets/.scene-writer.lock", b".DS_Store")
-        missing = [entry for entry in rules if entry not in lines]
+        missing = [entry for entry in IGNORE_RULES if entry not in lines]
         if missing:
             newline = b"\r\n" if b"\r\n" in contents else b"\n"
             with ignore.open("ab") as stream:
