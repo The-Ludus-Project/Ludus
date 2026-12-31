@@ -1,11 +1,13 @@
 // Opening a World must prepare the engine default render graph once. Live Preview then keeps that generation, while an
 // explicit preview, an edited graph and a restarted device still load another one.
+#include "internal/builtin_world.h"
 #include "internal/render_graph_defaults.h"
 #include "internal/render_graph_live_build.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/viewport_device_description.h"
+#include "internal/world_document.h"
 #include "internal/world_workspace.h"
 
 #include "render_graph_helper_fixture.h"
@@ -13,10 +15,12 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/graphics/renderer/renderer.hpp>
 #include <ludus/graphics/rhi/device.h>
+#include <ludus/platform/entropy.h>
 
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QPlainTextEdit>
 #include <QSignalSpy>
@@ -35,7 +39,7 @@ namespace rhi = ludus::graphics::rhi;
 
 constexpr int32 WINDOW_WIDTH = 800;
 constexpr int32 WINDOW_HEIGHT = 600;
-constexpr int32 WAIT_MILLISECONDS = 120'000;
+constexpr int32 WAIT_MILLISECONDS = 60'000;
 /// Longer than the delays of both Live Preview lanes, so a load that one of them starts has started.
 constexpr int32 SETTLE_MILLISECONDS = 1000;
 constexpr QLatin1StringView COLOR_SHADER = "main_shaders/color.lusl"_L1;
@@ -50,6 +54,23 @@ bool HasRasterDevice()
     rhi::Shutdown();
     REQUIRE((started == rhi::DeviceStatus::Ready || failure.Error == rhi::StartupError::AdapterUnavailable) == true);
     return started == rhi::DeviceStatus::Ready;
+}
+
+/// Save a World with one cube. The built-in view, not the render graph, would draw a World without geometry.
+void WriteWorld(const QString& path)
+{
+    QByteArray schema;
+    QString error;
+    REQUIRE(ReadBuiltInWorldAsset("world.schema.json"_L1, schema, error) == true);
+    WorldDocument world;
+    REQUIRE(world.LoadSchema(schema, error) == true);
+    REQUIRE(world.New(error) == true);
+    QString id;
+    REQUIRE(CreateWorldObject(world, ludus::platform::GetSystemEntropySource(), "Cube"_L1, id, error) == true);
+    QFile file(path);
+    REQUIRE(file.open(QIODevice::WriteOnly) == true);
+    const QByteArray bytes = world.Encode();
+    REQUIRE(file.write(bytes) == bytes.size());
 }
 
 /// A World window over a project without a render graph, connected as the main window connects it.
@@ -72,6 +93,8 @@ struct DefaultGraphWorld final
     {
         REQUIRE(Project.isValid() == true);
         const QString root = QDir(Project.path()).canonicalPath();
+        const QString path = QDir(root).filePath("default.world.json"_L1);
+        WriteWorld(path);
         World.UseProjectGraph(Graphs);
         Graphs.SetPreviewSource(&World.GetRenderPreview());
         QObject::connect(&World, &WorldWorkspace::RenderPreviewChanged, &Graphs, [this]() {
@@ -82,7 +105,7 @@ struct DefaultGraphWorld final
         World.SetProject(root, 1);
         World.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
         World.show();
-        REQUIRE(World.Create(QDir(root).filePath("default.world.json"_L1)) == true);
+        REQUIRE(World.Open(path) == true);
         REQUIRE(WaitFor([this]() { return World.CanSave() == true; }) == true);
         World.ResumePreview();
     }
