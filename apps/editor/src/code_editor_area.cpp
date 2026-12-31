@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QJsonArray>
@@ -45,6 +46,58 @@ constexpr const char* STATE_ACTIVE = "active";
 {
     const QFileInfo info(absolutePath);
     return info.fileName();
+}
+
+/// The folders of a file, outermost first.
+[[nodiscard]] QStringList GetFolders(const QString& path)
+{
+    const QString folder = QDir::cleanPath(QFileInfo(path).path());
+    return folder == QStringLiteral(".") ? QStringList() : folder.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+}
+
+/// The fewest folders that tell path apart from others, which are different files with the same name. Folders that
+/// every one of them ends with are left out: "main_shaders" says nothing when each file is in a main_shaders folder.
+/// Empty when path has no folder left to name.
+[[nodiscard]] QString GetDistinguishingFolders(const QString& path, const QStringList& others)
+{
+    QStringList folders = GetFolders(path);
+    QList<QStringList> otherFolders;
+    for (const QString& other : others)
+    {
+        otherFolders.append(GetFolders(other));
+    }
+    const auto isEndShared = [&folders, &otherFolders]() {
+        for (const QStringList& candidate : otherFolders)
+        {
+            if (folders.isEmpty() == true || candidate.isEmpty() == true || candidate.last() != folders.last())
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    while (otherFolders.isEmpty() == false && isEndShared() == true)
+    {
+        folders.removeLast();
+        for (QStringList& candidate : otherFolders)
+        {
+            candidate.removeLast();
+        }
+    }
+    for (qsizetype count = 1; count < folders.size(); ++count)
+    {
+        const QStringList nearest = folders.last(count);
+        bool isUnique = true;
+        for (const QStringList& candidate : otherFolders)
+        {
+            isUnique = isUnique == true && (candidate.size() < count || candidate.last(count) != nearest);
+        }
+        if (isUnique == true)
+        {
+            return nearest.join(QLatin1Char('/'));
+        }
+    }
+    return folders.join(QLatin1Char('/'));
 }
 } // namespace
 
@@ -324,7 +377,7 @@ void CodeEditorArea::addTabToGroup(int32 group, CodeDocumentTab* tab, bool isPre
     });
     const int index = tabs->addTab(tab, titleFor(tab->GetPath()));
     tabs->setCurrentIndex(index);
-    updateTabDecoration(tab);
+    updateSameNamedTabs(tab->GetPath());
 
     connect(tab, &CodeDocumentTab::Edited, this, [this, tab]() {
         mirrorEdit(tab);
@@ -389,6 +442,7 @@ void CodeEditorArea::removeTab(CodeDocumentTab* tab)
         group.Tabs->removeTab(index);
         break;
     }
+    updateSameNamedTabs(tab->GetPath());
     CodeFileDocument* host = mTabHosts.value(tab, nullptr);
     mTabHosts.remove(tab);
     if (tab->GetSessionKey().isEmpty() == false)
@@ -465,6 +519,33 @@ void CodeEditorArea::mirrorEdit(CodeDocumentTab* source)
     }
 }
 
+QString CodeEditorArea::getTabLabel(const CodeDocumentTab& tab) const
+{
+    const QString name = titleFor(tab.GetPath());
+    QStringList others;
+    for (const CodeDocumentTab* other : GetTabs())
+    {
+        if (other->GetPath() != tab.GetPath() && titleFor(other->GetPath()) == name)
+        {
+            others.append(other->GetPath());
+        }
+    }
+    const QString folders = others.isEmpty() == true ? QString() : GetDistinguishingFolders(tab.GetPath(), others);
+    return folders.isEmpty() == true ? name : QStringLiteral("%1 · %2").arg(name, folders);
+}
+
+void CodeEditorArea::updateSameNamedTabs(const QString& path)
+{
+    const QString name = titleFor(path);
+    for (CodeDocumentTab* tab : GetTabs())
+    {
+        if (titleFor(tab->GetPath()) == name)
+        {
+            updateTabDecoration(tab);
+        }
+    }
+}
+
 void CodeEditorArea::updateTabDecoration(CodeDocumentTab* tab)
 {
     for (const Group& group : mGroups)
@@ -474,7 +555,7 @@ void CodeEditorArea::updateTabDecoration(CodeDocumentTab* tab)
         {
             continue;
         }
-        QString title = titleFor(tab->GetPath());
+        QString title = getTabLabel(*tab);
         if (tab->IsDirty() == true)
         {
             title.prepend(QStringLiteral("\u25cf "));
@@ -732,7 +813,7 @@ bool CodeEditorArea::PromptCloseDirtyTab(CodeDocumentTab* tab)
     box.setObjectName(QStringLiteral("codeDirtyCloseDialog"));
     box.setIcon(QMessageBox::Warning);
     box.setWindowTitle(QStringLiteral("Unsaved changes"));
-    box.setText(QStringLiteral("Save changes to %1 before closing?").arg(QFileInfo(tab->GetPath()).fileName()));
+    box.setText(QStringLiteral("Save changes to %1 before closing?").arg(getTabLabel(*tab)));
     box.setStandardButtons(QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
     // Cancel is the safe default: a stray Enter or Escape keeps the draft.
     box.setDefaultButton(QMessageBox::Cancel);
@@ -791,10 +872,11 @@ bool CodeEditorArea::ConfirmDiscardAll()
     {
         return true;
     }
+    // One line per file: a file open in both groups is listed once, and two files with one name are both listed.
     QStringList names;
     for (CodeDocumentTab* tab : dirty)
     {
-        const QString name = QFileInfo(tab->GetPath()).fileName();
+        const QString name = getTabLabel(*tab);
         if (names.contains(name) == false)
         {
             names.append(name);
@@ -822,7 +904,7 @@ bool CodeEditorArea::ConfirmDiscardAll()
             // A mirrored view of a host saved earlier in this loop is clean now.
             if (tab->IsDirty() == true && SaveTab(tab) == false)
             {
-                failed.append(QFileInfo(tab->GetPath()).fileName());
+                failed.append(getTabLabel(*tab));
             }
         }
         if (failed.isEmpty() == false)
@@ -1043,7 +1125,7 @@ void CodeEditorArea::showComparison(CodeDocumentTab* tab)
     QDialog* dialog = new QDialog(this);
     dialog->setObjectName(QStringLiteral("codeCompareDialog"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(tr("Compare %1").arg(titleFor(tab->GetPath())));
+    dialog->setWindowTitle(tr("Compare %1").arg(getTabLabel(*tab)));
     QGridLayout* layout = new QGridLayout(dialog);
     layout->addWidget(new QLabel(tr("Your unsaved changes"), dialog), 0, 0);
     layout->addWidget(new QLabel(tr("On disk"), dialog), 0, 1);

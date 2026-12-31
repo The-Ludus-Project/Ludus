@@ -18,9 +18,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QString>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -276,4 +279,70 @@ TEST_CASE("A deleted file keeps its buffer and explains how to recover it", "[co
     // Save writes the buffer back to the same path.
     REQUIRE(opened.Area.SaveTab(&tab) == true);
     CHECK(ReadBytes(opened.Path) == QByteArray("keep me\n"));
+}
+
+TEST_CASE("Code tabs and save prompts tell apart files that share a name", "[code-editor][tabs]")
+{
+    QTemporaryDir project;
+    REQUIRE(project.isValid() == true);
+    const QDir root(project.path());
+    // The layout of a project with several render graphs: every package has the same shader file names.
+    REQUIRE(root.mkpath(QStringLiteral("graphs/restir_di/main_shaders")) == true);
+    REQUIRE(root.mkpath(QStringLiteral("graphs/restir_gi/main_shaders")) == true);
+    const QString direct =
+        WriteFile(project, QStringLiteral("graphs/restir_di/main_shaders/shade.lusl"), "float direct;\n");
+    const QString indirect =
+        WriteFile(project, QStringLiteral("graphs/restir_gi/main_shaders/shade.lusl"), "float indirect;\n");
+    const QString other = WriteFile(project, QStringLiteral("graphs/restir_gi/main_shaders/trace.lusl"), "float x;\n");
+    CodeEditorArea area;
+    area.SetProjectEpoch(1);
+    const QTabWidget* tabsOrNull = area.findChild<QTabWidget*>(QStringLiteral("codeEditorGroup0"));
+    REQUIRE(tabsOrNull != nullptr);
+    REQUIRE(area.OpenFile(direct, false) == true);
+    REQUIRE(area.OpenFile(other, false) == true);
+    // A name that is open once stays short.
+    CHECK(tabsOrNull->tabText(0).toStdString() == "shade.lusl");
+    REQUIRE(area.OpenFile(indirect, false) == true);
+    CodeDocumentTab* indirectOrNull = area.GetActiveTabOrNull();
+    REQUIRE(indirectOrNull != nullptr);
+    // The folder they share, main_shaders, says nothing about which file is which.
+    CHECK(tabsOrNull->tabText(0).toStdString() == "shade.lusl · restir_di");
+    CHECK(tabsOrNull->tabText(1).toStdString() == "trace.lusl");
+    CHECK(tabsOrNull->tabText(2).toStdString() == "shade.lusl · restir_gi");
+    // The same file in both groups is one file, not two that need telling apart.
+    REQUIRE(area.OpenFileInSecondGroup(other) == true);
+    const QTabWidget* secondOrNull = area.findChild<QTabWidget*>(QStringLiteral("codeEditorGroup1"));
+    REQUIRE(secondOrNull != nullptr);
+    CHECK(secondOrNull->tabText(0).toStdString() == "trace.lusl");
+
+    // Both files have unsaved changes: the prompt before closing the project must name both.
+    for (CodeDocumentTab* tab : area.GetTabs())
+    {
+        if (tab->GetPath() == direct || tab->GetPath() == indirect)
+        {
+            tab->GetEditor().insertPlainText(QStringLiteral("z"));
+            REQUIRE(tab->IsDirty() == true);
+        }
+    }
+    QString question;
+    QString listed;
+    QTimer::singleShot(0, &area, [&area, &question, &listed]() {
+        QMessageBox* boxOrNull = area.findChild<QMessageBox*>(QStringLiteral("codeDiscardAllDialog"));
+        if (boxOrNull != nullptr)
+        {
+            question = boxOrNull->text();
+            listed = boxOrNull->informativeText();
+            QAbstractButton* cancelOrNull = boxOrNull->button(QMessageBox::Cancel);
+            REQUIRE(cancelOrNull != nullptr);
+            cancelOrNull->click();
+        }
+    });
+    CHECK(area.ConfirmDiscardAll() == false);
+    CHECK(question.toStdString() == "Save changes to 2 code buffer(s) before continuing?");
+    CHECK(listed.toStdString() == "shade.lusl · restir_di\nshade.lusl · restir_gi");
+
+    // Closing one of them leaves a name that is open once again.
+    REQUIRE(area.SaveTab(indirectOrNull) == true);
+    REQUIRE(area.PromptCloseDirtyTab(indirectOrNull) == true);
+    CHECK(tabsOrNull->tabText(0).toStdString() == "● shade.lusl");
 }

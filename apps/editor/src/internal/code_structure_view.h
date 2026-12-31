@@ -109,6 +109,8 @@ private:
     void foldSelection();
     void showOutline();
     void showBreadcrumbs();
+    /// Shorten the breadcrumb to the width the header has now; its tooltip keeps the whole path.
+    void fitBreadcrumbs();
     void goToPosition(foundation::int32 position);
     void expandSelection();
     void shrinkSelection();
