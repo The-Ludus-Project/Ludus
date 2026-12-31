@@ -31,7 +31,9 @@ using foundation::int32;
 constexpr foundation::uint32 TEST_WIDTH = 1640;
 constexpr foundation::uint32 TEST_HEIGHT = 1180;
 constexpr foundation::float32 TEST_FOV = 0.85F;
-constexpr int32 JOB_WAIT_MILLISECONDS = 10000;
+// Longer than the 15 s that a cancelled job gives its process. Windows has no request that stops a console process, so
+// there each cancellation lasts until the job kills the process.
+constexpr int32 JOB_WAIT_MILLISECONDS = 25000;
 constexpr int32 CANCEL_DELAY_MILLISECONDS = 150;
 
 bool WriteTextFile(const QString& path, const QByteArray& content)
