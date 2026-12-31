@@ -29,6 +29,8 @@ class RenderGraphTimingLookupTests(unittest.TestCase):
             common = {"ts": 15, "pid": 2, "tid": 1}
             events.append({**common, "ph": "C", "name": f"GPU/Pass/{name} [{scope}:0:Raster]/DurationNanoseconds",
                            "args": {"value": duration}})
+            events.append({**common, "ph": "C", "name": f"GPU/Pass/{name} [{scope}:0:Raster]/PassingSamples",
+                           "args": {"value": 999}})
             events.append({**common, "ph": "i", "name": "GPU sample identity", "args": identity})
             csv_rows.append(f"scope,4,{scope},0,{count},{name},{duration}")
         with tempfile.TemporaryDirectory() as directory:
@@ -46,6 +48,7 @@ class RenderGraphTimingLookupTests(unittest.TestCase):
                     measured = [row for row in report["scopes"] if row["frame"] == 4]
                     self.assertEqual([row["operations"] for row in measured], [[LEFT], [RIGHT], [LEADING, FOLLOWING]])
                     self.assertEqual(measured[-1]["status"], "group_only")
+                    self.assertEqual([row["gpu_duration_nanoseconds"] for row in measured], [10, 11, 12])
                     # Frame 6 resolves its plan but recorded no sample: each planned scope stays unmeasured.
                     skipped = [row for row in report["scopes"] if row["frame"] == 6]
                     self.assertEqual([row["scope_identity"] for row in skipped], [1, 2, 3])
@@ -135,6 +138,20 @@ class RenderGraphTimingLookupTests(unittest.TestCase):
         reverse = lookup.build_report("recording", frames, samples, None, dropped, plans, 30, 31, RIGHT)
         row, = reverse["scopes"]
         self.assertEqual((row["frame"], row["status"], row["duration"]), (30, "timing_unavailable", "not_observed"))
+
+    def test_one_package_can_merge_for_one_submission_only(self):
+        frames = lookup.EditorFrames()
+        frames.update({(1, 1): REVISION, (1, 2): REVISION})
+        frames.groups[(1, 2)] = [[1, 2]]
+        samples = [((1, 1), 2, 0, 1, RIGHT, 7), ((1, 2), 1, 0, 2, LEFT, 20)]
+        plan = {1: [LEFT], 2: [RIGHT]}
+        report = lookup.build_report("same", frames, samples, None, {}, {REVISION: plan}, 1, 2, RIGHT)
+        self.assertEqual([(row["operations"], row["status"], row["gpu_duration_nanoseconds"])
+                          for row in report["scopes"]], [([RIGHT], "measured", 7), ([LEFT, RIGHT], "group_only", 20)])
+        self.assertEqual(plan, {1: [LEFT], 2: [RIGHT]})
+        frames.groups[(1, 2)] = [[1, 1]]
+        with self.assertRaisesRegex(ValueError, "physical group"):
+            lookup.build_report("same", frames, samples, None, {}, {REVISION: plan}, 1, 2, None)
 
     def test_sdk_frame_rows_report_dropped_passes(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -39,6 +39,8 @@ struct HumanRecipe final
     QString Hairline;
     /// Choices in HumanHairRegion order.
     foundation::StaticArray<HumanHairPick, content::procedural::HUMAN_HAIR_REGION_COUNT> Hair{};
+    /// Which hair reroll the recipe is at. Together with the entity it is the seed of the next one.
+    foundation::int32 HairReroll = 0;
 };
 
 /// Read a component; absent members read as their schema defaults.
@@ -111,6 +113,30 @@ struct HumanHairProposal final
 ProposeHumanHairline(const HumanHairLibrary& library, const HumanRecipe& current, const QString& hairline);
 /// Explain the first problem of a stored recipe, such as a style that changed since it was chosen, and its repairs.
 [[nodiscard]] HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanRecipe& recipe);
+
+/// Draw a new style and dye for every region that has a style and no lock, as the next reroll of this person. The same
+/// person, recipe and library always give the same result. Unlocked regions share one dye, that of a locked region
+/// where there is one, so that brows match kept hair. Bare regions stay bare. The result differs from the current
+/// choices and passes HumanHairLibrary::Check; where no such recipe exists, Problem says so and Recipe is the current
+/// one.
+/// @param person Stable identity of the human, such as its entity key.
+[[nodiscard]] HumanHairProposal
+RerollHumanHair(const HumanHairLibrary& library, const HumanRecipe& current, const QString& person);
+
+/// What the picture of a style shows.
+struct HumanPictureRecipe final
+{
+    /// The person with the style, without locks. Equal pictures have equal recipes.
+    HumanRecipe Recipe;
+    /// What had to differ from the person's choices to show the style, such as `Shown without Bob.`; usually empty.
+    QString Note;
+};
+/// The recipe a style's picture is cooked from: the current person with the style in its own dye. Parts and a hairline
+/// the style cannot be worn with give way in the picture only, so that a blocked style can still be seen.
+[[nodiscard]] HumanPictureRecipe MakeHumanPictureRecipe(const HumanHairLibrary& library,
+                                                        const HumanRecipe& current,
+                                                        content::procedural::HumanHairRegion region,
+                                                        const QString& style);
 
 /// Recipe files of one kind in a human's folder, such as `faces/a.json` for `faces`, in name order.
 [[nodiscard]] QStringList ListHumanFiles(const QString& projectRoot, const QString& folder, const QString& kind);

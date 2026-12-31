@@ -212,6 +212,9 @@ struct RenderGraphPrograms final
     rhi::RasterShaderDescription DeferredLightingVertex{};
     /// Clustered lighting resolve; reads the G-buffer and writes linear color plus scene depth.
     rhi::RasterShaderDescription DeferredLightingFragment{};
+    /// The same lighting callback with Atmosphere tables and an extended view. Empty for legacy packages,
+    /// which keep the renderer's built-in Atmosphere resolve until the graph is rebuilt.
+    rhi::RasterShaderDescription DeferredAtmosphereLightingFragment{};
     /// Optional prepass depth transfer into the G-buffer's private depth owner.
     rhi::RasterShaderDescription DeferredDepthCopyFragment{};
     /// Enable the opaque three-target deferred profile; requires the complete clustered material ABI.
@@ -1108,8 +1111,8 @@ enum class RenderGraphExecution : foundation::uint8
     /// profiles, of flat ColorAndDepth-family raster passes and bilinear upscales on offscreen RGBA8
     /// allocations. A raster pass shares one allocation between its color and depth and either clears or loads
     /// both; an upscale samples an earlier pass's allocation into a distinct one. Views must hold only flat
-    /// opaque packets without uniform values. Every logical pass stays its own physical RHI raster pass: this is
-    /// the serial control of MergedOrderedGraph.
+    /// opaque packets without uniform values. Every retained logical pass stays its own physical RHI raster pass: this
+    /// is the serial control of MergedOrderedGraph.
     OrderedGraph,
     /// RG4b candidate: the OrderedGraph lowering, compiled with rhi::GraphCompileOptions::MergeRasterPasses so
     /// that a raster pass loading the color and depth its immediate predecessor stored on the same allocation
@@ -1714,6 +1717,11 @@ public:
     /// InvalidState when uninitialized, not Ready, in a frame or awaiting ConfirmSubmission. Failure leaves the
     /// graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetExecution(RenderGraphExecution execution) noexcept;
+    /// Select whether to skip empty raster operations whose complete output is unchanged. Enabled by default.
+    /// Changing this between frames discards an unsubmitted ordered plan. It preserves shaders, exports and history.
+    /// @param shouldPrune False records the unpruned control for comparison in any execution mode.
+    /// @return Ready when set, InvalidState before initialization or while recording.
+    [[nodiscard]] rhi::RasterStatus SetEmptyPassPruning(bool shouldPrune) noexcept;
     /// Copy the lowering of the latest ordered-graph PrepareEncoding; a default report before any attempt.
     [[nodiscard]] RenderGraphExecutionReport GetExecutionReport() const noexcept;
     /// Ray samples submitted for every pixel of the drawable scene: whole frames, or complete rounds of bands

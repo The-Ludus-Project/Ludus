@@ -349,7 +349,7 @@ def validate_manifest(value, *, check_ray_targets=True):
     return _validate_manifest(value, check_ray_targets)[:4]
 
 
-def _validate_manifest(value, check_ray_targets):
+def _validate_manifest(value, check_ray_targets, *, operation_program=None):
     keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest',
          ('settings', query_slots.FIELD, operations.FIELD))
     from . import render_graph_settings
@@ -479,7 +479,9 @@ def _validate_manifest(value, check_ray_targets):
             used.add(binding['id']); slots.add(binding['slot'])
             require(type(binding['schema']) is str and binding['schema'] in schemas and schemas[binding['schema']]['role'] == 'Uniform', 'Schema', program['id'], 'binding requires uniform schema')
         programs[program['id']] = program
-    bindings, collection_declarations = operations.validate(value, programs, sys.modules[__name__])
+    # The library inspects one candidate binding at a time. Builds always validate every program.
+    targets = programs if operation_program is None else {operation_program: programs[operation_program]}
+    bindings, collection_declarations = operations.validate(value, targets, sys.modules[__name__])
     techniques = {}
     bounded_list(value['techniques'], 8, 'techniques')
     for technique in value['techniques']:
@@ -1739,6 +1741,17 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     return snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, ray_profiles
 
 
+def _program_source_map(program, authored):
+    """Keep the compiled source and a verified path back through LUSL lowering and renderer wrappers."""
+    result = {'source': program['source'], 'function': program['function'],
+              'input_schema': program['input'], 'output_schema': program['output']}
+    if authored and authored['source'] == program['source']:
+        path = authored.get('language_source', authored['source'])
+        if path != program['source'] or authored['function'] != program['function']:
+            result['authored'] = {'source': path, 'function': authored['function']}
+    return result
+
+
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
                   ray_path_capture=False, capture_profile=False, luslc=None, lusl_style=None, dxc=None,
                   trace_shader_stages=False, bounds_checks=False, saved_buffer_layouts=(), shader_debug=False,
@@ -2086,8 +2099,7 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             payload['provenance'] = {p: digest(data) for p, data in sorted(snapshot.files.items())}
             payload['tools'] = tool_hashes
             payload['source_map'] = {'build_manifest': manifest_label, 'root_graph': library.label(graph_path),
-                                     'programs': {pid: {'source': p['source'], 'function': p['function'],
-                                                        'input_schema': p['input'], 'output_schema': p['output']}
+                                     'programs': {pid: _program_source_map(p, authored_programs_by_identity.get(pid))
                                                   for pid, p in sorted(programs.items())}}
             interface = techniques.get(ray.TECHNIQUE, {}).get('scene_interface', {})
             if collections.FIELD in interface:

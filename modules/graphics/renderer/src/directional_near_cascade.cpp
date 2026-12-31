@@ -127,7 +127,15 @@ bool TryFitDirectionalNearCascade(const ShadowRegion& whole,
     outNear.WorldToClip = math::Transpose(nearRows);
     outNear.Interior = GetTile(slot);
     constexpr float32 DEPTH_CODE_MAXIMUM = 65535;
-    outNear.Bias = 2 / DEPTH_CODE_MAXIMUM;
+    // A clipped caster and the receiver rebuilt from camera depth can disagree even at a texel centre.
+    // The slope rounding allowance vanishes there. A five-code offset reproduces Light Court's low-Sun
+    // stripes (#4771). Cover that offset and depth packing, but bound the extra separation in metres
+    // for long caster columns so contact shadows do not retreat as the depth interval grows.
+    constexpr float32 PACKING_CODES = 2;
+    constexpr float32 EXTRA_CODES = 4;
+    constexpr float32 MAX_EXTRA_TEXELS = 0.125F;
+    outNear.Bias = PACKING_CODES / DEPTH_CODE_MAXIMUM +
+                   math::Min(EXTRA_CODES / DEPTH_CODE_MAXIMUM, MAX_EXTRA_TEXELS * METRES_PER_TEXEL * inverseDepth);
     return true;
 }
 bool HasDirectionalNearSpace(BorrowedView<const MeshLightShadowCaster> casters, uint32 lightCount) noexcept

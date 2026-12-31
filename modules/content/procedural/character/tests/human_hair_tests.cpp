@@ -403,6 +403,22 @@ TEST_CASE_METHOD(GeneratedHair,
     }
 }
 
+TEST_CASE_METHOD(GeneratedHair, "A full beard fits every committed face with the lips closed", "[hair]")
+{
+    // At the corner of the mouth, the closed lips are two sheets that touch in an edge. The normals of one sheet alone
+    // put the end of a card there under the skin, although it stands 7.5 mm off it.
+    const Bytes authored = LoadHairstyle("cropped-beard");
+    const Bytes recipe = Replace(View(authored), "short-beard", "full-beard");
+    for (std::string_view face : {"faces/neutral.json", "faces/a.json", "faces/b.json", "faces/asymmetric.json"})
+    {
+        INFO(face);
+        UseFace(face);
+        REQUIRE(Run(View(recipe)) == GenerationStatus::Success);
+        CHECK(Hair.Regions[FACIAL_HAIR].Style.View() == "full-beard");
+        CheckClearance(ReadMeshes(), PoseSkin("poses/neutral.json"), Hair);
+    }
+}
+
 TEST_CASE_METHOD(GeneratedHair, "Lashes follow a blink, a beard follows the jaw and scalp hair stays put", "[hair]")
 {
     const Bytes recipe = LoadHairstyle("cropped-beard");

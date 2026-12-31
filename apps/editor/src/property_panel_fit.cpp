@@ -242,7 +242,10 @@ void FitPropertiesToWidth(QWidget& inoutPanel)
     QSet<const QWidget*> rowLabels;
     for (QFormLayout* form : inoutPanel.findChildren<QFormLayout*>())
     {
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        if (form->property("isGraphPropertiesGrid").toBool() == false)
+        {
+            form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        }
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         for (int32 row = 0; row < form->rowCount(); ++row)
         {

@@ -1513,7 +1513,7 @@ ColourSwatch::ColourSwatch(QLineEdit& inoutRed, QLineEdit& inoutGreen, QLineEdit
     {
         connect(field, &QLineEdit::textChanged, this, qOverload<>(&QWidget::update));
     }
-    connect(this, &QPushButton::clicked, this, &ColourSwatch::chooseColour);
+    connect(this, &QPushButton::clicked, this, [this]() { OpenPicker(); });
 }
 
 QSize ColourSwatch::sizeHint() const
@@ -1575,7 +1575,10 @@ void ColourSwatch::writeFieldTexts(const QStringList& texts)
 // judged where it will be used. World Properties keeps the full picker and adopts only the preview in place. Thanks to
 // Design Spells, "Colorless color picker in Arc", Spell 018, 0.5 to 4.2 s:
 // https://designspells.com/spells/colorless-color-picker-in-arc
-void ColourSwatch::chooseColour()
+// The same colour reads differently beside different neighbours, so the picker's own preview cannot settle it. Thanks
+// to Rune Madsen, "A Short History of Color Theory", Programming Design Systems, on Josef Albers' colour studies:
+// https://programmingdesignsystems.com/color/a-short-history-of-color-theory/index.html
+void ColourSwatch::OpenPicker(const QString& title)
 {
     mHasPreviewedPick = false;
     mHasAcceptedPick = false;
@@ -1584,6 +1587,10 @@ void ColourSwatch::chooseColour()
     const QStringList original = getFieldTexts();
     QColorDialog* picker = new QColorDialog(initial.isValid() == true ? initial : QColor(Qt::white), this);
     picker->setObjectName(QStringLiteral("inspectorColourPicker"));
+    if (title.isEmpty() == false)
+    {
+        picker->setWindowTitle(title);
+    }
     picker->setAttribute(Qt::WA_DeleteOnClose);
     // The picker holds fewer digits than the fields, so its opening colour means the original text, not a rounded copy.
     const auto preview = [this, initial, original](const QColor& display) {

@@ -1106,6 +1106,30 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     {
         REQUIRE(window.grab().save(capture + QStringLiteral("-raster.png")) == true);
     }
+    // Drive the viewport menu. The selection can change before the image and its caption arrive.
+    using ludus::graphics::renderer::DeferredLightingSource;
+    QComboBox* targetsOrNull = viewport->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
+    REQUIRE(targetsOrNull != nullptr);
+    const int32 finalIndex = targetsOrNull->currentIndex();
+    const int32 directIndex = targetsOrNull->findText(QStringLiteral("Lighting: Direct lights"));
+    REQUIRE(finalIndex >= 0);
+    REQUIRE(directIndex >= 0);
+    targetsOrNull->setCurrentIndex(directIndex);
+    waitFor([&]() {
+        return previewOrNull->GetPublishedOrigin().LightingSource == DeferredLightingSource::LightingView &&
+               caption->text().contains(QStringLiteral("Lighting view hides graph lighting. Choose Final")) == true;
+    });
+    CHECK(caption->text().contains(QStringLiteral("Presented")) == false);
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture + QStringLiteral("-lighting-view.png")) == true);
+    }
+    targetsOrNull->setCurrentIndex(finalIndex);
+    waitFor([&]() {
+        return previewOrNull->GetPublishedOrigin().LightingSource == DeferredLightingSource::Package &&
+               caption->text().contains(QStringLiteral("Presented")) == true;
+    });
+    CHECK(caption->text().contains(QStringLiteral("Lighting view hides graph lighting")) == false);
     const ludus::foundation::uint64 generation = previewOrNull->GetPresentedGeneration();
     const ludus::foundation::uint64 revision = previewOrNull->GetPresentedRevision();
     const QString shown = QStringLiteral("Showing G%1 ·").arg(generation);
@@ -1211,11 +1235,11 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
         retained.show();
         GraphFrameOrigin frame = previewOrNull->GetPublishedOrigin();
         REQUIRE(frame.Generation != 0);
-        using ludus::graphics::renderer::DeferredLightingSource;
         frame.LightingSource = DeferredLightingSource::Atmosphere;
         retained.SetPresentedFrame(frame);
-        REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Disable the Atmosphere")); }) ==
-                true);
+        REQUIRE(QTest::qWaitFor([&]() {
+                    return retained.text().contains(QStringLiteral("Rebuild the graph to see lighting edits"));
+                }) == true);
         CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
         CHECK(retained.text().contains(QStringLiteral(" · Main / ")) == true);
         CHECK(retained.toolTip().contains(QStringLiteral("graphs/Main/main.lurender.json")) == true);
@@ -1645,7 +1669,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         }
     }
     REQUIRE(deleteActionOrNull != nullptr);
-    bool hasSaveAndMove = false;
+    bool hasSaveAndRemove = false;
     // A failed move reports in a second dialog. Close it and report its text instead of waiting for the timeout.
     QString followUp;
     QTimer followUpTimer;
@@ -1658,15 +1682,15 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
             dialogOrNull->reject();
         }
     });
-    QTimer::singleShot(0, &window, [&hasSaveAndMove, &followUpTimer]() {
+    QTimer::singleShot(0, &window, [&hasSaveAndRemove, &followUpTimer]() {
         QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (dialogOrNull != nullptr)
         {
             for (QAbstractButton* button : dialogOrNull->buttons())
             {
-                if (button->text() == QStringLiteral("Save and Move to Trash"))
+                if (button->text() == QStringLiteral("Save and Remove"))
                 {
-                    hasSaveAndMove = true;
+                    hasSaveAndRemove = true;
                     followUpTimer.start(0);
                     button->click();
                     return;
@@ -1686,7 +1710,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         deleteActionOrNull->trigger();
     }
     followUpTimer.stop();
-    REQUIRE(hasSaveAndMove == true);
+    REQUIRE(hasSaveAndRemove == true);
     CHECK(followUp.isEmpty() == true);
     CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
     CHECK(QFileInfo::exists(graph) == false);
@@ -1703,6 +1727,34 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     CHECK(ReadBytes(recovery.filePath(PACKAGE_GRAPH)) == draft);
     CHECK(recovery.exists(QStringLiteral("renderer/main_shaders/geometry.slang")) == shouldRemoveFolder);
     CHECK(ReadBytes(recovery.filePath(QStringLiteral("renderer/rasterize.lurender.json"))) == savedSubgraph);
+
+    bool hasPreview = false;
+    QTimer::singleShot(0, &window, [&hasPreview, &followUpTimer]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QListWidget* filesOrNull = dialogOrNull->findChild<QListWidget*>(QStringLiteral("projectRemovalFiles"));
+        QPushButton* restoreOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("restoreProjectFiles"));
+        if (filesOrNull == nullptr || restoreOrNull == nullptr || restoreOrNull->isEnabled() == false)
+        {
+            dialogOrNull->close();
+            return;
+        }
+        hasPreview = filesOrNull->findItems(PACKAGE_GRAPH, Qt::MatchExactly).size() == 1;
+        followUpTimer.start(0);
+        restoreOrNull->click();
+    });
+    Q_EMIT explorer->ActionRequested(ProjectItemAction::Restore, ProjectItemKind::Folder, {});
+    followUpTimer.stop();
+    REQUIRE(hasPreview == true);
+    CHECK(followUp.isEmpty() == true);
+    CHECK(ReadBytes(graph) == draft);
+    CHECK(ReadBytes(subgraph) == savedSubgraph);
+    CHECK(QFileInfo::exists(shader) == true);
+    CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).size() == 2);
+    CHECK(recovery.exists() == false);
 }
 
 TEST_CASE("Project Explorer opens documents and Error List navigates to graph nodes and lines",

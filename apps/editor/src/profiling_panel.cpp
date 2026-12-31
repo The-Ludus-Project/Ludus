@@ -1,6 +1,7 @@
 #include "internal/profiling_panel.h"
 #include "design_tokens.h"
 #include "internal/flow_layout.h"
+#include "internal/gpu_recording_dialog.h"
 #include "internal/panel_layout.h"
 
 #include <algorithm>
@@ -108,7 +109,26 @@ ProfilingPanel::ProfilingPanel(RenderPreview* preview, QAction* recordAction, QW
     buttons->addWidget(mRetry);
     buttons->addWidget(mDiscard);
     buttons->addWidget(mReveal);
+    QPushButton* inspect = new QPushButton(QStringLiteral("Inspect GPU costs…"), recording);
+    inspect->setObjectName(QStringLiteral("inspectGpuCosts"));
+    inspect->setToolTip(QStringLiteral("Pin the last saved trace or open a previous Editor recording."));
+    buttons->addWidget(inspect);
     buttons->addWidget(viewer);
+    connect(inspect, &QPushButton::clicked, this, [this]() {
+        GpuRecordingDialog* dialog = new GpuRecordingDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog->GetCaptureButton(), &QPushButton::clicked, this, [this, dialog]() {
+            dialog->showMinimized();
+            window()->activateWindow();
+            mCapturePanel->FocusTarget();
+        });
+        const QString last = mController.GetLastPath();
+        if (last.isEmpty() == false)
+        {
+            dialog->Load(last);
+        }
+        dialog->show();
+    });
     layout->addLayout(buttons);
     WrappingLabel* explanation =
         new WrappingLabel(QStringLiteral("CPU: editor process scopes. GPU: scene viewport device duration, or the "

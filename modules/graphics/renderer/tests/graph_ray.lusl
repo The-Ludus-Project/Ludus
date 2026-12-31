@@ -1,0 +1,12 @@
+// Exact transverse term of the squared distance. The join adds the common axial term in binary64.
+StructuredBuffer<uint32> aperture;
+RWStructuredBuffer<uint32> squaredDistance;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 threadId : DispatchThreadId)
+{
+    uint32 x = threadId.x;
+    uint32 source = aperture[x];
+    uint32 offset = x < source ? source - x : x - source;
+    squaredDistance[x] = offset * offset;
+}

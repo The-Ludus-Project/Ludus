@@ -540,6 +540,10 @@ void MainWindow::BuildUi()
         }
     });
     Scripts_ = new ScriptWorkspace(Controller_, mDocuments);
+    Scripts_->EnableScriptCreation();
+    connect(Scripts_, &ScriptWorkspace::NewScriptRequested, this, [this]() {
+        changeProjectItem(ProjectItemAction::Create, ProjectItemKind::Scripts, {});
+    });
     Renderer_ = new RendererWorkspace(Controller_->Tooling(), mDocuments);
     mCodeArea = new CodeEditorArea(mDocuments);
     mCodeArea->setObjectName(QStringLiteral("codeEditorArea"));

@@ -435,12 +435,14 @@ class RenderGraphTests(unittest.TestCase):
         value = dict(version=2, id='Main', default='Default', configurations=[dict(
             id='Default', inputs=[], outputs=[], nodes=[
                 dict(id=identity, kind='Subgraph', asset='choice.lurender.json', configuration='Default')
-                for identity in ('first', 'second')] + [dict(id='out_'+identity, kind='Export', type='ColorTexture')
+                for identity in ('first', 'second', 'unused')] + [dict(id='out_'+identity, kind='Export', type='ColorTexture')
                 for identity in ('a', 'b')], edges=[dict(**{'from': 'first.a', 'to': 'out_a.texture'}),
                                                  dict(**{'from': 'second.b', 'to': 'out_b.texture'})])])
         self.write(value)
         plan = graph.compile_graph(self.path)
         contexts = {item['instance']: item for item in plan['activity']}
+        self.assertEqual(contexts['Main']['omitted_passes'], ['unused'])
+        self.assertNotIn('Main/unused', contexts)
         self.assertEqual(contexts['Main/first']['retained'], ['a'])
         self.assertEqual(contexts['Main/second']['retained'], ['b'])
         self.assertEqual(contexts['Main/first']['source'], contexts['Main/second']['source'])
