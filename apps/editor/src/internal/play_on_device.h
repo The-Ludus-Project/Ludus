@@ -277,6 +277,7 @@ private:
     PlayOnDeviceSettings mSettings;
     PlayOnDevicePreparedResult mPrepared;
     PlayOnDeviceEvent mLastDeployEvent;
+    QString mActiveDeployStage;
     QString mListPythonPath;
     QString mListToolingRoot;
     QString mListScriptOverride;
@@ -287,6 +288,8 @@ private:
     QByteArray mStandardError;
     QStringList mLogLines;
     bool mIsCancelled = false;
+    bool mHasInstallStarted = false;
+    bool mDidForceKill = false;
     bool mHasPreviousPackage = false;
     QProcess* mProcessOrNull = nullptr;
     QTimer* mKillTimerOrNull = nullptr;

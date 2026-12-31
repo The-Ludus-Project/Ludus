@@ -198,6 +198,15 @@ if mode == "unknown":
     }), flush=True)
     sys.exit(5)
 
+if mode == "install-interrupt":
+    import signal, time
+    def stop_without_result(signum, frame):
+        sys.exit(130)
+    signal.signal(signal.SIGTERM, stop_without_result)
+    print(json.dumps({"event": "stage", "stage": "install", "status": "started", "message": "installing"}), flush=True)
+    time.sleep(30)
+    sys.exit(130)
+
 print(json.dumps({"event": "stage", "stage": "demo", "status": "passed", "message": "verified"}), flush=True)
 print(json.dumps({"event": "stage", "stage": "first-frame", "status": "passed", "message": "presented"}), flush=True)
 print(json.dumps({
@@ -489,6 +498,30 @@ TEST_CASE("Play on Device job runs prepare then deploy and handles failures, unk
         CHECK(outcome.Status == PlayOnDeviceStatus::Cancelled);
         CHECK(QDir(fixture.OutputDirectory).entryList({QStringLiteral(".request-*")}, QDir::Dirs).isEmpty() == true);
         qunsetenv("LUDUS_TEST_PREPARE_MODE");
+    }
+
+    // 6. Cancellation after install starts without a final result preserves InstallUnknown and stage.
+    {
+        qputenv("LUDUS_TEST_DEPLOY_MODE", "install-interrupt");
+        PlayOnDeviceJob job;
+        PlayOnDeviceOutcome outcome;
+        const QMetaObject::Connection cancelOnInstall = QObject::connect(
+            &job,
+            &PlayOnDeviceJob::StageChanged,
+            &job,
+            [&job](PlayOnDeviceStage stage, const QString&, const QString& detail) {
+                if (stage == PlayOnDeviceStage::Deploying && detail.contains(QStringLiteral("install:")) == true)
+                {
+                    job.Cancel();
+                }
+            });
+        REQUIRE(job.StartDeploy(fixture.Snapshot, fixture.World, fixture.Settings) == true);
+        REQUIRE(WaitForOutcome(job, outcome) == true);
+        QObject::disconnect(cancelOnInstall);
+        CHECK(outcome.Status == PlayOnDeviceStatus::InstallUnknown);
+        CHECK(outcome.Stage == QStringLiteral("install"));
+        CHECK(outcome.CanReinstallPrevious == true);
+        qunsetenv("LUDUS_TEST_DEPLOY_MODE");
     }
     qunsetenv("LUDUS_TEST_ARGS_LOG");
 }

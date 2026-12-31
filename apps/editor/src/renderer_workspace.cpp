@@ -7075,8 +7075,9 @@ DeviceDemoGraphState RendererWorkspace::GetDeviceDemoGraphState() const
         state.IsPreviewFallback =
             expectedRuntime.isEmpty() == false && activeRuntime.isEmpty() == false &&
             QFileInfo(activeRuntime).canonicalFilePath() != QFileInfo(expectedRuntime).canonicalFilePath();
-        state.IsPreviewCurrent = source.InputIdentity.isEmpty() == false &&
-                                 source.InputIdentity == getBuildIdentity(RenderGraphSource::Draft) &&
+        const QByteArray draftIdentity =
+            ComputeRenderGraphBuildIdentity(mDocument, state.Configuration, RenderGraphSource::Draft);
+        state.IsPreviewCurrent = source.InputIdentity.isEmpty() == false && source.InputIdentity == draftIdentity &&
                                  state.IsPreviewFallback == false;
         if (state.IsPreviewFallback == false && expectedRuntime.isEmpty() == false)
         {

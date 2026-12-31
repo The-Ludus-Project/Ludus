@@ -21,8 +21,6 @@
 #    include <QTimer>
 #endif
 
-#include <algorithm>
-
 namespace ludus::editor
 {
 namespace
@@ -33,10 +31,19 @@ using foundation::int32;
 constexpr int32 SHORT_DIGEST_CHARACTERS = 12;
 constexpr int32 SETTING_FLOAT_PRECISION = 6;
 #if !defined(Q_OS_WASM)
-constexpr int32 CANCEL_KILL_GRACE_MILLISECONDS = 3000;
+// Exceeds mobile_deploy.py's TERMINATE_GRACE_SECONDS (5 s) so the orchestrator can stop its child and report
+// whether the device install became uncertain before a forced kill is used as a last resort.
+constexpr int32 CANCEL_KILL_GRACE_MILLISECONDS = 10000;
+constexpr int32 CANCEL_INSTALL_KILL_GRACE_MILLISECONDS = 15000;
 constexpr int32 DESTRUCTOR_WAIT_MILLISECONDS = 1000;
 constexpr int32 MAX_ERROR_TAIL_BYTES = 2048;
 constexpr int32 MAX_LOG_LINES = 64;
+
+bool IsDeviceMutationStage(const QString& stage)
+{
+    return stage == QStringLiteral("install") || stage == QStringLiteral("launch") ||
+           stage == QStringLiteral("process") || stage == QStringLiteral("first-frame");
+}
 #endif
 
 constexpr const char* SETTING_DEVICE_HANDLE = "deviceHandle";
@@ -934,11 +941,14 @@ bool PlayOnDeviceJob::StartReinstall(const PlayOnDeviceSnapshot& snapshot, const
     mSettings = settings;
     mPrepared = {};
     mLastDeployEvent = {};
+    mActiveDeployStage.clear();
     mLogLines.clear();
     mStandardOutput.clear();
     mLineBuffer.clear();
     mStandardError.clear();
     mIsCancelled = false;
+    mHasInstallStarted = false;
+    mDidForceKill = false;
     mHasPreviousPackage = true;
     mStage = PlayOnDeviceStage::Reinstalling;
     const QString script = resolveDeployScript();
@@ -981,11 +991,13 @@ void PlayOnDeviceJob::Cancel()
         connect(mKillTimerOrNull, &QTimer::timeout, this, [this]() {
             if (mProcessOrNull != nullptr)
             {
+                mDidForceKill = true;
                 mProcessOrNull->kill();
             }
         });
     }
-    mKillTimerOrNull->start(CANCEL_KILL_GRACE_MILLISECONDS);
+    mKillTimerOrNull->start(mHasInstallStarted == true ? CANCEL_INSTALL_KILL_GRACE_MILLISECONDS
+                                                       : CANCEL_KILL_GRACE_MILLISECONDS);
 #endif
 }
 
@@ -1048,6 +1060,9 @@ void PlayOnDeviceJob::startDeployStep()
     mLineBuffer.clear();
     mStandardError.clear();
     mLastDeployEvent = {};
+    mActiveDeployStage.clear();
+    mHasInstallStarted = false;
+    mDidForceKill = false;
     const QString script = resolveDeployScript();
     const QStringList arguments = BuildMobileDeployDeployArguments(script, mSnapshot, mSettings);
     Q_EMIT StageChanged(mStage,
@@ -1082,6 +1097,11 @@ void PlayOnDeviceJob::handleStandardOutput()
         {
             if (event.IsStage == true)
             {
+                mActiveDeployStage = event.Stage;
+                if (IsDeviceMutationStage(event.Stage) == true)
+                {
+                    mHasInstallStarted = true;
+                }
                 const QString lineText =
                     event.Message.isEmpty() == false
                         ? QStringLiteral("%1: %2 — %3").arg(event.Stage, event.Status, event.Message)
@@ -1156,10 +1176,14 @@ void PlayOnDeviceJob::finishDevices(int exitCode, bool isCrashed)
     }
     if (exitCode == 0 && isParsed == true)
     {
-        const int32 readyCount =
-            static_cast<int32>(std::count_if(devices.begin(), devices.end(), [](const PlayOnDeviceDevice& device) {
-                return device.IsReady == true;
-            }));
+        int32 readyCount = 0;
+        for (const PlayOnDeviceDevice& device : devices)
+        {
+            if (device.IsReady == true)
+            {
+                ++readyCount;
+            }
+        }
         Q_EMIT DevicesListed(
             true,
             devices,
@@ -1233,6 +1257,10 @@ void PlayOnDeviceJob::finishDeployOrReinstall(int exitCode, bool isCrashed, bool
     }
     mStage = PlayOnDeviceStage::Idle;
     PlayOnDeviceStatus status = ClassifyMobileDeployExitStatus(exitCode, mLastDeployEvent);
+    if (mLastDeployEvent.IsResult == false && (mHasInstallStarted == true || mDidForceKill == true))
+    {
+        status = PlayOnDeviceStatus::InstallUnknown;
+    }
     if (isCrashed == true && status == PlayOnDeviceStatus::ReadyToUnplug)
     {
         status = PlayOnDeviceStatus::Failed;
@@ -1288,7 +1316,9 @@ void PlayOnDeviceJob::finishDeployOrReinstall(int exitCode, bool isCrashed, bool
         .Status = status,
         .Stage = mLastDeployEvent.Stage.isEmpty() == false
                      ? mLastDeployEvent.Stage
-                     : (isReinstall == true ? QStringLiteral("reinstall") : QStringLiteral("deploy")),
+                     : (mActiveDeployStage.isEmpty() == false
+                            ? mActiveDeployStage
+                            : (isReinstall == true ? QStringLiteral("reinstall") : QStringLiteral("deploy"))),
         .Summary = summary,
         .Repair = repair,
         .DemoIdentity = demoIdentity,
