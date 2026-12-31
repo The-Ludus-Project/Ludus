@@ -721,3 +721,50 @@ TEST_CASE("Atmosphere environment GPU cost for steady and changing skies", "[.be
          << RECIPE_AB_FRAMES << " frames, " << changed.Builds << " builds, " << changed.Retirements
          << " retirements, peak " << changed.PeakGenerations << " generations (" << changed.PeakBytes << " bytes)");
 }
+
+TEST_CASE("An upscaled output reports the lighting source of the image it resamples", "[render-graph][atmosphere][gpu]")
+{
+    namespace format = ludus::content::render_graph_format;
+    EnvironmentScene scene;
+    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    renderer::RenderGraphPlan plan = scene.Package->GetPlan();
+    Array<format::Resource> resources;
+    Array<format::Pass> passes;
+    REQUIRE(resources.TryAddRange(plan.Resources) == true);
+    REQUIRE(passes.TryAddRange(plan.Passes) == true);
+    const uint32 source = passes[passes.GetSize() - 1].Color;
+    const uint32 copy = static_cast<uint32>(resources.GetSize());
+    const renderer::DeferredLightingSource original = scene.Fixture.Graph.GetDrawableLightingSource(source);
+    REQUIRE(original != renderer::DeferredLightingSource::None);
+    format::Resource destination = resources[source];
+    destination.Backing = copy;
+    destination.IsExported = 1;
+    format::Pass upscale{format::Technique::BilinearUpscale,
+                         passes[passes.GetSize() - 1].Camera,
+                         copy,
+                         format::ABSENT,
+                         format::Load::Clear,
+                         format::Store::Store,
+                         format::Load::Discard,
+                         format::Store::Discard,
+                         0};
+    upscale.SceneData = 0;
+    upscale.SourceColor = source;
+    REQUIRE(resources.TryAdd(destination) == true);
+    REQUIRE(passes.TryAdd(upscale) == true);
+    plan.Description.ResourceCount = static_cast<uint32>(resources.GetSize());
+    plan.Description.PassCount = static_cast<uint32>(passes.GetSize());
+    plan.Resources = {resources.GetData(), resources.GetSize()};
+    plan.Passes = {passes.GetData(), passes.GetSize()};
+    plan.PassNames = {};
+    const renderer::RenderGraphPrograms programs =
+        scene.Package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    scene.Fixture.Graph.Reset();
+    REQUIRE(PollAtmosphereGraph(
+                scene.Fixture,
+                scene.Fixture.Graph.Initialize(scene.Fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(source) == original);
+    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(copy) == original);
+}

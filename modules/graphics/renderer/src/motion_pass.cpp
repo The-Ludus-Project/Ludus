@@ -36,12 +36,11 @@ bool IsVertexStageValid(const rhi::RasterShaderDescription& vertex, bool isSkinn
             return false;
         }
     }
+    const uint32 firstBinding = hasCompute == true ? LUDUS_SKIN_PREVIOUS_PALETTE_BINDING : LUDUS_SKIN_INFLUENCE_BINDING;
     for (const rhi::RasterBinding& binding : vertex.Bindings)
     {
         if (binding.Kind != rhi::RasterBindingKind::StorageRead || binding.MinSize != sizeof(math::Vector4) ||
-            binding.Binding <
-                (hasCompute == true ? LUDUS_SKIN_PREVIOUS_PALETTE_BINDING : LUDUS_SKIN_INFLUENCE_BINDING) ||
-            binding.Binding > LUDUS_SKIN_PREVIOUS_PALETTE_BINDING)
+            binding.Binding < firstBinding || binding.Binding > LUDUS_SKIN_PREVIOUS_PALETTE_BINDING)
         {
             return false;
         }

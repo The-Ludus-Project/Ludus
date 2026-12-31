@@ -337,6 +337,8 @@ public:
 
     /// Select shared-device GPU snapshots; CPU readback remains the explicit offscreen fallback.
     void SetDirectPresentation(bool shouldPresentDirectly) noexcept;
+    /// Whether further Ticks advance something: a frame, a copy, a preparation or a requested package that Tick has not
+    /// staged yet. Paused previews and requests that wait for a device or a nonzero reference size do not count.
     [[nodiscard]] bool HasPendingWork() const noexcept;
     /// Whether the presented scene needs more frames to draw its shadow maps; shadows are missing from the shown image
     /// until then. False without an active graph, and once a frame draws no more of them or is rejected.
@@ -364,6 +366,11 @@ public:
     }
     /// Runtime package and raster fallback of the latest Load request; empty before one.
     [[nodiscard]] const QString& GetRequestedPackagePath() const noexcept;
+    /// Whether the latest Load request named these packages, and the generation that draws next still comes from the
+    /// bytes now stored at runtimePackagePath: it waits for the device, prepares or already draws. A repeated Load
+    /// would then only draw the same package again from an empty history. False after a rejected load, preparation or
+    /// resize, and on a failed device, where another Load can recover. Reads the package file. GUI thread only.
+    [[nodiscard]] bool IsLoadingOrDrawing(const QString& runtimePackagePath, const QString& rasterFallbackPath) const;
     /// Package of the active graph, including a raster fallback when selected.
     [[nodiscard]] const QString& GetActivePackagePath() const noexcept;
     [[nodiscard]] const QString& GetRasterFallbackPath() const noexcept;

@@ -98,14 +98,11 @@ unchanged. To keep the original for comparison, make the edit in a second graph
 from **File → New Render Graph...**, then
 [compare the two](editor-workspace.md#compare-an-edited-graph-with-the-original).
 
-**When the picture does not change:** the renderer uses its built-in lighting
-shader in place of yours when an **Atmosphere** lights the World. It does the
-same for clear glass, for skin diffusion and in the viewport's lighting views.
-The build still succeeds and the status lines do not mention it
-([#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766)). To see your
-shader, use a World without those features. For a sample such as
-[Light Court](../examples/light-court.md), delete the Atmosphere entity in a copy
-of the World.
+If the picture stays the same, check **Last frame** and the caption beside
+the viewport. In a [bound project](#choose-a-bound-viewport-graph), select the
+edited graph and **Default** in the viewport before **Build & Preview**.
+Choose **Final** and check [which features can replace the lighting shader](#lighting-views).
+The caption names the feature responsible for the frame on screen.
 
 ## Follow, pin and return to a shader stage
 
@@ -18562,7 +18559,9 @@ builds/cooks an immutable draft and previews a
 successful result only if its project/request and semantic source/configuration
 identity still match. Native World rendering enables **Live Preview** automatically for
 background builds after graph/shader saves and paused shader typing;
-layout-only moves do not schedule a build. Saving is independent. **Cancel Render
+layout-only moves do not schedule a build. When the unedited engine default is already
+loading or drawing, Live Preview keeps it; **Preview** and **Build & Preview** load it
+again. Saving is independent. **Cancel Render
 Graph Job** disables live building; failures retain the last drawable preview. The existing preview's
 static-material/profile restrictions still apply.
 

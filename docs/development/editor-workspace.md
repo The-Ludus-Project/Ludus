@@ -1832,9 +1832,26 @@ You can do everything in the window without a mouse:
 | Undo, redo | The Editor's shortcuts | View, Menu (Create, Options) |
 | Close, or cancel a question | Escape | B (Circle) |
 
-The keys work while the pictures have the keyboard focus. A controller works on
-macOS while the window or its question is in front. The Editor does not read
-controllers on Windows, Linux or in a browser yet.
+The keys work while the pictures have the keyboard focus. A controller works
+while the window or its question is in front. With several controllers, the one
+you pressed last is in use. Buttons count by position, so the labels on your
+controller may differ. For example, Nintendo controllers print B on the button
+that the table calls A.
+
+| Editor | Controllers | Limits |
+| --- | --- | --- |
+| macOS | Those that macOS supports as game controllers | — |
+| Windows | Xbox controllers, and others that support XInput | PlayStation and Nintendo controllers have no XInput support of their own, so the Editor does not see them. |
+| Linux | Those whose driver follows the kernel's [gamepad layout](https://docs.kernel.org/input/gamepad.html), including Xbox and PlayStation controllers | Your account needs read access to the controller below `/dev/input`. systemd gives it to the person logged in at the computer. A controller without a driver of its own may have buttons in other places. |
+| Browser | Those that the browser reports with its [standard layout](https://www.w3.org/TR/gamepad/#remapping) | Press any button once after opening the window, because a browser hides controllers until then. If the Editor is embedded in another page, that page must allow the `gamepad` permission. |
+
+On Windows and Linux, a controller that you connect while the window is open
+starts working within about two seconds. If the line of commands below the
+pictures still names keys, the Editor has not found a controller. The keyboard
+does everything the controller does.
+
+These readers are tested with scripted readings. They have not been tried with a
+physical controller yet.
 
 #### Reroll hair
 
@@ -7020,22 +7037,27 @@ re-tracing the scene or changing random samples.
 separate graphs, such as `graphs/Main` and an edited `graphs/MyLighting`, capture
 each one against the same reference:
 
-1. Open the World and set the camera. In Project Explorer, expand the first graph's
-   folder and double-click its `main` graph. Return to the World tab and wait until
-   the line below the viewport shows a new image.
+1. Open the World and set the camera. In Project Explorer, open the first
+   graph's `main` graph. In a [bound project](render-graph-authoring.md#choose-a-bound-viewport-graph),
+   select that graph and configuration in the World viewport too. Choose
+   **Build & Preview**. Check that **Showing** names the intended graph and
+   check [the lighting caption](render-graph-authoring.md#lighting-views)
+   before measuring a shader edit.
 2. In the viewport toolbar, choose **Reference… → Compare with…**. Keep **RT1
-   reference** as the baseline and **Viewport output** as the only output. Choose
-   **Capture**, then **Save…**.
-3. Open the second graph the same way. Leave the camera, the capture settings and
-   the size of the viewport alone. Opening or closing a panel such as **Error List**
-   resizes the viewport and changes the framing. Capture and save under another name.
-4. Open both `<name>.comparison.json` files in a text editor. Check that `width` and
-   `height` match and that `raster.package` names the graph you meant. Then compare
-   `rootMeanSquareError`: the lower value is closer to the reference.
+   reference** as the baseline and **Viewport output** as the only output.
+   Choose **Capture**, then **Save…**. Give the capture a name that identifies
+   its graph, such as `Main`.
+3. Repeat for the edited graph, using a different capture name. Keep the
+   World, camera, capture settings, exposure, tone mapping and viewport size
+   fixed. Opening or closing **Error List** can change the framing.
+4. [Reopen both reports](#reopen-a-saved-graph-comparison). Check that the
+   reference images have the same framing, the dimensions and measurement
+   space match, and both captures are complete. If needed, check
+   `raster.package` in each report to confirm which graph ran. Compare the
+   RMSE values. Lower means closer to the reference across the whole image.
+   Inspect **Difference** to see where the lighting changed.
 
-Repeat one capture to see how much the numbers move by themselves. Keep the saved
-PNGs beside the JSON. **Open saved comparison…** does not open the result of a
-one-output comparison.
+If the values are close, repeat a capture to check how much they vary.
 
 #### Reopen a saved graph comparison
 

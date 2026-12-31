@@ -311,7 +311,7 @@ TEST_CASE("Project overview explains setup and reveals build details without edi
     const auto release = profile->findData(QStringLiteral("linux-clang-release"));
     REQUIRE(release >= 0);
     CHECK_FALSE(profile->model()->flags(profile->model()->index(release, 0)).testFlag(Qt::ItemIsEnabled));
-    CHECK(next->text().contains(QStringLiteral("This project owns its engine and build setup")));
+    CHECK(next->text().contains(QStringLiteral("choose Update Project")));
     const auto original = controller.State().Draft;
     QTest::mouseClick(advanced, Qt::LeftButton);
     CHECK(details->isVisible());

@@ -1895,9 +1895,12 @@ TEST_CASE("World viewport and Renderer canvas share graph controls with Properti
     REQUIRE(inspectOrNull != nullptr);
     QAction* cpuOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportStepCpu"));
     QAction* cancelOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportCancelCpu"));
+    QAction* executionOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportExecution"));
     REQUIRE(cpuOrNull != nullptr);
     REQUIRE(cancelOrNull != nullptr);
-    const QList<QAction*> actions{pauseOrNull, stepOrNull, cpuOrNull, cancelOrNull, resumeOrNull, inspectOrNull};
+    REQUIRE(executionOrNull != nullptr);
+    const QList<QAction*>
+        actions{pauseOrNull, stepOrNull, cpuOrNull, executionOrNull, cancelOrNull, resumeOrNull, inspectOrNull};
     REQUIRE(debugOrNull->actions() == actions);
     RenderGraphCanvas& canvas = workspace.GetCanvas();
     bool hasSameActions = false;
@@ -2262,6 +2265,70 @@ TEST_CASE("Paused World graph steps exactly once and probes the published attach
     preview.Detach();
     CHECK(preview.IsReadingPixel() == false);
     CHECK(preview.HasPendingWork() == false);
+}
+
+TEST_CASE("A requested package counts as pending work until a Tick stages it", "[editor][render-graph][preview]")
+{
+    DeviceFixture device;
+    if (device.IsAvailable == false)
+    {
+        SKIP("[capability-unavailable:portable-raster] No GPU adapter on this host");
+    }
+    RenderGraphPreview preview = MakePreview();
+    const QString package = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    // Without a device or a size no Tick can start the request, so polling for it would never end.
+    REQUIRE(preview.Load(package) == RenderGraphPreviewLoad::Waiting);
+    CHECK(preview.HasPendingWork() == false);
+    preview.SetReferenceSize({});
+    REQUIRE(preview.Attach(device.Device, device.Surface) == true);
+    CHECK(preview.HasPendingWork() == false);
+    CHECK(preview.GetReport().CandidateGeneration == 0);
+    preview.SetReferenceSize({WIDTH, HEIGHT});
+    CHECK(preview.HasPendingWork() == true);
+    preview.SetExtraction(MakeExtraction({.25F, .5F, .75F, 1}, 1));
+    REQUIRE(TickUntil(preview, [&]() {
+                return preview.GetPresentedRevision() == 1 && preview.HasPendingWork() == false;
+            }) == true);
+    CHECK(preview.GetReport().CandidateGeneration == 1);
+
+    // A renderer switch loads the package again on the next Tick.
+    preview.SetForceRaster(true);
+    CHECK(preview.GetReport().CandidateGeneration == 1);
+    CHECK(preview.HasPendingWork() == true);
+    REQUIRE(TickUntil(preview, [&]() { return preview.HasPendingWork() == false; }) == true);
+    CHECK(preview.GetReport().CandidateGeneration == 2);
+    // A paused preview starts nothing until it steps or resumes.
+    preview.SetPaused(true);
+    preview.SetForceRaster(false);
+    CHECK(preview.HasPendingWork() == false);
+    preview.SetPaused(false);
+    CHECK(preview.HasPendingWork() == true);
+    preview.Detach();
+}
+
+TEST_CASE("A preview keeps loading or drawing only the package bytes it read", "[editor][render-graph][preview]")
+{
+    const QString original = QStringLiteral(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE);
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString package = directory.filePath(QStringLiteral("graph.lurgrt"));
+    REQUIRE(QFile::copy(original, package) == true);
+    RenderGraphPreview preview = MakePreview();
+    CHECK(preview.IsLoadingOrDrawing(package, package) == false);
+    REQUIRE(preview.Load(package, package) == RenderGraphPreviewLoad::Waiting);
+    CHECK(preview.IsLoadingOrDrawing(package, package) == true);
+    CHECK(preview.IsLoadingOrDrawing(original, package) == false);
+    CHECK(preview.IsLoadingOrDrawing(package, original) == false);
+    // Cooked again in place: the same path now names another input.
+    QFile file(package);
+    REQUIRE(file.open(QIODevice::Append) == true);
+    REQUIRE(file.write("changed") > 0);
+    file.close();
+    CHECK(preview.IsLoadingOrDrawing(package, package) == false);
+    REQUIRE(QFile::remove(package) == true);
+    CHECK(preview.IsLoadingOrDrawing(package, package) == false);
+    CHECK(preview.Load(package, package) == RenderGraphPreviewLoad::Unreadable);
+    CHECK(preview.IsLoadingOrDrawing(package, package) == false);
 }
 
 TEST_CASE("Ray preview advances stochastic samples without a scene edit and raster preview becomes idle",

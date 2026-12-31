@@ -117,7 +117,7 @@ CpuGraphStatus PrepareTriangle(BorrowedView<const CpuGraphOperation> operations,
     return outGraph.Prepare(scene, camera, RESOURCES, operations);
 }
 
-CpuGraphStatus Capture() noexcept
+CpuGraphStatus Capture(bool shouldValidateOnly) noexcept
 {
     GraphCapturePlacement placement;
     const char* repairOrNull = placement.Prepare({REQUEST, REQUEST_SIZE});
@@ -146,7 +146,7 @@ CpuGraphStatus Capture() noexcept
             return CpuGraphStatus::InvalidArgument;
         }
     }
-    if constexpr (VALIDATE_ONLY == true)
+    if (shouldValidateOnly == true)
     {
         return CpuGraphStatus::Success;
     }
@@ -231,7 +231,9 @@ CpuGraphStatus Capture() noexcept
 }
 } // namespace
 
-int main()
+// Any argument stops the run after placement is validated. As a compile-time constant this made the rest of Capture
+// unreachable, which MSVC reports as an error under /WX.
+int main(int argumentCount, char**)
 {
-    return static_cast<int>(Capture());
+    return static_cast<int>(Capture(argumentCount > 1));
 }

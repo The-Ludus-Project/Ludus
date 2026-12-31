@@ -206,14 +206,13 @@ def prepare_editor_frame(manifest, output, *, width, height, trust_source, execu
     return frame
 
 
-def _emit(work, package, plan, admitted, selection, frames, reset_at, request, validate_only):
+def _emit(work, package, plan, admitted, selection, frames, reset_at, request):
     """Generate only numeric tables, fixed enum/symbol names and layout bytes. Never emit user identifiers."""
     resources, operations, outputs = selection
     lines = [f'constexpr uint32 FRAME_COUNT = {frames};', f'constexpr uint32 RESET_AT = {reset_at or 0};',
              f'constexpr usize KERNEL_COUNT = {len(plan["programs"])};',
              f'constexpr usize OPERATION_COUNT = {len(operations)};']
     data = json.dumps(request, separators=(',', ':')).encode('utf-8') if request else b''
-    lines.append(f'constexpr bool VALIDATE_ONLY = {_boolean(validate_only)};')
     lines.append(f'constexpr usize REQUEST_SIZE = {len(data)};')
     lines.append('constexpr uint8 REQUEST[] = {')
     for offset in range(0, len(data), 64):
@@ -327,7 +326,7 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
         # Only the artifacts just compiled from explicitly trusted source cross into this one child process.
         admitted = _admit_fresh_package(package)
         request = controls.capture_request(policy, plan, (width, height), tools / 'shaders')
-        _emit(work, package, plan, admitted, selection, frames, reset_at, request, validate_only)
+        _emit(work, package, plan, admitted, selection, frames, reset_at, request)
         _command(_configure_command(host, tools), work)
         _command(['cmake', '--build', '.', '--target', 'cpu_capture'], work)
         executable = work / ('cpu_capture.exe' if os.name == 'nt' else 'cpu_capture')
@@ -337,7 +336,7 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
         with tempfile.TemporaryDirectory(dir=output.parent, prefix='.cpu-output-') as staging:
             capture = Path(staging) / 'frames'
             capture.mkdir()
-            _command([str(executable)], work)
+            _command([str(executable), *(['validate-only'] if validate_only else [])], work)
             if request:
                 report = json.loads((work / 'execution.json').read_bytes())
                 report['allowed'] = request['allowed']

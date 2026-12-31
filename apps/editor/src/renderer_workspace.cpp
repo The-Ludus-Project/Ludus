@@ -1420,7 +1420,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mStatus->setText(message);
     });
     connect(&mLiveBuild, &RenderGraphLiveBuild::BuildRequested, this, [this]() {
-        static_cast<void>(buildAndPreview(RenderGraphSource::Saved));
+        static_cast<void>(buildAndPreview(RenderGraphSource::Saved, PreviewTrigger::Automatic));
     });
     connect(&mLiveBuild, &RenderGraphLiveBuild::DraftBuildRequested, this, &RendererWorkspace::buildLiveDraft);
     connect(mTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
@@ -1896,7 +1896,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             EndViewportTrace(mWorkerStartupTrace);
             if (mShouldPreviewAfterWorker == true)
             {
-                static_cast<void>(buildAndPreview(mSourceAfterWorker));
+                static_cast<void>(buildAndPreview(mSourceAfterWorker, PreviewTrigger::Explicit));
             }
             else
             {
@@ -2839,7 +2839,7 @@ bool RendererWorkspace::Build()
 
 bool RendererWorkspace::BuildAndPreview()
 {
-    return buildAndPreview(RenderGraphSource::Draft);
+    return buildAndPreview(RenderGraphSource::Draft, PreviewTrigger::Explicit);
 }
 
 bool RendererWorkspace::canPreviewDocument()
@@ -2857,7 +2857,7 @@ bool RendererWorkspace::canPreviewDocument()
     return true;
 }
 
-bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
+bool RendererWorkspace::buildAndPreview(RenderGraphSource source, PreviewTrigger trigger)
 {
     if (canPreviewDocument() == false)
     {
@@ -2872,6 +2872,11 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         // lane does not immediately replace them with an older saved build.
         mLiveBuild.MarkRequested(getBuildIdentity(RenderGraphSource::Saved));
         mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
+        // Opening a World already loaded this generation. Loading it again would draw every shadow map once more.
+        if (trigger == PreviewTrigger::Automatic && keepDefaultPreview(source) == true)
+        {
+            return true;
+        }
         return PreviewRuntime(source);
     }
     if (startBuild(true, source) == false)
@@ -2889,6 +2894,27 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
     }
     return true;
+}
+
+bool RendererWorkspace::keepDefaultPreview(RenderGraphSource source)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    const QString runtime = GetDefaultRenderGraphRuntime();
+    if (mPreviewOrNull->IsLoadingOrDrawing(runtime, runtime) == false)
+    {
+        return false;
+    }
+    mIsDefaultPreview = true;
+    mPreviewInputIdentity = getBuildIdentity(source);
+    mPreviewSourceVersion = source;
+    setProblem(mBuildProblem, {});
+    renderPreview();
+    mBindingOrNull->ClearBuildProblem();
+    return true;
+#else
+    static_cast<void>(source);
+    return false;
+#endif
 }
 
 bool RendererWorkspace::CanBuild() const
@@ -3245,7 +3271,7 @@ void RendererWorkspace::buildLiveDraft()
     {
         return;
     }
-    static_cast<void>(buildAndPreview(RenderGraphSource::Draft));
+    static_cast<void>(buildAndPreview(RenderGraphSource::Draft, PreviewTrigger::Automatic));
 }
 
 bool RendererWorkspace::hasUnsavedShaderDraft() const
