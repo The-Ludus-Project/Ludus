@@ -3354,9 +3354,10 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             return Status::InvalidDescription;
         }
     }
-    // The probe and surface-chart G-buffer fragments are optional and accompany only the deferred profile.
+    // Specialized G-buffer and Atmosphere fragments accompany only the deferred profile.
     if ((HasShaderArtifact(programs.DeferredProbeGBufferFragment) == true ||
-         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true) &&
+         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true ||
+         HasShaderArtifact(programs.DeferredAtmosphereLightingFragment) == true) &&
         programs.HasClusteredDeferred == false)
     {
         return Status::InvalidDescription;
@@ -4410,10 +4411,13 @@ Status RenderGraph::pollPreparation() noexcept
     {
         if (state.HasDeferredProgram == false)
         {
-            const Status status = state.DeferredProgram.Initialize(state.Device,
-                                                                   state.Programs.DeferredLightingVertex,
-                                                                   state.Programs.DeferredLightingFragment,
-                                                                   state.Programs.DeferredDepthCopyFragment);
+            const rhi::RasterShaderDescription& surface = state.Programs.DeferredAtmosphereLightingFragment;
+            const Status status =
+                state.DeferredProgram.Initialize(state.Device,
+                                                 state.Programs.DeferredLightingVertex,
+                                                 state.Programs.DeferredLightingFragment,
+                                                 state.Programs.DeferredDepthCopyFragment,
+                                                 HasShaderArtifact(surface) == true ? &surface : nullptr);
             if (IsAccepted(status) == false)
             {
                 return status;
@@ -5958,6 +5962,24 @@ SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
             2 * static_cast<float32>(SKY_VISIBILITY_LOCAL_RADIUS_METRES) / static_cast<float32>(coarse.Interior.Width);
     }
     return report;
+}
+DeferredLightingSource RenderGraph::GetDrawableLightingSource(uint32 resource) const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr || resource >= mState->Header.ResourceCount)
+    {
+        return DeferredLightingSource::None;
+    }
+    const State& state = *mState;
+    for (usize count = state.Header.PassCount; count > 0; --count)
+    {
+        const uint32 color = state.Passes[count - 1].Color;
+        if (color < state.Header.ResourceCount && state.Resources[color].Backing == state.Resources[resource].Backing)
+        {
+            const internal::RenderGraphDeferredPass* passOrNull = state.Current->DeferredPasses[count - 1].Get();
+            return passOrNull == nullptr ? DeferredLightingSource::None : passOrNull->GetLightingSource();
+        }
+    }
+    return DeferredLightingSource::None;
 }
 bool RenderGraph::HasDrawableScreenSpaceDiffuse() const noexcept
 {

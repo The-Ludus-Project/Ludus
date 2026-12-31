@@ -118,6 +118,26 @@ EditorController::EditorController(ToolingPaths tooling, QObject* parent, const 
         &ToolProcess::Finished,
         this,
         [this]() {
+            if (mProjectUpdateEpoch != 0 && mProjectUpdateEpoch == State_.ProjectEpoch)
+            {
+                mProjectUpdateEpoch = 0;
+                if (State_.ActiveAction == ActionKind::ProjectMigrate)
+                {
+                    if (State_.Result.Kind == Outcome::Success || State_.Result.Kind == Outcome::Cancelled)
+                    {
+                        // Cancellation can race the paired commit. Read back the actual descriptor in either case.
+                        if (Reload() == true)
+                        {
+                            return;
+                        }
+                    }
+                    Q_EMIT ProjectUpdateFailed(State_.Result.Message);
+                }
+                else if (Caps().CanOpen == true && CanStartJob(State_, ActionKind::ProjectMigrate) == true)
+                {
+                    Q_EMIT ProjectUpdateOffered();
+                }
+            }
             const QString created = PendingCreatedProject_;
             PendingCreatedProject_.clear();
             if (created.isEmpty() == false && State_.Result.Kind == Outcome::Success)
@@ -240,7 +260,7 @@ void EditorController::OpenProject(const QString& descriptorPath)
     State_.Result = LastResult{};
     LUDUS_LOG_TEXT(LOG_EDITOR_CTRL, Info, "opened project (no project code executed)");
     RememberProject();
-    ScheduleSetupCheck();
+    scheduleSetupCheck(true);
     Publish();
 }
 
@@ -429,7 +449,7 @@ ResultCode EditorController::Save()
     State_.Result = LastResult{};
     LUDUS_LOG_TEXT(LOG_EDITOR_CTRL, Info, "saved project");
     RememberProject();
-    ScheduleSetupCheck();
+    scheduleSetupCheck();
     Publish();
     return ResultCode::Ok;
 }
@@ -461,7 +481,7 @@ bool EditorController::Reload()
     State_.DiscoveredTargets.clear();
     State_.DiscoveredPreset.clear();
     RememberProject();
-    ScheduleSetupCheck();
+    scheduleSetupCheck();
     Publish();
     return true;
 }
@@ -533,7 +553,7 @@ void EditorController::StartJob(ActionKind kind, ToolOperation operation, const 
     Publish();
 }
 
-void EditorController::ScheduleSetupCheck()
+void EditorController::scheduleSetupCheck(bool shouldOfferUpdate)
 {
 #if defined(Q_OS_WASM)
     SetupCheckPending_ = false;
@@ -548,22 +568,41 @@ void EditorController::ScheduleSetupCheck()
                              ? QStringLiteral("CMake setup check pending")
                              : QStringLiteral("Setup validation unavailable: managed editor tooling is missing");
     const uint64 epoch = State_.ProjectEpoch;
-    QTimer::singleShot(0, this, [this, epoch]() {
+    QTimer::singleShot(0, this, [this, epoch, shouldOfferUpdate]() {
         if (State_.ProjectEpoch == epoch)
         {
-            const bool pending = SetupCheckPending_;
+            const bool isPending = SetupCheckPending_;
             SetupCheckPending_ = false;
-            if (pending && State_.Saved.Version == 2)
+            if (isPending == true && State_.Saved.Version == 2)
             {
                 CheckProjectSetup();
             }
-            else if (pending && State_.Saved.ProviderKind == Provider::Cmake && Caps().CanConfigure)
+            else if (isPending == true && State_.Saved.ProviderKind == Provider::Cmake && Caps().CanConfigure == true)
             {
                 StartJob(ActionKind::Configure, ToolOperation::InspectSetup);
+                if (shouldOfferUpdate == true && SetupCheckJob_ != 0)
+                {
+                    mProjectUpdateEpoch = epoch;
+                }
             }
             Publish();
         }
     });
+}
+
+void EditorController::MigrateProject(const QString& engineVersion)
+{
+    if (Caps().CanOpen == false || CanStartJob(State_, ActionKind::ProjectMigrate) == false)
+    {
+        return;
+    }
+    ToolLaunch options;
+    options.MigrationEngineVersion = engineVersion;
+    StartJob(ActionKind::ProjectMigrate, ToolOperation::ProjectMigrate, options);
+    if (State_.ActiveAction == ActionKind::ProjectMigrate && State_.ActiveJob != 0)
+    {
+        mProjectUpdateEpoch = State_.ProjectEpoch;
+    }
 }
 
 void EditorController::CheckProjectSetup()

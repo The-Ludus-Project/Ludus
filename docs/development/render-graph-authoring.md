@@ -1509,7 +1509,7 @@ Each diagnostic names the graph file, configuration, node path and field
 
 #### Use the Algorithm Library
 
-The **Algorithm Library** lists the query providers a ray pass can bind, from
+The **Algorithm Library** lists the query providers and direction proposals a scene pass can bind, from
 the open package and the selected SDK. Open it in one of these ways:
 
 - Right-click a scene ray pass on the canvas (or press the Menu key) and choose
@@ -1584,9 +1584,54 @@ same command as the CLI, so both bind the same implementations;
 `build-report.json` records each binding's implementation ID, owning package and
 source revision under `query_bindings`.
 
-Limits: the library covers `SceneTraversal` query slots of scene ray passes. It
-lists the open package and the selected SDK, not other projects. Pasting a pass
-into another package does not copy its query slot; bind it again there.
+The library lists the open package and the selected SDK. Pasting a pass
+into another package does not copy its query slot. Bind it again there.
+
+#### Inspect and repair a direction proposal
+
+For a manifest v2 [direction proposal](#bind-a-direction-proposal), start
+with **Show Render Participation** on a World object. Note the role and
+class of the drawing extraction. Open its pass, then choose **Choose Query
+Provider...** on the canvas or **Choose from Library…** in modal Details.
+These paths also work with Properties hidden.
+
+1. Filter by the full program ID, class, implementation or package-relative
+   source path. Read **Draft binding** and **Dependency path**. For example,
+   a receiver can reach `ProposalStudy.Bounce.Cosine` through
+   `ProposalStudy.Project.Delegate`. Selecting the entry exposes the stage,
+   measure, units, capabilities and target profiles. **Open Source** goes to
+   the project header. SDK traversal headers open read-only.
+2. Check the manifest program ID and affected root configurations and call
+   paths. A node ID belongs to a graph. A program ID belongs to the package
+   manifest. All calls to that program share the selection for the given
+   role and class. Assign a distinct program to a caller that should differ.
+3. Choose an available implementation and press Return in the list. Review
+   the calls and choose **Cancel** or **Bind all**. One edit changes sampling
+   and density evaluation together. Other classes keep their previous
+   choices. Undo and Redo apply to the complete manifest change.
+4. If the dependency is missing, inspect **Not compatible** and the cause
+   above the list. Select a provider covering the named class and all target
+   profiles. Restore a missing declaration in the manifest or fix a broken
+   header if no single choice resolves the chain. Refresh and build the
+   draft. The preview names its drawing generation separately and retains
+   the last drawable view on failure. Save and reopen the project.
+
+Compare the result with `ludus --json render-graph providers` using the
+same manifest, helper and build directory. Each `operation_choices` row
+includes the accepted or rejected choice and the program it would edit.
+`key` identifies a scoped specialization in the build report. Published
+target keys describe a matching wrapper in the selected build directory.
+A successful source check alone does not establish a compiled target or
+a measurement. A build may be newer than the frame on screen.
+
+When the selected build report supplies `query_collections`, inspect each
+published reducer, member list, empty and failure behavior and caller in
+the same window. This read-only view covers the last published package.
+Edit the collection in the manifest and rebuild to refresh it. Creating
+project copies and changing slot defaults apply to traversal slots only.
+The library edits declared exclusive scene compute proposals, including
+[nested role-specific choices](#resolve-proposals-by-scene-role). It
+does not synthesize new operation declarations or edit wave adapters.
 
 #### Query provider limits
 
@@ -12905,9 +12950,27 @@ changed scene/light inputs prepare immutable replacement materials and lists.
 This first integration uses the existing per-material list texture/upload path,
 not GPU light assignment, projection-shaped clusters or depth occupancy pruning.
 
-Edit `main_shaders/color.slang::MaterialMain` to return the sampled `SurfaceSample`,
-and `main_shaders/lighting.slang::LightingMain` to customize the fullscreen lighting
-callback. Geometry and optional coverage remain separately editable. The fixed
+Edit `MaterialMain` in `main_shaders/color.lusl` to return the sampled `SurfaceSample`.
+Edit `LightingMain` in `main_shaders/lighting.lusl` to change the fullscreen surface
+lighting. Keep the call to `ResolveDeferredLighting(value)` to start from the
+renderer’s result. The graph builds the same callback twice. **Final** uses the
+ordinary variant or, when Atmosphere lights the scene, the variant with the
+sky, transmittance and multiple-scattering tables. Background sky and clouds
+have their own passes. Rebuild older runtime packages to add the Atmosphere
+variant. Until then, an Atmosphere-lit view uses the built-in resolve.
+
+| Feature | Where lighting edits appear |
+| --- | --- |
+| Clear glass | **Final** uses the project callback for the opaque background. The glass pass samples that image and applies refraction and reflection separately. |
+| Skin diffusion | The diffusion pass needs separate diffuse and remaining radiance targets for the whole view. The single-colour callback cannot supply both. Disable diffusion to preview the edit. |
+| Live diffuse bounce (screen space or dynamic probes) | When active, the renderer writes direct radiance for the bounce calculation and composites indirect light in a separate pass. Turn off diffuse bounce to preview the edit. |
+| [Lighting views](#lighting-views) | Each diagnostic isolates a renderer term before the final callback. Select **Final** to see lighting edits. |
+
+When a pass bypasses the project callback, the viewport names the feature
+responsible for the displayed frame. A successful build alone does not mean
+that frame ran the edited callback.
+
+Geometry and optional coverage remain separately editable. The fixed
 G-buffer is renderer-owned; its physical targets are not generic canvas MRT nodes.
 The profile requires three RGBA16F attachments, attachment views, sampled private
 depth and sixteen binding slots. Unsupported devices fail explicitly. The initial
@@ -13673,6 +13736,14 @@ such as one an Editor recording submitted; see
 
 ### Lighting views
 
+When a lighting edit builds but the World looks unchanged, read the caption
+beside the viewport in the Rendering Workspace. It identifies which feature
+replaced the graph's lighting shader in the displayed frame. The caption stays
+with that image while a replacement builds or if the build fails.
+
+Choose **Final** to preview a [project lighting edit](#default-clustered-deferred-lighting).
+If Atmosphere still replaces the shader, rebuild the graph to add its Atmosphere variant.
+
 `ViewDescription::LightingView` makes the clustered deferred resolve draw one term
 of its lighting instead of the final colour, to see where the light at a pixel
 comes from. In the editor, choose them from the World viewport's output menu
@@ -13687,6 +13758,7 @@ comes from. In the editor, choose them from the World viewport's output menu
 | `AreaLights` | Shadowed light from emissive meshes |
 | `AerialPerspective` | Light the Atmosphere scatters between the camera and the surface |
 | `DominantLight` | Each pixel in the hue of its largest contributor, brighter where the final colour is (from 35% so dim pixels stay readable); black where nothing lights it |
+| `IndirectDiffuse` | Only the diffuse bounce contribution, black when unavailable |
 | `SkyVisibility` | The cosine-weighted sky visibility as grey; magenta without sky visibility maps |
 
 Radiance views keep the pass's ToneMap exposure and curve, so they compare
@@ -13702,8 +13774,10 @@ asks for one, so the first selection can take several updates to appear. The
 resolve that draws the final colour contains no view code. On an Intel UHD Graphics
 620 with Vulkan at 1280 × 720, that lowered its GPU p95 from about 32–35 ms to about
 10–11 ms with identical pixels. A renderer built without offline shader tools has no
-lighting-view shader and reports `Unsupported` for these views. `IndirectDiffuse`
-uses the ordinary resolve.
+lighting-view shader and reports `Unsupported` for these views. The diagnostic stages
+isolate the listed terms independently of project lighting edits.
+`IndirectDiffuse` displays the bounce pass directly or clears the image when
+bounce is unavailable.
 
 ### Mesh-light shadows
 

@@ -82,6 +82,7 @@ class ProjectGraphToolsTests(unittest.TestCase):
         # The Editor keeps Repair Project Setup unavailable until the project is migrated, so migration comes first.
         self.assertRegex(message, "ludus project migrate .*, then Project > Repair Project Setup\\.$")
         self.assertEqual(1, message.count('Repair Project Setup'))
+        self.assertIn('choose Update Project', message)
 
     def test_light_court_sample_can_build_a_render_graph(self):
         sample = fixtures.ROOT / 'examples/light-court'

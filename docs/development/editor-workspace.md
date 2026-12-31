@@ -21,6 +21,13 @@ macOS bundles include the derived ICNS resource for Finder and Dock. The shared
 PNG sources live in `docs/wiki/assets/` and also supply the wiki and browser
 editor package; launching the native editor does not need those files on disk.
 
+Choose **Help → Ludus Guides** or search for **Ludus Guides** in the command
+palette to open the [wiki home](../wiki/index.md). On Welcome, **First project guide**
+opens the [first-project walkthrough](../wiki/getting-started/first-project.md).
+Both links work before you open a project. The editor asks your browser to
+open a guide only when you choose it. If the browser cannot open, choose
+**Copy Address** in the message and paste the address into a browser.
+
 macOS builds also bundle an external crash handler. **Help > Crash Reporting**
 controls consent and shows local report status; see
 [crash reporting setup and symbols](diagnostics.md#macos-editor-crash-reporting)
@@ -191,7 +198,9 @@ searched; use the type filter for those. Ancestors of matches stay visible for
 context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
-selection. Search pauses while inspector edits need Apply or Reset.
+selection. Search pauses while inspector edits need Apply or Reset. After a
+rename, search and the tooltip use the new name. The renamed row stays listed
+until you change the search or the filter, so its inspector stays open.
 
 In the World entity list, Ctrl+D / Command+D duplicates the selected group;
 Delete (also Backspace on macOS) asks to delete the group. Each group operation
@@ -1792,6 +1801,53 @@ that the full beard needs. The list marks such a style with the part that
 blocks it, and choosing it asks first:
 
 ![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
+
+#### Compare hairstyles in pictures
+
+Select **Choose Hair from Pictures…** in the **Generated Human** section. A
+window shows every style of one hair region on this human, with the same camera
+and dye. The pictures appear one after another while you keep working. You can
+already choose a style whose picture is not finished.
+
+![The hair picker for a generated human. Three pictures of the same head show no hair, a cropped cut and a bob, which is in use. Below them are the dye list, the closed lock, Reroll Unlocked Hair and the keyboard commands.](../assets/editor/generated-human-pictures.png)
+
+Click a picture to use its style. As in Properties, it applies as one undo step,
+and a style that another part blocks asks first. The line under the pictures
+explains the marked style. For example, it names the part that was left out to
+show a blocked style, or the file to restore if a style cannot be drawn. After
+you restore the file, open the region again to draw the picture.
+
+![The Facial hair pictures of a human with a locked bob. The full beard is drawn on the bald head and marked “blocked by Bob”. The line below says that it grows on the same skin as the locked bob and is shown without it.](../assets/editor/generated-human-blocked-picture.png)
+
+You can do everything in the window without a mouse:
+
+| Action | Keyboard | Controller |
+| --- | --- | --- |
+| Move between styles | Arrow keys | Direction pad or left stick |
+| Use the marked style | Return or Space | A (Cross) |
+| Previous or next region | Page Up, Page Down | LB, RB (L1, R1) |
+| Previous or next dye | Shift+D, D | LT, RT (L2, R2) |
+| Lock or unlock the region | L | Y (Triangle) |
+| Reroll unlocked hair | R | X (Square) |
+| Undo, redo | The Editor's shortcuts | View, Menu (Create, Options) |
+| Close, or cancel a question | Escape | B (Circle) |
+
+The keys work while the pictures have the keyboard focus. A controller works on
+macOS while the window or its question is in front. The Editor does not read
+controllers on Windows, Linux or in a browser yet.
+
+#### Reroll hair
+
+Select **Reroll Unlocked Hair** in Properties or in the picker. The Editor draws
+a style for every region that has one and no lock, and one dye for all of them.
+Locked regions, regions set to **None** and the hairline stay as they are.
+The result always fits together and is one undo step.
+
+Rerolls are repeatable. Undo a reroll and select the button again to get the
+same result. Select it once more for the next one. If no other combination fits,
+or everything is locked, nothing changes and the message says what to unlock.
+
+#### Solve problems with a generated human
 
 If the human cannot be cooked, the view keeps the last one and Properties names
 the cause, such as a missing file. Play leaves generated humans out. See
@@ -7926,21 +7982,15 @@ and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 
-An external project (`examples/editor-sdk-project/`) uses `provider: "cmake"`,
-`source_dir: "."`, and its own `CMakePresets.json`. Its two supported native
-presets must produce single-config Ninja trees at `<source>/out/build/<preset>`.
-The sample's preset supplies `CMAKE_PREFIX_PATH` from `$env{LUDUS_SDK_PREFIX}`;
-the matching SDK must already be installed:
+Choose **File → Open Sample → editor-sdk-project** for a writable copy of a
+version-2 external CMake project. **Project → Repair Project Setup** selects an
+installed SDK or prepares an engine, then configures, builds and tests the
+sample. Its Linux and macOS presets use Ninja. The sample links FoundationBase
+from the SDK and compiles no engine sources.
 
-```bash
-./scripts/install-sdk linux-clang-development   # produces out/install/<preset>
-export LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development"
-./scripts/editor --project examples/editor-sdk-project/ludus.project.json
-```
-
-The adapter does not choose, build, or install an SDK, and never injects engine
-Conan profiles into the external project. The external project compiles no engine
-sources. Unsupported generators/tree layouts fail explicitly.
+For an older external project, [update the project](project-sdk-workflow.md#migrate-a-version-1-project)
+when the desktop Editor offers, then run repair. The engine workspace example
+above uses the checkout and needs no update.
 
 ## Operations, cancellation and close
 

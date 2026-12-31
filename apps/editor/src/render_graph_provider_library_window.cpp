@@ -49,6 +49,33 @@ constexpr int32 REFRESH_DELAY_MILLISECONDS = 400;
 constexpr int32 SOURCE_VIEW_WIDTH = 760;
 constexpr int32 SOURCE_VIEW_HEIGHT = 560;
 
+/// A header edit affects all programs using the file, even when the selected binding only changes one.
+QStringList ListOperationSourceUses(const QJsonObject& inventory, const QueryProviderRow& row)
+{
+    QStringList uses;
+    const QJsonValue source = row.Implementation.value(QStringLiteral("source"));
+    for (const QJsonValueConstRef value : inventory.value(QStringLiteral("operation_choices")).toArray())
+    {
+        const QJsonObject operation = value.toObject();
+        if (operation.value(QStringLiteral("source")) != source ||
+            operation.value(QStringLiteral("is_bound")).toBool() == false)
+        {
+            continue;
+        }
+        QueryProviderRow binding;
+        binding.Implementation = operation;
+        for (const QString& caller : ListQueryProviderUses(binding))
+        {
+            const QString use = operation.value(QStringLiteral("program")).toString() + QStringLiteral(" / ") + caller;
+            if (uses.contains(use) == false)
+            {
+                uses.append(use);
+            }
+        }
+    }
+    return uses;
+}
+
 /// Ask before a change that other passes share. Cancel is the default, so Enter never applies it.
 bool ConfirmSharedChange(QWidget& inoutParent,
                          // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): object name, then the question
@@ -130,7 +157,7 @@ RenderGraphProviderLibraryWindow::RenderGraphProviderLibraryWindow(QWidget* pare
     splitter->addWidget(mDetails);
     layout->addWidget(splitter, 1);
     mBind->setObjectName(QStringLiteral("renderGraphProviderBind"));
-    mBind->setToolTip(QStringLiteral("Bind the pass to this provider as one undoable edit. Other passes keep theirs."));
+    mBind->setToolTip(QStringLiteral("Bind the selected provider. Confirm the affected calls for a shared program."));
     mCreateDraft->setObjectName(QStringLiteral("renderGraphProviderCreateDraft"));
     mCreateDraft->setToolTip(QStringLiteral("Copy this provider into the project and bind the copy. The original is "
                                             "not changed."));
@@ -393,7 +420,7 @@ void RenderGraphProviderLibraryWindow::populateRows()
                 row.IsCompatible == true ? compatible : rejected,
                 {row.Id,
                  row.IsReadOnly == true ? row.Package + QStringLiteral(" (SDK, read-only)") : row.Package,
-                 QStringLiteral("%1 · slot %2").arg(DescribeQueryProviderState(row), row.Slot),
+                 QStringLiteral("%1 · %2").arg(DescribeQueryProviderState(row), row.Slot),
                  DescribeQueryProviderEvidence(row)});
             item->setData(ID_COLUMN, ROW_ROLE, index);
             for (int32 column = 0; column < COLUMN_COUNT; ++column)
@@ -403,6 +430,8 @@ void RenderGraphProviderLibraryWindow::populateRows()
         }
         rejected->setHidden(rejected->childCount() == 0);
         mTree->resizeColumnToContents(ID_COLUMN);
+        mTree->resizeColumnToContents(PACKAGE_COLUMN);
+        mTree->resizeColumnToContents(STATE_COLUMN);
     }
     applyFilter();
     if (SelectProvider(selectedId, selectedSlot) == false)
@@ -534,11 +563,11 @@ void RenderGraphProviderLibraryWindow::updateCurrent()
     const bool isEditable = canEdit(reason);
     const bool canBind = isEditable == true && rowOrNull->IsCompatible == true && callerOrNull != nullptr &&
                          callerOrNull->IsBindable == true && rowOrNull->IsBound == false;
-    mBind->setEnabled(canBind);
-    mCreateDraft->setEnabled(isEditable);
+    mBind->setEnabled(canBind == true && rowOrNull->IsCollection == false);
+    mCreateDraft->setEnabled(isEditable == true && rowOrNull->IsOperation == false && rowOrNull->IsCollection == false);
     mSetDefault->setEnabled(isEditable == true && rowOrNull->IsCompatible == true && rowOrNull->IsDeclared == true &&
                             rowOrNull->IsDefault == false);
-    mOpenSource->setEnabled(rowOrNull != nullptr);
+    mOpenSource->setEnabled(rowOrNull != nullptr && rowOrNull->IsCollection == false);
     mCopyId->setEnabled(rowOrNull != nullptr);
     mShowCaller->setEnabled(callerOrNull != nullptr);
     const QString details = rowOrNull == nullptr ? QString() : DescribeQueryProvider(*rowOrNull);
@@ -611,6 +640,26 @@ bool RenderGraphProviderLibraryWindow::confirmBinding(QWidget& inoutParent,
                                                       const QueryProviderChoice& choice,
                                                       bool& outShouldRemove)
 {
+    if (choice.Operation.isEmpty() == false)
+    {
+        outShouldRemove = false;
+        QueryProviderRow row;
+        row.Implementation = choice.Operation;
+        const QString domain = choice.Operation.value(QStringLiteral("class")).toString();
+        const QString scope = domain.isEmpty() == true ? QStringLiteral("all classes")
+                                                       : choice.Operation.value(QStringLiteral("role")).toString() +
+                                                             QLatin1Char('/') + domain;
+        return ConfirmSharedChange(
+            inoutParent,
+            QStringLiteral("renderGraphProviderBindConfirmation"),
+            QStringLiteral(
+                "Bind %1 in manifest program %2 for %3 in every call below? One Undo restores the previous choice.")
+                .arg(choice.Operation.value(QStringLiteral("id")).toString(),
+                     choice.Operation.value(QStringLiteral("program")).toString(),
+                     scope),
+            ListQueryProviderUses(row),
+            QStringLiteral("Bind all"));
+    }
     const QStringList removals = hostOrNull()->ListProviderRemovals(caller.Node, choice);
     outShouldRemove = removals.isEmpty() == false;
     QStringList details;
@@ -667,6 +716,12 @@ bool RenderGraphProviderLibraryWindow::BindCurrent()
         report(callerOrNull == nullptr ? QStringLiteral("Choose the pass to bind above.") : callerOrNull->Message);
         return false;
     }
+    if (row.IsCollection == true || row.IsBound == true)
+    {
+        report(row.IsCollection == true ? QStringLiteral("Edit the collection in the package manifest and rebuild.")
+                                        : QStringLiteral("The draft already uses this provider."));
+        return false;
+    }
     if (row.IsCompatible == false)
     {
         report(QStringLiteral("%1 is not compatible at %2: %3")
@@ -680,6 +735,11 @@ bool RenderGraphProviderLibraryWindow::BindCurrent()
     if (confirmBinding(*this, QueryProviderCaller(*callerOrNull), choice, choice.ShouldRemoveOptions) == false)
     {
         report(QStringLiteral("Cancelled. The draft is unchanged."));
+        return false;
+    }
+    if (canEdit(reason) == false)
+    {
+        report(reason);
         return false;
     }
     const bool isApplied = hostOrNull()->BindProvider(caller, choice, reason);
@@ -698,6 +758,11 @@ bool RenderGraphProviderLibraryWindow::PromptProjectDraft()
         return false;
     }
     const QueryProviderRow row = *currentRowOrNull();
+    if (row.IsOperation == true || row.IsCollection == true)
+    {
+        report(QStringLiteral("Select a traversal provider to change a slot."));
+        return false;
+    }
     const QueryProviderCaller* callerOrNull = currentCallerOrNull();
     const bool canBind = callerOrNull != nullptr && callerOrNull->IsBindable == true;
     const QueryProviderCaller bound = canBind == true ? *callerOrNull : QueryProviderCaller{};
@@ -797,6 +862,11 @@ bool RenderGraphProviderLibraryWindow::PromptSlotDefault()
         return false;
     }
     const QueryProviderRow row = *currentRowOrNull();
+    if (row.IsOperation == true || row.IsCollection == true)
+    {
+        report(QStringLiteral("Select a traversal provider to change a slot."));
+        return false;
+    }
     const QStringList uses = ListQuerySlotDefaultUses(mInventory, row.Slot);
     if (ConfirmSharedChange(*this,
                             QStringLiteral("renderGraphProviderDefaultConfirmation"),
@@ -857,16 +927,21 @@ bool RenderGraphProviderLibraryWindow::OpenCurrentSource()
         static_cast<void>(dialog.exec());
         return true;
     }
-    const QStringList uses = ListQueryProviderUses(row);
-    if (uses.size() > 1 &&
-        ConfirmSharedChange(*this,
-                            QStringLiteral("renderGraphProviderSharedConfirmation"),
-                            QStringLiteral("%1 pass(es) share %2, so an edit changes all of them. To change one pass, "
-                                           "cancel and choose Create Project Draft.")
-                                .arg(uses.size())
-                                .arg(row.Id),
-                            uses,
-                            QStringLiteral("Edit shared source")) == false)
+    const QStringList uses =
+        row.IsOperation == true ? ListOperationSourceUses(mInventory, row) : ListQueryProviderUses(row);
+    const QString question = row.IsOperation == true
+                                 ? QStringLiteral("Editing %1 changes every program using this header. To isolate a "
+                                                  "caller, assign a separate provider source in the manifest.")
+                                       .arg(row.Implementation.value(QStringLiteral("source")).toString())
+                                 : QStringLiteral("%1 pass(es) share %2, so an edit changes all of them. To change one "
+                                                  "pass, cancel and choose Create Project Draft.")
+                                       .arg(uses.size())
+                                       .arg(row.Id);
+    if (uses.size() > 1 && ConfirmSharedChange(*this,
+                                               QStringLiteral("renderGraphProviderSharedConfirmation"),
+                                               question,
+                                               uses,
+                                               QStringLiteral("Edit shared source")) == false)
     {
         report(QStringLiteral("Cancelled. The shared source was not opened."));
         return false;

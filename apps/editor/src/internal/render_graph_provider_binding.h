@@ -22,6 +22,8 @@ struct QueryProviderChoice final
     QJsonObject Declaration;
     /// The author confirmed removing what ListProviderBindingRemovals names.
     bool ShouldRemoveOptions = false;
+    /// Compiler-proposed program binding, empty for traversal slots.
+    QJsonObject Operation{};
 };
 
 /// A project-owned provider copied from an inspected example.

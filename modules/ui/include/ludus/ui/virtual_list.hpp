@@ -53,6 +53,20 @@ enum class MotionMode : uint8
     Reduced,  ///< Suppress transitions and kinetic coasting; present final layout immediately.
 };
 
+/// Stateless linear binding from a logical scroll offset to a visual transition.
+/// Sample any number of ranges from one VirtualList::GetScrollOffset() snapshot.
+/// The caller owns presentation, including reduced motion and input eligibility.
+struct ScrollTransition final
+{
+    float32 StartOffset = 0; ///< Logical pixels at which progress starts increasing.
+    float32 EndOffset = 1;   ///< Logical pixels at which progress reaches one. Must exceed StartOffset.
+
+    /// @param offset Current logical scroll position in pixels.
+    /// @return Progress clamped to [0, 1], or zero for a non-finite input or invalid range.
+    /// No elapsed time or previous frame is required. Does not mutate the scroll source.
+    [[nodiscard]] float32 ComputeProgress(float32 offset) const noexcept;
+};
+
 /// Controls whether kinetic scrolling applies an opt-in slowdown around named section boundaries.
 enum class BoundarySlowdownMode : uint8
 {

@@ -234,6 +234,9 @@ inline constexpr foundation::uint32 TERRAIN_LAYER_PACKAGE_VERSION = 57;
 /// each set target in ascending ShaderTarget order, a uint32 name byte count and the name's UTF-8 bytes, zero-padded to
 /// four bytes and at most MAX_PASS_NAME_BYTES. Then each pass has MAX_PASS_EXTERNAL_INPUTS uint32 row indices.
 inline constexpr foundation::uint32 EXTERNAL_INPUT_PACKAGE_VERSION = 58;
+/// Every deferred target carries the Atmosphere variant of the authored lighting callback. The external input
+/// table can be empty when the graph needs no external inputs.
+inline constexpr foundation::uint32 ATMOSPHERE_LIGHTING_PACKAGE_VERSION = 59;
 /// First package carrying explicit OIDN denoising quality per ray pass.
 inline constexpr foundation::uint32 DENOISING_PACKAGE_VERSION = 16;
 /// First package carrying the renderer-owned bilinear image operation.
@@ -323,8 +326,11 @@ inline constexpr foundation::usize RECORD_READ_COMPUTE_STAGE_ROLE = DEFERRED_SUR
 /// First per-program compute kernel role; role RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + k holds the kernel of
 /// Pass::RayProgram k when bit k of the version 50 program compute mask is set.
 inline constexpr foundation::usize RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST = RECORD_READ_COMPUTE_STAGE_ROLE + 1;
+/// Fullscreen surface lighting with Atmosphere tables, appended after all per-program ray kernels.
+inline constexpr foundation::usize ATMOSPHERE_LIGHTING_STAGE_ROLE =
+    RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + MAX_RAY_PROGRAMS;
 /// Total number of admitted shader roles.
-inline constexpr foundation::usize STAGE_ROLE_COUNT = RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST + MAX_RAY_PROGRAMS;
+inline constexpr foundation::usize STAGE_ROLE_COUNT = ATMOSPHERE_LIGHTING_STAGE_ROLE + 1;
 /// Return a raster pair's vertex (stage 0) or fragment (stage 1) role.
 /// @pre technique is a bounded raster role and stage is below TECHNIQUE_STAGE_COUNT.
 [[nodiscard]] LUDUS_INLINE constexpr foundation::usize GetRasterStageRole(Technique technique,
@@ -415,6 +421,8 @@ enum class StageRole : foundation::uint32
     DeferredProbeGBufferFragment = DEFERRED_PROBE_GBUFFER_STAGE_ROLE,
     /// G-buffer fragment for draws with a ready surface chart; other draws keep DeferredGBufferFragment.
     DeferredSurfaceChartGBufferFragment = DEFERRED_SURFACE_CHART_GBUFFER_STAGE_ROLE,
+    /// Project lighting callback linked against the Atmosphere surface recipe.
+    DeferredAtmosphereLightingFragment = ATMOSPHERE_LIGHTING_STAGE_ROLE,
     NativeRayStages = NATIVE_RAY_STAGE_ROLE, ///< Linked native ray stages sharing the persistent scene ABI.
 };
 /// Float vertex input width of one stage input record.

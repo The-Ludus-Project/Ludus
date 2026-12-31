@@ -86,6 +86,7 @@ enum class ActionKind : foundation::uint8
     BuildDebug,
     ProjectCheck,
     ProjectSetup,
+    ProjectMigrate,
     ProjectCreate,
     ReleaseInit,
     Package,

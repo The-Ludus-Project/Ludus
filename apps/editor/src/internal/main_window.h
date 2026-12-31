@@ -140,6 +140,7 @@ private Q_SLOTS:
     void OnRemoveArgument();
     void OnCopyJobDetails();
     void OnSetupProject();
+    void offerProjectUpdate();
     void OnDebuggerSetupRequested();
     /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
     /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).

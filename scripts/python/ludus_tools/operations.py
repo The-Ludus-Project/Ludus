@@ -118,9 +118,12 @@ def resolve_project(
     descriptor = desc.parse_descriptor_file(paths.descriptor_path)
 
     if descriptor.version == 1:
+        if descriptor.provider == "ludus":
+            raise LegacyProjectError(INVALID_PROJECT, "This engine workspace uses the Ludus checkout. "
+                                     "Build it with scripts/build and the workspace preset.")
         raise LegacyProjectError(
             INVALID_PROJECT,
-            "this is a version-1 project, which cannot be built. Run "
+            "This is a version-1 project. Reopen it in the desktop Editor and choose Update Project or run "
             "'ludus project migrate <project> --engine <version>', then Project > Repair Project Setup.",
         )
     if descriptor.engine is None:
@@ -158,7 +161,11 @@ def resolve_project(
         raise ToolingError(INVALID_PROJECT, "SDK engine version does not match the project requirement")
     missing = set(descriptor.engine.components) - set(resolution.identity.components)
     if missing:
-        raise ToolingError(INVALID_PROJECT, f"SDK lacks required components: {sorted(missing)}")
+        instruction = "Select an SDK with these components in Project > Repair Project Setup."
+        if "Behavior" in missing:
+            instruction = ("Select a Behavior-enabled SDK in Project > Repair Project Setup. "
+                           "Build the SDK with LUDUS_BUILD_BEHAVIOR=ON or ask for a matching install.")
+        raise ToolingError(INVALID_PROJECT, f"SDK lacks required components: {sorted(missing)}. {instruction}")
     if enforce_host_toolchain:
         from .identity import detect_host_toolchain, require_compatible
         from .project_setup import read_object, preset_for

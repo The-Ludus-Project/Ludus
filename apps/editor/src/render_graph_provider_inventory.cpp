@@ -74,6 +74,14 @@ void AddLine(QStringList& inoutLines, const QString& label, const QString& text)
         inoutLines.append(QStringLiteral("%1: %2").arg(label, text));
     }
 }
+
+void AddKernelEvidence(QStringList& inoutLines, const QJsonObject& kernels)
+{
+    for (const QString& profile : kernels.keys())
+    {
+        AddLine(inoutLines, profile, kernels.value(profile).toVariant().toStringList().join(QLatin1Char(' ')));
+    }
+}
 } // namespace
 
 QList<QueryProviderCaller> ListQueryProviderCallers(const QJsonObject& inventory)
@@ -151,6 +159,58 @@ QList<QueryProviderRow> ListQueryProviderRows(const QJsonObject& inventory, cons
             rows.append(row);
         }
     }
+    for (const QJsonValueConstRef value : inventory.value(QStringLiteral("operation_choices")).toArray())
+    {
+        const QJsonObject operation = value.toObject();
+        bool isAffected = callerOrNull == nullptr;
+        for (const QJsonValueConstRef use : operation.value(QStringLiteral("callers")).toArray())
+        {
+            const QJsonObject instance = use.toObject();
+            if (callerOrNull != nullptr && GetText(instance, "source") == callerOrNull->Node.File &&
+                GetText(instance, "configuration") == callerOrNull->Node.Configuration &&
+                GetText(instance, "node") == callerOrNull->Node.Node)
+            {
+                isAffected = true;
+            }
+        }
+        if (isAffected == false)
+        {
+            continue;
+        }
+        QueryProviderRow row;
+        row.IsOperation = true;
+        row.Implementation = operation;
+        row.Implementation.insert(QStringLiteral("manifest"), inventory.value(QStringLiteral("manifest")));
+        row.Compatibility = operation;
+        row.Id = GetText(operation, "id");
+        row.Package = GetText(operation, "package");
+        row.Provider = GetText(operation, "provider");
+        row.Slot = QStringLiteral("%1 / %2").arg(GetText(operation, "program"), GetText(operation, "operation"));
+        if (GetText(operation, "class").isEmpty() == false)
+        {
+            row.Slot += QStringLiteral(" / %1 / %2").arg(GetText(operation, "role"), GetText(operation, "class"));
+        }
+        row.IsCompatible = operation.value(QStringLiteral("is_compatible")).toBool();
+        row.IsBound = callerOrNull != nullptr && operation.value(QStringLiteral("is_bound")).toBool();
+        rows.append(row);
+    }
+
+    const QJsonObject collections = inventory.value(QStringLiteral("query_collections")).toObject();
+    const QJsonObject groups = collections.value(QStringLiteral("operations")).toObject();
+    for (const QString& role : groups.keys())
+    {
+        const QJsonObject group = groups.value(role).toObject();
+        QueryProviderRow row;
+        row.IsCollection = true;
+        row.IsCompatible = true;
+        row.Id = GetText(group, "id");
+        row.Package = GetText(inventory, "package");
+        row.Slot = role;
+        row.Implementation = collections;
+        row.Implementation.insert(QStringLiteral("generation"),
+                                  inventory.value(QStringLiteral("published_generation")));
+        rows.append(row);
+    }
     std::stable_sort(rows.begin(), rows.end(), [](const QueryProviderRow& left, const QueryProviderRow& right) {
         return left.IsCompatible == true && right.IsCompatible == false;
     });
@@ -159,6 +219,16 @@ QList<QueryProviderRow> ListQueryProviderRows(const QJsonObject& inventory, cons
 
 QString DescribeQueryProviderState(const QueryProviderRow& row)
 {
+    if (row.IsCollection == true)
+    {
+        return QStringLiteral("Published collection · read-only");
+    }
+    if (row.IsOperation == true)
+    {
+        return row.IsBound == true        ? QStringLiteral("Draft binding")
+               : row.IsCompatible == true ? QStringLiteral("Available")
+                                          : QStringLiteral("Rejected");
+    }
     if (row.IsCompatible == false)
     {
         return QStringLiteral("Missing %1").arg(GetText(row.Compatibility, "requirement"));
@@ -180,6 +250,10 @@ QString DescribeQueryProviderState(const QueryProviderRow& row)
 
 QString DescribeQueryProviderEvidence(const QueryProviderRow& row)
 {
+    if (row.IsCollection == true)
+    {
+        return GetText(row.Implementation, "generation").left(SHORT_REVISION_LENGTH);
+    }
     QStringList compiled;
     for (const QJsonValueConstRef value : row.Implementation.value(QStringLiteral("compiled")).toArray())
     {
@@ -236,6 +310,78 @@ QString DescribeQueryProvider(const QueryProviderRow& row)
 {
     const QJsonObject& item = row.Implementation;
     QStringList lines{row.Id};
+    if (row.IsCollection == true)
+    {
+        const QJsonObject group = item.value(QStringLiteral("operations")).toObject().value(row.Slot).toObject();
+        const QJsonObject members = item.value(QStringLiteral("members")).toObject();
+        AddLine(lines, QStringLiteral("Published generation"), GetText(item, "generation"));
+        AddLine(lines, QStringLiteral("Scene role"), row.Slot);
+        AddLine(lines, QStringLiteral("Stage"), GetText(item, "stage"));
+        AddLine(lines, QStringLiteral("Requires"), GetTexts(item, "capabilities").join(QStringLiteral(", ")));
+        AddLine(lines, QStringLiteral("Reducer"), GetText(group, "reducer"));
+        AddLine(lines, QStringLiteral("Empty result"), GetText(group, "empty"));
+        AddLine(lines, QStringLiteral("Failure"), GetText(group, "failure"));
+        QStringList implementations;
+        for (const QString& name : GetTexts(group, "providers"))
+        {
+            const QJsonObject member = members.value(name).toObject();
+            implementations.append(GetText(member, "implementation") + QStringLiteral(" (") +
+                                   JoinOrNone(GetTexts(member, "resources"), QStringLiteral("no resources")) +
+                                   QLatin1Char(')'));
+        }
+        AddLine(lines, QStringLiteral("SDK members"), JoinOrNone(implementations, QStringLiteral("empty")));
+        for (const QJsonValueConstRef value : item.value(QStringLiteral("callers")).toArray())
+        {
+            const QJsonObject caller = value.toObject();
+            AddLine(lines,
+                    GetText(caller, "program"),
+                    GetText(caller, "configuration") + QStringLiteral(" / ") + GetText(caller, "caller"));
+            AddLine(lines, QStringLiteral("Graph"), GetText(caller, "source"));
+            AddKernelEvidence(lines, caller.value(QStringLiteral("kernels")).toObject());
+        }
+        lines.append(
+            QStringLiteral("Read-only package inventory. Rebuild after editing the collection in the manifest."));
+        return lines.join(QLatin1Char('\n'));
+    }
+    if (row.IsOperation == true)
+    {
+        AddLine(lines, QStringLiteral("Manifest program"), GetText(item, "program"));
+        AddLine(lines, QStringLiteral("Project manifest"), GetText(item, "manifest"));
+        AddLine(lines, QStringLiteral("Draft binding"), row.Slot);
+        AddLine(lines, QStringLiteral("Dependency path"), GetText(item, "path"));
+        AddLine(lines, QStringLiteral("Cause and repair"), GetText(item, "message"));
+        AddLine(lines, QStringLiteral("Source"), GetText(item, "source"));
+        AddLine(lines, QStringLiteral("Type"), GetText(item, "type"));
+        AddLine(lines, QStringLiteral("Stage"), GetText(item, "stage"));
+        AddLine(lines,
+                QStringLiteral("Measure"),
+                QStringLiteral("%1 (%2), %3 space")
+                    .arg(GetText(item, "measure"), GetText(item, "units"), GetText(item, "space")));
+        AddLine(lines, QStringLiteral("Requires"), GetTexts(item, "capabilities").join(QStringLiteral(", ")));
+        AddLine(lines,
+                QStringLiteral("Source check"),
+                item.value(QStringLiteral("source_checked")).toBool() == false
+                    ? QStringLiteral("Unavailable. Select an SDK with bin/luslc.")
+                : row.IsCompatible == true ? QStringLiteral("Passed")
+                                           : QStringLiteral("Binding rejected"));
+        AddLine(lines, QStringLiteral("Declared targets"), GetTexts(item, "profiles").join(QStringLiteral(", ")));
+        AddLine(lines, QStringLiteral("Affected callers"), ListQueryProviderUses(row).join(QLatin1Char('\n')));
+        AddLine(lines, QStringLiteral("Source revision"), GetText(item, "revision"));
+        AddLine(lines, QStringLiteral("Specialization"), GetText(item, "key"));
+        lines.append(DescribeQueryProviderEvidence(row));
+        for (const QJsonValueConstRef value : item.value(QStringLiteral("compiled")).toArray())
+        {
+            const QJsonObject record = value.toObject();
+            AddLine(lines, QStringLiteral("Published generation"), GetText(record, "generation"));
+            for (const QJsonValueConstRef target : record.value(QStringLiteral("kernels")).toArray())
+            {
+                AddKernelEvidence(lines, target.toObject());
+            }
+        }
+        lines.append(QStringLiteral(
+            "Binding changes every caller of this manifest program. Build to check LUSL and preview the draft."));
+        return lines.join(QLatin1Char('\n'));
+    }
     AddLine(lines, QStringLiteral("Summary"), GetText(item, "summary"));
     if (row.IsCompatible == false)
     {
@@ -322,6 +468,11 @@ QString DescribeQueryProvider(const QueryProviderRow& row)
 QueryProviderChoice MakeQueryProviderChoice(const QJsonObject& inventory, const QueryProviderRow& row)
 {
     QueryProviderChoice choice;
+    if (row.IsOperation == true)
+    {
+        choice.Operation = row.Implementation;
+        return choice;
+    }
     choice.SlotId = row.Slot;
     choice.Slot = MakeSlotDeclaration(inventory, row.Slot);
     if (row.IsDeclared == true)

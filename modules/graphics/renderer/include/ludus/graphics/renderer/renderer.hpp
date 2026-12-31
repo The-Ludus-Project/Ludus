@@ -322,6 +322,23 @@ struct SceneItem final
     /// Whether PreviousTransform holds one. Leave false on the first frame and after a teleport or replacement.
     bool HasPreviousTransform = false;
 };
+/// Which lighting shader a drawable deferred pass uses for its surfaces.
+enum class DeferredLightingSource : foundation::uint8
+{
+    /// No drawable deferred surface resolve for this output.
+    None,
+    /// The graph package supplies the lighting fragment.
+    Package,
+    /// The engine supplies Atmosphere lighting for a package without that variant.
+    Atmosphere,
+    /// The engine writes separate radiance and diffuse targets for skin diffusion.
+    Skin,
+    /// An isolated lighting term uses an engine diagnostic shader.
+    LightingView,
+    /// The engine composites diffuse bounce lighting.
+    DiffuseBounce,
+};
+
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
 /// exposure and curve, so they compare directly with Final. Other renderer entry points ignore it.

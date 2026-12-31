@@ -286,6 +286,12 @@ public:
     RenderGraphAtmosphereProgram(const RenderGraphAtmosphereProgram&) = delete;
     RenderGraphAtmosphereProgram& operator=(const RenderGraphAtmosphereProgram&) = delete;
 
+    /// Consume the package artifact before graph initialization releases its borrowed bytes. The remaining
+    /// Atmosphere resources, including the pipeline, are still prepared on demand.
+    [[nodiscard]] rhi::RasterStatus InitializeSurface(rhi::DeviceHandle device,
+                                                      const rhi::RasterShaderDescription& surface) noexcept;
+    [[nodiscard]] rhi::RasterStatus GetSurfaceStatus() const noexcept;
+    [[nodiscard]] bool HasProjectSurface() const noexcept;
     [[nodiscard]] rhi::RasterStatus Prepare(rhi::DeviceHandle device) noexcept;
     /// Live generations and bytes, peak generations, and the hits, builds, draws, retirements and failures since the
     /// program was created.
@@ -341,6 +347,7 @@ private:
     [[nodiscard]] rhi::RasterStatus prepareVoxelCloudSource() noexcept;
 
     foundation::StaticArray<PassResources, static_cast<foundation::usize>(Stage::Count)> mPasses{};
+    bool mHasProjectSurface = false;
     rhi::DeviceHandle mDevice{};
     rhi::RasterShaderHandle mVertex{};
     /// The transmittance table in its first LUDUS_ATMOSPHERE_TRANSMITTANCE_HEIGHT rows, drawn once, then the cloud

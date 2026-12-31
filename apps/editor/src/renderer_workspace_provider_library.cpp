@@ -227,7 +227,8 @@ void RendererWorkspace::ChooseQueryProvider(QWidget* parentOrNull)
     }
     QWidget* surface = parentOrNull != nullptr ? parentOrNull : this;
     QDialog* detailsOrNull = qobject_cast<QDialog*>(surface->window());
-    QDialog dialog(surface);
+    // Applying a binding rebuilds the Details controls while the chooser is still open.
+    QDialog dialog(surface->window());
     dialog.setObjectName(QStringLiteral("renderGraphProviderChooser"));
     dialog.setWindowTitle(QStringLiteral("Algorithm Library — %1 / %2").arg(caller.Configuration, caller.Node));
     QVBoxLayout layout(&dialog);

@@ -125,6 +125,7 @@ struct GraphFrameOrigin final
     QByteArray InputIdentity;
     QString TargetChoice{};     ///< World or scene and selected renderer at submission, independent of later requests.
     QString ProjectGraphPath{}; ///< Project-relative root of this frame, even after another graph opens.
+    graphics::renderer::DeferredLightingSource LightingSource = graphics::renderer::DeferredLightingSource::None;
 };
 
 /// Result of an explicit request to preview a cooked runtime generation.
