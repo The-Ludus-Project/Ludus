@@ -13095,6 +13095,16 @@ normalized light depth. The resolve blends the four visibility results by
 their distance from the receiver in the map. This reduces false self-shadowing
 on surfaces that the light reaches at a grazing angle. Opaque and alpha-masked
 scene geometry cast shadows.
+
+A caster's plane holds only on its own facet. Extended past a convex edge, it
+passes in front of the next facet and darkens it, which drew specks near the
+terminator of a sphere. When the four comparisons disagree, the resolve looks
+for a texel whose plane the receiver lies on, within the same tolerance. It
+extends that plane to the other texels and counts a texel as lit when its
+stored caster is not in front of the plane. The bias stays at 0.001, so shadows
+still start where objects touch. Slight unevenness can remain in the last dim
+band beside the terminator, where no sampled texel stores the receiver's facet.
+
 The resolve rebuilds each receiver from the depth buffer, so the receiver's
 position is uncertain along the view ray by the depth buffer's precision. The
 resolve derives that distance at each pixel from four units in the last place of
