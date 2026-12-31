@@ -1304,8 +1304,17 @@ shape and colour. They are not the renderer's hair scattering, so judge the
 material in the viewport.
 
 The keyboard and the controller give the picker the same commands. Controller
-buttons are read by position on macOS through Apple's Game Controller framework.
-The Editor has no controller reader on Windows, Linux or in a browser yet.
+buttons are read by position, through Apple's Game Controller framework on
+macOS, XInput on Windows, evdev on Linux and the Gamepad API in a browser. The
+[Editor guide](../development/editor-workspace.md#compare-hairstyles-in-pictures)
+lists the controllers that each one supports.
+
+The readers belong to the Editor. A panel asks for the buttons that are down
+while it is in front. A game needs what the
+[input contract](keyboard-input-decision-log.md) gives it for keys: ordered
+events, one owner, and a reset when the focus is lost. A game reader should
+therefore be designed in `Ludus::Input` and `Ludus::Platform`. It can reuse the
+button mappings, which include no platform or Qt header.
 
 #### Reroll hair in World
 

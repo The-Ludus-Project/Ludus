@@ -1832,9 +1832,26 @@ You can do everything in the window without a mouse:
 | Undo, redo | The Editor's shortcuts | View, Menu (Create, Options) |
 | Close, or cancel a question | Escape | B (Circle) |
 
-The keys work while the pictures have the keyboard focus. A controller works on
-macOS while the window or its question is in front. The Editor does not read
-controllers on Windows, Linux or in a browser yet.
+The keys work while the pictures have the keyboard focus. A controller works
+while the window or its question is in front. With several controllers, the one
+you pressed last is in use. Buttons count by position, so the labels on your
+controller may differ. For example, Nintendo controllers print B on the button
+that the table calls A.
+
+| Editor | Controllers | Limits |
+| --- | --- | --- |
+| macOS | Those that macOS supports as game controllers | — |
+| Windows | Xbox controllers, and others that support XInput | PlayStation and Nintendo controllers have no XInput support of their own, so the Editor does not see them. |
+| Linux | Those whose driver follows the kernel's [gamepad layout](https://docs.kernel.org/input/gamepad.html), including Xbox and PlayStation controllers | Your account needs read access to the controller below `/dev/input`. systemd gives it to the person logged in at the computer. A controller without a driver of its own may have buttons in other places. |
+| Browser | Those that the browser reports with its [standard layout](https://www.w3.org/TR/gamepad/#remapping) | Press any button once after opening the window, because a browser hides controllers until then. If the Editor is embedded in another page, that page must allow the `gamepad` permission. |
+
+On Windows and Linux, a controller that you connect while the window is open
+starts working within about two seconds. If the line of commands below the
+pictures still names keys, the Editor has not found a controller. The keyboard
+does everything the controller does.
+
+These readers are tested with scripted readings. They have not been tried with a
+physical controller yet.
 
 #### Reroll hair
 

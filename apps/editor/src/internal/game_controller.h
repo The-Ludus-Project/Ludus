@@ -3,8 +3,10 @@
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
 
-// Buttons of a connected game controller for Editor panels that can be used without a pointer. macOS reads them through
-// its Game Controller framework; other platforms report no controller yet.
+// Buttons of a connected game controller for Editor panels that can be used without a pointer. Each platform has one
+// reader: Apple's Game Controller framework on macOS, XInput on Windows, evdev on Linux and the Gamepad API in a
+// browser. They stay in the Editor: a panel needs a snapshot while it is in front, not the ordered events that
+// Ludus::Input owns.
 
 namespace ludus::editor
 {
@@ -68,7 +70,9 @@ struct ControllerState final
     /// Buttons that are down. The left stick counts as the direction pad.
     ControllerButtons Down;
 };
-/// Read the controller in use. GUI thread only.
+/// Read the controller in use: the one used last, or the first connected one. GUI thread only.
+/// Windows and Linux answer whichever window is in front, so call this only while the asking window has the input
+/// focus.
 [[nodiscard]] ControllerState ReadGameController();
 
 /// Turns successive readings into presses. A direction that stays down repeats.
