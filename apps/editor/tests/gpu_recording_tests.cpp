@@ -120,7 +120,7 @@ TEST_CASE("GPU costs apply physical grouping only to the submitting frame", "[pr
     CHECK(frames.first().Problem.contains(QStringLiteral("unsupported")) == true);
     CHECK(frames.first().Scopes.first().Nanoseconds == -1);
     CHECK(frames.last().Scopes.size() == 3);
-    second.insert(QStringLiteral("mergedScopes"), QJsonArray{QJsonArray{1, 1}});
+    second.insert(QStringLiteral("mergedScopes"), QJsonArray{QJsonValue(QJsonArray{1, 1})});
     rows[1] = second;
     trace.insert(QStringLiteral("ludusGpuGraphFrames"), rows);
     frames = ReadRecordedFrames(trace);
