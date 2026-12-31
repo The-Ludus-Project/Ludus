@@ -673,6 +673,20 @@
       "highContrastMinimum": 7
     },
     {
+      "label": "Danger icon on a selected row",
+      "foreground": "status.danger",
+      "background": "accent.surface",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
+      "label": "Warning icon on a selected row",
+      "foreground": "status.warning",
+      "background": "accent.surface",
+      "minimum": 3,
+      "highContrastMinimum": 4.5
+    },
+    {
       "label": "Text on the success banner",
       "foreground": "text.primary",
       "background": "status.successSurface",

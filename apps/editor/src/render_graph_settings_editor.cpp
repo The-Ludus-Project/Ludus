@@ -1,5 +1,7 @@
 #include "internal/render_graph_settings_editor.h"
 
+#include "internal/graph_properties_layout.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <QCheckBox>
@@ -34,7 +36,7 @@ RenderGraphSettingsEditor::RenderGraphSettingsEditor(const QJsonArray& settings,
         new QLabel(QStringLiteral("Settings are shader constants. Save and rebuild to apply changes."), this);
     help->setWordWrap(true);
     help->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    fields->addRow(help);
+    AddGraphPropertiesHelp(*fields, *help);
     if (settings.size() > MAX_SETTINGS)
     {
         help->setText(QStringLiteral("Too many settings. Validate and repair the manifest."));

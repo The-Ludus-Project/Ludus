@@ -154,7 +154,7 @@ class ProjectSetupTests(unittest.TestCase):
         self.assertTrue(any(Path(a[0]).name == "ctest" for a in self.calls))
 
     def test_repair_ignores_runtime_files_and_keeps_project_rules(self):
-        runtime = ["/assets/.scene-writer.lock", ".DS_Store"]
+        runtime = ["/.ludus-trash/", "/assets/.scene-writer.lock", ".DS_Store"]
         created = (self.project / ".gitignore").read_text()
         self.assertTrue(set(runtime) <= set(created.splitlines()))
         self.repair()
@@ -164,10 +164,21 @@ class ProjectSetupTests(unittest.TestCase):
         ignore.write_text("/out/\n/CMakeUserPresets.json\n/.ludus/\n/custom/\n")
         self.repair()
         self.assertEqual(ignore.read_text(), "/out/\n/CMakeUserPresets.json\n/.ludus/\n/custom/\n"
-                         "\n/assets/.scene-writer.lock\n\n.DS_Store\n")
+                         "\n/.ludus-trash/\n\n/assets/.scene-writer.lock\n\n.DS_Store\n")
         before = ignore.read_bytes()
         self.repair()
         self.assertEqual(ignore.read_bytes(), before)
+
+    def test_repair_preserves_custom_ignore_bytes_and_ignores_only_root_removals(self):
+        ignore = self.project / ".gitignore"
+        custom = b"# local rules\r\n/other/\r\n!/other/keep"
+        ignore.write_bytes(custom)
+        self.repair()
+        repaired = ignore.read_bytes()
+        self.assertTrue(repaired.startswith(custom + b"\r\n"))
+        self.assertEqual(repaired.splitlines().count(b"/.ludus-trash/"), 1)
+        self.repair()
+        self.assertEqual(ignore.read_bytes(), repaired)
 
     def test_a_refreshed_engine_install_does_not_make_the_recorded_setup_stale(self):
         # ./init.sh rebuilds this editor's engine whenever the checkout moved; its install keeps its path and

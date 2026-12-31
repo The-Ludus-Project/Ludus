@@ -1626,7 +1626,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         }
     }
     REQUIRE(deleteActionOrNull != nullptr);
-    bool hasSaveAndMove = false;
+    bool hasSaveAndRemove = false;
     // A failed move reports in a second dialog. Close it and report its text instead of waiting for the timeout.
     QString followUp;
     QTimer followUpTimer;
@@ -1639,15 +1639,15 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
             dialogOrNull->reject();
         }
     });
-    QTimer::singleShot(0, &window, [&hasSaveAndMove, &followUpTimer]() {
+    QTimer::singleShot(0, &window, [&hasSaveAndRemove, &followUpTimer]() {
         QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (dialogOrNull != nullptr)
         {
             for (QAbstractButton* button : dialogOrNull->buttons())
             {
-                if (button->text() == QStringLiteral("Save and Move to Trash"))
+                if (button->text() == QStringLiteral("Save and Remove"))
                 {
-                    hasSaveAndMove = true;
+                    hasSaveAndRemove = true;
                     followUpTimer.start(0);
                     button->click();
                     return;
@@ -1667,7 +1667,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         deleteActionOrNull->trigger();
     }
     followUpTimer.stop();
-    REQUIRE(hasSaveAndMove == true);
+    REQUIRE(hasSaveAndRemove == true);
     CHECK(followUp.isEmpty() == true);
     CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
     CHECK(QFileInfo::exists(graph) == false);
@@ -1684,6 +1684,34 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     CHECK(ReadBytes(recovery.filePath(PACKAGE_GRAPH)) == draft);
     CHECK(recovery.exists(QStringLiteral("renderer/main_shaders/geometry.slang")) == shouldRemoveFolder);
     CHECK(ReadBytes(recovery.filePath(QStringLiteral("renderer/rasterize.lurender.json"))) == savedSubgraph);
+
+    bool hasPreview = false;
+    QTimer::singleShot(0, &window, [&hasPreview, &followUpTimer]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QListWidget* filesOrNull = dialogOrNull->findChild<QListWidget*>(QStringLiteral("projectRemovalFiles"));
+        QPushButton* restoreOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("restoreProjectFiles"));
+        if (filesOrNull == nullptr || restoreOrNull == nullptr || restoreOrNull->isEnabled() == false)
+        {
+            dialogOrNull->close();
+            return;
+        }
+        hasPreview = filesOrNull->findItems(PACKAGE_GRAPH, Qt::MatchExactly).size() == 1;
+        followUpTimer.start(0);
+        restoreOrNull->click();
+    });
+    Q_EMIT explorer->ActionRequested(ProjectItemAction::Restore, ProjectItemKind::Folder, {});
+    followUpTimer.stop();
+    REQUIRE(hasPreview == true);
+    CHECK(followUp.isEmpty() == true);
+    CHECK(ReadBytes(graph) == draft);
+    CHECK(ReadBytes(subgraph) == savedSubgraph);
+    CHECK(QFileInfo::exists(shader) == true);
+    CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).size() == 2);
+    CHECK(recovery.exists() == false);
 }
 
 TEST_CASE("Project Explorer opens documents and Error List navigates to graph nodes and lines",

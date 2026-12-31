@@ -1620,6 +1620,56 @@ def resource_names_path(runtime_package):
     return runtime_package.with_name(runtime_package.name + RESOURCE_NAMES_SUFFIX)
 
 
+def _is_timing_stage(program, role, stage):
+    # Forward and deferred recipes share their support table across the selected configuration.
+    # The depth prepass binds the material vertex and depth fragment, without the color resolve.
+    if program == role:
+        return True
+    if (role, stage) not in forward.ROLE_KEYS:
+        return False
+    if program == 'DepthOnly':
+        return (role, stage) in (('ForwardLit', 'vertex'), ('ForwardDepth', 'fragment'))
+    return program == 'ColorAndDepth' and role != 'ForwardDepth'
+
+
+def _timing_context(contents):
+    """Describe only the stage artifacts lowered for each mapped raster operation.
+
+    Source paths and hashes come from the immutable build snapshot. A binding is
+    navigation context, never evidence that a stage ran for a particular pixel.
+    """
+    package = contents['package']
+    source_map = package.get('source_map', {})
+    hashes = package.get('provenance', {})
+    plan = contents['plan']
+    contexts = {}
+    for operation, record in zip(runtime_operations(plan), contents['passes'], strict=True):
+        if operation['kind'] not in ('Raster', 'Upscale'):
+            continue
+        stages = []
+        seen = set()
+        for (role, stage, profile), artifact in sorted(contents['artifacts'].items()):
+            if not _is_timing_stage(record['Program'], role, stage):
+                continue
+            program = artifact['program_id']
+            binding = program, stage, profile
+            if binding in seen:
+                continue
+            compiled = source_map.get('programs', {}).get(program, {})
+            source = compiled.get('authored', compiled)
+            path = source.get('source')
+            if path in hashes and source.get('function'):
+                seen.add(binding)
+                stages.append({'stage': stage, 'profile': profile, 'program': program, 'path': path,
+                               'function': source['function'], 'sha256': hashes[path]})
+        path = operation['source']
+        contexts[operation['id']] = {'path': path, 'sha256': hashes.get(path, ''),
+                                     'configuration': operation.get('asset_configuration', ''), 'stages': stages}
+    return {'configuration': plan['configuration'], 'manifest': source_map.get('build_manifest', ''),
+            'contexts': contexts, 'omitted': [f"{item['instance']}/{node}" for item in plan.get('activity', [])
+                                               for node in item.get('omitted_passes', [])]}
+
+
 def encode_resource_names(contents, *, runtime_identity=""):
     """Name each plan resource in record order, for tools that inspect a generation.
 
@@ -1686,6 +1736,7 @@ def encode_resource_names(contents, *, runtime_identity=""):
             document['source_generation'] = contents['source_generation']
     if runtime_identity:
         document['runtime_sha256'] = runtime_identity
+        document['timing_context'] = _timing_context(contents)
         # RenderGraph scopes each cooked pass by its one-based ordinal. A scope
         # can contain several native measurements (each has a scope pass index).
         # Ray execution can encode other authored operations inside its leading scope.

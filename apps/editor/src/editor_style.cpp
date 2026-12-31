@@ -1271,6 +1271,7 @@ void EditorStyle::drawPrimitive(PrimitiveElement element,
             const QToolButton* menuButtonOrNull = qobject_cast<const QToolButton*>(widgetOrNull);
             QRect chevronRect = option->rect;
             if (menuButtonOrNull != nullptr && element == PE_IndicatorArrowDown &&
+                menuButtonOrNull->arrowType() == Qt::NoArrow &&
                 menuButtonOrNull->popupMode() != QToolButton::MenuButtonPopup)
             {
                 chevronRect = QRect(menuButtonOrNull->width() - TOOL_BUTTON_MENU_INDICATOR_WIDTH,

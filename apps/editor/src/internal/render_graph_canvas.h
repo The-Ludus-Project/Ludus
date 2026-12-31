@@ -330,6 +330,8 @@ public:
     GetNewNodePosition(const QJsonObject& node, const QString& from, const QString& input, QPointF inputPosition) const;
 
 Q_SIGNALS:
+    /// The preview device changed, including startup or detachment while a picker is open.
+    void DeviceProfileChanged();
     /// Inspect a copied endpoint without selecting nodes or changing tracing.
     void ResourceInspectionRequested(const QString& endpoint, bool isOutput);
     /// Passive resource hover; no document or viewer mutation. Pinning is owned by the inspector.

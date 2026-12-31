@@ -89,8 +89,8 @@ destination and reject child symlinks; package copies are bounded to 64 MiB,
 4096 entries and 12 directory levels, and publish only after the full copy succeeds.
 
 Select several files under **Render Graphs** and choose **Remove** or press
-Delete (Backspace on macOS) to move them together. Confirm the files in the
-dialog. If their open package has edits, **Save and Move to Trash** saves the
+Delete (Backspace on macOS) to remove them together. Confirm the files in the
+dialog. If their open package has edits, **Save and Remove** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
@@ -102,17 +102,25 @@ matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
-confirmation. For example, removing `Lighting` moves all of `graphs/Lighting/`,
+confirmation. For example, selecting `Lighting` removes all of `graphs/Lighting/`,
 including shaders, hidden files and subfolders, even when search hides them.
 Close any Code tabs using files inside it and switch away from
-any World or script loaded from it first. Choose **Save and Move to Trash** to
+any World or script loaded from it first. Choose **Save and Remove** to
 include pending graph edits. The folder action is unavailable for graphs at the
-project root. **Remove** and the Delete shortcut still move only selected files.
+project root. **Remove** and the Delete shortcut still remove only selected files.
 
-Remove preserves each file's relative path in one recovery folder under
-`.ludus-trash`. To restore the files, move them back to their original paths and
-choose **Refresh**. References in other files keep their original paths. Switch
-away from a loaded World, graph shader, or script source before removing it.
+To bring files back, right-click anywhere in **Project Explorer** and choose
+**Restore Removed Files**. Choose a removal by local date and time and check
+the list of original paths. **Restore** brings back the whole selection,
+including hidden files and empty subfolders in a removed graph folder.
+If a path is already taken, nothing moves. Rename or move the item at that
+path and try again.
+
+The Editor keeps removed files in the project's `.ludus-trash` folder.
+New projects ignore this folder in Git. Run **Repair Project Setup** to add
+the rule to an older project. References in other files keep their original
+paths. Switch away from a loaded World, graph shader, or script source before
+removing it.
 
 The Configuration workspace retains its explicitly loaded preview/draft across
 project changes. Quitting prompts for unsaved preferences. Project settings,
@@ -770,7 +778,8 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
   icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
-  drawings (ISC), drawn in the palette's button text colour (Play's in the accent); see
+  drawings (ISC), drawn in the palette's button text colour (Play's in the accent,
+  and an Error List row's error or warning in its status colour); see
   [Editor icons](#editor-icons) for attribution and contribution instructions.
   **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
@@ -2044,6 +2053,42 @@ for pass timing, clock calibration and later process targets.
 
 ### Find the authored operation for a GPU timing sample
 
+In a fresh project, choose **Performance Analysis**, open a World and cook the
+project graph. Wait for the World to draw. In **Profiling**, choose **Both**
+to include CPU preparation, or **GPU** for device timings alone. Use
+**Ctrl+Alt+F9** (**Cmd+Alt+F9** on macOS), move the camera, then use the same
+shortcut to stop. After the save completes, select **Inspect GPU costs…**.
+Use **Open trace…** for another Editor Perfetto JSON file up to 64 MiB.
+
+1. Choose the recorded device session and frame. The viewer starts on the first
+   frame with a duration. Each row identifies a scope and physical pass index.
+   **Group only** gives one duration for all the operations underneath it.
+   Compare CPU preparation on Perfetto's CPU tracks separately.
+2. Use the arrow keys to select a qualified operation and expand its shader
+   stages. Two instances ending in `draw` can have different configurations.
+   Copy the full program ID, manifest, entry point or runtime hash from the
+   details. The stages describe cooked bindings. Only a graphics debugger can
+   establish which shader ran at a particular pixel.
+3. Choose **Verify source…** and locate the graph or shader file from the
+   recorded build. The read-only pane displays files up to 2 MiB whose SHA-256
+   matches the recorded digest. For a stale file, locate the original revision.
+   Change and rebuild the live graph, then return to the same recording. Its
+   selections and timings stay pinned. Navigation leaves unsaved edits intact.
+4. For execution history, **Frame capture controls** minimizes the viewer and
+   focuses [Capture target](#capture-a-gpu-frame-for-xcode-or-renderdoc).
+   Check the live target, revision and capability before capturing a new frame.
+   The debugger cannot replay a historical timing sample.
+
+**Missing timing** means the plan supplied a scope but the recording supplied
+no duration. **Culled** identifies an omitted pass or subgraph instance.
+An unsupported device can still report frame times. If the plan is unavailable
+or the scope disagrees with it, the viewer preserves observed counters without
+guessing membership. Rebuild and record again for missing source metadata.
+The export embeds at most 16 distinct cooked plans. For older recordings and
+offline analysis, keep a copy of each original sidecar.
+
+#### Look up a scope offline
+
 Keep the original Editor Perfetto JSON export and the
 `.lurgrt.resources.json` sidecar from the cooked World graph. Each recorded
 World graph frame carries the SHA-256 of the cooked package submitted on that
@@ -2088,10 +2133,10 @@ scope rows, and each frame reports `operation_not_in_plan`. Frame rows carry a
 passes the frame omitted for query capacity; the Editor export reports drops
 only for the whole recording.
 
-The World viewport records each authored raster operation in its own scope,
-so its samples never report a group. Merged groups need renderer pass merging,
-which the [RG4 optimization gates](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
-keep separate from this lookup.
+The World viewport records physical groups from the renderer's submission
+report when [raster merging](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
+is active. Two frames with the same cooked package can have different groups.
+Both the viewer and the offline lookup use the group recorded on each frame.
 
 To produce a real recording with repeated pass names on macOS, run the hidden
 `[.profiling-gpu]` case **World graph GPU scopes resolve same-named instances
@@ -2861,8 +2906,11 @@ Build the native editor using [Enable the rendered authoring surface](#enable-th
    viewport after a short debounce, before **Apply Changes** commits the edit.
    Incomplete or invalid text retains the last valid image without changing the
    document or moving keyboard focus. **Reset Fields** restores the applied view.
-   **Tint…** opens a display-sRGB picker and fills pending linear RGB values;
-   Apply/Reset still own the transaction, while numeric fields remain available.
+   **Viewport → Tint…** opens a display-sRGB picker over the linear RGB fields. When
+   the pointer rests, the World shows the colour with the picker still open.
+   **OK** keeps it as an unapplied edit; **Cancel** restores the previous values
+   exactly. Apply/Reset still own the transaction, while numeric fields remain
+   available.
    **Save World** persists the applied data. Invalid fields stay in the inspector.
 4. Expand **Camera and diagnostics**. Use editor camera controls or select
    **Preview Camera** to see its authored pose and lens. **Frame all visible
@@ -8072,6 +8120,24 @@ To add an icon:
    `EDITOR_ICON_COUNT` in step.
 3. Run the editor tests tagged `[icons]`. The resource helper in
    `apps/editor/CMakeLists.txt` discovers SVG files in that directory automatically.
+4. Look at the icon at 14, 16 and 20 pixels without display scaling, beside the
+   icons it appears with. Where two share an outline and differ only inside it, as
+   the error and information circles do, pick another drawing or add a second cue.
+
+Error List rows show severity as an icon alone, so errors and warnings also use
+their status colour (`GetEditorTintedIcon`). The colour follows the theme and stays
+on a selected row.
+
+![Error List rows before and after errors and warnings took their status colours, in the dark and light appearances](../assets/editor/error-list-severity.png)
+
+*The same seven rows before, on the left, and after. The icons are 16 pixels, without
+display scaling.*
+
+Thanks to Yannis Abelas and Ioanna Aravani for
+[City icons of the world](https://www.behance.net/gallery/58083769/City-icons-of-the-world)
+(Behance, 2017). It gives the smallest size its icons are designed for, 90 by 90
+pixels, and lets each landmark break the shared circle. The size check adapts the
+first idea to the Editor's sizes. The status colour is a Ludus choice.
 
 ### Which commands get a label
 

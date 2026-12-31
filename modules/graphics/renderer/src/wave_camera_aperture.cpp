@@ -999,8 +999,8 @@ bool ConvolveCameraApertureLinear(const CameraAperturePsf& psf,
     metrics.KernelRetainedEnergy = psf.KernelRetainedEnergy;
     metrics.KernelTruncatedEnergy = psf.KernelTruncatedEnergy;
     metrics.ExecuteNanoseconds = time::NowTicks() - startTicks;
-    metrics.PeakScratchBytes = psf.PeakScratchBytes + pixelCount * sizeof(math::Vector3);
-    metrics.HostOutputBytes = pixelCount * sizeof(math::Vector3);
+    metrics.PeakScratchBytes = psf.PeakScratchBytes + static_cast<uint64>(pixelCount) * sizeof(math::Vector3);
+    metrics.HostOutputBytes = static_cast<uint64>(pixelCount) * sizeof(math::Vector3);
     metrics.RealizationCount = 1;
     metrics.OutputIdentity = ComputeCameraApertureOutputIdentity({output.GetData(), output.GetSize()});
 
@@ -1176,8 +1176,8 @@ bool EvaluateCameraApertureEnsembleCpu(const CameraApertureSettings& settings,
     metrics.KernelRetainedEnergy = psf.KernelRetainedEnergy;
     metrics.KernelTruncatedEnergy = psf.KernelTruncatedEnergy;
     metrics.ExecuteNanoseconds = time::NowTicks() - startTicks;
-    metrics.PeakScratchBytes = psf.PeakScratchBytes + pixelCount * sizeof(math::Vector3) * 2;
-    metrics.HostOutputBytes = pixelCount * sizeof(math::Vector3) * 2;
+    metrics.PeakScratchBytes = psf.PeakScratchBytes + static_cast<uint64>(pixelCount) * sizeof(math::Vector3) * 2;
+    metrics.HostOutputBytes = static_cast<uint64>(pixelCount) * sizeof(math::Vector3) * 2;
     metrics.Seed = settings.Seed;
     metrics.RealizationCount = activeRealizations;
     metrics.OutputIdentity = ComputeCameraApertureOutputIdentity({meanOutput.GetData(), meanOutput.GetSize()});
@@ -1339,7 +1339,7 @@ Status CameraApertureGpuSession::Execute(rhi::DeviceHandle device,
         metrics.InputEnergy = energy;
         metrics.OutputFrameEnergy = energy;
         metrics.KernelRetainedEnergy = 1.0;
-        metrics.HostOutputBytes = pixelCount * sizeof(math::Vector3);
+        metrics.HostOutputBytes = static_cast<uint64>(pixelCount) * sizeof(math::Vector3);
         metrics.RealizationCount = 1;
         metrics.OutputIdentity = ComputeCameraApertureOutputIdentity({copied.GetData(), copied.GetSize()});
 

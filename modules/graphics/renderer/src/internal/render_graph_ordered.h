@@ -70,6 +70,11 @@ struct OrderedLoweringInputs final
     foundation::BorrowedView<const rhi::TextureHandle> Textures;
     bool ShouldMerge = false;
 };
+/// Explain retained raster groups using logical resource versions from the complete cooked plan.
+void ExplainBoundaries(
+    const OrderedLoweringInputs& inputs,
+    const foundation::StaticArray<foundation::uint32, content::render_graph_format::MAX_PASSES>& groups,
+    RenderGraphExecutionReport& inoutReport) noexcept;
 /// Count what LowerOrderedGraph imports and declares, before any graph exists. Fills DrawCount and ResourceCount
 /// of inoutReport and the busiest pass's declared uses in outUseCount; never touches the device beyond queries.
 [[nodiscard]] rhi::RasterStatus MeasureOrderedGraph(const OrderedLoweringInputs& inputs,

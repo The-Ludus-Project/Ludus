@@ -12,6 +12,7 @@
 #include <QByteArray>
 #include <QCheckBox>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -45,6 +46,23 @@ namespace
 using namespace foundation;
 
 constexpr int32 OVERLAY_MARGIN = design::SPACING_SMALL;
+
+// QLineEdit prefers more room while its clear button shows. Where the find row is the overlay's widest, that widened
+// the overlay and moved its controls with the first letter typed. This field prefers one width, with room for the
+// button.
+class FindField final : public QLineEdit
+{
+public:
+    using QLineEdit::QLineEdit;
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        constexpr int32 PREFERRED_CHARACTERS = 24;
+        QSize hint = QLineEdit::sizeHint();
+        hint.setWidth(PREFERRED_CHARACTERS * fontMetrics().horizontalAdvance(QLatin1Char('x')));
+        return hint;
+    }
+};
 
 [[nodiscard]] QList<int32> CollectMatchLines(const QString& text, const QList<int32>& matchStarts)
 {
@@ -114,7 +132,7 @@ constexpr int32 OVERLAY_MARGIN = design::SPACING_SMALL;
 
 CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* controllerOrNull, QWidget* parentOrNull)
     : QWidget(parentOrNull != nullptr ? parentOrNull : editor), mEditor(editor), mControllerOrNull(controllerOrNull),
-      mReplaceRow(new QWidget(this)), mFindText(new QLineEdit(this)), mReplacement(new QLineEdit(mReplaceRow)),
+      mReplaceRow(new QWidget(this)), mFindText(new FindField(this)), mReplacement(new QLineEdit(mReplaceRow)),
       mIsCaseSensitive(new QCheckBox(QStringLiteral("Match case"), this)),
       mIsRegex(new QCheckBox(QStringLiteral("Regex"), this)),
       mIsWholeWord(new QCheckBox(QStringLiteral("Whole word"), this)),

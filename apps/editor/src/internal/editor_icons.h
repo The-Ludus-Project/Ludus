@@ -9,6 +9,8 @@
 // high-contrast variants) and keeps the pixmaps in one bounded cache keyed by icon, size, device pixel ratio,
 // mode and colour.
 
+#include "design_tokens.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <QIcon>
@@ -134,6 +136,11 @@ inline constexpr int EDITOR_ICON_SIZE = 20;
 /// primary command of a toolbar (Play) reads first without a filled button. Disabled icons use the disabled
 /// ButtonText as usual. Cached separately from the ordinary icon.
 [[nodiscard]] QIcon GetEditorAccentIcon(EditorIcon icon);
+
+/// Like GetEditorIcon, but enabled icons draw in the theme colour role instead of ButtonText, so an icon can carry a
+/// status such as an error. The colour is looked up when the icon paints, so it follows theme and contrast changes.
+/// Disabled icons use the disabled ButtonText as usual.
+[[nodiscard]] QIcon GetEditorTintedIcon(EditorIcon icon, design::ThemeColour role);
 
 /// Number of rasterised pixmaps currently cached across all icons.
 [[nodiscard]] int GetEditorIconCacheCount() noexcept;
