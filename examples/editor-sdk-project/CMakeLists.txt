@@ -12,7 +12,13 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Ludus CONFIG REQUIRED)
+include(CTest)
+find_package(Ludus CONFIG REQUIRED COMPONENTS FoundationBase)
 
 add_executable(sample_app main.cpp)
 target_link_libraries(sample_app PRIVATE Ludus::FoundationBase)
+
+if(BUILD_TESTING)
+    add_test(NAME editor_sdk_launch COMMAND sample_app "two words")
+    set_tests_properties(editor_sdk_launch PROPERTIES PASS_REGULAR_EXPRESSION "two words")
+endif()

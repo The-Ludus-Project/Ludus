@@ -9,6 +9,7 @@
 #include "internal/content_world_usages.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/editor_files.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
@@ -2422,6 +2423,103 @@ TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor]
     CHECK(renderer->GetBuildSettings().ShouldOverrideTools == false);
     CHECK(renderer->GetBuildSettings().Tools == expected.Tools);
     CHECK(window.findChild<OptionsDialog*>() == nullptr);
+}
+
+TEST_CASE("Every Open Sample copy offers repair with a matching preset", "[editor][setup][samples]")
+{
+    QTemporaryDir directory;
+    EditorController controller(ToolingPaths{}, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    QMenu* menuOrNull = window.findChild<QMenu*>(QStringLiteral("openSampleMenu"));
+    REQUIRE(menuOrNull != nullptr);
+    REQUIRE(menuOrNull->actions().isEmpty() == false);
+    for (const QAction* action : menuOrNull->actions())
+    {
+        INFO(action->text().toStdString());
+        QString descriptor;
+        REQUIRE(CopyEditorSample(action->text(), descriptor, directory.path()) == true);
+        const QDir root = QFileInfo(descriptor).absoluteDir();
+        REQUIRE(QFile::exists(root.filePath(QStringLiteral("ludus.lock.json"))) == true);
+        controller.OpenProject(descriptor);
+        REQUIRE(controller.State().DescriptorPath == descriptor);
+        REQUIRE(controller.Caps().CanProjectSetup == true);
+        const QJsonObject presets =
+            QJsonDocument::fromJson(ReadBytes(root.filePath(QStringLiteral("CMakePresets.json")))).object();
+        bool hasPreset = false;
+        const QJsonArray entries = presets.value(QStringLiteral("configurePresets")).toArray();
+        for (const QJsonValue& entry : entries)
+        {
+            if (entry.toObject().value(QStringLiteral("name")).toString() == controller.State().Saved.Preset)
+            {
+                hasPreset = true;
+                break;
+            }
+        }
+        CHECK(hasPreset == true);
+    }
+}
+
+TEST_CASE("Open offers a safe update before enabling project repair", "[editor][setup][project-update]")
+{
+    constexpr int32 TIMEOUT_MILLISECONDS = 30000;
+    QTemporaryDir directory;
+    const QString descriptor = WriteCleanProject(directory);
+    const QString lock = directory.filePath(QStringLiteral("ludus.lock.json"));
+    const QByteArray original = ReadBytes(descriptor);
+    const QString root = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    const ToolingPaths tooling{QString::fromUtf8(LUDUS_TEST_PYTHON),
+                               QDir(root).filePath(QStringLiteral("scripts/python/editor_tool.py")),
+                               root};
+    EditorController controller(tooling, nullptr, directory.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, directory.filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(descriptor);
+    QMessageBox* dialogOrNull = nullptr;
+    REQUIRE(QTest::qWaitFor(
+                [&]() {
+                    dialogOrNull = window.findChild<QMessageBox*>(QStringLiteral("projectUpdateDialog"));
+                    return dialogOrNull != nullptr && dialogOrNull->isVisible() == true;
+                },
+                TIMEOUT_MILLISECONDS) == true);
+    CHECK(dialogOrNull->defaultButton() == dialogOrNull->button(QMessageBox::Cancel));
+    CHECK(dialogOrNull->informativeText().contains(QStringLiteral("ludus.project.json")) == true);
+    CHECK(dialogOrNull->informativeText().contains(QStringLiteral("ludus.lock.json")) == true);
+    CHECK(ReadBytes(descriptor) == original);
+    CHECK(QFile::exists(lock) == false);
+    QAction* repairOrNull = window.findChild<QAction*>(QStringLiteral("setupProjectAction"));
+    REQUIRE(repairOrNull != nullptr);
+    CHECK(repairOrNull->isEnabled() == false);
+    SECTION("Cancel keeps the original project")
+    {
+        dialogOrNull->defaultButton()->click();
+        Settle();
+        CHECK(ReadBytes(descriptor) == original);
+        CHECK(QFile::exists(lock) == false);
+        CHECK(controller.State().Saved.Version == 1);
+    }
+    SECTION("Update reloads the saved version and enables repair even with no local setup")
+    {
+        for (QAbstractButton* button : dialogOrNull->buttons())
+        {
+            if (dialogOrNull->buttonRole(button) == QMessageBox::AcceptRole)
+            {
+                button->click();
+                break;
+            }
+        }
+        REQUIRE(QTest::qWaitFor(
+                    [&]() {
+                        return controller.State().Saved.Version == 2 && controller.Caps().CanProjectSetup == true &&
+                               repairOrNull->isEnabled() == true && controller.State().SetupProblem.isEmpty() == false;
+                    },
+                    TIMEOUT_MILLISECONDS) == true);
+        CHECK(controller.State().Dirty() == false);
+        CHECK(controller.State().SavedDigest.isEmpty() == false);
+        CHECK(controller.State().Saved.Target == QStringLiteral("app"));
+        CHECK(QFile::exists(lock) == true);
+        CHECK(ReadBytes(descriptor) != original);
+        CHECK(QFile::exists(directory.filePath(QStringLiteral("CMakeUserPresets.json"))) == false);
+    }
 }
 
 TEST_CASE("Missing rendering tools offer project repair directly above the viewport", "[editor][setup][shader-setup]")

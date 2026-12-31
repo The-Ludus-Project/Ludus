@@ -296,6 +296,26 @@ class Migration(unittest.TestCase):
             self.assertEqual(d.engine.version, "0.1.0")
             self.assertTrue((proj / "ludus.lock.json").is_file())
 
+    def test_failed_descriptor_replace_preserves_original_and_allows_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td)
+            self._write_v1(project)
+            path = project / "ludus.project.json"
+            original = path.read_bytes()
+            replace = os.replace
+
+            def fail_descriptor(source, destination):
+                if destination == path:
+                    raise OSError("descriptor in use")
+                replace(source, destination)
+
+            with patch("os.replace", side_effect=fail_descriptor), self.assertRaisesRegex(ToolingError, "in use"):
+                create.migrate_v1_to_v2(project, engine_version="0.1.0")
+            self.assertEqual(original, path.read_bytes())
+            self.assertFalse((project / "ludus.lock.json").exists())
+            create.migrate_v1_to_v2(project, engine_version="0.1.0")
+            self.assertEqual(2, descriptor.parse_descriptor_file(path).version)
+
     def test_migrate_requires_engine(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "legacy"

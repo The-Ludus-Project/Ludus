@@ -7982,21 +7982,15 @@ and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 
-An external project (`examples/editor-sdk-project/`) uses `provider: "cmake"`,
-`source_dir: "."`, and its own `CMakePresets.json`. Its two supported native
-presets must produce single-config Ninja trees at `<source>/out/build/<preset>`.
-The sample's preset supplies `CMAKE_PREFIX_PATH` from `$env{LUDUS_SDK_PREFIX}`;
-the matching SDK must already be installed:
+Choose **File → Open Sample → editor-sdk-project** for a writable copy of a
+version-2 external CMake project. **Project → Repair Project Setup** selects an
+installed SDK or prepares an engine, then configures, builds and tests the
+sample. Its Linux and macOS presets use Ninja. The sample links FoundationBase
+from the SDK and compiles no engine sources.
 
-```bash
-./scripts/install-sdk linux-clang-development   # produces out/install/<preset>
-export LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development"
-./scripts/editor --project examples/editor-sdk-project/ludus.project.json
-```
-
-The adapter does not choose, build, or install an SDK, and never injects engine
-Conan profiles into the external project. The external project compiles no engine
-sources. Unsupported generators/tree layouts fail explicitly.
+For an older external project, [update the project](project-sdk-workflow.md#migrate-a-version-1-project)
+when the desktop Editor offers, then run repair. The engine workspace example
+above uses the checkout and needs no update.
 
 ## Operations, cancellation and close
 

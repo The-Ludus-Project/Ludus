@@ -19,6 +19,7 @@ never migrates silently.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from . import descriptor as desc
 from .buildlock import BuildTreeLock
-from .errors import INVALID_PROJECT, MIGRATION_FAILED, ToolingError
+from .errors import CONFLICT, INVALID_PROJECT, MIGRATION_FAILED, ToolingError
 from .identity import SdkIdentity, load_prefix_manifest
 from .lockfile import Lock, LocalSettings, unresolved_lock
 from .templates import (ProjectInputs, Template, TemplateFile, get_template, publish_project, render_files,
@@ -333,6 +334,8 @@ def migrate_v1_to_v2(
     *,
     engine_version: str,
     components: Optional[list[str]] = None,
+    expected_sha256: str = "",
+    preset: str | None = None,
 ) -> CreateResult:
     """Explicitly migrate a v1 project to v2, staging descriptor+lock together.
 
@@ -345,7 +348,13 @@ def migrate_v1_to_v2(
     if not descriptor_path.is_file():
         raise ToolingError(INVALID_PROJECT, f"no descriptor at {descriptor_path}")
 
-    current = desc.parse_descriptor_file(descriptor_path)
+    try:
+        original = descriptor_path.read_bytes()
+    except OSError as exc:
+        raise ToolingError(INVALID_PROJECT, f"cannot read descriptor: {exc}") from exc
+    if expected_sha256 and hashlib.sha256(original).hexdigest() != expected_sha256:
+        raise ToolingError(CONFLICT, "Project settings changed on disk. Reopen the project before updating.")
+    current = desc.parse_descriptor_bytes(original)
     if current.version == 2:
         raise ToolingError(MIGRATION_FAILED, "project is already version 2")
     if current.version != 1:
@@ -369,7 +378,7 @@ def migrate_v1_to_v2(
         name=current.name,
         provider=current.provider,
         source_dir=current.source_dir,
-        preset=current.preset if current.preset in desc.PRESETS_V2 else "linux-clang-development",
+        preset=preset or current.preset,
         target=current.target,
         run_cwd=current.run_cwd,
         run_args=list(current.run_args),
@@ -384,18 +393,16 @@ def migrate_v1_to_v2(
     # the descriptor+lock as a recoverable paired write (design: "stage both
     # descriptor and lock under a project lock, recover safely from partial
     # multi-file commits").
-    build_dir = (project_dir / current.source_dir / "out" / "build" / migrated.preset).resolve()
-    try:
-        with BuildTreeLock(build_dir):
-            _paired_commit(
-                project_dir,
-                {
-                    DESCRIPTOR_NAME: _canonical_descriptor_json(migrated).encode("utf-8"),
-                    LOCK_NAME: lock.serialize(),
-                },
-            )
-    except ToolingError:
-        raise
+    build_dir = (project_dir / current.source_dir / "out" / "build" / current.preset).resolve()
+    with BuildTreeLock(build_dir):
+        _paired_commit(
+            project_dir,
+            original,
+            {
+                DESCRIPTOR_NAME: _canonical_descriptor_json(migrated).encode("utf-8"),
+                LOCK_NAME: lock.serialize(),
+            },
+        )
     return CreateResult(destination=project_dir, descriptor=migrated, lock=lock)
 
 
@@ -406,7 +413,7 @@ _MIGRATING_SUFFIX = ".migrating"
 _BACKUP_SUFFIX = ".premigrate"
 
 
-def _paired_commit(project_dir: Path, files: dict[str, bytes]) -> None:
+def _paired_commit(project_dir: Path, original: bytes, files: dict[str, bytes]) -> None:
     """Commit descriptor+lock as a crash-recoverable paired write.
 
     Protocol:
@@ -431,38 +438,30 @@ def _paired_commit(project_dir: Path, files: dict[str, bytes]) -> None:
     lock_tmp = project_dir / f"{LOCK_NAME}{_MIGRATING_SUFFIX}"
     backup = project_dir / f"{DESCRIPTOR_NAME}{_BACKUP_SUFFIX}"
 
-    original = descriptor_path.read_bytes() if descriptor_path.is_file() else None
+    for path in (lock_path, descriptor_tmp, lock_tmp, backup):
+        if path.is_symlink() or path.exists():
+            raise ToolingError(CONFLICT, f"{path.name} already exists. Review and move it aside before updating.")
+    staged = [descriptor_tmp, lock_tmp, backup]
     try:
         descriptor_tmp.write_bytes(files[DESCRIPTOR_NAME])
         lock_tmp.write_bytes(files[LOCK_NAME])
-        if original is not None:
-            backup.write_bytes(original)
+        backup.write_bytes(original)
+        if descriptor_path.read_bytes() != original:
+            raise ToolingError(CONFLICT, "Project settings changed on disk. Reopen the project before updating.")
         # Lock first, descriptor (commit point) last.
         _os.replace(lock_tmp, lock_path)
+        staged.append(lock_path)
         _os.replace(descriptor_tmp, descriptor_path)
+        staged.remove(lock_path)
     except OSError as exc:
-        # Roll back: restore the original descriptor if we had flipped nothing,
-        # and remove the journal artifacts.
-        if original is not None and backup.is_file():
-            try:
-                _os.replace(backup, descriptor_path)
-            except OSError:
-                pass
-        for tmp in (descriptor_tmp, lock_tmp):
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
         raise ToolingError(MIGRATION_FAILED, f"migration commit failed: {exc}") from exc
-
-    # Success: clear the journal.
-    for artifact in (descriptor_tmp, lock_tmp, backup):
-        try:
-            if artifact.exists():
-                artifact.unlink()
-        except OSError:
-            pass
+    finally:
+        # The descriptor is the last replace. A failed commit must not leave its new lock behind.
+        for artifact in staged:
+            try:
+                artifact.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def recover_partial_migration(project_dir: Path) -> list[str]:
