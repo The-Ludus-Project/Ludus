@@ -1,5 +1,5 @@
 // Metallic and Roughness of the built-in Renderable: World storage, composition, render-graph materials and projects
-// that keep an older schema or descriptor.
+// that keep an older schema or descriptor. Also the shading normals those materials are judged on.
 
 #include "entropy_fixture.h"
 #include "internal/builtin_world.h"
@@ -7,6 +7,7 @@
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
 
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/runtime/resources/scene.h>
 
 #include <QByteArray>
@@ -28,9 +29,15 @@ namespace
 using foundation::float32;
 using foundation::usize;
 
+namespace math = foundation::math;
+
 constexpr float32 GLOSSY = 0.1F;
 constexpr float32 MATTE = 0.9F;
 constexpr float32 DEFAULT_ROUGHNESS = 0.5F;
+/// Radius of the built-in Sphere, in metres.
+constexpr float32 SPHERE_RADIUS = 0.5F;
+/// Largest distance between a unit normal and the direction it is checked against.
+constexpr float32 NORMAL_TOLERANCE = 1e-6F;
 const QString RENDERABLE = QStringLiteral("renderable");
 const QString METALLIC = QStringLiteral("metallic");
 const QString ROUGHNESS = QStringLiteral("roughness");
@@ -123,6 +130,16 @@ const PreviewSurface& FindComposedSurface(const RenderScene& scene, const QStrin
     const PreviewObject& object = FindObject(scene, key);
     REQUIRE(object.Surface >= 0);
     return scene.Surfaces.at(object.Surface);
+}
+
+/// The geometry that the lit viewport, render graphs, captures and packaged Worlds draw for an entity.
+const resources::SceneMesh& FindComposedMesh(const RenderScene& scene, const QString& key)
+{
+    REQUIRE(scene.Definition != nullptr);
+    const PreviewObject& object = FindObject(scene, key);
+    REQUIRE(object.Mesh >= 0);
+    REQUIRE(static_cast<usize>(object.Mesh) < scene.Definition->Meshes.GetSize());
+    return scene.Definition->Meshes[static_cast<usize>(object.Mesh)];
 }
 
 void WriteFile(const QString& path, const QByteArray& bytes)
@@ -298,6 +315,72 @@ TEST_CASE("A project with an older schema copy or descriptor still draws its pla
         const QString cube = AddPreset(world, QStringLiteral("Cube"));
         const RenderScene scene = RequireScene(root.path(), world, false);
         CHECK(FindObject(scene, cube).Roughness == DEFAULT_ROUGHNESS);
+    }
+}
+
+TEST_CASE("The built-in Sphere composes smooth normals and flat-faced primitives keep face normals",
+          "[editor][world][render-authoring]")
+{
+    const QTemporaryDir root;
+    WorldDocument world = MakeWorld(ReadBuiltIn(QStringLiteral("world.schema.json")));
+    const QString sphere = AddPreset(world, QStringLiteral("Sphere"));
+    const QString cube = AddPreset(world, QStringLiteral("Cube"));
+    const QString plane = AddPreset(world, QStringLiteral("Plane"));
+    AddPreset(world, QStringLiteral("Directional Light"));
+    const RenderScene scene = RequireScene(root.path(), world, true);
+
+    // Every vertex, including the duplicated ones on the UV seam and at the poles, points away from the centre.
+    const resources::SceneMesh& composed = FindComposedMesh(scene, sphere);
+    REQUIRE(composed.Normals.GetSize() == composed.Positions.GetSize());
+    usize poleCount = 0;
+    usize seamCount = 0;
+    for (usize i = 0; i < composed.Positions.GetSize(); ++i)
+    {
+        INFO("vertex " << i);
+        const math::Vector3 expectedMesh = composed.Positions[i] / SPHERE_RADIUS;
+        REQUIRE(math::Length(composed.Normals[i] - expectedMesh) <= NORMAL_TOLERANCE);
+        REQUIRE(math::Length(composed.Normals[i]) == Catch::Approx(1.0F).margin(NORMAL_TOLERANCE));
+        poleCount += composed.Positions[i].Y == SPHERE_RADIUS || composed.Positions[i].Y == -SPHERE_RADIUS ? 1 : 0;
+        seamCount += composed.Texcoords[i].X == 0 || composed.Texcoords[i].X == 1 ? 1 : 0;
+    }
+    CHECK(poleCount > 2);
+    CHECK(seamCount > 2);
+    // Neighbouring triangles share their vertices, so shading continues across each edge.
+    CHECK(composed.Positions.GetSize() < composed.Indices.GetSize());
+
+    RenderGraphExtraction extraction;
+    QString error;
+    const bool isExtracted = MakeRenderGraphExtraction(scene, {}, 1, extraction, error);
+    INFO(error.toStdString());
+    REQUIRE(isExtracted == true);
+    CHECK(extraction.Meshes.at(FindObject(scene, sphere).Mesh).Geometry.Normals == composed.Normals.GetData());
+
+    for (const QString& key : {cube, plane})
+    {
+        const resources::SceneMesh& flat = FindComposedMesh(scene, key);
+        REQUIRE(flat.Positions.GetSize() == flat.Indices.GetSize());
+        for (usize corner = 0; corner < flat.Indices.GetSize(); ++corner)
+        {
+            REQUIRE(flat.Indices[corner] == corner);
+            const usize first = corner - corner % 3;
+            math::Vector3 faceMesh;
+            REQUIRE(math::TryNormalize(math::Cross(flat.Positions[first + 1] - flat.Positions[first],
+                                                   flat.Positions[first + 2] - flat.Positions[first]),
+                                       faceMesh) == math::MathStatus::Success);
+            CHECK(flat.Normals[corner] == faceMesh);
+        }
+    }
+
+    // Views of an unlit World read the same normals from the authored mesh.
+    WorldDocument unlit = MakeWorld(ReadBuiltIn(QStringLiteral("world.schema.json")));
+    const QString unlitSphere = AddPreset(unlit, QStringLiteral("Sphere"));
+    const RenderScene unlitScene = RequireScene(root.path(), unlit, true);
+    REQUIRE(unlitScene.Lit == false);
+    const PreviewMesh& authored = unlitScene.Meshes.at(FindObject(unlitScene, unlitSphere).Mesh);
+    REQUIRE(authored.Normals.size() == authored.Positions.size());
+    for (qsizetype i = 0; i < authored.Normals.size(); ++i)
+    {
+        REQUIRE(math::Length(authored.Normals[i] - authored.Positions[i] / SPHERE_RADIUS) <= NORMAL_TOLERANCE);
     }
 }
 } // namespace ludus::editor
