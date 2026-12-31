@@ -25,6 +25,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMenu>
+#include <QPainter>
 #include <QPushButton>
 #include <QQuickWindow>
 #include <QScopedPointer>
@@ -333,6 +334,23 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     report("exposure 2 live, not settled");
     const float64 middle = capture(QStringLiteral("3-shader-failure"));
     report("exposure 2 settled");
+    {
+        // The Editor widgets around the viewport, with the GPU window's image drawn where that window is.
+        QImage picture = world.grab().toImage();
+        QPainter painter(&picture);
+        for (QWindow* window : QGuiApplication::allWindows())
+        {
+            QQuickWindow* gpuOrNull = qobject_cast<QQuickWindow*>(window);
+            if (gpuOrNull != nullptr && window->objectName() == QStringLiteral("LudusGpuViewport") &&
+                window->isExposed() == true)
+            {
+                painter.drawImage(QRect(world.mapFromGlobal(window->mapToGlobal(QPoint(0, 0))), window->size()),
+                                  gpuOrNull->grabWindow());
+            }
+        }
+        painter.end();
+        KeepEvidence(QStringLiteral("editor-after-failed-build"), picture);
+    }
     static_cast<void>(waitFor([timer = [] {
         QElapsedTimer started;
         started.start();

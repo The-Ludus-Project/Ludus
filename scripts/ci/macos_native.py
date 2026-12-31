@@ -482,9 +482,14 @@ cat out/depth-separation-evidence/report.json
                'LUDUS_LUSLC': '$GITHUB_WORKSPACE/out/build/macos-clang-development/tools/luslc/luslc'}, timeout_minutes=40,
           run=r"""tests=out/build/macos-clang-development/apps/editor/ludus_editor_tests
 run() { mkdir -p "$PWD/out/rg4-evidence/$1"; LUDUS_RENDER_SCRIPT_EVIDENCE="$PWD/out/rg4-evidence/$1" "$tests" '[.render-script-journey]' 2>&1 | tee "out/rg4-evidence/$1/log.txt" || true; }
-run plain
-run plain-second
-PROBE_BEFORE=1 run before
+run after
+"$tests" '[viewport-recovery]' 2>&1 | tee out/rg4-evidence/after/notice-test.txt || true
+cp scripts/ci/probe_before/viewport_render_recovery.cpp.txt apps/editor/src/viewport_render_recovery.cpp
+cp scripts/ci/probe_before/viewport_render_recovery.h.txt apps/editor/src/internal/viewport_render_recovery.h
+export PATH="$PWD/out/host-tools/bin:$PWD/out/host-tools/venv/bin:$PATH"
+out/host-tools/venv/bin/cmake --build --preset macos-clang-development --target ludus_editor_tests
+run before
+"$tests" '[viewport-recovery]' 2>&1 | tee out/rg4-evidence/before/notice-test.txt || true
 """),
     Check('play-viewport', 'Verify Play in the World viewport', needs=('build',), env={'QT_QPA_PLATFORM': 'cocoa'}, timeout_minutes=15,
           run=r"""out/build/macos-clang-development/apps/editor/ludus_editor_tests '[.play-native]'
