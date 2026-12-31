@@ -778,7 +778,8 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
   icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
-  drawings (ISC), drawn in the palette's button text colour (Play's in the accent); see
+  drawings (ISC), drawn in the palette's button text colour (Play's in the accent,
+  and an Error List row's error or warning in its status colour); see
   [Editor icons](#editor-icons) for attribution and contribution instructions.
   **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
@@ -8119,6 +8120,24 @@ To add an icon:
    `EDITOR_ICON_COUNT` in step.
 3. Run the editor tests tagged `[icons]`. The resource helper in
    `apps/editor/CMakeLists.txt` discovers SVG files in that directory automatically.
+4. Look at the icon at 14, 16 and 20 pixels without display scaling, beside the
+   icons it appears with. Where two share an outline and differ only inside it, as
+   the error and information circles do, pick another drawing or add a second cue.
+
+Error List rows show severity as an icon alone, so errors and warnings also use
+their status colour (`GetEditorTintedIcon`). The colour follows the theme and stays
+on a selected row.
+
+![Error List rows before and after errors and warnings took their status colours, in the dark and light appearances](../assets/editor/error-list-severity.png)
+
+*The same seven rows before, on the left, and after. The icons are 16 pixels, without
+display scaling.*
+
+Thanks to Yannis Abelas and Ioanna Aravani for
+[City icons of the world](https://www.behance.net/gallery/58083769/City-icons-of-the-world)
+(Behance, 2017). It gives the smallest size its icons are designed for, 90 by 90
+pixels, and lets each landmark break the shared circle. The size check adapts the
+first idea to the Editor's sizes. The status colour is a Ludus choice.
 
 ### Which commands get a label
 
