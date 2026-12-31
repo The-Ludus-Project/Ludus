@@ -22,6 +22,7 @@
 #include <QTextLayout>
 #include <QTimer>
 #include <QToolButton>
+#include <QWidget>
 
 using namespace ludus::editor;
 using namespace ludus::foundation;
@@ -638,7 +639,9 @@ TEST_CASE("the scope header shows a pinned scope once and still shows a differen
 TEST_CASE("The code breadcrumb fits the pane at every width and keeps the innermost scope",
           "[editor][code-editor][syntax]")
 {
-    CodeEditor editor;
+    // A child, because Windows limits a window of its own to about the width of the screen.
+    QWidget window;
+    CodeEditor editor(&window);
     editor.SetLanguage(CodeLanguage::Cpp);
     constexpr int32 HEIGHT = 180;
     constexpr int32 WIDE = 2400;
@@ -646,7 +649,7 @@ TEST_CASE("The code breadcrumb fits the pane at every width and keeps the innerm
     editor.setPlainText(QStringLiteral("namespace environment_lighting {\nnamespace importance_sampling {\n"
                                        "struct DirectionalDistribution {\nint EvaluateProbability() {\n"
                                        "  return 2;\n}\n};\n}\n}\n"));
-    editor.show();
+    window.show();
     static_cast<void>(WaitForResult(editor));
     constexpr int32 INNER_LINE = 5;
     editor.GoToLine(INNER_LINE);
