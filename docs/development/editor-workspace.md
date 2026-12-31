@@ -912,7 +912,9 @@ colour, and a metal with nothing around it to reflect stays dark outside its
 highlights. Lit viewports, render graphs, reference captures and packaged
 Worlds read the same values. A World saved before these fields existed keeps 0 and
 0.5 until you edit them. For material presets or texture maps, use an
-[imported mesh](#material-presets-in-the-material-group).
+[imported mesh](#material-presets-in-the-material-group). The Sphere is shaded
+smoothly, so its highlight stays continuous, but its outline is a polygon. For an
+exact outline, use an [Analytic Sphere](#place-analytic-surfaces).
 
 Lights start two metres above and in front of the origin, aimed down 45 degrees.
 **Sun** is a directional light of 10 lux, placed and aimed as described in
@@ -1365,6 +1367,10 @@ follows the editor camera and starts off each editor session. It is available on
 raster graph. Use **Rendering → Force raster** to switch to that graph if a project graph is active. The spotlight has a 12 m range
 and casts no shadows. The toggle lives in the viewport session, so it never edits the World or changes lighting
 diagnostics, Play mode or reference renders.
+
+On macOS the Editor declares its windows as sRGB, and the system converts them for the display. A colour looks the
+same in the viewport, a colour swatch and the built game, including on a wide-gamut (P3) display. Earlier Editors
+showed colours there more saturated than the game did; stored values and exported images have not changed.
 
 ### Rendering layouts
 
@@ -3827,7 +3833,9 @@ Paths are normalized project-relative regular files; traversal, absolute paths,
 symlinks and unreadable files reject. Mesh files are strict JSON objects with
 `version: 1`, `positions` (XYZ arrays), matching `uvs` (top-left XY arrays) and
 triangle-list `indices`. Each index must be a nonnegative integer JSON token within the vertex array
-(decimal/exponent indices are not accepted).
+(decimal/exponent indices are not accepted). An optional `normals` array gives each
+position one XYZ direction for smooth shading; the Editor normalizes it. Without
+`normals`, Lit viewports shade each triangle flat.
 Meshes have at most 4096 vertices/12288 indices and a 1 MiB file limit. PNG color
 textures have a 4 MiB file limit, at most 2048 pixels per axis, one initialized
 mip and nearest/clamp sampling; bytes are interpreted as sRGB with opaque output.

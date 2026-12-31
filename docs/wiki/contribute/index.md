@@ -105,6 +105,14 @@ that people can use it. When the trial is the result, as in
 [#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743), it is already
 its own card.
 
+Quote what people say in a trial, especially where they stop or are surprised.
+Put your reading of it separately, so others can disagree with it. Before the
+session, ask whether you may publish their words. If they decline, summarize and
+say so. Leave out names and anything that identifies them. Copy the quotes into
+the notes before you delete a recording. This adapts the advice on quoting user feedback in "Write issues not user stories" in the
+[Linear Method](https://linear.app/method/write-issues-not-user-stories), with
+thanks to Linear. Ludus adds the consent and privacy steps.
+
 This adapts "Scope projects down" in the
 [Linear Method](https://linear.app/method/scope-projects), with thanks to Linear.
 Linear suggests one to three weeks for one to three people. On 2026-12-30, 695 of

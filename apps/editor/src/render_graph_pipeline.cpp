@@ -192,6 +192,16 @@ private:
     }
 };
 
+/// Inset a part's page just enough to clear the parts frame. The tabs are as wide as their widest page, shown or not,
+/// and the form around them has margins already, so a wider inset here can push every part past a narrow dock's edge.
+void SetPartMargins(QLayout& inoutLayout)
+{
+    inoutLayout.setContentsMargins(design::SPACING_EXTRA_SMALL,
+                                   design::SPACING_EXTRA_SMALL,
+                                   design::SPACING_EXTRA_SMALL,
+                                   design::SPACING_EXTRA_SMALL);
+}
+
 /// Make every enclosing form and scroll area measure again after a part changes height; otherwise a taller part is
 /// squeezed into the height of the one before it.
 void RemeasureAncestors(QWidget& inoutWidget)
@@ -502,6 +512,7 @@ RenderGraphPipelineEditor::RenderGraphPipelineEditor(const QJsonObject& node, QW
     {
         QWidget* panel = new QWidget(tabs);
         QFormLayout* form = new QFormLayout(panel);
+        SetPartMargins(*form);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         addProperties(*form, name);
         tabs->addTab(panel,
@@ -748,6 +759,7 @@ RenderGraphPipelineEditor::createTable(const QString& name, const QStringList& f
 {
     QWidget* panel = new QWidget(this);
     QVBoxLayout* layout = new QVBoxLayout(panel);
+    SetPartMargins(*layout);
     QTableWidget* table = new QTableWidget(panel);
     table->setObjectName(name);
     table->setProperty("renderGraphField", name);

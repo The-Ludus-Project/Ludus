@@ -1888,7 +1888,11 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
                     {
                         boundsMesh = math::Merge(boundsMesh, meshBounds[item.FoliageLodMesh]);
                     }
-                    boundsWorld = GetStandBounds(**item.FoliageOrNull, GetFoliageRadius(boundsMesh));
+                    const float32 windMargin =
+                        item.FoliageWind.IsAnchored == false && IsValidFoliageWindProfile(item.FoliageWind) == true
+                            ? item.FoliageWind.MaximumMainBendMetres + item.FoliageWind.MaximumDetailBendMetres
+                            : 0.0F;
+                    boundsWorld = GetStandBounds(**item.FoliageOrNull, GetFoliageRadius(boundsMesh) + windMargin);
                 }
                 candidate.BoundsWorld = math::Merge(candidate.BoundsWorld, boundsWorld);
                 const bool isRoomScaleItem = HasRoomScaleBounds(boundsWorld);
@@ -1998,6 +2002,7 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
                 drawing.FoliageOrNull = *item.FoliageOrNull;
                 drawing.LodGeometry = coarse;
                 drawing.LodPixels = item.FoliageLodPixels;
+                drawing.FoliageWind = item.FoliageWind;
             }
             drawing.SourceId = candidate.Items.GetSize() + 1;
             drawing.InstanceIndex = static_cast<uint32>(candidate.Items.GetSize());

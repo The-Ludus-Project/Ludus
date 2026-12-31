@@ -1412,6 +1412,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/play_start.cpp
     src/internal/play_setup_dialog.h
     src/play_setup_dialog.cpp
+    src/internal/device_demo_graph_state.h
+    src/internal/play_on_device.h
+    src/play_on_device.cpp
+    src/internal/play_on_device_dialog.h
+    src/play_on_device_dialog.cpp
     src/editor_style.cpp
     src/internal/editor_style.h
     src/workspace_style.cpp
@@ -1544,8 +1549,10 @@ if(EMSCRIPTEN)
         src/render_graph_device_profile.cpp src/internal/render_graph_device_profile.h)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
-        renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
-        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
+        renderer_flat renderer_composite renderer_material renderer_material_foliage_wind renderer_lit renderer_output renderer_shadow
+        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
 endif()
@@ -1582,11 +1589,13 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
-        renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
+        renderer_flat renderer_composite renderer_material renderer_material_foliage_wind renderer_lit renderer_output renderer_shadow
         renderer_overlay renderer_grid renderer_light_transformer_encoder)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_lit_shadow renderer_clustered renderer_clustered_shadow
-        renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
+        renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
     ludus_editor_compile_render_graph_host(ludus_editor_application)
@@ -2102,11 +2111,13 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             "$<TARGET_FILE:ludus_editor>")
     set_tests_properties(ludus_editor_command_line_exit PROPERTIES LABELS "editor" TIMEOUT 120)
     if(APPLE)
-        add_executable(ludus_editor_accessibility_tests tests/accessibility_tests.mm)
+        # Native Cocoa checks: the accessibility bridge and the colour space windows declare.
+        add_executable(ludus_editor_accessibility_tests tests/accessibility_tests.mm
+            tests/display_colour_space_tests.mm)
         target_include_directories(ludus_editor_accessibility_tests PRIVATE src)
         target_compile_definitions(ludus_editor_accessibility_tests PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
-        target_link_libraries(ludus_editor_accessibility_tests PRIVATE ludus_editor_accessibility Qt6::Widgets Catch2::Catch2
-            Ludus::FoundationBase "-framework AppKit")
+        target_link_libraries(ludus_editor_accessibility_tests PRIVATE ludus_editor_accessibility Qt6::Widgets Qt6::Test Catch2::Catch2
+            Ludus::FoundationBase "-framework AppKit" "-framework QuartzCore")
         ludus_apply_project_defaults(ludus_editor_accessibility_tests)
         ludus_enable_test_exceptions(ludus_editor_accessibility_tests)
         add_test(NAME ludus_editor_accessibility_tests COMMAND ludus_editor_accessibility_tests)
@@ -2292,6 +2303,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_import_plan_tests.cpp
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
+        tests/play_on_device_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_ambience_zones_tests.cpp
         tests/world_sequence_timeline_tests.cpp
