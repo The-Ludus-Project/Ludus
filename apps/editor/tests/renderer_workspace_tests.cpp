@@ -342,8 +342,13 @@ TEST_CASE("New Graph builds and cooks with the project's SDK without manual shad
 #if !defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     REQUIRE(workspace.BuildAndPreview() == true);
 #endif
-    // Native World rendering builds the newly created graph and starts its own worker.
-    REQUIRE(finished.wait(JOB_TIMEOUT_MILLISECONDS) == true);
+    // Native World rendering builds the newly created graph and starts its own worker. This cold build compiles every
+    // stage of the graph. The whole case took up to 38 s on macOS sanitizer runners, and this build over 60 s on a
+    // slower one.
+    constexpr int32 COLD_BUILD_TIMEOUT_MILLISECONDS = 180000;
+    const bool hasBuilt = finished.wait(COLD_BUILD_TIMEOUT_MILLISECONDS);
+    INFO(workspace.GetStatusText().toStdString());
+    REQUIRE(hasBuilt == true);
     const RenderGraphJobResult result = workspace.GetLastResult();
     INFO(result.Code.toStdString() + ": " + result.Message.toStdString());
     REQUIRE(result.IsSuccessful == true);
