@@ -1675,7 +1675,7 @@ TEST_CASE("A failed change of an identified mesh keeps the drawable scene", "[re
     }
     SECTION("an invalid vertex is refused before any write")
     {
-        fixture.Positions[0].Y = 1.0F / 0.0F;
+        fixture.Positions[0].Y = std::numeric_limits<float32>::infinity();
         CHECK(fixture.Update() == rhi::RasterStatus::InvalidDescription);
         CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
         CHECK(rhi::reference::BufferWrites == 0);
