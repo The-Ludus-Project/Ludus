@@ -26,6 +26,13 @@ constexpr usize COMPONENT_COUNT = 4;
 /// Opaque green, which differs clearly between sRGB and a P3 display.
 constexpr CGFloat GREEN[COMPONENT_COUNT]{0, 1, 0, 1};
 
+NSView* GetNativeView(WId identity)
+{
+    // Qt's Cocoa WId stores the NSView identity in an integer.
+    // NOLINTNEXTLINE(performance-no-int-to-ptr)
+    return reinterpret_cast<NSView*>(identity);
+}
+
 CAMetalLayer* FindMetalLayer(CALayer* layer)
 {
     if ([layer isKindOfClass:CAMetalLayer.class] == YES)
@@ -88,9 +95,9 @@ TEST_CASE("Editor windows and Metal viewports declare sRGB so macOS converts the
         REQUIRE(QTest::qWaitForWindowExposed(&widget) == true);
         REQUIRE(QTest::qWaitForWindowExposed(&viewport) == true);
 
-        NSView* widgetView = (__bridge NSView*)reinterpret_cast<void*>(widget.winId());
+        NSView* widgetView = GetNativeView(widget.winId());
         CheckIsSrgb(widgetView.window.colorSpace.CGColorSpace);
-        NSView* viewportView = (__bridge NSView*)reinterpret_cast<void*>(viewport.winId());
+        NSView* viewportView = GetNativeView(viewport.winId());
         CAMetalLayer* layerOrNull = FindMetalLayer(viewportView.layer);
         REQUIRE(layerOrNull != nil);
         CheckIsSrgb(layerOrNull.colorspace);
