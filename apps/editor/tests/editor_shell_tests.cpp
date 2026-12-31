@@ -1246,6 +1246,8 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
                     return retained.text().contains(QStringLiteral("Rebuild the graph to see lighting edits"));
                 }) == true);
         CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
+        CHECK(retained.text().contains(QStringLiteral(" · Main / ")) == true);
+        CHECK(retained.toolTip().contains(QStringLiteral("graphs/Main/main.lurender.json")) == true);
         frame.LightingSource = DeferredLightingSource::Package;
         retained.SetPresentedFrame(frame);
         REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Atmosphere")) == false; }) ==

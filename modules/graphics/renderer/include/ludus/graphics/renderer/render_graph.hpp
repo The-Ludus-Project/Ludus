@@ -1518,7 +1518,7 @@ public:
     /// False without a drawable scene or shadow maps. Accepted submissions count while their producer is pending.
     /// Owner-thread query that never waits or submits.
     [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
-    /// Identify the lighting shader used by the last colour writer of a logical resource.
+    /// Identify the lighting shader behind a logical colour output, following upscales to their source image.
     /// Owner-thread query on the drawable scene. Pending or rejected replacements preserve its answer.
     /// @param resource Logical resource index in the active plan.
     /// @return None for an invalid index or a writer without a deferred surface resolve.
