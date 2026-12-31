@@ -3093,6 +3093,12 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # 51030883391). Project graphs drawn in the World viewport were about half of it, so they get their own test.
         set(editor_world_graph_filter "${editor_shard_filter}~[.][world-graph]")
         string(APPEND editor_shard_filter "~[world-graph]")
+        # This case builds a new project's graph without any cached stage, for more than 60 s on a slow macOS ASan
+        # runner, where its shard already used 493.5 s of its 600 s (batch 52923160096).
+        string(APPEND editor_shard_filter "~[automatic-tools]")
+        add_test(NAME ludus_editor_automatic_graph_build COMMAND ludus_editor_tests "[automatic-tools]" --durations yes)
+        set_tests_properties(ludus_editor_automatic_graph_build PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT 300 SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
     endif()
     if(LUDUS_EDITOR_RENDER_PREVIEW AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         string(APPEND editor_shard_filter "~[resource-contract]")
