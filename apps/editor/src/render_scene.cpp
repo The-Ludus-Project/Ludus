@@ -3305,6 +3305,7 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
     if (environment.HasWeather == true)
     {
         Rain = environment.Rain;
+        FoliageWind = environment.FoliageWind;
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {
@@ -3711,7 +3712,7 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
     view.EnableLod = isReference == false;
     view.LodWidth = width;
     view.LodHeight = height;
-    outView = view;
+    outView = foundation::Move(view);
     outError.clear();
     return true;
 }

@@ -69,7 +69,7 @@ target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
 target_link_libraries(ludus_graphics_renderer PRIVATE Ludus::FoundationParsingJson)
 target_sources(ludus_graphics_renderer PRIVATE src/graph_execution.cpp src/graph_capture_placement.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_placement.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp src/foliage_wind.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/compute_skinning.cpp src/motion_pass.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp
     src/mesh_upload.cpp src/mesh_changes.cpp)
@@ -145,6 +145,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/graph_frame.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
+    include/ludus/graphics/renderer/foliage_wind.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
     include/ludus/graphics/renderer/skinning.hpp
     include/ludus/graphics/renderer/light_transformer_encoder.hpp
@@ -263,6 +264,12 @@ install(FILES
     shaders/skin_diffusion_layout.luslh
     shaders/renderer_skin_diffusion.luslh
     shaders/skinning_layout.h
+    shaders/foliage_wind_layout.h
+    shaders/foliage_wind_layout.luslh
+    shaders/foliage_wind.luslh
+    shaders/renderer_foliage_wind_bindings.slang
+    shaders/renderer_lit_foliage_wind.lusl
+    shaders/renderer_material_foliage_wind.lusl
     shaders/skinning_layout.luslh
     shaders/renderer_skinning.luslh
     shaders/renderer_skinning_bindings.slang
@@ -611,6 +618,7 @@ if(LUDUS_BUILD_TESTS)
         tests/world_feature_tests.cpp
         tests/dynamic_ray_scene_tests.cpp
         tests/skinning_tests.cpp
+        tests/foliage_wind_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
@@ -3760,6 +3768,21 @@ if(TARGET ludus_rhi_render_tests)
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/motion_probe.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
     add_test(NAME ludus_skinning_render_tests COMMAND ludus_skinning_render_tests)
     set_tests_properties(ludus_skinning_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
+    # Foliage F3 (#1697): World wind deformation, pass agreement, calm fallback and lit ribbon normals.
+    add_executable(ludus_foliage_wind_render_tests tests/foliage_wind_render_tests.cpp)
+    target_link_libraries(ludus_foliage_wind_render_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_foliage_wind_render_tests)
+    ludus_enable_test_exceptions(ludus_foliage_wind_render_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_foliage_wind_render_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_foliage_wind_render_tests SHADERS renderer_flat renderer_composite
+        renderer_output renderer_shadow renderer_material renderer_material_foliage_wind
+        renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_authored_depth
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_authored_foliage_wind_depth)
+    add_test(NAME ludus_foliage_wind_render_tests COMMAND ludus_foliage_wind_render_tests)
+    set_tests_properties(ludus_foliage_wind_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
         SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
     # Voxel V3 (#3787): Bare vs Chebyshev vs Directional empty-space bound parity and GPU benchmark.
     add_executable(ludus_voxel_bounds_gpu_tests tests/voxel_bounds_gpu_tests.cpp)

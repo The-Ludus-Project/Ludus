@@ -1544,8 +1544,10 @@ if(EMSCRIPTEN)
         src/render_graph_device_profile.cpp src/internal/render_graph_device_profile.h)
     target_link_libraries(ludus_editor_application PUBLIC Ludus::GraphicsRhi)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
-        renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
-        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
+        renderer_flat renderer_composite renderer_material renderer_material_foliage_wind renderer_lit renderer_output renderer_shadow
+        renderer_grid renderer_lit_shadow renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
 endif()
@@ -1582,11 +1584,13 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
-        renderer_flat renderer_composite renderer_material renderer_lit renderer_output renderer_shadow
+        renderer_flat renderer_composite renderer_material renderer_material_foliage_wind renderer_lit renderer_output renderer_shadow
         renderer_overlay renderer_grid renderer_light_transformer_encoder)
     ludus_compile_renderer_shaders(TARGET ludus_editor_application SHADERS
         renderer_lit_shadow renderer_clustered renderer_clustered_shadow
-        renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_clear_coat_trial
+        renderer_clustered_authored renderer_clustered_authored_shadow
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_clear_coat_trial
         renderer_lit_debug renderer_lit_debug_shadow
         renderer_clustered_authored_debug renderer_clustered_authored_debug_shadow)
     ludus_editor_compile_render_graph_host(ludus_editor_application)

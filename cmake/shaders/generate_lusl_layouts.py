@@ -35,6 +35,7 @@ OWNERS = (
     (RENDERER_HEADERS / 'deferred_layout.h', ('deferred_binding_slots.luslh',)),
     (RENDERER_SHADERS / 'skin_diffusion_layout.h', ()),
     (RENDERER_SHADERS / 'skinning_layout.h', ()),
+    (RENDERER_SHADERS / 'foliage_wind_layout.h', ()),
     (RENDER_GRAPH_HEADERS / 'light_transformer_layout.h', ()),
     (RENDER_GRAPH_HEADERS / 'light_transformer_encoder_layout.h', ()),
     (RENDERER_HEADERS / 'lighting_layout.h', ()),

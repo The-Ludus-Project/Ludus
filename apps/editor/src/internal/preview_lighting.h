@@ -250,16 +250,27 @@ struct Inputs final
         }
     }
     // Plant parts follow the objects and share a material among themselves, because baked objects replace theirs.
+    // Bending parts stay separate from anchored trunks because wind shaders cannot bind to rigid or anchored items.
     for (usize part = 0; part < partCount; ++part)
     {
-        const int32 surface = scene.FoliageParts[static_cast<qsizetype>(part)].Draw.Surface;
+        const PreviewObject& current = scene.FoliageParts[static_cast<qsizetype>(part)].Draw;
+        const int32 surface = current.Surface;
         if (static_cast<usize>(surface) >= surfaceCount)
         {
             return false;
         }
+        const bool isCurrentBending =
+            current.FoliageWind.IsAnchored == false && current.FoliageWind.MaximumMainBendMetres > 0;
         usize first = 0;
-        while (scene.FoliageParts[static_cast<qsizetype>(first)].Draw.Surface != surface)
+        while (true)
         {
+            const PreviewObject& candidate = scene.FoliageParts[static_cast<qsizetype>(first)].Draw;
+            const bool isCandidateBending =
+                candidate.FoliageWind.IsAnchored == false && candidate.FoliageWind.MaximumMainBendMetres > 0;
+            if (candidate.Surface == surface && isCandidateBending == isCurrentBending)
+            {
+                break;
+            }
             ++first;
         }
         owners[objectCount + part] = objectCount + first;

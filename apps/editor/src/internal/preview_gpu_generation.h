@@ -249,6 +249,9 @@ private:
         return false;
 #endif
     }
+    [[nodiscard]] bool hasBendingFoliage() const noexcept;
+    [[nodiscard]] bool isBendingFoliage(const PreviewObject& object) const noexcept;
+    [[nodiscard]] bool isBendingFoliageIndex(foundation::usize index) const noexcept;
     [[nodiscard]] bool createUnlitDebugMaterials() noexcept;
     [[nodiscard]] bool acceptStage(graphics::rhi::RasterStatus status, PreparationStage next) noexcept;
     [[nodiscard]] bool prepareRenderer() noexcept;
@@ -308,8 +311,12 @@ private:
     QString mWorkerBakeFailure;
     foundation::StaticArray<graphics::renderer::Mesh, PREVIEW_MESH_CAPACITY> mMeshes{};
     foundation::StaticArray<graphics::renderer::MaterialVersion, PREVIEW_MATERIAL_CAPACITY> mMaterials{};
+    foundation::StaticArray<graphics::renderer::MaterialVersion, PREVIEW_MATERIAL_CAPACITY> mFoliageWindMaterials{};
     foundation::Array<foundation::usize> mLightingMaterialOwners;
     graphics::renderer::MaterialProgram mProgram{};
+    graphics::renderer::MaterialProgram mFoliageWindProgram{};
+    bool mHasFoliageWindProgram = false;
+    foundation::math::Vector3 mShadowWindCameraPosition{0, 0, 1};
     graphics::renderer::Snapshot mSnapshot{};
     graphics::renderer::Snapshot mPosedSnapshot{};
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)

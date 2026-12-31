@@ -22,6 +22,7 @@
 #include <ludus/graphics/renderer/atmosphere.hpp>
 #include <ludus/graphics/renderer/bounded_field.hpp>
 #include <ludus/graphics/renderer/foliage.hpp>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 #include <ludus/graphics/renderer/light_selection.hpp>
 #include <ludus/graphics/renderer/lighting.hpp>
 #include <ludus/graphics/renderer/rain.hpp>
@@ -139,6 +140,8 @@ struct PreviewObject final
     /// Authored coarse part, used only for a positive projected diameter threshold.
     foundation::uint32 FoliageLodMesh = 0;
     foundation::float32 FoliageLodPixels = 0;
+    /// Per-part wind deformation profile. Trunks keep IsAnchored = true.
+    graphics::renderer::FoliageWindProfile FoliageWind{};
 };
 /// Sprites drawn over the raster viewport in place of the objects marked PreviewObject::IsSprite.
 struct PreviewSprites final
@@ -226,6 +229,8 @@ struct PreviewEnvironment final
     bool HasWeather = false;
     first_person::PlayableClouds CloudDeck;
     graphics::renderer::RainDescription Rain{};
+    /// Presentation wind snapshot mirrored from GameplayWeather for foliage deformation.
+    graphics::renderer::FoliageWindDescription FoliageWind{};
     /// Distance the cloud wind has carried the clouds, in World metres.
     foundation::math::Vector3d CloudDisplacementWorld{};
 
@@ -391,6 +396,7 @@ struct RenderScene final
     QVector<foundation::uint64> AlwaysOnLightIds;
     graphics::renderer::AtmosphereDescription Atmosphere{};
     graphics::renderer::RainDescription Rain{};
+    graphics::renderer::FoliageWindDescription FoliageWind{};
     bool IsAtmosphereSunSwitchedOff = false;
     bool IsAtmosphereMoonSwitchedOff = false;
     QString AtmosphereStatus;

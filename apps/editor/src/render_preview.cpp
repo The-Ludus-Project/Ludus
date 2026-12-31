@@ -2430,7 +2430,7 @@ bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescriptio
         return false;
     }
     view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
-    outView = view;
+    outView = foundation::Move(view);
     return true;
 }
 bool RenderPreview::DescribeGraphView(uint32 width,
@@ -2465,7 +2465,10 @@ bool RenderPreview::describeFiniteView(uint32 width,
     view.Atmosphere = makeShownAtmosphere();
     view.Rain = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true ? mEnvironmentPreview.Rain
                                                                                          : Scene_.Rain;
-    outView = view;
+    view.FoliageWind = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true
+                           ? mEnvironmentPreview.FoliageWind
+                           : Scene_.FoliageWind;
+    outView = foundation::Move(view);
     return true;
 }
 void RenderPreview::RestoreNavigation(const QJsonObject& state)
@@ -2722,7 +2725,7 @@ bool RenderPreview::prepare()
         {
             return false;
         }
-        Description_ = description;
+        Description_ = foundation::Move(description);
         mPreparedFrameIdentity =
         {
             .ValidationRequest = mActiveValidationRequest,
