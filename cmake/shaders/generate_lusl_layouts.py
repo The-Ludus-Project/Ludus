@@ -41,6 +41,7 @@ OWNERS = (
     (RENDERER_SHADERS / 'renderer_atmosphere_layout.h', ()),
     (RENDERER_SHADERS / 'renderer_reference_sky_layout.h', ()),
     (RENDERER_SHADERS / 'ggx_albedo_table_layout.h', ()),
+    (RENDERER_HEADERS / 'wave_camera_aperture_layout.h', ()),
     (RENDERER_SHADERS / 'wave_connection_layout.h', ()),
     (RENDERER_SHADERS / 'wave_sampling_layout.h', ()),
     (RENDERER_SHADERS / 'renderer_environment_layout.h', ()),

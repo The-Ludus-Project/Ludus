@@ -110,6 +110,39 @@ struct SequenceTravelReport final
                                                           SequenceTravelReport& outReport,
                                                           SequenceContentError& outError) noexcept;
 
+/// Settings that make a track come to rest at each of its keys instead of changing speed abruptly.
+struct SequenceEase final
+{
+    uint64 TrackId = 0;                   ///< Existing translation, rotation, scale or camera pose track.
+    foundation::float64 MaximumError = 0; ///< Positive bound: track units for vectors, radians for rotations.
+    usize MaxKeys = 0;                    ///< Hard output budget including the existing keys.
+};
+
+/// Generated ease summary.
+struct SequenceEaseReport final
+{
+    /// Upper bound between linear playback and the ease, in the units of SequenceEase::MaximumError. Excludes the
+    /// rounding of stored values.
+    foundation::float64 MaximumError = 0;
+    usize KeyCount = 0;   ///< Number of editable output keys.
+    uint64 FirstTick = 0; ///< Start of the last span examined, which is the failed span after a rejection.
+    uint64 LastTick = 0;  ///< End of that span.
+};
+
+/// Insert linear keys so each moving Linear span starts and ends at rest, following u²(3 - 2u) along the same line
+/// or arc. Every existing key keeps its tick, value and blend, and Step spans and holds gain no keys. Easing an
+/// eased track again rests at every inserted key, so ease the original poses instead.
+/// @param ease Track, error bound and key budget.
+/// @param inoutDocument Replaced only on success.
+/// @param outReport Replaced on every call.
+/// @param outError Replaced on every call; its Reason states the repair.
+/// @return Success; InvalidSequence for an unsupported or motionless track, a nonpositive error, poses too close in
+/// time or an exhausted budget; a validation failure or OutOfMemory.
+[[nodiscard]] SequenceContentStatus TryEaseSequenceKeys(const SequenceEase& ease,
+                                                        SequenceDocument& inoutDocument,
+                                                        SequenceEaseReport& outReport,
+                                                        SequenceContentError& outError) noexcept;
+
 /// Index of a track by identity, or gameplay::sequencer::SEQUENCE_NO_INDEX.
 [[nodiscard]] usize FindSequenceTrack(const SequenceDocument& document, uint64 trackId) noexcept;
 /// Index of a binding by identity, or gameplay::sequencer::SEQUENCE_NO_INDEX.

@@ -104,7 +104,7 @@
     {
       "id": "renderable",
       "label": "Renderable",
-      "help": "Opaque flat or textured unlit preview. Tint is linear RGB; PNG colors are sRGB. Lighting/shadows are not previewed by this adapter.",
+      "help": "Opaque mesh with a constant tint, Metallic and Roughness, or a color texture. Tint is linear RGB; PNG colors are sRGB. Without a light in the World, the viewport shows the unlit color.",
       "required": false,
       "properties": [
         {
@@ -162,6 +162,26 @@
           "max": 1,
           "unit": "",
           "help": "Tint B for the 3D preview."
+        },
+        {
+          "id": "metallic",
+          "label": "Metallic",
+          "type": "number",
+          "default": 0,
+          "min": 0,
+          "max": 1,
+          "unit": "",
+          "help": "0 for paint, plastic, stone or paper; 1 for bare metal, which reflects in the tint colour. Needs a light."
+        },
+        {
+          "id": "roughness",
+          "label": "Roughness",
+          "type": "number",
+          "default": 0.5,
+          "min": 0.045,
+          "max": 1,
+          "unit": "",
+          "help": "Low values give small, sharp highlights; 1 is matte. Needs a light."
         }
       ]
     },

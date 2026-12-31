@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [linux-clang-development, linux-clang-asan-ubsan]
+        preset: [linux-clang-development]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -46,41 +46,51 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        preset: [linux-clang-development, linux-clang-asan-ubsan]
+        preset: [linux-clang-development]
         index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { name: 'parity-${{ matrix.preset }}', path: /tmp }
-      - name: Run under each driver setting
+      - name: Look for the heap corruption
         env: { PRESET: '${{ matrix.preset }}' }
         run: |
           set +e
           bash .github/actions/apt-install/use-required-sources.sh
-          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers
+          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers gdb valgrind libc6-dbg
           sudo tar -C / --zstd -xf /tmp/parity.tar.zst
           b="$PWD/out/build/$PRESET/modules/graphics/renderer"
+          t="$b/ludus_render_graph_cpu_parity_tests"
           export LUDUS_CPU_KERNEL_DIRECTORY="$b/cpu-parity/captures"
           export VK_DRIVER_FILES="$(dpkg-query -L mesa-vulkan-drivers | awk '/\/lvp_icd(\.[[:alnum:]_]+)?\.json$/ { print }')"
+          dpkg-query -W mesa-vulkan-drivers | sed 's/^/PROBE-MESA | /'
           cpu="$(lscpu | sed -n 's/^Model name: *//p')"
-          features="$(grep -m1 ^flags /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx512|avx2|fma|amx)' | sort -u | tr '\n' ' ')"
-          echo "PROBE-CPU | $PRESET | $cpu | $features"
-          probe() {
-            label="$1"; shift
-            for i in 1 2 3; do
+          echo "PROBE-CPU | $cpu | $(grep -m1 ^flags /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx512f|avx2)' | sort -u | tr '\n' ' ')"
+          loop() { # label, seconds, environment...
+            label="$1"; end=$((SECONDS+$2)); shift 2; n=0; bad=0; caught=0
+            while [ $SECONDS -lt $end ]; do
               export XDG_CACHE_HOME="$(mktemp -d)"
-              env "$@" "$b/ludus_render_graph_cpu_parity_tests" "[cpu-parity][float64]" > /tmp/o.txt 2>&1; s=$?
-              echo "PROBE | $PRESET | $cpu | $label | exit $s | $(grep -A2 -E 'llvmpipe.*path_error' /tmp/o.txt | tr -s ' \n' ' ')"
+              env "$@" "$t" "[cpu-parity][float64]" > /tmp/o.txt 2>&1; s=$?; n=$((n+1)); rm -rf "$XDG_CACHE_HOME"
+              if [ $s != 0 ]; then bad=$((bad+1)); grep -aE 'malloc|free|corrupt|FAILED|invalid' /tmp/o.txt | sort -u | head -3 | sed "s/^/PROBE-MSG | $label | exit $s | /"; fi
             done
-            [ $s = 0 ] || tail -40 /tmp/o.txt
+            echo "PROBE | $cpu | $label | runs $n | bad $bad"
           }
-          probe nopt GALLIVM_PERF=nopt
-          probe default A=1
-          probe nopt-width128 GALLIVM_PERF=nopt LP_NATIVE_VECTOR_WIDTH=128
-          probe nopt-width512 GALLIVM_PERF=nopt LP_NATIVE_VECTOR_WIDTH=512
-          probe nopt-avx GALLIVM_PERF=nopt GALLIUM_OVERRIDE_CPU_CAPS=avx
-          probe nopt-sse41 GALLIVM_PERF=nopt GALLIUM_OVERRIDE_CPU_CAPS=sse4.1
+          loop width128 150 LP_NATIVE_VECTOR_WIDTH=128
+          loop default 90 A=1
+          loop width128-check 60 LP_NATIVE_VECTOR_WIDTH=128 LD_PRELOAD=libc_malloc_debug.so.0 GLIBC_TUNABLES=glibc.malloc.check=3
+          loop default-check 60 A=1 LD_PRELOAD=libc_malloc_debug.so.0 GLIBC_TUNABLES=glibc.malloc.check=3
+          # Stack of every thread at the first abort.
+          end=$((SECONDS+120)); while [ $SECONDS -lt $end ]; do
+            export XDG_CACHE_HOME="$(mktemp -d)"
+            LP_NATIVE_VECTOR_WIDTH=128 gdb -q -batch -ex run -ex 'thread apply all bt 25' --args "$t" "[cpu-parity][float64]" > /tmp/g.txt 2>&1
+            grep -q SIG /tmp/g.txt && grep -qE 'SIGABRT|SIGSEGV' /tmp/g.txt && { echo "PROBE-GDB"; grep -vE '^\[(New|Thread)' /tmp/g.txt | cut -c1-260 | tail -150; break; }
+          done
+          for w in 128 256; do
+            export XDG_CACHE_HOME="$(mktemp -d)"
+            LP_NATIVE_VECTOR_WIDTH=$w timeout 300 valgrind --smc-check=all-non-file --num-callers=25 --error-limit=no "$t" "[cpu-parity][float64]" > /tmp/v.txt 2>&1
+            echo "PROBE-VALGRIND | $cpu | width $w | exit $? | $(grep -a 'ERROR SUMMARY' /tmp/v.txt)"; grep -aE -A28 'Invalid (read|write|free)|Mismatched' /tmp/v.txt | cut -c1-200 | head -120
+          done
           exit 0

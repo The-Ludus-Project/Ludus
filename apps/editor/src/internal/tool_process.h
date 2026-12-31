@@ -39,6 +39,7 @@ enum class ToolOperation : foundation::uint8
     BuildDebug,
     ProjectCheck,
     ProjectSetup,
+    ProjectMigrate,
     ProjectCreate,
     ReleaseInit,
     Package,
@@ -164,6 +165,7 @@ struct ToolLaunch
     ToolOperation Operation = ToolOperation::Configure;
     QString DebuggerPath;
     bool SetupDebugger = false;
+    QString MigrationEngineVersion;
     QString SetupSdk;
     QString SetupWebSdk;
     QString ProjectName;

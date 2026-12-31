@@ -22,8 +22,19 @@ with sRGB encoding. The editor build was `02313ecae`.
    choose **View → Go to start view** in the viewport toolbar. Select **Lit** if
    the toolbar shows **Solid**.
 
-The sample is an editor authoring project. Its CMake target lists the sample
-data for tools that read the project.
+The sample has no program to run. Its CMake target lists the sample data. To
+build a render graph in it, set the project up once:
+
+1. The sample's saved build profile is **macOS: Development**. On Linux, open
+   **Project Settings → Build**, set **Build profile** to **Linux: Development** and
+   save. Repair uses the saved profile, so an engine built for Linux is refused until
+   you change it.
+2. Choose **Project → Repair Project Setup**, which selects an engine and its shader
+   tools.
+
+Edits to the graph's lighting shader show with the Atmosphere in place. See
+[change how the World is lit](../development/render-graph-authoring.md#change-how-the-world-is-lit)
+for an example edit and what to check if the picture stays the same.
 
 ## Read the lighting setup
 
@@ -61,7 +72,8 @@ to find the surfaces that use each slot.
 
 The interactive viewport uses raster rendering so the shadow responds as you
 edit. The [raster capture](images/light-court-raster.png) shows the same start
-view at 1440 × 960 with the default editor graph on Metal and the grid hidden.
+view at 1440 × 960 with the default graph on Vulkan (Mesa llvmpipe) and the
+grid hidden.
 To capture bounce light and material reflections at the same camera, open
 **Reference…** in the viewport toolbar and select **RT1 reference** as the **Source**.
 

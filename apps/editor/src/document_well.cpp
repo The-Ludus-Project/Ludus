@@ -586,9 +586,10 @@ void DocumentWell::renderTab(const Entry& entry)
     const foundation::int32 tab = groupOrNull->indexOf(entry.Document);
     groupOrNull->setTabText(tab, entry.Title);
     // The dot is drawn, so the tooltip carries the unsaved state for a pointer and for assistive technology.
+    const QString& toolTip = entry.ToolTip.isEmpty() == true ? entry.Title : entry.ToolTip;
     groupOrNull->setTabToolTip(tab,
-                               entry.IsModified == true ? QStringLiteral("%1 (unsaved changes)").arg(entry.Title)
-                                                        : entry.Title);
+                               entry.IsModified == true ? QStringLiteral("%1 (unsaved changes)").arg(toolTip)
+                                                        : toolTip);
     SetTabModified(*groupOrNull->tabBar(), tab, entry.IsModified);
     if (QWidget* windowOrNull = floatingWindowOfOrNull(groupOrNull);
         windowOrNull != nullptr && groupOrNull->currentWidget() == entry.Document)
@@ -812,14 +813,15 @@ bool DocumentWell::IsDocumentOwnerClosed(const QWidget* document) const
     return entryOrNull != nullptr && entryOrNull->CloseMode == DocumentCloseMode::OwnerCloses;
 }
 
-void DocumentWell::SetDocumentTitle(QWidget* document, const QString& title)
+void DocumentWell::SetDocumentTitle(QWidget* document, const QString& title, const QString& toolTip)
 {
     Entry* entryOrNull = findEntryOrNull(document);
-    if (entryOrNull == nullptr || entryOrNull->Title == title)
+    if (entryOrNull == nullptr || (entryOrNull->Title == title && entryOrNull->ToolTip == toolTip))
     {
         return;
     }
     entryOrNull->Title = title;
+    entryOrNull->ToolTip = toolTip;
     renderTab(*entryOrNull);
 }
 

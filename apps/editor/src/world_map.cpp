@@ -233,6 +233,7 @@ constexpr usize RECTANGLE_CORNER_COUNT = 4;
         (isBuiltIn == true && components.contains(GetAnalyticSurfaceComponentId()) == true) ||
         (sceneOrNull != nullptr && IsAttached(components, sceneOrNull->AnalyticSurfaceBinding) == true);
     const bool hasRayObject = isBuiltIn == true && (components.contains(GetVoxelComponentId()) == true ||
+                                                    components.contains(GetGeneratedHumanComponentId()) == true ||
                                                     components.contains(GetDistanceFieldComponentId()) == true);
     if (hasRayObject == true || isAnalyticSurface == true ||
         ReadWorldRenderable(entity, renderableBinding).Source != WorldRenderableSource::None)

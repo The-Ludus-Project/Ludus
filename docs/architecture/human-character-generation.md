@@ -1,6 +1,6 @@
 # Human character generation
 
-**H0–H7 implemented, H8 proposed.** Start with one full-body human family. An artist should
+**H0–H7 implemented, H8 in progress.** Start with one full-body human family. An artist should
 be able to change a person's proportions, keep the same face, try an outfit
 and see that person walk in a packaged game. The first deliverable is smaller.
 It lets a content author inspect a neutral body and verify its measurements
@@ -16,7 +16,7 @@ the result. The [delivery plan](#delivery-plan) tracks implementation.
 | Surface | Available evidence | Next decision |
 | --- | --- | --- |
 | Engine | The [P1 executor](procedural-content-generation.md#p1-staged-scatter-generation) validates stage inputs, caches products and rejects stale candidates. [Animation A0](skeletal-animation.md#a0-skeleton-and-pose-foundation) checks skeletons and mesh bindings. | [Inspect the neutral adult](#inspect-the-neutral-adult) with the H0 cook and [shape a body](#shape-a-body) with H1, [shape a face](#shape-a-face) with H2, [choose its surfaces](#choose-an-appearance) with H3, [fit its hair](#fit-hair) with H4 and [rig a body](#rig-a-body) with H5. [Combine a body and face](#combine-a-body-and-face) with H2a. |
-| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. |
+| Editor | The [MakeHuman portrait](scene-source-format.md#makehuman-head) has editable skin, hair and eye slots. Its source attribution in `tests/scenes/characters/makehuman-head/art/LICENSE.txt` records the crop and omitted rig. | Keep it as a material comparison. Open the [generated human](scene-source-format.md#generated-human) to inspect a face the generator cooked, and the [generated human with hair](scene-source-format.md#generated-human-with-hair) for its fitted hair, brows, lashes and beard. [Choose hair in World](#choose-hair-in-world) for a human that cooks in place. |
 | Game | `tests/sdk_consumer/animation.cpp` prepares a skeleton and samples a clip through the installed API. | Load a generated character in a clean native game and compare it in motion with World and Play. [Animation A5](https://github.com/The-Ludus-Project/Ludus/issues/1181) owns skinned presentation. |
 
 ## What a family owns
@@ -850,7 +850,9 @@ the old `fitRevision` is refused until someone checks the style.
 
 The cook measures each region of the accepted face at rest and in every H2
 pose test. Distances are signed distances to the posed skin, taken at the
-edges and centre of each row and midway to the next one:
+edges and centre of each row and midway to the next one. The sign comes from
+every skin face that touches the closest point. Closed lips are two sheets that
+touch, and the faces of one sheet alone can point the wrong way there.
 
 - **Root gap** and **root depth**: how far the root row floats above or
   sinks under the skin.
@@ -1237,6 +1239,105 @@ the candidate's diagnostics beside the edit and label which revision is
 visible. Discard late completions. Publish only a complete ready replacement.
 Cancel restores the accepted draft. Safe repairs may run automatically.
 Changes to authored choices require confirmation and an undoable transaction.
+
+The Editor implements the first two parts: [choosing hair in World](#choose-hair-in-world),
+then [its pictures](#choose-hair-from-pictures) and [rerolls](#reroll-hair-in-world).
+[Issue 3517](https://github.com/The-Ludus-Project/Ludus/issues/3517) lists what
+follows: body and face controls, outfits, skinned motion in Play, and packaging.
+
+#### Choose hair in World
+
+A **Generated Human** is an entity whose component stores a folder, a face, an
+appearance, a hairline and, per region, a style, its fit revision, a dye and a
+lock. The World holds these choices and no cooked geometry. The Editor cooks
+the skin, eyes, mouth and hair when it prepares the view.
+[Place a generated human](../development/editor-workspace.md#place-a-generated-human)
+gives the steps.
+
+The folder holds the libraries that the [export](#fit-hair) reads, with the
+file names of `tests/scenes/characters/neutral-human`. Every path is relative
+to the project.
+
+| Choice | What happens |
+| --- | --- |
+| A style that fits | It applies as one undo step, with the part's current fit revision. |
+| A style another part blocks | The list names the blocking part. Choosing it opens a dialog that offers the cook's repair first. If the blocking part is unlocked, the dialog also offers to change that part. **Cancel** is the default. |
+| A hairline that leaves a style's skin bare | The dialog names the region and offers a style that fits, if the region is unlocked. |
+| **None** | The region is excluded and its lock is cleared. Its dye is kept for the next style. |
+| A dye | Only the hair's definition is cooked again. Its geometry is reused. |
+
+`TryReadHumanHairCatalogue` lists what a library offers, and
+`TryCheckHumanHairRecipe` applies the cook's own rules for names, revisions,
+hairlines and conflicts before anything is fitted. The fit against the face is
+measured during the cook. If it fails there, or a file is missing, the view
+keeps the last human that cooked and Properties shows the reason.
+
+Every drawn part belongs to the entity, so a click on the hair selects the
+person. Each part keeps its own mesh ID for render graphs. The skin, eyes and
+hair use the material models of the [renderer profile](#renderer-profile) and
+hair-card scattering at 90°. The human stands in its rest pose. Play and
+packaged games leave it out and list it among the omitted components.
+
+#### Choose hair from pictures
+
+The picker shows every style of a region on the selected human. A picture cooks
+the human's own recipe with that one style replaced, so the face, the other
+regions and the region's dye are the person's. All pictures of a region share a
+camera, which is placed from the eyes alone. No style can move it.
+
+| Case | Picture |
+| --- | --- |
+| A style that another part blocks | The blocking part is left out, and the picker says so: **Shown without Bob.** Choosing the style asks the same question as Properties. |
+| A style that the hairline leaves without skin | The picture uses a hairline that fits, and the picker names it. |
+| A style that cannot be cooked | There is no picture. The picker gives the cook's reason, such as the missing file. The style stays in the list. |
+| A file of the human that changed on disk | The region is drawn again when it is shown, after a choice, or when the window becomes active. |
+
+One background worker cooks the pictures in turn with caches of its own. The
+Editor and the viewport's cook do not wait for it. It cooks the face and skin
+once. A new choice replaces the pictures that have not started, and the last
+picture of a style stays until its replacement is ready. A browser has no such
+worker, so there each picture is made between two events of the Editor.
+
+The pictures are drawn on the CPU with one key light and a sky light, so they
+need no render graph and look the same on every graphics backend. They show
+shape and colour. They are not the renderer's hair scattering, so judge the
+material in the viewport.
+
+The keyboard and the controller give the picker the same commands. Controller
+buttons are read by position, through Apple's Game Controller framework on
+macOS, XInput on Windows, evdev on Linux and the Gamepad API in a browser. The
+[Editor guide](../development/editor-workspace.md#compare-hairstyles-in-pictures)
+lists the controllers that each one supports.
+
+The readers belong to the Editor. A panel asks for the buttons that are down
+while it is in front. A game needs what the
+[input contract](keyboard-input-decision-log.md) gives it for keys: ordered
+events, one owner, and a reset when the focus is lost. A game reader should
+therefore be designed in `Ludus::Input` and `Ludus::Platform`. It can reuse the
+button mappings, which include no platform or Qt header.
+
+#### Reroll hair in World
+
+A reroll draws a style for every region that has one and no lock, and one dye
+for all of them. If a region is locked, its dye is used where possible, so that
+the brows match hair that is kept. Locked regions, bare regions and the hairline
+never change.
+
+The component stores a reroll counter. The entity's identity is the random
+scope, `HWHR` is the domain and the counter is the event. The same person,
+choices and library therefore give the same next reroll on every machine.
+Undo restores the counter with the hair, so a reroll after an undo repeats the
+one that was undone. The counter wraps to 0 after 2,147,483,647.
+
+Styles are tried in the drawn order and checked with
+`TryCheckHumanHairRecipe`. The search steps back from a style that leaves a
+later region without one, for at most 1,024 checks. It accepts only a recipe
+that passes the check and differs from the current hair. If there is none, or
+nothing is unlocked, the World does not change and the Editor says why.
+The check covers names, revisions, hairlines and conflicts. As with a direct
+choice, the fit against the face is measured when the human is cooked.
+
+#### Finish H8
 
 In World, choose a roster member, change proportions, lock the face, reroll
 hair and switch outfits. Exercise keyboard and controller input, invalid

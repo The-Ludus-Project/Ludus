@@ -108,6 +108,31 @@ class AcceptedPlanUsesTests(unittest.TestCase):
         self.assertIn("Confirmation ignored", stale)
         self.assertIn("Unresolved Main/readerB/sample", stale)
 
+    def test_last_sampled_reader_tracks_the_live_exports(self):
+        def last_reader(document):
+            snapshot = report.Snapshot(document)
+            readers = [name for name in snapshot.orders
+                       if any(use.access == "Read" and use.resource == "Main/lighting/visibility" and use.version == 1
+                              for use in snapshot.uses.get(name, ()))]
+            return max(readers, key=snapshot.orders.get)
+
+        self.assertEqual(last_reader(self.before), "Main/readerB/sample")
+        node = next(node for node in self.config["nodes"] if node["id"] == "readerBOutput")
+        edge = next(edge for edge in self.config["edges"] if edge["to"] == "readerBOutput.texture")
+        self.config["nodes"].remove(node)
+        self.config["edges"].remove(edge)
+        self.save()
+        result, pruned = self.dump()
+        self.assertEqual(result, 0)
+        self.assertNotIn("Main/readerB/sample", report.Snapshot(pruned).orders)
+        self.assertEqual(last_reader(pruned), "Main/readerA/sample")
+        self.config["nodes"].append(node)
+        self.config["edges"].append(edge)
+        self.save()
+        result, restored = self.dump()
+        self.assertEqual(result, 0)
+        self.assertEqual(last_reader(restored), "Main/readerB/sample")
+
     def test_shared_and_exclusive_reads_use_qualified_versions_and_exact_operation(self):
         snapshot = report.Snapshot(self.before)
 

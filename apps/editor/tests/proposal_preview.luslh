@@ -1,0 +1,19 @@
+#include "scene_shader.luslh"
+
+// The unlit World stores the object's tint as emission. Modulate that tint by the diffuse integral estimate.
+float32x3 Estimate(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries)
+{
+    Ray ray = MakeCameraRay(launch, float32x2(0.5));
+    SceneInteraction hit;
+    SceneQuery status = TraceClosestInteraction(scene = scene, queries <=> queries, ray = ray, outInteraction => hit);
+    if (status != SceneQuery::Surface)
+    {
+        const float32x3 background = float32x3(0.02, 0.04, 0.08);
+        return background;
+    }
+    MaterialSample material = EvaluateInteractionMaterial(scene = scene, queries <=> queries, interaction = hit);
+    float32x2 unitSample = (float32x2(launch.PositionPixel) + 0.5) / float32x2(launch.ExtentPixel);
+    DirectionSample draw = SampleDirectionForOpaque(unitSample);
+    float32 density = EvaluateDirectionDensityForOpaque(draw.DirectionTangent);
+    return density > 0 ? material.Emission * (0.5 * draw.DirectionTangent.z * INV_PI / density) : float32x3(0);
+}

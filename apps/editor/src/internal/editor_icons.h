@@ -9,6 +9,8 @@
 // high-contrast variants) and keeps the pixmaps in one bounded cache keyed by icon, size, device pixel ratio,
 // mode and colour.
 
+#include "design_tokens.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <QIcon>
@@ -98,10 +100,12 @@ enum class EditorIcon : foundation::uint8
     ShaderExplorer,
     /// Books on a shelf: the query providers a pass can bind.
     AlgorithmLibrary,
+    /// Open padlock: the value may change, and pressing it locks the value.
+    Unlocked,
 };
 
 /// Number of icons in EditorIcon.
-inline constexpr foundation::usize EDITOR_ICON_COUNT = 67;
+inline constexpr foundation::usize EDITOR_ICON_COUNT = 68;
 
 /// Side of the grid every icon is drawn on, in SVG units.
 inline constexpr qreal EDITOR_ICON_GRID = 24.0;
@@ -132,6 +136,11 @@ inline constexpr int EDITOR_ICON_SIZE = 20;
 /// primary command of a toolbar (Play) reads first without a filled button. Disabled icons use the disabled
 /// ButtonText as usual. Cached separately from the ordinary icon.
 [[nodiscard]] QIcon GetEditorAccentIcon(EditorIcon icon);
+
+/// Like GetEditorIcon, but enabled icons draw in the theme colour role instead of ButtonText, so an icon can carry a
+/// status such as an error. The colour is looked up when the icon paints, so it follows theme and contrast changes.
+/// Disabled icons use the disabled ButtonText as usual.
+[[nodiscard]] QIcon GetEditorTintedIcon(EditorIcon icon, design::ThemeColour role);
 
 /// Number of rasterised pixmaps currently cached across all icons.
 [[nodiscard]] int GetEditorIconCacheCount() noexcept;

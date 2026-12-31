@@ -30,6 +30,7 @@
 #include "internal/world_earth_time_zone.h"
 #include "internal/world_entity_search.h"
 #include "internal/world_grid_save.h"
+#include "internal/world_human_panel.h"
 #include "internal/world_light_flicker.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
@@ -94,9 +95,6 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
-#include <QColorDialog>
-#include <QColorSpace>
-#include <QColorTransform>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDialog>
@@ -375,6 +373,10 @@ EditorIcon GetComponentIcon(const QString& component)
         name.contains(QStringLiteral("atmosphere")) == true || name.contains(QStringLiteral("sky")) == true)
     {
         return EditorIcon::Lighting;
+    }
+    if (component == GetGeneratedHumanComponentId())
+    {
+        return EditorIcon::Player;
     }
     if (name.contains(QStringLiteral("render")) == true || name.contains(QStringLiteral("mesh")) == true)
     {
@@ -1171,11 +1173,8 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                     WorldGraphBindingCommand::Show);
     CancelScene_ = compact(new QPushButton(QStringLiteral("Cancel scene operation"), this));
     CancelScene_->setObjectName(QStringLiteral("worldCancelScene"));
-    // It shows for the length of every scene operation. Keeping its room in the row's height means a row that wraps
-    // only with it does not shorten the viewport, and redraw the World, at the start and end of each edit.
-    QSizePolicy cancelPolicy = CancelScene_->sizePolicy();
-    cancelPolicy.setRetainSizeWhenHidden(true);
-    CancelScene_->setSizePolicy(cancelPolicy);
+    // It shows for the length of every scene operation. While it is hidden it takes no room, so the viewport keeps
+    // the height; the row wraps only while the command itself needs another row.
     files->addWidget(CancelScene_);
     connect(CancelScene_, &QPushButton::clicked, this, [this]() {
         Scene_->CancelOperation();
@@ -1359,6 +1358,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
             restoreVoxelPreview();
             renderLights();
         }
+        showHumanCookError(isAccepted == true ? QString() : Render_->GetLoadError());
     });
     // The viewport's pauses, Play states and failures reach the window's status bar like the World's own messages.
     connect(Render_, &RenderPanel::StatusAnnounced, this, &WorldWorkspace::StatusMessage);
@@ -1502,6 +1502,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
                                   QStringLiteral("Plane"),
                                   QStringLiteral("Sphere"),
                                   QStringLiteral("Voxel Grid"),
+                                  QStringLiteral("Generated Human"),
                                   QStringLiteral("Distance Field"),
                                   QStringLiteral("Analytic Sphere"),
                                   QStringLiteral("Analytic Plane"),
@@ -5559,6 +5560,7 @@ void WorldWorkspace::RenderInspector()
         }
         delete item;
     }
+    closeStaleHumanPicker();
     mAttachRow->hide();
     for (QAction* action : mComponentMenu->actions())
     {
@@ -5755,6 +5757,16 @@ void WorldWorkspace::RenderInspector()
             continue;
         }
         QJsonObject values = attached.value(cid).toObject();
+        if (Document_.HasBuiltInSchema() == true && cid == GetGeneratedHumanComponentId())
+        {
+            // The panel replaces the raw fields: it lists what the human's folder offers and explains conflicts.
+            WorldHumanPanel* panel = new WorldHumanPanel(*group, Root_, Selected_, values);
+            rows->addRow(panel);
+            bindHumanPanel(*panel);
+            addComponentActions(*section, component);
+            Inspector_->addWidget(section);
+            continue;
+        }
         const bool hasConstruction = HasScreenConstruction(Document_, cid, values);
         if (Document_.HasBuiltInSchema() == true && cid == GetAnalyticSurfaceComponentId() &&
             (hasConstruction == true || IsWorldPlanarMask(values) == true ||
@@ -6179,9 +6191,7 @@ void WorldWorkspace::RenderInspector()
                                                         *groupOrNull->Components.at(1).FieldOrNull,
                                                         *groupOrNull->Components.at(2).FieldOrNull,
                                                         colourRow);
-                connect(swatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
-                connect(swatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
-                connect(swatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
+                connectColourSwatch(*swatch);
                 colourLayout->addWidget(swatch);
                 colourLayout->addWidget(vectorRow, 1);
                 vectorRow = colourRow;
@@ -6433,6 +6443,8 @@ void WorldWorkspace::addComponentActions(InspectorSection& inoutSection, const Q
     const QString cid = component.value(QStringLiteral("id")).toString();
     QAction& reset =
         inoutSection.AddMenuAction(QStringLiteral("Reset to Defaults"), QStringLiteral("worldResetComponent:") + cid);
+    // The Generated Human panel applies each choice itself, so there are no staged fields to reset.
+    reset.setVisible(Document_.HasBuiltInSchema() == false || cid != GetGeneratedHumanComponentId());
     connect(&reset, &QAction::triggered, this, [this, component, cid]() {
         bool hasReset = false;
         for (const QJsonValue value : component.value(QStringLiteral("properties")).toArray())
@@ -6550,73 +6562,39 @@ void WorldWorkspace::PickTint(const QString& id, const QJsonObject& binding)
     {
         return;
     }
-    const auto component = binding.value(QStringLiteral("component")).toString();
-    const auto properties = binding.value(QStringLiteral("properties")).toObject();
-    const auto values = Document_.Entity(id).value(QStringLiteral("components")).toObject().value(component).toObject();
-    const auto channel = [&values, &properties](const QString& key) {
-        return static_cast<foundation::float32>(
-            foundation::math::Clamp(values.value(properties.value(key).toString()).toDouble(),
-                                    foundation::float64{0},
-                                    foundation::float64{1}));
+    const QString component = binding.value(QStringLiteral("component")).toString();
+    const QJsonObject properties = binding.value(QStringLiteral("properties")).toObject();
+    const auto findField = [this, &component, &properties](const QString& channel) {
+        return qobject_cast<QLineEdit*>(Fields_.value(FieldKey(component, properties.value(channel).toString())));
     };
-    // Thanks to The Qt Company, "QColorTransform Class", Qt 6 GUI:
-    // https://doc.qt.io/qt-6/qcolortransform.html . Private presentation converts
-    // display-sRGB picker colors to the renderer's linear tint; engine values
-    // remain plain RGB, and no independent transfer approximation is introduced.
-    const auto linearToDisplay =
-        QColorSpace(QColorSpace::SRgbLinear).transformationToColorSpace(QColorSpace(QColorSpace::SRgb));
-    const auto displayToLinear =
-        QColorSpace(QColorSpace::SRgb).transformationToColorSpace(QColorSpace(QColorSpace::SRgbLinear));
-    const auto initial = linearToDisplay.map(
-        QColor::fromRgbF(channel(QStringLiteral("r")), channel(QStringLiteral("g")), channel(QStringLiteral("b"))));
-    auto* picker = new QColorDialog(initial, this);
-    picker->setObjectName(QStringLiteral("worldTintPicker"));
-    picker->setWindowTitle(QStringLiteral("Tint — ") + Document_.Entity(id).value(QStringLiteral("name")).toString());
-    picker->setAttribute(Qt::WA_DeleteOnClose);
-    const auto generation = DocumentGeneration_;
-    const auto draft = Document_.Draft();
-    connect(picker,
-            &QColorDialog::colorSelected,
-            this,
-            [this, id, component, properties, generation, draft, initial, displayToLinear](const QColor& display) {
-                if (DocumentGeneration_ != generation || id != Selected_ || Pending_ || Document_.Draft() != draft)
-                {
-                    Changed(QStringLiteral(
-                        "World or selection changed while choosing tint. Choose again; fields were preserved."));
-                    return;
-                }
-                if (display.rgba64() == initial.rgba64())
-                {
-                    Changed(QStringLiteral("Tint is unchanged."));
-                    return;
-                }
-                QLineEdit* fields[3]{};
-                const QString names[]{QStringLiteral("r"), QStringLiteral("g"), QStringLiteral("b")};
-                for (foundation::usize i = 0; i < 3; ++i)
-                {
-                    fields[i] = qobject_cast<QLineEdit*>(
-                        Fields_.value(FieldKey(component, properties.value(names[i]).toString())));
-                    if (fields[i] == nullptr)
-                    {
-                        Changed(QStringLiteral("Tint mapping no longer matches the inspector. Fields were preserved."));
-                        return;
-                    }
-                }
-                const auto linear = displayToLinear.map(display);
-                if (linear.isValid() == false)
-                {
-                    return;
-                }
-                const foundation::float32 channels[]{linear.redF(), linear.greenF(), linear.blueF()};
-                for (foundation::usize i = 0; i < 3; ++i)
-                {
-                    fields[i]->setText(FormatInspectorNumber(static_cast<foundation::float64>(channels[i])));
-                }
-                markInspectorPending();
-                Changed(QStringLiteral(
-                    "Tint chosen. Apply Changes validates all fields together; Reset Fields cancels it."));
-            });
-    picker->open();
+    QLineEdit* redOrNull = findField(QStringLiteral("r"));
+    QLineEdit* greenOrNull = findField(QStringLiteral("g"));
+    QLineEdit* blueOrNull = findField(QStringLiteral("b"));
+    if (redOrNull == nullptr || greenOrNull == nullptr || blueOrNull == nullptr)
+    {
+        Changed(QStringLiteral("Tint mapping no longer matches the inspector. Fields were preserved."));
+        return;
+    }
+    // A project may map the tint to properties the inspector shows without a swatch, so Tint… brings its own, hidden
+    // beside the fields. It previews and cancels like a visible one, and goes with the fields when the World changes.
+    QWidget* rowOrNull = redOrNull->parentWidget();
+    LUDUS_ASSERT(rowOrNull != nullptr);
+    const QString name = QStringLiteral("worldTintSwatch");
+    ColourSwatch* swatchOrNull = rowOrNull->findChild<ColourSwatch*>(name, Qt::FindDirectChildrenOnly);
+    if (swatchOrNull == nullptr)
+    {
+        swatchOrNull = new ColourSwatch(*redOrNull, *greenOrNull, *blueOrNull, rowOrNull);
+        swatchOrNull->setObjectName(name);
+        swatchOrNull->hide();
+        connectColourSwatch(*swatchOrNull);
+    }
+    swatchOrNull->OpenPicker(QStringLiteral("Tint — ") + Document_.Entity(id).value(QStringLiteral("name")).toString());
+}
+void WorldWorkspace::connectColourSwatch(ColourSwatch& inoutSwatch)
+{
+    connect(&inoutSwatch, &ColourSwatch::PickStarted, this, [this]() { mWasPendingBeforePick = Pending_; });
+    connect(&inoutSwatch, &ColourSwatch::Picked, this, &WorldWorkspace::markInspectorPending);
+    connect(&inoutSwatch, &ColourSwatch::PickReverted, this, &WorldWorkspace::revertPickedColour);
 }
 void WorldWorkspace::markInspectorPending()
 {
@@ -7318,6 +7296,11 @@ bool WorldWorkspace::readDraft(WorldDocument& inoutDocument,
         if (hasImportedMesh == true && Document_.HasBuiltInSchema() == true && c.key() == RENDERABLE_COMPONENT)
         {
             // A redundant legacy component did not contribute a draw. Keep its saved values.
+            continue;
+        }
+        if (Document_.HasBuiltInSchema() == true && c.key() == GetGeneratedHumanComponentId())
+        {
+            // The Generated Human panel commits its own choices and stages no fields.
             continue;
         }
         QJsonObject values = c.value().toObject();

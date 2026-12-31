@@ -17,6 +17,7 @@ inline constexpr uint64 PROFILE_SCOPE = 1;
 struct SkinningSample final
 {
     float64 Frame = 0;
+    float64 Deformation = 0;
     float64 Shadow = 0;
     float64 Lit = 0;
     float64 Presentation = 0;
@@ -29,19 +30,23 @@ struct SkinningSample final
 struct SkinningPair final
 {
     SkinningSample Raster;
-    SkinningSample Baked;
+    SkinningSample Control;
 };
 
 struct SkinningProfile final
 {
+    bool HasFormation = false;
+    bool HasCompute = false;
+    usize OutputBytes = 0;
     foundation::StaticArray<SkinningPair, PROFILE_PAIRS> Single{};
     foundation::StaticArray<SkinningPair, PROFILE_PAIRS> Multiple{};
 };
 
-/// Accept only complete GPU queries from the expected shadow (optional), lit and presentation passes.
+/// Accept only complete queries for the expected dispatches, optional shadow, lit and presentation passes.
 [[nodiscard]] bool TryReadSample(const rhi::GpuTiming& frame,
                                  const rhi::GpuPassTimings& passes,
                                  bool hasShadow,
+                                 usize dispatches,
                                  SkinningSample& outSample) noexcept;
 /// Publish all pairs together so a failed measurement never creates a partial report.
 [[nodiscard]] bool TryPublishProfile(const foundation::filesystem::WriteDirectory& directory,

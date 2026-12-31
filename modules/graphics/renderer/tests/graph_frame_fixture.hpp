@@ -2,6 +2,7 @@
 
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/static_array.hpp>
+#include <ludus/graphics/renderer/graph_execution.hpp>
 #include <ludus/graphics/renderer/graph_frame.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -109,6 +110,44 @@ inline const GraphPublishedCopy& GetVersion(const GraphFrameRunner& runner, uint
     return published[index];
 }
 
+inline void PrepareFrameStorage(const GraphFrameRunner& runner,
+                                const GraphSchedule& plan,
+                                Array<GraphTransferBinding>& outBindings,
+                                Array<Array<uint8>>& outRows)
+{
+    REQUIRE(outBindings.TryResize(plan.Copies.GetSize()) == true);
+    REQUIRE(outRows.TryResize(plan.Copies.GetSize()) == true);
+    for (usize index = 0; index < plan.Copies.GetSize(); ++index)
+    {
+        const GraphResidentCopy& copy = plan.Copies[index];
+        GraphTransferBinding& binding = outBindings[index];
+        binding.Generation = copy.Generation;
+        if (copy.IsPriorHistory == true)
+        {
+            binding = GetVersion(runner, copy.Resource).Binding;
+            continue;
+        }
+        Array<uint8>& bytes = outRows[index];
+        REQUIRE(bytes.TryResize(static_cast<usize>(copy.Bytes), 0xcd) == true);
+        if (plan.Inventory.Executors[copy.Owner].IsCpu == true)
+        {
+            binding.Host = {bytes.GetData(), bytes.GetSize()};
+            continue;
+        }
+        rhi::RasterStatus status = rhi::CreateBuffer(plan.Inventory.Executors[copy.Owner].Device,
+                                                     {rhi::BufferRole::Storage, bytes.GetSize()},
+                                                     {bytes.GetData(), bytes.GetSize()},
+                                                     binding.Buffer);
+        REQUIRE(status == rhi::RasterStatus::Ready);
+    }
+}
+
+struct PlacementProbe final
+{
+    GraphPlacementCosts Costs{};
+    GraphPlacementReport Report;
+};
+
 struct Frame final
 {
     GraphSchedule Plan;
@@ -126,7 +165,8 @@ struct Frame final
                  bool shouldReset,
                  uint32 width = WIDTH,
                  rhi::DeviceHandle device = {},
-                 uint64 revisionOverride = 0)
+                 uint64 revisionOverride = 0,
+                 PlacementProbe* probeOrNull = nullptr)
     {
         const bool hasDevice = device != rhi::DeviceHandle{};
         Sha256Digest identity{};
@@ -209,32 +249,42 @@ struct Frame final
             }
         }
         GraphPlanFailure failure;
-        REQUIRE(PlanGraphSchedule(topology, inventory, request, Plan, failure) == true);
-        REQUIRE(Bindings.TryResize(Plan.Copies.GetSize()) == true);
-        REQUIRE(Rows.TryResize(Plan.Copies.GetSize()) == true);
-        for (usize index = 0; index < Plan.Copies.GetSize(); ++index)
+        if (probeOrNull == nullptr)
         {
-            const GraphResidentCopy& copy = Plan.Copies[index];
-            GraphTransferBinding& binding = Bindings[index];
-            binding.Generation = copy.Generation;
-            if (copy.IsPriorHistory == true)
-            {
-                binding = GetVersion(runner, HISTORY).Binding;
-                continue;
-            }
-            Array<uint8>& bytes = Rows[index];
-            REQUIRE(bytes.TryResize(static_cast<usize>(copy.Bytes), 0xcd) == true);
-            if (copy.Owner == HOST)
-            {
-                binding.Host = {bytes.GetData(), bytes.GetSize()};
-                continue;
-            }
-            rhi::RasterStatus status = rhi::CreateBuffer(device,
-                                                         {rhi::BufferRole::Storage, bytes.GetSize()},
-                                                         {bytes.GetData(), bytes.GetSize()},
-                                                         binding.Buffer);
-            REQUIRE(status == rhi::RasterStatus::Ready);
+            REQUIRE(PlanGraphSchedule(topology, inventory, request, Plan, failure) == true);
         }
+        else
+        {
+            // Keep the external host readback fixed while both compute kernels are movable.
+            const GraphPin hostExport{PASSES[EXPORT].Name, HOST};
+            request.Pins = {&hostExport, 1};
+            const GraphExecutionRequest execution
+            {
+                .Placement = GraphPlacement::Automatic,
+                .Allowed = allowed,
+                .Schedule = request,
+                .Costs = probeOrNull->Costs,
+            };
+            REQUIRE(PlanGraphExecution({identity, PORTABLE, requirements},
+                                       topology,
+                                       execution,
+                                       Plan,
+                                       probeOrNull->Report) == true);
+            constexpr usize REPORT_BYTES = 8192;
+            StaticArray<uint8, REPORT_BYTES> bytes{};
+            usize size = 0;
+            REQUIRE(WriteGraphExecution(topology, execution, Plan, probeOrNull->Report, bytes, size) == true);
+            CHECK(size > 0);
+            const Sha256Digest selected = Plan.Digest;
+            REQUIRE(ReplayGraphSchedule(topology, inventory, request, Plan, failure) == true);
+            CHECK(Plan.Digest == selected);
+            const GraphPin changed{PASSES[VISIBILITY].Name, Plan.Passes[VISIBILITY].Owner == HOST ? GPU : HOST};
+            request.Pins = {&changed, 1};
+            CHECK(ReplayGraphSchedule(topology, inventory, request, Plan, failure) == false);
+            CHECK(failure.Error == GraphPlanError::ConflictingPin);
+            CHECK(Plan.Digest == selected);
+        }
+        PrepareFrameStorage(runner, Plan, Bindings, Rows);
     }
 
     Status Begin(GraphFrameRunner& inoutRunner) const noexcept

@@ -261,7 +261,8 @@ the seam like the inside of a mesh and a body slides across it. The player's
 walking controller takes the same surfaces, one collider group per chunk.
 
 **One revision.** An edit has two stages. The first applies the cells, rebuilds the
-touched chunks and cooks their colliders beside the current ones. The second
+touched chunks, cooks their colliders beside the current ones and copies their draw
+faces. The second
 publishes the cells, the body colliders, the player's colliders and the draw
 meshes together, between two ticks, and raises the revision by one. A failure in
 the first stage changes nothing. The rebuild runs on the simulation thread, so no
@@ -287,8 +288,8 @@ Current limits:
   meet other Static Colliders, other grids or the player.
 - Bodies use [continuous collision](physics-rigid.md#continuous-collision) and
   do not sleep.
-- Each grid keeps a small record per chunk, filled or not. Every edit validates
-  the whole grid, so the cost of an edit also grows with the grid.
+- Each grid keeps a small record per chunk, filled or not. An edit checks only the
+  cells it reads. The whole grid is checked when it is cooked and when Play opens it.
 - A World with a colliding grid uses realtime lighting, because cooked lighting
   cannot follow an edit. The Editor says so when it prepares Play.
 - Play has no digging control yet. A [walk plan](playable-world-workflow.md#walk-a-route-without-a-participant)
@@ -300,29 +301,60 @@ The budget, declared before the first measurement: in a Release package of Voxel
 Courtyard, the 95th percentile of the time from an edit to the new collision is at
 most 16.67 ms, one 60 Hz tick, for edits that touch up to eight chunks.
 
-**Per-chunk triangle colliders meet it, so there is no native voxel shape.**
-Measured on 2026-12-29 at `d7a528350` on an Apple M5 with macOS 26.6, in the packaged
-app, while other builds kept the machine busy. One run makes 96 edits: a corner of open
-air shared by eight chunks, the ground, a tree crown and a wall. The ranges cover six
-runs of the same app and plan.
+**Per-chunk triangle colliders meet it, so there is no native voxel shape.** On the
+larger grid, collision and draw geometry together also fit one tick.
+Measured on 2026-12-30 on an otherwise idle Apple M5 with macOS 26.6, in the packaged
+app. One run makes 96 edits: a corner of open air shared by eight chunks, the ground, a
+tree crown and a wall. The ranges cover six runs of each app, alternating between
+`731995de1` (before) and `7292a3b08` (after).
 
-| 95th percentile, ms | Voxel Courtyard, 128 × 48 × 128 cells | Tiled 2 × 2, 256 × 48 × 256 cells |
-| --- | --- | --- |
-| Rebuild the chunk meshes and colliders | 6.8 to 7.2 | 12.4 to 16.1 |
-| Edit to collision | **8.1 to 8.3** | 13.7 to 18.0 |
-| Then gather the draw geometry | 5.4 to 7.1 | 29.6 to 42.2 |
+| 95th percentile, ms | Courtyard, before | Courtyard, after | Tiled 2 × 2, before | Tiled 2 × 2, after |
+| --- | --- | --- | --- | --- |
+| Rebuild the chunk meshes and colliders | 3.6 to 4.1 | 2.5 to 3.1 | 6.9 to 7.0 | 3.4 to 3.8 |
+| Edit to collision | 4.3 to 4.8 | **3.3 to 3.9** | 7.6 to 7.7 | **4.4 to 4.9** |
+| Then update the draw geometry | 3.4 to 4.0 | 0.1 | 14.0 to 15.0 | 0.1 |
+| Whole edit | 7.7 to 8.2 | **3.3 to 3.9** | 21.1 to 22.3 | **4.4 to 4.9** |
 
-A later run at `ac558a54e` on a quieter machine gave 6.5 ms for the courtyard and 8.8 ms
-for the larger grid.
+Voxel Courtyard has 128 × 48 × 128 cells and the tiled grid 256 × 48 × 256. The slowest
+of the 576 edits on the larger grid took 8.6 ms.
 
-The larger grid has no declared budget, and two of its six runs exceed one tick. Its
-edits rebuild the same number of chunks, so the added time is the work on the whole
-grid: validating it, and gathering every chunk again for each edited draw mesh. That
-gathering makes an edit on the larger grid take longer than a frame. A game with
-frequent edits should keep each grid near the size of the courtyard until both follow
-the touched chunks only.
+Before this change, every edit checked each cell of the grid and gathered every chunk
+again for each edited draw mesh. Now an edit checks the cells it reads and replaces the
+faces of the chunks it rebuilt. After "Edit to collision" ends, only the publication of
+those faces is left, because they are staged before the colliders are published.
+
+**The renderer follows the edited faces too.** The table ends when the scene has its new
+draw geometry. For the next frame, the renderer used to compare each mesh byte for byte,
+compute the bounds of all vertices and upload each changed mesh whole. Now the grid gives
+each draw mesh an identity and reports the runs of vertices and indices that changed. The
+renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-authoring.md#change-part-of-a-mesh).
+
+The time of `Renderer.Update` for each edit, in ms:
+
+| Grid and edits | Median, before | Median, after | 95th percentile, before | 95th percentile, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 8.1 to 9.3 | 2.4 to 3.5 | 9.1 to 12.6 | **3.1 to 4.8** |
+| Courtyard, never repeating | 7.4 to 8.1 | 2.4 to 2.5 | 9.3 to 11.6 | **3.2 to 3.4** |
+| Tiled 2 × 2, repeating | 27.4 to 32.9 | 4.3 to 5.7 | 37.9 to 49.3 | **7.3 to 11.0** |
+| Tiled 2 × 2, never repeating | 28.7 to 32.7 | 4.4 to 6.1 | 40.4 to 49.8 | **7.0 to 8.4** |
+
+Measured on 2026-12-30 on the same Apple M5, in Release builds of the player at `4410a0f7f`
+(before) and `6e2174f8c` (after). The builds alternated for three runs of 96 edits each,
+and every run started and ended with at least 65 % of the processor idle. The repeating
+edits are those of the first table and return to earlier states. The others never do.
+
+The processor runs slower when it has less to do. On the larger grid, the whole edit of
+the first table takes 7.1 to 10.8 ms at the 95th percentile after this change, and 4.0 to
+5.3 ms before it, for the repeating edits. The rebuild runs the same code: when the main
+thread was kept busy after each update, its 95th percentile returned from 5.4 to 5.5 ms to
+3.0 to 3.1 ms. The whole edit and the renderer together still fall from 39 to 53 ms to 13
+to 22 ms, so an edit there can still miss one 60 Hz tick.
+
+In a profile, the mesh update itself is about 0.5 ms of each edit. Most of the rest prepares
+the scene again, such as its materials, and does not depend on the size of the meshes.
+
 [Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
-the measurement.
+the table's measurement.
 
 ## Illumination
 

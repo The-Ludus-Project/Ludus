@@ -10,10 +10,15 @@ class QComboBox;
 class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
+class QMessageBox;
 class QWidget;
 
 namespace ludus::editor
 {
+/// Create a cancel-by-default confirmation. Only the Update Project button accepts the migration.
+[[nodiscard]] QMessageBox*
+CreateProjectUpdateDialog(QWidget* parent, const QString& projectName, const QString& engineVersion);
+
 struct ProjectSetupOptions
 {
     QString Sdk;

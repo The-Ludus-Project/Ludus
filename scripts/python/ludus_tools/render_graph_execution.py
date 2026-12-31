@@ -17,6 +17,7 @@ from . import render_graph_build as build
 from . import render_graph_ray as ray
 from . import render_graph_forward as forward
 from . import render_graph_domains as domains
+from . import render_graph_operation_plan as operation_plan
 from . import render_graph_buffers as buffers
 from . import render_graph_quality as quality
 from . import render_graph_settings as settings
@@ -138,6 +139,8 @@ def lower_plan(package, configuration):
     resources = lowered_resources(plan)
     rasters = [p for p in plan['passes'] if p['kind'] in ('Raster', 'RayTracing')]
     operations = runtime_operations(plan)
+    collection_roles = {role for item in operations if build.collections.FIELD in item
+                        for role in item['scene_service'] if role != 'boundary'}
     cameras = sorted({p['view'] for p in rasters if 'view' in p})
     build.require(sum(p['kind'] == 'RayTracing' for p in rasters) <= MAX_RAY_PASSES, 'Capacity', configuration,
                   f'at most {MAX_RAY_PASSES} triangle ray passes are admitted per configuration')
@@ -388,7 +391,7 @@ def lower_plan(package, configuration):
         if 'scene_domains' in plan and 'scene' in operation:
             build.require('scene_service' in operation, 'Package', operation['id'],
                           'the generation predates scene domains; build the graph again')
-            record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'])
+            record['SceneIntent'] = domains.intent_word(plan['scene_domains']['domains'], collection_roles)
             record['SceneService'] = domains.service_word(operation['scene_service'])
         # Last: a generated header initializes Pass members in declaration order.
         if operation.get('external_inputs'):
@@ -537,6 +540,7 @@ SCENE_DOMAIN_PACKAGE_VERSION = 56
 TERRAIN_LAYER_PACKAGE_VERSION = 57
 # Version 58 appends the external input table and each pass's external slots, written only when a pass reads one.
 EXTERNAL_INPUT_PACKAGE_VERSION = 58
+ATMOSPHERE_LIGHTING_PACKAGE_VERSION = 59
 DRAW_SELECTIONS = ('OpaqueAndMasked', 'Opaque', 'Masked', 'Transparent')
 # Runtime program names of the per-program kernels, indexed by Pass::RayProgram.
 RAY_PROGRAM_COMPUTES = tuple(f'RayProgram{index}' for index in range(ray.MAX_RAY_PROGRAMS))
@@ -583,6 +587,8 @@ def role(program, stage):
     """Numeric StageRole: two consecutive roles (vertex, fragment) per program."""
     if program == 'NativeRayStages':
         return NATIVE_RAY_STAGE_ROLE
+    if program == 'DeferredAtmosphereLighting':
+        return role(RAY_PROGRAM_COMPUTES[-1], 'compute') + 1
     if program == 'RecordReadCompute':
         return role('DeferredSurfaceChartGBuffer', 'fragment') + 1
     if program in RAY_PROGRAM_COMPUTES:
@@ -1462,7 +1468,9 @@ def encode_runtime_package(contents, *, magic=PACKAGE_MAGIC):
                   (not contents.get('clustered_deferred', False) or contents.get('point_shadow_face_refinement', False)) and
                   (not contents.get('forward_lit', False) or contents.get('terrain_layers', False)),
                   'Package', 'External inputs', 'the generation predates layered terrain; build the graph again')
-    version = (EXTERNAL_INPUT_PACKAGE_VERSION if external_inputs else
+    has_atmosphere_lighting = any(key[0] == 'DeferredAtmosphereLighting' for key, _ in stages)
+    version = (ATMOSPHERE_LIGHTING_PACKAGE_VERSION if has_atmosphere_lighting else
+               EXTERNAL_INPUT_PACKAGE_VERSION if external_inputs else
                TERRAIN_LAYER_PACKAGE_VERSION if contents.get('terrain_layers', False) else
                SCENE_DOMAIN_PACKAGE_VERSION if has_scene_domains else
                SPATIAL_ANTIALIASING_PACKAGE_VERSION if has_antialiasing else
@@ -1617,6 +1625,56 @@ def resource_names_path(runtime_package):
     return runtime_package.with_name(runtime_package.name + RESOURCE_NAMES_SUFFIX)
 
 
+def _is_timing_stage(program, role, stage):
+    # Forward and deferred recipes share their support table across the selected configuration.
+    # The depth prepass binds the material vertex and depth fragment, without the color resolve.
+    if program == role:
+        return True
+    if (role, stage) not in forward.ROLE_KEYS:
+        return False
+    if program == 'DepthOnly':
+        return (role, stage) in (('ForwardLit', 'vertex'), ('ForwardDepth', 'fragment'))
+    return program == 'ColorAndDepth' and role != 'ForwardDepth'
+
+
+def _timing_context(contents):
+    """Describe only the stage artifacts lowered for each mapped raster operation.
+
+    Source paths and hashes come from the immutable build snapshot. A binding is
+    navigation context, never evidence that a stage ran for a particular pixel.
+    """
+    package = contents['package']
+    source_map = package.get('source_map', {})
+    hashes = package.get('provenance', {})
+    plan = contents['plan']
+    contexts = {}
+    for operation, record in zip(runtime_operations(plan), contents['passes'], strict=True):
+        if operation['kind'] not in ('Raster', 'Upscale'):
+            continue
+        stages = []
+        seen = set()
+        for (role, stage, profile), artifact in sorted(contents['artifacts'].items()):
+            if not _is_timing_stage(record['Program'], role, stage):
+                continue
+            program = artifact['program_id']
+            binding = program, stage, profile
+            if binding in seen:
+                continue
+            compiled = source_map.get('programs', {}).get(program, {})
+            source = compiled.get('authored', compiled)
+            path = source.get('source')
+            if path in hashes and source.get('function'):
+                seen.add(binding)
+                stages.append({'stage': stage, 'profile': profile, 'program': program, 'path': path,
+                               'function': source['function'], 'sha256': hashes[path]})
+        path = operation['source']
+        contexts[operation['id']] = {'path': path, 'sha256': hashes.get(path, ''),
+                                     'configuration': operation.get('asset_configuration', ''), 'stages': stages}
+    return {'configuration': plan['configuration'], 'manifest': source_map.get('build_manifest', ''),
+            'contexts': contexts, 'omitted': [f"{item['instance']}/{node}" for item in plan.get('activity', [])
+                                               for node in item.get('omitted_passes', [])]}
+
+
 def encode_resource_names(contents, *, runtime_identity=""):
     """Name each plan resource in record order, for tools that inspect a generation.
 
@@ -1655,6 +1713,12 @@ def encode_resource_names(contents, *, runtime_identity=""):
     # What each pass serves per scene role, and the Scene that supplies it, for tools that explain participation.
     services = [{'operation': operation['id'], 'roles': operation['scene_service']}
                 for operation in plan['passes'] if 'scene_service' in operation]
+    collections = build.collections.for_execution(contents, build)
+    if collections:
+        document[build.collections.FIELD] = collections
+    inventory = operation_plan.for_execution(contents, build)
+    if inventory:
+        document['operation_inventory'] = inventory
     if contents.get('external_inputs'):
         document['external_inputs'] = [
             {'name': row['resource'], 'type': plan['resources'][row['resource']]['shader_struct']['type'],
@@ -1677,6 +1741,7 @@ def encode_resource_names(contents, *, runtime_identity=""):
             document['source_generation'] = contents['source_generation']
     if runtime_identity:
         document['runtime_sha256'] = runtime_identity
+        document['timing_context'] = _timing_context(contents)
         # RenderGraph scopes each cooked pass by its one-based ordinal. A scope
         # can contain several native measurements (each has a scope pass index).
         # Ray execution can encode other authored operations inside its leading scope.
@@ -1690,7 +1755,7 @@ def encode_resource_names(contents, *, runtime_identity=""):
 
 
 def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
-                  runtime_profile=None):
+                  runtime_profile=None, available_capabilities=None):
     contents = _runtime_contents(path, configuration, dropped_exports, runtime_profile=runtime_profile)
     build.require(not contents['ray_path_capture'], 'Capability', 'ray path capture',
                   'diagnostic ray path capture builds are never cooked into runtime packages')
@@ -1699,6 +1764,9 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
     build.require(not is_raster_fallback or all(operation['kind'] != 'RayTracing'
                   for operation in runtime_operations(contents['plan'])),
                   'Configuration', configuration, 'A browser raster fallback cannot contain a compute or ray pass.')
+    if available_capabilities is not None:
+        operation_plan.for_execution(contents, build, available_capabilities)
+        build.collections.for_execution(contents, build, available_capabilities)
     data = encode_runtime_package(contents)
     destination = Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -1715,19 +1783,22 @@ def _cook_runtime(path, destination, *, configuration='Default', is_raster_fallb
 
 
 def cook_runtime(path, destination, *, configuration='Default', is_raster_fallback=False, dropped_exports=(),
-                 runtime_profile=None):
+                 runtime_profile=None, available_capabilities=None):
     """Write a runtime-loadable generation for atomic activation (RG3).
 
     By default, contains the same plan records, uniform tables, stage artifacts and
     interface identity as emit_runtime's header. runtime_profile selects one player
     target before deriving its uniform tables and interface identity.
     The destination is replaced atomically only after full package
-    verification. dropped_exports names diagnostic exports a shipping cook removes with
+    verification. When supplied, available_capabilities checks scoped operation requirements
+    against an explicit device inventory before publication. Actual device admission still
+    runs at activation. dropped_exports names diagnostic exports a shipping cook removes with
     every pass that only they need (render_graph_strip).
     """
     try:
         return _cook_runtime(path, destination, configuration=configuration, is_raster_fallback=is_raster_fallback,
-                             dropped_exports=dropped_exports, runtime_profile=runtime_profile)
+                             dropped_exports=dropped_exports, runtime_profile=runtime_profile,
+                             available_capabilities=available_capabilities)
     except (KeyError, TypeError, ValueError, IndexError, UnicodeError, struct.error) as error:
         build.fail('Package', str(path), 'malformed execution metadata: ' + str(error))
 

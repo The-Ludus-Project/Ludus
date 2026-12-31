@@ -27,13 +27,7 @@ void MainWindow::setupWorldData()
     connect(mWorldDataOrNull, &WorldDataDocument::Changed, this, &MainWindow::RenderCapabilities);
     mWorldDocumentData.Reset(new WorldDocumentData(World_->Document(), World_));
     mWorldScreens.Reset(new WorldDocumentScreens(*mWorldDocumentData));
-    const bool hasProvider = Renderer_->GetWorldDataHostOrNull()->AddProvider(
-    {
-        .Id = QStringLiteral("evaluatedGeometry"),
-        .Label = QStringLiteral("Evaluated Geometry"),
-        .ProviderOrNull = &mWorldScreens->GetProvider(),
-    });
-    LUDUS_REQUIRE(hasProvider == true);
+    mWorldScreens->RegisterProviders(*Renderer_->GetWorldDataHostOrNull());
     const auto followWorld = [this]() {
         if (mWorldDataPath != World_->Path())
         {

@@ -2,6 +2,8 @@
 #include "internal/editor_commands.h"
 #include "internal/editor_style.h"
 #include "internal/flow_layout.h"
+#include "internal/gpu_recording_dialog.h"
+#include "internal/graphics_capture_panel.h"
 #include "internal/hosted_profiling_session.h"
 #include "internal/main_window.h"
 #include "internal/panel_layout.h"
@@ -62,6 +64,7 @@
 #include <QTest>
 #include <QToolBar>
 #include <QToolButton>
+#include <QtTest/qtestkeyboard.h>
 
 #include <cmath>
 #include <cstring>
@@ -283,6 +286,53 @@ TEST_CASE("GPU-only Perfetto export preserves CPU data and attributes zero durat
               .contains("CpuMustRemain") == true);
 }
 
+TEST_CASE("recorded groups resolve Perfetto counters across repeated names and raster statistics",
+          "[profiling][editor]")
+{
+    constexpr char PASS[] = "Main/West/draw";
+    const profile::GpuTraceSample sample
+    {
+        .SubmissionTicks = 1000,
+        .CollectionTicks = 9000,
+        .DurationNanoseconds = 7300,
+        .FrameId = 7,
+        .DeviceSession = 3,
+        .PassName = {PASS, sizeof(PASS) - 1},
+        .ScopeIdentity = 1,
+        .LogicalPassCount = 2,
+        .Statistics = { .PassingSamples = 987, .HasPassingSamples = true },
+    };
+    Array<uint8> bytes;
+    const profile::GpuTraceCoverage coverage
+    {
+        .IsGpuRequested = true,
+        .IsPassTimingSupported = true,
+        .EligibleFrames = 1,
+    };
+    REQUIRE(profile::SerializePerfettoTrace(bytes, {&sample, 1}, coverage, false) == true);
+    const QByteArray json(reinterpret_cast<const char*>(bytes.GetData()), static_cast<qsizetype>(bytes.GetSize()));
+    QJsonObject trace = QJsonDocument::fromJson(json).object();
+    const QString runtime = QString::fromLatin1(QCryptographicHash::hash(json, QCryptographicHash::Sha256).toHex());
+    const QString west = QString::fromLatin1(PASS);
+    const QString east = QStringLiteral("Main/East/draw");
+    const QJsonArray scopes{
+        QJsonObject{{QStringLiteral("scope_identity"), 1}, {QStringLiteral("operations"), QJsonArray{west}}},
+        QJsonObject{{QStringLiteral("scope_identity"), 2}, {QStringLiteral("operations"), QJsonArray{east}}}};
+    const QJsonObject plan{{QStringLiteral("runtime_sha256"), runtime}, {QStringLiteral("gpu_scopes"), scopes}};
+    // MSVC copies an array that is the only element of another. QJsonValue keeps the nesting.
+    const QJsonObject frame{{QStringLiteral("deviceSession"), 3},
+                            {QStringLiteral("frameId"), 7},
+                            {QStringLiteral("runtime_sha256"), runtime},
+                            {QStringLiteral("mergedScopes"), QJsonArray{QJsonValue(QJsonArray{1, 2})}}};
+    trace.insert(QStringLiteral("ludusGpuGraphFrames"), QJsonArray{frame});
+    trace.insert(QStringLiteral("ludusGpuGraphPlans"), QJsonObject{{runtime, plan}});
+    const QList<RecordedFrame> frames = ReadRecordedFrames(trace);
+    REQUIRE(frames.size() == 1);
+    REQUIRE(frames.first().Scopes.size() == 1);
+    CHECK(frames.first().Scopes.first().Members == QStringList{west, east});
+    CHECK(frames.first().Scopes.first().Nanoseconds == 7300);
+}
+
 TEST_CASE("editor CPU recording retains a failed save for retry and refuses replacement", "[profiling][editor]")
 {
     QTemporaryDir directory;
@@ -350,6 +400,26 @@ TEST_CASE("profiling controls share F9 action and refuse GPU mode without a devi
     CHECK(panel.GetController().GetState() == ProfilingState::Complete);
     CHECK(action->isChecked() == false);
     CHECK(modes->isEnabled() == true);
+}
+
+TEST_CASE("recorded GPU navigation hands off to live capture controls without arming", "[profiling][editor]")
+{
+    RenderPreview preview;
+    QAction* action = CreateEditorCommand(PROFILING_RECORD_COMMAND, &preview);
+    ProfilingPanel panel(&preview, action);
+    panel.show();
+    QPushButton* inspect = panel.findChild<QPushButton*>(QStringLiteral("inspectGpuCosts"));
+    REQUIRE(inspect != nullptr);
+    QTest::keyClick(inspect, Qt::Key_Space);
+    QDialog* viewer = panel.findChild<QDialog*>(QStringLiteral("gpuRecording"));
+    REQUIRE(viewer != nullptr);
+    REQUIRE(viewer->isVisible() == true);
+    QPushButton* capture = viewer->findChild<QPushButton*>(QStringLiteral("recordedCaptureControls"));
+    REQUIRE(capture != nullptr);
+    QTest::keyClick(capture, Qt::Key_Space);
+    CHECK(viewer->isMinimized() == true);
+    CHECK(panel.GetCapturePanel().GetController().IsBusy() == false);
+    CHECK(panel.GetController().GetState() != ProfilingState::Recording);
 }
 
 TEST_CASE("profiling reports the failed prerequisite without starting a recording", "[profiling][editor]")
@@ -1435,6 +1505,35 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
         }
     }
     const QJsonObject trace = ReadTrace(path);
+    const QJsonObject recordedPlans = trace.value(QStringLiteral("ludusGpuGraphPlans")).toObject();
+    REQUIRE(recordedPlans.contains(QString::fromLatin1(first.RuntimeIdentity)) == true);
+    REQUIRE(recordedPlans.contains(QString::fromLatin1(recooked.RuntimeIdentity)) == true);
+    QHash<QByteArray, QSet<qint64>> inspected;
+    for (const RecordedFrame& frame : ReadRecordedFrames(trace))
+    {
+        for (const RecordedScope& scope : frame.Scopes)
+        {
+            if (scope.PassIndex >= 0)
+            {
+                REQUIRE(scope.Members == QStringList{scope.Name});
+                CHECK(scope.Nanoseconds >= 0);
+                CHECK(frame.Context.value(QStringLiteral("contexts")).toObject().contains(scope.Name) == true);
+                inspected[frame.Runtime.toLatin1()].insert(scope.Identity);
+            }
+        }
+    }
+    const uint64 beforeInspection = workspace.GetDocument().GetRevision();
+    const bool wasDirty = workspace.GetDocument().IsDirty();
+    GpuRecordingDialog inspector(nullptr);
+    inspector.Load(path);
+    inspector.show();
+    QComboBox* frameChoice = inspector.findChild<QComboBox*>(QStringLiteral("recordedFrame"));
+    REQUIRE(frameChoice != nullptr);
+    REQUIRE(frameChoice->count() >= 2);
+    QTest::keyClick(frameChoice, Qt::Key_End);
+    QTest::keyClick(frameChoice, Qt::Key_Home);
+    CHECK(workspace.GetDocument().GetRevision() == beforeInspection);
+    CHECK(workspace.GetDocument().IsDirty() == wasDirty);
     // Frames keep the revision that submitted them: every first-plan frame precedes the recooked ones.
     QHash<QString, QByteArray> revisions;
     qint64 lastFirstFrame = 0;
@@ -1490,6 +1589,7 @@ TEST_CASE("World graph GPU scopes resolve same-named instances through each fram
         CHECK(plan.Operations.value(scope) == QStringList{identity.value(QStringLiteral("passName")).toString()});
         resolved[plan.RuntimeIdentity].insert(scope);
     }
+    CHECK(inspected == resolved);
     if (preview.CanProfileGpuPasses() == true)
     {
         const QSet<qint64> scopes{1, 2};

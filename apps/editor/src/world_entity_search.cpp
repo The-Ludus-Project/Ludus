@@ -172,6 +172,22 @@ bool IsBranchExpanded(const QTreeWidgetItem& item)
     return true;
 }
 
+/// IDs of the project tags attached to an entity, in the project's order. Built-in components are left out: the type
+/// filter covers them, and matching them would list entities for words such as "light" that no name holds.
+QStringList GetEntityProjectTags(const WorldDocument& document, const QJsonObject& entity)
+{
+    const QJsonObject components = entity.value(QStringLiteral("components")).toObject();
+    QStringList tags;
+    for (const QString& tag : document.GetProjectTags())
+    {
+        if (components.contains(tag) == true)
+        {
+            tags.append(tag);
+        }
+    }
+    return tags;
+}
+
 QString DescribeVisibility(WorldEntityVisibility visibility, const QString& parentName)
 {
     switch (visibility)
@@ -342,6 +358,7 @@ WorldEntityKind GetWorldEntityKind(const QJsonObject& entity)
     }
     if (components.contains(QStringLiteral("renderable")) == true ||
         components.contains(GetVoxelComponentId()) == true ||
+        components.contains(GetGeneratedHumanComponentId()) == true ||
         components.contains(GetDistanceFieldComponentId()) == true ||
         components.contains(GetAnalyticSurfaceComponentId()) == true)
     {
@@ -555,8 +572,9 @@ WorldEntitySearch::WorldEntitySearch(WorldEntityTree& inoutEntities, QWidget* pa
     mSearch->setObjectName(QStringLiteral("worldEntitySearch"));
     mSearch->setAccessibleName(QStringLiteral("Search World entities"));
     mSearch->setPlaceholderText(QStringLiteral("Search entities…"));
-    mSearch->setToolTip(QStringLiteral("Filter by name, label or stable ID (case insensitive). Ancestors of matches "
-                                       "remain visible for context. Clear the search to show all entities."));
+    mSearch->setToolTip(
+        QStringLiteral("Filter by name, label, stable ID or project tag (case insensitive). Ancestors "
+                       "of matches remain visible for context. Clear the search to show all entities."));
     mSearch->setClearButtonEnabled(true);
     mCount->setObjectName(QStringLiteral("worldEntityCount"));
     mCount->setTextFormat(Qt::PlainText);
@@ -674,20 +692,11 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
     {
         const QJsonObject entity = value.toObject();
         const QString key = document.GetEntityKey(entity);
-        const QString label = document.GetEntityLabel(entity);
-        const QString name = entity.value(QStringLiteral("name")).toString();
-        const WorldEntityKind kind = GetWorldEntityKind(entity);
-        QTreeWidgetItem* item = new QTreeWidgetItem(QStringList{name});
+        QTreeWidgetItem* item = new QTreeWidgetItem();
         item->setData(0, Qt::UserRole, key);
-        item->setData(WORLD_ENTITY_NAME_COLUMN, WORLD_ENTITY_KIND_ROLE, static_cast<foundation::int32>(kind));
-        item->setData(WORLD_ENTITY_NAME_COLUMN,
-                      WORLD_ENTITY_SEARCH_ROLE,
-                      name + QLatin1Char('\n') + label + QLatin1Char('\n') + key);
-        item->setIcon(0, GetEditorIcon(GetKindIcon(kind)));
         rows.insert(key, item);
     }
     // Allocate all rows first so authored order need not put a parent before its children.
-    const QSet<QString> hiddenSceneKeys = GetHiddenSceneEntityKeys(document.Draft());
     for (const QJsonValue value : entities)
     {
         const QJsonObject entity = value.toObject();
@@ -703,42 +712,8 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
         {
             mEntities.addTopLevelItem(item);
         }
-        const WorldEntityVisibility visibility =
-            GetWorldEntityVisibility(document, entity, renderableBinding, hiddenSceneKeys);
-        QString hiddenAncestorName;
-        // The nearest hidden ancestor is the one to show. A chain is at most every entity long.
-        QString ancestor = visibility == WorldEntityVisibility::HiddenByParent ? parentKey : QString();
-        for (qsizetype depth = 0; depth < entities.size() && ancestor.isEmpty() == false; ++depth)
-        {
-            const QJsonObject ancestorEntity = document.Entity(ancestor);
-            if (IsWorldSceneSlotMarkedHidden(ancestorEntity) == true)
-            {
-                hiddenAncestorName = ancestorEntity.value(QStringLiteral("name")).toString();
-                break;
-            }
-            ancestor = ReadWorldSceneSlot(ancestorEntity).value(QStringLiteral("parent")).toString();
-        }
-        ShowVisibility(*item, visibility, hiddenAncestorName);
-        // The full name heads the tip, so a name the column elides can still be read in full.
-        const QString name = item->text(WORLD_ENTITY_NAME_COLUMN);
-        const QString label = document.GetEntityLabel(entity);
-        QStringList tip;
-        if (name.isEmpty() == false)
-        {
-            tip.append(name);
-        }
-        const QString state = DescribeVisibility(visibility, hiddenAncestorName);
-        const WorldEntityKind kind =
-            static_cast<WorldEntityKind>(item->data(WORLD_ENTITY_NAME_COLUMN, WORLD_ENTITY_KIND_ROLE).toInt());
-        tip.append(state.isEmpty() == true ? GetKindName(kind) : GetKindName(kind) + QStringLiteral(" · ") + state);
-        if (label != name && label != key)
-        {
-            tip.append(label);
-        }
-        tip.append(key);
-        tip.append(QStringLiteral("Double-click or press F to frame it in the viewport."));
-        item->setToolTip(WORLD_ENTITY_NAME_COLUMN, tip.join(QLatin1Char('\n')));
     }
+    describeRows(document, rows);
     if (mIsGroupedByPrefix == true)
     {
         groupByPrefix();
@@ -781,8 +756,71 @@ void WorldEntitySearch::Rebuild(const WorldDocument& document,
     refresh();
 }
 
+void WorldEntitySearch::describeRows(const WorldDocument& document, const QHash<QString, QTreeWidgetItem*>& rows)
+{
+    const QSet<QString> hiddenSceneKeys = GetHiddenSceneEntityKeys(document.Draft());
+    const QJsonArray entities = document.Draft().value(QStringLiteral("entities")).toArray();
+    for (const QJsonValue value : entities)
+    {
+        const QJsonObject entity = value.toObject();
+        const QString key = document.GetEntityKey(entity);
+        QTreeWidgetItem* itemOrNull = rows.value(key);
+        if (itemOrNull == nullptr)
+        {
+            continue;
+        }
+        const QString name = entity.value(QStringLiteral("name")).toString();
+        const QString label = document.GetEntityLabel(entity);
+        const QStringList tags = GetEntityProjectTags(document, entity);
+        const WorldEntityKind kind = GetWorldEntityKind(entity);
+        itemOrNull->setText(WORLD_ENTITY_NAME_COLUMN, name);
+        itemOrNull->setIcon(WORLD_ENTITY_NAME_COLUMN, GetEditorIcon(GetKindIcon(kind)));
+        itemOrNull->setData(WORLD_ENTITY_NAME_COLUMN, WORLD_ENTITY_KIND_ROLE, static_cast<foundation::int32>(kind));
+        itemOrNull->setData(WORLD_ENTITY_NAME_COLUMN,
+                            WORLD_ENTITY_SEARCH_ROLE,
+                            (QStringList{name, label, key} + tags).join(QLatin1Char('\n')));
+        const WorldEntityVisibility visibility =
+            GetWorldEntityVisibility(document, entity, mRenderableBinding, hiddenSceneKeys);
+        QString hiddenAncestorName;
+        // The nearest hidden ancestor is the one to show. A chain is at most every entity long.
+        QString ancestor =
+            visibility == WorldEntityVisibility::HiddenByParent ? document.GetHierarchyParent(entity) : QString();
+        for (qsizetype depth = 0; depth < entities.size() && ancestor.isEmpty() == false; ++depth)
+        {
+            const QJsonObject ancestorEntity = document.Entity(ancestor);
+            if (IsWorldSceneSlotMarkedHidden(ancestorEntity) == true)
+            {
+                hiddenAncestorName = ancestorEntity.value(QStringLiteral("name")).toString();
+                break;
+            }
+            ancestor = ReadWorldSceneSlot(ancestorEntity).value(QStringLiteral("parent")).toString();
+        }
+        ShowVisibility(*itemOrNull, visibility, hiddenAncestorName);
+        // The full name heads the tip, so a name the column elides can still be read in full.
+        QStringList tip;
+        if (name.isEmpty() == false)
+        {
+            tip.append(name);
+        }
+        const QString state = DescribeVisibility(visibility, hiddenAncestorName);
+        tip.append(state.isEmpty() == true ? GetKindName(kind) : GetKindName(kind) + QStringLiteral(" · ") + state);
+        if (label != name && label != key)
+        {
+            tip.append(label);
+        }
+        if (tags.isEmpty() == false)
+        {
+            tip.append(QStringLiteral("Tags: ") + tags.join(QStringLiteral(", ")));
+        }
+        tip.append(key);
+        tip.append(QStringLiteral("Double-click or press F to frame it in the viewport."));
+        itemOrNull->setToolTip(WORLD_ENTITY_NAME_COLUMN, tip.join(QLatin1Char('\n')));
+    }
+}
+
 void WorldEntitySearch::UpdateLabels(const WorldDocument& document)
 {
+    QHash<QString, QTreeWidgetItem*> rows;
     for (QTreeWidgetItemIterator iterator(&mEntities); *iterator != nullptr; ++iterator)
     {
         QTreeWidgetItem* item = *iterator;
@@ -790,9 +828,9 @@ void WorldEntitySearch::UpdateLabels(const WorldDocument& document)
         {
             continue;
         }
-        const QString key = item->data(0, Qt::UserRole).toString();
-        item->setText(0, document.Entity(key).value(QStringLiteral("name")).toString());
+        rows.insert(item->data(0, Qt::UserRole).toString(), item);
     }
+    describeRows(document, rows);
 }
 
 void WorldEntitySearch::RevealEntity(const QString& id)

@@ -155,6 +155,21 @@ uint64 FindFreeSourceId(const Array<rr::RenderGraphItem>& items) noexcept
     return candidate;
 }
 
+/// Copy the changed runs of a voxel mesh for the renderer. False without memory.
+bool TryCopyRuns(const Array<voxel::VoxelMeshRange>& source, Array<rr::RenderGraphMeshRange>& outRuns) noexcept
+{
+    outRuns.Clear();
+    if (outRuns.TryEnsureCapacity(source.GetSize()) == false)
+    {
+        return false;
+    }
+    for (const voxel::VoxelMeshRange& run : source)
+    {
+        outRuns.Add({ .First = run.First, .Count = run.Count, .Revision = run.Revision });
+    }
+    return true;
+}
+
 float64 ToSeconds(uint64 ticks) noexcept
 {
     return static_cast<float64>(ticks) / static_cast<float64>(time::NANOSECONDS_PER_SECOND);
@@ -325,6 +340,10 @@ bool PlayerVoxels::addPaletteItems(const PlayerVoxelGrid& source,
         }
         inoutScene.Items[item.Item].MeshToWorld = inoutGrid.CellToWorld;
     }
+    for (PaletteItem& item : inoutGrid.Items)
+    {
+        item.Identity = rr::MakeRenderGraphMeshIdentity();
+    }
     return true;
 }
 
@@ -341,10 +360,13 @@ bool PlayerVoxels::Open(BorrowedView<const PlayerVoxelGrid> grids, cooked_scene:
     }
     for (usize index = 0; index < mGrids.GetSize(); ++index)
     {
-        if (addPaletteItems(grids[index], *mGrids[index], inoutScene) == false)
+        Grid& grid = *mGrids[index];
+        if (addPaletteItems(grids[index], grid, inoutScene) == false ||
+            grid.Meshes.TryBuild(grid.Simulation.GetMeshes()) == false)
         {
             return false;
         }
+        bindMeshes(grid, inoutScene);
     }
     rr::RenderGraphMesh cube;
     cube.Geometry = GetCubeGeometry();
@@ -386,38 +408,38 @@ bool PlayerVoxels::AdvanceTick() noexcept
     return true;
 }
 
-bool PlayerVoxels::publishGeometry(Grid& inoutGrid, cooked_scene::CookedSceneInputs& inoutScene) noexcept
+void PlayerVoxels::bindMeshes(Grid& inoutGrid, cooked_scene::CookedSceneInputs& inoutScene) noexcept
 {
-    Array<voxel::VoxelMaterialMesh> meshes;
-    if (voxel::TryBuildVoxelMaterialMeshes(inoutGrid.Simulation.GetMeshes(), meshes) == false)
-    {
-        return false;
-    }
-    for (const PaletteItem& item : inoutGrid.Items)
+    const BorrowedView<const voxel::VoxelMaterialMesh> meshes = inoutGrid.Meshes.GetMeshes();
+    const BorrowedView<const voxel::VoxelMaterialMeshChanges> changes = inoutGrid.Meshes.GetChanges();
+    for (PaletteItem& item : inoutGrid.Items)
     {
         rr::RenderGraphMesh record;
         record.Geometry = GetCubeGeometry();
-        bool isDrawn = false;
-        for (const voxel::VoxelMaterialMesh& mesh : meshes)
+        for (usize index = 0; index < meshes.GetSize(); ++index)
         {
-            if (mesh.Material == item.Material)
+            const voxel::VoxelMaterialMesh& mesh = meshes[index];
+            if (mesh.Material != item.Material || mesh.Indices.IsEmpty() == true)
             {
-                record.Geometry.Positions = mesh.PositionGrid.GetData();
-                record.Geometry.VertexCount = mesh.PositionGrid.GetSize();
-                record.Geometry.Normals = mesh.NormalGrid.GetData();
-                record.Geometry.Texcoords = mesh.Uv.GetData();
-                record.Geometry.Indices = mesh.Indices.GetData();
-                record.Geometry.IndexCount = mesh.Indices.GetSize();
-                isDrawn = true;
-                break;
+                continue;
             }
+            record.Geometry.Positions = mesh.PositionGrid.GetData();
+            record.Geometry.VertexCount = mesh.PositionGrid.GetSize();
+            record.Geometry.Normals = mesh.NormalGrid.GetData();
+            record.Geometry.Texcoords = mesh.Uv.GetData();
+            record.Geometry.Indices = mesh.Indices.GetData();
+            record.Geometry.IndexCount = mesh.Indices.GetSize();
+            // Without memory for the runs, the renderer replaces the mesh whole.
+            const bool hasRuns = TryCopyRuns(changes[index].Corners, item.Corners) == true &&
+                                 TryCopyRuns(changes[index].Indices, item.Indices) == true;
+            record.Content.Identity = item.Identity;
+            record.Content.Revision = changes[index].Revision;
+            record.Content.BaseRevision = hasRuns == true ? changes[index].BaseRevision : changes[index].Revision;
+            record.Content.Vertices = item.Corners.AsView();
+            record.Content.Indices = item.Indices.AsView();
         }
         inoutScene.Meshes[item.Mesh] = record;
-        inoutScene.Items[item.Item].IsIntentionallyExcluded = isDrawn == false;
     }
-    // The records above point into these arrays, which keep their storage when they move.
-    inoutGrid.Meshes = Move(meshes);
-    return true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the time and place of an edit, then the edit.
@@ -460,6 +482,16 @@ PlayerVoxelEdit PlayerVoxels::TryEdit(uint64 tick,
         return result;
     }
 
+    // Staging changes no face, but it can move the storage the scene borrows, also when it fails.
+    const bool isDrawStaged = target.Meshes.TryStageUpdate(*target.Simulation.GetStagedMeshesOrNull());
+    bindMeshes(target, inoutScene);
+    if (isDrawStaged == false)
+    {
+        static_cast<void>(target.Simulation.DiscardEdit());
+        result.Edit.Status = VoxelSimulationStatus::AllocationFailed;
+        return result;
+    }
+
     // The player's colliders change first because they can still refuse; publishing a staged edit cannot.
     Array<uint32> groups;
     Array<StaticColliderInstance> instances;
@@ -481,6 +513,7 @@ PlayerVoxelEdit PlayerVoxels::TryEdit(uint64 tick,
     if (walkStatus != WalkingController::StartStatus::Ready)
     {
         static_cast<void>(target.Simulation.DiscardEdit());
+        target.Meshes.DiscardUpdate();
         result.Edit.Status = walkStatus == WalkingController::StartStatus::BodyObstructed
                                  ? VoxelSimulationStatus::Occupied
                                  : VoxelSimulationStatus::CollisionFailed;
@@ -489,12 +522,19 @@ PlayerVoxelEdit PlayerVoxels::TryEdit(uint64 tick,
     const VoxelSimulationStatus published = target.Simulation.PublishEdit();
     const uint64 collided = time::NowTicks();
     result.ColliderSeconds = ToSeconds(collided - start);
-    if (published != VoxelSimulationStatus::Success || publishGeometry(target, inoutScene) == false)
+    if (published != VoxelSimulationStatus::Success)
     {
+        target.Meshes.DiscardUpdate();
         // The player's surface has changed, so the World can no longer agree with itself.
         mHasFailed = true;
         result.Edit.Status = VoxelSimulationStatus::Faulted;
         return result;
+    }
+    target.Meshes.PublishUpdate();
+    bindMeshes(target, inoutScene);
+    for (const PaletteItem& item : target.Items)
+    {
+        inoutScene.Items[item.Item].IsIntentionallyExcluded = target.Meshes.FindMeshOrNull(item.Material) == nullptr;
     }
     result.DrawSeconds = ToSeconds(time::NowTicks() - collided);
     ++mRevision;

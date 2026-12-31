@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <QColor>
+#include <QHash>
 #include <QJsonObject>
 #include <QModelIndex>
 #include <QPersistentModelIndex>
@@ -34,7 +35,8 @@ inline constexpr foundation::int32 WORLD_ENTITY_NAME_COLUMN = 0;
 inline constexpr foundation::int32 WORLD_ENTITY_VISIBILITY_COLUMN = 1;
 /// Name column role holding the row's WorldEntityKind.
 inline constexpr foundation::int32 WORLD_ENTITY_KIND_ROLE = Qt::UserRole + 1;
-/// Name column role holding the text the search matches: the name, the label and the stable key.
+/// Name column role holding the text the search matches: the name, the label, the stable key and the IDs of the
+/// attached project tags, one per line.
 inline constexpr foundation::int32 WORLD_ENTITY_SEARCH_ROLE = Qt::UserRole + 2;
 /// Name column role holding the shared name prefix of an editor-only group row; empty on entity rows.
 inline constexpr foundation::int32 WORLD_ENTITY_GROUP_ROLE = Qt::UserRole + 3;
@@ -143,7 +145,8 @@ public:
                  const QStringList& selection,
                  const QString& current,
                  const QJsonObject& renderableBinding);
-    /// Update displayed names in place so applying inspector edits preserves focus.
+    /// Update names, tooltips and searched text in place so applying inspector edits preserves focus. The current
+    /// query is not applied again: a renamed row stays listed until the query or filter changes.
     void UpdateLabels(const WorldDocument& document);
     /// Reveal an entity requested by viewport picking or diagnostic navigation.
     void RevealEntity(const QString& id);
@@ -172,6 +175,8 @@ protected:
 
 private:
     void refresh();
+    /// Write what each row shows and is searched by. Rebuild and UpdateLabels share it, so they cannot disagree.
+    void describeRows(const WorldDocument& document, const QHash<QString, QTreeWidgetItem*>& rows);
     void deselectCollapsedRows();
     void groupByPrefix();
     void updateEmptyText(foundation::int32 totalCount, foundation::int32 matchCount, const QString& query);

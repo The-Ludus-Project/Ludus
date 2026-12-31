@@ -208,6 +208,22 @@ ComputeTransitionProgress(int64 nowNanoseconds, int64 startNanoseconds, int64 du
 }
 } // namespace
 
+float32 ScrollTransition::ComputeProgress(float32 offset) const noexcept
+{
+    if (IsFinite(offset) == false || IsFinite(StartOffset) == false || IsFinite(EndOffset) == false ||
+        EndOffset <= StartOffset || offset <= StartOffset)
+    {
+        return 0;
+    }
+    if (offset >= EndOffset)
+    {
+        return 1;
+    }
+    // Widen before subtraction so even opposite finite extremes have a finite span.
+    const float64 start = static_cast<float64>(StartOffset);
+    return static_cast<float32>((static_cast<float64>(offset) - start) / (static_cast<float64>(EndOffset) - start));
+}
+
 float64 ConvertWheelDeltaToCssPixels(float64 delta, WheelDeltaMode mode, float64 viewportHeightCss) noexcept
 {
     if (IsFinite(delta) == false)

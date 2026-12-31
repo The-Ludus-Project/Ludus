@@ -13,7 +13,7 @@ shared by the wiki and offline readers.
 - [S2 scripting slice](../../architecture/luau-s2.md)
 - [commands and limits](../guides/build-and-debug.md#s2-debug-and-program-replacement)
 - [S4](../../architecture/behavior-s4.md)
-- [S5](../../architecture/behavior-s5.md)
+- [S5 scripting tutorial · Open the door on the third press](../../architecture/behavior-s5.md#open-the-door-on-the-third-press)
 - [configuration workflow](../guides/configuration.md)
 - [configuration contract](../../architecture/engine-configuration.md)
 - [current capabilities](../getting-started/status.md)

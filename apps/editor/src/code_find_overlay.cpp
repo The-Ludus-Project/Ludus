@@ -11,10 +11,13 @@
 
 #include <QByteArray>
 #include <QCheckBox>
+#include <QEvent>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -24,6 +27,7 @@
 #include <QShortcut>
 #include <QShowEvent>
 #include <QSize>
+#include <QSizePolicy>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QVBoxLayout>
@@ -42,6 +46,23 @@ namespace
 using namespace foundation;
 
 constexpr int32 OVERLAY_MARGIN = design::SPACING_SMALL;
+
+// QLineEdit prefers more room while its clear button shows. Where the find row is the overlay's widest, that widened
+// the overlay and moved its controls with the first letter typed. This field prefers one width, with room for the
+// button.
+class FindField final : public QLineEdit
+{
+public:
+    using QLineEdit::QLineEdit;
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        constexpr int32 PREFERRED_CHARACTERS = 24;
+        QSize hint = QLineEdit::sizeHint();
+        hint.setWidth(PREFERRED_CHARACTERS * fontMetrics().horizontalAdvance(QLatin1Char('x')));
+        return hint;
+    }
+};
 
 [[nodiscard]] QList<int32> CollectMatchLines(const QString& text, const QList<int32>& matchStarts)
 {
@@ -111,7 +132,7 @@ constexpr int32 OVERLAY_MARGIN = design::SPACING_SMALL;
 
 CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* controllerOrNull, QWidget* parentOrNull)
     : QWidget(parentOrNull != nullptr ? parentOrNull : editor), mEditor(editor), mControllerOrNull(controllerOrNull),
-      mReplaceRow(new QWidget(this)), mFindText(new QLineEdit(this)), mReplacement(new QLineEdit(mReplaceRow)),
+      mReplaceRow(new QWidget(this)), mFindText(new FindField(this)), mReplacement(new QLineEdit(mReplaceRow)),
       mIsCaseSensitive(new QCheckBox(QStringLiteral("Match case"), this)),
       mIsRegex(new QCheckBox(QStringLiteral("Regex"), this)),
       mIsWholeWord(new QCheckBox(QStringLiteral("Whole word"), this)),
@@ -136,6 +157,12 @@ CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* con
     mFindText->setClearButtonEnabled(true);
     mStatus->setObjectName(QStringLiteral("codeEditorFindStatus"));
     mStatus->setAccessibleName(QStringLiteral("Search result"));
+    // Wrap the result within the overlay, and never let its length set the overlay's width.
+    mStatus->setWordWrap(true);
+    QSizePolicy statusPolicy = mStatus->sizePolicy();
+    statusPolicy.setHorizontalPolicy(QSizePolicy::Ignored);
+    mStatus->setSizePolicy(statusPolicy);
+    mStatus->hide();
     QPushButton* previous = new QPushButton(QStringLiteral("Previous"), this);
     previous->setObjectName(QStringLiteral("codeEditorFindPrevious"));
     QPushButton* next = new QPushButton(QStringLiteral("Next"), this);
@@ -159,13 +186,13 @@ CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* con
     findRow->addWidget(next);
     findRow->addWidget(close);
     rows->addLayout(findRow);
-    // Row 2: the matching options and the match-count status.
+    // Row 2: the matching options.
     QHBoxLayout* optionRow = new QHBoxLayout;
     optionRow->addWidget(mIsCaseSensitive);
     optionRow->addWidget(mIsWholeWord);
     optionRow->addWidget(mIsRegex);
     optionRow->addWidget(mIsInSelection);
-    optionRow->addWidget(mStatus, 1);
+    optionRow->addStretch(1);
     rows->addLayout(optionRow);
     // Row 3: the replacement field, preserve case and the replace buttons.
     QHBoxLayout* replacementRow = new QHBoxLayout(mReplaceRow);
@@ -182,6 +209,8 @@ CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* con
     replacementRow->addWidget(replace);
     replacementRow->addWidget(replaceAll);
     rows->addWidget(mReplaceRow);
+    // Last row: the result. Below every control, it moves none of them when it appears, changes or wraps.
+    rows->addWidget(mStatus);
 
     connect(mEditor, &CodeEditor::FindRequested, this, [this]() { Reveal(false); });
     connect(mEditor, &CodeEditor::ReplaceRequested, this, [this]() { Reveal(true); });
@@ -205,6 +234,8 @@ CodeFindOverlay::CodeFindOverlay(CodeEditor* editor, CodeDocumentController* con
         refreshMatchCount();
     });
 
+    // Stay inside the editor when its tab, split or window changes size.
+    mEditor->viewport()->installEventFilter(this);
     // Escape dismisses the overlay from any of its fields or buttons.
     QShortcut* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
@@ -228,8 +259,7 @@ void CodeFindOverlay::Reveal(bool shouldReplace)
     }
     show();
     raise();
-    resize(sizeHint());
-    resizeEvent(nullptr);
+    fitToViewport();
     refreshMatchCount();
     mFindText->setFocus();
     mFindText->selectAll();
@@ -245,11 +275,20 @@ void CodeFindOverlay::Dismiss()
 void CodeFindOverlay::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    resizeEvent(nullptr);
+    fitToViewport();
 }
 
 // (Escape is handled by a QShortcut with WidgetWithChildren context; see the
-// constructor. No event filter is installed.)
+// constructor.)
+
+bool CodeFindOverlay::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Resize && isVisible() == true)
+    {
+        fitToViewport();
+    }
+    return QWidget::eventFilter(watched, event);
+}
 
 void CodeFindOverlay::keyPressEvent(QKeyEvent* event)
 {
@@ -262,17 +301,30 @@ void CodeFindOverlay::keyPressEvent(QKeyEvent* event)
 
 void CodeFindOverlay::resizeEvent(QResizeEvent* event)
 {
-    if (event != nullptr)
-    {
-        QWidget::resizeEvent(event);
-    }
+    QWidget::resizeEvent(event);
+    fitToViewport();
+}
+
+void CodeFindOverlay::showStatus(const QString& text)
+{
+    mStatus->setText(text);
+    mStatus->setVisible(text.isEmpty() == false);
+    fitToViewport();
+}
+
+void CodeFindOverlay::fitToViewport()
+{
     // Anchor to the top-right of the editor's viewport, like an ordinary editor's
     // find widget, leaving the vertical scroll bar clear.
     QWidget* viewport = mEditor->viewport();
+    // Tell the overlay's own layout about a changed result now, not with the next layout event.
+    mStatus->parentWidget()->layout()->activate();
     const QSize wanted = sizeHint();
     const int32 width = qMin(wanted.width(), viewport->width() - 2 * OVERLAY_MARGIN);
     const QPoint topRight = viewport->mapTo(parentWidget(), QPoint(viewport->width() - OVERLAY_MARGIN, OVERLAY_MARGIN));
-    setGeometry(topRight.x() - width, topRight.y(), width, wanted.height());
+    // A visible result wraps, so the height follows from the width.
+    const int32 height = layout()->hasHeightForWidth() == true ? layout()->totalHeightForWidth(width) : wanted.height();
+    setGeometry(topRight.x() - width, topRight.y(), width, height);
 }
 
 QString CodeFindOverlay::decodedText() const
@@ -347,7 +399,7 @@ void CodeFindOverlay::refreshMatchCount()
     QString error;
     if (buildPattern(pattern, error) == false)
     {
-        mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        showStatus(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
         mEditor->SetFindMatchLines({});
         return;
     }
@@ -362,7 +414,7 @@ void CodeFindOverlay::refreshMatchCount()
     const QList<Match> matches = collectMatches(text, pattern, rangeStart, rangeEnd);
     if (matches.isEmpty() == true)
     {
-        mStatus->setText(QStringLiteral("No matches"));
+        showStatus(QStringLiteral("No matches"));
         mEditor->SetFindMatchLines({});
         return;
     }
@@ -387,12 +439,11 @@ void CodeFindOverlay::refreshMatchCount()
     }
     if (currentIndex >= 0)
     {
-        mStatus->setText(QStringLiteral("%1 of %2").arg(currentIndex + 1).arg(matches.size()));
+        showStatus(QStringLiteral("%1 of %2").arg(currentIndex + 1).arg(matches.size()));
     }
     else
     {
-        mStatus->setText(matches.size() == 1 ? QStringLiteral("1 match")
-                                             : QStringLiteral("%1 matches").arg(matches.size()));
+        showStatus(matches.size() == 1 ? QStringLiteral("1 match") : QStringLiteral("%1 matches").arg(matches.size()));
     }
 }
 
@@ -402,7 +453,7 @@ void CodeFindOverlay::findNext(bool shouldSearchBackward)
     QString error;
     if (buildPattern(pattern, error) == false)
     {
-        mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        showStatus(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
         mEditor->SetFindMatchLines({});
         return;
     }
@@ -417,7 +468,7 @@ void CodeFindOverlay::findNext(bool shouldSearchBackward)
     const QList<Match> matches = collectMatches(text, pattern, rangeStart, rangeEnd);
     if (matches.isEmpty() == true)
     {
-        mStatus->setText(QStringLiteral("No matches"));
+        showStatus(QStringLiteral("No matches"));
         mEditor->SetFindMatchLines({});
         return;
     }
@@ -462,7 +513,7 @@ void CodeFindOverlay::findNext(bool shouldSearchBackward)
     cursor.setPosition(match.End, QTextCursor::KeepAnchor);
     mEditor->RevealTextCursor(cursor);
     mEditor->ensureCursorVisible();
-    mStatus->setText(QStringLiteral("%1 of %2").arg(chosen + 1).arg(matches.size()));
+    showStatus(QStringLiteral("%1 of %2").arg(chosen + 1).arg(matches.size()));
 }
 
 QString CodeFindOverlay::replacementFor(const QRegularExpressionMatch& match, const QString& matchedText) const
@@ -512,7 +563,7 @@ void CodeFindOverlay::replaceOne()
     QString error;
     if (buildPattern(pattern, error) == false)
     {
-        mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        showStatus(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
         return;
     }
     // Replace the current selection only when it exactly matches an occurrence at
@@ -589,7 +640,7 @@ bool CodeFindOverlay::applyReplacements(const QList<Match>& matches, const QList
     }
     if (edits.isEmpty() == true)
     {
-        mStatus->setText(QStringLiteral("0 replacements"));
+        showStatus(QStringLiteral("0 replacements"));
         return true;
     }
     const CodeTextSelection beforeSelections[] = {mControllerOrNull->CaptureSelection()};
@@ -603,17 +654,17 @@ bool CodeFindOverlay::applyReplacements(const QList<Match>& matches, const QList
     const CodeEditStatus status = mControllerOrNull->ApplyEditSet(capture.Identity, set);
     if (status == CodeEditStatus::Capacity)
     {
-        mStatus->setText(QStringLiteral("Nothing was replaced: %1 replacements would make the file larger than its "
-                                        "size limit. Shorten the replacement or replace fewer matches.")
-                             .arg(edits.size()));
+        showStatus(QStringLiteral("Nothing was replaced: %1 replacements would make the file larger than its "
+                                  "size limit. Shorten the replacement or replace fewer matches.")
+                       .arg(edits.size()));
         return true;
     }
     if (status != CodeEditStatus::Ok)
     {
-        mStatus->setText(QStringLiteral("Nothing was replaced because the source changed. Run Replace All again."));
+        showStatus(QStringLiteral("Nothing was replaced because the source changed. Run Replace All again."));
         return true;
     }
-    mStatus->setText(QStringLiteral("%1 replacements").arg(edits.size()));
+    showStatus(QStringLiteral("%1 replacements").arg(edits.size()));
     return true;
 }
 
@@ -627,7 +678,7 @@ void CodeFindOverlay::replaceAll()
     QString error;
     if (buildPattern(pattern, error) == false)
     {
-        mStatus->setText(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
+        showStatus(error.isEmpty() == true ? QString{} : QStringLiteral("Invalid pattern: %1").arg(error));
         return;
     }
     const QString text = decodedText();
@@ -641,7 +692,7 @@ void CodeFindOverlay::replaceAll()
     const QList<Match> matches = collectMatches(text, pattern, rangeStart, rangeEnd);
     if (matches.isEmpty() == true)
     {
-        mStatus->setText(QStringLiteral("0 replacements"));
+        showStatus(QStringLiteral("0 replacements"));
         return;
     }
     // The common case (a literal find and replace, no regex, no preserve case)
@@ -678,8 +729,7 @@ void CodeFindOverlay::replaceAll()
         }
         if (replacements.size() != matches.size())
         {
-            mStatus->setText(
-                QStringLiteral("Nothing was replaced because the matches changed. Run Replace All again."));
+            showStatus(QStringLiteral("Nothing was replaced because the matches changed. Run Replace All again."));
             return;
         }
     }
@@ -700,7 +750,7 @@ void CodeFindOverlay::replaceAll()
         edit.insertText(replacements.at(index));
     }
     group.endEditBlock();
-    mStatus->setText(QStringLiteral("%1 replacements").arg(matches.size()));
+    showStatus(QStringLiteral("%1 replacements").arg(matches.size()));
 }
 
 void CodeFindOverlay::captureSelectionRange()

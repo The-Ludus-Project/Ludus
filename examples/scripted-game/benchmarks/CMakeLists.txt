@@ -42,12 +42,21 @@ foreach(target scripted_game_qualification scripted_game_allocations)
 endforeach()
 target_sources(scripted_game_allocations PRIVATE probe.cpp)
 target_compile_definitions(scripted_game_allocations PRIVATE LUDUS_S7_ALLOCATION_PROBE=1)
-add_test(NAME scripted_game_equivalence COMMAND scripted_game_qualification --verify)
-add_test(NAME scripted_game_allocations COMMAND scripted_game_allocations --measure)
-# The reviewed door fixture against the accepted two-interaction sequence,
-# through an isolated provider (docs/architecture/behavior-s7.md).
-add_test(NAME scripted_game_door_replay COMMAND scripted_game_qualification --replay-embedded 2)
-set_tests_properties(scripted_game_equivalence scripted_game_allocations scripted_game_door_replay PROPERTIES TIMEOUT 120)
+# Checkpoints test the selected sequence independently. The full S7 comparison
+# also requires the unedited handwritten and native two-press implementations.
+if(DEFINED SCRIPTED_GAME_DOOR_CHECKPOINT)
+    if(NOT SCRIPTED_GAME_DOOR_CHECKPOINT MATCHES "^[23]$")
+        message(FATAL_ERROR "Select a reviewed door checkpoint (2 or 3)")
+    endif()
+    set(door_threshold "${SCRIPTED_GAME_DOOR_CHECKPOINT}")
+else()
+    set(door_threshold 2)
+    add_test(NAME scripted_game_equivalence COMMAND scripted_game_qualification --verify)
+    add_test(NAME scripted_game_allocations COMMAND scripted_game_allocations --measure)
+    set_tests_properties(scripted_game_equivalence scripted_game_allocations PROPERTIES TIMEOUT 120)
+endif()
+add_test(NAME scripted_game_door_replay COMMAND scripted_game_qualification --replay-embedded "${door_threshold}")
+set_tests_properties(scripted_game_door_replay PROPERTIES TIMEOUT 120)
 
 # The acceptance player exercises exactly the sample's production source under
 # static dispatch; the packaged GameHost player independently proves startup.
@@ -60,7 +69,7 @@ target_link_libraries(scripted_game_release_verify PRIVATE Ludus::GameApi Ludus:
 qualification_policy(scripted_game_release_verify)
 # The threshold is test input: the S7 qualification repeats this check with the
 # edited three-interaction project from the extracted Release payload.
-add_test(NAME scripted_game_release_semantics COMMAND scripted_game_release_verify --threshold 2)
+add_test(NAME scripted_game_release_semantics COMMAND scripted_game_release_verify --threshold "${door_threshold}")
 set_tests_properties(scripted_game_release_semantics PROPERTIES TIMEOUT 60)
 install(TARGETS scripted_game_shipping scripted_game_release_verify RUNTIME DESTINATION bin COMPONENT GameRelease)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.txt" DESTINATION . COMPONENT GameRelease)

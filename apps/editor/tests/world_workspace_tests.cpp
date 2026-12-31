@@ -6,6 +6,7 @@
 #include "internal/controller.h"
 #include "internal/document_well.h"
 #include "internal/editor_identity.h"
+#include "internal/editor_style.h"
 #include "internal/error_list.h"
 #include "internal/inspector_section.h"
 #include "internal/level_workspace.h"
@@ -1024,7 +1025,7 @@ TEST_CASE("The World menu gathers New, Open and Import and runs their commands",
     CHECK(playOrNull->toolTip().contains(QStringLiteral("Starting World")) == true);
 }
 
-TEST_CASE("World viewport keeps its size while Cancel scene operation comes and goes", "[editor][world][layout]")
+TEST_CASE("World command row takes no extra height for the hidden Cancel scene operation", "[editor][world][layout]")
 {
     constexpr int HEIGHT = 640;
     QTemporaryDir dir;
@@ -1033,7 +1034,7 @@ TEST_CASE("World viewport keeps its size while Cancel scene operation comes and 
     WorldWorkspace view;
     view.setParent(&host);
     view.SetProject(dir.path(), 1);
-    REQUIRE(view.Open(path));
+    REQUIRE(view.Open(path) == true);
     ApplyWorkspaceStyle(&view);
     host.show();
     view.show();
@@ -1042,26 +1043,67 @@ TEST_CASE("World viewport keeps its size while Cancel scene operation comes and 
     QWidget* cancelOrNull = view.findChild<QWidget*>(QStringLiteral("worldCancelScene"));
     REQUIRE(cancelOrNull != nullptr);
     REQUIRE(cancelOrNull->isHidden() == true);
-    // Every scene operation shows the command and hides it again. Across widths where the row fits in one line, only
-    // with it, or never, the viewport keeps its size, so the World is not redrawn at a new size around each edit.
-    for (int width = 1400; width >= 400; width -= 40)
+    QWidget* headerOrNull = view.findChild<QWidget*>(QStringLiteral("worldHeader"));
+    REQUIRE(headerOrNull != nullptr);
+    QWidget* splitterOrNull = view.findChild<QWidget*>(QStringLiteral("worldSplitter"));
+    REQUIRE(splitterOrNull != nullptr);
+    for (const char* name : {"worldPlay", "worldPlayMode", "worldImportReportToggle"})
     {
-        INFO("window width " << width);
+        QWidget* commandOrNull = view.findChild<QWidget*>(QString::fromLatin1(name));
+        REQUIRE(commandOrNull != nullptr);
+        commandOrNull->show();
+    }
+    const auto arrange = [&host, &view](int width) {
         host.resize(width, HEIGHT);
         view.setGeometry(0, 0, width, HEIGHT);
-        cancelOrNull->hide();
         QApplication::processEvents();
-        const QSize idle = viewportOrNull->size();
-        cancelOrNull->show();
+        view.setGeometry(0, 0, width, HEIGHT);
         QApplication::processEvents();
-        CHECK(viewportOrNull->size() == idle);
-        const QRect cancel(cancelOrNull->mapTo(&view, QPoint(0, 0)), cancelOrNull->size());
-        CHECK(cancel.right() <= view.width());
-        CHECK(cancel.bottom() < viewportOrNull->mapTo(&view, QPoint(0, 0)).y());
-        cancelOrNull->hide();
-        QApplication::processEvents();
-        CHECK(viewportOrNull->size() == idle);
+    };
+
+    const QPalette original = QApplication::palette();
+    for (const bool isDark : {true, false})
+    {
+        QApplication::setPalette(MakeEditorPalette(original, isDark, false));
+        for (int width = 1400; width >= 400; width -= 40)
+        {
+            INFO((isDark == true ? "dark" : "light") << ", window width " << width);
+            cancelOrNull->hide();
+            arrange(width);
+
+            // The idle header ends right below its lowest visible control: no empty row is kept for a hidden one.
+            ludus::foundation::int32 lastBottom = 0;
+            for (const QWidget* child : headerOrNull->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+            {
+                if (child->isHidden() == false && child->height() > 0 && child->isWindow() == false)
+                {
+                    lastBottom = std::max(lastBottom, child->geometry().bottom() + 1);
+                }
+            }
+            const ludus::foundation::int32 idleHeight = headerOrNull->height();
+            CHECK(idleHeight - lastBottom <= design::SPACING_SMALL);
+            CHECK(splitterOrNull->geometry().top() - headerOrNull->geometry().bottom() - 1 <= design::SPACING_LARGE);
+            cancelOrNull->show();
+            arrange(width);
+            // While a scene operation runs the command is still reachable above the viewport.
+            CHECK(cancelOrNull->isVisible() == true);
+            const QRect cancel(cancelOrNull->mapTo(&view, QPoint(0, 0)), cancelOrNull->size());
+            CHECK(cancel.left() >= 0);
+            CHECK(cancel.right() <= view.width());
+            CHECK(cancel.bottom() < viewportOrNull->mapTo(&view, QPoint(0, 0)).y());
+            cancelOrNull->hide();
+            arrange(width);
+            CHECK(headerOrNull->height() == idleHeight);
+        }
+        const QWidget* pathOrNull = view.findChild<QWidget*>(QStringLiteral("worldPath"));
+        const QWidget* lastOrNull = view.findChild<QWidget*>(QStringLiteral("worldImportReportToggle"));
+        REQUIRE(pathOrNull != nullptr);
+        REQUIRE(lastOrNull != nullptr);
+        // A medium width fits the visible commands on one row even though the hidden Cancel command would not fit.
+        arrange(900);
+        CHECK(lastOrNull->geometry().top() <= pathOrNull->geometry().bottom());
     }
+    QApplication::setPalette(original);
 }
 
 TEST_CASE("World failed replacement keeps pending fields and a cancelled close preserves work", "[editor][world]")
@@ -6458,6 +6500,9 @@ TEST_CASE("Flicker bake conversion is cancellable, undoable and survives reopeni
         reopenedWeighted.findChild<QSpinBox*>(QStringLiteral("worldLightFlicker/intensity/1/intensityPercent"));
     REQUIRE(flashOrNull != nullptr);
     REQUIRE(cutoutIntensityOrNull != nullptr);
+    // The light's new identity seeds its pattern, and about one light in forty flashes too often at the default 5%.
+    cutoutOrNull->setValue(0);
+    CHECK(remainingOrNull->text() == QStringLiteral("100% remaining at full brightness"));
     CHECK(flashOrNull->isHidden() == true);
     // Half of the ten draws a second cut out, so the light passes three flashes within the first minute.
     cutoutOrNull->setValue(50);
@@ -10959,6 +11004,46 @@ TEST_CASE("World entity search keeps group commands scoped to visible matches", 
     CHECK(search->isEnabled() == false);
     workspace.findChild<QPushButton*>(QStringLiteral("worldReset"))->click();
     CHECK(search->isEnabled() == true);
+}
+
+TEST_CASE("World entity search follows a rename", "[editor][world][search]")
+{
+    QTemporaryDir directory;
+    const QString path = Fixture(directory);
+    WorldWorkspace workspace;
+    workspace.SetProject(directory.path(), 1);
+    REQUIRE(workspace.Open(path) == true);
+    QTreeWidget* entitiesOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("worldEntities"));
+    QLineEdit* searchOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldEntitySearch"));
+    REQUIRE(entitiesOrNull != nullptr);
+    REQUIRE(searchOrNull != nullptr);
+    REQUIRE(entitiesOrNull->topLevelItemCount() > 1);
+    QTreeWidgetItem* rowOrNull = entitiesOrNull->topLevelItem(0);
+    const QString oldName = QStringLiteral("Quarry lantern");
+    const QString newName = QStringLiteral("Harbour beacon");
+    // The inspector and its name field exist once an entity is selected.
+    entitiesOrNull->setCurrentItem(rowOrNull, 0, QItemSelectionModel::ClearAndSelect);
+    QLineEdit* nameOrNull = workspace.findChild<QLineEdit*>(QStringLiteral("worldEntityName"));
+    REQUIRE(nameOrNull != nullptr);
+    Type(nameOrNull, oldName);
+    REQUIRE(workspace.Apply() == true);
+    searchOrNull->setText(oldName);
+    REQUIRE(rowOrNull->isHidden() == false);
+
+    Type(nameOrNull, newName);
+    REQUIRE(workspace.Apply() == true);
+    CHECK(rowOrNull->text(0) == newName);
+    CHECK(rowOrNull->toolTip(0).contains(newName) == true);
+    CHECK(rowOrNull->toolTip(0).contains(oldName) == false);
+    // The renamed row stays listed and selected until the query changes, so its inspector stays open.
+    CHECK(rowOrNull->isHidden() == false);
+    CHECK(rowOrNull->isSelected() == true);
+
+    searchOrNull->setText(newName);
+    CHECK(rowOrNull->isHidden() == false);
+    CHECK(rowOrNull->isSelected() == true);
+    searchOrNull->setText(oldName);
+    CHECK(rowOrNull->isHidden() == true);
 }
 
 TEST_CASE("World hierarchy shows imported descendants and reveals them for selection", "[editor][world][hierarchy]")

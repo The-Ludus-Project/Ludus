@@ -1,6 +1,7 @@
 #include "internal/viewport_debug_panel.h"
 
 #include "internal/cpu_graph_run.h"
+#include "internal/graph_execution_panel.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_graph_result_reader.h"
 #include "internal/render_preview.h"
@@ -10,6 +11,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -37,6 +39,11 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
     mPause = addCommand(QStringLiteral("Pause"), QStringLiteral("viewportPauseGraph"));
     mStep = addCommand(QStringLiteral("Step"), QStringLiteral("viewportStepGraph"));
     mCpuStep = addCommand(QStringLiteral("Step on CPU…"), QStringLiteral("viewportStepCpu"));
+    mExecution = addCommand(QStringLiteral("Execution"), QStringLiteral("viewportExecution"));
+    mExecution->setCheckable(true);
+    mControls = new GraphExecutionPanel(mWorkspace, *this);
+    mControls->hide();
+    layout->addWidget(mControls);
     mCancel = addCommand(QStringLiteral("Cancel CPU step"), QStringLiteral("viewportCancelCpu"));
     mCpu = new CpuGraphRun(this);
     mResume = addCommand(QStringLiteral("Resume"), QStringLiteral("viewportResumeGraph"));
@@ -73,7 +80,20 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
         }
         reveal();
     });
-    connect(mCpuStep, &QAction::triggered, this, [this]() {
+    connect(mExecution, &QAction::toggled, this, [this, pause](bool isOpen) {
+        mControls->setVisible(isOpen);
+        if (isOpen == true)
+        {
+            if (mWorkspace.GetCaptureExecution().isEmpty() == true)
+            {
+                mWorkspace.SetCaptureExecution({{QStringLiteral("placement"), QStringLiteral("single")},
+                                                {QStringLiteral("schedule"), QStringLiteral("serial")},
+                                                {QStringLiteral("allowed"), QJsonArray{QStringLiteral("cpu")}}});
+            }
+            pause();
+        }
+    });
+    const auto run = [this](bool shouldValidateOnly) {
         RenderPreview* sourceOrNull = mWorkspace.GetPreviewSourceOrNull();
         mProblem.clear();
         if (sourceOrNull == nullptr)
@@ -82,11 +102,18 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
         }
         else
         {
-            static_cast<void>(
-                mCpu->Start(*this, mWorkspace, *sourceOrNull, sourceOrNull->GetDrawableSize(), true, mProblem));
+            static_cast<void>(mCpu->Start(*this,
+                                          mWorkspace,
+                                          *sourceOrNull,
+                                          sourceOrNull->GetDrawableSize(),
+                                          true,
+                                          mProblem,
+                                          shouldValidateOnly));
         }
         reveal();
-    });
+    };
+    connect(mCpuStep, &QAction::triggered, this, [run]() { run(false); });
+    connect(mControls, &GraphExecutionPanel::ValidateRequested, this, [run]() { run(true); });
     connect(mCancel, &QAction::triggered, mCpu, &CpuGraphRun::Cancel);
     connect(mCpu, &CpuGraphRun::Progress, this, [this](const QString& text) {
         mProblem = text;
@@ -94,7 +121,11 @@ ViewportDebugPanel::ViewportDebugPanel(RendererWorkspace& inoutWorkspace, Render
     });
     connect(mCpu, &CpuGraphRun::Finished, this, [this](const CpuGraphImage& image, const QString& error) {
         mProblem = error;
-        if (error.isEmpty() == true)
+        if (error.isEmpty() == true && image.Image.isNull() == true)
+        {
+            mProblem = QStringLiteral("Placement validated. No frame submitted.");
+        }
+        else if (error.isEmpty() == true)
         {
             mPreview.PresentCpuStep(image, mCpu->GetOrigin(), mCpu->GetView());
         }
@@ -120,7 +151,7 @@ void ViewportDebugPanel::AddActions(QMenu& inoutMenu)
     QMenu* debug = inoutMenu.addMenu(QStringLiteral("World Graph"));
     debug->setObjectName(QStringLiteral("viewportDebugMenu"));
     debug->menuAction()->setToolTip(QStringLiteral("Pause the World graph, step one frame or read raw pixels."));
-    debug->addActions({mPause, mStep, mCpuStep, mCancel, mResume, mInspect});
+    debug->addActions({mPause, mStep, mCpuStep, mExecution, mCancel, mResume, mInspect});
 }
 void ViewportDebugPanel::InspectPixel(QPointF position)
 {
@@ -141,6 +172,8 @@ void ViewportDebugPanel::refresh()
     const bool canStep = isPaused == true && mPreview.IsStepping() == false && mCpu->IsBusy() == false;
     mStep->setEnabled(canStep);
     mCpuStep->setEnabled(canStep);
+    mControls->SetRunning(canStep == false);
+    mExecution->setEnabled(mCpu->IsBusy() == false);
     mCancel->setVisible(mCpu->IsBusy());
     mResume->setEnabled(isPaused);
     if (isPaused == false)

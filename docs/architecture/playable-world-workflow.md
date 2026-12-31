@@ -43,6 +43,12 @@ These are design hypotheses. Observe real creators doing their work before
 treating the labels or task order as settled. One person may occupy several roles
 in a small team.
 
+On 2026-12-30 the maintainer chose people who develop and test rendering methods
+as the first audience for Ludus. When two rows need different things, start with
+the renderer developer. The choice sets an order. It is not evidence that they
+want Ludus; the trial in
+[#4743](https://github.com/The-Ludus-Project/Ludus/issues/4743) asks them.
+
 | Persona | What they are trying to finish | Workflow |
 | --- | --- | --- |
 | Scene artist or renderer developer | Feel scale and shadow motion, then share a walkthrough for feedback | Open or import Sponza → Play → confirm the spawn → walk → test a 60-second day → use the same named lighting setup in a standalone build. |
@@ -1916,7 +1922,7 @@ World order, `minimum` and `maximum` are inclusive cells, and lengths are in met
 A box starts at rest unless the step adds a `velocity` in metres per second.
 `editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
 with each edit's status, revision, rebuilt chunks and times, and the final position
-of every box. A refused edit, such as one that would fill the player's cells, is
+of every box. `rendererMilliseconds` is the renderer's scene update after the edit. A refused edit, such as one that would fill the player's cells, is
 recorded there and does not end the walk.
 
 Add `--raster-trial <empty directory>` after the walk arguments to time the view where

@@ -426,6 +426,19 @@ RasterStatus ComputeEncode(const internal::ComputePacket& packet) noexcept
     return RasterStatus::Ready;
 }
 void ComputeBufferBarrier(usize, GraphAccessMode) noexcept {}
+// The queue orders the writes before every later submission.
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    for (const BufferWrite& write : writes)
+    {
+        wgpuQueueWriteBuffer(GetWebGpu().Queue,
+                             GetRasterWebGpu().Buffers[slot],
+                             write.Offset,
+                             write.Bytes.GetDataOrNull(),
+                             write.Bytes.GetSize());
+    }
+    return RasterStatus::Ready;
+}
 RasterStatus RasterCreateBuffer(usize slot,
                                 const BufferDescription& info,
                                 ludus::foundation::BorrowedView<const uint8> bytes,

@@ -208,7 +208,8 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_player_fluid_surface_tests PROPERTIES LABELS "unit;world;fluid" TIMEOUT 30)
 
     add_executable(ludus_player_voxels_tests tests/player_voxels_tests.cpp)
-    target_include_directories(ludus_player_voxels_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
+    target_include_directories(ludus_player_voxels_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/sdk_consumer"
+        "${PROJECT_SOURCE_DIR}/tests/support")
     target_link_libraries(ludus_player_voxels_tests PRIVATE ludus_player_walk_trial ludus_player_simulation
         Ludus::Content Ludus::GameplayPlayableWorld Ludus::GraphicsRenderer Catch2::Catch2WithMain)
     ludus_apply_project_defaults(ludus_player_voxels_tests)

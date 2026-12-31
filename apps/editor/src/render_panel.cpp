@@ -551,7 +551,8 @@ bool RenderPanel::Refresh(bool launch)
                              launch,
                              this,
                              Preview_.Scene().TerrainMaterials,
-                             Preview_.Scene().Foliage);
+                             Preview_.Scene().Foliage,
+                             Preview_.Scene().Humans);
     UpdateTintAction();
     Stop_->setEnabled(true);
     connect(Job_, &RenderLoadJob::Finished, this, [this]() {

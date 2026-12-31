@@ -225,10 +225,11 @@ An executor running the same shader cannot replace the independent CPU reference
 
 [Multi-device roadmap #4179](https://github.com/The-Ludus-Project/Ludus/issues/4179)
 builds on the [single CPU configuration](https://github.com/The-Ludus-Project/Ludus/issues/4175).
-The SDK can report eligible executors, preflight explicit placement and track
-versioned copies and execute a serial frame across independent owners.
-Concurrent submission and automatic placement remain proposed. Existing
-single-device entry points still select one executor. The graph, configuration, settings and shader sources stay unchanged.
+The SDK reports eligible executors, preflights explicit or automatic placement,
+tracks versioned copies and executes serial or concurrent frames across
+independent owners. Existing single-device entry
+points still select one executor. The graph, configuration, settings and
+shader sources stay unchanged.
 
 ### Inspect eligible executors
 
@@ -380,9 +381,10 @@ Inspect `GetReport` for the rejected or blocked copy and the RHI result.
 `LogicalBytes` counts delivered payload once per destination.
 `StagedBytes` counts accepted device requests including both legs of a
 GPU copy and native texture row alignment. A cancellation preserves these
-counters. Call `Cancel` before tearing down devices, discard unpublished
-storage and drain submitted work before reuse. Start a fresh frame after
-loss or cancellation.
+counters. On failure or cancellation, call `Drain` until it returns true
+before reusing storage. Another route may still be running. Use `Cancel`
+to drop the tickets when abandoning the storage before teardown. Start a
+fresh frame after loss or cancellation.
 
 ### Run a serial frame
 
@@ -442,6 +444,203 @@ resolve accumulates binary64 increments of 2⁻⁴⁰ or 2⁻³⁹, and a GPU
 dispatch packs the resolved low bits into RGBA8 for CPU export. The test
 compares every raw history and image byte with the CPU-only run, including
 the second accumulated frame, a reset and a resize.
+
+### Overlap independent passes
+
+Set `GraphScheduleRequest::CanOverlap` before planning. Keep the same
+placement, programs and frame inputs as the serial control. The planner
+reserves simultaneous storage and checks aliases against dependency paths.
+Changing the flag on an existing schedule invalidates that proof.
+
+Call the same `GraphFrameRunner` methods on the device owner thread.
+Each poll collects active passes, advances transfers, then scans the
+stable plan order for ready work. There is one active pass slot per
+executor. A pass needs every predecessor and its exact local versions.
+A delayed upload holds back its readers while unrelated branches can
+proceed. A join reads slots in authored use order regardless of which
+branch finished first. Present also waits for every other pass to finish,
+even when it has no data edge from an independent branch.
+
+The runner starts a reusable Foundation worker on first admission of a
+concurrent host kernel. `WorkerUnavailable` means no work was submitted.
+Choose a native host with a worker or explicitly plan a serial run. The
+kernel must finish without calling the runner, touching an RHI session,
+or waiting for another pass. Give it immutable inputs and private writable
+state. GPU encoding and completion polling stay on the owner thread.
+Cancellation stops dispatch. Keep the context and all backing alive
+through `Draining`, including while a running host kernel returns.
+
+Read `GetIntervals()` by original pass index and `GetReport().PeakInFlight`
+to inspect progress. Worker intervals bound callback execution. Queue
+intervals include submission overhead, scheduling and observation latency.
+Overlapping queue intervals establish concurrent requests only.
+
+`ludus_graph_fork_device_tests` checks four frames of history against
+serial execution with identical assignments. One case also runs a CPU-only
+control. The second binds two independent GPU owners, which may share a
+physical adapter. For a separate timing experiment run
+`ludus_graph_transfer_device_tests "[.graph-fork-timing]" -s` on a host
+with GPU timing enabled. The test requires a positive RHI frame sample
+with both submission and observed retirement inside the independent host
+kernel's interval. This establishes GPU execution during that invocation
+without comparing clock origins. It does not measure simultaneous busy
+cycles, prove a speedup or qualify two physical GPUs.
+
+### Choose and replay a placement
+
+Include `<ludus/graphics/renderer/graph_placement.hpp>` to opt in. Supply the
+same topology, eligibility inventory, limits, inputs and hard pins as for
+explicit planning. The search ignores `DefaultOwner`. Keep `CanOverlap` fixed
+when comparing layouts. Only admit owners for which you can bind the selected
+programs and storage.
+
+```cpp
+GraphPlacementCosts costs{};
+costs.Identity = result.Identity;
+costs.Passes = observations; // One GraphPassCosts row per original pass.
+costs.Links[host][gpu] = upload;
+costs.Links[gpu][host] = readback;
+GraphPlacementReport report;
+GraphSchedule schedule;
+if (PlanAutomaticGraphSchedule(topology, result, request, costs, schedule, report) == false)
+{
+    return GetGraphPlanRepair(report.Failure.Error);
+}
+const GraphPlacementTrial& choice = report.Trials[report.Selected];
+```
+
+Use measurements for the same graph digest, workload, owner order and
+sessions. Each pass row uses the executor ordinal as its column. For an
+[identified GPU scope](graphics-debugging.md#scope-placement-and-pairing),
+match the capture, plan, frame, generation and qualified pass first. For one
+physical operation use `GetGraphPassCost(sample, scopeIdentity)`. Leave
+unavailable observations missing. Never split a merged duration among
+members. Host callback intervals measure execution. Mark GPU queue envelopes
+and between-kernel transfer gaps as estimates because they include polling.
+
+For each directed link provide a sample size in padded bytes and its time in
+nanoseconds. The model scales that duration to each replica, rounds up to
+whole nanoseconds and adds fixed latency and synchronization once. For GPU
+pairs include both staged legs. Count any given overhead once. Supply
+`QueueDelays` for initial owner backlogs. With no profile, pass an empty
+`GraphPlacementCosts` and inspect `Missing` before relying on the selection.
+
+The search intersects eligibility and pins across named groups and users of
+owner-local storage. It prefers each owner in turn, then tries the fastest
+groups, a spread across owners and stable permutations, up to 64 distinct
+assignments. Every feasible single-owner control is included. Inspect
+`SingleOwner`, the per-pass `Owners` and each trial's `Failure`. A truncated
+search can miss a cheaper or feasible combination. If no trial succeeds,
+check the rejection details, adjust the limits or pin a known layout and
+preflight again. Failure preserves the previous schedule.
+
+For concurrent execution the model advances one queue per owner in stable
+topological order. Dependencies and queues gate start times. A transfer
+reserves both endpoints at its first consumer and subsequent readers reuse
+that copy. Serial execution also waits for the previous pass. The model
+prefers fewer missing terms, then earlier completion, smaller summed owner
+and staging peaks, fewer transferred bytes and finally the first trial.
+Shared heaps remain hard admission limits. `Estimated` counts approximate
+terms. `CriticalPath` excludes missing durations and unmodeled host work.
+Compare the prediction with observations using
+`ludus_graph_transfer_device_tests "[graph-placement]" -s`. The test reports
+the selected estimate, observed kernel span and total wall time separately.
+Timing varies with load and polling. No speedup is assumed.
+
+After the frame retires, call
+`ReplayGraphSchedule(topology, result, nextRequest, schedule, failure)`
+with current imports and budgets. It rebuilds the fixed owners and checks
+the order before replacing the schedule. A stale session or incompatible
+pin requires a new selection. Replan explicitly between frames, then
+rebind programs and copies for the accepted schedule.
+
+### Control and inspect execution
+
+Use `<ludus/graphics/renderer/graph_execution.hpp>` to inspect the same
+request that drives a frame. Select the live CPU and GPU sessions in
+`Allowed`, supply the frame, limits and pins in `Schedule`, and opt in to
+`GraphPlacement::Automatic` with `Costs` when desired. The default
+`GraphPlacement::Single` requires exactly one executor. An explicit
+request uses the default owner for unpinned passes. All three modes check
+the same admitted stages and versions before any submission.
+
+```cpp
+GraphExecutionRequest controls;
+controls.Placement = GraphPlacement::Explicit;
+controls.Allowed = allowed;
+controls.Schedule = request;
+controls.Schedule.CanOverlap = true;
+GraphPlacementReport decisions;
+GraphSchedule admitted;
+if (PlanGraphExecution(plan, topology, controls, admitted, decisions) == false)
+{
+    return GetGraphPlanRepair(decisions.Failure.Error);
+}
+```
+
+Stop here for validation, or bind the accepted schedule to
+`GraphFrameRunner`. Call `WriteGraphExecution` with the topology, controls,
+schedule, report, a writable byte view and an output length. Its JSON
+lists targets in executor order, the configuration and plan identity,
+ordered pass indices, hard assignments, direct waits, resident versions,
+incoming copy sources, logical and allocated bytes, and staging charges.
+The automatic report counts missing and estimated costs. A zero estimate
+with missing observations makes no timing prediction.
+
+For an exact replay, pin each exported pass to its owner, use explicit
+placement and set `Expected` to the exported digest. Reopen the required
+devices and supply matching inputs. The digest checks driver and adapter
+identity, limits, frame revisions, placement, overlap and resource layout.
+To advance an animation with new frame revisions use
+`ReplayGraphSchedule` instead.
+
+#### Run a trusted offscreen capture
+
+The installed host capture and [World inspector](../development/editor-workspace.md#pause-the-world-graph-and-inspect-a-pixel)
+use this planner through `GraphCapturePlacement`. Their native package
+supplies host raster and scene kernels. A GPU can own an offscreen Export
+of a supported image. The capture uploads the final bytes once per GPU
+replica and reads the assigned buffer back in bounded slices for the file
+or inspector. Concurrent mode permits independent device exports to
+progress together after host rendering. A host-only run opens no GPU
+session. For device shading, bind the admitted GPU programs and host
+callbacks directly through the SDK frame runner.
+
+Start with a trusted offscreen `secondary-ray-starter` and write this
+request to `controls.json` outside the asset tree.
+
+```json
+{
+  "placement": "explicit",
+  "allowed": ["cpu", "gpu:0"],
+  "schedule": "concurrent",
+  "default": "cpu",
+  "pins": [{"pass": "Main/output", "executor": "gpu:0"}]
+}
+```
+
+List `cpu` first and each desired RHI adapter catalog index once. Select
+`serial` to service one owner at a time. Choose `automatic` to search
+without relaxing pins. Use `group` in place of `pass` for a co-located
+group. For CPU only, keep just `cpu`, remove GPU pins and select `single`.
+The original `--executor cpu` path remains available without planning.
+
+```sh
+ludus render-graph run starter/main.lushader.json inspection \
+  --execution controls.json --validate-only --width 192 --height 128 \
+  --sdk "$SDK" --compiler "$SLANGC" --trust-source
+ludus render-graph run starter/main.lushader.json capture \
+  --execution inspection/execution.json --width 192 --height 128 \
+  --sdk "$SDK" --compiler "$SLANGC" --trust-source
+```
+
+Validation builds and authenticates the reviewed source in a private tree.
+It writes only `execution.json` and exits before loading stage libraries
+or submitting a frame. The second command freezes all assignments from
+that file. It publishes the report and raw frames together on success.
+A missing adapter or a changed digest rejects replay. Reconnect the
+original device or edit the external request and validate a new plan.
+A replay file never authorizes native code.
 
 ### Keep the first CPU delivery small
 
@@ -551,6 +750,86 @@ exercise scheduling without establishing hardware coverage.
 
 This milestone distributes whole passes and co-located groups. Splitting one
 dispatch, alternating frames and linked-adapter APIs remain separate decisions.
+
+#### Reproduce the optical comparison
+
+Build `ludus_graph_transfer_device_tests` and `ludus_render_graph_cpu_parity_tests`
+in the native test preset. From its build directory, run
+
+```sh
+ctest -V -R '^ludus_(graph_(transfer_device|frame_device|fork_device|qualification)_tests|render_graph_cpu_parity_(host|starter))$'
+modules/graphics/renderer/ludus_graph_transfer_device_tests "[graph-qualification]" --reporter compact -s
+```
+
+The second command prints device identities, feature flags, transfer
+and storage counters and nanosecond intervals. Use the executable in the
+configuration directory on multi-configuration builds. The test uses the
+default device first. For a second owner it prefers a different integrated
+or discrete adapter with the backend baseline. Check both actual identities
+and kinds. Only `GraphAdapterRelation::Distinct` establishes a physical pair.
+Two sessions sharing the Apple M5 exercise host staging on one adapter.
+
+The fixture places 64 receivers 1/4096 m apart, 64 m from two coherent
+apertures at ±1/256 m. The wavelength is 550 nm. Each ray computes the squared transverse offset in integer
+spacing units. The join takes the difference of binary64 path lengths
+and computes the normalized interference power. The independent check
+divides the difference of squared lengths by the sum of lengths to avoid
+cancellation. The absolute power bound is 10⁻⁶. Narrowing the paths to
+binary32 must introduce an error greater than 0.5 somewhere in the row.
+
+| Pass | CPU control | One GPU owner | Two GPU owners |
+| --- | --- | --- | --- |
+| Place apertures and trace the left ray | CPU | A | A |
+| Trace the right ray | CPU | CPU | B |
+| Combine paths and accumulate history | CPU | CPU | CPU |
+| Encode grayscale | CPU | A | A |
+| Export RGBA8 | CPU | CPU | CPU |
+
+With one GPU owner, read back the right aperture, left ray and final
+image and upload the intensity. With two, stage the right aperture from
+A to B through the host, read back both rays and the final image and
+upload the intensity to A. Each row is 256 bytes. The A-to-B route counts
+once in logical bytes and twice in staged bytes. The CPU control has no
+transfers. A GPU pin for the join must fail preflight. Metal lacks shader
+binary64 and this fixture supplies only a host artifact for that pass.
+
+Replay each placement before execution. Require identical ray terms,
+power, binary64 history and final bytes on four frames, then cancel a
+fifth attempt and verify that frame four remains published. For GPU
+placements cancellation starts after the first submission. The CPU control
+cancels before dispatch. These rows have no raster edge exceptions.
+
+For the unchanged starter, use the [single-device raster bounds](../modules/graphics/render-graph-cpu.md#bounds-and-edge-rules)
+and the [offscreen capture](#run-a-trusted-offscreen-capture) above.
+Run two frames at 192 × 128 with `--executor cpu`, serial and concurrent
+output placement and a replay of the concurrent report. Compare all three
+`.raw` files in each frame byte for byte. When a second adapter is present,
+add its catalog index to `allowed` and pin `Main/visibilityOutput` there.
+This capture exercises export placement. The optical fixture runs the
+compute passes on the assigned devices.
+
+Measure from `Begin` through commit with programs and backing prepared.
+Divide committed frames by their total duration for throughput. The
+reported critical path sums the aperture, diffraction and image intervals
+with both rays in serial mode or the longer ray in concurrent mode.
+Transfers, dispatch gaps and publication contribute to wall time.
+The intersection of the ray intervals measures host-observed overlap.
+Use the [separate timing experiment](#overlap-independent-passes) to verify device
+execution during host work. Per-owner budget peaks include staging charges.
+The RHI reports storage-epoch high-water marks for host metadata and
+logical resources. Neither figure measures physical VRAM.
+
+On one [physical Apple M5](https://github.com/The-Ludus-Project/Ludus/issues/4188#issuecomment-8235653044),
+the largest absolute power error was 3.11443 × 10⁻⁸ across all
+placements. The binary32 control missed by 0.9985. CPU-only execution
+was fastest on this small row. In 15 warm frames the one-GPU concurrent
+schedule had two overlapping ray intervals, at most 1.083 µs. Two
+sessions on the same adapter had none. The shared host showed substantial
+scheduling delays. Use the linked per-pass and end-to-end measurements
+to check accounting. A throughput claim for a full diffraction workload
+requires running that workload on the intended devices. The
+[coverage ledger](../development/gpu-coverage-ledger.md#ledger) tracks
+the remaining physical pairs.
 
 ## Owners and representations
 

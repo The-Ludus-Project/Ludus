@@ -392,6 +392,7 @@ private:
     WorldDocument WorldSnapshot_;
     TerrainMaterialCache mPreviousMaterials;
     WorldFoliageCache mPreviousFoliage;
+    WorldHumanCache mPreviousHumans;
     RenderScene Scene_;
     RenderScene PreviousScene_;
     /// Whether the most recently completed preview frame authorizes the pending viewport wait.

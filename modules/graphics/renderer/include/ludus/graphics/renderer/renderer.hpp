@@ -117,6 +117,8 @@ namespace internal
 {
 class RenderGraphDeferredPass;
 class ForwardSceneGeneration;
+class ForwardSceneResources;
+struct MeshUpdate;
 struct DeferredMaterialBindings;
 struct ClearGlassExtent;
 class ClearGlassTarget;
@@ -322,6 +324,23 @@ struct SceneItem final
     /// Whether PreviousTransform holds one. Leave false on the first frame and after a teleport or replacement.
     bool HasPreviousTransform = false;
 };
+/// Which lighting shader a drawable deferred pass uses for its surfaces.
+enum class DeferredLightingSource : foundation::uint8
+{
+    /// No drawable deferred surface resolve for this output.
+    None,
+    /// The graph package supplies the lighting fragment.
+    Package,
+    /// The engine supplies Atmosphere lighting for a package without that variant.
+    Atmosphere,
+    /// The engine writes separate radiance and diffuse targets for skin diffusion.
+    Skin,
+    /// An isolated lighting term uses an engine diagnostic shader.
+    LightingView,
+    /// The engine composites diffuse bounce lighting.
+    DiffuseBounce,
+};
+
 /// Lighting term the clustered deferred resolve draws in place of its final colour, to see where each part of the
 /// lighting comes from (render-graph-authoring.md, "Lighting views"). Radiance views keep the pass's ToneMap
 /// exposure and curve, so they compare directly with Final. Other renderer entry points ignore it.
@@ -1039,6 +1058,18 @@ public:
     [[nodiscard]] rhi::RasterStatus GetStatus(Mesh handle) const noexcept;
     /// Detach mesh ownership and clear handle. Existing snapshots/views retain the old geometry.
     [[nodiscard]] rhi::RasterStatus Release(Mesh& handle) noexcept;
+    /// Opt into Vulkan compute deformation before creating skinned meshes or initializing motion.
+    /// Use ordinary lit programs for these meshes and renderer_motion_computed for their motion.
+    /// @param kernel Compute stage of renderer_compute_skinning. Borrowed for the call.
+    /// @return Ready or Pending on acceptance. Unsupported leaves vertex skinning available.
+    [[nodiscard]] rhi::RasterStatus InitializeComputeSkinning(const rhi::RasterShaderDescription& kernel) noexcept;
+    /// Advance asynchronous setup between frames. Wait for Ready before creating meshes.
+    [[nodiscard]] rhi::RasterStatus PollComputeSkinning() noexcept;
+    /// Encode a Ready computed pose once in the acquired frame before any pass reads it.
+    /// @param pose Owned pose. Each level used now or as history needs its own dispatch.
+    /// @param surface Acquired surface. End the frame even after an encoding error.
+    /// @return Ready publishes immutable vertex data to subsequent draws. A repeat returns InvalidState.
+    [[nodiscard]] rhi::RasterStatus EncodeSkinning(SkinPose pose, rhi::SurfaceHandle surface) noexcept;
     /// Upload one pose of a skinned mesh, between frames.
     /// @param mesh Ready owned skinned mesh. The pose belongs to this incarnation and draws no other mesh.
     /// @param description Palettes, borrowed for the call.
@@ -1106,7 +1137,8 @@ public:
     /// Ready/Pending owns setup resources; a failure before that leaves the renderer unchanged.
     /// @param rigidVertex Vertex stage of renderer_motion.
     /// @param fragment Fragment stage of renderer_motion.
-    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned; null when no skinned item needs motion.
+    /// @param skinnedVertexOrNull Vertex stage of renderer_motion_skinned or renderer_motion_computed. Pass null when
+    /// no skinned item needs motion.
     /// @return Unsupported without HdrColor or, with a skinned stage, three vertex-stage storage buffers, and for a
     /// renderer initialized with a visibility or transparent program.
     [[nodiscard]] rhi::RasterStatus
@@ -1119,7 +1151,7 @@ public:
     ///
     /// XY is the offset in top-left UV units to add to a pixel's UV to reach the same surface point in the previous
     /// frame, Z is zero, and W is one where the object has a usable history. Without one (SceneItem's
-    /// HasPreviousTransform, a skinned item's SkinPoseDescription::PreviousPalette or the view's HasPreviousCamera is
+    /// HasPreviousTransform, a skinned item's previous palette or computed pose or the view's HasPreviousCamera is
     /// missing) W is zero and XY keeps the motion that is known. Pixels of the pass's clear value belong to no drawn
     /// object. Masked materials, foliage and overlays draw nothing.
     /// @pre Owner thread inside an acquired frame; view, attachment and PollMotion are Ready.
@@ -1192,6 +1224,25 @@ private:
                       MaterialVersion& outMaterial,
                       LightSelection& outSelection,
                       const internal::DeferredShadowAtlas* deferredAtlasOrNull) noexcept;
+    /// Allows the scene resource cache to change the meshes that callers identify.
+    friend class internal::ForwardSceneResources;
+    /// How a mesh's content is used after its creation.
+    enum class MeshUse : foundation::uint8
+    {
+        Fixed,    ///< Never changes. A terrain grid gets coarser levels and repaired normals.
+        Changing, ///< updateMesh may replace parts of it. The buffers have room to grow.
+    };
+    [[nodiscard]] rhi::RasterStatus createMesh(const MeshDescription& input, MeshUse use, Mesh& outMesh) noexcept;
+    /// Whether updateMesh can change meshes of this renderer. Visibility inputs and reference tracing keep copies of a
+    /// mesh that it does not change.
+    [[nodiscard]] bool canUpdateMeshes() const noexcept;
+    /// Replace the changed runs of a MeshUse::Changing mesh that no snapshot, submitted frame or lease uses.
+    /// @param update Current mesh and the runs that differ from the content of `inoutMesh`.
+    /// @param inoutMesh Mesh to change. Success gives it a new handle. A failure after the first write releases the
+    /// mesh and clears the handle; after every other failure the mesh is unchanged.
+    /// @return Ready; InvalidState while the mesh is in use; NotReady while an earlier write is unfinished;
+    /// CapacityExceeded when the mesh has outgrown its buffers; InvalidDescription for invalid values; Unsupported.
+    [[nodiscard]] rhi::RasterStatus updateMesh(const internal::MeshUpdate& update, Mesh& inoutMesh) noexcept;
     enum class DrawMode : foundation::uint8
     {
         Color,

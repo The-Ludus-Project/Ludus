@@ -1366,7 +1366,10 @@ void SetVulkanBufferRangeTrial(bool isEnabled) noexcept
 // the whole-buffer state remains a conservative superset for transfers and later submissions.
 void ComputeBufferBarrier(usize slot, GraphAccessMode use) noexcept
 {
-    const VulkanBufferAccess access = GetVulkanBufferAccess(use, GetVulkan().HasQueueCompute);
+    const VulkanBufferAccess access =
+        GetVulkanBufferAccess(use,
+                              GetVulkan().HasQueueCompute,
+                              internal::gGraphLoweringSite.Boundary == internal::GraphLoweringBoundary::Final);
     if (access.Stages == 0)
     {
         return;
@@ -1442,6 +1445,31 @@ RasterStatus RasterCreateBuffer(usize slot,
     return RasterError(RasterUploadBuffer(usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                           bytes,
                                           GetRasterVulkan().Buffers[slot]));
+}
+// Thanks to Khronos Group, "Vulkan Specification", "Host Write Ordering Guarantees": vkQueueSubmit makes earlier host
+// writes visible to the commands it submits, so an idle buffer needs no barrier here.
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    const VmaAllocation allocation = GetRasterVulkan().Buffers[slot].Allocation;
+    VmaAllocationInfo mapped{};
+    vmaGetAllocationInfo(GetRasterVulkan().Allocator, allocation, &mapped);
+    if (mapped.pMappedData == nullptr)
+    {
+        return RasterStatus::Unsupported;
+    }
+    for (const BufferWrite& write : writes)
+    {
+        std::memcpy(static_cast<uint8*>(mapped.pMappedData) + write.Offset,
+                    write.Bytes.GetDataOrNull(),
+                    write.Bytes.GetSize());
+        const VkResult flushed =
+            vmaFlushAllocation(GetRasterVulkan().Allocator, allocation, write.Offset, write.Bytes.GetSize());
+        if (flushed != VK_SUCCESS)
+        {
+            return RasterError(flushed);
+        }
+    }
+    return RasterStatus::Ready;
 }
 RasterStatus
 RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpload& upload, uint32 request) noexcept

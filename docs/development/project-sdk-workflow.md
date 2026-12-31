@@ -383,6 +383,12 @@ source with the shader tools enabled before compiling the consumer.
 | `ludus-sdk-<platform>-<flavor>.tar.gz` | The installed SDK prefix, for `ludus sdk install --archive`. |
 | `ludus-sdk-release.json` | Schema `ludus.sdk-release/1`: the commit, the SHA-256, size and SDK identity of every archive, and the LLVM archive that built each platform. |
 
+The macOS Release SDK includes the built-in first-person player
+(`PlayableWorldRaster`), so it can [package a Raster World](game-packaging-publishing.md#package-a-built-in-raster-world-on-macos).
+It has no Behavior provider: a World that binds Luau still needs a Release SDK
+built with `LUDUS_BUILD_BEHAVIOR=ON`. Releases published before this change have
+no player. Publication stops if the player is missing.
+
 Generated CI downloads the manifest for the pinned commit and selects the
 archive for its platform and flavor. It verifies the archive's SHA-256 before
 installation. A missing release or variant selects the source build. A manifest
@@ -991,14 +997,35 @@ intent. The migration command below handles legacy version-1 project metadata.
 
 ## Migrate a version-1 project
 
+Open the project in the desktop Editor. For an external CMake project, the
+Editor offers **Update Project** after checking setup. **Cancel** is the
+default and leaves the files unchanged. Reopen the project to see the offer again.
+Engine workspaces with `provider: "ludus"` keep using their checkout.
+
+![The Editor names both files and selects Cancel by default](images/project-update-confirmation.png)
+
+**Update Project** writes version 2 to `ludus.project.json` and creates
+`ludus.lock.json` for the Editor's engine version. It keeps the target, relative
+paths, launch arguments and build flavor, selecting that flavor on this computer.
+It leaves the project's CMake files alone. If the descriptor changed on disk,
+reopen it. If a lock or migration backup already exists, review and back up the
+files before moving the conflicting file aside.
+
+Choose **Project → Repair Project Setup** to select the engine and verify a
+build and tests. If the saved profile is missing, add a matching entry under
+`configurePresets` in the source folder's `CMakePresets.json`. For example,
+`macos-clang-development` needs Ninja and `CMAKE_BUILD_TYPE` set to
+`RelWithDebInfo`. [Light Court](../../examples/light-court/CMakePresets.json)
+shows the Linux and macOS profiles. Run repair again after saving.
+
+To choose a different engine version from the terminal, run the following
+command instead of accepting the Editor's offer. The command keeps the original
+Linux profile. On another desktop, save the matching profile in Project Settings
+before repairing.
+
 ```bash
 ludus project migrate ./LegacyGame --engine 0.1.0
 ```
-
-Migration is explicit (Open never migrates silently), preserves relative paths and
-launch settings, requires an engine selection, and commits the new descriptor and
-lock together. If a migration is interrupted, leftover `*.migrating` files mark an
-incomplete commit; rerun migration or discard them to recover.
 
 ## Direct CMake (no Ludus CLI)
 

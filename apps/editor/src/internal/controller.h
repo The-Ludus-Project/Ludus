@@ -229,6 +229,8 @@ public:
     [[nodiscard]] bool IsRuntimeReady() const noexcept;
     [[nodiscard]] bool IsGameWindowLaunch() const noexcept;
     void BuildDebug(const QString& debugger = {}, bool setup = false);
+    /// Update the clean external project using the engine version the user confirmed.
+    void MigrateProject(const QString& engineVersion);
     void CheckProjectSetup();
     /// Mark the current project's setup incomplete after a trusted rendering job detects missing tools.
     /// Owner-thread only; does not run tools, mutate project settings or clear an existing problem.
@@ -319,6 +321,9 @@ Q_SIGNALS:
     /// A callback build ended, was cancelled or could not start.
     void RenderCallbackBuildFinished(const ludus::editor::RenderCallbackBuildResult& result);
     void DebuggerSetupRequested();
+    /// Offer a one-time update after the read-only inspection on Open, even if that inspection failed.
+    void ProjectUpdateOffered();
+    void ProjectUpdateFailed(const QString& message);
     /// A PlayWorld job stopped before launch because the World cannot start with its bound render graph.
     /// @param world The project-relative World that Play prepared.
     /// @param graph The explicit graph the failed run requested; empty for the World's bound default.
@@ -347,7 +352,7 @@ private:
     void finishRenderCallbackBuild(const LastResult& result);
     /// Append one whole line to the output log.
     void appendLogLine(const char* line);
-    void ScheduleSetupCheck();
+    void scheduleSetupCheck(bool shouldOfferUpdate = false);
     void RememberProject();
     void Publish();
     void InvalidateDraftTargets();
@@ -385,6 +390,7 @@ private:
     QString mPackageVersion;
     QString mPendingCiPinDetails;
     bool SetupCheckPending_ = false;
+    foundation::uint64 mProjectUpdateEpoch = 0;
     PlaySnapshot PlayState_;
     uint64 NextPlayRequest_ = 1;
     bool GenerationJob_ = false;

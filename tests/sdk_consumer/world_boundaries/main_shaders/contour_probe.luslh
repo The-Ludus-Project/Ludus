@@ -25,4 +25,5 @@ struct ContourProbe
     uint32x4 First;
     uint32x4 Second;
     uint32x4 Normal;
+    uint32x4 Detector;
 };

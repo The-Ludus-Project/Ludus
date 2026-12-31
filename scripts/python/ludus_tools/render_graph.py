@@ -1022,8 +1022,16 @@ class _Compiler:
         order, incoming, used, bypasses = self.library.execution_order(path, config, requested_outputs)
         # Authoritative activity for this exact caller/output/override context. Retained IDs
         # share the existing expanded-node budget; no second graph walk or runtime schedule.
-        self.activity.append({'instance': prefix, 'source': self.library.label(path),
-                              'configuration': config['id'], 'retained': [node['id'] for node in order]})
+        retained = [node['id'] for node in order]
+        activity = {'instance': prefix, 'source': self.library.label(path),
+                    'configuration': config['id'], 'retained': retained}
+        # A pruned subgraph has no expanded children. Report only the instance we actually know.
+        omitted = sorted(node['id'] for node in config['nodes']
+                         if node['kind'] in ('Raster', 'Subgraph') and node.get('enabled', True)
+                         and node['id'] not in retained)
+        if omitted:
+            activity['omitted_passes'] = omitted
+        self.activity.append(activity)
         values = {"input." + key: value for key, value in bindings.items()}
         optional_inputs = {"input." + port['id'] for port in config['inputs']
                            if port['type'] == scene_bundle.BAKED_LIGHTING}

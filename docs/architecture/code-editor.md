@@ -463,6 +463,13 @@ slices above that. It covers plain text, case, whole word and regex
 shows the match count ("3 of 17") and marks matches in the overview ruler.
 Replace preserves case when asked. Replace All is one `EditSet`.
 
+The count, a replacement result or a pattern error has its own line at the
+bottom of the overlay, where it wraps rather than being cut off and moves none of
+the controls. The overlay follows its editor when a split or window changes size,
+so Next and Close stay within reach.
+
+![The Find overlay before and after: the option labels and the regular expression error are whole, and the overlay stays inside a narrowed editor](../assets/editor/find-result-line.png)
+
 **Find in Files** (Ctrl+Shift+F) runs on the search worker:
 
 - It enumerates the project's authored roots and skips build outputs (`out/`,

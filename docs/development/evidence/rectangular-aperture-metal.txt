@@ -1,0 +1,56 @@
+Ludus f7071edea, installed SDK, Metal on Apple M5, macOS 26.6 (25G72)
+ctest --test-dir <consumer-build> -V -R ludus_sdk_ray_storage_world_boundaries
+
+Geometry diagnostic before display conversion. Positions are in metres.
+The printed rows cover the centred opening, the first unused column and the
+first quadrant. The test checks every inactive column and all 64 controls.
+A hit of 1 means blocked. No field or power is measured.
+
+1: 02:17:39.273 [Main] [INFO ] [WorldBoundaries] Adapter Apple M5
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Raw aperture edges 4/12, corners 4/8
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Begin 0 (-0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] End 0 (0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Covered 0 (0, -1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Position 0 (-0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] First 0 (1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Second 0 (0, 1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Normal 0 (0, 0, 1)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Begin 1 (0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] End 1 (0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Covered 1 (1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Position 1 (0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] First 1 (0, 1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Second 1 (-1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Normal 1 (0, 0, 1)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Begin 2 (0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] End 2 (-0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Covered 2 (0, 1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Position 2 (0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] First 2 (-1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Second 2 (0, -1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Normal 2 (0, 0, 1)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Begin 3 (-0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] End 3 (-0.05000000074505806, -0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Covered 3 (-1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Position 3 (-0.05000000074505806, 0.029999999329447746, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] First 3 (0, -1, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Second 3 (1, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Normal 3 (0, 0, 1)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Begin 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] End 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Covered 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Position 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] First 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Second 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Normal 4 (0, 0, 0)
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0, 0, -1) hit 0
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0.14900000393390656, 0.08900000154972076, -1) hit 0
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0.15000000596046448, 0, -1) hit 1
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0, 0.09000000357627869, -1) hit 1
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0.15000000596046448, 0.09000000357627869, -1) hit 1
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0.1509999930858612, 0, -1) hit 1
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0, 0.09099999815225601, -1) hit 1
+1: 02:17:45.991 [Main] [INFO ] [WorldBoundaries] Detector (0.33000001311302185, 0, -1) hit 1
+1: 02:17:46.715 [Main] [INFO ] [WorldBoundaries] Aperture: raw vectors, spare columns, 64 detector probes, rotation, resize, partial coverage, replay and plate passed
+1: 02:17:51.169 [Main] [INFO ] [WorldBoundaries] Four boundaries of one screen equal 1 + 2 + 1 of three
+1/1 Test #1: ludus_sdk_ray_storage_world_boundaries ...   Passed   16.33 sec

@@ -318,6 +318,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
         src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
+        src/internal/graph_execution_panel.h src/graph_execution_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
     list(APPEND editor_viewport_sources src/internal/play_viewport_source.h src/play_viewport_source.cpp)
@@ -480,6 +481,7 @@ function(ludus_editor_add_builtin_world target)
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/aperture.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/analytic_surface.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/voxel.component.json"
+              "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/generated_human.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/distance_field.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/virtual_detector.component.json"
               "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/resources/world/absorbing_medium.component.json"
@@ -678,6 +680,31 @@ target_link_libraries(ludus_editor_shadow_frame PUBLIC Ludus::GraphicsRenderer L
     PRIVATE Ludus::FoundationBase)
 ludus_apply_project_defaults(ludus_editor_shadow_frame)
 
+# The game-controller reader of this platform and the button mappings of all of them. The mappings include no
+# platform header, so every test host checks each one.
+add_library(ludus_editor_game_controller STATIC
+    src/internal/game_controller.h src/game_controller.cpp
+    src/internal/game_controller_mapping.h src/game_controller_mapping.cpp)
+target_include_directories(ludus_editor_game_controller PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_game_controller PUBLIC Ludus::FoundationBase Ludus::FoundationContainers)
+if(EMSCRIPTEN)
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_web.cpp)
+elseif(APPLE)
+    target_sources(ludus_editor_game_controller PRIVATE
+        src/internal/game_controller_macos.h src/game_controller_macos.mm)
+    target_link_libraries(ludus_editor_game_controller PUBLIC "-framework Foundation" "-framework GameController")
+elseif(WIN32)
+    # The reader loads XInput itself, so the Editor also starts where Windows lacks it.
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_windows.cpp)
+    target_link_libraries(ludus_editor_game_controller PRIVATE Ludus::FoundationTime)
+    ludus_configure_win32_target(ludus_editor_game_controller)
+else()
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_linux.cpp)
+    target_compile_definitions(ludus_editor_game_controller PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_game_controller PRIVATE Ludus::FoundationTime Qt6::Core)
+endif()
+ludus_apply_project_defaults(ludus_editor_game_controller)
+
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
@@ -685,6 +712,8 @@ set(editor_profiling_sources
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
+    src/internal/gpu_recording.h src/gpu_recording.cpp
+    src/internal/gpu_recording_dialog.h src/gpu_recording_dialog.cpp
     src/main_window_profiling.cpp)
 
 # The tree-sitter runtime and grammars for the syntax service (ADR 0026), built natively and for
@@ -728,6 +757,8 @@ add_library(ludus_editor_code STATIC
     src/internal/code_syntax_highlighter.h src/code_syntax_highlighter.cpp
     src/internal/code_syntax_grammars.h
     src/internal/code_syntax_service.h src/code_syntax_service.cpp
+    src/internal/code_diagnostic_callout.h src/code_diagnostic_callout.cpp
+    src/internal/breadcrumb_text.h src/breadcrumb_text.cpp
     src/internal/code_structure_view.h src/code_structure_view.cpp
     src/internal/code_document.h src/internal/code_edit_scope.h
     src/internal/code_text.h src/code_text.cpp
@@ -901,7 +932,6 @@ ludus_editor_add_objects(ludus_editor_render_graph_canvas
     src/internal/render_graph_pass_bindings.h src/render_graph_pass_bindings.cpp
     src/internal/render_graph_resource_repair.h src/render_graph_resource_repair.cpp
     src/internal/render_graph_availability.h src/render_graph_availability.cpp
-    src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/render_graph_navigation.h src/render_graph_navigation.cpp
     src/internal/render_graph_new_input.h src/render_graph_new_input.cpp
     src/internal/render_graph_minimap.h src/render_graph_minimap.cpp
@@ -924,18 +954,22 @@ target_link_libraries(ludus_editor_render_graph_canvas
         # The Error List reads the renderer's warning codes and calls nothing.
         "$<COMPILE_ONLY:Ludus::GraphicsRenderer>")
 
-# File names and icons shared by the explorers, content browser and Renderer tab.
+# File names, icons and the appearance their colours follow, shared by the explorers, content browser and Renderer tab.
 ludus_editor_add_objects(ludus_editor_presentation
     src/internal/path_text.h src/path_text.cpp
     src/internal/flow_layout.h src/flow_layout.cpp
     src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
+    src/internal/disclosure_button.h src/disclosure_button.cpp
+    src/internal/graph_properties_layout.h src/graph_properties_layout.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
     src/internal/editor_icons.h src/editor_icons.cpp
     src/internal/theme_fonts.h src/theme_fonts.cpp
+    src/internal/theme_preferences.h src/theme_preferences.cpp
     src/internal/tooltip_text.h src/tooltip_text.cpp)
 target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
+target_link_libraries(ludus_editor_presentation PRIVATE Ludus::FoundationMath)
 
 # World Data authoring: the project's declarations, their packed preview and window. It reads the World through
 # WorldDataWorld, so tests link this library without the World workspace.
@@ -989,6 +1023,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_script_sources.h src/render_script_sources.cpp
     src/internal/render_script_worker.h src/render_script_worker.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
+    src/internal/new_render_graph_dialog.h src/new_render_graph_dialog.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
     src/internal/render_graph_quick_add_graphs.h src/render_graph_quick_add_graphs.cpp
@@ -1045,7 +1080,8 @@ target_link_libraries(ludus_editor_content_jobs PRIVATE "$<COMPILE_ONLY:ludus_ed
 
 ludus_editor_add_objects(ludus_editor_project_explorer
     src/internal/project_explorer.h src/project_explorer.cpp
-    src/internal/project_files.h src/project_files.cpp)
+    src/internal/project_files.h src/project_files.cpp
+    src/internal/project_restore.h src/project_restore.cpp)
 target_link_libraries(ludus_editor_project_explorer PUBLIC ludus_editor_presentation)
 
 ludus_editor_add_objects(ludus_editor_document_well src/internal/document_well.h src/document_well.cpp
@@ -1206,6 +1242,20 @@ ludus_editor_add_objects(ludus_editor_application
     src/world_terrain_sampled_heights.cpp
     src/world_terrain_editing.cpp
     src/world_terrain_probe.cpp
+    src/internal/world_human.h
+    src/world_human.cpp
+    src/internal/world_human_cook.h
+    src/world_human_cook.cpp
+    src/internal/world_human_panel.h
+    src/world_human_panel.cpp
+    src/world_human_reroll.cpp
+    src/internal/human_picture.h
+    src/human_picture.cpp
+    src/internal/human_pictures.h
+    src/human_pictures.cpp
+    src/internal/world_human_picker.h
+    src/world_human_picker.cpp
+    src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
     src/internal/voxel_edit_session.h
@@ -1236,6 +1286,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/internal/world_terrain_layers.h
     src/world_terrain_layers.cpp
     src/internal/world_terrain_repair.h
+    src/internal/terrain_surface_sampler.h
     src/internal/world_terrain_landforms.h
     src/world_terrain_landforms.cpp
     src/internal/world_terrain_landform_editor.h
@@ -1325,6 +1376,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/audio_workspace.cpp
     ${editor_audio_source}
     src/document_commands.cpp
+    src/internal/editor_guides.h src/editor_guides.cpp
     src/main_window_layout.cpp
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
@@ -1389,6 +1441,7 @@ target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
         ludus_editor_shadow_frame
+        ludus_editor_game_controller
         ludus_editor_render_graph_authoring
         ludus_editor_world_data
         ludus_editor_content
@@ -1448,6 +1501,8 @@ target_link_libraries(ludus_editor_application
         Ludus::GameplayPlayableWorld
         Ludus::ProceduralArchitecture
         Ludus::ProceduralClimate
+        # Generated Human components cook in the preview, and Properties lists what their hair library offers.
+        Ludus::ProceduralCharacter
         # Ambience zones: generated from biomes and water, and walked by the same mixer as the player's.
         Ludus::ContentAmbience
         Ludus::GameplayAmbience
@@ -1514,11 +1569,15 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/world_power_budget.h)
     target_compile_definitions(ludus_editor_application PUBLIC LUDUS_EDITOR_NATIVE_PREVIEW=1 LUDUS_EDITOR_GPU_PREVIEW=1)
     target_sources(ludus_editor_application PRIVATE
+        src/internal/live_camera.h src/live_camera.cpp
         src/internal/virtual_camera.h src/virtual_camera.cpp src/virtual_camera_window.cpp
         src/sequence_export.cpp
         src/celestial_time_lapse_window.cpp
         src/internal/celestial_time_lapse_window.h)
     target_link_libraries(ludus_editor_application PUBLIC ludus_editor_texture_display Ludus::GraphicsRhi Ludus::RuntimeSequenceCapture Qt6::Quick)
+    if(APPLE)
+        include(cmake/EditorPoseTracker.cmake)
+    endif()
     if(WIN32)
         ludus_configure_win32_target(ludus_editor_application)
     endif()
@@ -1885,8 +1944,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # and hosted macOS runs it about 1.6 times slower than a local M-series Mac.
     # Hosted macOS exceeded 60 s on 2026-11-24 and took 90 to 100 s of the next
     # limit, 120 s, on 2026-12-28 (108 s with ASan). Hosted Windows took 84 s.
+    # On macOS ASan it then took 125 to 149 s in five runs up to 2026-12-30.
     # Individual performance assertions still enforce their own limits.
-    set(code_editor_timeout 180)
+    set(code_editor_timeout 240)
     if(WIN32)
         set(editor_test_environment "QT_QPA_PLATFORM=windows;QSG_RHI_PREFER_SOFTWARE_RENDERER=1;LUDUS_EDITOR_VIEWPORT=disabled")
     endif()
@@ -2024,6 +2084,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_enable_test_exceptions(ludus_editor_shadow_frame_tests)
     add_test(NAME ludus_editor_shadow_frame_tests COMMAND ludus_editor_shadow_frame_tests)
     set_tests_properties(ludus_editor_shadow_frame_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
+    # Button mappings of every platform from scripted readings. Needs no controller, window or GPU.
+    add_executable(ludus_editor_game_controller_tests tests/game_controller_tests.cpp)
+    if(APPLE)
+        target_sources(ludus_editor_game_controller_tests PRIVATE tests/game_controller_macos_tests.mm)
+    endif()
+    target_include_directories(ludus_editor_game_controller_tests PRIVATE src)
+    target_link_libraries(ludus_editor_game_controller_tests PRIVATE ludus_editor_game_controller
+        Ludus::FoundationContainers Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_game_controller_tests)
+    ludus_enable_test_exceptions(ludus_editor_game_controller_tests)
+    add_test(NAME ludus_editor_game_controller_tests COMMAND ludus_editor_game_controller_tests)
+    set_tests_properties(ludus_editor_game_controller_tests PROPERTIES LABELS "unit;editor" TIMEOUT 30)
     # Launches the real editor: an invalid command line or --help returns from main.
     add_test(NAME ludus_editor_command_line_exit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_command_line_exit.py"
@@ -2213,6 +2285,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/gpu_recording_tests.cpp
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
@@ -2229,6 +2302,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_coverage_tests.cpp
         tests/world_terrain_cook_tests.cpp
         tests/terrain_probe_tests.cpp
+        tests/world_human_tests.cpp
         tests/world_foliage_tests.cpp
         tests/world_biome_dressing_tests.cpp
         tests/world_foliage_workspace_tests.cpp
@@ -2244,6 +2318,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_renderable_material_tests.cpp
         tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
@@ -2336,6 +2411,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/editor_shell_tests.cpp
         tests/rendering_workspace_navigation_tests.cpp
         tests/command_palette_tests.cpp
+        tests/editor_guides_tests.cpp
         tests/keyboard_navigation_tests.cpp
         tests/recent_projects_tests.cpp
         tests/source_watch_tests.cpp
@@ -2366,6 +2442,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Keep the small software rasterizer only as an independent test oracle.
     target_sources(ludus_editor_tests PRIVATE src/software_viewport.cpp)
     add_dependencies(ludus_editor_tests ludus_weather_player ludus_climate_player)
+    if(TARGET ludus_pose_link_checks)
+        add_dependencies(ludus_editor_tests ludus_pose_link_checks)
+    endif()
     set_property(SOURCE tests/world_climate_generation_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_CLIMATE_PLAYER=\"$<TARGET_FILE:ludus_climate_player>\"")
     set_property(SOURCE tests/world_environment_tests.cpp tests/world_environment_comparison_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS "LUDUS_WEATHER_PLAYER=\"$<TARGET_FILE:ludus_weather_player>\"")
     set_target_properties(ludus_editor_tests PROPERTIES AUTOMOC ON)
@@ -2505,7 +2584,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         # path editor_renderer_static_RUNTIME_PACKAGE names) and reference queries come with
         # ludus_editor_application.
         target_sources(ludus_editor_tests PRIVATE tests/preview_shader_reload_tests.cpp)
-        target_sources(ludus_editor_tests PRIVATE tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
+        target_sources(ludus_editor_tests PRIVATE tests/live_camera_tests.cpp tests/virtual_camera_tests.cpp tests/viewport_reference_capture_tests.cpp
             tests/static_groom_tests.cpp
             tests/reference_comparison_tests.cpp
             tests/rendering_experiment_tests.cpp
@@ -2524,7 +2603,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
             tests/render_graph_preview_tests.cpp tests/restir_benchmark_tests.cpp
             tests/raster_mesh_light_benchmark_tests.cpp tests/render_graph_capture_profile_tests.cpp
             tests/large_world_sky_tests.cpp tests/light_overflow_viewport_tests.cpp
-            tests/shadow_completion_viewport_tests.cpp
+            tests/shadow_completion_viewport_tests.cpp tests/default_preview_load_tests.cpp
             tests/render_graph_library_capture_tests.cpp tests/render_script_journey_tests.cpp
             tests/render_logic_journey_tests.cpp)
         target_compile_definitions(ludus_editor_tests PRIVATE
@@ -2900,7 +2979,8 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         set(LUDUS_DEFAULT_RENDER_GRAPH_PROFILES "${native_mis_saved_profiles}")
     endif()
     if(APPLE)
-        target_sources(ludus_editor_tests PRIVATE tests/viewport_relative_mouse_tests.mm)
+        target_sources(ludus_editor_tests PRIVATE
+            tests/viewport_relative_mouse_tests.mm)
         target_link_libraries(ludus_editor_tests PRIVATE "-framework AppKit" "-framework CoreGraphics")
         if(LUDUS_EDITOR_RENDER_PREVIEW AND TARGET ludus_rhi_hosted_producer)
             add_test(NAME ludus_editor_cocoa_pointer_journey COMMAND ludus_editor_tests "[relative-pointer]")
@@ -3059,15 +3139,16 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         add_test(NAME ludus_editor_world_fog COMMAND ludus_editor_tests "[world-fog]" --durations yes)
         set_tests_properties(ludus_editor_world_fog PROPERTIES LABELS "unit;editor"
             ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
-            "${editor_world_graph_filter}" --durations yes)
-        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
-            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_shard_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
-        # Linux ASan's software renderer took 284, 394, 391 and 588 s (the last in batch 52673266554).
+        # Linux ASan's software renderer took 284, 394, 391 and 588 s for the measurements (the last in batch
+        # 52673266554) and 414, 419 and 474 s for the World graphs.
         set(editor_measurement_timeout 600)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_ENABLE_ASAN)
             set(editor_measurement_timeout 900)
         endif()
+        add_test(NAME ludus_editor_world_graphs COMMAND ludus_editor_tests --order decl
+            "${editor_world_graph_filter}" --durations yes)
+        set_tests_properties(ludus_editor_world_graphs PROPERTIES LABELS "unit;editor"
+            ENVIRONMENT "${editor_test_environment}" TIMEOUT "${editor_measurement_timeout}" SKIP_RETURN_CODE 4 RESOURCE_LOCK ludus_editor)
         add_test(NAME ludus_editor_reference_measurements COMMAND ludus_editor_tests --order decl
             "${editor_measurement_filter}" --durations yes)
         set_tests_properties(ludus_editor_reference_measurements PROPERTIES LABELS "unit;editor"
@@ -3198,8 +3279,9 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Authoring uses the real workspace/document without requiring a viewport device.
     add_executable(ludus_render_graph_configuration_tests
         tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_scene_domains_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
-        tests/render_graph_availability_tests.cpp
+        tests/render_graph_availability_tests.cpp tests/new_render_graph_dialog_tests.cpp
         tests/render_graph_focused_wire_study_tests.cpp
+        tests/render_graph_wire_replacement_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the
         # shared render-graph objects below are the same objects the editor links.
         src/internal/renderer_workspace.h src/renderer_workspace.cpp src/renderer_workspace_scene_domains.cpp

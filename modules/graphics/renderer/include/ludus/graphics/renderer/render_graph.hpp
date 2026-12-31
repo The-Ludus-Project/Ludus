@@ -212,6 +212,9 @@ struct RenderGraphPrograms final
     rhi::RasterShaderDescription DeferredLightingVertex{};
     /// Clustered lighting resolve; reads the G-buffer and writes linear color plus scene depth.
     rhi::RasterShaderDescription DeferredLightingFragment{};
+    /// The same lighting callback with Atmosphere tables and an extended view. Empty for legacy packages,
+    /// which keep the renderer's built-in Atmosphere resolve until the graph is rebuilt.
+    rhi::RasterShaderDescription DeferredAtmosphereLightingFragment{};
     /// Optional prepass depth transfer into the G-buffer's private depth owner.
     rhi::RasterShaderDescription DeferredDepthCopyFragment{};
     /// Enable the opaque three-target deferred profile; requires the complete clustered material ABI.
@@ -571,6 +574,38 @@ enum class RenderGraphMaterial : foundation::uint8
     Transparent, ///< Flat straight-alpha input, drawn only by an explicit back-to-front color pass.
     Unsupported, ///< Unmatched material or deformation contract.
 };
+/// One run of elements that a revision of a mesh changed.
+struct RenderGraphMeshRange final
+{
+    foundation::uint32 First = 0;    ///< First changed vertex or index.
+    foundation::uint32 Count = 0;    ///< Changed elements from First. Elements past the current mesh are ignored.
+    foundation::uint64 Revision = 0; ///< Revision whose content first had the change.
+};
+/// Identity and history of a mesh whose content its owner changes in parts.
+///
+/// With an identity, a deferred or forward raster graph compares revisions instead of the mesh's bytes, keeps its
+/// bounds, and copies only the changed runs into a spare GPU copy, so an update costs the change and not the mesh.
+/// Without one it compares every byte and uploads a changed mesh whole. The drawn result is the same.
+///
+/// The owner promises that equal Identity and Revision mean equal Geometry. A wrong promise draws stale or mixed
+/// triangles, but reads no memory outside the mesh. MaterialSlots and baked surface charts derive other geometry, so
+/// a mesh that uses them is compared by its bytes. An identified mesh gets no terrain levels and no terrain normal
+/// repair; leave a height-field terrain without an identity.
+struct RenderGraphMeshContent final
+{
+    /// Value from MakeRenderGraphMeshIdentity that no other mesh uses, or zero to compare bytes.
+    foundation::uint64 Identity = 0;
+    foundation::uint64 Revision = 0; ///< Current content. It grows with every change.
+    /// Oldest revision that the runs below lead from. A copy of an older one is replaced whole. Equal to Revision when
+    /// the changes are unknown.
+    foundation::uint64 BaseRevision = 0;
+    /// Every vertex that changed or was appended after BaseRevision, in any order. VertexCount never shrinks.
+    foundation::BorrowedView<const RenderGraphMeshRange> Vertices;
+    /// Every index that changed or was appended after BaseRevision, and every triangle that uses a changed vertex.
+    foundation::BorrowedView<const RenderGraphMeshRange> Indices;
+};
+/// Make an identity for RenderGraphMeshContent. It is nonzero and unique in this process. Callable from any thread.
+[[nodiscard]] foundation::uint64 MakeRenderGraphMeshIdentity() noexcept;
 /// Mesh table entry copied into both authored technique contexts during setup.
 struct RenderGraphMesh final
 {
@@ -582,6 +617,10 @@ struct RenderGraphMesh final
     foundation::BorrowedView<const foundation::uint32> MaterialSlots;
     /// Slot-to-global-material mapping; unassigned slots use DEFAULT_SCENE_MATERIAL.
     foundation::BorrowedView<const foundation::uint32> MaterialBindings;
+    /// Optional identity and changed runs. Borrowed like Geometry.
+    // Explicit default preserves partial aggregate callers under -Wmissing-field-initializers.
+    // NOLINTNEXTLINE(readability-redundant-member-init)
+    RenderGraphMeshContent Content{};
 };
 /// One intended draw item/submesh/material slot extracted by the World adapter.
 struct RenderGraphItem final
@@ -807,7 +846,8 @@ struct SkyVisibilityReport final
     bool HasBudgetFallback = false; ///< Local refinement was requested but could not be admitted in the shadow atlas.
 };
 /// Device/context-local forward resource counters and the drawable scene's chart draw count.
-/// Camera-only updates preserve resource acquisition counters. Reuse compares complete copied content.
+/// Camera-only updates preserve resource acquisition counters. Reuse compares complete copied content, or the revision
+/// of a mesh with an identity.
 struct RenderGraphSceneResourceReport final
 {
     /// Draw items using a specialized surface-chart shader (the forward chart fragment or the deferred chart G-buffer)
@@ -815,8 +855,10 @@ struct RenderGraphSceneResourceReport final
     foundation::usize SurfaceChartDraws = 0;
     /// Draw items sampling the baked probe volume through the deferred probe G-buffer in the currently drawable scene.
     foundation::usize ProbeReceiverDraws = 0;
-    foundation::uint64 CreatedMeshes = 0;     ///< Immutable mesh uploads admitted by the cache.
-    foundation::uint64 ReusedMeshes = 0;      ///< Exact cached mesh acquisitions.
+    foundation::uint64 CreatedMeshes = 0; ///< Whole mesh uploads admitted by the cache, spare copies included.
+    foundation::uint64 ReusedMeshes = 0;  ///< Exact cached mesh acquisitions.
+    /// Acquisitions of an identified mesh that wrote only its changed runs into a spare copy.
+    foundation::uint64 UpdatedMeshes = 0;
     foundation::uint64 CreatedTextures = 0;   ///< Immutable texture uploads admitted by the cache.
     foundation::uint64 ReusedTextures = 0;    ///< Exact cached texture acquisitions.
     foundation::uint32 MeshLightPolygons = 0; ///< Latest prepared deferred scene's emitter polygon records.
@@ -1108,8 +1150,8 @@ enum class RenderGraphExecution : foundation::uint8
     /// profiles, of flat ColorAndDepth-family raster passes and bilinear upscales on offscreen RGBA8
     /// allocations. A raster pass shares one allocation between its color and depth and either clears or loads
     /// both; an upscale samples an earlier pass's allocation into a distinct one. Views must hold only flat
-    /// opaque packets without uniform values. Every logical pass stays its own physical RHI raster pass: this is
-    /// the serial control of MergedOrderedGraph.
+    /// opaque packets without uniform values. Every retained logical pass stays its own physical RHI raster pass: this
+    /// is the serial control of MergedOrderedGraph.
     OrderedGraph,
     /// RG4b candidate: the OrderedGraph lowering, compiled with rhi::GraphCompileOptions::MergeRasterPasses so
     /// that a raster pass loading the color and depth its immediate predecessor stored on the same allocation
@@ -1476,6 +1518,11 @@ public:
     /// False without a drawable scene or shadow maps. Accepted submissions count while their producer is pending.
     /// Owner-thread query that never waits or submits.
     [[nodiscard]] bool HasPendingShadowMaps() const noexcept;
+    /// Identify the lighting shader behind a logical colour output, following upscales to their source image.
+    /// Owner-thread query on the drawable scene. Pending or rejected replacements preserve its answer.
+    /// @param resource Logical resource index in the active plan.
+    /// @return None for an invalid index or a writer without a deferred surface resolve.
+    [[nodiscard]] DeferredLightingSource GetDrawableLightingSource(foundation::uint32 resource) const noexcept;
     /// Whether any clustered deferred pass of the currently drawable scene uses screen-space diffuse.
     /// Owner-thread query. False before a compatible scene is ready, including trial-off and fallback views.
     /// Pending or rejected replacements do not affect the result. GPU completion is tracked separately.
@@ -1709,6 +1756,11 @@ public:
     /// InvalidState when uninitialized, not Ready, in a frame or awaiting ConfirmSubmission. Failure leaves the
     /// graph unchanged.
     [[nodiscard]] rhi::RasterStatus SetExecution(RenderGraphExecution execution) noexcept;
+    /// Select whether to skip empty raster operations whose complete output is unchanged. Enabled by default.
+    /// Changing this between frames discards an unsubmitted ordered plan. It preserves shaders, exports and history.
+    /// @param shouldPrune False records the unpruned control for comparison in any execution mode.
+    /// @return Ready when set, InvalidState before initialization or while recording.
+    [[nodiscard]] rhi::RasterStatus SetEmptyPassPruning(bool shouldPrune) noexcept;
     /// Copy the lowering of the latest ordered-graph PrepareEncoding; a default report before any attempt.
     [[nodiscard]] RenderGraphExecutionReport GetExecutionReport() const noexcept;
     /// Ray samples submitted for every pixel of the drawable scene: whole frames, or complete rounds of bands

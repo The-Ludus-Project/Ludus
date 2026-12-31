@@ -1,4 +1,5 @@
 #include "internal/editor_icons.h"
+#include "internal/theme_colour.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -115,6 +116,7 @@ constexpr IconDescriptor ICON_DESCRIPTORS[EDITOR_ICON_COUNT] = {
     {"binary", false},
     {"list-tree", false},
     {"library", false},
+    {"lock-open", false},
 };
 
 /// Cursor over SVG path data.
@@ -400,16 +402,36 @@ QMap<CacheKey, QPixmap>& GetCache()
     return cache;
 }
 
-/// Disabled icons take the disabled button text; enabled ones the button text, or the accent (the palette's Link
-/// role, which the editor palette takes from the accent token) for the primary command of a toolbar.
-[[nodiscard]] QColor GetIconColour(QIcon::Mode mode, bool isAccent)
+enum class IconInkSource : foundation::uint8
+{
+    ButtonText,
+    /// The palette's Link role, which the editor palette takes from the accent token.
+    Accent,
+    /// A design token.
+    Theme,
+};
+
+/// Where an enabled icon takes its colour from.
+struct IconInk final
+{
+    IconInkSource Source = IconInkSource::ButtonText;
+    /// Read only when Source is Theme.
+    design::ThemeColour Role = design::ThemeColour::TextPrimary;
+};
+
+/// Disabled icons take the disabled button text; enabled ones the colour their ink names.
+[[nodiscard]] QColor GetIconColour(QIcon::Mode mode, const IconInk& ink)
 {
     const QPalette palette = QGuiApplication::palette();
     if (mode == QIcon::Disabled)
     {
         return palette.color(QPalette::Disabled, QPalette::ButtonText);
     }
-    return palette.color(QPalette::Active, isAccent == true ? QPalette::Link : QPalette::ButtonText);
+    if (ink.Source == IconInkSource::Theme)
+    {
+        return GetThemeQColour(ink.Role);
+    }
+    return palette.color(QPalette::Active, ink.Source == IconInkSource::Accent ? QPalette::Link : QPalette::ButtonText);
 }
 
 [[nodiscard]] QSize GetLogicalIconSize(const QSize& size, qreal scale)
@@ -447,21 +469,22 @@ QMap<CacheKey, QPixmap>& GetCache()
     return pixmap;
 }
 
-/// Cache variant bits: the disabled state and the accent colour.
+/// Cache variant bits: the disabled state and the accent colour. Theme colours are told apart by the key's colour.
 constexpr int DISABLED_VARIANT = 1;
 constexpr int ACCENT_VARIANT = 2;
 
 [[nodiscard]] QPixmap
-GetCachedPixmap(EditorIcon icon, const QSize& logicalSize, QIcon::Mode mode, qreal scale, bool isAccent)
+GetCachedPixmap(EditorIcon icon, const QSize& logicalSize, QIcon::Mode mode, qreal scale, const IconInk& ink)
 {
     const qreal safeScale = scale < 1.0 ? 1.0 : scale;
-    const QColor colour = GetIconColour(mode, isAccent);
+    const QColor colour = GetIconColour(mode, ink);
     const QSize deviceSize(static_cast<int>(std::lround(static_cast<qreal>(logicalSize.width()) * safeScale)),
                            static_cast<int>(std::lround(static_cast<qreal>(logicalSize.height()) * safeScale)));
     const CacheKey key{static_cast<int>(icon),
                        deviceSize.width(),
                        deviceSize.height(),
-                       (mode == QIcon::Disabled ? DISABLED_VARIANT : 0) | (isAccent == true ? ACCENT_VARIANT : 0),
+                       (mode == QIcon::Disabled ? DISABLED_VARIANT : 0) |
+                           (ink.Source == IconInkSource::Accent ? ACCENT_VARIANT : 0),
                        static_cast<int>(std::lround(safeScale * static_cast<qreal>(PERCENT))),
                        colour.rgba()};
     QMap<CacheKey, QPixmap>& cache = GetCache();
@@ -482,13 +505,13 @@ GetCachedPixmap(EditorIcon icon, const QSize& logicalSize, QIcon::Mode mode, qre
 class EditorIconEngine final : public QIconEngine
 {
 public:
-    EditorIconEngine(EditorIcon icon, bool isAccent) : mIcon(icon), mIsAccent(isAccent) {}
+    EditorIconEngine(EditorIcon icon, const IconInk& ink) : mIcon(icon), mInk(ink) {}
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
     {
         Q_UNUSED(state);
         const qreal scale = painter->device() != nullptr ? painter->device()->devicePixelRatio() : 1.0;
-        painter->drawPixmap(rect, GetCachedPixmap(mIcon, rect.size(), mode, scale, mIsAccent));
+        painter->drawPixmap(rect, GetCachedPixmap(mIcon, rect.size(), mode, scale, mInk));
     }
 
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
@@ -499,7 +522,7 @@ public:
     QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override
     {
         Q_UNUSED(state);
-        return GetCachedPixmap(mIcon, GetLogicalIconSize(size, scale), mode, scale, mIsAccent);
+        return GetCachedPixmap(mIcon, GetLogicalIconSize(size, scale), mode, scale, mInk);
     }
 
     QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override
@@ -511,12 +534,12 @@ public:
 
     QIconEngine* clone() const override
     {
-        return new EditorIconEngine(mIcon, mIsAccent);
+        return new EditorIconEngine(mIcon, mInk);
     }
 
 private:
     EditorIcon mIcon;
-    bool mIsAccent;
+    IconInk mInk;
 };
 } // namespace
 
@@ -761,7 +784,7 @@ QIcon GetEditorIcon(EditorIcon icon)
     QIcon& cached = icons[static_cast<qsizetype>(icon)];
     if (cached.isNull() == true)
     {
-        cached = QIcon(new EditorIconEngine(icon, false));
+        cached = QIcon(new EditorIconEngine(icon, IconInk{}));
     }
     return cached;
 }
@@ -776,9 +799,14 @@ QIcon GetEditorAccentIcon(EditorIcon icon)
     QIcon& cached = icons[static_cast<qsizetype>(icon)];
     if (cached.isNull() == true)
     {
-        cached = QIcon(new EditorIconEngine(icon, true));
+        cached = QIcon(new EditorIconEngine(icon, IconInk{ .Source = IconInkSource::Accent }));
     }
     return cached;
+}
+
+QIcon GetEditorTintedIcon(EditorIcon icon, design::ThemeColour role)
+{
+    return QIcon(new EditorIconEngine(icon, IconInk{ .Source = IconInkSource::Theme, .Role = role }));
 }
 
 int GetEditorIconCacheCount() noexcept

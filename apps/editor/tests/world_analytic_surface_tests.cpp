@@ -10,6 +10,7 @@
 #include "internal/render_scene.h"
 #include "internal/viewport_analytic_surface.h"
 #include "internal/viewport_object_interaction.h"
+#include "internal/viewport_overlay_layer.h"
 #include "internal/world_document.h"
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
@@ -20,6 +21,7 @@
 #include "viewport_project_graph.h"
 #include <QCheckBox>
 #include <QComboBox>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
@@ -968,9 +970,28 @@ static void CheckScreenWorkflow(bool isContour)
         // Annotate the captured widget only. Anchor the labels to its projected geometry.
         ViewportObjectOverlay overlay;
         viewport.GetObjectInteraction().BuildOverlay(viewport.GetInteractionFrame(), overlay);
+        // A native Metal surface is missing from QWidget::grab(). Read its presented frame and use
+        // the same logical frame and handle painter as the viewport before adding the review labels.
+        QImage surface;
+        if (isContour == true)
+        {
+            const QString path = directory.filePath(QStringLiteral("plate.png"));
+            const bool hasStarted = QTest::qWaitFor([&]() { return viewport.SaveScreenshot(path, error); }, 30000);
+            INFO(error.toStdString());
+            REQUIRE(hasStarted == true);
+            REQUIRE(QTest::qWaitFor([&]() { return viewport.IsTakingScreenshot() == false; }, 30000) == true);
+            INFO(viewport.GetScreenshotError().toStdString());
+            REQUIRE(viewport.GetScreenshotPath() == path);
+            REQUIRE(surface.load(path) == true);
+        }
         QPixmap shot = workspace.grab();
         QPainter painter(&shot);
         painter.translate(viewport.mapTo(&workspace, QPoint{}));
+        if (isContour == true)
+        {
+            painter.drawImage(overlay.FramePixel, surface);
+            PaintViewportObjectOverlay(painter, overlay);
+        }
         painter.setRenderHint(QPainter::Antialiasing);
         QFont font = painter.font();
         font.setPixelSize(16);

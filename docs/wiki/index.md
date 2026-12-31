@@ -6,8 +6,9 @@ search:
 
 # Build your first world in Ludus
 
-Ludus is a C++ game engine and editor. Open a World, move its light, and see
-the change in the viewport.
+Ludus is a C++ game engine and editor, built first for people who develop and
+test rendering methods. Open a World, move its light, and see the change in the
+viewport.
 
 [Install the editor](getting-started/install.md){ .md-button .md-button--primary }
 [Try the browser preview](guides/browser-editor.md){ .md-button }
@@ -37,6 +38,14 @@ the change in the viewport.
 ## Find your next step
 
 <div class="grid cards" markdown>
+
+- **Change how a World is rendered**
+
+    Edit a render graph and its shader beside the World, then compare the image
+    with another graph's.
+
+    [Edit a graph and shader →](../development/render-graph-authoring.md#edit-a-graph-and-shader-beside-world) ·
+    [Compare render graphs →](../development/editor-workspace.md#compare-several-render-graphs)
 
 - **Make your first project**
 

@@ -18,6 +18,7 @@
 #include "internal/edit_history.h"
 #include "internal/editor_commands.h"
 #include "internal/editor_files.h"
+#include "internal/editor_guides.h"
 #include "internal/editor_icons.h"
 #include "internal/engine_pin.h"
 #include "internal/error_list.h"
@@ -109,6 +110,7 @@
 #include <QWidget>
 
 #include <ludus/foundation/base/core.h>
+#include <ludus/foundation/base/version.hpp>
 
 #include <cstring>
 #include <optional>
@@ -683,6 +685,10 @@ void MainWindow::BuildMenus()
     connect(BuildDebugAction_, &QAction::triggered, this, [this]() { launchAfterPreview(LaunchAction::Debug); });
     connect(Controller_, &EditorController::DebuggerSetupRequested, this, &MainWindow::OnDebuggerSetupRequested);
     connect(Controller_, &EditorController::WorldGraphUnavailable, this, &MainWindow::onWorldGraphUnavailable);
+    connect(Controller_, &EditorController::ProjectUpdateOffered, this, &MainWindow::offerProjectUpdate);
+    connect(Controller_, &EditorController::ProjectUpdateFailed, this, [this](const QString& message) {
+        QMessageBox::warning(this, QStringLiteral("Project Update Failed"), message);
+    });
     connect(Controller_, &EditorController::CiPinOffered, this, &MainWindow::OnCiPinOffered);
     connect(Controller_, &EditorController::CiPinFinished, this, &MainWindow::OnCiPinFinished);
     connect(Controller_, &EditorController::ReleaseEngineOffered, this, &MainWindow::onReleaseEngineOffered);
@@ -929,12 +935,23 @@ void MainWindow::BuildMenus()
     buildButton->setMenu(buildSplitMenu);
     mRenderGraphToolbar->addWidget(buildButton);
     mRenderGraphToolbar->addAction(mLivePreviewGraphAction);
-    mRenderGraphToolbar->addAction(mCancelGraphAction);
-    // Cancel is enabled only while a graph job runs, so it is a quiet icon; its tooltip names it and its shortcut.
-    QToolButton* cancelGraphButton =
-        qobject_cast<QToolButton*>(mRenderGraphToolbar->widgetForAction(mCancelGraphAction));
-    LUDUS_REQUIRE(cancelGraphButton != nullptr);
+    // Cancel shows only while a graph job runs or a build is pending. Its own toolbar item hides it without hiding
+    // the shared command from the Build menu or disabling the command's shortcut.
+    QToolButton* cancelGraphButton = new QToolButton(mRenderGraphToolbar);
+    cancelGraphButton->setObjectName(QStringLiteral("renderGraphCancelButton"));
+    cancelGraphButton->setAutoRaise(true);
+    cancelGraphButton->setFocusPolicy(Qt::NoFocus);
+    cancelGraphButton->setIconSize(mRenderGraphToolbar->iconSize());
+    connect(mRenderGraphToolbar, &QToolBar::iconSizeChanged, cancelGraphButton, &QToolButton::setIconSize);
+    mCancelGraphAction->setToolTip(QStringLiteral("Cancel Render Graph Job. ") + mCancelGraphAction->toolTip());
+    cancelGraphButton->setDefaultAction(mCancelGraphAction);
     cancelGraphButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    cancelGraphButton->setAccessibleName(QStringLiteral("Cancel Render Graph Job"));
+    QAction* cancelToolbarItem = mRenderGraphToolbar->addWidget(cancelGraphButton);
+    cancelToolbarItem->setVisible(mCancelGraphAction->isEnabled());
+    connect(mCancelGraphAction, &QAction::enabledChanged, cancelToolbarItem, [cancelToolbarItem](bool isEnabled) {
+        cancelToolbarItem->setVisible(isEnabled);
+    });
 
     // The Live Play session's commands only mean something while a session runs or is paused, so their toolbar
     // shows only then (RenderCapabilities). It sits after every global group, so appearing moves nothing.
@@ -1164,6 +1181,8 @@ void MainWindow::BuildMenus()
     buildWindowMenu(windowMenu);
 
     QMenu* helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    AddGuidesAction(*helpMenu, *this);
+    helpMenu->addSeparator();
 #if LUDUS_TARGET_OS != LUDUS_OS_WEB
     QAction* reportProblem = helpMenu->addAction(QStringLiteral("Report a &Problem..."));
     reportProblem->setObjectName(QStringLiteral("help.reportProblem"));
@@ -2655,7 +2674,12 @@ void MainWindow::RenderStatus()
         next = QStringLiteral("Save your project settings before checking setup, repairing, or building. "
                               "Other work areas save their own documents separately.");
     }
-    else if (project.Version != 2 || project.ProviderKind != Provider::Cmake)
+    else if (project.Version == 1 && project.ProviderKind == Provider::Cmake)
+    {
+        next = QStringLiteral("Reopen this project in the desktop Editor and choose Update Project to enable "
+                              "Project → Repair Project Setup.");
+    }
+    else if (project.ProviderKind != Provider::Cmake)
     {
         next = QStringLiteral("This project owns its engine and build setup. Use Build → Configure / Refresh Targets "
                               "to discover executables, then Build and Launch. SDK repair is available for version-2 "
@@ -2857,6 +2881,22 @@ void MainWindow::OnDebuggerSetupRequested()
                 }
             });
             picker->open();
+        }
+    });
+    dialog->open();
+}
+
+void MainWindow::offerProjectUpdate()
+{
+    const foundation::uint64 epoch = Controller_->State().ProjectEpoch;
+    const QString digest = Controller_->State().SavedDigest;
+    const QString engineVersion = QString::fromLatin1(foundation::version_string().data());
+    QMessageBox* dialog = CreateProjectUpdateDialog(this, Controller_->State().Saved.Name, engineVersion);
+    connect(dialog, &QMessageBox::finished, this, [this, dialog, epoch, digest, engineVersion](int) {
+        if (dialog->buttonRole(dialog->clickedButton()) == QMessageBox::AcceptRole &&
+            Controller_->State().ProjectEpoch == epoch && Controller_->State().SavedDigest == digest)
+        {
+            Controller_->MigrateProject(engineVersion);
         }
     });
     dialog->open();
