@@ -79,6 +79,12 @@ function(ludus_compile_renderer_shaders)
         if(NOT software_error AND software_rays)
             list(APPEND stages SOFTWARE_RAY_QUERIES)
         endif()
+        # Slang's direct Metal backend has no structured-buffer length query. SOFTWARE_RAY_QUERIES selects the
+        # SPIRV-Cross route, which has one. Other targets keep their ordinary compute compilation.
+        string(JSON buffer_lengths ERROR_VARIABLE lengths_error GET "${recipes}" "${name}" metal_buffer_lengths)
+        if(NOT lengths_error AND buffer_lengths AND CMAKE_SYSTEM_NAME MATCHES "^(Darwin|iOS)$")
+            list(APPEND stages SOFTWARE_RAY_QUERIES)
+        endif()
         string(JSON fragment_storage ERROR_VARIABLE fragment_error GET "${recipes}" "${name}" fragment_storage)
         if(NOT fragment_error AND fragment_storage)
             list(APPEND stages FRAGMENT_STORAGE)

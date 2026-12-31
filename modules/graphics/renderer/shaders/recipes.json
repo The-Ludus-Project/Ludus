@@ -864,6 +864,7 @@
   "renderer_compute_skinning": {
     "source": "renderer_compute_skinning.lusl",
     "compute": "ComputeMain",
+    "metal_buffer_lengths": true,
     "defines": {
       "LUDUS_SKINNED": 2
     }
