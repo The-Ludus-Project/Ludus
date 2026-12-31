@@ -10,6 +10,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qt6-base-dev ninja-build > /dev/null
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qt6-base-dev ninja-build fonts-dejavu-core > /dev/null
       - run: cmake -G Ninja -S . -B build -DCMAKE_CXX_COMPILER=clang++ && cmake --build build
       - run: QT_QPA_PLATFORM=offscreen build/probe
+      - run: mkdir shots && QT_QPA_PLATFORM=offscreen build/probe-old shots/before.png && QT_QPA_PLATFORM=offscreen build/probe shots/after.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots

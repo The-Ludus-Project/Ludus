@@ -6,3 +6,7 @@ add_executable(probe main.cpp src/disclosure_button.cpp src/graph_properties_lay
 target_compile_features(probe PRIVATE cxx_std_23)
 target_include_directories(probe PRIVATE src inc ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_CURRENT_BINARY_DIR}/generated/internal)
 target_link_libraries(probe PRIVATE Qt6::Widgets Qt6::Test)
+add_executable(probe-old main.cpp src/disclosure_button.cpp old/graph_properties_layout.cpp src/theme_fonts.cpp src/property_panel_fit.cpp)
+target_compile_features(probe-old PRIVATE cxx_std_23)
+target_include_directories(probe-old PRIVATE src inc)
+target_link_libraries(probe-old PRIVATE Qt6::Widgets Qt6::Test)
