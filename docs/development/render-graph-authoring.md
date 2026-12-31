@@ -15111,7 +15111,8 @@ drawable scene that it replaces:
 - **Materials.** A draw keeps its material when all of the material's inputs are equal:
   its values and textures, the lights, the light cluster bounds and the packed shadow
   regions. The graph compares the values, so a new `Materials` revision alone creates
-  nothing. A geometry change that moves the scene bounds creates every material again.
+  nothing. In a clustered graph, a geometry change that moves the scene bounds creates
+  every material again.
 - **The environment map**, while the `Environment` revision stays the same.
 - **The deferred G-buffer** and the images allocated with it, while the `Instances` and
   `Materials` revisions and the output stay the same.

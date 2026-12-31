@@ -1719,7 +1719,6 @@ TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[rend
     REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
     CHECK(fixture.GetResources().CreatedMaterials == 1);
     CHECK(fixture.GetResources().ReusedMaterials == 0);
-    // Move a vertex inside the bounds: the light clusters cover the bounds of the scene.
     const auto moveInside = [&fixture]() {
         fixture.Change();
         fixture.Positions[0].X = 0;
@@ -1730,26 +1729,24 @@ TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[rend
     CHECK(fixture.GetResources().CreatedMaterials == 1);
     CHECK(fixture.GetResources().ReusedMaterials == 1);
 
-    SECTION("frames in flight and later scenes share one material")
+    SECTION("a frame in flight and later scenes share one material")
     {
+        // The GPU does not finish this frame until the test says so.
+        fixture.Draw();
         constexpr usize CHANGES = 4;
         for (usize change = 0; change < CHANGES; ++change)
         {
-            // The GPU finishes no frame before the last one.
-            fixture.Draw();
             moveInside();
             REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
             CHECK(fixture.HasCurrentCopy() == true);
         }
         CHECK(fixture.GetResources().CreatedMaterials == 1);
         CHECK(fixture.GetResources().ReusedMaterials == CHANGES + 1);
-        // Replacing the material leaves the submitted frames theirs.
-        fixture.Draw();
+        // Replacing the material leaves the submitted frame its own.
         fixture.Material.Emission = {0, 1, 0};
         ++fixture.Revisions.Materials;
         REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
         CHECK(fixture.GetResources().CreatedMaterials == 2);
-        fixture.Draw();
         rhi::reference::Completed = rhi::reference::Submitted;
         fixture.Draw();
     }
@@ -1767,14 +1764,6 @@ TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[rend
         light.Intensity = 2;
         ++fixture.Revisions.Lights;
         moveInside();
-        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
-        CHECK(fixture.GetResources().CreatedMaterials == 2);
-        CHECK(fixture.GetResources().ReusedMaterials == 1);
-    }
-    SECTION("changed scene bounds create the materials again")
-    {
-        fixture.Change();
-        fixture.Positions[0].Y = 2;
         REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
         CHECK(fixture.GetResources().CreatedMaterials == 2);
         CHECK(fixture.GetResources().ReusedMaterials == 1);
@@ -1800,6 +1789,7 @@ TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[rend
         rhi::reference::Next = rhi::RasterStatus::Ready;
         CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
         fixture.Draw();
+        rhi::reference::Completed = rhi::reference::Submitted;
         CHECK(fixture.GetResources().CreatedMaterials == 1);
         // The next scene compares with the drawable one, so the earlier values find its material again.
         fixture.Material.Emission = {1, 0, 0};

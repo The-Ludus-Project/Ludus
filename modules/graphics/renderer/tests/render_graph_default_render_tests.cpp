@@ -769,11 +769,19 @@ TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixe
     enum class Step : uint8
     {
         Geometry,
+        Bounds, ///< Move the triangle's corner outside the scene bounds, which the light clusters cover.
         Material,
         Light,
     };
-    const StaticArray<Step, 7> steps{
-        {Step::Geometry, Step::Geometry, Step::Geometry, Step::Material, Step::Geometry, Step::Light, Step::Geometry}};
+    const StaticArray<Step, 9> steps{{Step::Geometry,
+                                      Step::Geometry,
+                                      Step::Geometry,
+                                      Step::Material,
+                                      Step::Geometry,
+                                      Step::Light,
+                                      Step::Geometry,
+                                      Step::Bounds,
+                                      Step::Geometry}};
     constexpr usize RUN_COUNT = 2; // With revisions, then without them, which prepares every scene whole.
     StaticArray<Array<uint8>, RUN_COUNT> pixels{};
     for (usize run = 0; run < RUN_COUNT; ++run)
@@ -861,6 +869,7 @@ TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixe
             else
             {
                 positions[CORNERS - 1].X += 0.1F;
+                positions[CORNERS - 1].Z += step == Step::Bounds ? 0.2F : 0.0F;
                 ++revisions.Geometry;
             }
             ++sceneRevision;
@@ -893,9 +902,10 @@ TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixe
         const uint64 reusedTargets = fixture.Graph.GetAllocationReport().ReusedDeferredTargets;
         if (hasRevisions == true)
         {
-            // The first scene, the changed material and the changed light each need a new one.
-            CHECK(resources.CreatedMaterials == 3);
-            CHECK(resources.ReusedMaterials == steps.GetSize() - 3);
+            // The first scene, the changed material, light and bounds each need a new one.
+            constexpr usize CREATED = 4;
+            CHECK(resources.CreatedMaterials == CREATED);
+            CHECK(resources.ReusedMaterials == steps.GetSize() - CREATED);
             // Only the changed material asks for new G-buffers.
             CHECK(reusedTargets == steps.GetSize() - 2);
         }
