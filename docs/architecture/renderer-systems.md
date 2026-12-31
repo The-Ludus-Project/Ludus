@@ -5658,12 +5658,14 @@ Williams's 1978 study motivates measuring both self-shadowing and changes at the
 contact. [Casting Curved Shadows on Curved Surfaces, pp. 270–274](https://cg.informatik.uni-freiburg.de/intern/seminar/shadowMapping_1978_Williams.pdf)
 
 On Apple M5 with Metal, the default graph and ForceRaster give identical linear
-output. At the steep angle, all 5,520 lit probes retained full visibility. At
-grazing incidence, 62 of 3,720 lit probes returned half visibility along one
-column beside a tessellation seam. The fixture permits one column's worth of
-lit probes to lose over 5% visibility at grazing incidence, with a peak loss
-limit of half the signal plus one RGBA8 code relative to the minimum admitted
-control. Both angles had zero falsely lit probes. The contact edge moved
+output. All 5,520 lit probes at the steep angle and all 3,720 at grazing
+incidence retained full visibility. The fixture permits no lit probe to lose
+over 5% visibility. Before
+[#4868](https://github.com/The-Ludus-Project/Ludus/issues/4868), the resolve
+extended one facet's plane over the next, and 62 grazing probes beside a
+tessellation seam were partly shadowed. Comparing on the plane the receiver
+lies on removed that loss without moving the contact edge. Both
+angles had zero falsely lit probes. The contact edge moved
 0.156 pixels inward at the steep angle and 0.051 pixels at the grazing angle,
 within a 1.5-pixel limit.
 

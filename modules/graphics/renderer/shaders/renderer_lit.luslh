@@ -700,8 +700,13 @@ struct ShadowLookup
     float32 UncertaintyDepth;
     bool IsNearCascade;
 };
-// The depth the caster stored at sampleUv has at the receiver's location, and the tolerance its comparison allows.
-float32 ProjectShadowCaster(in ShadowLookup lookup, float32x2 sampleUv, out float32 tolerance, out float32 stored)
+// The depth the caster stored at sampleUv has at the receiver's location, the tolerance its comparison allows, and the
+// stored depth with its slope per texel.
+float32 ProjectShadowCaster(in ShadowLookup lookup,
+                            float32x2 sampleUv,
+                            out float32 tolerance,
+                            out float32 stored,
+                            out float32x2 slope)
 {
     float32x4 code = ReadShadowCode(sampleUv);
     float32x2 centerTexel = sampleUv / lookup.Settings.zw;
@@ -712,7 +717,7 @@ float32 ProjectShadowCaster(in ShadowLookup lookup, float32x2 sampleUv, out floa
     // location from the slope stored at the sampled texel. A fixed bias alone cannot cover the depth
     // a grazing light spans across one texel: Sun-lit floors then shadowed themselves in texel stripes
     // that aliased into blotches moving with the camera.
-    float32x2 slope = DecodeShadowSlope(code.ba);
+    slope = DecodeShadowSlope(code.ba);
     stored = DecodeShadowDepth(code.rg);
     // The displaced receiver changes its own depth and where it meets the caster's plane. Allow both,
     // or a surface lit at a grazing angle shadows itself wherever the depth buffer rounds unfavourably.
@@ -725,27 +730,62 @@ float32 ProjectShadowCaster(in ShadowLookup lookup, float32x2 sampleUv, out floa
     return stored + dot(slope, offsetTexels);
 }
 // Visibility of the receiver against the four map texels nearest sampleTexel, bilinearly weighted.
+// Thanks to Hang Dou, Yajie Yan, Ethan Kerzner, Zeng Dai and Chris Wyman, "Adaptive Depth Bias for Shadow Maps",
+// Journal of Computer Graphics Techniques 3(4), 2014, https://jcgt.org/published/0003/04/08/, for comparing a caster
+// with the receiver's own plane. A caster's plane is only right on its own facet: extended past a convex edge it lies in
+// front of the next facet, which then shadowed itself in specks along a sphere's facet edges. Here the receiver's plane
+// comes from the map instead of its normal: when the receiver lies on the plane one of the texels stores, a caster no
+// nearer to the light than that plane belongs to the same surface or lies behind it, so it cannot block the receiver.
 static const int32 SHADOW_FILTER_TAP_COUNT = 4;
 float32 CompareShadowTexels(in ShadowLookup lookup, float32x2 sampleTexel)
 {
     float32x2 lowerTexel = floor(sampleTexel - 0.5) + 0.5;
     float32x2 fraction = sampleTexel - lowerTexel;
-    float32 visible = 0;
+    // One component per tap.
+    float32x4 weights = float32x4(0);
+    float32x4 projectedDepths = float32x4(0);
+    float32x4 storedDepths = float32x4(0);
+    float32x4 tolerances = float32x4(0);
+    float32x4 slopesX = float32x4(0);
+    float32x4 slopesY = float32x4(0);
+    float32x4 offsetsX = float32x4(0);
+    float32x4 offsetsY = float32x4(0);
     for (int32 tap = 0; tap < SHADOW_FILTER_TAP_COUNT; ++tap)
     {
         float32x2 corner = float32x2(float32(tap & 1), float32((tap >> 1) & 1));
         float32x2 sampleUv = clamp((lowerTexel + corner) * lookup.Settings.zw, lookup.Rectangle.xy, lookup.Rectangle.zw);
         float32 tolerance;
         float32 stored;
-        float32 projected = ProjectShadowCaster(lookup    = lookup,
-                                                sampleUv  = sampleUv,
-                                                tolerance => tolerance,
-                                                stored    => stored);
-        float32x2 weights = lerp(1 - fraction, fraction, corner);
-        float32 weight = weights.x * weights.y;
-        visible += lookup.ReceiverDepth - tolerance <= projected ? weight : 0;
+        float32x2 slope;
+        projectedDepths[tap] = ProjectShadowCaster(lookup    = lookup,
+                                                   sampleUv  = sampleUv,
+                                                   tolerance => tolerance,
+                                                   stored    => stored,
+                                                   slope     => slope);
+        float32x2 offsetTexels = lookup.ReceiverTexel - sampleUv / lookup.Settings.zw;
+        float32x2 tapWeights = lerp(1 - fraction, fraction, corner);
+        weights[tap] = tapWeights.x * tapWeights.y;
+        storedDepths[tap] = stored;
+        tolerances[tap] = tolerance;
+        slopesX[tap] = slope.x;
+        slopesY[tap] = slope.y;
+        offsetsX[tap] = offsetTexels.x;
+        offsetsY[tap] = offsetTexels.y;
     }
-    return visible;
+    float32x4 visible = select(lookup.ReceiverDepth - tolerances <= projectedDepths, float32x4(1), float32x4(0));
+    // Only a receiver that some texels light and others block can be shadowing itself across an edge.
+    if (any(visible > float32x4(0)) == true && any(visible < float32x4(1)) == true)
+    {
+        for (int32 tap = 0; tap < SHADOW_FILTER_TAP_COUNT; ++tap)
+        {
+            if (abs(lookup.ReceiverDepth - projectedDepths[tap]) <= tolerances[tap])
+            {
+                float32x4 surfaceDepths = lookup.ReceiverDepth - slopesX[tap] * offsetsX - slopesY[tap] * offsetsY;
+                visible = select(surfaceDepths - tolerances <= storedDepths, float32x4(1), visible);
+            }
+        }
+    }
+    return dot(weights, visible);
 }
 // Directional penumbrae (DirectLight::AngularRadiusRadians). Thanks to Randima Fernando, "Percentage-Closer Soft
 // Shadows", ACM SIGGRAPH 2005 Sketches, p. 35, https://doi.org/10.1145/1187112.1187153, for estimating the penumbra
@@ -780,10 +820,12 @@ float32 FilterDirectionalPenumbra(in ShadowLookup lookup, float32 diskTangent, f
         float32x2 sampleUv = clamp(sampleTexel * lookup.Settings.zw, lookup.Rectangle.xy, lookup.Rectangle.zw);
         float32 tolerance;
         float32 stored;
+        float32x2 slope;
         float32 projected = ProjectShadowCaster(lookup    = lookup,
                                                 sampleUv  = sampleUv,
                                                 tolerance => tolerance,
-                                                stored    => stored);
+                                                stored    => stored,
+                                                slope     => slope);
         if (lookup.ReceiverDepth - tolerance > projected)
         {
             blockerSum += stored;
