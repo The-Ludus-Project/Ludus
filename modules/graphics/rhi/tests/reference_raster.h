@@ -116,6 +116,11 @@ inline internal::RasterPassInfo Pass;
 inline internal::StorageTable<internal::RasterPipelineInfo> Pipelines;
 inline internal::StorageTable<foundation::Array<foundation::uint8>> BufferBytes;
 inline internal::StorageTable<foundation::usize> BufferSizes;
+/// Result of every WriteIdleBuffer that the services admit; other than Ready, no byte changes.
+inline RasterStatus BufferWriteStatus = RasterStatus::Ready;
+/// Admitted WriteIdleBuffer calls and the bytes they wrote.
+inline foundation::usize BufferWrites = 0;
+inline foundation::usize BufferWriteBytes = 0;
 inline internal::StorageTable<foundation::Array<foundation::uint8>> TextureBytes;
 inline internal::StorageTable<TextureDescription> TextureDescriptions;
 inline foundation::uint8 ReadbackBytes[internal::LIFETIME_TRANSFERS][internal::LIFETIME_TRANSFER_BYTES]{};

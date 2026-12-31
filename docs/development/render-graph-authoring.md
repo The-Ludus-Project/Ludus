@@ -15072,6 +15072,40 @@ indices are emitted into the plan. Each active camera must reach its designated
 surface color or exported image, independently of another camera’s route.
 View matrices must use the authored conventional [0,1] depth convention.
 
+#### Change part of a mesh
+
+By default, a raster graph compares every byte of each static mesh with the meshes it
+holds and uploads a changed one whole. For a mesh that changes often in small parts, fill
+in `RenderGraphMesh::Content`:
+
+1. Take an `Identity` from `MakeRenderGraphMeshIdentity()` once for each mesh.
+2. Increase `Revision` with every change of the geometry. Vertices can be added but not
+   removed. Leave an unused vertex in place without a triangle.
+3. List the changed runs of vertices and indices with the revision that changed them, and
+   set `BaseRevision` to the oldest revision that the list leads from. Keep a few
+   revisions of history, because a copy that is updated may be several behind. If you do
+   not know the changes, set `BaseRevision` to `Revision`; the graph then uploads the
+   mesh whole.
+
+The graph compares revisions, keeps the bounds of each 64-vertex block, and writes the
+runs into a GPU copy that no frame and no drawable scene uses. The scene with the changed
+copy becomes drawable like any other candidate, so frames in flight keep their data and a
+failed update leaves the last drawable scene. If no copy is free, or a write fails, the
+graph uploads the mesh whole.
+
+This costs memory: an identified mesh has two GPU copies from the start and three when
+changes come faster than frames finish. Each has room for an eighth more elements, and at
+least 1,536. The graph releases spare copies when the scene would otherwise exceed a
+resource limit. `GetReport().Resources` counts reused, updated and created meshes.
+
+The graph trusts the revisions. If the geometry changes under the same revision, or a run
+is missing, the picture is wrong. Meshes with `MaterialSlots` or a baked surface chart
+are still compared by their bytes. Do not give a height-field terrain an identity,
+because an identified mesh gets no terrain levels.
+
+The GPU test `Meshes updated in place draw the same pixels as meshes uploaded whole`
+checks both paths pixel by pixel after each of eight edits.
+
 `RejectIncomplete` is the shipping policy. `DiagnosticColor` can admit an editor
 marker route for unsupported material/layout inputs. Known static positions use
 magenta overlay geometry; an unknown vertex layout requires explicit finite

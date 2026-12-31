@@ -11,6 +11,8 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_participation.hpp>
 
+#include "mesh_changes.h"
+
 namespace ludus::graphics::renderer::internal
 {
 /// Whether every scene pass has admitted domain words and all of them carry the plan's one intent, or none has words.
@@ -66,6 +68,8 @@ struct SceneMemberTable final
     foundation::Array<SceneMember> Members;
     /// Mesh-space bounds by mesh slot, reused while the caller's geometry revision is unchanged.
     foundation::Array<foundation::math::Aabb3> MeshBounds;
+    /// Block boxes of identified meshes by mesh slot, so that the next extraction reads only their changes.
+    foundation::Array<KeptMeshBounds> KeptBounds;
     foundation::uint64 GeometryRevision = 0;
 };
 using SceneMemberTablePtr = foundation::SharedPtr<SceneMemberTable>;

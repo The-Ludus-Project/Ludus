@@ -117,6 +117,8 @@ namespace internal
 {
 class RenderGraphDeferredPass;
 class ForwardSceneGeneration;
+class ForwardSceneResources;
+struct MeshUpdate;
 struct DeferredMaterialBindings;
 struct ClearGlassExtent;
 class ClearGlassTarget;
@@ -1222,6 +1224,25 @@ private:
                       MaterialVersion& outMaterial,
                       LightSelection& outSelection,
                       const internal::DeferredShadowAtlas* deferredAtlasOrNull) noexcept;
+    /// Allows the scene resource cache to change the meshes that callers identify.
+    friend class internal::ForwardSceneResources;
+    /// How a mesh's content is used after its creation.
+    enum class MeshUse : foundation::uint8
+    {
+        Fixed,    ///< Never changes. A terrain grid gets coarser levels and repaired normals.
+        Changing, ///< updateMesh may replace parts of it. The buffers have room to grow.
+    };
+    [[nodiscard]] rhi::RasterStatus createMesh(const MeshDescription& input, MeshUse use, Mesh& outMesh) noexcept;
+    /// Whether updateMesh can change meshes of this renderer. Visibility inputs and reference tracing keep copies of a
+    /// mesh that it does not change.
+    [[nodiscard]] bool canUpdateMeshes() const noexcept;
+    /// Replace the changed runs of a MeshUse::Changing mesh that no snapshot, submitted frame or lease uses.
+    /// @param update Current mesh and the runs that differ from the content of `inoutMesh`.
+    /// @param inoutMesh Mesh to change. Success gives it a new handle. A failure after the first write releases the
+    /// mesh and clears the handle; after every other failure the mesh is unchanged.
+    /// @return Ready; InvalidState while the mesh is in use; NotReady while an earlier write is unfinished;
+    /// CapacityExceeded when the mesh has outgrown its buffers; InvalidDescription for invalid values; Unsupported.
+    [[nodiscard]] rhi::RasterStatus updateMesh(const internal::MeshUpdate& update, Mesh& inoutMesh) noexcept;
     enum class DrawMode : foundation::uint8
     {
         Color,

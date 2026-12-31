@@ -29,6 +29,38 @@ void AddReserved(Array<ElementType>& inoutArray, const ElementType& value) noexc
     LUDUS_ASSERT(inoutArray.GetSize() < inoutArray.GetCapacity());
     inoutArray.Add(value);
 }
+
+/// Record a changed run, joined to the previous one when they touch. Freed corners come back in descending order.
+void AddChange(Array<VoxelMeshRange>& inoutRanges, const VoxelMeshRange& range) noexcept
+{
+    if (inoutRanges.IsEmpty() == false)
+    {
+        VoxelMeshRange& last = inoutRanges[inoutRanges.GetSize() - 1];
+        if (last.Revision == range.Revision && last.First + last.Count == range.First)
+        {
+            last.Count += range.Count;
+            return;
+        }
+        if (last.Revision == range.Revision && range.First + range.Count == last.First)
+        {
+            last.First = range.First;
+            last.Count += range.Count;
+            return;
+        }
+    }
+    AddReserved(inoutRanges, range);
+}
+
+/// Drop the runs that `baseRevision` already has. They come first.
+void ForgetChanges(uint64 baseRevision, Array<VoxelMeshRange>& inoutRanges) noexcept
+{
+    usize count = 0;
+    while (count < inoutRanges.GetSize() && inoutRanges[count].Revision <= baseRevision)
+    {
+        ++count;
+    }
+    inoutRanges.RemoveRange(0, count);
+}
 } // namespace
 
 bool VoxelMaterialMeshCache::TryBuild(const VoxelChunkMeshCache& cache) noexcept
@@ -56,10 +88,22 @@ bool VoxelMaterialMeshCache::TryBuild(const VoxelChunkMeshCache& cache) noexcept
                     return false;
                 }
                 built.PublishUpdate();
+                for (VoxelMaterialMeshChanges& changes : built.mChanges)
+                {
+                    // Nothing has a copy of an unfinished build.
+                    changes.Corners.Clear();
+                    changes.Indices.Clear();
+                }
             }
         }
     }
     built.DiscardUpdate();
+    for (VoxelMaterialMeshChanges& changes : built.mChanges)
+    {
+        changes = {};
+        changes.Revision = 1;
+        changes.BaseRevision = 1;
+    }
     *this = Move(built);
     return true;
 }
@@ -103,6 +147,30 @@ bool VoxelMaterialMeshCache::TryStageUpdate(const VoxelChunkMeshUpdate& update) 
 
 void VoxelMaterialMeshCache::PublishUpdate() noexcept
 {
+    // Every changed mesh gets one new revision, whichever of the chunks change it.
+    for (const StagedChunk& staged : mStaged)
+    {
+        const Array<ChunkSection>& current = mChunks[staged.Chunk];
+        for (usize section = 0; section < current.GetSize(); ++section)
+        {
+            if (isKept(staged, section) == false)
+            {
+                mSlots[current[section].Mesh].IsChanging = true;
+            }
+        }
+        for (usize section = 0; section < staged.Sections.GetSize(); ++section)
+        {
+            if (staged.Sources[section].UnchangedSection == 0)
+            {
+                mSlots[staged.Sections[section].Mesh].IsChanging = true;
+            }
+        }
+    }
+    for (usize mesh = 0; mesh < mSlots.GetSize(); ++mesh)
+    {
+        mChanges[mesh].Revision += mSlots[mesh].IsChanging == true ? 1U : 0U;
+        mSlots[mesh].IsChanging = false;
+    }
     // Remove first, so that the new faces reuse the corners and never need more storage than was reserved.
     for (const StagedChunk& staged : mStaged)
     {
@@ -148,6 +216,11 @@ BorrowedView<const VoxelMaterialMesh> VoxelMaterialMeshCache::GetMeshes() const 
     return mMeshes.AsView();
 }
 
+BorrowedView<const VoxelMaterialMeshChanges> VoxelMaterialMeshCache::GetChanges() const noexcept
+{
+    return mChanges.AsView();
+}
+
 const VoxelMaterialMesh* VoxelMaterialMeshCache::FindMeshOrNull(uint16 material) const noexcept
 {
     for (const VoxelMaterialMesh& mesh : mMeshes)
@@ -172,13 +245,22 @@ bool VoxelMaterialMeshCache::findOrAddMesh(uint16 material, uint32& outMesh) noe
     }
     VoxelMaterialMesh mesh;
     mesh.Material = material;
+    VoxelMaterialMeshChanges changes;
+    changes.Revision = 1;
+    changes.BaseRevision = 1;
     if (mSlots.TryAdd({}) == false)
     {
+        return false;
+    }
+    if (mChanges.TryAdd(Move(changes)) == false)
+    {
+        mSlots.RemoveLast();
         return false;
     }
     if (mMeshes.TryAdd(Move(mesh)) == false)
     {
         mSlots.RemoveLast();
+        mChanges.RemoveLast();
         return false;
     }
     outMesh = static_cast<uint32>(mMeshes.GetSize() - 1);
@@ -320,7 +402,8 @@ bool VoxelMaterialMeshCache::reserveStaged() noexcept
         if (TryReserve(slots.FreeVertices, freeVertices) == false || TryReserve(mesh.PositionGrid, vertices) == false ||
             TryReserve(mesh.NormalGrid, vertices) == false || TryReserve(mesh.Uv, vertices) == false ||
             TryReserve(slots.Owners, faces) == false ||
-            TryReserve(mesh.Indices, faces * VOXEL_FACE_INDEX_COUNT) == false)
+            TryReserve(mesh.Indices, faces * VOXEL_FACE_INDEX_COUNT) == false ||
+            reserveChanges(demand, mChanges[index]) == false)
         {
             return false;
         }
@@ -328,11 +411,31 @@ bool VoxelMaterialMeshCache::reserveStaged() noexcept
     return true;
 }
 
+bool VoxelMaterialMeshCache::reserveChanges(const MeshDemand& demand, VoxelMaterialMeshChanges& inoutChanges) noexcept
+{
+    if (demand.AddedFaces == 0 && demand.RemovedFaces == 0)
+    {
+        return true;
+    }
+    // The update takes the next revision, so the history has room for one less.
+    if (inoutChanges.Revision - inoutChanges.BaseRevision >= CHANGE_HISTORY)
+    {
+        inoutChanges.BaseRevision = inoutChanges.Revision - (CHANGE_HISTORY - 1);
+        ForgetChanges(inoutChanges.BaseRevision, inoutChanges.Corners);
+        ForgetChanges(inoutChanges.BaseRevision, inoutChanges.Indices);
+    }
+    // At most one run for each corner, for each face that fills a gap and for each added face.
+    return TryReserve(inoutChanges.Corners, inoutChanges.Corners.GetSize() + demand.AddedVertices) == true &&
+           TryReserve(inoutChanges.Indices, inoutChanges.Indices.GetSize() + demand.RemovedFaces + demand.AddedFaces) ==
+               true;
+}
+
 // The mesh's last face takes the place of each removed one, so Indices never has a gap.
 void VoxelMaterialMeshCache::removeSection(const ChunkSection& section) noexcept
 {
     Array<uint32>& indices = mMeshes[section.Mesh].Indices;
     MeshSlots& slots = mSlots[section.Mesh];
+    VoxelMaterialMeshChanges& changes = mChanges[section.Mesh];
     for (const uint32 vertex : section.Vertices)
     {
         AddReserved(slots.FreeVertices, vertex);
@@ -351,6 +454,12 @@ void VoxelMaterialMeshCache::removeSection(const ChunkSection& section) noexcept
             const FaceOwner& owner = slots.Owners[last];
             mChunks[owner.Chunk][owner.Section].Faces[owner.Entry] = static_cast<uint32>(face);
             slots.Owners[face] = owner;
+            AddChange(changes.Indices,
+                      {
+                          .First = static_cast<uint32>(face * VOXEL_FACE_INDEX_COUNT),
+                          .Count = VOXEL_FACE_INDEX_COUNT,
+                          .Revision = changes.Revision,
+                      });
         }
         slots.Owners.RemoveLast();
         indices.RemoveRange(last * VOXEL_FACE_INDEX_COUNT, indices.GetSize());
@@ -363,12 +472,14 @@ void VoxelMaterialMeshCache::addSection(uint32 chunk, uint32 sectionIndex, const
     ChunkSection& section = mChunks[chunk][sectionIndex];
     VoxelMaterialMesh& mesh = mMeshes[section.Mesh];
     MeshSlots& slots = mSlots[section.Mesh];
+    VoxelMaterialMeshChanges& changes = mChanges[section.Mesh];
     for (usize index = 0; index < source.Vertices.GetSize(); ++index)
     {
         const VoxelMeshVertex& vertex = source.Vertices[index];
         if (slots.FreeVertices.IsEmpty() == true)
         {
             section.Vertices[index] = static_cast<uint32>(mesh.PositionGrid.GetSize());
+            AddChange(changes.Corners, { .First = section.Vertices[index], .Count = 1, .Revision = changes.Revision });
             AddReserved(mesh.PositionGrid, vertex.PositionGrid);
             AddReserved(mesh.NormalGrid, vertex.NormalGrid);
             AddReserved(mesh.Uv, vertex.Uv);
@@ -377,6 +488,7 @@ void VoxelMaterialMeshCache::addSection(uint32 chunk, uint32 sectionIndex, const
         const uint32 slot = slots.FreeVertices[slots.FreeVertices.GetSize() - 1];
         slots.FreeVertices.RemoveLast();
         section.Vertices[index] = slot;
+        AddChange(changes.Corners, { .First = slot, .Count = 1, .Revision = changes.Revision });
         mesh.PositionGrid[slot] = vertex.PositionGrid;
         mesh.NormalGrid[slot] = vertex.NormalGrid;
         mesh.Uv[slot] = vertex.Uv;
@@ -384,6 +496,12 @@ void VoxelMaterialMeshCache::addSection(uint32 chunk, uint32 sectionIndex, const
     for (usize entry = 0; entry < section.Faces.GetSize(); ++entry)
     {
         section.Faces[entry] = static_cast<uint32>(slots.Owners.GetSize());
+        AddChange(changes.Indices,
+                  {
+                      .First = section.Faces[entry] * static_cast<uint32>(VOXEL_FACE_INDEX_COUNT),
+                      .Count = VOXEL_FACE_INDEX_COUNT,
+                      .Revision = changes.Revision,
+                  });
         AddReserved(slots.Owners,
                     FaceOwner{ .Chunk = chunk, .Section = sectionIndex, .Entry = static_cast<uint32>(entry) });
         for (usize corner = 0; corner < VOXEL_FACE_INDEX_COUNT; ++corner)

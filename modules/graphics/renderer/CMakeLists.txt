@@ -71,7 +71,8 @@ target_sources(ludus_graphics_renderer PRIVATE src/graph_execution.cpp src/graph
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_placement.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/compute_skinning.cpp src/motion_pass.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp
+    src/mesh_upload.cpp src/mesh_changes.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -580,6 +581,7 @@ if(LUDUS_BUILD_TESTS)
         tests/raster_mesh_lights_tests.cpp
         tests/terrain_normals_tests.cpp
         tests/mesh_ranges_tests.cpp
+        tests/mesh_changes_tests.cpp
         tests/terrain_levels_tests.cpp
         tests/raster_mesh_light_grid_tests.cpp
         tests/raster_mesh_light_shadows_tests.cpp

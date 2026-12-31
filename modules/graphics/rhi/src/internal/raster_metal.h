@@ -842,6 +842,21 @@ RasterStatus RasterCreateBuffer(usize slot,
     }
     return GetRasterMetal().Buffers[slot] != nil ? RasterStatus::Ready : RasterStatus::OutOfMemory;
 }
+// RasterCreateBuffer allocates shared storage, but LifetimeUpload allocates private storage, which has no CPU address.
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    const id<MTLBuffer> buffer = GetRasterMetal().Buffers[slot];
+    if (buffer.storageMode != MTLStorageModeShared)
+    {
+        return RasterStatus::Unsupported;
+    }
+    uint8* bytes = static_cast<uint8*>([buffer contents]);
+    for (const BufferWrite& write : writes)
+    {
+        std::memcpy(bytes + write.Offset, write.Bytes.GetDataOrNull(), write.Bytes.GetSize());
+    }
+    return RasterStatus::Ready;
+}
 RasterStatus
 RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpload& upload, uint32) noexcept
 {

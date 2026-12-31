@@ -1922,7 +1922,7 @@ World order, `minimum` and `maximum` are inclusive cells, and lengths are in met
 A box starts at rest unless the step adds a `velocity` in metres per second.
 `editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
 with each edit's status, revision, rebuilt chunks and times, and the final position
-of every box. A refused edit, such as one that would fill the player's cells, is
+of every box. `rendererMilliseconds` is the renderer's scene update after the edit. A refused edit, such as one that would fill the player's cells, is
 recorded there and does not end the walk.
 
 Add `--raster-trial <empty directory>` after the walk arguments to time the view where
