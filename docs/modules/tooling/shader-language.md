@@ -1657,6 +1657,8 @@ headers alongside its renderer recipes.
   that calls `GetDimensions()` on a structured buffer fails the portable target set. It compiles
   for ray-query SPIR-V; Metal artifacts come from SPIR-V through SPIRV-Cross, whose buffer-size
   table the Metal RHI binds (`ludus_compile_shader` `SOFTWARE_RAY_QUERIES` or `NATIVE_RAY_QUERIES`).
+  A built-in renderer recipe sets `"metal_buffer_lengths": true` in `recipes.json` to take that route on
+  Apple targets only; Windows rejects those options, and other targets compile as ordinary compute.
 - **`extern slang` atomics on WGSL.** Slang's `Interlocked` functions need atomic types on WGSL,
   which only the declaring Slang can provide, so such modules fail the portable set and compile
   for ray-query SPIR-V, as their Slang originals do.
