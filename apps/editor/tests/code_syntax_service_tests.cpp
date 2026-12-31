@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QFontMetrics>
 #include <QLineEdit>
 #include <QPalette>
 #include <QRandomGenerator>
@@ -632,6 +633,54 @@ TEST_CASE("the scope header shows a pinned scope once and still shows a differen
 
     stickyOrNull->click();
     CHECK(editor.textCursor().blockNumber() == 0);
+}
+
+TEST_CASE("The code breadcrumb fits the pane at every width and keeps the innermost scope",
+          "[editor][code-editor][syntax]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Cpp);
+    constexpr int32 HEIGHT = 180;
+    constexpr int32 WIDE = 2400;
+    editor.resize(WIDE, HEIGHT);
+    editor.setPlainText(QStringLiteral("namespace environment_lighting {\nnamespace importance_sampling {\n"
+                                       "struct DirectionalDistribution {\nint EvaluateProbability() {\n"
+                                       "  return 2;\n}\n};\n}\n}\n"));
+    editor.show();
+    static_cast<void>(WaitForResult(editor));
+    constexpr int32 INNER_LINE = 5;
+    editor.GoToLine(INNER_LINE);
+    const QToolButton* breadcrumbsOrNull = editor.findChild<QToolButton*>(QStringLiteral("codeSyntaxBreadcrumbs"));
+    REQUIRE(breadcrumbsOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([breadcrumbsOrNull]() { return breadcrumbsOrNull->isVisible(); }) == true);
+    const QString whole = QStringLiteral(
+        "environment_lighting  ›  importance_sampling  ›  DirectionalDistribution  ›  EvaluateProbability");
+    CHECK(breadcrumbsOrNull->toolTip().toStdString() == whole.toStdString());
+    CHECK(breadcrumbsOrNull->text().toStdString() == whole.toStdString());
+
+    // A pane with room for the innermost scope only, whatever font the platform uses.
+    const QString innermost = QStringLiteral("…  ›  EvaluateProbability");
+    const QFontMetrics metrics = breadcrumbsOrNull->fontMetrics();
+    const int32 padding = breadcrumbsOrNull->sizeHint().width() - metrics.horizontalAdvance(whole);
+    const int32 narrow = editor.width() - breadcrumbsOrNull->parentWidget()->width() +
+                         breadcrumbsOrNull->geometry().left() + padding + metrics.horizontalAdvance(innermost);
+    REQUIRE(narrow < WIDE);
+    // Only the width changes here: no caret move or scroll updates the header.
+    editor.resize(narrow, HEIGHT);
+    QCoreApplication::processEvents();
+    CHECK(breadcrumbsOrNull->text().toStdString() == innermost.toStdString());
+    CHECK(breadcrumbsOrNull->toolTip().toStdString() == whole.toStdString());
+    CHECK(breadcrumbsOrNull->width() >= breadcrumbsOrNull->sizeHint().width());
+    CHECK(breadcrumbsOrNull->geometry().right() < breadcrumbsOrNull->parentWidget()->width());
+    const QString capture = qEnvironmentVariable("LUDUS_CODE_BREADCRUMB_CAPTURE");
+    if (capture.isEmpty() == false)
+    {
+        CHECK(editor.grab().save(capture) == true);
+    }
+
+    editor.resize(WIDE, HEIGHT);
+    QCoreApplication::processEvents();
+    CHECK(breadcrumbsOrNull->text().toStdString() == whole.toStdString());
 }
 
 TEST_CASE("a large syntax request leaves the event loop available and folds by indentation",
