@@ -1870,6 +1870,28 @@ const QString& RenderGraphPreview::GetRequestedPackagePath() const noexcept
 {
     return mState->RequestedPath;
 }
+bool RenderGraphPreview::IsLoadingOrDrawing(const QString& runtimePackagePath, const QString& rasterFallbackPath) const
+{
+    const State& state = *mState;
+    const renderer::RenderGraphCandidateState candidate = state.Activation.GetReport().Candidate;
+    if (state.RequestedPath != runtimePackagePath || state.RasterFallbackPath != rasterFallbackPath ||
+        state.LoadProblem.isEmpty() == false || state.IsResizeRejected == true || HasFailedDevice() == true ||
+        candidate == renderer::RenderGraphCandidateState::Failed ||
+        candidate == renderer::RenderGraphCandidateState::RestartRequired)
+    {
+        return false;
+    }
+    const State::Target& target = state.GetNextTarget();
+    if (target.PackagePath != runtimePackagePath || target.RuntimeIdentity.isEmpty() == true)
+    {
+        return false;
+    }
+    // A package cooked again at the same path is another input.
+    QFile file(runtimePackagePath);
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    return file.open(QIODevice::ReadOnly) == true && file.size() <= MAX_PACKAGE_BYTES &&
+           identity.addData(&file) == true && identity.result().toHex() == target.RuntimeIdentity;
+}
 const QString& RenderGraphPreview::GetActivePackagePath() const noexcept
 {
     return mState->Active.PackagePath;
@@ -2493,12 +2515,17 @@ bool RenderGraphPreview::HasPendingWork() const noexcept
     const State& state = *mState;
     const renderer::RenderGraphCandidateState candidate = state.Activation.GetReport().Candidate;
     const bool canPrepare = state.IsPaused == false || state.HasStepRequest == true || state.IsFrozen == true;
+    // The next Tick selects the renderer again, or stages the package that Load decoded while the device was busy.
+    const bool hasUnstagedRequest =
+        state.IsAttached == true && (state.ShouldReselectRenderer == true ||
+                                     (state.WaitingOrNull.Get() != nullptr &&
+                                      (state.HasStepRequest == true || state.ReferenceSize.isEmpty() == false)));
     return state.ShouldRetireTarget == true || state.HasFrameInFlight() == true || state.Inspector.IsBusy() == true ||
            state.Pixels.IsBusy() == true || state.Display.HasPendingSelectionOutline() == true ||
            state.Capture.HasPendingWork() == true || state.Results.IsBusy() == true ||
            state.DetectorCells.IsBusy() == true ||
            (canPrepare == true &&
-            (state.HasPendingPreparation == true ||
+            (hasUnstagedRequest == true || state.HasPendingPreparation == true ||
              (state.IsAttached == true && state.IsFrozen == false && state.HasFailedWorldData == false &&
               (state.WorldData.HasPendingWork() == true || state.IsAwaitingWorldData() == true)) ||
              (state.CanSubmitFrames == true && state.IsFrozen == false && state.IsResizeRejected == false &&

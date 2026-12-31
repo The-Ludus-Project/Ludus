@@ -18437,7 +18437,9 @@ builds/cooks an immutable draft and previews a
 successful result only if its project/request and semantic source/configuration
 identity still match. Native World rendering enables **Live Preview** automatically for
 background builds after graph/shader saves and paused shader typing;
-layout-only moves do not schedule a build. Saving is independent. **Cancel Render
+layout-only moves do not schedule a build. When the unedited engine default is already
+loading or drawing, Live Preview keeps it; **Preview** and **Build & Preview** load it
+again. Saving is independent. **Cancel Render
 Graph Job** disables live building; failures retain the last drawable preview. The existing preview's
 static-material/profile restrictions still apply.
 
