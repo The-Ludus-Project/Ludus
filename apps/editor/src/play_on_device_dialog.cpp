@@ -707,10 +707,10 @@ QString PlayOnDeviceDialog::selectedDeviceHandle() const
     const int index = mDeviceCombo->currentIndex();
     if (index >= 0 && mDeviceCombo->itemText(index) == mDeviceCombo->currentText())
     {
-        const QString data = mDeviceCombo->itemData(index).toString();
-        if (data.isEmpty() == false)
+        const QString handle = mDeviceCombo->itemData(index).toString();
+        if (handle.isEmpty() == false)
         {
-            return data;
+            return handle;
         }
     }
     return mDeviceCombo->currentText().trimmed();
