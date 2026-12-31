@@ -244,6 +244,17 @@ class ProjectSetupTests(unittest.TestCase):
         self.repair()
         self.assertEqual(ignore.read_bytes(), repaired)
 
+    def test_setup_leaves_the_ignore_files_of_checked_in_examples_unchanged(self):
+        # Development CI sets up the Cornell box example and rejects any edit of its tracked files.
+        examples = Path(__file__).resolve().parents[2] / "examples"
+        checked = 0
+        for ignore in sorted(examples.glob("*/.gitignore")):
+            lines = ignore.read_bytes().splitlines()
+            if b"/.ludus/" in lines:
+                checked += 1
+                self.assertEqual([rule for rule in setup.IGNORE_RULES if rule not in lines], [], ignore)
+        self.assertGreater(checked, 0)
+
     def test_a_refreshed_engine_install_does_not_make_the_recorded_setup_stale(self):
         # ./init.sh rebuilds this editor's engine whenever the checkout moved; its install keeps its path and
         # identity but its libraries and revision change. That must not report "inputs changed; run repair".

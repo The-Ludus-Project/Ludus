@@ -7,3 +7,4 @@
 /assets/.scene-writer.lock
 # macOS Finder metadata.
 .DS_Store
+/.ludus-trash/
