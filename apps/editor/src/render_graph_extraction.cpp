@@ -61,7 +61,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     extraction.View.Atmosphere = scene.GetAtmosphereForView();
     extraction.View.Rain = scene.Rain;
     extraction.Revision = revision;
-    // Authored mesh documents carry no normals, and the forward renderer rejects a mesh without them
+    // Authored mesh documents may omit normals, and the forward renderer rejects a mesh without them
     // (issue 3005). Derive them before any geometry is borrowed; the extraction's scene copy owns them.
     if (definitionOrNull == nullptr)
     {

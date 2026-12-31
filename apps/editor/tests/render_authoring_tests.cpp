@@ -195,6 +195,44 @@ TEST_CASE("Mesh import validation rejects corrupt indices and missing UVs atomic
     CHECK_FALSE(RenderScene::Load(f.Root, f.World, f.Scene, f.Error));
     CHECK(f.Scene.Identity == identity);
 }
+TEST_CASE("A project mesh may store normals and rejects malformed ones atomically", "[editor][render-authoring]")
+{
+    Fixture f;
+    const QJsonObject source = QJsonDocument::fromJson(Read(f.Path(QStringLiteral("cube.mesh.json")))).object();
+    const qsizetype count = source.value(QStringLiteral("positions")).toArray().size();
+    const auto load = [&](const QJsonValue& normals) {
+        QJsonObject mesh = source;
+        mesh.insert(QStringLiteral("normals"), normals);
+        Write(f.Path(QStringLiteral("cube.mesh.json")), QJsonDocument(mesh).toJson());
+        return RenderScene::Load(f.Root, f.World, f.Scene, f.Error);
+    };
+    QJsonArray normals;
+    for (qsizetype i = 0; i < count; ++i)
+    {
+        normals.append(QJsonArray{0, 2, 0});
+    }
+    const bool isLoaded = load(normals);
+    INFO(f.Error.toStdString());
+    REQUIRE(isLoaded == true);
+    REQUIRE(f.Scene.Meshes.front().Normals.size() == count);
+    CHECK(f.Scene.Meshes.front().Normals.front() == math::Vector3{0, 1, 0});
+
+    const QByteArray identity = f.Scene.Identity;
+    CHECK(load(QJsonArray{QJsonArray{0, 1, 0}}) == false);
+    CHECK(f.Error.contains(QStringLiteral("Mesh normals must match the positions")) == true);
+    CHECK(load(QStringLiteral("smooth")) == false);
+    for (const QJsonValue& malformed : {QJsonValue(QJsonArray{0, 0, 0}),
+                                        QJsonValue(QJsonArray{0, 1}),
+                                        QJsonValue(QJsonArray{0, QStringLiteral("1"), 0}),
+                                        QJsonValue(1)})
+    {
+        QJsonArray edited = normals;
+        edited[1] = malformed;
+        CHECK(load(edited) == false);
+        CHECK(f.Error.contains(QStringLiteral("Mesh normals[1]")) == true);
+        CHECK(f.Scene.Identity == identity);
+    }
+}
 TEST_CASE("Preview files reject traversal and symlinks and do not escape the project", "[editor][render-authoring]")
 {
     Fixture f;
