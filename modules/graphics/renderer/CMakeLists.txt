@@ -1745,7 +1745,10 @@ function(ludus_add_cpu_parity_tests)
         # AVX-512: x - float64(int32(x)) is 0 for the graph's 116 million wavelengths. On 20 hosted machines every run
         # failed without AVX-512 and passed with it, and every run passed at 128 bits (run 52736232375). Other Vulkan
         # drivers ignore the variable.
-        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128")
+        # The driver's shader cache does not record the width. Code cached at one width and run at the other gave the
+        # wrong result above or crashed the starter test in every run (run 52920382250), so this test uses no cache.
+        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY
+            ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128" "MESA_SHADER_CACHE_DISABLE=true")
     endif()
 endfunction()
 
