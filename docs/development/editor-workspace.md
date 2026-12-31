@@ -6818,8 +6818,10 @@ accumulate. The graph image is the
 viewport's graph output at the reference camera, whichever graph that is: a
 converged capture of an accumulating graph, or one frame of a raster graph. The
 summary says which. The render graph side uses the viewport's exposure, but not
-the World grid, which the reference never draws. The difference image is red where
-the render graph is brighter than the reference and blue where it is darker. It is
+the World grid, which the reference never draws. The difference image is orange where
+the render graph is brighter than the reference and blue where it is darker. Errors of
+the same size look equally strong in either colour. Runs saved by earlier Editors use red
+instead of orange. The image is
 black where they agree, saturates at 0.25 display units, and is grey where no
 reference sample exists yet. The statistics cover pixels with at least one
 reference sample. The summary labels an unfinished capture **INCOMPLETE** and a
