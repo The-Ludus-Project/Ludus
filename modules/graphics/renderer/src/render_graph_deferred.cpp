@@ -260,7 +260,8 @@ RenderGraphDeferredProgram::~RenderGraphDeferredProgram() noexcept
 Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
                                               const rhi::RasterShaderDescription& vertex,
                                               const rhi::RasterShaderDescription& lighting,
-                                              const rhi::RasterShaderDescription& depth) noexcept
+                                              const rhi::RasterShaderDescription& depth,
+                                              const rhi::RasterShaderDescription* surfaceOrNull) noexcept
 {
     if (mIsInitialized == true || lighting.Bindings.GetSize() != DEFERRED_BINDING_COUNT ||
         depth.Bindings.GetSize() != 1)
@@ -350,6 +351,10 @@ Status RenderGraphDeferredProgram::Initialize(rhi::DeviceHandle device,
     {
         status = rhi::CreateSampler(device, { .Filter = rhi::RasterFilter::Linear }, mAtmosphereSampler);
     }
+    if (IsAccepted(status) == true && surfaceOrNull != nullptr)
+    {
+        status = mAtmosphere.InitializeSurface(device, *surfaceOrNull);
+    }
     mStatus = status;
     return IsAccepted(status) == true ? Poll() : status;
 }
@@ -359,7 +364,7 @@ Status RenderGraphDeferredProgram::Poll() noexcept
     {
         return mStatus;
     }
-    constexpr usize DEPENDENCY_COUNT = 9;
+    constexpr usize DEPENDENCY_COUNT = 10;
     const StaticArray<Status, DEPENDENCY_COUNT> dependencies{{rhi::GetStatus(mDevice, mVertex),
                                                               rhi::GetStatus(mDevice, mLighting),
                                                               rhi::GetStatus(mDevice, mDepth),
@@ -368,7 +373,8 @@ Status RenderGraphDeferredProgram::Poll() noexcept
                                                               rhi::GetStatus(mDevice, mVertices),
                                                               rhi::GetStatus(mDevice, mIndices),
                                                               rhi::GetStatus(mDevice, mLtcTable),
-                                                              rhi::GetStatus(mDevice, mAtmosphereSampler)}};
+                                                              rhi::GetStatus(mDevice, mAtmosphereSampler),
+                                                              mAtmosphere.GetSurfaceStatus()}};
     for (const Status status : dependencies)
     {
         if (status != Status::Ready)
@@ -1771,6 +1777,30 @@ Status RenderGraphDeferredPass::drawSkyVisibility() noexcept
     pass.DepthLoad = rhi::RasterLoad::Discard;
     const Status status = rhi::BeginRasterPass(program.mDevice, pass);
     return status == Status::Ready ? program.draw(mSkyVisibilityPipeline, mSkyVisibilityBindings) : status;
+}
+DeferredLightingSource RenderGraphDeferredPass::GetLightingSource() const noexcept
+{
+    if (mStatus != Status::Ready || mMaterial.HasMaterial == false)
+    {
+        return DeferredLightingSource::None;
+    }
+    if (mShouldDrawScreenSpaceGi == true)
+    {
+        return DeferredLightingSource::DiffuseBounce;
+    }
+    if (mHasSkin == true)
+    {
+        return DeferredLightingSource::Skin;
+    }
+    if (mCamera.LightingView != DeferredLightingView::Final)
+    {
+        return DeferredLightingSource::LightingView;
+    }
+    if (mIsAtmosphereLit == true && mTargetsOrNull->mProgramOrNull->mAtmosphere.HasProjectSurface() == false)
+    {
+        return DeferredLightingSource::Atmosphere;
+    }
+    return DeferredLightingSource::Package;
 }
 bool RenderGraphDeferredPass::ShouldDrawScreenSpaceGi() const noexcept
 {

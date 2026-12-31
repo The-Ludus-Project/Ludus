@@ -992,6 +992,7 @@ struct RenderGraphPreview::State final
     bool HasRenderedView = false;
     bool HasRenderedScreenSpaceDiffuse = false;
     bool HasRenderedDynamicDiffuse = false;
+    renderer::DeferredLightingSource LightingSource = renderer::DeferredLightingSource::None;
     WorldLightingFrame RenderedLighting;
     WorldLightingFrame PublishedLighting;
     [[nodiscard]] WorldLightingFrame DescribeOutputLighting() const
@@ -2693,6 +2694,9 @@ void RenderGraphPreview::tick(RenderGraphPreviewWork work)
             state.Trace.Cancel("target changed");
             return;
         }
+        // The selected output may have changed while the producer was pending. Keep the route of
+        // the exact texture being copied. A later output revision discards this copy before publication.
+        state.LightingSource = activeOrNull->GetDrawableLightingSource(resource);
         // Retrying a busy display slot still refers to the same completed submission.
         if (state.Completed.Serial == 0)
         {
@@ -2923,6 +2927,7 @@ void RenderGraphPreview::publishFrame(bool isGpuFrame)
                             ? state.TargetChoice + QStringLiteral(" (Force raster diagnostic)")
                             : state.TargetChoice,
         .ProjectGraphPath = source.ProjectGraphPath,
+        .LightingSource = state.LightingSource,
     };
     if (isGpuFrame == false)
     {

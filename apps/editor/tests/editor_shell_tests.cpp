@@ -1106,6 +1106,30 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     {
         REQUIRE(window.grab().save(capture + QStringLiteral("-raster.png")) == true);
     }
+    // Drive the viewport menu. The selection can change before the image and its caption arrive.
+    using ludus::graphics::renderer::DeferredLightingSource;
+    QComboBox* targetsOrNull = viewport->findChild<QComboBox*>(QStringLiteral("worldGraphTargets"));
+    REQUIRE(targetsOrNull != nullptr);
+    const int32 finalIndex = targetsOrNull->currentIndex();
+    const int32 directIndex = targetsOrNull->findText(QStringLiteral("Lighting: Direct lights"));
+    REQUIRE(finalIndex >= 0);
+    REQUIRE(directIndex >= 0);
+    targetsOrNull->setCurrentIndex(directIndex);
+    waitFor([&]() {
+        return previewOrNull->GetPublishedOrigin().LightingSource == DeferredLightingSource::LightingView &&
+               caption->text().contains(QStringLiteral("Lighting view hides graph lighting. Choose Final")) == true;
+    });
+    CHECK(caption->text().contains(QStringLiteral("Presented")) == false);
+    if (capture.isEmpty() == false)
+    {
+        REQUIRE(window.grab().save(capture + QStringLiteral("-lighting-view.png")) == true);
+    }
+    targetsOrNull->setCurrentIndex(finalIndex);
+    waitFor([&]() {
+        return previewOrNull->GetPublishedOrigin().LightingSource == DeferredLightingSource::Package &&
+               caption->text().contains(QStringLiteral("Presented")) == true;
+    });
+    CHECK(caption->text().contains(QStringLiteral("Lighting view hides graph lighting")) == false);
     const ludus::foundation::uint64 generation = previewOrNull->GetPresentedGeneration();
     const ludus::foundation::uint64 revision = previewOrNull->GetPresentedRevision();
     const QString shown = QStringLiteral("Showing G%1 ·").arg(generation);
@@ -1205,6 +1229,23 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     });
     CHECK(caption->toolTip().contains(QStringLiteral("graphs/Main/main.lurender.json")) == true);
     CHECK(previewOrNull->GetPresentedGeneration() > generation);
+    // A caption follows the accepted image, even if the active graph already serves a different view.
+    {
+        RenderingWorkspaceStatus retained(*renderer, viewport);
+        retained.show();
+        GraphFrameOrigin frame = previewOrNull->GetPublishedOrigin();
+        REQUIRE(frame.Generation != 0);
+        frame.LightingSource = DeferredLightingSource::Atmosphere;
+        retained.SetPresentedFrame(frame);
+        REQUIRE(QTest::qWaitFor([&]() {
+                    return retained.text().contains(QStringLiteral("Rebuild the graph to see lighting edits"));
+                }) == true);
+        CHECK(retained.text().contains(QStringLiteral("Presented")) == false);
+        frame.LightingSource = DeferredLightingSource::Package;
+        retained.SetPresentedFrame(frame);
+        REQUIRE(QTest::qWaitFor([&]() { return retained.text().contains(QStringLiteral("Atmosphere")) == false; }) ==
+                true);
+    }
     renderer->AcceptResult(failed);
     CHECK(renderer->GetLastResult().IsSuccessful == true);
     CHECK(caption->text().contains(QStringLiteral("Preview failed")) == false);
