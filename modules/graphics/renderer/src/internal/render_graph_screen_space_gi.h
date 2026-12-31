@@ -27,6 +27,8 @@ public:
                                             ScreenSpaceGiExtent extent,
                                             ScreenSpaceDiffuse mode) noexcept;
     [[nodiscard]] foundation::uint64 GetAttachmentBytes() const noexcept;
+    /// Whether creating the programs failed. Prepare then returns the same failure on every call.
+    [[nodiscard]] bool HasFailed() const noexcept;
 
 private:
     friend class RenderGraphScreenSpaceGiView;

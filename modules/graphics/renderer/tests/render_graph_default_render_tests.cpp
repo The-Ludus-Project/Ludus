@@ -39,6 +39,7 @@
 #include <ludus/graphics/rhi/spatial_upscale.h>
 
 #include <cmath>
+#include <cstring>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -759,6 +760,161 @@ TEST_CASE("Meshes updated in place draw the same pixels as meshes uploaded whole
         previous = updated;
     }
     CHECK(fixture.Graph.GetReport().Resources.UpdatedMeshes >= EDITS - 1);
+}
+
+TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixels as new ones",
+          "[render-graph][clustered-deferred][gpu]")
+{
+    // Each step replaces the scene. A geometry step moves a triangle inside unchanged scene bounds.
+    enum class Step : uint8
+    {
+        Geometry,
+        Material,
+        Light,
+    };
+    const StaticArray<Step, 7> steps{
+        {Step::Geometry, Step::Geometry, Step::Geometry, Step::Material, Step::Geometry, Step::Light, Step::Geometry}};
+    constexpr usize RUN_COUNT = 2; // With revisions, then without them, which prepares every scene whole.
+    StaticArray<Array<uint8>, RUN_COUNT> pixels{};
+    for (usize run = 0; run < RUN_COUNT; ++run)
+    {
+        const bool hasRevisions = run == 0;
+        GraphGpuFixture fixture;
+        const core::UniquePtr<renderer::RenderGraphPackage> package =
+            LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+        const renderer::RenderGraphPrograms programs =
+            package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        const auto settle = [&fixture](rhi::RasterStatus status) -> rhi::RasterStatus {
+            constexpr usize POLL_ATTEMPTS = 10000;
+            for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+            {
+                threading::SleepFor(timing::Milliseconds(1));
+                status = fixture.Graph.Poll();
+            }
+            return status;
+        };
+        REQUIRE(
+            settle(fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+        constexpr usize CORNERS = 7;
+        // A wall over the view, and a triangle in front of it whose last corner moves.
+        StaticArray<math::Vector3, CORNERS> positions{{{-1, -1, 0.4F},
+                                                       {1, -1, 0.4F},
+                                                       {1, 1, 0.4F},
+                                                       {-1, 1, 0.4F},
+                                                       {-0.5F, -0.5F, 0.5F},
+                                                       {0.5F, -0.5F, 0.5F},
+                                                       {0, 0.5F, 0.5F}}};
+        const StaticArray<uint32, 9> indices{{0, 1, 2, 0, 2, 3, 4, 5, 6}};
+        StaticArray<math::Vector3, CORNERS> normals{};
+        for (math::Vector3& normal : normals)
+        {
+            normal = {0, 0, 1};
+        }
+        renderer::RenderGraphMesh& mesh = fixture.Meshes[0];
+        mesh.Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+        mesh.Geometry.Normals = normals.GetData();
+        const uint32 materialIndex = 0;
+        mesh.MaterialBindings = {&materialIndex, 1};
+        renderer::SceneShaderMaterial material;
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Color = {1, 1, 1};
+        light.Direction = {-0.6F, 0, -0.8F};
+        light.Intensity = 1;
+        light.ShouldCastRasterShadows = true;
+        renderer::SceneShaderInputs inputs;
+        inputs.Materials = {&material, 1};
+        inputs.Lights = {&light, 1};
+        inputs.Environment = {0.02F, 0.03F, 0.01F};
+        renderer::Renderer compositor;
+        REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                           shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+        renderer::ViewMapping mapping;
+        REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                             {0, 0, WIDTH, HEIGHT},
+                                             WIDTH,
+                                             HEIGHT,
+                                             mapping) == rhi::RasterStatus::Ready);
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect;
+        REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+        renderer::Presentation presentation;
+        REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+        renderer::RenderGraphSceneRevisions revisions{1, 1, 1, 1, 1};
+        renderer::RenderGraphReport report;
+        uint64 sceneRevision = 0;
+        for (const Step step : steps)
+        {
+            if (step == Step::Material)
+            {
+                material.BaseColor = {0.2F, 0.6F, 0.8F};
+                ++revisions.Materials;
+            }
+            else if (step == Step::Light)
+            {
+                light.Color = {1, 0.5F, 0.25F};
+                ++revisions.Lights;
+            }
+            else
+            {
+                positions[CORNERS - 1].X += 0.1F;
+                ++revisions.Geometry;
+            }
+            ++sceneRevision;
+            REQUIRE(settle(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                                sceneRevision,
+                                                renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                report,
+                                                &inputs,
+                                                sceneRevision,
+                                                hasRevisions == true ? revisions
+                                                                     : renderer::RenderGraphSceneRevisions{})) ==
+                    rhi::RasterStatus::Ready);
+            CHECK(fixture.Graph.GetAllocationReport().DeferredAllocations == 3);
+            REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+            REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+            REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+            const rhi::RasterStatus confirmed = fixture.Graph.ConfirmSubmission(completion);
+            REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
+            REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+            for (const uint8 value : fixture.Pixels)
+            {
+                REQUIRE(pixels[run].TryAdd(value) == true);
+            }
+        }
+        const renderer::RenderGraphSceneResourceReport resources = fixture.Graph.GetReport().Resources;
+        const uint64 reusedTargets = fixture.Graph.GetAllocationReport().ReusedDeferredTargets;
+        if (hasRevisions == true)
+        {
+            // The first scene, the changed material and the changed light each need a new one.
+            CHECK(resources.CreatedMaterials == 3);
+            CHECK(resources.ReusedMaterials == steps.GetSize() - 3);
+            // Only the changed material asks for new G-buffers.
+            CHECK(reusedTargets == steps.GetSize() - 2);
+        }
+        else
+        {
+            CHECK(resources.CreatedMaterials == steps.GetSize());
+            CHECK(resources.ReusedMaterials == 0);
+            CHECK(reusedTargets == 0);
+        }
+    }
+    CHECK(pixels[0] == pixels[1]);
+    // Every step shows, so an image that a later scene failed to replace would differ.
+    for (usize step = 1; step < steps.GetSize(); ++step)
+    {
+        CAPTURE(step);
+        CHECK(std::memcmp(pixels[0].GetData() + step * PIXEL_BYTES,
+                          pixels[0].GetData() + (step - 1) * PIXEL_BYTES,
+                          PIXEL_BYTES) != 0);
+    }
 }
 
 TEST_CASE("forward-lit reuses immutable assets and preserves the drawable scene on rejection",

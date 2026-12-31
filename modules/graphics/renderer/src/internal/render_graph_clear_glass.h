@@ -40,6 +40,8 @@ public:
                                          rhi::BindingSetHandle& outBindings) const noexcept;
     /// Logical bytes of one RGBA16F color and its RHI-owned Depth32Float attachment.
     [[nodiscard]] foundation::uint64 GetAttachmentBytes() const noexcept;
+    /// Whether Prepare failed. It then returns the same failure on every call.
+    [[nodiscard]] bool HasFailed() const noexcept;
 
 private:
     rhi::DeviceHandle mDevice{};

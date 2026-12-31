@@ -15106,6 +15106,23 @@ because an identified mesh gets no terrain levels.
 The GPU test `Meshes updated in place draw the same pixels as meshes uploaded whole`
 checks both paths pixel by pixel after each of eight edits.
 
+#### What a changed scene keeps
+
+When you pass nonzero `RenderGraphSceneRevisions`, a new scene also keeps parts of the
+drawable scene that it replaces:
+
+- **Materials.** A draw keeps its material when all of the material's inputs are equal:
+  its values and textures, the lights, the light cluster bounds and the packed shadow
+  regions. The graph compares the values, so a new `Materials` revision alone creates
+  nothing. A geometry change that moves the scene bounds creates every material again.
+- **The environment map**, while the `Environment` revision stays the same.
+- **The deferred G-buffer** and the images allocated with it, while the `Instances` and
+  `Materials` revisions and the output stay the same.
+
+A failed update changes none of them for the drawable scene. Without revisions, every
+changed scene prepares all of them again. `GetReport().Resources` counts created and reused
+materials, and `GetAllocationReport().ReusedDeferredTargets` counts kept G-buffers.
+
 `RejectIncomplete` is the shipping policy. `DiagnosticColor` can admit an editor
 marker route for unsupported material/layout inputs. Known static positions use
 magenta overlay geometry; an unknown vertex layout requires explicit finite

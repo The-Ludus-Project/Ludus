@@ -49,6 +49,8 @@ public:
                                          const rhi::RasterPassDescription& output) noexcept;
     /// Logical bytes of the RGBA8 image and its RHI-owned Depth32Float; zero until Prepare allocates them.
     [[nodiscard]] foundation::uint64 GetAttachmentBytes() const noexcept;
+    /// Whether Prepare failed. It then returns the same failure on every call.
+    [[nodiscard]] bool HasFailed() const noexcept;
 
 private:
     [[nodiscard]] rhi::RasterStatus create(const AntialiasingDescription& description) noexcept;

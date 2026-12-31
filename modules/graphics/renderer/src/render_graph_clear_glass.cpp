@@ -197,6 +197,10 @@ rhi::RasterPipelineHandle ClearGlassTarget::GetGlass(bool isReverseDepth) const 
 {
     return isReverseDepth == true ? mReverseGlass : mGlass;
 }
+bool ClearGlassTarget::HasFailed() const noexcept
+{
+    return IsAccepted(mStatus) == false && mStatus != Status::NotReady && mStatus != Status::Unsupported;
+}
 uint64 ClearGlassTarget::GetAttachmentBytes() const noexcept
 {
     return mAttachmentBytes;

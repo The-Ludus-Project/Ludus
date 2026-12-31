@@ -5,6 +5,7 @@
 #include "internal/raster_mesh_light_grid.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/raster_mesh_lights.h"
+#include "internal/scene_material.h"
 #include "internal/scene_material_validation.h"
 #include <ludus/graphics/renderer/deferred_layout.h>
 
@@ -892,7 +893,8 @@ struct ForwardSceneGeneration::State final
     Array<usize> TexturePins;
     Array<SceneItem> Items;
     Array<LitMaterialDescription> Descriptions;
-    Array<MaterialVersion> Materials;
+    /// One per description; shared with the previous generation where the inputs are equal.
+    Array<SharedPtr<SceneMaterial>> Materials;
     Array<DirectLight> Lights;
     Array<uint64> BakedLightIds;
     usize SurfaceChartDraws = 0;
@@ -917,15 +919,39 @@ struct ForwardSceneGeneration::State final
     bool HasRoomScaleItem = false;
     SharedPtr<EnvironmentMap> Environment;
     usize PreparedMaterials = 0;
+    /// Share the materials of `previous` that this generation would create again. Poll creates the others.
+    void ReuseMaterials(const State& previous) noexcept
+    {
+        const LightClusterDescription& previousClusters = previous.Clusters;
+        if (previous.OwnerOrNull != OwnerOrNull || previous.Lights != Lights ||
+            previous.BakedLightIds != BakedLightIds || AreClusterGridsEqual(previousClusters, Clusters) == false ||
+            AreMaterialShadowsEqual(previous.ShadowResources->Atlas, ShadowResources->Atlas) == false)
+        {
+            return;
+        }
+        // Draws keep their order, so an added or a removed draw only shifts the matches after it.
+        usize next = 0;
+        for (usize index = 0; index < Descriptions.GetSize(); ++index)
+        {
+            for (const usize source : StaticArray<usize, 2>{{next, index}})
+            {
+                if (source >= previous.Materials.GetSize() || previous.Materials[source].Get() == nullptr ||
+                    AreLitMaterialsEqual(previous.Descriptions[source], Descriptions[index]) == false ||
+                    OwnerOrNull->RendererOrNull->GetStatus(previous.Materials[source]->Handle) != Status::Ready)
+                {
+                    continue;
+                }
+                Materials[index] = previous.Materials[source];
+                next = source + 1;
+                break;
+            }
+        }
+    }
     ~State() noexcept
     {
         if (OwnerOrNull == nullptr)
         {
             return;
-        }
-        for (MaterialVersion& material : Materials)
-        {
-            static_cast<void>(OwnerOrNull->RendererOrNull->Release(material));
         }
         for (const usize index : MeshPins)
         {
@@ -1406,7 +1432,17 @@ Status ForwardSceneGeneration::Poll() noexcept
     }
     for (; state.PreparedMaterials < state.Descriptions.GetSize(); ++state.PreparedMaterials)
     {
-        LitMaterialDescription& description = state.Descriptions[state.PreparedMaterials];
+        SharedPtr<SceneMaterial>& material = state.Materials[state.PreparedMaterials];
+        if (material.Get() != nullptr)
+        {
+            owner.Report.DroppedLights = material->DroppedLights;
+            owner.Report.OverflowClusters = material->OverflowClusters;
+            owner.Report.ClusterAssignments = material->ClusterAssignments;
+            ++owner.Report.ReusedMaterials;
+            continue;
+        }
+        // The stored description borrows nothing, so a later generation can compare its own with it.
+        LitMaterialDescription description = state.Descriptions[state.PreparedMaterials];
         description.Lights = state.Lights.GetData();
         description.LightCount = state.Lights.GetSize();
         if (rhi::IsNull(description.Bake.Texture) == false)
@@ -1418,27 +1454,38 @@ Status ForwardSceneGeneration::Poll() noexcept
         const MaterialProgram program = rhi::IsNull(description.Bake.Texture) == false ? owner.SurfaceChartProgram
                                         : rhi::IsNull(description.ProbeVolume.Texture) == false ? owner.ProbeProgram
                                                                                                 : owner.Program;
+        SharedPtr<SceneMaterial> created;
+        if (TryMakeShared(GetSystemAllocationDomain(), created) != OwnershipStatus::Ok)
+        {
+            return Status::OutOfMemory;
+        }
         const Status status = owner.RendererOrNull->createLitMaterial(program,
                                                                       description,
-                                                                      state.Materials[state.PreparedMaterials],
+                                                                      created->Handle,
                                                                       selection,
                                                                       &state.ShadowResources->Atlas);
         if (IsAccepted(status) == false)
         {
             return status;
         }
+        created->RendererOrNull = owner.RendererOrNull;
+        created->DroppedLights = selection.Dropped;
+        created->OverflowClusters = selection.OverflowCells;
+        created->ClusterAssignments = selection.Assignments;
+        material = Move(created);
         owner.Report.DroppedLights = selection.Dropped;
         owner.Report.OverflowClusters = selection.OverflowCells;
         owner.Report.ClusterAssignments = selection.Assignments;
+        ++owner.Report.CreatedMaterials;
     }
     for (usize i = 0; i < state.Materials.GetSize(); ++i)
     {
-        const Status status = owner.RendererOrNull->GetStatus(state.Materials[i]);
+        const Status status = owner.RendererOrNull->GetStatus(state.Materials[i]->Handle);
         if (status != Status::Ready)
         {
             return status;
         }
-        state.Items[i].Surface = state.Materials[i];
+        state.Items[i].Surface = state.Materials[i]->Handle;
     }
     return Status::Ready;
 }
@@ -1506,15 +1553,13 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                                       BorrowedView<const math::Aabb3> meshBounds,
                                       core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                       const DirectionalNearFootprint& footprint,
-                                      const ForwardSceneGeneration* matchingCastersOrNull,
-                                      bool canReuseGeometry) noexcept
+                                      const ForwardSceneReuse& reuse) noexcept
 {
-    const Status status =
-        prepareOnce(scene, meshBounds, outGeneration, footprint, matchingCastersOrNull, canReuseGeometry);
+    const Status status = prepareOnce(scene, meshBounds, outGeneration, footprint, reuse);
     // Spare mesh copies only save time, so the scene gets their memory when it does not fit beside them.
     if (status == Status::CapacityExceeded && mState->ReleaseSpareMeshes() == true)
     {
-        return prepareOnce(scene, meshBounds, outGeneration, footprint, matchingCastersOrNull, canReuseGeometry);
+        return prepareOnce(scene, meshBounds, outGeneration, footprint, reuse);
     }
     return status;
 }
@@ -1523,9 +1568,9 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
                                           BorrowedView<const math::Aabb3> meshBounds,
                                           core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                           const DirectionalNearFootprint& footprint,
-                                          const ForwardSceneGeneration* matchingCastersOrNull,
-                                          bool canReuseGeometry) noexcept
+                                          const ForwardSceneReuse& reuse) noexcept
 {
+    const ForwardSceneGeneration* matchingCastersOrNull = reuse.MatchingCastersOrNull;
     LUDUS_ASSERT(meshBounds.GetSize() == scene.Meshes.GetSize());
     if (mState.Get() == nullptr || outGeneration.Get() != nullptr)
     {
@@ -1588,7 +1633,7 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
             }
         }
     }
-    if (canReuseGeometry == true && matchingCastersOrNull != nullptr &&
+    if (reuse.CanReuseGeometry == true && matchingCastersOrNull != nullptr &&
         matchingCastersOrNull->CanReuseDirectionalNearCascades(footprint) == true)
     {
         const DeferredShadowAtlas& atlas = matchingCastersOrNull->GetShadowResources().Atlas;
@@ -1648,8 +1693,9 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
     {
         return Status::OutOfMemory;
     }
-    if (scene.Inputs.EnvironmentWidth != 0 || scene.Inputs.EnvironmentHeight != 0 ||
-        scene.Inputs.EnvironmentPixels.IsEmpty() == false)
+    const bool hasEnvironment = scene.Inputs.EnvironmentWidth != 0 || scene.Inputs.EnvironmentHeight != 0 ||
+                                scene.Inputs.EnvironmentPixels.IsEmpty() == false;
+    if (hasEnvironment == true)
     {
         usize count = 0;
         if (TryMultiply(usize(scene.Inputs.EnvironmentWidth), usize(scene.Inputs.EnvironmentHeight), count) == false ||
@@ -1657,6 +1703,18 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
         {
             return Status::InvalidDescription;
         }
+        if (reuse.CanReuseEnvironment == true && reuse.PreviousOrNull != nullptr)
+        {
+            const SharedPtr<EnvironmentMap>& previous = reuse.PreviousOrNull->mState->Environment;
+            if (previous.Get() != nullptr && previous->GetStatus() == Status::Ready)
+            {
+                candidate.Environment = previous;
+            }
+        }
+    }
+    if (hasEnvironment == true && candidate.Environment.Get() == nullptr)
+    {
+        const usize count = scene.Inputs.EnvironmentPixels.GetSize();
         Array<math::Vector4> pixels;
         if (pixels.TryResize(count) == false)
         {
@@ -2262,6 +2320,10 @@ Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& sce
     if (candidate.Materials.TryResize(candidate.Descriptions.GetSize()) == false)
     {
         return Status::OutOfMemory;
+    }
+    if (reuse.PreviousOrNull != nullptr)
+    {
+        candidate.ReuseMaterials(*reuse.PreviousOrNull->mState);
     }
     const Status status = generation->Poll();
     if (IsAccepted(status) == true)

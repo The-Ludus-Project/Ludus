@@ -859,8 +859,11 @@ struct RenderGraphSceneResourceReport final
     foundation::uint64 ReusedMeshes = 0;  ///< Exact cached mesh acquisitions.
     /// Acquisitions of an identified mesh that wrote only its changed runs into a spare copy.
     foundation::uint64 UpdatedMeshes = 0;
-    foundation::uint64 CreatedTextures = 0;   ///< Immutable texture uploads admitted by the cache.
-    foundation::uint64 ReusedTextures = 0;    ///< Exact cached texture acquisitions.
+    foundation::uint64 CreatedTextures = 0;  ///< Immutable texture uploads admitted by the cache.
+    foundation::uint64 ReusedTextures = 0;   ///< Exact cached texture acquisitions.
+    foundation::uint64 CreatedMaterials = 0; ///< Materials created for the draws of prepared scenes.
+    /// Draws that share a material with the scene they replace, because all of its inputs are equal.
+    foundation::uint64 ReusedMaterials = 0;
     foundation::uint32 MeshLightPolygons = 0; ///< Latest prepared deferred scene's emitter polygon records.
     foundation::uint64 MeshLightBytes = 0; ///< Immutable mesh-light upload bytes, including an empty-set dummy record.
     /// Latest prepared deferred scene's mesh-light shadow casters, each shadowing a cluster of emitter records from
@@ -1082,6 +1085,9 @@ struct RenderGraphAllocationReport final
     foundation::uint32 DeferredAllocations = 0;
     /// Logical color plus private depth bytes of those allocations; excludes native padding and per-view bindings.
     foundation::uint64 DeferredAttachmentBytes = 0;
+    /// Times a deferred pass of a new scene kept the G-buffer of the scene it replaces, over the graph's lifetime.
+    /// Requires scene revisions with equal Instances and Materials, and an unchanged output.
+    foundation::uint64 ReusedDeferredTargets = 0;
     /// Live skin diffusion allocations: three RGBA16F targets with private depth per deferred view that draws skin
     /// (a Skin material with a nonzero scattering distance), allocated on its first such view. Separate from the
     /// G-buffer allocations above.

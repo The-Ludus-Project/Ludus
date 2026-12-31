@@ -230,6 +230,10 @@ Status RenderGraphAntialiasing::Draw([[maybe_unused]] const rhi::RasterVertexSli
     return Status::Unsupported;
 #endif
 }
+bool RenderGraphAntialiasing::HasFailed() const noexcept
+{
+    return IsAccepted(mStatus) == false && mStatus != Status::NotReady && mStatus != Status::Unsupported;
+}
 uint64 RenderGraphAntialiasing::GetAttachmentBytes() const noexcept
 {
     return mAttachmentBytes;

@@ -223,6 +223,10 @@ Status RenderGraphScreenSpaceGi::prepareAttachment(Attachment& inoutAttachment, 
     return sampled == Status::Ready ? rhi::GetStatus(mDevice, inoutAttachment.Color) : sampled;
 }
 
+bool RenderGraphScreenSpaceGi::HasFailed() const noexcept
+{
+    return IsAccepted(mSetup) == false && mSetup != Status::NotReady && mSetup != Status::Unsupported;
+}
 uint64 RenderGraphScreenSpaceGi::GetAttachmentBytes() const noexcept
 {
     uint64 bytes = 0;

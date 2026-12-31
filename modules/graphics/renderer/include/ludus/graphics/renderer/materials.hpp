@@ -62,5 +62,7 @@ struct MaterialDescription final
     /// -1 selects implicit derivative LOD; otherwise a finite initialized level [0,last].
     /// Explicit LOD supports deterministic content previews, not automatic streaming.
     ludus::foundation::float32 Lod = -1;
+    /// Compares every value; the texture compares by identity.
+    [[nodiscard]] constexpr bool operator==(const MaterialDescription&) const noexcept = default;
 };
 } // namespace ludus::graphics::renderer

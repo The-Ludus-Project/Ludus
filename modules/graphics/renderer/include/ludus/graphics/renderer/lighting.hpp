@@ -31,6 +31,10 @@ struct Access;
 /// Release detaches ownership; lit materials retain this exact incarnation.
 struct ShadowAtlas final
 {
+public:
+    /// Whether both name the same atlas incarnation.
+    [[nodiscard]] constexpr bool operator==(const ShadowAtlas&) const noexcept = default;
+
 private:
     ludus::foundation::uint64 Owner = 0, Generation = 0;
     ludus::foundation::uint32 Slot = 0;
@@ -207,6 +211,8 @@ struct BakedLighting final
     ludus::foundation::uint64 DirectLightId = 0;
     /// Add the valid chart's diffuse irradiance to live environment irradiance. False replaces it.
     bool ShouldAddToEnvironment = false;
+    /// Compares every value; texture handles compare by identity.
+    [[nodiscard]] constexpr bool operator==(const BakedLighting&) const noexcept = default;
 };
 /// Largest supported number of sample points on each axis of an irradiance volume.
 inline constexpr ludus::foundation::uint32 MAX_GI_PROBE_AXIS_COUNT = 12;
@@ -227,6 +233,8 @@ struct GiProbeGrid final
     ludus::foundation::float32 Spacing = 1;
     /// Probe counts on the X, Y and Z axes. Enabled grids require 2 through MAX_GI_PROBE_AXIS_COUNT on each axis.
     ludus::foundation::StaticArray<ludus::foundation::uint32, GI_PROBE_DIMENSIONS> Counts{};
+    /// Compares every value.
+    [[nodiscard]] constexpr bool operator==(const GiProbeGrid&) const noexcept = default;
 };
 
 /// Accepts a disabled grid or an enabled grid with representable bounds and supported counts and spacing.
@@ -247,6 +255,8 @@ struct BakedGiProbeVolume final
     GiProbeGrid Grid{};
     /// Scalar multiplier for normalized linear RGB irradiance, in the renderer's irradiance units.
     ludus::foundation::float32 IrradianceScale = 0;
+    /// Compares every value; texture handles compare by identity.
+    [[nodiscard]] constexpr bool operator==(const BakedGiProbeVolume&) const noexcept = default;
 };
 
 /// Diagnostic output selected by the debug-view lit recipes (`renderer_lit_debug`,
@@ -285,6 +295,7 @@ enum class MaterialDebugView : ludus::foundation::uint8
 /// Immutable unlit base schema plus the L4 metallic/roughness lighting terms.
 struct LitMaterialDescription final
 {
+    // Compare a new field in internal::AreLitMaterialsEqual too, or scenes keep materials made from its old value.
     /// Base texture, tint, alpha and sampler retain the L3 contracts.
     MaterialDescription Surface{};
     /// Legacy metallic fraction in [0,1]; ignored by typed diffuse/conductor reference evaluation.
@@ -417,6 +428,8 @@ struct ShadowRegion final
     rhi::RasterRectangle Interior{};
     /// Receiver bias in normalized light depth, [0,0.01], independent of camera reverse-Z.
     ludus::foundation::float32 Bias = 0.001F;
+    /// Compares every value.
+    [[nodiscard]] constexpr bool operator==(const ShadowRegion&) const noexcept = default;
 };
 /// Bounded 80-region atlas; thirteen point/area samples with all six cube faces.
 struct ShadowAtlasDescription final

@@ -21,7 +21,20 @@ struct PreparedShadowResources final
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
 };
 class ForwardSceneResources;
-/// One unpublished/active scene generation. Owns material incarnations and cache pins;
+class ForwardSceneGeneration;
+/// What a replacement may take from the published generation instead of preparing it again. Borrowed for the call.
+struct ForwardSceneReuse final
+{
+    /// The published generation, when its casters are unchanged; its finished shadow maps are kept.
+    const ForwardSceneGeneration* MatchingCastersOrNull = nullptr;
+    /// Whether only light values differ from MatchingCastersOrNull.
+    bool CanReuseGeometry = false;
+    /// The published generation, when both scenes have revisions. Materials whose inputs compare equal are shared.
+    const ForwardSceneGeneration* PreviousOrNull = nullptr;
+    /// Whether PreviousOrNull has the same environment.
+    bool CanReuseEnvironment = false;
+};
+/// One unpublished/active scene generation. Owns cache pins and shares materials with the generation it replaces;
 /// all submitted resources remain retained by Renderer/RHI after logical release.
 class ForwardSceneGeneration final
 {
@@ -94,8 +107,7 @@ public:
                                             foundation::BorrowedView<const foundation::math::Aabb3> meshBounds,
                                             foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                             const DirectionalNearFootprint& footprint = {},
-                                            const ForwardSceneGeneration* matchingCastersOrNull = nullptr,
-                                            bool canReuseGeometry = false) noexcept;
+                                            const ForwardSceneReuse& reuse = {}) noexcept;
     /// Release unpinned mesh versions before an explicitly changed geometry revision is prepared.
     /// Spare copies of the identified meshes that a generation still draws stay.
     void EvictIdleMeshes() noexcept;
@@ -107,8 +119,7 @@ private:
                                                 foundation::BorrowedView<const foundation::math::Aabb3> meshBounds,
                                                 foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                                 const DirectionalNearFootprint& footprint,
-                                                const ForwardSceneGeneration* matchingCastersOrNull,
-                                                bool canReuseGeometry) noexcept;
+                                                const ForwardSceneReuse& reuse) noexcept;
     [[nodiscard]] rhi::RasterStatus prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
                                                            const ForwardSceneGeneration& previous,
                                                            const LightSelection& normalized) noexcept;
