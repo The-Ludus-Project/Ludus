@@ -26,6 +26,7 @@
 #include "internal/graph_pixel_reader.h"
 #include "internal/graph_preview_size.h"
 #include "internal/level_workspace.h"
+#include "internal/live_camera.h"
 #include "internal/main_window.h"
 #include "internal/material_inspection.h"
 #include "internal/offscreen_frame_reader.h"
@@ -63,6 +64,7 @@
 #include "internal/viewport_raster_capture.h"
 #include "internal/viewport_render_recovery.h"
 #include "internal/viewport_trace.h"
+#include "internal/virtual_camera.h"
 #include "internal/world_document.h"
 #include "internal/world_environment_panel.h"
 #include "internal/world_graph_view.h"
@@ -8633,6 +8635,88 @@ TEST_CASE("Raster comparison reports a terminal failure for an infinite-far view
 }
 
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
+#    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+namespace
+{
+// Track the yellow player in the actual raster, independent of telemetry or
+// sensor thresholds. The unsaved edit places it left of the optical axis.
+QPointF FindPlayerCenterPixel(const QImage& image)
+{
+    QPointF sumPixel;
+    int32 count = 0;
+    for (int32 y = 0; y < image.height(); ++y)
+    {
+        for (int32 x = 0; x < image.width(); ++x)
+        {
+            const QColor color = image.pixelColor(x, y);
+            if (color.red() > 200 && color.green() > 150 && color.blue() < 135)
+            {
+                sumPixel += QPointF(x, y);
+                ++count;
+            }
+        }
+    }
+    REQUIRE(count > 0);
+    return sumPixel / count;
+}
+
+void CheckTrackedTranslation(const RenderPreview& preview, const RenderGraphPreview& graph)
+{
+    LiveCamera tracker;
+    LiveMeasurement measurement;
+    measurement.Sample.CaptureUs = 1000;
+    measurement.Sample.Sequence = 1;
+    measurement.NowUs = 1001;
+    // Portrait sensor. No rotation changes are allowed to move the pixels.
+    constexpr float32 HALF_ROOT_TWO = 0.70710678F;
+    measurement.Sample.DeviceToTracking.Orientation = {0, 0, HALF_ROOT_TWO, HALF_ROOT_TWO};
+    REQUIRE(tracker.Calibrate(preview.GetVisibleCameraSample(), 1, measurement) == true);
+    ViewportRasterSource source = GetViewportRasterSource(graph);
+    source.ShouldForceRaster = true;
+    source.OutputTarget.clear();
+    ViewportRasterCapture capture;
+    QString error;
+    QSize extent;
+    REQUIRE(capture.Load(preview.GetDevice(), preview.GetSurface(), source, QSize(640, 360), extent, error) == true);
+    capture.EnableContinuousPresentation();
+    const auto render = [&](math::Vector3d positionTracking) {
+        ++measurement.Sample.Sequence;
+        ++measurement.Sample.CaptureUs;
+        ++measurement.NowUs;
+        measurement.Sample.DeviceToTracking.Position = positionTracking;
+        ludus::gameplay::camera::CameraSample shot;
+        REQUIRE(tracker.Present(measurement, 1, shot) == true);
+        renderer::ViewDescription view;
+        REQUIRE(PrepareCameraView(preview.Scene(), extent, shot, view, error, nullptr) == true);
+        if (capture.GetPhase() == ViewportRasterPhase::Idle)
+        {
+            REQUIRE(capture.Begin(preview.Scene(), view, error) == true);
+        }
+        else
+        {
+            REQUIRE(capture.AdvanceCamera(view) == true);
+        }
+        for (const WaitBudget budget; capture.Service() == ViewportRasterPhase::Rendering && budget.HasTime() == true;)
+        {
+            QThread::usleep(200);
+        }
+        REQUIRE(capture.GetPhase() == ViewportRasterPhase::Complete);
+        return FindPlayerCenterPixel(capture.GetImage());
+    };
+    const QPointF start = render({});
+    const QPointF right = render({0.5, 0, 0});
+    const QPointF up = render({0, 0.5, 0});
+    const QPointF forward = render({0, 0, -0.5});
+    CHECK(right.x() < start.x() - 1);
+    CHECK(qAbs(right.y() - start.y()) < 1);
+    CHECK(up.y() > start.y() + 1);
+    CHECK(qAbs(up.x() - start.x()) < 1);
+    CHECK(forward.x() < start.x());
+    CHECK(render({}) == start);
+}
+} // namespace
+#    endif
+
 TEST_CASE("Virtual Camera replays the open World without changing its primary viewport",
           "[editor][render-graph][world-graph][virtual-camera][gpu]")
 {
@@ -8719,6 +8803,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(world.Dirty() == true);
         entitiesOrNull->clearSelection();
         entitiesOrNull->setCurrentItem(nullptr);
+        CheckTrackedTranslation(world.GetRenderPreview(), *graphOrNull);
     }
 #    endif
     const QJsonObject navigation = world.GetRenderPreview().Navigation();
@@ -8740,6 +8825,9 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     {
         QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
         QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
+        QLabel* offsetOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerShotOffset"));
+        REQUIRE(offsetOrNull != nullptr);
+        REQUIRE(offsetOrNull->isVisible() == false);
         QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
         QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
         QLabel* instructionOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInstruction"));
@@ -8836,6 +8924,11 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
             TIMEOUT_MILLISECONDS);
         INFO(instructionOrNull->text().toStdString());
         REQUIRE(hasAdvanced == true);
+        // The synthetic sender slides horizontally and never rotates. This
+        // readout follows the presented camera, even while Details is hidden.
+        REQUIRE(offsetOrNull->isVisible() == true);
+        CHECK(offsetOrNull->text().contains(QStringLiteral("Shot from start")) == true);
+        CHECK(offsetOrNull->text().contains(QStringLiteral("Up 0 cm · Forward 0 cm")) == true);
         endOrNull->click();
         REQUIRE(travelOrNull->isVisible() == true);
         travelOrNull->click();

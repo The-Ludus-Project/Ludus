@@ -120,6 +120,7 @@ extern "C" void LudusArmPoseHost(void* handle, void* context, void (*wake)(void*
 extern "C" void LudusClosePoseHost(void* handle);
 extern "C" void LudusApprovePoseHost(void* handle);
 extern "C" void LudusMarkPoseHost(void* handle);
+extern "C" void LudusPublishPoseHost(void* handle);
 extern "C" void LudusBeginPoseCheck(void* handle, bool shouldMeasure);
 extern "C" void LudusSetPoseMark(void* handle);
 extern "C" void LudusEndPoseCheck(void* handle);
@@ -172,6 +173,11 @@ TrackerControls::TrackerControls(QWidget& inoutParent, RenderPreview& inoutPrevi
     mInstruction->setTextFormat(Qt::PlainText);
     mInstruction->setWordWrap(true);
     layout->addWidget(mInstruction);
+    mOffset = new QLabel(this);
+    mOffset->setObjectName(QStringLiteral("trackerShotOffset"));
+    mOffset->setTextFormat(Qt::PlainText);
+    mOffset->setWordWrap(true);
+    layout->addWidget(mOffset);
     mInformation = new QLabel(this);
     mInformation->setObjectName(QStringLiteral("trackerInformation"));
     mInformation->setWordWrap(true);
@@ -315,6 +321,7 @@ void TrackerControls::revoke()
     mInstruction->show();
     mInstruction->setText(tr("Sharing revoked. Pair iPad again to resume."));
     mInformation->clear();
+    mOffset->hide();
     mMovement->hide();
     mTravel->hide();
     mSetMark->hide();
@@ -373,6 +380,7 @@ void TrackerControls::calibrate(bool shouldResume)
         return;
     }
     mCalibrationFailure.clear();
+    mOffset->hide();
     LudusMarkPoseHost(mHostOrNull);
     armNotification();
     ++mEpoch;
@@ -499,6 +507,21 @@ gameplay::camera::CameraSample TrackerControls::Sample()
 void TrackerControls::Published(const gameplay::camera::CameraSample& shot)
 {
     mPublished = shot;
-    mHasShot = mHasShot == true || mCamera.IsTracking() == true;
+    if (mCamera.IsTracking() == false || mHostOrNull == nullptr)
+    {
+        return;
+    }
+    mHasShot = true;
+    LudusPublishPoseHost(mHostOrNull);
+    const foundation::math::Vector3 offset = mCamera.GetShotOffset(shot);
+    constexpr float32 CENTIMETRES_PER_METRE = 100.0F;
+    const int32 right = qRound(offset.X * CENTIMETRES_PER_METRE);
+    const int32 up = qRound(offset.Y * CENTIMETRES_PER_METRE);
+    const int32 forward = qRound(-offset.Z * CENTIMETRES_PER_METRE);
+    mOffset->setText(tr("Shot from start · %1 · %2 · %3")
+                         .arg((right < 0 ? tr("Left %1 cm") : tr("Right %1 cm")).arg(qAbs(right)),
+                              (up < 0 ? tr("Down %1 cm") : tr("Up %1 cm")).arg(qAbs(up)),
+                              (forward < 0 ? tr("Back %1 cm") : tr("Forward %1 cm")).arg(qAbs(forward))));
+    mOffset->show();
 }
 } // namespace ludus::editor

@@ -181,18 +181,40 @@ These iPad Simulator layouts use synthetic state. Check that the recipient
 and **Stop sharing** appear together and that the stopped screen requires
 a fresh code. Physical tracking and the operator trial require a real iPad.
 
+### See how far the camera moved
+
+**Shot from start** reports the displayed camera's displacement in centimetres
+along the right, up and forward axes of the starting view. The values freeze
+with the shot. Calibration and **Resume here** set a new starting point.
+The readout can differ from incoming sensor data while the renderer is busy.
+
+For a clear comparison, frame a nearby object against a distant background.
+Slide sideways without turning the iPad. The nearby object should move
+farther across the image than the background. In a wide shot, a small
+slide can be hard to see. In the 640 × 360 test room an 8 cm slide shifted
+the yellow player by just two pixels. In an orthographic view, moving
+forward does not magnify the subject. Use a perspective view to check depth.
+
+The Mac uses gravity at calibration to align the sensor with the starting
+view in portrait or landscape. Keep the camera pointing into the room.
+When the camera points almost straight up or down, the Mac keeps the
+sensor axes because gravity cannot establish the horizon. The alignment
+stays fixed as you roll the iPad during a shot.
+
 ### Try the guided checks
 
 After calibration, the Mac shows one instruction at a time. Both checks
 are optional. **End check** returns to shooting. To stop sending motion,
 use **Stop sharing** on the iPad.
 
-- **Check motion** advances as the iPad moves sideways, up and forward,
-  then pans, tilts and rolls. Next, cover the rear camera until the
-  shot pauses. Uncover it and choose **Resume here** when the Mac offers
-  it. Repeat with **Reset tracking** on the iPad. Compare the framing
-  yourself. The guide detects changes in tracking but cannot tell what
-  caused a pause or whether the framing looked right.
+- **Check motion** advances when the monitor displays a frame for each
+  movement. Slide sideways, lift, move forward, then pan, tilt and roll.
+  Next, cover the rear camera until tracking pauses. Uncover it and
+  choose **Resume here** when the Mac offers it. Repeat with **Reset
+  tracking** on the iPad. Compare the framing yourself. The guide
+  detects tracking loss and an origin change. It cannot tell whether
+  the framing looked right. A late packet alone does not count as a
+  camera interruption.
 - **Measure travel** uses two real tape marks on a table. **Set mark A**
   starts a separate measurement without moving the shot. Follow the
   direction and countdown on the Mac. A round trip counts after a steady
@@ -215,6 +237,9 @@ place the two marks. **Set mark A** is available only during setup.
   turn on Wi-Fi and Bluetooth on both devices, then scan a fresh code.
 - **Approve on the Mac** means the authenticated link is ready. If you
   did not initiate the request, choose **Revoke**.
+- **Waiting for a fresh pose** means motion data arrived too late or
+  stopped arriving. The last shot stays on screen. Once the signal
+  recovers, **Resume here** keeps that framing and resets the shot offset.
 - If the Mac rejects the code or the listener has closed, open **Pair iPad**
   and scan a new code. Never reuse an earlier clipboard entry.
 
@@ -267,39 +292,47 @@ These views show the TLS loopback test on an Apple M5 running Metal.
 The test opens `room.world.json` directly, moves the player start to
 X = −3 and applies the change without saving. Look for the yellow frustum
 in the World overview and the yellow square to the left of the red square
-in the independent monitor. The test uses synthetic motion on this Mac.
+in the independent monitor. **Shot from start** shows 45 cm right with
+no vertical or forward movement. The test uses synthetic motion on this Mac.
 It cannot establish physical tracking accuracy or motion-to-display latency.
 
 ![World overview with the yellow frustum pointing at the board](../assets/editor/virtual-camera-tracker-world.png)
 
-![Session Camera showing the unsaved edit and live tracker status](../assets/editor/virtual-camera-tracker-monitor.png)
+![Session Camera with the applied player edit and a 45 cm sideways shift](../assets/editor/virtual-camera-tracker-monitor.png)
 
 ### Inspect a physical iPad run
 
 On 30 December 2026, an 11-inch iPad Pro (M4, iPadOS 27.2.1) paired
 by QR with an Apple M5 Mac (macOS 26.6, Metal, 60 Hz). A temporary
-test harness used the Editor World workspace and monitor at `6a276f4ca`.
-It opened the synthetic Studio project's starting World, switched to
-`room.world.json` and applied the player start edit at X = −3 without
-saving. The monitor requested 640 × 360 from the engine default raster
-graph. Bonjour discovered the local service with peer-to-peer enabled.
-The test did not record which network interface carried the session.
+test driver used the Editor World workspace at `24f72d9dd`. It opened
+the Studio project's starting World, switched to `room.world.json`
+and applied the player start at X = −3 without saving. The monitor used
+the default 640 × 360 raster graph. Bonjour discovered the local service
+with peer-to-peer enabled. The specific network interface was not recorded.
 
-Compare the yellow frustum in the orbiting overview with the tilted
-board in the iPad-driven shot. The yellow player square is left of the
-red square. This capture predates the guided checks. It shows an early
-measurement window with the Mac ID omitted.
+The first session disconnected after calibration. After pairing again,
+the operator resumed the shot. The guide detected six movements and
+two recoveries including a tracking origin change. Compare the yellow
+frustum with the tilted board in the shot. The yellow player square
+is left of the red square.
 
-![World overview with the tracked Session Camera frustum](../assets/editor/virtual-camera-ipad-world.png)
+![World view showing the Session Camera frustum after recovery](../assets/editor/virtual-camera-ipad-world.png)
 
-![Live Session Camera with the unsaved player start edit](../assets/editor/virtual-camera-ipad-monitor.png)
+![The Session Camera shows the unsaved player position and six detected movements](../assets/editor/virtual-camera-ipad-monitor.png)
 
-The first complete 300-extraction window after recalibration measured
-**49.7 ms p50 and 63.0 ms p95** sample age. The median missed the
-35 ms target. The 95th percentile met the 75 ms target. At that point
-the host counted one hold and 67 discards, including 66 before the
-first tracked pose. These figures measure age at extraction. Measuring
-motion to visible response still requires an external recording.
+These captures predate the **Shot from start** readout and the gravity
+alignment change. The operator could see rotation but found translation
+hard to judge. The guide then counted incoming poses. The current guide
+waits for the corresponding displayed frames. The unmarked trial cannot
+establish travel error, return drift or continuity through recovery.
+
+The first complete 300-extraction window after resuming measured
+**38.5 ms p50 and 45.3 ms p95** sample age against 35/75 ms targets.
+The median missed by 3.5 ms. The host had counted five holds and 51
+discards on that connection, including 46 before the first usable pose.
+The [earlier run](https://github.com/The-Ludus-Project/Ludus/issues/4562#issuecomment-8228407042)
+measured 49.7/63.0 ms. Conditions differed between runs. Measuring motion
+to visible response still requires an external recording.
 
 ### Measure a physical run
 
