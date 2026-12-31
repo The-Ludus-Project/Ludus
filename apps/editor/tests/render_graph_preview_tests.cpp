@@ -1895,9 +1895,12 @@ TEST_CASE("World viewport and Renderer canvas share graph controls with Properti
     REQUIRE(inspectOrNull != nullptr);
     QAction* cpuOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportStepCpu"));
     QAction* cancelOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportCancelCpu"));
+    QAction* executionOrNull = workspace.findChild<QAction*>(QStringLiteral("viewportExecution"));
     REQUIRE(cpuOrNull != nullptr);
     REQUIRE(cancelOrNull != nullptr);
-    const QList<QAction*> actions{pauseOrNull, stepOrNull, cpuOrNull, cancelOrNull, resumeOrNull, inspectOrNull};
+    REQUIRE(executionOrNull != nullptr);
+    const QList<QAction*>
+        actions{pauseOrNull, stepOrNull, cpuOrNull, executionOrNull, cancelOrNull, resumeOrNull, inspectOrNull};
     REQUIRE(debugOrNull->actions() == actions);
     RenderGraphCanvas& canvas = workspace.GetCanvas();
     bool hasSameActions = false;

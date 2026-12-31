@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QVariant>
 #include <QWidget>
 
@@ -159,15 +160,22 @@ DisclosureButton& AddGraphDisclosureSection(QFormLayout& inoutForm,
                                             QWidget& inoutContent,
                                             bool isExpanded)
 {
-    DisclosureButton* section = new DisclosureButton(title, &inoutParent);
+    // One form row holds both. With the content in a row of its own, Qt 6.4 gives this header no height while the
+    // content is hidden and an earlier section is open.
+    QWidget* box = new QWidget(&inoutParent);
+    QVBoxLayout* rows = new QVBoxLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(design::SPACING_SMALL);
+    DisclosureButton* section = new DisclosureButton(title, box);
     section->SetExpanded(isExpanded);
+    rows->addWidget(section);
+    rows->addWidget(&inoutContent);
     inoutContent.setVisible(isExpanded);
     QObject::connect(section, &QToolButton::toggled, &inoutContent, [&inoutContent](bool isNowExpanded) {
         inoutContent.setVisible(isNowExpanded);
     });
     inoutForm.setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
-    inoutForm.addRow(section);
-    inoutForm.addRow(&inoutContent);
+    inoutForm.addRow(box);
     return *section;
 }
 
