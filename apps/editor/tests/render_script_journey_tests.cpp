@@ -268,6 +268,44 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     world.GetRenderPreview().Orbit(20, 0);
     REQUIRE(waitFor([&]() { return FindRow(scripts, SCRIPT).Report.Runs > runs && isLiveAt(4); }) == true);
 
+    const bool isProbingBefore = qEnvironmentVariableIsSet("PROBE_BEFORE");
+    const auto report = [&](const char* label) {
+        QWidget* noticeOrNull = viewportOrNull->findChild<QWidget*>(QStringLiteral("viewportRenderRecovery"));
+        std::fprintf(stdout,
+                     "PROBE %s: value %.1f revision %llu generation %llu frame %llu/%llu pending %d viewport %dx%d "
+                     "notice %d %dx%d status [%s] problem [%s]\n",
+                     label,
+                     getValue(),
+                     static_cast<unsigned long long>(graph.GetPresentedRevision()),
+                     static_cast<unsigned long long>(graph.GetPresentedGeneration()),
+                     static_cast<unsigned long long>(viewportOrNull->GetPresentedGraphFrameSerial()),
+                     static_cast<unsigned long long>(graph.GetDisplayFrames().GetLatestSerial()),
+                     graph.HasPendingWork() == true ? 1 : 0,
+                     viewportOrNull->width(),
+                     viewportOrNull->height(),
+                     noticeOrNull != nullptr && noticeOrNull->isVisible() == true ? 1 : 0,
+                     noticeOrNull != nullptr ? noticeOrNull->width() : 0,
+                     noticeOrNull != nullptr ? noticeOrNull->height() : 0,
+                     qPrintable(graph.GetStatus()),
+                     qPrintable(renderer.GetRenderProblem()));
+        for (QWindow* window : QGuiApplication::allWindows())
+        {
+            if (window->objectName() == QStringLiteral("LudusGpuViewport"))
+            {
+                std::fprintf(stdout,
+                             "PROBE   window %dx%d exposed %d\n",
+                             window->width(),
+                             window->height(),
+                             window->isExposed() == true ? 1 : 0);
+            }
+        }
+        std::fflush(stdout);
+    };
+    if (isProbingBefore == true)
+    {
+        static_cast<void>(capture(QStringLiteral("2b-moved-camera-at-4")));
+        report("moved camera, exposure 4");
+    }
     // 4. A body that does not compile keeps the accepted version; repair it in place.
     type("--!strict\nlocal broken = \n");
     REQUIRE(waitFor([&]() { return FindRow(scripts, SCRIPT).Report.State == RenderScriptState::Problem; }) == true);
@@ -284,9 +322,45 @@ TEST_CASE("A project script drives a template graph live through edits, failures
     CHECK(renderer.GetLastResult().IsSuccessful == false);
     CHECK(submittedPackage == package);
     CHECK(graph.GetPresentedGeneration() == generation);
+    if (isProbingBefore == true)
+    {
+        static_cast<void>(capture(QStringLiteral("2c-failed-build-at-4")));
+        report("failed build, exposure 4");
+    }
+    report("before exposure 2");
     type(MakeExposureBody(2));
     REQUIRE(waitFor([&]() { return isLiveAt(2); }) == true);
+    report("exposure 2 live, not settled");
     const float64 middle = capture(QStringLiteral("3-shader-failure"));
+    report("exposure 2 settled");
+    static_cast<void>(waitFor([timer = [] {
+        QElapsedTimer started;
+        started.start();
+        return started;
+    }()]() { return timer.elapsed() > 5000; }));
+    static_cast<void>(capture(QStringLiteral("3b-five-seconds-later")));
+    report("five seconds later");
+    type(MakeExposureBody(1));
+    static_cast<void>(waitFor([&]() { return isLiveAt(1); }));
+    static_cast<void>(capture(QStringLiteral("3c-exposure-1")));
+    report("exposure 1");
+    type(MakeExposureBody(4));
+    static_cast<void>(waitFor([&]() { return isLiveAt(4); }));
+    static_cast<void>(capture(QStringLiteral("3d-exposure-4")));
+    report("exposure 4");
+    type(MakeExposureBody(2));
+    static_cast<void>(waitFor([&]() { return isLiveAt(2); }));
+    static_cast<void>(capture(QStringLiteral("3e-exposure-2-again")));
+    report("exposure 2 again");
+    if (QWidget* noticeOrNull = viewportOrNull->findChild<QWidget*>(QStringLiteral("viewportRenderRecovery"));
+        noticeOrNull != nullptr)
+    {
+        const bool wasVisible = noticeOrNull->isVisible();
+        noticeOrNull->hide();
+        static_cast<void>(capture(QStringLiteral("3f-notice-hidden")));
+        report("notice hidden");
+        noticeOrNull->setVisible(wasVisible);
+    }
     CHECK(middle > authored);
     CHECK(middle < bright);
     REQUIRE(renderer.GetDocument().SetText(COLOR_SHADER, shader) == RenderGraphDocumentStatus::Ok);
