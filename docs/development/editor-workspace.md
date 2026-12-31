@@ -1366,6 +1366,10 @@ raster graph. Use **Rendering → Force raster** to switch to that graph if a pr
 and casts no shadows. The toggle lives in the viewport session, so it never edits the World or changes lighting
 diagnostics, Play mode or reference renders.
 
+On macOS the Editor declares its windows as sRGB, and the system converts them for the display. A colour looks the
+same in the viewport, a colour swatch and the built game, including on a wide-gamut (P3) display. Earlier Editors
+showed colours there more saturated than the game did; stored values and exported images have not changed.
+
 ### Rendering layouts
 
 **View → Rendering Layout** arranges the graph canvas, Code and World for a
