@@ -2700,8 +2700,6 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
         constexpr usize RINGS = 12;
         constexpr usize CORNERS_PER_QUAD = 6;
         constexpr usize FLOOR_CORNERS = CORNERS_PER_QUAD;
-        constexpr usize BOX_CORNERS = CORNERS_PER_QUAD * 6;
-        constexpr usize SPHERE_CORNERS = SEGMENTS * RINGS * CORNERS_PER_QUAD;
         constexpr float32 FLOOR_HALF_EXTENT_METERS = 6;
         constexpr float32 RADIUS_METERS = .5F;
         constexpr float32 TILE_THICKNESS_METERS = .06F;
