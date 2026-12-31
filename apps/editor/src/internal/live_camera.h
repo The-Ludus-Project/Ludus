@@ -30,6 +30,8 @@ public:
     [[nodiscard]] bool Present(const LiveMeasurement& measurement,
                                foundation::uint64 worldId,
                                gameplay::camera::CameraSample& outShot) noexcept;
+    /// Displacement of the published shot in the starting camera frame (+X right, +Y up, -Z forward).
+    [[nodiscard]] foundation::math::Vector3 GetShotOffset(const gameplay::camera::CameraSample& shot) const noexcept;
     void Hold() noexcept;
     [[nodiscard]] LUDUS_INLINE bool IsTracking() const noexcept
     {
@@ -39,6 +41,7 @@ public:
 private:
     gameplay::camera::TrackedCamera mCamera;
     LiveMeasurement mLast;
+    gameplay::camera::CameraPose mAnchor;
     foundation::uint64 mPrimaryOutputId = 0;
     bool mIsTracking = false;
 };

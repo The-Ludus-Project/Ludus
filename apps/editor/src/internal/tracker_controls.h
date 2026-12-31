@@ -72,6 +72,7 @@ private:
     QLabel* mCountdown;
     QPushButton* mCopy;
     QLabel* mInstruction;
+    QLabel* mOffset;
     QLabel* mInformation;
     QPushButton* mMovement;
     QPushButton* mTravel;
