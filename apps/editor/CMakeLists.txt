@@ -680,6 +680,31 @@ target_link_libraries(ludus_editor_shadow_frame PUBLIC Ludus::GraphicsRenderer L
     PRIVATE Ludus::FoundationBase)
 ludus_apply_project_defaults(ludus_editor_shadow_frame)
 
+# The game-controller reader of this platform and the button mappings of all of them. The mappings include no
+# platform header, so every test host checks each one.
+add_library(ludus_editor_game_controller STATIC
+    src/internal/game_controller.h src/game_controller.cpp
+    src/internal/game_controller_mapping.h src/game_controller_mapping.cpp)
+target_include_directories(ludus_editor_game_controller PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(ludus_editor_game_controller PUBLIC Ludus::FoundationBase Ludus::FoundationContainers)
+if(EMSCRIPTEN)
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_web.cpp)
+elseif(APPLE)
+    target_sources(ludus_editor_game_controller PRIVATE
+        src/internal/game_controller_macos.h src/game_controller_macos.mm)
+    target_link_libraries(ludus_editor_game_controller PUBLIC "-framework Foundation" "-framework GameController")
+elseif(WIN32)
+    # The reader loads XInput itself, so the Editor also starts where Windows lacks it.
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_windows.cpp)
+    target_link_libraries(ludus_editor_game_controller PRIVATE Ludus::FoundationTime)
+    ludus_configure_win32_target(ludus_editor_game_controller)
+else()
+    target_sources(ludus_editor_game_controller PRIVATE src/game_controller_linux.cpp)
+    target_compile_definitions(ludus_editor_game_controller PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
+    target_link_libraries(ludus_editor_game_controller PRIVATE Ludus::FoundationTime Qt6::Core)
+endif()
+ludus_apply_project_defaults(ludus_editor_game_controller)
+
 set(editor_profiling_sources
     src/internal/graphics_capture_controller.h src/graphics_capture_controller.cpp
     src/internal/graphics_capture_panel.h src/graphics_capture_panel.cpp
@@ -1229,8 +1254,6 @@ ludus_editor_add_objects(ludus_editor_application
     src/human_pictures.cpp
     src/internal/world_human_picker.h
     src/world_human_picker.cpp
-    src/internal/game_controller.h
-    src/game_controller.cpp
     src/world_human_editing.cpp
     src/internal/world_voxel_panel.h
     src/world_voxel_panel.cpp
@@ -1416,6 +1439,7 @@ target_link_libraries(ludus_editor_application
     PUBLIC
         ludus_editor_viewport_trace
         ludus_editor_shadow_frame
+        ludus_editor_game_controller
         ludus_editor_render_graph_authoring
         ludus_editor_world_data
         ludus_editor_content
@@ -1488,11 +1512,6 @@ target_link_libraries(ludus_editor_application
         Ludus::WorldBoundaries
         # World documents share the version-2 record constants with their owner (object handles stage 3).
         Ludus::ContentIdentity)
-if(APPLE)
-    target_sources(ludus_editor_application PRIVATE
-        src/internal/game_controller_macos.h src/game_controller_macos.mm)
-    target_link_libraries(ludus_editor_application PRIVATE "-framework GameController")
-endif()
 if(NOT EMSCRIPTEN)
     target_link_libraries(ludus_editor_application PRIVATE Qt6::Concurrent Ludus::Midi)
     # The cook dialog runs on a worker, which the browser editor lacks.
@@ -2063,6 +2082,18 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     ludus_enable_test_exceptions(ludus_editor_shadow_frame_tests)
     add_test(NAME ludus_editor_shadow_frame_tests COMMAND ludus_editor_shadow_frame_tests)
     set_tests_properties(ludus_editor_shadow_frame_tests PROPERTIES LABELS "unit;editor;renderer" TIMEOUT 60)
+    # Button mappings of every platform from scripted readings. Needs no controller, window or GPU.
+    add_executable(ludus_editor_game_controller_tests tests/game_controller_tests.cpp)
+    if(APPLE)
+        target_sources(ludus_editor_game_controller_tests PRIVATE tests/game_controller_macos_tests.mm)
+    endif()
+    target_include_directories(ludus_editor_game_controller_tests PRIVATE src)
+    target_link_libraries(ludus_editor_game_controller_tests PRIVATE ludus_editor_game_controller
+        Ludus::FoundationContainers Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_editor_game_controller_tests)
+    ludus_enable_test_exceptions(ludus_editor_game_controller_tests)
+    add_test(NAME ludus_editor_game_controller_tests COMMAND ludus_editor_game_controller_tests)
+    set_tests_properties(ludus_editor_game_controller_tests PROPERTIES LABELS "unit;editor" TIMEOUT 30)
     # Launches the real editor: an invalid command line or --help returns from main.
     add_test(NAME ludus_editor_command_line_exit
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_command_line_exit.py"
@@ -2946,7 +2977,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     if(APPLE)
         target_sources(ludus_editor_tests PRIVATE
-            tests/viewport_relative_mouse_tests.mm tests/game_controller_macos_tests.mm)
+            tests/viewport_relative_mouse_tests.mm)
         target_link_libraries(ludus_editor_tests PRIVATE "-framework AppKit" "-framework CoreGraphics")
         if(LUDUS_EDITOR_RENDER_PREVIEW AND TARGET ludus_rhi_hosted_producer)
             add_test(NAME ludus_editor_cocoa_pointer_journey COMMAND ludus_editor_tests "[relative-pointer]")

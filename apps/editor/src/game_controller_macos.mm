@@ -1,26 +1,18 @@
 #include "internal/game_controller_macos.h"
 
+#include "internal/game_controller_mapping.h"
+
 namespace ludus::editor
 {
-using namespace foundation;
-
-namespace
-{
-/// Stick deflection that counts as a direction: past half way, so that a resting stick never moves anything.
-constexpr float32 STICK_THRESHOLD = 0.5F;
-} // namespace
-
 ControllerState ReadControllerProfile(GCExtendedGamepad* gamepad)
 {
     ControllerState state;
     state.IsConnected = true;
-    const float32 stickX = gamepad.leftThumbstick.xAxis.value;
-    const float32 stickY = gamepad.leftThumbstick.yAxis.value;
     const auto set = [&state](ControllerButton button, bool isDown) { state.Down.Set(button, isDown); };
-    set(ControllerButton::Up, gamepad.dpad.up.pressed == YES || stickY > STICK_THRESHOLD);
-    set(ControllerButton::Down, gamepad.dpad.down.pressed == YES || stickY < -STICK_THRESHOLD);
-    set(ControllerButton::Left, gamepad.dpad.left.pressed == YES || stickX < -STICK_THRESHOLD);
-    set(ControllerButton::Right, gamepad.dpad.right.pressed == YES || stickX > STICK_THRESHOLD);
+    set(ControllerButton::Up, gamepad.dpad.up.pressed == YES);
+    set(ControllerButton::Down, gamepad.dpad.down.pressed == YES);
+    set(ControllerButton::Left, gamepad.dpad.left.pressed == YES);
+    set(ControllerButton::Right, gamepad.dpad.right.pressed == YES);
     set(ControllerButton::South, gamepad.buttonA.pressed == YES);
     set(ControllerButton::East, gamepad.buttonB.pressed == YES);
     set(ControllerButton::West, gamepad.buttonX.pressed == YES);
@@ -32,6 +24,11 @@ ControllerState ReadControllerProfile(GCExtendedGamepad* gamepad)
     // Controllers without an Options button answer nil, which reads as not pressed.
     set(ControllerButton::Options, gamepad.buttonOptions.pressed == YES);
     set(ControllerButton::Menu, gamepad.buttonMenu.pressed == YES);
+    AddControllerStick(state.Down,
+                       {
+                           .Rightward = gamepad.leftThumbstick.xAxis.value,
+                           .Upward = gamepad.leftThumbstick.yAxis.value,
+                       });
     return state;
 }
 
