@@ -432,6 +432,9 @@ struct ShadowAtlasDescription final
     ludus::foundation::usize Count = 0;
     /// Optional presentation wind snapshot for shadow caster deformation; null keeps rest geometry.
     const FoliageWindDescription* FoliageWindOrNull = nullptr;
+    /// Optional viewing camera position in metres used for foliage wind detail-fade parity with the color pass.
+    /// Null uses the default view camera position.
+    const ludus::foundation::math::Vector3* FoliageWindCameraPositionOrNull = nullptr;
 };
 /// Fit a stabilized directional light projection to finite receiver/caster bounds.
 /// Snaps the light-space XY center to the texel grid, widens collapsed axes in light space

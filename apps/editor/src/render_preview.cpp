@@ -2465,6 +2465,9 @@ bool RenderPreview::describeFiniteView(uint32 width,
     view.Atmosphere = makeShownAtmosphere();
     view.Rain = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true ? mEnvironmentPreview.Rain
                                                                                          : Scene_.Rain;
+    view.FoliageWind = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true
+                           ? mEnvironmentPreview.FoliageWind
+                           : Scene_.FoliageWind;
     outView = foundation::Move(view);
     return true;
 }

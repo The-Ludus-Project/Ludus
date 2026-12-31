@@ -6,6 +6,7 @@
 #include "internal/builtin_world.h"
 #include "internal/playable_world.h"
 #include "internal/preview_lighting.h"
+#include "internal/preview_shader_set.h"
 #include "internal/render_graph_extraction.h"
 #include "internal/render_scene.h"
 #include "internal/world_document.h"
@@ -13,6 +14,7 @@
 #include "internal/world_foliage_cook.h"
 #include "internal/world_foliage_species.h"
 #include "internal/world_terrain.h"
+#include "internal/world_wind_preview.h"
 
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/runtime/resources/scene.h>
@@ -923,7 +925,9 @@ TEST_CASE("Built-in foliage species define valid wind profiles with anchored tru
     for (const WorldFoliagePart& part : assets.Parts)
     {
         CHECK(graphics::renderer::IsValidFoliageWindProfile(part.Wind) == true);
-        if (part.Mesh.Id.contains(QStringLiteral("trunk")) == true)
+        if (part.Mesh.Id.contains(QStringLiteral("trunk")) == true ||
+            part.Mesh.Id.contains(QStringLiteral("rock")) == true ||
+            part.Mesh.Id.contains(QStringLiteral("scree")) == true)
         {
             CHECK(part.Wind.IsAnchored == true);
             hasAnchoredTrunk = true;
@@ -937,6 +941,74 @@ TEST_CASE("Built-in foliage species define valid wind profiles with anchored tru
     }
     CHECK(hasAnchoredTrunk == true);
     CHECK(hasBendingCrownOrGrass == true);
+}
+
+TEST_CASE("World wind snapshot flows through presentation extraction and separates bending foliage owners",
+          "[editor][world][foliage][wind]")
+{
+    // Calm snapshot stays calm.
+    gameplay::weather::WindSnapshot calmSnapshot;
+    calmSnapshot.MaximumSpeedMetresPerSecond = 20.0F;
+    calmSnapshot.CloudHeightMetres = 100.0F;
+    const graphics::renderer::FoliageWindDescription calmWind = MakeFoliageWind(calmSnapshot, 2.5F);
+    CHECK(calmWind.Mode == graphics::renderer::FoliageWindMode::Calm);
+
+    // Active snapshot mirrors layers and velocity and propagates through ApplyEnvironment -> MakeRenderGraphExtraction.
+    gameplay::weather::WindSnapshot activeSnapshot = calmSnapshot;
+    activeSnapshot.Tick = 120;
+    gameplay::weather::WindSnapshotLayer layer;
+    layer.GroundWindWorld = {6.0F, 0.0F, -2.0F};
+    layer.CloudWindWorld = {12.0F, 0.0F, 0.0F};
+    layer.IsUnbounded = true;
+    layer.Weight = 1.0F;
+    REQUIRE(activeSnapshot.ClimateLayers.TryAdd(layer) == true);
+    const graphics::renderer::FoliageWindDescription activeWind = MakeFoliageWind(activeSnapshot, 2.0F);
+    CHECK(activeWind.Mode == graphics::renderer::FoliageWindMode::Active);
+    CHECK(graphics::renderer::IsValidFoliageWind(activeWind) == true);
+    const math::Vector3 sampled = graphics::renderer::SampleFoliageWind(activeWind, {0.0F, 0.0F, 0.0F});
+    CHECK(sampled.X == 6.0F);
+    CHECK(sampled.Z == -2.0F);
+
+    PreviewEnvironment environment;
+    environment.HasWeather = true;
+    environment.FoliageWind = activeWind;
+    RenderScene scene;
+    scene.Identity = QByteArrayLiteral("wind-test-world");
+    scene.ApplyEnvironment(environment);
+    CHECK(scene.FoliageWind.Mode == graphics::renderer::FoliageWindMode::Active);
+
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+    CHECK(extraction.View.FoliageWind.Mode == graphics::renderer::FoliageWindMode::Active);
+    CHECK(extraction.View.FoliageWind.Tick == 120);
+
+    // Wind shader programs are registered in the preview shader set.
+    CHECK(QString::fromLatin1(GetPreviewShaderRecipeName(PreviewShaderProgram::MaterialFoliageWind)) ==
+          QStringLiteral("renderer_material_foliage_wind"));
+    CHECK(QString::fromLatin1(GetPreviewShaderRecipeName(PreviewShaderProgram::ClusteredAuthoredFoliageWind)) ==
+          QStringLiteral("renderer_clustered_authored_foliage_wind"));
+    CHECK(QString::fromLatin1(GetPreviewShaderRecipeName(PreviewShaderProgram::ClusteredAuthoredFoliageWindShadow)) ==
+          QStringLiteral("renderer_clustered_authored_foliage_wind_shadow"));
+
+    // BuildMaterialOwners keeps anchored trunks and bending crowns on distinct material owner slots.
+    RenderScene ownerScene;
+    PreviewSurface surface;
+    ownerScene.Surfaces.append(surface);
+    PreviewFoliagePart trunkPart;
+    trunkPart.Draw.Surface = 0;
+    trunkPart.Draw.FoliageWind.IsAnchored = true;
+    trunkPart.Draw.FoliageWind.MaximumMainBendMetres = 0.0F;
+    PreviewFoliagePart crownPart;
+    crownPart.Draw.Surface = 0;
+    crownPart.Draw.FoliageWind.IsAnchored = false;
+    crownPart.Draw.FoliageWind.MaximumMainBendMetres = 0.35F;
+    ownerScene.FoliageParts.append(trunkPart);
+    ownerScene.FoliageParts.append(crownPart);
+    foundation::Array<foundation::usize> owners;
+    REQUIRE(preview_lighting::BuildMaterialOwners(ownerScene, owners) == true);
+    REQUIRE(owners.GetSize() == 2);
+    CHECK(owners[0] != owners[1]);
 }
 
 } // namespace ludus::editor

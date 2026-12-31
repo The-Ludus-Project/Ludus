@@ -7536,6 +7536,10 @@ Renderer::PrepareShadowAtlas(Snapshot handle, const ShadowAtlasDescription& desc
         if (description.FoliageWindOrNull != nullptr)
         {
             view.FoliageWind = *description.FoliageWindOrNull;
+            if (description.FoliageWindCameraPositionOrNull != nullptr)
+            {
+                view.CameraPosition = *description.FoliageWindCameraPositionOrNull;
+            }
         }
         ViewReport report;
         const auto ready = PrepareView(handle, view, atlas.Views[i], report);

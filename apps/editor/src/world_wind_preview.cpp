@@ -89,6 +89,85 @@ bool TryAdvanceTo(uint64 tick, weather::WeatherSimulation& inoutSimulation)
 }
 } // namespace
 
+graphics::renderer::FoliageWindDescription MakeFoliageWind(const weather::WindSnapshot& snapshot,
+                                                           float32 timeSeconds) noexcept
+{
+    namespace rr = graphics::renderer;
+    rr::FoliageWindDescription result;
+    result.Tick = snapshot.Tick;
+    result.TimeSeconds = math::IsFinite(timeSeconds) == true ? timeSeconds : 0.0F;
+    result.OriginWorld = snapshot.OriginWorld;
+    result.GroundHeightMetres = snapshot.GroundHeightMetres;
+    result.CloudHeightMetres = snapshot.CloudHeightMetres;
+    result.MaximumSpeedMetresPerSecond = snapshot.MaximumSpeedMetresPerSecond;
+    result.GustStrength = snapshot.GustStrength;
+    result.GustPhaseTurns = snapshot.GustPhaseTurns;
+    result.GustWaveXTurnsPerMetre = snapshot.GustWaveXTurnsPerMetre;
+    result.GustWaveZTurnsPerMetre = snapshot.GustWaveZTurnsPerMetre;
+
+    bool hasWind = false;
+    const auto hasVelocity = [](const math::Vector3& velocity) noexcept {
+        return velocity.X != 0.0F || velocity.Y != 0.0F || velocity.Z != 0.0F;
+    };
+    const auto copyLayer = [&](const weather::WindSnapshotLayer& source) noexcept {
+        hasWind = hasWind == true || hasVelocity(source.GroundWindWorld) == true ||
+                  hasVelocity(source.CloudWindWorld) == true;
+        return rr::FoliageWindLayer
+        {
+            .GroundWindWorld = source.GroundWindWorld,
+            .CloudWindWorld = source.CloudWindWorld,
+            .MinimumX = source.MinimumX,
+            .MinimumZ = source.MinimumZ,
+            .MaximumX = source.MaximumX,
+            .MaximumZ = source.MaximumZ,
+            .FeatherMetres = source.FeatherMetres,
+            .Weight = source.Weight,
+            .IsUnbounded = source.IsUnbounded,
+            .HasGroundWind = source.HasGroundWind,
+            .HasCloudWind = source.HasCloudWind,
+        };
+    };
+    for (const weather::WindSnapshotLayer& layer : snapshot.ClimateLayers)
+    {
+        if (result.ClimateLayers.TryAdd(copyLayer(layer)) == false)
+        {
+            break;
+        }
+    }
+    for (const weather::WindSnapshotLayer& layer : snapshot.OverrideLayers)
+    {
+        if (result.OverrideLayers.TryAdd(copyLayer(layer)) == false)
+        {
+            break;
+        }
+    }
+    for (const weather::WindSnapshotSource& source : snapshot.Sources)
+    {
+        const rr::FoliageWindSourceKind kind = source.Kind == format::WindSourceKind::Radial
+                                                   ? rr::FoliageWindSourceKind::Radial
+                                                   : rr::FoliageWindSourceKind::Directional;
+        hasWind =
+            hasWind == true || (kind == rr::FoliageWindSourceKind::Radial ? source.RadialSpeedMetresPerSecond != 0.0F
+                                                                          : hasVelocity(source.VelocityWorld) == true);
+        const rr::FoliageWindSource converted
+        {
+            .Kind = kind,
+            .Center = source.Center,
+            .RadiusMetres = source.RadiusMetres,
+            .FalloffMetres = source.FalloffMetres,
+            .VelocityWorld = source.VelocityWorld,
+            .RadialSpeedMetresPerSecond = source.RadialSpeedMetresPerSecond,
+        };
+        if (result.Sources.TryAdd(converted) == false)
+        {
+            break;
+        }
+    }
+    result.Mode = hasWind == true && result.MaximumSpeedMetresPerSecond > 0.0F ? rr::FoliageWindMode::Active
+                                                                               : rr::FoliageWindMode::Calm;
+    return result;
+}
+
 WorldWindPreview PreviewWorldWind(const weather::Climate& climate, uint64 tick, const math::Vector3d& positionWorld)
 {
     WorldWindPreview preview;

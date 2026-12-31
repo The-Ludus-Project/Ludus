@@ -499,8 +499,20 @@ struct CrownShape final
         PlantMesh coarse(id + QStringLiteral("-lod"));
         fine.AppendStone(radius, SIDES);
         coarse.AppendStone(radius, COARSE_SIDES);
+        const graphics::renderer::FoliageWindProfile stoneWind
+        {
+            .IsAnchored = true,
+            .ReferenceHeightMetres = radius,
+        };
         assets.Parts.append(
-            {key, static_cast<int32>(PlantMaterial::Stone), fine.Take(), coarse.Take(), SHRUB_LOD_PIXELS});
+        {
+            .SpeciesKey = key,
+            .Material = static_cast<int32>(PlantMaterial::Stone),
+            .Mesh = fine.Take(),
+            .LodMesh = coarse.Take(),
+            .LodPixels = SHRUB_LOD_PIXELS,
+            .Wind = stoneWind,
+        });
     };
     constexpr float32 ROCK_RADIUS_METRES = 0.65F;
     constexpr float32 SCREE_RADIUS_METRES = 0.16F;

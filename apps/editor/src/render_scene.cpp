@@ -3283,6 +3283,7 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
     if (environment.HasWeather == true)
     {
         Rain = environment.Rain;
+        FoliageWind = environment.FoliageWind;
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {

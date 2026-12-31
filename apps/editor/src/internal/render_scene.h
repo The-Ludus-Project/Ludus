@@ -229,6 +229,8 @@ struct PreviewEnvironment final
     bool HasWeather = false;
     first_person::PlayableClouds CloudDeck;
     graphics::renderer::RainDescription Rain{};
+    /// Presentation wind snapshot mirrored from GameplayWeather for foliage deformation.
+    graphics::renderer::FoliageWindDescription FoliageWind{};
     /// Distance the cloud wind has carried the clouds, in World metres.
     foundation::math::Vector3d CloudDisplacementWorld{};
 
@@ -394,6 +396,7 @@ struct RenderScene final
     QVector<foundation::uint64> AlwaysOnLightIds;
     graphics::renderer::AtmosphereDescription Atmosphere{};
     graphics::renderer::RainDescription Rain{};
+    graphics::renderer::FoliageWindDescription FoliageWind{};
     bool IsAtmosphereSunSwitchedOff = false;
     bool IsAtmosphereMoonSwitchedOff = false;
     QString AtmosphereStatus;

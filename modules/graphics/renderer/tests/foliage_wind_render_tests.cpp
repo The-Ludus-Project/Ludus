@@ -262,6 +262,23 @@ SharedPtr<const rr::FoliageStand> MakeOriginStand()
     return rr::testing::MakeFoliageStand(description, { .SpeciesKey = 7, .MaximumBytes = 1024, .MaximumPages = 1 });
 }
 
+SharedPtr<const rr::FoliageStand> MakeOffsetStand100Metres()
+{
+    namespace pages = ludus::content::foliage_pages;
+    // Cell size 128 = 0.5 m, so CellX = 200 sits at exact x = 100.0 m (page 25 of width 1024 = 4.0 m).
+    constexpr pages::FoliageLayer LAYERS[]{{1, 1, 128}};
+    constexpr pages::FoliageSpecies SPECIES[]{{7, 1, 1}};
+    constexpr pages::FoliagePage PAGES[]{{25, 0, 0, 1, {25600, 0, 25600, 0, 0, 0}}};
+    constexpr pages::FoliagePlacement ROOTS[]{{ .Layer = 1, .CellX = 200, .Scale = 4096 }};
+    pages::FoliagePageSetDescription description;
+    description.Header = { .GeneratorVersion = 1, .PageSize = 1024, .DomainId = 22 };
+    description.Layers = LAYERS;
+    description.Species = SPECIES;
+    description.Pages = PAGES;
+    description.Placements = ROOTS;
+    return rr::testing::MakeFoliageStand(description, { .SpeciesKey = 7, .MaximumBytes = 1024, .MaximumPages = 1 });
+}
+
 struct Stage final
 {
     rhi::DeviceHandle Device{};
@@ -734,4 +751,151 @@ TEST_CASE("Foliage wind GPU passes agree across color, depth, shadow, picking, f
     REQUIRE(stage.Renderer.Release(trunkSnapshot) == Status::Ready);
     REQUIRE(stage.Renderer.Release(rigidSnapshot) == Status::Ready);
     REQUIRE(stage.Renderer.Release(windSnapshot) == Status::Ready);
+}
+
+TEST_CASE("Shadow atlas preserves viewing camera detail fade far from origin", "[renderer][gpu][foliage][wind]")
+{
+    Stage stage;
+    const RibbonMeshData ribbon = MakeRibbonMesh();
+    rr::Mesh ribbonMesh;
+    rr::MeshDescription meshDescription{ribbon.Positions.GetData(),
+                                        ribbon.Positions.GetSize(),
+                                        ribbon.Indices.GetData(),
+                                        ribbon.Indices.GetSize()};
+    meshDescription.Normals = ribbon.Normals.GetData();
+    meshDescription.Texcoords = ribbon.Uvs.GetData();
+    meshDescription.Tangents = {ribbon.Tangents.GetData(), ribbon.Tangents.GetSize()};
+    Wait(stage.Device, stage.Renderer.CreateMesh(meshDescription, ribbonMesh), [&] {
+        return stage.Renderer.GetStatus(ribbonMesh);
+    });
+
+    const GroundQuadData ground = MakeGroundQuad();
+    rr::Mesh groundMesh;
+    rr::MeshDescription groundDescription{ground.Positions.GetData(),
+                                          ground.Positions.GetSize(),
+                                          ground.Indices.GetData(),
+                                          ground.Indices.GetSize()};
+    groundDescription.Normals = ground.Normals.GetData();
+    groundDescription.Texcoords = ground.Uvs.GetData();
+    groundDescription.Tangents = {ground.Tangents.GetData(), ground.Tangents.GetSize()};
+    Wait(stage.Device, stage.Renderer.CreateMesh(groundDescription, groundMesh), [&] {
+        return stage.Renderer.GetStatus(groundMesh);
+    });
+
+    const math::Vector3 plantOffset{100.0F, 0.0F, 0.0F};
+    const math::Vector3 viewingCamera{100.0F, 2.2F, 2.4F};
+    const math::Vector3 shadowLightDirection{-0.35F, -0.94F, 0.0F};
+    const rr::MaterialVersion windLitMaterial = stage.CreateLitMaterial(stage.WindLitProgram, shadowLightDirection);
+    const rr::MaterialVersion unshadowedGroundMaterial =
+        stage.CreateLitMaterial(stage.RigidLitProgram, shadowLightDirection, {0.85F, 0.85F, 0.85F, 1.0F});
+
+    const SharedPtr<const rr::FoliageStand> stand = MakeOffsetStand100Metres();
+    rr::SceneItem casterItem;
+    casterItem.SourceId = 301;
+    casterItem.Geometry = ribbonMesh;
+    casterItem.FoliageOrNull = stand;
+    casterItem.Surface = windLitMaterial;
+    casterItem.FoliageWind.ReferenceHeightMetres = 1.0F;
+    casterItem.FoliageWind.MainBendMetresPerMetrePerSecond = 0.0F;
+    casterItem.FoliageWind.MaximumMainBendMetres = 0.0F;
+    casterItem.FoliageWind.DetailBendAmplitudeMetres = 0.35F;
+    casterItem.FoliageWind.DetailBendFrequencyHz = 1.5F;
+    casterItem.FoliageWind.MaximumDetailBendMetres = 0.45F;
+    casterItem.FoliageWind.DetailFadeStartMetres = 8.0F;
+    casterItem.FoliageWind.DetailFadeEndMetres = 24.0F;
+
+    rr::SceneItem baseGroundItem;
+    baseGroundItem.SourceId = 302;
+    baseGroundItem.Geometry = groundMesh;
+    baseGroundItem.Transform.Translation = plantOffset;
+    baseGroundItem.Surface = unshadowedGroundMaterial;
+
+    const rr::SceneItem casterItems[2]{casterItem, baseGroundItem};
+    rr::Snapshot casterSnapshot;
+    REQUIRE(stage.Renderer.CreateSnapshot(casterItems, 2, casterSnapshot) == Status::Ready);
+
+    math::Matrix4 shadowMatrix;
+    REQUIRE(rr::BuildDirectionalShadowMatrix({{98.0F, -1.0F, -2.0F}, {102.0F, 2.0F, 2.0F}},
+                                             shadowLightDirection,
+                                             SHADOW_SIZE,
+                                             shadowMatrix) == Status::Ready);
+    rr::ShadowRegion region;
+    region.Light.SourceId = 1;
+    region.Light.Kind = rr::LightKind::Directional;
+    region.Light.Direction = shadowLightDirection;
+    region.Light.Intensity = DEFAULT_LIGHT_INTENSITY;
+    region.Light.Color = {1.0F, 1.0F, 1.0F};
+    region.WorldToClip = shadowMatrix;
+    region.Interior = {1, 1, SHADOW_SIZE - 2, SHADOW_SIZE - 2};
+
+    const rr::FoliageWindDescription detailWind = MakeActiveWind(10.0F, 0.0F, 0.25F);
+    // Without FoliageWindCameraPositionOrNull the shadow pass uses default camera {0, 0, 1}, fading flutter to zero.
+    rr::ShadowAtlas defaultFadeAtlas;
+    rr::ShadowAtlasDescription defaultFadeDescription{SHADOW_SIZE, SHADOW_SIZE, &region, 1, &detailWind, nullptr};
+    Wait(stage.Device,
+         stage.Renderer.PrepareShadowAtlas(casterSnapshot, defaultFadeDescription, defaultFadeAtlas),
+         [&] { return stage.Renderer.GetStatus(defaultFadeAtlas); });
+    stage.SubmitFrame([&] { REQUIRE(stage.Renderer.DrawShadowAtlas(defaultFadeAtlas) == Status::Ready); });
+
+    // With FoliageWindCameraPositionOrNull matching the viewing camera, flutter stays active in the shadow pass.
+    rr::ShadowAtlas matchedFadeAtlas;
+    rr::ShadowAtlasDescription matchedFadeDescription{
+        SHADOW_SIZE,
+        SHADOW_SIZE,
+        &region,
+        1,
+        &detailWind,
+        &viewingCamera,
+    };
+    Wait(stage.Device,
+         stage.Renderer.PrepareShadowAtlas(casterSnapshot, matchedFadeDescription, matchedFadeAtlas),
+         [&] { return stage.Renderer.GetStatus(matchedFadeAtlas); });
+    stage.SubmitFrame([&] { REQUIRE(stage.Renderer.DrawShadowAtlas(matchedFadeAtlas) == Status::Ready); });
+
+    const rr::MaterialVersion defaultGroundMaterial = stage.CreateLitMaterial(stage.RigidLitProgram,
+                                                                              shadowLightDirection,
+                                                                              {0.85F, 0.85F, 0.85F, 1.0F},
+                                                                              defaultFadeAtlas);
+    const rr::MaterialVersion matchedGroundMaterial = stage.CreateLitMaterial(stage.RigidLitProgram,
+                                                                              shadowLightDirection,
+                                                                              {0.85F, 0.85F, 0.85F, 1.0F},
+                                                                              matchedFadeAtlas);
+    rr::SceneItem defaultGround = baseGroundItem;
+    defaultGround.Surface = defaultGroundMaterial;
+    rr::SceneItem matchedGround = baseGroundItem;
+    matchedGround.Surface = matchedGroundMaterial;
+    const rr::SceneItem defaultScene[2]{casterItem, defaultGround};
+    const rr::SceneItem matchedScene[2]{casterItem, matchedGround};
+    rr::Snapshot defaultSnapshot;
+    rr::Snapshot matchedSnapshot;
+    REQUIRE(stage.Renderer.CreateSnapshot(defaultScene, 2, defaultSnapshot) == Status::Ready);
+    REQUIRE(stage.Renderer.CreateSnapshot(matchedScene, 2, matchedSnapshot) == Status::Ready);
+
+    math::Matrix4 projection;
+    math::Matrix4 camera;
+    REQUIRE(math::TryPerspectiveReverseZ(VERTICAL_FOV_RADIANS, 1.0F, NEAR_METRES, FAR_METRES, projection) ==
+            math::MathStatus::Success);
+    for (math::Vector4& column : projection.Columns)
+    {
+        column.Z = column.W - column.Z;
+    }
+    REQUIRE(math::TryLookAt(viewingCamera, {100.0F, 0.25F, 0.0F}, {0.0F, 1.0F, 0.0F}, camera) ==
+            math::MathStatus::Success);
+    rr::ViewDescription view;
+    view.WorldToClip = projection * camera;
+    view.CameraPosition = viewingCamera;
+    view.FoliageWind = detailWind;
+
+    rr::ViewReport defaultReport;
+    rr::ViewReport matchedReport;
+    const Image defaultImage = stage.Draw(defaultSnapshot, view, defaultReport);
+    const Image matchedImage = stage.Draw(matchedSnapshot, view, matchedReport);
+    const usize detailShadowDifference = CountDifferentPixels(defaultImage, matchedImage);
+    CHECK(detailShadowDifference > 10);
+
+    REQUIRE(stage.Renderer.Release(defaultSnapshot) == Status::Ready);
+    REQUIRE(stage.Renderer.Release(matchedSnapshot) == Status::Ready);
+    REQUIRE(stage.Renderer.Release(defaultFadeAtlas) == Status::Ready);
+    REQUIRE(stage.Renderer.Release(matchedFadeAtlas) == Status::Ready);
+    REQUIRE(stage.Renderer.Release(casterSnapshot) == Status::Ready);
 }
