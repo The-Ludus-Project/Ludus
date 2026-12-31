@@ -1352,6 +1352,7 @@ ludus_editor_add_objects(ludus_editor_application
     src/audio_workspace.cpp
     ${editor_audio_source}
     src/document_commands.cpp
+    src/internal/editor_guides.h src/editor_guides.cpp
     src/main_window_layout.cpp
     src/main_window_tools.cpp
     src/main_window_rendering_layouts.cpp
@@ -2378,6 +2379,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/editor_shell_tests.cpp
         tests/rendering_workspace_navigation_tests.cpp
         tests/command_palette_tests.cpp
+        tests/editor_guides_tests.cpp
         tests/keyboard_navigation_tests.cpp
         tests/recent_projects_tests.cpp
         tests/source_watch_tests.cpp
