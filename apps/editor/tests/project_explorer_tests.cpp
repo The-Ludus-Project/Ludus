@@ -3,21 +3,26 @@
 #include "internal/path_text.h"
 #include "internal/project_explorer.h"
 #include "internal/project_files.h"
+#include "internal/project_restore.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHelpEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPoint>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QSize>
 #include <QTemporaryDir>
@@ -158,6 +163,126 @@ TEST_CASE("Removing a render graph folder keeps the complete directory together 
     const QString previous = result.Path;
     CHECK(ProjectFiles::RemoveRenderGraphFolder(root, graph, result) == false);
     CHECK(result.Path == previous);
+
+    QString error;
+    const QFileInfoList history = ProjectFiles::GetRemovals(root, error);
+    REQUIRE(history.size() == 1);
+    const ProjectRemoval removal = ProjectFiles::InspectRemoval(root, history.first().fileName());
+    REQUIRE(removal.WholeFolder == QStringLiteral("graphs/Lighting"));
+    CHECK(removal.Files.contains(QStringLiteral("graphs/Lighting/.notes")) == true);
+    REQUIRE(directory.mkdir(removal.WholeFolder) == true);
+    CHECK(ProjectFiles::Restore(root, removal, error) == false);
+    CHECK(error.contains(removal.WholeFolder) == true);
+    CHECK(ReadExplorerFile(recovery.filePath(QStringLiteral("library.lurender.json"))) == "library");
+    REQUIRE(directory.rmdir(removal.WholeFolder) == true);
+    REQUIRE(ProjectFiles::Restore(root, removal, error) == true);
+    CHECK(ReadExplorerFile(graph) == "library");
+    CHECK(ReadExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/main.lurender.json"))) == "main");
+    CHECK(ReadExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/shaders/light.lusl"))) == "light");
+    CHECK(ReadExplorerFile(directory.filePath(QStringLiteral("graphs/Lighting/.notes"))) == "hidden");
+    CHECK(directory.exists(QStringLiteral("graphs/Lighting/empty")) == true);
+    CHECK(ProjectFiles::GetRemovals(root, error).isEmpty() == true);
+}
+
+TEST_CASE("Restore previews each removal separately and never moves part of a conflicting selection",
+          "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString first = directory.filePath(QStringLiteral("a/main.lurender.json"));
+    const QString second = directory.filePath(QStringLiteral("b/main.lurender.json"));
+    const QString shader = directory.filePath(QStringLiteral("light.slang"));
+    const QByteArray bytes("a\0b", 3);
+    WriteExplorerFile(first, "first");
+    WriteExplorerFile(second, "second");
+    WriteExplorerFile(shader, bytes);
+    ProjectFileResult result;
+    REQUIRE(ProjectFiles::Remove(root, QStringList{first, second}, result) == true);
+    const QDir graphs(result.Path);
+    REQUIRE(ProjectFiles::Remove(root, shader, result) == true);
+    ProjectRestoreDialog dialog(root, nullptr);
+    QComboBox* historyOrNull = dialog.findChild<QComboBox*>(QStringLiteral("projectRemovalHistory"));
+    QListWidget* filesOrNull = dialog.findChild<QListWidget*>(QStringLiteral("projectRemovalFiles"));
+    REQUIRE(historyOrNull != nullptr);
+    REQUIRE(filesOrNull != nullptr);
+    REQUIRE(historyOrNull->count() == 2);
+    const int index = historyOrNull->findData(graphs.dirName());
+    REQUIRE(index >= 0);
+    historyOrNull->setCurrentIndex(index);
+    CHECK(QDateTime::fromString(historyOrNull->currentText(), QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz")).isValid() ==
+          true);
+    REQUIRE(filesOrNull->count() == 2);
+    CHECK(filesOrNull->item(0)->text() == QStringLiteral("a/main.lurender.json"));
+    CHECK(filesOrNull->item(1)->text() == QStringLiteral("b/main.lurender.json"));
+    QString error;
+    WriteExplorerFile(second, "keep me");
+    REQUIRE(ProjectFiles::Restore(root, dialog.GetRemoval(), error) == false);
+    CHECK(error.contains(QStringLiteral("b/main.lurender.json")) == true);
+    CHECK(error.contains(QStringLiteral("Rename")) == true);
+    CHECK(QFileInfo::exists(first) == false);
+    CHECK(ReadExplorerFile(second) == "keep me");
+    CHECK(ReadExplorerFile(graphs.filePath(QStringLiteral("a/main.lurender.json"))) == "first");
+    CHECK(ReadExplorerFile(graphs.filePath(QStringLiteral("b/main.lurender.json"))) == "second");
+    REQUIRE(QFile::remove(second) == true);
+    REQUIRE(directory.rmdir(QStringLiteral("a")) == true);
+    REQUIRE(ProjectFiles::Restore(root, dialog.GetRemoval(), error) == true);
+    CHECK(ReadExplorerFile(first) == "first");
+    CHECK(ReadExplorerFile(second) == "second");
+    CHECK(QFileInfo::exists(shader) == false);
+    historyOrNull->setCurrentIndex(1 - index);
+    REQUIRE(filesOrNull->count() == 1);
+    REQUIRE(ProjectFiles::Restore(root, dialog.GetRemoval(), error) == true);
+    CHECK(ReadExplorerFile(shader) == bytes);
+    CHECK(ProjectFiles::GetRemovals(root, error).isEmpty() == true);
+}
+
+TEST_CASE("Restore rejects changed history and links on either side of the move", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    QTemporaryDir outside;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString path = directory.filePath(QStringLiteral("shaders/light.slang"));
+    WriteExplorerFile(path);
+    ProjectFileResult result;
+    REQUIRE(ProjectFiles::Remove(root, path, result) == true);
+    QString error;
+    const QFileInfoList history = ProjectFiles::GetRemovals(root, error);
+    REQUIRE(history.size() == 1);
+    const ProjectRemoval removal = ProjectFiles::InspectRemoval(root, history.first().fileName());
+    REQUIRE(directory.rmdir(QStringLiteral("shaders")) == true);
+    REQUIRE(CreateTestSymbolicLink(outside.path(), directory.filePath(QStringLiteral("shaders"))) == true);
+    CHECK(ProjectFiles::Restore(root, removal, error) == false);
+    CHECK(QDir(outside.path()).exists(QStringLiteral("light.slang")) == false);
+    CHECK(ReadExplorerFile(result.Path) == "saved bytes");
+    CHECK(error.contains(QStringLiteral("shaders")) == true);
+    const QDir recovery(history.first().filePath());
+    WriteExplorerFile(recovery.filePath(QStringLiteral("extra.slang")));
+    CHECK(ProjectFiles::Restore(root, removal, error) == false);
+    CHECK(error.contains(QStringLiteral("changed")) == true);
+    CHECK(directory.exists(QStringLiteral("extra.slang")) == false);
+    REQUIRE(CreateTestSymbolicLink(outside.path(), recovery.filePath(QStringLiteral("linked"))) == true);
+    CHECK(ProjectFiles::InspectRemoval(root, removal.Name).Error.isEmpty() == false);
+    CHECK(ProjectFiles::InspectRemoval(root, QStringLiteral("removal-foo/../..")).Error.isEmpty() == false);
+    CHECK(ReadExplorerFile(result.Path) == "saved bytes");
+}
+
+TEST_CASE("Restore reads legacy removals and refuses a redirected history", "[editor][project-explorer]")
+{
+    QTemporaryDir project;
+    QTemporaryDir redirected;
+    const QString root = QFileInfo(project.path()).canonicalFilePath();
+    const QDir directory(root);
+    const QString history = directory.filePath(QStringLiteral(".ludus-trash"));
+    WriteExplorerFile(QDir(history).filePath(QStringLiteral("removal-legacy/old/main.lurender.json")), "legacy");
+    QString error;
+    const ProjectRemoval legacy = ProjectFiles::InspectRemoval(root, QStringLiteral("removal-legacy"));
+    REQUIRE(ProjectFiles::Restore(root, legacy, error) == true);
+    CHECK(ReadExplorerFile(directory.filePath(QStringLiteral("old/main.lurender.json"))) == "legacy");
+    REQUIRE(CreateTestSymbolicLink(history, redirected.filePath(QStringLiteral(".ludus-trash"))) == true);
+    CHECK(ProjectFiles::GetRemovals(redirected.path(), error).isEmpty() == true);
+    CHECK(error.isEmpty() == false);
 }
 
 TEST_CASE("Graph folder removal rejects root, stale, non-graph and redirected targets", "[editor][project-explorer]")
@@ -493,6 +618,11 @@ TEST_CASE("Explorer menus target the clicked file and expose each authoring cate
     duplicate->trigger();
     REQUIRE(requests.size() == 1);
     CHECK(requests.first().at(2).toString() == QDir(root).filePath(QStringLiteral("second.world.json")));
+    QAction* restoreOrNull = menu->findChild<QAction*>(QStringLiteral("projectExplorerRestore"));
+    REQUIRE(restoreOrNull != nullptr);
+    restoreOrNull->trigger();
+    REQUIRE(requests.size() == 2);
+    CHECK(requests.last().first().value<ProjectItemAction>() == ProjectItemAction::Restore);
     menu->close();
     QToolButton* add = explorer.findChild<QToolButton*>(QStringLiteral("projectExplorerAdd"));
     REQUIRE(add != nullptr);

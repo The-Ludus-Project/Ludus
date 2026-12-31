@@ -227,7 +227,8 @@ bool SceneRoleRules::IsRaySceneExcluded(format::SceneClass sceneClass) const noe
         for (const format::SceneRole role :
              {format::SceneRole::Receiver, format::SceneRole::Blocker, format::SceneRole::Surface})
         {
-            if (mIsRayPass[pass] == false || IsRoleUsed(mServices[pass], role) == false)
+            if (mIsRayPass[pass] == false ||
+                (IsRoleUsed(mServices[pass], role) == false && format::HasSceneCollection(mIntent, role) == false))
             {
                 continue;
             }
@@ -277,8 +278,9 @@ SceneParticipationRecord SceneRoleRules::Classify(format::SceneRole role, format
     }
     if (IsExcludedByIntent(mIntent, role, sceneClass) == true)
     {
-        // Ray passes share one scene. They still hit a class that another of their roles keeps.
-        const bool isTraced = tracing != NO_SCENE_PASS && IsRaySceneExcluded(sceneClass) == false;
+        // Legacy shared traversal still hits a class another role keeps. A collection masks it per role.
+        const bool isTraced = tracing != NO_SCENE_PASS && format::HasSceneCollection(mIntent, role) == false &&
+                              IsRaySceneExcluded(sceneClass) == false;
         record.Pass = serving != NO_SCENE_PASS ? serving : isTraced == true ? tracing : NO_SCENE_PASS;
         record.Status =
             record.Pass != NO_SCENE_PASS ? SceneParticipation::Conflicting : SceneParticipation::IntentionallyExcluded;
@@ -521,6 +523,60 @@ bool ApplySceneExclusions(const SceneRoleRules& rules,
     }
     outItems = {inoutStorage.GetData(), inoutStorage.GetSize()};
     return true;
+}
+ScenePassDecision ClassifyEmptyPass(const SceneRoleRules& rules,
+                                    const SceneMemberTable& table,
+                                    usize index,
+                                    const format::Pass& pass) noexcept
+{
+    // An identity on both attachments preserves their previous contents for every later use, including
+    // exports, probes and sampled reads. Never erase an initialization or a discard at a merge boundary.
+    if (format::GetTechniqueFamily(pass.Program) != format::Technique::ColorAndDepth ||
+        IsDeadWithoutDraws(pass) == false || pass.ColorStore != format::Store::Store ||
+        pass.DepthStore != format::Store::Store || pass.SourceColor != format::ABSENT ||
+        pass.Buffer0 != format::ABSENT || pass.Buffer1 != format::ABSENT || format::GetExternalInputCount(pass) != 0 ||
+        format::GetShaderTextureCount(pass) != 0 || format::UsesStorageTexture(pass) == true ||
+        pass.WorkItemCount != 0 || pass.AccumulationSamples != 0 || pass.ToneMappingExposure != 0 ||
+        pass.DenoisingQuality != 0 || pass.Antialiasing != format::SpatialAntialiasing::Off)
+    {
+        return ScenePassDecision::ObservableEffect;
+    }
+    constexpr format::SceneRole ROLE = format::SceneRole::Receiver;
+    const uint32 service = rules.GetService(index);
+    if (service != DeriveRasterService(pass, false))
+    {
+        return ScenePassDecision::Unproved;
+    }
+    bool hasExcluded = false;
+    bool isLoading = false;
+    for (const SceneMember& member : table.Members)
+    {
+        if (format::IsSceneClassServed(service, ROLE, member.Class) == false)
+        {
+            continue;
+        }
+        switch (ClassifyMember(rules, member, ROLE).Status)
+        {
+            case SceneParticipation::IntentionallyExcluded:
+                hasExcluded = true;
+                break;
+            case SceneParticipation::Pending:
+                isLoading = true;
+                break;
+            case SceneParticipation::Covered:
+                return ScenePassDecision::Participating;
+            case SceneParticipation::Conflicting:
+            case SceneParticipation::Unsupported:
+                return ScenePassDecision::Missing;
+            case SceneParticipation::Unknown:
+                return ScenePassDecision::Unproved;
+        }
+    }
+    if (isLoading == true)
+    {
+        return ScenePassDecision::Loading;
+    }
+    return hasExcluded == true ? ScenePassDecision::Excluded : ScenePassDecision::Empty;
 }
 bool IsDeadWithoutDraws(const format::Pass& pass) noexcept
 {

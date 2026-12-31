@@ -318,6 +318,7 @@ if(LUDUS_EDITOR_RENDER_PREVIEW AND NOT EMSCRIPTEN)
         src/internal/cpu_graph_run.h src/cpu_graph_run.cpp
         src/internal/cpu_graph_session.h src/cpu_graph_session.cpp
         src/internal/viewport_debug_panel.h src/viewport_debug_panel.cpp
+        src/internal/graph_execution_panel.h src/graph_execution_panel.cpp
         src/internal/texture_viewer.h src/texture_viewer.cpp)
     # Play in the viewport: the game's hosted window and its imported frames as a frame source.
     list(APPEND editor_viewport_sources src/internal/play_viewport_source.h src/play_viewport_source.cpp)
@@ -686,6 +687,8 @@ set(editor_profiling_sources
     src/internal/hosted_profiling_session.h src/hosted_profiling_session.cpp
     src/internal/profiling_controller.h src/profiling_controller.cpp
     src/internal/profiling_panel.h src/profiling_panel.cpp
+    src/internal/gpu_recording.h src/gpu_recording.cpp
+    src/internal/gpu_recording_dialog.h src/gpu_recording_dialog.cpp
     src/main_window_profiling.cpp)
 
 # The tree-sitter runtime and grammars for the syntax service (ADR 0026), built natively and for
@@ -729,6 +732,7 @@ add_library(ludus_editor_code STATIC
     src/internal/code_syntax_highlighter.h src/code_syntax_highlighter.cpp
     src/internal/code_syntax_grammars.h
     src/internal/code_syntax_service.h src/code_syntax_service.cpp
+    src/internal/code_diagnostic_callout.h src/code_diagnostic_callout.cpp
     src/internal/code_structure_view.h src/code_structure_view.cpp
     src/internal/code_document.h src/internal/code_edit_scope.h
     src/internal/code_text.h src/code_text.cpp
@@ -931,12 +935,15 @@ ludus_editor_add_objects(ludus_editor_presentation
     src/internal/flow_layout.h src/flow_layout.cpp
     src/internal/panel_layout.h src/panel_layout.cpp
     src/internal/property_panel_fit.h src/property_panel_fit.cpp
+    src/internal/disclosure_button.h src/disclosure_button.cpp
+    src/internal/graph_properties_layout.h src/graph_properties_layout.cpp
     src/internal/chip_strip.h src/chip_strip.cpp
     src/internal/action_strip.h src/action_strip.cpp
     src/internal/editor_icons.h src/editor_icons.cpp
     src/internal/theme_fonts.h src/theme_fonts.cpp
     src/internal/tooltip_text.h src/tooltip_text.cpp)
 target_link_libraries(ludus_editor_presentation PUBLIC Qt6::Widgets Ludus::FoundationBase Ludus::FoundationContainers)
+target_link_libraries(ludus_editor_presentation PRIVATE Ludus::FoundationMath)
 
 # World Data authoring: the project's declarations, their packed preview and window. It reads the World through
 # WorldDataWorld, so tests link this library without the World workspace.
@@ -990,6 +997,7 @@ ludus_editor_add_objects(ludus_editor_render_graph_authoring
     src/internal/render_script_sources.h src/render_script_sources.cpp
     src/internal/render_script_worker.h src/render_script_worker.cpp
     src/internal/render_graph_creation.h src/render_graph_creation.cpp
+    src/internal/new_render_graph_dialog.h src/new_render_graph_dialog.cpp
     src/internal/render_graph_template_registry.h src/render_graph_template_registry.cpp
     src/internal/render_graph_quick_add.h src/render_graph_quick_add.cpp
     src/internal/render_graph_quick_add_graphs.h src/render_graph_quick_add_graphs.cpp
@@ -1046,7 +1054,8 @@ target_link_libraries(ludus_editor_content_jobs PRIVATE "$<COMPILE_ONLY:ludus_ed
 
 ludus_editor_add_objects(ludus_editor_project_explorer
     src/internal/project_explorer.h src/project_explorer.cpp
-    src/internal/project_files.h src/project_files.cpp)
+    src/internal/project_files.h src/project_files.cpp
+    src/internal/project_restore.h src/project_restore.cpp)
 target_link_libraries(ludus_editor_project_explorer PUBLIC ludus_editor_presentation)
 
 ludus_editor_add_objects(ludus_editor_document_well src/internal/document_well.h src/document_well.cpp
@@ -2229,6 +2238,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     endif()
     add_executable(ludus_editor_tests
         tests/profiling_tests.cpp
+        tests/gpu_recording_tests.cpp
         tests/graphics_capture_tests.cpp
         tests/viewport_trace_tests.cpp
         tests/import_report_tests.cpp
@@ -2261,6 +2271,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_diffraction_worlds_tests.cpp
         tests/world_absorbing_medium_tests.cpp
         tests/world_analytic_surface_tests.cpp
+        tests/world_renderable_material_tests.cpp
         tests/world_bindings_tests.cpp
         tests/material_inspection_tests.cpp
         tests/material_isolated_preview_tests.cpp
@@ -3219,7 +3230,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # Authoring uses the real workspace/document without requiring a viewport device.
     add_executable(ludus_render_graph_configuration_tests
         tests/render_graph_upscale_tests.cpp tests/render_graph_configuration_tests.cpp tests/render_graph_template_tests.cpp tests/render_graph_luminaire_coverage_tests.cpp tests/world_lighting_coverage_tests.cpp tests/render_graph_template_registry_tests.cpp tests/render_graph_quick_add_tests.cpp tests/render_graph_rename_tests.cpp tests/render_graph_selection_tests.cpp tests/render_graph_light_transport_tests.cpp tests/render_graph_scene_domains_tests.cpp tests/render_graph_configuration_rename_tests.cpp tests/render_graph_canvas_tests.cpp tests/render_graph_navigation_tests.cpp tests/render_graph_history_tests.cpp tests/render_graph_layout_tests.cpp tests/render_graph_minimap_tests.cpp tests/render_graph_execution_plan_tests.cpp tests/render_graph_comment_tests.cpp tests/render_graph_reroute_tests.cpp tests/render_graph_resource_inspection_tests.cpp tests/render_graph_canvas_feedback_tests.cpp tests/render_graph_new_input_tests.cpp tests/render_graph_diagnostic_tests.cpp tests/render_graph_diagnostic_navigation_tests.cpp
-        tests/render_graph_availability_tests.cpp
+        tests/render_graph_availability_tests.cpp tests/new_render_graph_dialog_tests.cpp
         tests/render_graph_focused_wire_study_tests.cpp
         tests/render_graph_wire_replacement_tests.cpp
         # The workspace class and default graph compile here without the GPU preview; the

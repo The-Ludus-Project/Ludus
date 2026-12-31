@@ -571,7 +571,7 @@
     },
     {
       "path": "modules/graphics/renderer/shaders/scene_stable_order.slang",
-      "reason": "Conformance to the BVH tie-order interface imported from another compilation unit"
+      "reason": "Conformance to the BVH tie-order interface and per-role query masks supplied by the including graph kernel"
     },
     {
       "path": "modules/graphics/renderer/shaders/scene_callbacks.slang",

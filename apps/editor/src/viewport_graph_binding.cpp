@@ -142,6 +142,11 @@ bool ViewportGraphBinding::Matches(const RenderGraphDocument& document, const QS
                                         : mRoot == QDir(document.GetPackageRoot()).filePath(document.GetRootGraph());
 }
 
+QString ViewportGraphBinding::GetProjectRootGraphPath() const
+{
+    return mRoot.isEmpty() == true ? QString() : QDir(mProject).relativeFilePath(mRoot);
+}
+
 QString ViewportGraphBinding::DescribeChoice() const
 {
     if (mIsBound == false)
@@ -299,6 +304,7 @@ void ViewportGraphBinding::finish(const RenderGraphJobResult& result)
         source.RuntimeIdentity = runtime.value(QStringLiteral("sha256")).toString().toLatin1();
         source.ModelDirectory = QFileInfo(mRoot).absolutePath();
         source.RootFile = DEFAULT_RENDER_GRAPH_ROOT;
+        source.ProjectGraphPath = GetProjectRootGraphPath();
         source.InputIdentity = result.Request.InputIdentity;
         source.SourceRevision = result.Request.Revision;
     }

@@ -1373,12 +1373,14 @@ void RenderPreview::PrepareGpuProfileFrame() noexcept
     mPassTimingCandidateTicks = mIsPassTimingArmed == true ? foundation::time::NowTicks() : 0;
     mTimingCandidateTicks = mIsTimingArmed == true ? foundation::time::NowTicks() : 0;
 }
-void RenderPreview::NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity) noexcept
+void RenderPreview::NotifyGpuProfileSubmission(const QByteArray& runtimeIdentity,
+                                               const QJsonObject& timingPlan,
+                                               const QJsonArray& mergedScopes) noexcept
 {
     ++mSubmittedFrameSequence;
     if (mIsGpuProfilingEnabled == true)
     {
-        Q_EMIT GpuProfileSubmission(mSubmittedFrameSequence, mDeviceSerial, runtimeIdentity);
+        Q_EMIT GpuProfileSubmission(mSubmittedFrameSequence, mDeviceSerial, runtimeIdentity, timingPlan, mergedScopes);
     }
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
     rhi::GpuPassTimings passes;
@@ -2428,7 +2430,7 @@ bool RenderPreview::DescribeView(uint32 width, uint32 height, rr::ViewDescriptio
         return false;
     }
     view.WorldGrid = MakeViewportGrid(view, GetOrbitDistance(), options);
-    outView = view;
+    outView = foundation::Move(view);
     return true;
 }
 bool RenderPreview::DescribeGraphView(uint32 width,
@@ -2463,7 +2465,7 @@ bool RenderPreview::describeFiniteView(uint32 width,
     view.Atmosphere = makeShownAtmosphere();
     view.Rain = mHasEnvironmentPreview == true && mEnvironmentPreview.HasWeather == true ? mEnvironmentPreview.Rain
                                                                                          : Scene_.Rain;
-    outView = view;
+    outView = foundation::Move(view);
     return true;
 }
 void RenderPreview::RestoreNavigation(const QJsonObject& state)
@@ -2720,7 +2722,7 @@ bool RenderPreview::prepare()
         {
             return false;
         }
-        Description_ = description;
+        Description_ = foundation::Move(description);
         mPreparedFrameIdentity =
         {
             .ValidationRequest = mActiveValidationRequest,

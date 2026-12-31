@@ -50,6 +50,7 @@ enum class ProjectItemAction : foundation::uint8
     CreateMusic,
     Duplicate,
     Remove,
+    Restore,
     /// Rename or move a shader file inside its render-graph package draft, so its references follow it.
     RenameOrMove,
 };

@@ -895,6 +895,15 @@ void ProjectExplorer::showContextMenu(const QPoint& position)
         });
     }
     menu->addSeparator();
+    QAction* restore = menu->addAction(QStringLiteral("Restore Removed Files..."));
+    restore->setObjectName(QStringLiteral("projectExplorerRestore"));
+    restore->setEnabled(mRoot.isEmpty() == false);
+    connect(restore, &QAction::triggered, this, [this, root = mRoot]() {
+        if (root == mRoot)
+        {
+            Q_EMIT ActionRequested(ProjectItemAction::Restore, ProjectItemKind::Folder, {});
+        }
+    });
     connect(menu->addAction(QStringLiteral("Refresh")), &QAction::triggered, this, &ProjectExplorer::Refresh);
     menu->popup(mTree->viewport()->mapToGlobal(position));
 }

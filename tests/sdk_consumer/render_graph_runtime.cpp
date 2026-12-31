@@ -21,6 +21,7 @@
 #    include "rg3_transparent.h"
 #    include "rg3_transparent_package.h"
 #    include "scene_lifecycle.h"
+#    include <cstdio>
 #endif
 #include <ludus/foundation/base/pointer.hpp>
 
@@ -508,8 +509,19 @@ bool AdvanceActivation() noexcept
     return isTargetActive == true && activeOrNull->GetDrawableSceneRevision() != 0;
 }
 #if !defined(LUDUS_PLATFORM_WEB)
+constexpr usize EXECUTION_COUNT = 3;
+constexpr StaticArray<renderer::RenderGraphExecution, EXECUTION_COUNT> EXECUTIONS{
+    {renderer::RenderGraphExecution::Direct,
+     renderer::RenderGraphExecution::OrderedGraph,
+     renderer::RenderGraphExecution::MergedOrderedGraph}};
 struct LifecycleState final
 {
+    usize Mode = 0;
+    bool ShouldPrune = false;
+    uint64 Started = 0;
+    StaticArray<uint64, EXECUTION_COUNT> ControlTicks{};
+    StaticArray<uint64, EXECUTION_COUNT> PrunedTicks{};
+    StaticArray<uint32, EXECUTION_COUNT> Skipped{};
     usize Step = 0;
     uint32 Pipelines = 0;     ///< Native pipelines of the generation before the first edit.
     bool IsPreparing = false; ///< The current step's World is submitted and not drawable yet.
@@ -596,25 +608,76 @@ bool MatchesLifecyclePlate(const lifecycle::Step& step, const renderer::RenderGr
     }
     return step.Members != 0;
 }
-/// Compare the drawn frame with the step's plan work, members and pixels, then move to the next step.
+/// Compare every byte against the unpruned direct frame of this same drawing revision.
 void FinishLifecycleStep() noexcept
 {
     const renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
-    const lifecycle::Step& step = lifecycle::STEPS[gLifecycle.Step];
-    if (lifecycle::MatchesReport(step, graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing)) ==
-            false ||
-        MatchesLifecyclePlate(step, graph) == false ||
+    lifecycle::Step step = lifecycle::STEPS[gLifecycle.Step];
+    const usize mode = gLifecycle.Mode;
+    const bool shouldSkip = gLifecycle.ShouldPrune == true && step.Pane == renderer::ScenePassActivity::SkippedEmpty;
+    step.Pane = shouldSkip == true ? renderer::ScenePassActivity::SkippedEmpty : renderer::ScenePassActivity::Encoded;
+    const renderer::SceneParticipationReport report =
+        graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing);
+    if (mode == 0 && gLifecycle.ShouldPrune == false)
+    {
+        gExpected = gPixels;
+    }
+    if (lifecycle::MatchesReport(step, report) == false || MatchesLifecyclePlate(step, graph) == false ||
         lifecycle::MatchesPixels(step, gPixels.GetData(), WIDTH, HEIGHT) == false ||
         gActivation.GetReport().ActiveGeneration != GENERATION_COUNT ||
-        CountPreparedPipelines(graph) != gLifecycle.Pipelines)
+        CountPreparedPipelines(graph) != gLifecycle.Pipelines || report.SkippedPasses != (shouldSkip == true ? 1U : 0U))
     {
         Stop(false);
         return;
     }
+    for (usize index = 0; index < PIXEL_BYTES; ++index)
+    {
+        if (gExpected[index] != gPixels[index])
+        {
+            Stop(false);
+            return;
+        }
+    }
+    if (EXECUTIONS[mode] != renderer::RenderGraphExecution::Direct)
+    {
+        const renderer::RenderGraphExecutionReport lowering = graph.GetExecutionReport();
+        const bool isAbsent = lowering.GraphPasses[lifecycle::PANE_PASS] == lifecycle::format::ABSENT;
+        const usize lastWriter = shouldSkip == true ? lifecycle::OPAQUE_PASS : lifecycle::PANE_PASS;
+        if (isAbsent != shouldSkip || lowering.LastPass[EXPORTED_COLOR] != lastWriter)
+        {
+            Stop(false);
+            return;
+        }
+    }
+    const uint64 elapsed = time::NowTicks() - gLifecycle.Started;
+    gLifecycle.Started = 0;
+    if (gLifecycle.ShouldPrune == false)
+    {
+        gLifecycle.ControlTicks[mode] += elapsed;
+        gLifecycle.ShouldPrune = true;
+        return;
+    }
+    gLifecycle.PrunedTicks[mode] += elapsed;
+    gLifecycle.Skipped[mode] += report.SkippedPasses;
+    gLifecycle.ShouldPrune = false;
+    if (++gLifecycle.Mode < EXECUTION_COUNT)
+    {
+        return;
+    }
+    gLifecycle.Mode = 0;
     ++gLifecycle.Step;
     gStep = Step::UpdateLifecycle;
     if (gLifecycle.Step == lifecycle::STEP_COUNT)
     {
+        for (usize index = 0; index < EXECUTION_COUNT; ++index)
+        {
+            std::printf("scene edits mode=%zu frames=%zu skipped=%u control_ns=%llu pruned_ns=%llu\n",
+                        index,
+                        lifecycle::STEP_COUNT,
+                        gLifecycle.Skipped[index],
+                        static_cast<unsigned long long>(gLifecycle.ControlTicks[index]),
+                        static_cast<unsigned long long>(gLifecycle.PrunedTicks[index]));
+        }
         Stop(true);
     }
 }
@@ -793,6 +856,17 @@ void Tick() noexcept
             return;
         }
         gStep = Step::CaptureLifecycle;
+    }
+    if (gStep == Step::CaptureLifecycle && gLifecycle.Started == 0)
+    {
+        gLifecycle.Started = time::NowTicks();
+        renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
+        if (graph.SetExecution(EXECUTIONS[gLifecycle.Mode]) != rhi::RasterStatus::Ready ||
+            graph.SetEmptyPassPruning(gLifecycle.ShouldPrune) != rhi::RasterStatus::Ready)
+        {
+            Stop(false);
+            return;
+        }
     }
     if (gStep == Step::CaptureLifecycle && CaptureFrame(*gActivation.GetActiveOrNull()) == true)
     {

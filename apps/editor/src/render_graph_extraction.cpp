@@ -221,6 +221,16 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
         uint32 resolvedMaterial = object.Surface < 0 ? untexturedMaterial : static_cast<uint32>(object.Surface);
+        if (object.Surface < 0 && object.HasAuthoredResponse == true &&
+            materialSource == RenderGraphMaterialSource::World)
+        {
+            // Objects without an authored response keep sharing the neutral material.
+            renderer::SceneShaderMaterial response = extraction.Materials[untexturedMaterial];
+            response.Metallic = object.Metallic;
+            response.Roughness = object.Roughness;
+            resolvedMaterial = static_cast<uint32>(extraction.Materials.size());
+            extraction.Materials.append(response);
+        }
         if (extraction.Scene.Lit == false && materialSource == RenderGraphMaterialSource::Preview)
         {
             // The lit default displays the unlit tint as emission over a black base.

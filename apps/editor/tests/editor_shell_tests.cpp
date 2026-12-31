@@ -23,6 +23,7 @@
 #include "internal/render_graph_shader_language.h"
 #if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
 #    include "internal/render_graph_preview.h"
+#    include "internal/rendering_workspace_status.h"
 #endif
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
@@ -91,6 +92,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QWindow>
 
 using namespace ludus::editor;
 using ludus::foundation::int32;
@@ -168,11 +170,8 @@ QString WriteCleanProject(const QTemporaryDir& directory)
     return descriptor;
 }
 
-/// Version-1 project whose source root is the temporary directory, with the RG2 offscreen
-/// render-graph package under renderer/.
-QString WriteProject(const QTemporaryDir& directory)
+void WriteGraphPackage(const QDir& package)
 {
-    const QString root = QFileInfo(directory.path()).canonicalFilePath();
     const QDir source(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/rg2/offscreen"));
     for (const QString& file : {QStringLiteral("main.lurender.json"),
                                 QStringLiteral("rasterize.lurender.json"),
@@ -180,11 +179,18 @@ QString WriteProject(const QTemporaryDir& directory)
                                 QStringLiteral("main_shaders/depth.slang"),
                                 QStringLiteral("main_shaders/geometry.slang")})
     {
-        WriteBytes(QDir(root).filePath(QStringLiteral("renderer/") + file), ReadBytes(source.filePath(file)));
+        WriteBytes(package.filePath(file), ReadBytes(source.filePath(file)));
     }
     QByteArray manifest = ReadBytes(source.filePath(QStringLiteral("main.lushader.json.in")));
     manifest.replace("@RG2_TEST_PROFILES@", "[\"metal\", \"wgsl\"]");
-    WriteBytes(QDir(root).filePath(QStringLiteral("renderer/main.lushader.json")), manifest);
+    WriteBytes(package.filePath(QStringLiteral("main.lushader.json")), manifest);
+}
+
+/// Version-1 project whose source root is the temporary directory, with the RG2 offscreen
+/// render-graph package under renderer/.
+QString WriteProject(const QTemporaryDir& directory)
+{
+    WriteGraphPackage(QDir(directory.filePath(QStringLiteral("renderer"))));
     return WriteCleanProject(directory);
 }
 
@@ -991,6 +997,58 @@ TEST_CASE("Rendering Workspace keeps a single editable package beside its World"
 }
 
 #if defined(LUDUS_EDITOR_RENDER_GRAPH_FIXTURE)
+TEST_CASE("Graph tabs follow the open package and viewport labels follow the presented package",
+          "[editor][shell][render-graph]")
+{
+    QTemporaryDir project;
+    QTemporaryDir settings;
+    WriteGraphPackage(QDir(project.filePath(QStringLiteral("graphs/Main"))));
+    WriteGraphPackage(QDir(project.filePath(QStringLiteral("archive/Main"))));
+    EditorController controller(ToolingPaths{}, nullptr, settings.filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, settings.filePath(QStringLiteral("workspace.json")));
+    controller.OpenProject(WriteCleanProject(project));
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    REQUIRE(renderer != nullptr);
+    renderer->SetLivePreview(false);
+    DocumentWell& well = Well(window);
+    REQUIRE(well.OpenDocument(renderer) == true);
+    QTabWidget* group = well.findChild<QTabWidget*>(QStringLiteral("documentGroup"));
+    REQUIRE(group != nullptr);
+    REQUIRE(group->indexOf(renderer) >= 0);
+    // Drive acceptance without a graphics device. The two packages have identical contents.
+    RenderingWorkspaceStatus caption(*renderer, &window);
+    caption.show();
+    GraphFrameOrigin frame;
+    frame.Graph = QStringLiteral("main.lurender.json");
+    frame.Configuration = QStringLiteral("Default");
+    frame.Output = QStringLiteral("Final");
+    frame.InputIdentity = QByteArrayLiteral("same-source");
+    const auto openGraph = [&](const QString& path, const QString& label) {
+        REQUIRE(renderer->OpenGraph(project.filePath(path)) == true);
+        const int32 index = group->indexOf(renderer);
+        REQUIRE(index >= 0);
+        CHECK(group->tabText(index) == label);
+        CHECK(group->tabToolTip(index) == path);
+    };
+    const auto present = [&](const QString& label) {
+        ++frame.Generation;
+        frame.ProjectGraphPath = renderer->GetProjectRootGraphPath();
+        caption.SetPresentedFrame(frame);
+        const QString expected =
+            QStringLiteral("Showing G%1 · World r0 · Final · %2 / Default r0").arg(frame.Generation).arg(label);
+        REQUIRE(QTest::qWaitFor([&]() { return caption.text().endsWith(expected); }) == true);
+        CHECK(caption.toolTip().contains(frame.ProjectGraphPath) == true);
+    };
+    const QString mainPath = QStringLiteral("graphs/Main/main.lurender.json");
+    openGraph(mainPath, QStringLiteral("Main"));
+    present(QStringLiteral("Main"));
+    openGraph(QStringLiteral("archive/Main/main.lurender.json"), QStringLiteral("archive/Main"));
+    CHECK(caption.text().contains(QStringLiteral("Final · Main / Default")) == true);
+    CHECK(caption.toolTip().contains(mainPath) == true);
+    present(QStringLiteral("archive/Main"));
+    CHECK(caption.toolTip().contains(mainPath) == false);
+}
+
 TEST_CASE("Rendering Workspace labels only frames taken by the selected World through failure and recovery",
           "[.rendering-workspace-gpu]")
 {
@@ -1143,9 +1201,9 @@ TEST_CASE("Rendering Workspace labels only frames taken by the selected World th
     waitFor([&]() { return renderer->IsJobActive() == false && renderer->GetLastResult().IsSuccessful == true; });
     CHECK(hasPreparedWithPriorFrame == true);
     waitFor([&]() {
-        return caption->text().contains(QStringLiteral("main.lurender.json")) &&
-               caption->text().contains(shown) == false;
+        return caption->text().contains(QStringLiteral(" · Main / ")) && caption->text().contains(shown) == false;
     });
+    CHECK(caption->toolTip().contains(QStringLiteral("graphs/Main/main.lurender.json")) == true);
     CHECK(previewOrNull->GetPresentedGeneration() > generation);
     renderer->AcceptResult(failed);
     CHECK(renderer->GetLastResult().IsSuccessful == true);
@@ -1568,7 +1626,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         }
     }
     REQUIRE(deleteActionOrNull != nullptr);
-    bool hasSaveAndMove = false;
+    bool hasSaveAndRemove = false;
     // A failed move reports in a second dialog. Close it and report its text instead of waiting for the timeout.
     QString followUp;
     QTimer followUpTimer;
@@ -1581,15 +1639,15 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
             dialogOrNull->reject();
         }
     });
-    QTimer::singleShot(0, &window, [&hasSaveAndMove, &followUpTimer]() {
+    QTimer::singleShot(0, &window, [&hasSaveAndRemove, &followUpTimer]() {
         QMessageBox* dialogOrNull = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (dialogOrNull != nullptr)
         {
             for (QAbstractButton* button : dialogOrNull->buttons())
             {
-                if (button->text() == QStringLiteral("Save and Move to Trash"))
+                if (button->text() == QStringLiteral("Save and Remove"))
                 {
-                    hasSaveAndMove = true;
+                    hasSaveAndRemove = true;
                     followUpTimer.start(0);
                     button->click();
                     return;
@@ -1609,7 +1667,7 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
         deleteActionOrNull->trigger();
     }
     followUpTimer.stop();
-    REQUIRE(hasSaveAndMove == true);
+    REQUIRE(hasSaveAndRemove == true);
     CHECK(followUp.isEmpty() == true);
     CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).isEmpty() == true);
     CHECK(QFileInfo::exists(graph) == false);
@@ -1626,6 +1684,34 @@ TEST_CASE("Project Explorer can remove all files of a loaded render graph packag
     CHECK(ReadBytes(recovery.filePath(PACKAGE_GRAPH)) == draft);
     CHECK(recovery.exists(QStringLiteral("renderer/main_shaders/geometry.slang")) == shouldRemoveFolder);
     CHECK(ReadBytes(recovery.filePath(QStringLiteral("renderer/rasterize.lurender.json"))) == savedSubgraph);
+
+    bool hasPreview = false;
+    QTimer::singleShot(0, &window, [&hasPreview, &followUpTimer]() {
+        QWidget* dialogOrNull = QApplication::activeModalWidget();
+        if (dialogOrNull == nullptr)
+        {
+            return;
+        }
+        QListWidget* filesOrNull = dialogOrNull->findChild<QListWidget*>(QStringLiteral("projectRemovalFiles"));
+        QPushButton* restoreOrNull = dialogOrNull->findChild<QPushButton*>(QStringLiteral("restoreProjectFiles"));
+        if (filesOrNull == nullptr || restoreOrNull == nullptr || restoreOrNull->isEnabled() == false)
+        {
+            dialogOrNull->close();
+            return;
+        }
+        hasPreview = filesOrNull->findItems(PACKAGE_GRAPH, Qt::MatchExactly).size() == 1;
+        followUpTimer.start(0);
+        restoreOrNull->click();
+    });
+    Q_EMIT explorer->ActionRequested(ProjectItemAction::Restore, ProjectItemKind::Folder, {});
+    followUpTimer.stop();
+    REQUIRE(hasPreview == true);
+    CHECK(followUp.isEmpty() == true);
+    CHECK(ReadBytes(graph) == draft);
+    CHECK(ReadBytes(subgraph) == savedSubgraph);
+    CHECK(QFileInfo::exists(shader) == true);
+    CHECK(explorer->GetFiles(ProjectItemKind::RenderGraph).size() == 2);
+    CHECK(recovery.exists() == false);
 }
 
 TEST_CASE("Project Explorer opens documents and Error List navigates to graph nodes and lines",
@@ -2118,6 +2204,88 @@ TEST_CASE("General options apply keyboard shortcuts only on acceptance", "[edito
     SaveThemePreferences(saved);
     UpdateWorkspaceStyle(&window);
     CodeKeymap().SetActiveProfile(previous);
+}
+
+TEST_CASE("Render Graph Cancel button shows only when available and receives its own clicks",
+          "[editor][layout][shell][render-graph]")
+{
+    QTemporaryDir directory;
+    QTemporaryDir settings;
+    EditorController controller(ToolingPaths{}, nullptr, QDir(settings.path()).filePath(QStringLiteral("recent.json")));
+    MainWindow window(&controller, nullptr, QDir(settings.path()).filePath(QStringLiteral("workspace.json")));
+    window.show();
+    controller.OpenProject(WriteProject(directory));
+    Settle();
+    QAction* live = Action(window, QStringLiteral("renderGraph.livePreview"));
+    QAction* cancel = Action(window, QStringLiteral("renderGraph.cancel"));
+    RendererWorkspace* renderer = window.findChild<RendererWorkspace*>();
+    REQUIRE(renderer != nullptr);
+    REQUIRE(renderer->GetDocument().IsLoaded() == true);
+    constexpr int32 WINDOW_WIDTH = 1470;
+    constexpr int32 WINDOW_HEIGHT = 850;
+    window.resize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    REQUIRE(Well(window).OpenDocument(renderer) == true);
+    Settle();
+    QToolBar* toolbarOrNull = window.findChild<QToolBar*>(QStringLiteral("renderGraphToolbar"));
+    REQUIRE(toolbarOrNull != nullptr);
+    QToolButton* cancelButtonOrNull = window.findChild<QToolButton*>(QStringLiteral("renderGraphCancelButton"));
+    REQUIRE(cancelButtonOrNull != nullptr);
+    QToolButton* liveButtonOrNull = qobject_cast<QToolButton*>(toolbarOrNull->widgetForAction(live));
+    REQUIRE(liveButtonOrNull != nullptr);
+    QWindow* handleOrNull = window.windowHandle();
+    REQUIRE(handleOrNull != nullptr);
+
+    bool isInMenu = false;
+    for (const QMenu* menu : window.findChildren<QMenu*>())
+    {
+        if (menu->actions().contains(cancel) == true)
+        {
+            isInMenu = true;
+        }
+    }
+    CHECK(isInMenu == true);
+    CHECK(cancelButtonOrNull->defaultAction() == cancel);
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
+    CHECK(cancel->shortcut().isEmpty() == false);
+
+    renderer->SetLivePreview(true);
+    REQUIRE(renderer->IsLivePreviewEnabled() == true);
+    cancel->setEnabled(true);
+    Settle();
+    CHECK(cancel->isEnabled() == true);
+    CHECK(toolbarOrNull->isVisible() == true);
+    REQUIRE(cancelButtonOrNull->isVisible() == true);
+    CHECK(cancelButtonOrNull->accessibleName() == QStringLiteral("Cancel Render Graph Job"));
+    CHECK(cancelButtonOrNull->toolTip().startsWith(QStringLiteral("Cancel Render Graph Job")) == true);
+
+    // Click through the window so that the widget under the pointer receives the click.
+    const QPoint cancelCentre = cancelButtonOrNull->mapTo(&window, cancelButtonOrNull->rect().center());
+    const QPoint liveCentre = liveButtonOrNull->mapTo(&window, liveButtonOrNull->rect().center());
+    REQUIRE(window.childAt(cancelCentre) == cancelButtonOrNull);
+    REQUIRE(window.childAt(liveCentre) == liveButtonOrNull);
+    const QSignalSpy cancelled(cancel, &QAction::triggered);
+    const QSignalSpy liveTriggered(live, &QAction::triggered);
+    QTest::mouseClick(handleOrNull, Qt::LeftButton, Qt::NoModifier, cancelCentre);
+    Settle();
+    CHECK(cancelled.size() == 1);
+    CHECK(liveTriggered.isEmpty() == true);
+    // The Cancel command itself stops Live Preview, and the idle command hides its button.
+    CHECK(renderer->IsLivePreviewEnabled() == false);
+    CHECK(live->isChecked() == false);
+    CHECK(cancel->isEnabled() == false);
+    CHECK(cancelButtonOrNull->isVisible() == false);
+    CHECK(cancel->isVisible() == true);
+
+    // Live Preview still receives its own click after Cancel hides.
+    const QPoint remainingCentre = liveButtonOrNull->mapTo(&window, liveButtonOrNull->rect().center());
+    REQUIRE(window.childAt(remainingCentre) == liveButtonOrNull);
+    QTest::mouseClick(handleOrNull, Qt::LeftButton, Qt::NoModifier, remainingCentre);
+    Settle();
+    CHECK(liveTriggered.size() == 1);
+    CHECK(cancelled.size() == 1);
+    CHECK(renderer->IsLivePreviewEnabled() == true);
+    CHECK(live->isChecked() == true);
 }
 
 TEST_CASE("Tools Options round-trips the render-graph build settings", "[editor][layout][shell][render-graph]")

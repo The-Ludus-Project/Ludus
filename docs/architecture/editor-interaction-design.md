@@ -1,12 +1,20 @@
 # Ludus editor interaction design
 
-Status: target updated 2026-10-06. The current S1 shell and Qt/Wasm preview exist;
-the compact layout and full portable document transactions below are proposed.
+Status: target updated 2026-10-06; delivery checked 2026-12-30. This document says
+how the Editor should behave. The [workspace guide](../development/editor-workspace.md)
+says what it does today, and is right where the two differ.
+
+| Behavior described here | State |
+| --- | --- |
+| Command search, shared by menus, toolbars and shortcuts | Shipped as the [Command Palette](../development/editor-workspace.md#closing-and-shortcuts) |
+| Undo and Save that follow the active document | Shipped, with a [History window](../development/editor-workspace.md#undo-history) |
+| Selecting, moving and importing objects in a World | [Shipped](../development/editor-workspace.md#select-and-transform-objects-in-the-world-viewport) |
+| One portable validation and save core for every document | Pending in [#1269](https://github.com/The-Ludus-Project/Ludus/issues/1269) |
+
 The [initial S2 interactions](../development/editor-workspace.md#initial-s2-document-interactions)
 implement bounded project history, focus preservation and scoped Save/Undo.
 [GUI systems](editor-gui-systems.md) owns the engineering contracts; this document
-owns their user interaction. Existing functionality remains documented in the
-[workspace guide](../development/editor-workspace.md).
+owns their user interaction.
 
 ## Default workspace
 
@@ -324,10 +332,9 @@ quiescence policy; owned work stops before close. Configuration has an independe
 offline draft that survives a project change. Quit considers its unsaved state.
 The current F1 shortcut list and shared action objects remain useful. Current
 Ctrl+S now follows the active Project Settings, Audio or Configuration work area.
-The full command catalogue and portable transaction model below remain pending;
-the workspace guide owns the implemented behavior and limits.
+The shared portable transaction model below remains pending.
 
-## Proposed command and edit behavior
+## Command and edit behavior
 
 - One command catalogue supplies menu, strip, shortcut, search and automation
   intent. Validate current capability/target at dispatch. Unavailable commands
@@ -373,9 +380,9 @@ the workspace guide owns the implemented behavior and limits.
 | Tune Play | Start, pause, inspect, apply to session | Stale revisions rejected; failed game process cannot overwrite source |
 | Author audio | Select/create, edit, save, preview | Existing discard policy; native preview stops before game launch |
 | Recover workspace | Window tool-window toggle or Reset Window Layout | Corrupt/incompatible preferences use useful defaults |
-| Future asset import | Source, progress/result, optional cancellation | Last valid artifact retained; stale job cannot publish; actionable retry |
-| Future scene transform | Select, preview, accept, Undo | Cancel/invalid target safely drops preview; resized-scene picking cannot select obsolete data |
-| Future macOS authoring | Same operations with native menu/Command/text behavior | Host-specific capabilities and errors; engine Metal support alone does not qualify the editor |
+| [Import a scene](../development/editor-workspace.md#project-owned-3d-levels-and-reference-import) | Source, progress/result, optional cancellation | Last valid artifact retained; stale job cannot publish; actionable retry |
+| [Transform an object](../development/editor-workspace.md#select-and-transform-objects-in-the-world-viewport) | Select, preview, accept, Undo | Cancel/invalid target safely drops preview; resized-scene picking cannot select obsolete data |
+| [Author on macOS](../development/editor-workspace.md#macos-validation) | Same operations with native menu/Command/text behavior | Host-specific capabilities and errors; engine Metal support alone does not qualify the editor |
 
 ## Evaluation
 

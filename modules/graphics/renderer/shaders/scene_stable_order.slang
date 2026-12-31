@@ -1,3 +1,13 @@
+// The graph linker binds both masks together. Keep standalone kernels and legacy provider lists unchanged.
+uint GetSceneCollectionRepresentations(uint admitted, bool isVisibility)
+{
+#if defined(LUDUS_SCENE_SURFACE_COLLECTION) && defined(LUDUS_SCENE_BLOCKER_COLLECTION)
+    return admitted & (isVisibility == true ? LUDUS_SCENE_BLOCKER_COLLECTION : LUDUS_SCENE_SURFACE_COLLECTION);
+#else
+    return admitted;
+#endif
+}
+
 /// The v2 exact-distance order: the lower GetSceneTriangleTieKey wins, then the lower packed index.
 struct SceneStableTieOrder : IBvhTieOrder
 {
