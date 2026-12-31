@@ -11,6 +11,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <limits>
+
 namespace ludus::content::terrain
 {
 namespace
@@ -448,7 +450,7 @@ TEST_CASE("Invalid guides and fields are refused", "[content][terrain][landforms
                                        View(guides),
                                        landforms,
                                        conflict) == TerrainLandformStatus::InvalidStorage);
-        ground[3] = 1.0F / 0.0F;
+        ground[3] = std::numeric_limits<float32>::infinity();
         CHECK(apply() == TerrainLandformStatus::NonFiniteInput);
     }
 }

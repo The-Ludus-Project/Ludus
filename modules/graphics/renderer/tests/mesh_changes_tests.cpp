@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 namespace
 {
 using namespace ludus::foundation;
@@ -135,7 +137,7 @@ TEST_CASE("Kept bounds follow the changed vertices", "[renderer][mesh-changes]")
     }
     SECTION("a changed vertex that is not finite empties the bounds")
     {
-        source.Place(3, {1.0F / 0.0F, 0, 0});
+        source.Place(3, {std::numeric_limits<float32>::infinity(), 0, 0});
         internal::KeptMeshBounds third;
         CHECK(math::IsEmpty(internal::ComputeKeptBounds(source.Mesh, &second, third)) == true);
         CHECK(third.Identity == 0);
