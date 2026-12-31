@@ -4,49 +4,12 @@ on:
     branches: [codex/probe-float64-lavapipe]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        preset: [linux-clang-development]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: ./.github/actions/native-setup
-        with:
-          preset: ${{ matrix.preset }}
-          conan-cache-writer: 'false'
-          compiler-cache-writer: 'false'
-      - name: Build the parity test
-        env: { PRESET: '${{ matrix.preset }}' }
-        run: |
-          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
-          ./scripts/shader-probe bootstrap
-          ./scripts/bootstrap-spirv-cross
-          out/host-tools/venv/bin/cmake --preset $PRESET -DLUDUS_COMPILED_LOG_LEVEL=2 -DLUDUS_BUILD_SHADER_WORKER=ON \
-            -DLUDUS_SLANG_COMPILER="$PWD/out/shader-tools/slang/bin/slangc" \
-            -DLUDUS_SPIRV_VALIDATOR="$PWD/out/shader-tools/spirv-tools/usr/bin/spirv-val" \
-            -DLUDUS_SPIRV_CROSS="$PWD/out/shader-tools/spirv-cross/bin/spirv-cross"
-          out/host-tools/venv/bin/cmake --build out/build/$PRESET --target ludus_render_graph_cpu_parity_tests --parallel 4
-          out/host-tools/venv/bin/ctest --test-dir out/build/$PRESET -R '^ludus_render_graph_cpu_parity_captures$' --output-on-failure
-          b=out/build/$PRESET/modules/graphics/renderer
-          ldd $b/ludus_render_graph_cpu_parity_tests || true
-          du -sh $b
-          tar -C / --zstd -cf /tmp/parity.tar.zst --exclude='*.o' --exclude='*.a' "${PWD#/}/$b"
-          ls -lh /tmp/parity.tar.zst
-      - uses: actions/upload-artifact@v4
-        with: { name: 'parity-${{ matrix.preset }}', path: /tmp/parity.tar.zst, retention-days: 2 }
   run:
-    needs: build
-    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
-      max-parallel: 10
       matrix:
-        preset: [linux-clang-development]
         index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -54,43 +17,52 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: 'parity-${{ matrix.preset }}', path: /tmp }
+        with:
+          name: parity-linux-clang-development
+          path: /tmp
+          run-id: 52918071888
+          github-token: ${{ github.token }}
       - name: Look for the heap corruption
-        env: { PRESET: '${{ matrix.preset }}' }
         run: |
           set +e
           bash .github/actions/apt-install/use-required-sources.sh
-          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers gdb valgrind libc6-dbg
+          bash .github/actions/apt-install/apt-install.sh libvulkan1 mesa-vulkan-drivers vulkan-validationlayers valgrind libc6-dbg
           sudo tar -C / --zstd -xf /tmp/parity.tar.zst
-          b="$PWD/out/build/$PRESET/modules/graphics/renderer"
+          b="$PWD/out/build/linux-clang-development/modules/graphics/renderer"
           t="$b/ludus_render_graph_cpu_parity_tests"
-          export LUDUS_CPU_KERNEL_DIRECTORY="$b/cpu-parity/captures"
+          export LUDUS_CPU_KERNEL_DIRECTORY="$b/cpu-parity/captures" GALLIVM_PERF=nopt LUDUS_TEST_VULKAN_LLVMPIPE=1
           export VK_DRIVER_FILES="$(dpkg-query -L mesa-vulkan-drivers | awk '/\/lvp_icd(\.[[:alnum:]_]+)?\.json$/ { print }')"
-          dpkg-query -W mesa-vulkan-drivers | sed 's/^/PROBE-MESA | /'
           cpu="$(lscpu | sed -n 's/^Model name: *//p')"
-          echo "PROBE-CPU | $cpu | $(grep -m1 ^flags /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx512f|avx2)' | sort -u | tr '\n' ' ')"
-          loop() { # label, seconds, environment...
-            label="$1"; end=$((SECONDS+$2)); shift 2; n=0; bad=0; caught=0
+          L=VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          seed() { # directory, filter, environment...
+            d="$1"; f="$2"; shift 2; mkdir -p "$d"
+            env XDG_CACHE_HOME="$d" "$@" "$t" "$f" > /tmp/seed.txt 2>&1; echo "PROBE-SEED | $cpu | $(basename $d) | $f $* | exit $? | $(find $d -type f | wc -l) files"
+          }
+          loop() { # label, seconds, seed directory or -, filter, environment...
+            label="$1"; end=$((SECONDS+$2)); from="$3"; filter="$4"; shift 4; n=0; bad=0
             while [ $SECONDS -lt $end ]; do
-              export XDG_CACHE_HOME="$(mktemp -d)"
-              env "$@" "$t" "[cpu-parity][float64]" > /tmp/o.txt 2>&1; s=$?; n=$((n+1)); rm -rf "$XDG_CACHE_HOME"
-              if [ $s != 0 ]; then bad=$((bad+1)); grep -aE 'malloc|free|corrupt|FAILED|invalid' /tmp/o.txt | sort -u | head -3 | sed "s/^/PROBE-MSG | $label | exit $s | /"; fi
+              c="$(mktemp -d)"; [ "$from" = - ] || cp -a "$from/." "$c/"
+              env XDG_CACHE_HOME="$c" "$@" "$t" "$filter" > /tmp/o.txt 2>&1; s=$?; n=$((n+1)); rm -rf "$c"
+              if [ $s != 0 ]; then bad=$((bad+1)); echo "PROBE-MSG | $label | exit $s | $(grep -aE 'malloc|free\(|corrupt|FAILED|invalid' /tmp/o.txt | sort -u | head -3 | tr '\n' ' ')"; fi
             done
             echo "PROBE | $cpu | $label | runs $n | bad $bad"
           }
-          loop width128 150 LP_NATIVE_VECTOR_WIDTH=128
-          loop default 90 A=1
-          loop width128-check 60 LP_NATIVE_VECTOR_WIDTH=128 LD_PRELOAD=libc_malloc_debug.so.0 GLIBC_TUNABLES=glibc.malloc.check=3
-          loop default-check 60 A=1 LD_PRELOAD=libc_malloc_debug.so.0 GLIBC_TUNABLES=glibc.malloc.check=3
-          # Stack of every thread at the first abort.
-          end=$((SECONDS+120)); while [ $SECONDS -lt $end ]; do
-            export XDG_CACHE_HOME="$(mktemp -d)"
-            LP_NATIVE_VECTOR_WIDTH=128 gdb -q -batch -ex run -ex 'thread apply all bt 25' --args "$t" "[cpu-parity][float64]" > /tmp/g.txt 2>&1
-            grep -q SIG /tmp/g.txt && grep -qE 'SIGABRT|SIGSEGV' /tmp/g.txt && { echo "PROBE-GDB"; grep -vE '^\[(New|Thread)' /tmp/g.txt | cut -c1-260 | tail -150; break; }
-          done
-          for w in 128 256; do
-            export XDG_CACHE_HOME="$(mktemp -d)"
-            LP_NATIVE_VECTOR_WIDTH=$w timeout 300 valgrind --smc-check=all-non-file --num-callers=25 --error-limit=no "$t" "[cpu-parity][float64]" > /tmp/v.txt 2>&1
-            echo "PROBE-VALGRIND | $cpu | width $w | exit $? | $(grep -a 'ERROR SUMMARY' /tmp/v.txt)"; grep -aE -A28 'Invalid (read|write|free)|Mismatched' /tmp/v.txt | cut -c1-200 | head -120
+          W=LP_NATIVE_VECTOR_WIDTH=128; P='[cpu-parity]'; F='[cpu-parity][float64]'
+          seed /tmp/raster "$P[raster]" A=1
+          seed /tmp/raster "$P[raster]" $L
+          seed /tmp/float64 "$F" A=1
+          seed /tmp/narrow "$F" $W
+          loop private-cache 60 - "$F" $W
+          loop private-cache-layers 60 - "$F" $W $L
+          loop after-raster 60 /tmp/raster "$F" $W
+          loop after-raster-layers 60 /tmp/raster "$F" $W $L
+          loop after-raster-cache-off 60 /tmp/raster "$F" $W $L MESA_SHADER_CACHE_DISABLE=true
+          loop after-default-float64 45 /tmp/float64 "$F" $W
+          loop starter-after-narrow 45 /tmp/narrow "$P[starter]" A=1
+          loop starter-private 30 - "$P[starter]" A=1
+          for s in raster float64; do
+            c="$(mktemp -d)"; cp -a /tmp/$s/. "$c/"
+            env XDG_CACHE_HOME="$c" $W timeout 240 valgrind --smc-check=all-non-file --num-callers=20 --error-limit=no "$t" "$F" > /tmp/v.txt 2>&1
+            echo "PROBE-VALGRIND | $cpu | after $s | exit $? | $(grep -a 'ERROR SUMMARY' /tmp/v.txt)"; grep -aE -A24 'Invalid (read|write|free)' /tmp/v.txt | cut -c1-180 | head -60
           done
           exit 0
