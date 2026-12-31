@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        index: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        index: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -48,21 +48,13 @@ jobs:
             echo "PROBE | $cpu | $label | runs $n | bad $bad"
           }
           W=LP_NATIVE_VECTOR_WIDTH=128; P='[cpu-parity]'; F='[cpu-parity][float64]'
-          seed /tmp/raster "$P[raster]" A=1
-          seed /tmp/raster "$P[raster]" $L
+          O=MESA_SHADER_CACHE_DISABLE=true
           seed /tmp/float64 "$F" A=1
-          seed /tmp/narrow "$F" $W
-          loop private-cache 60 - "$F" $W
-          loop private-cache-layers 60 - "$F" $W $L
-          loop after-raster 60 /tmp/raster "$F" $W
-          loop after-raster-layers 60 /tmp/raster "$F" $W $L
-          loop after-raster-cache-off 60 /tmp/raster "$F" $W $L MESA_SHADER_CACHE_DISABLE=true
-          loop after-default-float64 45 /tmp/float64 "$F" $W
-          loop starter-after-narrow 45 /tmp/narrow "$P[starter]" A=1
-          loop starter-private 30 - "$P[starter]" A=1
-          for s in raster float64; do
-            c="$(mktemp -d)"; cp -a /tmp/$s/. "$c/"
-            env XDG_CACHE_HOME="$c" $W timeout 240 valgrind --smc-check=all-non-file --num-callers=20 --error-limit=no "$t" "$F" > /tmp/v.txt 2>&1
-            echo "PROBE-VALGRIND | $cpu | after $s | exit $? | $(grep -a 'ERROR SUMMARY' /tmp/v.txt)"; grep -aE -A24 'Invalid (read|write|free)' /tmp/v.txt | cut -c1-180 | head -60
-          done
+          seed /tmp/all "$P" A=1
+          seed /tmp/fixed "$F" $W $O
+          loop float64-after-default-cache-on 40 /tmp/float64 "$F" $W $L
+          loop float64-after-default-cache-off 60 /tmp/float64 "$F" $W $O $L
+          loop float64-after-all-cache-on 90 /tmp/all "$F" $W $L
+          loop float64-after-all-cache-off 60 /tmp/all "$F" $W $O $L
+          loop starter-after-fixed 60 /tmp/fixed "$P[starter]" $L
           exit 0
