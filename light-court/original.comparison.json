@@ -1,0 +1,47 @@
+{
+    "metrics": {
+        "comparedPixels": 241664,
+        "height": 512,
+        "maximumAbsoluteError": 0.9415423865430057,
+        "meanAbsoluteError": 0.036900568448210436,
+        "meanSignedLuminanceError": -0.02762699824158531,
+        "minimumImageSamples": 128,
+        "minimumReferenceSamples": 128,
+        "peakSignalToNoiseRatio": 22.264775119337354,
+        "referenceComplete": true,
+        "referenceFailed": false,
+        "rootMeanSquareError": 0.07704797767850634,
+        "space": "display",
+        "targetReferenceSamples": 128,
+        "totalPixels": 241664,
+        "visibleDisplayErrorThreshold": 0.05,
+        "visiblyDifferentFraction": 0.2875521385063559,
+        "width": 472
+    },
+    "raster": {
+        "capture": "raster",
+        "encoding": "RGBA8Unorm",
+        "forceRaster": false,
+        "frames": 1,
+        "graphCaptureUnavailable": "The graph's capture profile is still building; capture again when it is ready.",
+        "outputTarget": "",
+        "package": "/private/tmp/claude-501/s/181184021810/scratchpad/lc/out/render-graph/graphs/Main/main/main.lurgrt",
+        "rasterFallback": "/Users/alegruz/Ludus/.claude/worktrees/ludus-reference-review-c9ba13/out/build/macos-clang-development/apps/editor/ludus-graphs/ludus_editor_application/editor_default_graph/editor_default_graph.lurgrt",
+        "stillAccumulating": false
+    },
+    "reference": {
+        "centerRays": false,
+        "complete": true,
+        "displayCurve": "PbrNeutral",
+        "displayExposure": 0.9215068221092224,
+        "error": "",
+        "failed": false,
+        "file": "cmp-original.luhdr",
+        "glassBlockedLightSamples": 0,
+        "maxDepth": 8,
+        "minimumSamples": 128,
+        "seed": "1",
+        "targetSamples": 128,
+        "traversal": "GPU compute"
+    }
+}

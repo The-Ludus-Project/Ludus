@@ -1,0 +1,47 @@
+{
+    "metrics": {
+        "comparedPixels": 241664,
+        "height": 512,
+        "maximumAbsoluteError": 0.9101698361337185,
+        "meanAbsoluteError": 0.03164965726921291,
+        "meanSignedLuminanceError": -0.011414724946614455,
+        "minimumImageSamples": 128,
+        "minimumReferenceSamples": 128,
+        "peakSignalToNoiseRatio": 23.07385631904693,
+        "referenceComplete": true,
+        "referenceFailed": false,
+        "rootMeanSquareError": 0.07019516254738219,
+        "space": "display",
+        "targetReferenceSamples": 128,
+        "totalPixels": 241664,
+        "visibleDisplayErrorThreshold": 0.05,
+        "visiblyDifferentFraction": 0.22559835143008475,
+        "width": 472
+    },
+    "raster": {
+        "capture": "raster",
+        "encoding": "RGBA8Unorm",
+        "forceRaster": false,
+        "frames": 1,
+        "graphCaptureUnavailable": "The selected output is drawn by raster passes, which store display colour rather than linear radiance. Graph capture needs a ray-traced output with an Accumulate.",
+        "outputTarget": "",
+        "package": "/private/tmp/claude-501/s/181184021810/scratchpad/lc/out/render-graph/graphs/Main/main/main.lurgrt",
+        "rasterFallback": "/Users/alegruz/Ludus/.claude/worktrees/ludus-reference-review-c9ba13/out/build/macos-clang-development/apps/editor/ludus-graphs/ludus_editor_application/editor_default_graph/editor_default_graph.lurgrt",
+        "stillAccumulating": false
+    },
+    "reference": {
+        "centerRays": false,
+        "complete": true,
+        "displayCurve": "PbrNeutral",
+        "displayExposure": 0.9215068221092224,
+        "error": "",
+        "failed": false,
+        "file": "cmp-edited.luhdr",
+        "glassBlockedLightSamples": 0,
+        "maxDepth": 8,
+        "minimumSamples": 128,
+        "seed": "1",
+        "targetSamples": 128,
+        "traversal": "GPU compute"
+    }
+}
