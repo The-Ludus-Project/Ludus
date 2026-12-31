@@ -5560,6 +5560,7 @@ void WorldWorkspace::RenderInspector()
         }
         delete item;
     }
+    closeStaleHumanPicker();
     mAttachRow->hide();
     for (QAction* action : mComponentMenu->actions())
     {
@@ -5759,7 +5760,7 @@ void WorldWorkspace::RenderInspector()
         if (Document_.HasBuiltInSchema() == true && cid == GetGeneratedHumanComponentId())
         {
             // The panel replaces the raw fields: it lists what the human's folder offers and explains conflicts.
-            WorldHumanPanel* panel = new WorldHumanPanel(*group, Root_, values);
+            WorldHumanPanel* panel = new WorldHumanPanel(*group, Root_, Selected_, values);
             rows->addRow(panel);
             bindHumanPanel(*panel);
             addComponentActions(*section, component);

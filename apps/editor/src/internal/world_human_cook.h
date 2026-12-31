@@ -35,6 +35,9 @@ struct HumanPlacement final
                                       RenderScene& inoutScene,
                                       QByteArray& inoutAssetsIdentity,
                                       QString& outError);
+/// Identify the state on disk of every file a cook of this human reads, without reading the large ones. It changes when
+/// one is edited, replaced, removed or restored.
+[[nodiscard]] QByteArray DescribeHumanFiles(const QString& projectRoot, const HumanRecipe& recipe);
 /// Cook stages the session's last human ran rather than reused.
 [[nodiscard]] foundation::uint32 GetExecutedHumanStages(HumanCookSession& inoutSession);
 } // namespace ludus::editor
