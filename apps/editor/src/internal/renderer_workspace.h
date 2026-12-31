@@ -102,6 +102,7 @@ class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
 struct RenderGraphUniformRepair;
+struct DeviceDemoGraphState;
 struct RenderScene;
 class RenderGraphWorker;
 class RenderPreview;
@@ -579,6 +580,8 @@ public:
     /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
     /// built-in graph, a library file or a graph outside the project.
     [[nodiscard]] QString GetProjectRootGraphPath() const;
+    /// Active graph state, manifest, configuration, preview currency and settings for Play on Device.
+    [[nodiscard]] DeviceDemoGraphState GetDeviceDemoGraphState() const;
     /// Current source, activation, build or extraction diagnostic, even while another graph keeps rendering.
     [[nodiscard]] QString GetRenderProblem() const;
     /// Whether GetRenderProblem is the activation failure the shell's Error List shows, so the workspace's own status

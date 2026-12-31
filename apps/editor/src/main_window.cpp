@@ -34,6 +34,8 @@
 #    include "internal/ui_workflow.h"
 #endif
 #include "internal/path_text.h"
+#include "internal/play_on_device.h"
+#include "internal/play_on_device_dialog.h"
 #include "internal/play_progress.h"
 #include "internal/play_start.h"
 #include "internal/profiling_panel.h"
@@ -43,6 +45,7 @@
 #include "internal/project_save_conflict_dialog.h"
 #include "internal/project_setup_dialog.h"
 #include "internal/recent_project_delegate.h"
+#include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
 #    include "internal/saved_graph_comparison_view.h"
@@ -72,6 +75,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -96,6 +100,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
+#include <QSettings>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -176,7 +181,9 @@ MainWindow::MainWindow(EditorController* controller, QWidget* parent, const QStr
       mTextComposition(new TextCompositionWatch(this)),
       mFastForwardAction(new QAction(QStringLiteral("Fast-forward"), this)),
       mPlaySettingsAction(new QAction(QStringLiteral("Play Settings..."), this)),
-      mPlaySelectedSpawnAction(new QAction(QStringLiteral("Play From Selected Spawn"), this))
+      mPlaySelectedSpawnAction(new QAction(QStringLiteral("Play From Selected Spawn"), this)),
+      mPlayOnDeviceAction(new QAction(QStringLiteral("Play on &Device..."), this)),
+      mPlayOnDeviceRepeatAction(new QAction(QStringLiteral("Deploy Current View to Device"), this))
 {
     setWindowTitle(QStringLiteral("Ludus Editor"));
     setWindowIcon(MakeApplicationIcon());
@@ -853,6 +860,8 @@ void MainWindow::BuildMenus()
     // Project Play without a custom game: change the saved start, or try a spawn without changing it.
     playMenu->insertAction(BuildReloadAction_, mPlaySelectedSpawnAction);
     playMenu->insertAction(BuildReloadAction_, mPlaySettingsAction);
+    playMenu->insertAction(BuildReloadAction_, mPlayOnDeviceAction);
+    playMenu->insertAction(BuildReloadAction_, mPlayOnDeviceRepeatAction);
     playMenu->insertSeparator(BuildReloadAction_);
     mPlaySettingsAction->setObjectName(QStringLiteral("play.settings"));
     mPlaySettingsAction->setToolTip(QStringLiteral("Choose the Starting World, spawn and renderer that Play uses. "
@@ -861,9 +870,19 @@ void MainWindow::BuildMenus()
     mPlaySelectedSpawnAction->setToolTip(QStringLiteral("Play the open World's latest applied snapshot (including "
                                                         "unsaved edits) from the selected First Person Player. The "
                                                         "project's saved start does not change."));
+    mPlayOnDeviceAction->setObjectName(QStringLiteral("play.device"));
+    mPlayOnDeviceAction->setToolTip(
+        QStringLiteral("Prepare the current World viewport and active render graph for a paired physical iPad, "
+                       "deploy it and wait for a matching first frame. Leaves Play, Release and authored files "
+                       "unchanged."));
+    mPlayOnDeviceRepeatAction->setObjectName(QStringLiteral("play.deviceRepeat"));
+    mPlayOnDeviceRepeatAction->setToolTip(
+        QStringLiteral("Immediately deploy the current viewport view to the last configured iPad and profile."));
     connect(mPlaySettingsAction, &QAction::triggered, this, [this]() { runPlaySetup(false, {}); });
     // Enabled only where the built-in player runs; launchBuiltInWorld reports anything else that blocks it.
     connect(mPlaySelectedSpawnAction, &QAction::triggered, this, [this]() { playOpenWorld(World_->GetPlayMode()); });
+    connect(mPlayOnDeviceAction, &QAction::triggered, this, [this]() { openPlayOnDevice(false); });
+    connect(mPlayOnDeviceRepeatAction, &QAction::triggered, this, [this]() { openPlayOnDevice(true); });
     connect(BuildReloadAction_, &QAction::triggered, this, [this]() {
         if (Scripts_->ConfirmDiscard())
         {
@@ -2091,6 +2110,8 @@ void MainWindow::RenderCapabilities()
     const Capabilities caps = Controller_->Caps();
 #if defined(Q_OS_WASM)
     PlayAction_->setEnabled(Controller_->CanPlay() && AudioLaunchPending_ == false);
+    mPlayOnDeviceAction->setEnabled(false);
+    mPlayOnDeviceRepeatAction->setEnabled(false);
 #else
     // A custom GameHost game keeps Live Play; every other project plays its Starting World (macOS Metal only).
     const bool isCustomGame = hasCustomGamePlay() == true;
@@ -2114,6 +2135,10 @@ void MainWindow::RenderCapabilities()
                                     isCustomGame == false);
     // The open World's own problems (unsaved, no spawn selected) are reported when it is chosen.
     mPlaySelectedSpawnAction->setEnabled(canPlayBuiltIn == true && isCustomGame == false);
+    const bool hasProject = Controller_->State().Document == DocumentState::ProjectLoaded;
+    mPlayOnDeviceAction->setEnabled(hasProject == true);
+    mPlayOnDeviceRepeatAction->setEnabled(hasProject == true &&
+                                          HasCompletePlayOnDeviceSetup(ReadPlayOnDeviceSettings(QSettings())) == true);
 #endif
     BuildReloadAction_->setEnabled(Controller_->CanBuildReload());
     const auto play = Controller_->PlayState().Phase;
@@ -3155,6 +3180,153 @@ void MainWindow::OnPackageRelease()
         }
     });
     dialog->open();
+}
+
+PlayOnDeviceSnapshot MainWindow::capturePlayOnDeviceSnapshot() const
+{
+    PlayOnDeviceSnapshot snapshot;
+    const QString descriptorPath = Controller_->State().DescriptorPath;
+    if (descriptorPath.isEmpty() == false)
+    {
+        const QString canonicalDescriptor = QFileInfo(descriptorPath).canonicalFilePath();
+        snapshot.ProjectRoot =
+            QFileInfo(canonicalDescriptor.isEmpty() == false ? canonicalDescriptor : descriptorPath).absolutePath();
+    }
+    if (snapshot.ProjectRoot.isEmpty() == false)
+    {
+        PlayStartSettings start;
+        QString startError;
+        const PlayStartReadStatus readStatus = ReadPlayStartSettings(snapshot.ProjectRoot, start, startError);
+        if (readStatus == PlayStartReadStatus::Ok || readStatus == PlayStartReadStatus::UnsupportedRenderer)
+        {
+            snapshot.StartingWorld = start.World;
+        }
+        snapshot.OutputDirectory = GetDefaultPlayOnDeviceOutputDirectory(snapshot.ProjectRoot);
+    }
+    if (World_ != nullptr)
+    {
+        const QString worldPath = World_->Path();
+        if (worldPath.isEmpty() == false && snapshot.ProjectRoot.isEmpty() == false)
+        {
+            const QString canonicalWorld = QFileInfo(worldPath).canonicalFilePath();
+            const QString relative =
+                QDir(snapshot.ProjectRoot)
+                    .relativeFilePath(canonicalWorld.isEmpty() == false ? canonicalWorld : worldPath);
+            if (relative.isEmpty() == false && relative.startsWith(QStringLiteral("../")) == false &&
+                QDir::isAbsolutePath(relative) == false)
+            {
+                snapshot.RelativeWorld = relative;
+            }
+        }
+        snapshot.HasUnsavedAppliedEdits = World_->Dirty();
+        snapshot.HasUnappliedEdits = World_->HasUnappliedEdits();
+        snapshot.UnappliedEditCount = World_->GetUnappliedEditCount();
+        snapshot.IsSceneBusy = World_->IsSceneBusy();
+        RenderPreview& preview = World_->GetRenderPreview();
+        PreviewStartView view;
+        const QSize drawable = preview.GetDrawableSize();
+        snapshot.HasCamera = true;
+        snapshot.IsPerspectiveCamera = preview.TryDescribeStartView(view);
+        if (snapshot.IsPerspectiveCamera == true)
+        {
+            snapshot.Camera =
+            {
+                .View = view,
+                .Width = drawable.width() > 0 ? static_cast<foundation::uint32>(drawable.width()) : 0U,
+                .Height = drawable.height() > 0 ? static_cast<foundation::uint32>(drawable.height()) : 0U,
+            };
+        }
+    }
+    if (Renderer_ != nullptr)
+    {
+        snapshot.Graph = Renderer_->GetDeviceDemoGraphState();
+    }
+    const ToolingPaths& tooling = Controller_->Tooling();
+    snapshot.PythonPath = tooling.PythonPath;
+    snapshot.ToolingRoot = tooling.ToolingRoot;
+    snapshot.EditorExecutable = tooling.EditorExecutablePath.isEmpty() == false
+                                    ? tooling.EditorExecutablePath
+                                    : QCoreApplication::applicationFilePath();
+    return snapshot;
+}
+
+void MainWindow::openPlayOnDevice(bool shouldStartImmediately)
+{
+#if defined(Q_OS_WASM)
+    Q_UNUSED(shouldStartImmediately);
+    return;
+#else
+    if (Controller_->State().Document != DocumentState::ProjectLoaded)
+    {
+        return;
+    }
+    const PlayOnDeviceSnapshot snapshot = capturePlayOnDeviceSnapshot();
+    PlayOnDeviceSettings settings = ReadPlayOnDeviceSettings(QSettings());
+    if (settings.PlayerAppPath.isEmpty() == true)
+    {
+        settings.PlayerAppPath = FindDefaultDevicePlayerApp(snapshot.ToolingRoot, snapshot.EditorExecutable);
+    }
+    if (mPlayOnDeviceDialogOrNull == nullptr)
+    {
+        mPlayOnDeviceDialogOrNull = new PlayOnDeviceDialog(this);
+        connect(mPlayOnDeviceDialogOrNull,
+                &PlayOnDeviceDialog::SettingsChanged,
+                this,
+                [this](const PlayOnDeviceSettings& updated) {
+                    QSettings store;
+                    WritePlayOnDeviceSettings(store, updated);
+                    RenderCapabilities();
+                });
+        connect(mPlayOnDeviceDialogOrNull, &PlayOnDeviceDialog::RefreshSnapshotRequested, this, [this]() {
+            if (mPlayOnDeviceDialogOrNull != nullptr)
+            {
+                mPlayOnDeviceDialogOrNull->SetSnapshot(capturePlayOnDeviceSnapshot());
+            }
+        });
+        connect(mPlayOnDeviceDialogOrNull, &PlayOnDeviceDialog::BuildAndPreviewRequested, this, [this]() {
+            if (Renderer_ != nullptr)
+            {
+                static_cast<void>(Renderer_->BuildAndPreview());
+            }
+        });
+        connect(mPlayOnDeviceDialogOrNull, &PlayOnDeviceDialog::DeployRequested, this, [this]() {
+            if (mPlayOnDeviceDialogOrNull == nullptr || World_ == nullptr)
+            {
+                return;
+            }
+            const PlayOnDeviceSnapshot frozenSnapshot = capturePlayOnDeviceSnapshot();
+            mPlayOnDeviceDialogOrNull->SetSnapshot(frozenSnapshot);
+            static_cast<void>(mPlayOnDeviceDialogOrNull->StartDeploy(World_->Document()));
+        });
+        connect(mPlayOnDeviceDialogOrNull, &PlayOnDeviceDialog::ReinstallRequested, this, [this]() {
+            if (mPlayOnDeviceDialogOrNull == nullptr)
+            {
+                return;
+            }
+            mPlayOnDeviceDialogOrNull->SetSnapshot(capturePlayOnDeviceSnapshot());
+            static_cast<void>(mPlayOnDeviceDialogOrNull->StartReinstall());
+        });
+        connect(mPlayOnDeviceDialogOrNull,
+                &PlayOnDeviceDialog::JobFinished,
+                this,
+                [this](const PlayOnDeviceOutcome& outcome) {
+                    if (StatusLabel_ != nullptr)
+                    {
+                        StatusLabel_->setText(outcome.Summary);
+                    }
+                    RenderCapabilities();
+                });
+    }
+    mPlayOnDeviceDialogOrNull->SetSettings(settings);
+    mPlayOnDeviceDialogOrNull->SetSnapshot(snapshot);
+    mPlayOnDeviceDialogOrNull->show();
+    mPlayOnDeviceDialogOrNull->raise();
+    mPlayOnDeviceDialogOrNull->activateWindow();
+    if (shouldStartImmediately == true && mPlayOnDeviceDialogOrNull->IsJobActive() == false && World_ != nullptr)
+    {
+        static_cast<void>(mPlayOnDeviceDialogOrNull->StartDeploy(World_->Document()));
+    }
+#endif
 }
 
 void MainWindow::packageWorldRelease(const QString& version, const QString& sdk)

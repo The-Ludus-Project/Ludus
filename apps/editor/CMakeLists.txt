@@ -1412,6 +1412,11 @@ ludus_editor_add_objects(ludus_editor_application
     src/play_start.cpp
     src/internal/play_setup_dialog.h
     src/play_setup_dialog.cpp
+    src/internal/device_demo_graph_state.h
+    src/internal/play_on_device.h
+    src/play_on_device.cpp
+    src/internal/play_on_device_dialog.h
+    src/play_on_device_dialog.cpp
     src/editor_style.cpp
     src/internal/editor_style.h
     src/workspace_style.cpp
@@ -2298,6 +2303,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/world_import_plan_tests.cpp
         tests/playable_world_tests.cpp
         tests/device_world_capture_tests.cpp
+        tests/play_on_device_tests.cpp
         tests/world_ambience_picker_tests.cpp
         tests/world_ambience_zones_tests.cpp
         tests/world_sequence_timeline_tests.cpp
