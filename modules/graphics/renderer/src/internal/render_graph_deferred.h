@@ -179,6 +179,10 @@ public:
                                                foundation::uint32 width,
                                                foundation::uint32 height) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    /// Whether a new scene may draw into these targets: they are Ready, belong to this output and extent, and no
+    /// attachment allocated on first use has failed, since a failed one is never allocated again.
+    [[nodiscard]] bool
+    CanServe(rhi::TextureHandle output, foundation::uint32 width, foundation::uint32 height) const noexcept;
     /// Allocate the skin diffusion targets on first use, then poll them: the resolve's radiance without skin diffuse,
     /// the skin diffuse and its horizontal blur, each RGBA16F with private depth at the G-buffer's extent.
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;

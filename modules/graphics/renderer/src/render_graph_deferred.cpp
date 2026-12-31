@@ -744,6 +744,16 @@ Status RenderGraphDeferredTargets::Poll() noexcept
     return mStatus = rhi::GetStatus(device, mDepthBindings);
 }
 
+bool RenderGraphDeferredTargets::CanServe(rhi::TextureHandle output, uint32 width, uint32 height) const noexcept
+{
+    const auto hasFailed = [](Status status) noexcept {
+        return IsAccepted(status) == false && status != Status::NotReady;
+    };
+    return mStatus == Status::Ready && mOutput == output && mWidth == width && mHeight == height &&
+           hasFailed(mSkinStatus) == false && hasFailed(mSkyVisibilityStatus) == false &&
+           mClearGlass.HasFailed() == false && mScreenSpaceGi.HasFailed() == false && mDynamicGi.HasFailed() == false &&
+           mAntialiasing.HasFailed() == false;
+}
 Status RenderGraphDeferredTargets::PrepareSkin() noexcept
 {
     if (mProgramOrNull == nullptr || mStatus != Status::Ready)

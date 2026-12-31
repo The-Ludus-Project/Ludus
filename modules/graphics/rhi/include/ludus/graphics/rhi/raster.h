@@ -385,6 +385,8 @@ struct SamplerDescription final
     ludus::foundation::float32 MaxLod = 15;
     /// Volume-depth addressing; cube face selection is defined by direction vectors.
     RasterAddress W = RasterAddress::Clamp;
+    /// Compares every value.
+    [[nodiscard]] constexpr bool operator==(const SamplerDescription&) const noexcept = default;
 };
 /// Resource kind reflected at a binding in group/set zero.
 enum class RasterBindingKind : ludus::foundation::uint8

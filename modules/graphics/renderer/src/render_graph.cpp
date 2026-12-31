@@ -1494,7 +1494,8 @@ struct RenderGraph::State final
         ExternalInputSet ExternalInputs{};
         StaticArray<internal::RenderGraphRayPass, format::MAX_PASSES> RayPasses{};
         StaticArray<internal::RenderGraphUpscalePass, format::MAX_PASSES> UpscalePasses{};
-        StaticArray<core::UniquePtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
+        /// Shared with the scene that this one replaces while their extents and materials stay the same.
+        StaticArray<SharedPtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
         rhi::OrderedGraph RayGraph{};
         bool IsRayGraphPrepared = false;
         /// OrderedGraph or MergedOrderedGraph lowering of the next frame; rebuilt between frames.
@@ -1502,8 +1503,8 @@ struct RenderGraph::State final
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
         PassInputs Inputs{};
-        StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
-        StaticArray<usize, format::MAX_PASSES> Counts{};
+        /// Draws of each raster pass; a forward generation holds its own.
+        StaticArray<Array<SceneItem>, format::MAX_PASSES> Items{};
         StaticArray<bool, format::MAX_PASSES> HasSnapshots{};
         StaticArray<bool, format::MAX_PASSES> HasViews{};
         usize MeshCount = 0;
@@ -1952,6 +1953,32 @@ struct RenderGraph::State final
         }
         return size;
     }
+    /// Let a replacement of the current scene draw into the same G-buffers, as a camera update does. Frames draw
+    /// them in submission order, so a frame in flight keeps its contents.
+    void ShareDeferredTargets(Scene& inoutScene) noexcept
+    {
+        const StaticArray<format::Resource, format::MAX_RESOURCES>& preparingResources =
+            Resizing.Get() != nullptr ? Resizing->Resources : Resources;
+        const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =
+            Resizing.Get() != nullptr ? Resizing->Textures : Textures;
+        for (usize i = 0; i < Header.PassCount; ++i)
+        {
+            const SharedPtr<internal::RenderGraphDeferredTargets>& targets = Current->DeferredTargets[i];
+            if (targets.Get() == nullptr)
+            {
+                continue;
+            }
+            const uint32 backing = preparingResources[Passes[i].Depth].Backing;
+            if (targets->CanServe(textures[backing],
+                                  preparingResources[backing].Width,
+                                  preparingResources[backing].Height) == true)
+            {
+                inoutScene.DeferredTargets[i] = targets;
+                inoutScene.DeferredAttachmentBytes = Current->DeferredAttachmentBytes;
+                ++Allocation.ReusedDeferredTargets;
+            }
+        }
+    }
     Status PollScene(Scene& inoutScene) noexcept
     {
         if (Resizing.Get() != nullptr)
@@ -2142,10 +2169,9 @@ struct RenderGraph::State final
             }
             if (inoutScene.HasSnapshots[i] == false)
             {
-                const BorrowedView<const SceneItem> items =
-                    inoutScene.ForwardGeneration.Get() != nullptr
-                        ? inoutScene.ForwardGeneration->GetItems()
-                        : BorrowedView<const SceneItem>{inoutScene.Items[i].GetData(), inoutScene.Counts[i]};
+                const BorrowedView<const SceneItem> items = inoutScene.ForwardGeneration.Get() != nullptr
+                                                                ? inoutScene.ForwardGeneration->GetItems()
+                                                                : inoutScene.Items[i].AsView();
                 const Status created =
                     context.CreateSnapshot(items.GetDataOrNull(), items.GetSize(), inoutScene.Snapshots[i]);
                 if (IsAccepted(created) == false)
@@ -2237,14 +2263,11 @@ struct RenderGraph::State final
                 }
                 if (inoutScene.DeferredTargets[i].Get() == nullptr)
                 {
-                    internal::RenderGraphDeferredTargets* allocationOrNull =
-                        new (std::nothrow) internal::RenderGraphDeferredTargets;
-                    if (allocationOrNull == nullptr)
+                    if (TryMakeShared(GetSystemAllocationDomain(), inoutScene.DeferredTargets[i]) !=
+                        OwnershipStatus::Ok)
                     {
                         return Status::OutOfMemory;
                     }
-                    inoutScene.DeferredTargets[i] =
-                        core::UniquePtr<internal::RenderGraphDeferredTargets>{allocationOrNull};
                     const uint32 backing = preparingResources[Passes[i].Depth].Backing;
                     const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =
                         Resizing.Get() != nullptr ? Resizing->Textures : Textures;
@@ -2441,7 +2464,7 @@ struct RenderGraph::State final
             {
                 decision = ScenePassDecision::ObservableEffect;
             }
-            else if (inoutScene.Counts[pass] != 0)
+            else if (inoutScene.Items[pass].IsEmpty() == false)
             {
                 decision = ScenePassDecision::Participating;
             }
@@ -5178,6 +5201,13 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         candidate->Cameras[camera] = cameras[camera];
         candidate->Cameras[camera].OverlayToClip = cameras[camera].WorldToClip;
     }
+    // Other materials or draws may need fewer attachments than the current G-buffers keep.
+    if (hasRevisions == true && state.Current.Get() != nullptr &&
+        state.Current->Revisions.Materials == revisions.Materials &&
+        state.Current->Revisions.Instances == revisions.Instances)
+    {
+        state.ShareDeferredTargets(*candidate);
+    }
     const auto drawsItem = [&state](const RenderGraphItem& item, const RenderGraphMesh& mesh) noexcept {
         bool isDrawn = false;
         for (usize pass = 0; pass < state.Header.PassCount; ++pass)
@@ -5234,8 +5264,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         source.SourceGeneration = sceneRevision;
         // Unchanged caster inputs allow a replacement to retain submitted visibility. The resource owner
         // separately checks normalized light values that participate in shadow allocation.
-        const internal::ForwardSceneGeneration* matchingCastersOrNull = nullptr;
-        bool canReuseGeometry = false;
+        internal::ForwardSceneReuse reuse;
         if (hasRevisions == true && state.Current.Get() != nullptr && state.Current->CoveragePolicy == policy)
         {
             if (state.Current->Revisions.Geometry != revisions.Geometry)
@@ -5246,19 +5275,23 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             }
             RenderGraphSceneRevisions previous = state.Current->Revisions;
             previous.Lights = revisions.Lights;
-            canReuseGeometry = previous == revisions;
+            reuse.CanReuseGeometry = previous == revisions;
             previous.Environment = revisions.Environment;
             if (previous == revisions)
             {
-                matchingCastersOrNull = state.Current->ForwardGeneration.Get();
+                reuse.MatchingCastersOrNull = state.Current->ForwardGeneration.Get();
+            }
+            if (state.Current->Revisions != RenderGraphSceneRevisions{})
+            {
+                reuse.PreviousOrNull = state.Current->ForwardGeneration.Get();
+                reuse.CanReuseEnvironment = state.Current->Revisions.Environment == revisions.Environment;
             }
         }
         const Status prepared = state.ForwardResources.Prepare(source,
                                                                state.LatestMembers->MeshBounds.AsView(),
                                                                candidate->ForwardGeneration,
                                                                footprint,
-                                                               matchingCastersOrNull,
-                                                               canReuseGeometry);
+                                                               reuse);
         if (IsAccepted(prepared) == false)
         {
             return prepared;
@@ -5457,7 +5490,10 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 // OverlayToClip is the extracted camera matrix in this graph
                 // profile, so world-space diagnostic geometry follows navigation.
             }
-            candidate->Items[pass][candidate->Counts[pass]++] = drawing;
+            if (candidate->Items[pass].TryAdd(drawing) == false)
+            {
+                return Status::OutOfMemory;
+            }
         }
     }
     state.ClassifyPasses(*candidate);
@@ -5662,19 +5698,36 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
         return {};
     }
     RenderGraphAllocationReport report = mState->Allocation;
-    for (const State::Scene* sceneOrNull : {mState->Current.Get(), mState->Pending.Get()})
+    const State::Scene* currentOrNull = mState->Current.Get();
+    for (const State::Scene* sceneOrNull : {currentOrNull, static_cast<const State::Scene*>(mState->Pending.Get())})
     {
-        if (sceneOrNull != nullptr && sceneOrNull->DeferredAttachmentBytes != 0)
-        {
-            report.DeferredAllocations += DEFERRED_TARGET_COUNT;
-            report.DeferredAttachmentBytes += sceneOrNull->DeferredAttachmentBytes;
-        }
         if (sceneOrNull == nullptr)
         {
             continue;
         }
-        for (const core::UniquePtr<internal::RenderGraphDeferredTargets>& targets : sceneOrNull->DeferredTargets)
+        // Count G-buffers that a pending scene shares with the current one once.
+        const auto isShared = [currentOrNull, sceneOrNull](usize pass) noexcept {
+            return sceneOrNull != currentOrNull && currentOrNull != nullptr &&
+                   sceneOrNull->DeferredTargets[pass].Get() == currentOrNull->DeferredTargets[pass].Get();
+        };
+        bool hasOwnTargets = false;
+        for (usize pass = 0; pass < sceneOrNull->DeferredTargets.GetSize(); ++pass)
         {
+            hasOwnTargets = hasOwnTargets == true ||
+                            (sceneOrNull->DeferredTargets[pass].Get() != nullptr && isShared(pass) == false);
+        }
+        if (sceneOrNull->DeferredAttachmentBytes != 0 && hasOwnTargets == true)
+        {
+            report.DeferredAllocations += DEFERRED_TARGET_COUNT;
+            report.DeferredAttachmentBytes += sceneOrNull->DeferredAttachmentBytes;
+        }
+        for (usize pass = 0; pass < sceneOrNull->DeferredTargets.GetSize(); ++pass)
+        {
+            const SharedPtr<internal::RenderGraphDeferredTargets>& targets = sceneOrNull->DeferredTargets[pass];
+            if (isShared(pass) == true)
+            {
+                continue;
+            }
             const uint64 glassBytes = targets.Get() != nullptr ? targets->GetClearGlassAttachmentBytes() : 0;
             if (glassBytes != 0)
             {

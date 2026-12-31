@@ -350,8 +350,39 @@ thread was kept busy after each update, its 95th percentile returned from 5.4 to
 3.0 to 3.1 ms. The whole edit and the renderer together still fall from 39 to 53 ms to 13
 to 22 ms, so an edit there can still miss one 60 Hz tick.
 
-In a profile, the mesh update itself is about 0.5 ms of each edit. Most of the rest prepares
-the scene again, such as its materials, and does not depend on the size of the meshes.
+**An edit keeps the parts of the scene that it did not change.** After that change, the
+mesh update itself was about 0.5 ms of each edit. Most of the rest prepared the scene
+again and did not depend on the size of the meshes. On the larger grid, the largest parts
+were creating the materials (2.5 ms), releasing the old ones (1.8 ms), creating the
+antialiasing resources with a new G-buffer (1.1 ms) and allocating a 6 MB draw table (0.7
+to 0.8 ms). Now a new scene
+[keeps the materials and the G-buffer](../development/render-graph-authoring.md#what-a-changed-scene-keeps)
+of the scene it replaces, and its draw table holds only its draws.
+
+The time of `Renderer.Update` for each edit, in ms:
+
+| Grid and edits | Median, before | Median, after | 95th percentile, before | 95th percentile, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 4.1 to 5.4 | 1.2 to 1.9 | 7.0 to 8.7 | **2.1 to 3.5** |
+| Courtyard, never repeating | 3.3 to 4.7 | 1.2 to 2.2 | 4.6 to 6.6 | **2.1 to 3.7** |
+| Tiled 2 × 2, repeating | 5.8 to 6.9 | 2.4 to 3.6 | 9.4 to 10.2 | **4.5 to 6.5** |
+| Tiled 2 × 2, never repeating | 5.7 to 8.0 | 2.7 to 3.7 | 12.5 to 14.1 | **5.1 to 6.9** |
+
+The whole edit and the renderer together, in ms. Edits over a tick are those that took more
+than 16.67 ms, out of 288:
+
+| Grid and edits | 95th percentile, before | 95th percentile, after | Over a tick, before | Over a tick, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 11.7 to 14.6 | **6.0 to 8.2** | 2 | 0 |
+| Courtyard, never repeating | 6.0 to 8.3 | **3.3 to 5.7** | 0 | 0 |
+| Tiled 2 × 2, repeating | 15.8 to 18.2 | **11.7 to 17.1** | 17 | 8 |
+| Tiled 2 × 2, never repeating | 16.4 to 17.9 | **8.1 to 10.9** | 17 | 0 |
+
+Measured on 2026-12-30 and 2026-12-31 on the same Apple M5 in the same way, in Release
+builds of the player at `a8433b2df` (before) and `30dbfac2e` (after). Compare the two
+columns of one table only: the processor's speed differs between the sessions. Repeating
+edits on the larger grid can still miss a tick. The rebuild before the renderer takes most
+of that time, and the slowest of those edits took 34.8 ms.
 
 [Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
 the table's measurement.

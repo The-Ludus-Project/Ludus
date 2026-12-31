@@ -1707,6 +1707,100 @@ TEST_CASE("A failed change of an identified mesh keeps the drawable scene", "[re
     }
 }
 
+TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Color = {1, 1, 1};
+    light.Direction = {0, 0, -1};
+    light.Intensity = 1;
+    fixture.Inputs.Lights = {&light, 1};
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMaterials == 1);
+    CHECK(fixture.GetResources().ReusedMaterials == 0);
+    const auto moveInside = [&fixture]() {
+        fixture.Change();
+        fixture.Positions[0].X = 0;
+        fixture.Positions[0].Y += 0.01F;
+    };
+    moveInside();
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMaterials == 1);
+    CHECK(fixture.GetResources().ReusedMaterials == 1);
+
+    SECTION("a frame in flight and later scenes share one material")
+    {
+        // The GPU does not finish this frame until the test says so.
+        fixture.Draw();
+        constexpr usize CHANGES = 4;
+        for (usize change = 0; change < CHANGES; ++change)
+        {
+            moveInside();
+            REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+            CHECK(fixture.HasCurrentCopy() == true);
+        }
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        CHECK(fixture.GetResources().ReusedMaterials == CHANGES + 1);
+        // Replacing the material leaves the submitted frame its own.
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        rhi::reference::Completed = rhi::reference::Submitted;
+        fixture.Draw();
+    }
+    SECTION("a changed material is created again")
+    {
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        moveInside();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a changed light creates the materials again")
+    {
+        light.Intensity = 2;
+        ++fixture.Revisions.Lights;
+        moveInside();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a caller without revisions gets new materials")
+    {
+        fixture.Revisions = {};
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        // The scene that it replaces had no revisions either.
+        fixture.Revisions = {1, 1, 1, 1, 1};
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 3);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a failed replacement leaves the drawable scene its material")
+    {
+        const uint64 drawable = fixture.Graph.Graph.GetDrawableSceneRevision();
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        rhi::reference::Next = rhi::RasterStatus::Failed;
+        CHECK(fixture.Update() == rhi::RasterStatus::Failed);
+        rhi::reference::Next = rhi::RasterStatus::Ready;
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        fixture.Draw();
+        rhi::reference::Completed = rhi::reference::Submitted;
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        // The next scene compares with the drawable one, so the earlier values find its material again.
+        fixture.Material.Emission = {1, 0, 0};
+        ++fixture.Revisions.Materials;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        CHECK(fixture.GetResources().ReusedMaterials == 2);
+        fixture.Draw();
+    }
+}
+
 TEST_CASE("Meshes without an identity are still compared by their bytes", "[render-graph][forward][resources]")
 {
     IdentifiedMeshFixture fixture;

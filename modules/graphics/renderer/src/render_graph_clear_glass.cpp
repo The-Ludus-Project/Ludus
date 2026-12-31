@@ -29,12 +29,11 @@ struct ClearGlassParameters final
 #if defined(LUDUS_RENDERER_CLEAR_GLASS_SHADERS)
 namespace glass = ludus::shaders::renderer_clear_glass;
 namespace background = ludus::shaders::renderer_clear_glass_background;
-
+#endif
 bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
 }
-#endif
 } // namespace
 
 bool CanRenderClearGlass([[maybe_unused]] rhi::DeviceHandle device) noexcept
@@ -196,6 +195,10 @@ rhi::RasterPipelineHandle ClearGlassTarget::GetBackground() const noexcept
 rhi::RasterPipelineHandle ClearGlassTarget::GetGlass(bool isReverseDepth) const noexcept
 {
     return isReverseDepth == true ? mReverseGlass : mGlass;
+}
+bool ClearGlassTarget::HasFailed() const noexcept
+{
+    return IsAccepted(mStatus) == false && mStatus != Status::NotReady && mStatus != Status::Unsupported;
 }
 uint64 ClearGlassTarget::GetAttachmentBytes() const noexcept
 {
