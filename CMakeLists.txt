@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.28)
+project(QtProbe LANGUAGES CXX)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+include(DesignTokens.cmake)
+add_executable(probe main.cpp src/disclosure_button.cpp src/graph_properties_layout.cpp src/theme_fonts.cpp)
+target_compile_features(probe PRIVATE cxx_std_23)
+target_include_directories(probe PRIVATE src inc ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_CURRENT_BINARY_DIR}/generated/internal)
+target_link_libraries(probe PRIVATE Qt6::Widgets)
