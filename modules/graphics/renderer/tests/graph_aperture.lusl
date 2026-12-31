@@ -1,0 +1,12 @@
+// Aperture coordinates in receiver spacings for the two independent rays.
+static const uint32 LEFT_RECEIVER = 16;
+static const uint32 RIGHT_RECEIVER = 48;
+RWStructuredBuffer<uint32> left;
+RWStructuredBuffer<uint32> right;
+
+[stage(compute), threads(1, 1, 1)]
+void ComputeMain(in uint32x3 threadId : DispatchThreadId)
+{
+    left[threadId.x] = LEFT_RECEIVER;
+    right[threadId.x] = RIGHT_RECEIVER;
+}

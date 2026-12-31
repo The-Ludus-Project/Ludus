@@ -10,6 +10,9 @@
     "concurrent-graph": {
       "gate": "Serial and concurrent CPU/GPU branches and two independent device owners produce identical repeated history"
     },
+    "optical-graph": {
+      "gate": "A fixed two-aperture fork, CPU binary64 diffraction and GPU output match host and serial controls, including replay and cancellation"
+    },
     "serial-graph": {
       "gate": "A GPU visibility pass, CPU binary64 resolve and GPU image pass match a single-owner control across frames"
     },
@@ -82,6 +85,12 @@
       "pattern": "^ludus_graph_fork_device_tests$",
       "capabilities": [
         "concurrent-graph"
+      ]
+    },
+    {
+      "pattern": "^ludus_graph_qualification_tests$",
+      "capabilities": [
+        "optical-graph"
       ]
     },
     {
