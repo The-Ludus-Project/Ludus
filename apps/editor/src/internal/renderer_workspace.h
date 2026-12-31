@@ -853,7 +853,17 @@ private:
                                 bool shouldPreview = false,
                                 RenderGraphSource source = RenderGraphSource::Draft);
     [[nodiscard]] bool startBuild(bool shouldPreview, RenderGraphSource source = RenderGraphSource::Draft);
-    [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
+    enum class PreviewTrigger : foundation::uint8
+    {
+        /// The user asked for a preview: always load it.
+        Explicit,
+        /// Live Preview asks after an open, a save or an edit: keep a generation that already shows this input.
+        Automatic,
+    };
+    [[nodiscard]] bool buildAndPreview(RenderGraphSource source, PreviewTrigger trigger);
+    /// Adopt the engine default generation that already loads or draws as the preview of source. False when it must be
+    /// loaded; nothing changes then.
+    [[nodiscard]] bool keepDefaultPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;
     /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
     void commitFocusedField();
