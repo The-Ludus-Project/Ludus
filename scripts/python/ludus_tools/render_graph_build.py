@@ -349,7 +349,7 @@ def validate_manifest(value, *, check_ray_targets=True):
     return _validate_manifest(value, check_ray_targets)[:4]
 
 
-def _validate_manifest(value, check_ray_targets):
+def _validate_manifest(value, check_ray_targets, *, operation_program=None):
     keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest',
          ('settings', query_slots.FIELD, operations.FIELD))
     from . import render_graph_settings
@@ -479,7 +479,9 @@ def _validate_manifest(value, check_ray_targets):
             used.add(binding['id']); slots.add(binding['slot'])
             require(type(binding['schema']) is str and binding['schema'] in schemas and schemas[binding['schema']]['role'] == 'Uniform', 'Schema', program['id'], 'binding requires uniform schema')
         programs[program['id']] = program
-    bindings, collection_declarations = operations.validate(value, programs, sys.modules[__name__])
+    # The library inspects one candidate binding at a time. Builds always validate every program.
+    targets = programs if operation_program is None else {operation_program: programs[operation_program]}
+    bindings, collection_declarations = operations.validate(value, targets, sys.modules[__name__])
     techniques = {}
     bounded_list(value['techniques'], 8, 'techniques')
     for technique in value['techniques']:

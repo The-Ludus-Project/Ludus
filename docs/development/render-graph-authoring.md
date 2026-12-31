@@ -1509,7 +1509,7 @@ Each diagnostic names the graph file, configuration, node path and field
 
 #### Use the Algorithm Library
 
-The **Algorithm Library** lists the query providers a ray pass can bind, from
+The **Algorithm Library** lists the query providers and direction proposals a scene pass can bind, from
 the open package and the selected SDK. Open it in one of these ways:
 
 - Right-click a scene ray pass on the canvas (or press the Menu key) and choose
@@ -1584,9 +1584,54 @@ same command as the CLI, so both bind the same implementations;
 `build-report.json` records each binding's implementation ID, owning package and
 source revision under `query_bindings`.
 
-Limits: the library covers `SceneTraversal` query slots of scene ray passes. It
-lists the open package and the selected SDK, not other projects. Pasting a pass
-into another package does not copy its query slot; bind it again there.
+The library lists the open package and the selected SDK. Pasting a pass
+into another package does not copy its query slot. Bind it again there.
+
+#### Inspect and repair a direction proposal
+
+For a manifest v2 [direction proposal](#bind-a-direction-proposal), start
+with **Show Render Participation** on a World object. Note the role and
+class of the drawing extraction. Open its pass, then choose **Choose Query
+Provider...** on the canvas or **Choose from Library…** in modal Details.
+These paths also work with Properties hidden.
+
+1. Filter by the full program ID, class, implementation or package-relative
+   source path. Read **Draft binding** and **Dependency path**. For example,
+   a receiver can reach `ProposalStudy.Bounce.Cosine` through
+   `ProposalStudy.Project.Delegate`. Selecting the entry exposes the stage,
+   measure, units, capabilities and target profiles. **Open Source** goes to
+   the project header. SDK traversal headers open read-only.
+2. Check the manifest program ID and affected root configurations and call
+   paths. A node ID belongs to a graph. A program ID belongs to the package
+   manifest. All calls to that program share the selection for the given
+   role and class. Assign a distinct program to a caller that should differ.
+3. Choose an available implementation and press Return in the list. Review
+   the calls and choose **Cancel** or **Bind all**. One edit changes sampling
+   and density evaluation together. Other classes keep their previous
+   choices. Undo and Redo apply to the complete manifest change.
+4. If the dependency is missing, inspect **Not compatible** and the cause
+   above the list. Select a provider covering the named class and all target
+   profiles. Restore a missing declaration in the manifest or fix a broken
+   header if no single choice resolves the chain. Refresh and build the
+   draft. The preview names its drawing generation separately and retains
+   the last drawable view on failure. Save and reopen the project.
+
+Compare the result with `ludus --json render-graph providers` using the
+same manifest, helper and build directory. Each `operation_choices` row
+includes the accepted or rejected choice and the program it would edit.
+`key` identifies a scoped specialization in the build report. Published
+target keys describe a matching wrapper in the selected build directory.
+A successful source check alone does not establish a compiled target or
+a measurement. A build may be newer than the frame on screen.
+
+When the selected build report supplies `query_collections`, inspect each
+published reducer, member list, empty and failure behavior and caller in
+the same window. This read-only view covers the last published package.
+Edit the collection in the manifest and rebuild to refresh it. Creating
+project copies and changing slot defaults apply to traversal slots only.
+The library edits declared exclusive scene compute proposals, including
+[nested role-specific choices](#resolve-proposals-by-scene-role). It
+does not synthesize new operation declarations or edit wave adapters.
 
 #### Query provider limits
 
