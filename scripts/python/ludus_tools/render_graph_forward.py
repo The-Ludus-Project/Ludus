@@ -20,6 +20,7 @@ SUPPORT = {
     'ForwardDepth': ('renderer_clustered_authored_depth', ('fragment',)),
     'DeferredGBuffer': ('renderer_deferred_material', ('fragment',)),
     'DeferredLighting': ('renderer_deferred_lighting', ('vertex', 'fragment')),
+    'DeferredAtmosphereLighting': ('renderer_atmosphere_deferred', ('fragment',)),
     'DeferredDepthCopy': ('renderer_deferred_depth', ('fragment',)),
     # Package version 31: the G-buffer fragment without the coverage discard, drawn for opaque materials.
     'DeferredOpaqueGBuffer': ('renderer_deferred_material', ('fragment',)),
@@ -33,12 +34,13 @@ SUPPORT = {
 GBUFFER_GROUPS = ('DeferredGBuffer', 'DeferredOpaqueGBuffer', 'DeferredProbeGBuffer', 'DeferredSurfaceChartGBuffer')
 # Groups emitted only for passes with a connected SceneBakedLighting input.
 BAKED_LIGHTING_GROUPS = ('ForwardSurfaceChart', 'DeferredProbeGBuffer', 'DeferredSurfaceChartGBuffer')
+LIGHTING_GROUPS = ('DeferredLighting', 'DeferredAtmosphereLighting')
 ROLE_KEYS = [('ForwardLit', 'vertex'), ('ForwardLit', 'fragment'), ('ForwardShadow', 'fragment'),
              ('ForwardOutput', 'vertex'), ('ForwardOutput', 'fragment'), ('ForwardFlatShadow', 'fragment'),
              ('ForwardDepth', 'fragment'), ('DeferredGBuffer', 'fragment'), ('DeferredLighting', 'vertex'),
              ('DeferredLighting', 'fragment'), ('DeferredDepthCopy', 'fragment'), ('DeferredOpaqueGBuffer', 'fragment'), ('ForwardSurfaceChart', 'fragment'),
-             ('DeferredProbeGBuffer', 'fragment'), ('DeferredSurfaceChartGBuffer', 'fragment')]
-MEMBERS = ['ForwardVertex', 'ForwardFragment', 'ForwardShadow', 'LightingVertex', 'LightingFragment', 'LightingShadow', 'ForwardDepth', 'DeferredGBufferFragment', 'DeferredLightingVertex', 'DeferredLightingFragment', 'DeferredDepthCopyFragment', 'DeferredOpaqueGBufferFragment', 'ForwardSurfaceChartFragment', 'DeferredProbeGBufferFragment', 'DeferredSurfaceChartGBufferFragment']
+             ('DeferredProbeGBuffer', 'fragment'), ('DeferredSurfaceChartGBuffer', 'fragment'), ('DeferredAtmosphereLighting', 'fragment')]
+MEMBERS = ['ForwardVertex', 'ForwardFragment', 'ForwardShadow', 'LightingVertex', 'LightingFragment', 'LightingShadow', 'ForwardDepth', 'DeferredGBufferFragment', 'DeferredLightingVertex', 'DeferredLightingFragment', 'DeferredDepthCopyFragment', 'DeferredOpaqueGBufferFragment', 'ForwardSurfaceChartFragment', 'DeferredProbeGBufferFragment', 'DeferredSurfaceChartGBufferFragment', 'DeferredAtmosphereLightingFragment']
 # The layout headers material_layout derives the forward material layout from.
 LAYOUT_OWNERS = ('lighting_layout.h', 'renderer_environment_layout.h')
 INPUTS = [{'location': i, 'format': 'Float3' if i in (0, 7) else 'Float2' if i in (6, 13, 15) else 'Float4'} for i in range(16)]
@@ -163,10 +165,13 @@ def expand(programs, techniques, snapshot, helper, build, has_surface_charts=Fal
         recipe = recipes[recipe_name]
         for stage in stages:
             identity = support_program(techniques, group, stage)
-            if group in BAKED_LIGHTING_GROUPS:
+            if group in BAKED_LIGHTING_GROUPS or group == 'DeferredAtmosphereLighting':
                 build.require(identity not in programs, 'Source', identity,
                               'The renderer reserves this support program ID. Rename the authored program and update its assignments.')
-            original = programs.get(technique['fragment'] if group in (*GBUFFER_GROUPS, 'ForwardSurfaceChart') else identity)
+            callback = technique['fragment'] if group in (*GBUFFER_GROUPS, 'ForwardSurfaceChart') else identity
+            if group == 'DeferredAtmosphereLighting':
+                callback = 'DeferredLighting'
+            original = programs.get(callback)
             selected = ('LUDUS_OPAQUE_COVERAGE',) if group == 'DeferredOpaqueGBuffer' else ()
             if group in ('ForwardSurfaceChart', 'DeferredSurfaceChartGBuffer'):
                 selected = ('LUDUS_GRAPH_SURFACE_CHART',)
@@ -179,8 +184,8 @@ def expand(programs, techniques, snapshot, helper, build, has_surface_charts=Fal
             if original is not None:
                 source += '#include "' + original['source'] + '"\n'
             function = original['function'] if original is not None else recipe[stage]
-            argument = ('DeferredInput' if stage == 'vertex' else 'DeferredVarying') if group in ('DeferredLighting', 'DeferredDepthCopy') else 'Input' if stage == 'vertex' else 'Varying'
-            output = ('DeferredVarying' if group == 'DeferredLighting' else 'Varying') if stage == 'vertex' else 'void' if group == 'ForwardDepth' else 'GBufferOutput' if group in GBUFFER_GROUPS else 'DeferredLightingOutput' if group == 'DeferredLighting' else 'DeferredDepthOutput' if group == 'DeferredDepthCopy' else 'float4'
+            argument = ('DeferredInput' if stage == 'vertex' else 'DeferredVarying') if group in (*LIGHTING_GROUPS, 'DeferredDepthCopy') else 'Input' if stage == 'vertex' else 'Varying'
+            output = ('DeferredVarying' if group == 'DeferredLighting' else 'Varying') if stage == 'vertex' else 'void' if group == 'ForwardDepth' else 'GBufferOutput' if group in GBUFFER_GROUPS else 'DeferredLightingOutput' if group in LIGHTING_GROUPS else 'DeferredDepthOutput' if group == 'DeferredDepthCopy' else 'float4'
             expression = function + '(value)'
             if is_deferred_profile and group == 'ForwardLit' and stage == 'fragment':
                 expression = 'ShadeMaterial(' + expression + ', value)'
@@ -195,8 +200,11 @@ def expand(programs, techniques, snapshot, helper, build, has_surface_charts=Fal
             result[identity] = {'id': identity, 'stage': stage, 'source': original['source'] if original else recipe_path,
                                 'function': 'rgEntry', 'input': '', 'output': '', 'bindings': [],
                                 'forward_wrapper': source, 'forward_group': group,
-                                'fragment_storage': group == 'DeferredLighting' and stage == 'fragment',
-                                'forward_layout': material_layout(snapshot, build, is_clustered_profile) if group in ('ForwardLit', 'ForwardSurfaceChart', 'ForwardShadow', *GBUFFER_GROUPS, 'DeferredLighting') else None}
+                                'fragment_storage': group in LIGHTING_GROUPS and stage == 'fragment',
+                                'forward_layout': material_layout(snapshot, build, is_clustered_profile) if group in ('ForwardLit', 'ForwardSurfaceChart', 'ForwardShadow', *GBUFFER_GROUPS, *LIGHTING_GROUPS) else None}
+            if group == 'DeferredAtmosphereLighting':
+                layout = snapshot.files['_ludus_forward/renderer_atmosphere_layout.h'].decode()
+                result[identity]['atmosphere_rows'] = atmosphere_rows(layout, build)
     # The existing flat pair initializes the renderer's shared mesh/view services.
     recipe = recipes['renderer_flat']
     recipe_path, _ = include('renderer_flat', recipe)
@@ -230,6 +238,16 @@ def capture_closure(program, snapshot):
     return sorted(closure)
 
 
+def atmosphere_rows(layout, build):
+    rows = {}
+    for name, macro in (('AtmosphereCloudLayer', 'CLOUD_LAYER'), ('AtmosphereAuroraLayer', 'AURORA_LAYER'),
+                        ('AtmosphereVoxelCloud', 'VOXEL_CLOUD')):
+        match = re.search(r'^#define LUDUS_' + macro + r'_UNIFORM_ROWS\s+(\d+)', layout, re.M)
+        build.require(match is not None, 'Layout', name, 'missing Atmosphere view row count')
+        rows[name] = int(match[1])
+    return rows
+
+
 def check_interface(program, result, build):
     group, stage = program['forward_group'], program['stage']
     inputs = INPUTS if group == 'ForwardLit' and stage == 'vertex' else [
@@ -241,8 +259,11 @@ def check_interface(program, result, build):
     is_clustered_profile = program.get('forward_layout') is not None and 'GridRows' in program['forward_layout']['offsets']
     if group.startswith('Deferred'):
         kinds = ('UniformBuffer', 'Texture2D', 'Sampler', 'Texture2D', 'Texture2D', 'Sampler', 'Texture2D', 'Texture2D', 'Texture2D', 'Sampler', 'Texture2D', 'Texture2D', 'Texture2D', 'Texture2D', 'TextureDepth2D', 'UniformBuffer')
-        if group == 'DeferredLighting':
+        if group in LIGHTING_GROUPS:
             kinds = kinds[:3] + ('StorageRead', 'StorageRead') + kinds[5:]
+        if group == 'DeferredAtmosphereLighting':
+            # Reduced-resolution sky visibility replaces the ordinary sampler in slot 9.
+            kinds = kinds[:9] + ('Texture2D',) + kinds[10:]
         allowed = {0: 'TextureDepth2D'} if group == 'DeferredDepthCopy' else dict(enumerate(kinds[:11] if group in GBUFFER_GROUPS else kinds))
         build.require(all(allowed.get(entry['binding']) == entry['kind'] for entry in entries),
                       'Layout', program['id'], 'deferred resources differ from the owned ABI')
@@ -250,18 +271,25 @@ def check_interface(program, result, build):
             uniform = next((entry for entry in entries if entry['binding'] == 0), {})
             build.require(all(uniform.get(field) == value for field, value in program['forward_layout'].items()),
                           'Layout', program['id'], 'deferred material layout differs from the owned ABI')
-        if group == 'DeferredLighting' and stage == 'fragment':
+        if group in LIGHTING_GROUPS and stage == 'fragment':
             view = next((entry for entry in entries if entry['binding'] == 15), {})
             # Keep the reflection contract in lockstep with render_graph_forward.cpp. The matrix is four
             # float4 rows and every following member occupies one full word.
             members = ('EyeWorld', 'TargetSizePixel', 'Options', 'LightingView', 'RainFilm', 'RoofBoundsWorld',
                        'ReceiverMinimumWorld', 'ReceiverMaximumWorld', 'GroundResponse', 'ReceiverResponse')
+            if group == 'DeferredAtmosphereLighting':
+                members += ('AtmosphereRadialUpWorld', 'AtmosphereSunWorld', 'AtmosphereIlluminance',
+                            'AtmosphereCameraWorld', 'AtmosphereMoonWorld', 'AtmosphereLunarIlluminance')
             rows, word_bytes = 4, 16
             layout = {
                 'size': (rows + len(members)) * word_bytes,
                 'offsets': {'ClipToWorldRows': 0, **{name: i * word_bytes for i, name in enumerate(members, rows)}},
                 'shapes': {'ClipToWorldRows': 'Float4Array', **dict.fromkeys(members, 'Float4')},
             }
+            for name, count in program.get('atmosphere_rows', {}).items():
+                layout['offsets'][name] = layout['size']
+                layout['shapes'][name] = 'Float4Array'
+                layout['size'] += count * word_bytes
             build.require(all(view.get(field) == value for field, value in layout.items()),
                           'Layout', program['id'], 'deferred view layout differs from the owned ABI')
         return []

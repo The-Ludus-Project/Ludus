@@ -63,13 +63,27 @@ enum class ScenePassActivity : foundation::uint8
     /// Skipped: no member draws in it and skipping keeps every attachment as the pass would have left it.
     SkippedEmpty,
 };
+/// Reason for keeping or skipping one operation in the latest encoded frame.
+enum class ScenePassDecision : foundation::uint8
+{
+    NotEvaluated,     ///< No encoded frame for this extraction.
+    Disabled,         ///< Unpruned comparison requested.
+    ObservableEffect, ///< The operation clears, filters, transports light or has other possible effects.
+    Unproved,         ///< The service or a member's participation cannot be established.
+    Missing,          ///< A required member is unsupported or has conflicting ownership.
+    Loading,          ///< A member of the served class is pending.
+    Participating,    ///< A member participates before camera culling.
+    Excluded,         ///< All members of the served class are explicitly excluded. The pass is skipped.
+    Empty,            ///< No member of the served class exists. The pass is skipped.
+};
 /// Scene role service and latest work of one plan pass.
 struct ScenePassReport final
 {
-    foundation::uint32 Service = 0;        ///< Service word (scene_domains.h); zero in image operations.
-    foundation::uint32 Members = 0;        ///< Members the pass serves in at least one role, before culling.
+    foundation::uint32 Service = 0; ///< Service word (scene_domains.h); zero in image operations.
+    foundation::uint32 Members = 0; ///< Members the pass serves in at least one role, before culling.
+    ScenePassDecision Decision = ScenePassDecision::NotEvaluated; ///< Reason for the recorded activity.
+    ScenePassActivity Activity = ScenePassActivity::NotEncoded;   ///< Outcome in the latest encoded frame.
     CameraPreparationReport Preparation{}; ///< Published raster selection only. Empty on other passes.
-    ScenePassActivity Activity = ScenePassActivity::NotEncoded; ///< Outcome in the latest encoded frame.
 };
 /// Members of one extraction by role and outcome, with the work of each pass.
 struct SceneParticipationReport final
@@ -87,7 +101,8 @@ struct SceneParticipationReport final
     /// One entry per plan pass; PassCount are valid. Activities stay NotEncoded for SceneExtraction::Latest until it
     /// draws.
     foundation::StaticArray<ScenePassReport, content::render_graph_format::MAX_PASSES> Passes{};
-    foundation::uint32 PassCount = 0; ///< Number of valid Passes entries.
+    foundation::uint32 SkippedPasses = 0; ///< Logical operations omitted before recording or merging.
+    foundation::uint32 PassCount = 0;     ///< Number of valid Passes entries.
     /// CPU time from PrepareEncoding through the last single-call Render submission on camera zero's request.
     /// Zero before submission, on deferred close or when measurement is disabled. Excludes readback.
     foundation::uint64 SubmissionNanoseconds = 0;

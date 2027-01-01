@@ -143,6 +143,14 @@ class OperationPlanTests(unittest.TestCase):
         self.assertNotEqual(second['Opaque'], second['Analytic'])
         package = build.verify_package(report['package'])
         self.assertEqual(inventory, package['operation_inventory'])
+        # This suite also runs against the relocated SDK. The Editor must recover the exact nested
+        # implementation it could inspect from the selected offline generation.
+        from ludus_tools import render_graph_provider_library as library
+        inspected = library.describe(self.manifest, helper=os.environ['LUDUS_RG1_HELPER'], output=self.output)
+        bound, = [row for row in inspected['operation_choices'] if row['is_bound'] and
+                  row['program'] == 'EstimateCosine' and row['class'] == 'Analytic' and row['operation'] == 'Bounce']
+        self.assertEqual(inventory['specializations'][second['Analytic']]['requires']['Bounce'], bound['key'])
+        self.assertEqual(report['generation'], bound['compiled'][0]['generation'])
         runtime = self.root / 'cosine.lurgrt'
         execution.cook_runtime(report['package'], runtime, configuration='Cosine',
                                available_capabilities={'compute-storage'})

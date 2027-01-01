@@ -1,6 +1,7 @@
 #include "internal/inspector_fields.h"
 
 #include "design_tokens.h"
+#include "internal/breadcrumb_text.h"
 #include "internal/editor_icons.h"
 #include "internal/inspector_section.h"
 #include "internal/theme_colour.h"
@@ -63,9 +64,6 @@ constexpr QStringView NUMBER_FIELD_SAMPLE = u"-0.000";
 constexpr int32 LINE_EDIT_TEXT_MARGIN = 2;
 /// Characters an elided label keeps at each end at its narrowest, so a shortened reference still reads.
 constexpr int32 ELIDED_KEPT_CHARACTERS = 3;
-/// Characters a breadcrumb keeps at each end of its last segment at its narrowest; a name no longer than twice this
-/// plus one is never shortened there, so a World's name stays whole beside "… ›".
-constexpr int32 BREADCRUMB_KEPT_CHARACTERS = 4;
 constexpr int32 AXIS_WIDTH = design::SPACING_MEDIUM;
 /// A scrub label that shows its letter: the letter's room and a little air around it.
 constexpr int32 LETTER_HANDLE_WIDTH = AXIS_WIDTH + design::SPACING_EXTRA_SMALL;
@@ -830,45 +828,6 @@ bool ElidedLabel::IsElided() const
     return GetShownText() != text();
 }
 
-namespace
-{
-/// The breadcrumb text shortened to width pixels: whole leading segments give way to "…" first, then the middle of the
-/// last segment. pinnedPrefix, when the text starts with it, is always kept.
-[[nodiscard]] QString ElideBreadcrumb(const QFontMetrics& metrics,
-                                      const QString& text,
-                                      const QString& separator,
-                                      const QString& pinnedPrefix,
-                                      int32 width)
-{
-    if (metrics.horizontalAdvance(text) <= width)
-    {
-        return text;
-    }
-    const QString prefix = text.startsWith(pinnedPrefix) == true ? pinnedPrefix : QString();
-    const QStringList segments = text.mid(prefix.size()).split(separator);
-    const QString ellipsis = QStringLiteral("…");
-    for (qsizetype dropped = 1; dropped < segments.size(); ++dropped)
-    {
-        const QString candidate = prefix + ellipsis + separator + segments.mid(dropped).join(separator);
-        if (metrics.horizontalAdvance(candidate) <= width)
-        {
-            return candidate;
-        }
-    }
-    // Only the last segment is left: it keeps the "… ›" marker while it still shows enough of itself to read.
-    const QString marker = segments.size() > 1 ? prefix + ellipsis + separator : prefix;
-    const int32 markerWidth = metrics.horizontalAdvance(marker);
-    const QString name = segments.last();
-    const QString shortest = name.left(BREADCRUMB_KEPT_CHARACTERS) + ellipsis + name.right(BREADCRUMB_KEPT_CHARACTERS);
-    if (metrics.horizontalAdvance(shortest) <= width - markerWidth)
-    {
-        return marker + metrics.elidedText(name, Qt::ElideMiddle, width - markerWidth);
-    }
-    const int32 prefixWidth = metrics.horizontalAdvance(prefix);
-    return prefix + metrics.elidedText(name, Qt::ElideMiddle, width - prefixWidth);
-}
-} // namespace
-
 QString ElidedLabel::GetShownText() const
 {
     const int32 width = contentsRect().width() - 2 * margin() - indent();
@@ -1513,7 +1472,7 @@ ColourSwatch::ColourSwatch(QLineEdit& inoutRed, QLineEdit& inoutGreen, QLineEdit
     {
         connect(field, &QLineEdit::textChanged, this, qOverload<>(&QWidget::update));
     }
-    connect(this, &QPushButton::clicked, this, &ColourSwatch::chooseColour);
+    connect(this, &QPushButton::clicked, this, [this]() { OpenPicker(); });
 }
 
 QSize ColourSwatch::sizeHint() const
@@ -1575,7 +1534,10 @@ void ColourSwatch::writeFieldTexts(const QStringList& texts)
 // judged where it will be used. World Properties keeps the full picker and adopts only the preview in place. Thanks to
 // Design Spells, "Colorless color picker in Arc", Spell 018, 0.5 to 4.2 s:
 // https://designspells.com/spells/colorless-color-picker-in-arc
-void ColourSwatch::chooseColour()
+// The same colour reads differently beside different neighbours, so the picker's own preview cannot settle it. Thanks
+// to Rune Madsen, "A Short History of Color Theory", Programming Design Systems, on Josef Albers' colour studies:
+// https://programmingdesignsystems.com/color/a-short-history-of-color-theory/index.html
+void ColourSwatch::OpenPicker(const QString& title)
 {
     mHasPreviewedPick = false;
     mHasAcceptedPick = false;
@@ -1584,6 +1546,10 @@ void ColourSwatch::chooseColour()
     const QStringList original = getFieldTexts();
     QColorDialog* picker = new QColorDialog(initial.isValid() == true ? initial : QColor(Qt::white), this);
     picker->setObjectName(QStringLiteral("inspectorColourPicker"));
+    if (title.isEmpty() == false)
+    {
+        picker->setWindowTitle(title);
+    }
     picker->setAttribute(Qt::WA_DeleteOnClose);
     // The picker holds fewer digits than the fields, so its opening colour means the original text, not a rounded copy.
     const auto preview = [this, initial, original](const QColor& display) {

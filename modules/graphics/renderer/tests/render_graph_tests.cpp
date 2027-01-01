@@ -1,9 +1,12 @@
+#include "../src/internal/mesh_changes.h"
 #include "../src/internal/render_graph_storage.h"
 #include "../src/internal/render_graph_upscale.h"
+#include "../src/internal/terrain_normals.h"
 #include "internal/lifecycle.h"
 #include "reference_raster.h"
 
 #include <ludus/foundation/base/compiler.h>
+#include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
 #include <ludus/foundation/containers/static_array.hpp>
@@ -16,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <cstring>
 #include <limits>
 #include <string_view>
 
@@ -1394,6 +1398,432 @@ TEST_CASE("forward scene generations publish together and retain reusable resour
     rhi::reference::Next = rhi::RasterStatus::Ready;
     REQUIRE(settle(update(9)) == rhi::RasterStatus::Ready);
     CHECK(fixture.Graph.GetDrawableSceneRevision() == 9);
+}
+
+namespace
+{
+/// A strip of triangles whose owner lists its changes, drawn by a forward scene graph.
+struct IdentifiedMeshFixture final
+{
+    static constexpr usize TRIANGLES = 60;
+
+    GraphFixture Graph;
+    Array<math::Vector3> Positions;
+    Array<math::Vector3> Normals;
+    Array<uint32> Indices;
+    Array<renderer::RenderGraphMeshRange> ChangedVertices;
+    Array<renderer::RenderGraphMeshRange> ChangedIndices;
+    renderer::RenderGraphMeshContent Content;
+    renderer::SceneShaderMaterial Material;
+    renderer::SceneShaderInputs Inputs;
+    renderer::RenderGraphSceneRevisions Revisions{1, 1, 1, 1, 1};
+    renderer::RenderGraphReport Report;
+    uint32 MaterialIndex = 0;
+    uint64 SceneRevision = 0;
+    bool HasPositionStorage = true; ///< False submits the counts without the positions.
+    bool HasIndexStorage = true;    ///< False submits the counts without the indices.
+
+    IdentifiedMeshFixture()
+    {
+        Material.Emission = {1, 0, 0};
+        Inputs.Materials = {&Material, 1};
+        REQUIRE(settle(Graph.Graph.Initialize(Graph.Device, Graph.MakePlan(), MakeForwardPrograms(Graph))) ==
+                rhi::RasterStatus::Ready);
+        for (usize triangle = 0; triangle < TRIANGLES; ++triangle)
+        {
+            addTriangle();
+        }
+        Content.Identity = renderer::MakeRenderGraphMeshIdentity();
+        Content.Revision = 1;
+        Content.BaseRevision = 1;
+    }
+    /// Move one vertex, or append a triangle, as a new revision with its runs.
+    void Change(bool shouldAppend = false)
+    {
+        ++Content.Revision;
+        uint32 firstVertex = 0;
+        if (shouldAppend == true)
+        {
+            firstVertex = static_cast<uint32>(Positions.GetSize());
+            addTriangle();
+        }
+        Positions[firstVertex].X += 0.01F;
+        constexpr uint32 CORNERS = 3;
+        REQUIRE(ChangedVertices.TryAdd(
+        {
+            .First = firstVertex,
+            .Count = CORNERS,
+            .Revision = Content.Revision,
+        }) == true);
+        REQUIRE(ChangedIndices.TryAdd(
+        {
+            .First = firstVertex,
+            .Count = CORNERS,
+            .Revision = Content.Revision,
+        }) == true);
+        ++Revisions.Geometry;
+    }
+    [[nodiscard]] rhi::RasterStatus Update()
+    {
+        renderer::RenderGraphMesh& mesh = Graph.Meshes[0];
+        mesh.Geometry.Positions = HasPositionStorage == true ? Positions.GetData() : nullptr;
+        mesh.Geometry.VertexCount = Positions.GetSize();
+        mesh.Geometry.Normals = Normals.GetData();
+        mesh.Geometry.Indices = HasIndexStorage == true ? Indices.GetData() : nullptr;
+        mesh.Geometry.IndexCount = Indices.GetSize();
+        mesh.MaterialBindings = {&MaterialIndex, 1};
+        mesh.Content = Content;
+        mesh.Content.Vertices = ChangedVertices.AsView();
+        mesh.Content.Indices = ChangedIndices.AsView();
+        ++SceneRevision;
+        return settle(Graph.Graph.Update({Graph.Meshes.GetData(), Graph.Meshes.GetSize()},
+                                         {Graph.Items.GetData(), Graph.Items.GetSize()},
+                                         {Graph.Cameras.GetData(), Graph.Cameras.GetSize()},
+                                         SceneRevision,
+                                         renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                         Report,
+                                         &Inputs,
+                                         0,
+                                         Revisions));
+    }
+    /// Draw a frame. The GPU finishes it when a test sets reference::Completed.
+    void Draw()
+    {
+        rhi::SubmissionToken completion;
+        REQUIRE(Graph.Graph.Render(Graph.Surface, 64, 64, completion) == rhi::RasterStatus::Ready);
+    }
+    [[nodiscard]] renderer::RenderGraphSceneResourceReport GetResources() const
+    {
+        return Graph.Graph.GetReport().Resources;
+    }
+    /// Whether a buffer holds the current mesh in its first bytes: positions in every vertex, and every index.
+    [[nodiscard]] bool HasCurrentCopy() const
+    {
+        const auto hasPositions = [&](const Array<uint8>& bytes) -> bool {
+            constexpr usize STRIDE = sizeof(renderer::internal::Vertex);
+            bool isEqual = bytes.GetSize() >= Positions.GetSize() * STRIDE;
+            for (usize vertex = 0; isEqual == true && vertex < Positions.GetSize(); ++vertex)
+            {
+                math::Vector3 position;
+                std::memcpy(&position, bytes.GetData() + vertex * STRIDE, sizeof(position));
+                isEqual = position == Positions[vertex];
+            }
+            return isEqual;
+        };
+        const auto hasIndices = [&](const Array<uint8>& bytes) -> bool {
+            const usize size = Indices.GetSize() * sizeof(uint32);
+            return bytes.GetSize() >= size && std::memcmp(bytes.GetData(), Indices.GetData(), size) == 0;
+        };
+        bool hasVertexCopy = false;
+        bool hasIndexCopy = false;
+        for (const Array<uint8>& bytes : rhi::reference::BufferBytes)
+        {
+            hasVertexCopy = hasVertexCopy == true || hasPositions(bytes) == true;
+            hasIndexCopy = hasIndexCopy == true || hasIndices(bytes) == true;
+        }
+        return hasVertexCopy == true && hasIndexCopy == true;
+    }
+
+private:
+    void addTriangle()
+    {
+        const float32 offset = static_cast<float32>(Positions.GetSize()) / 1024;
+        const StaticArray<math::Vector3, 3> corners{{{offset, 0, 0}, {offset, 0.5F, 0}, {offset + 0.1F, 0, 0}}};
+        for (const math::Vector3& corner : corners)
+        {
+            REQUIRE(Indices.TryAdd(static_cast<uint32>(Positions.GetSize())) == true);
+            REQUIRE(Positions.TryAdd(corner) == true);
+            REQUIRE(Normals.TryAdd({0, 0, 1}) == true);
+        }
+    }
+    [[nodiscard]] rhi::RasterStatus settle(rhi::RasterStatus status)
+    {
+        constexpr usize ATTEMPTS = 100;
+        for (usize attempt = 0; attempt < ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        {
+            for (usize request = 0; request < rhi::reference::PendingCount; ++request)
+            {
+                rhi::internal::RasterComplete(rhi::reference::PendingRequests[request], rhi::RasterStatus::Ready);
+            }
+            REQUIRE(rhi::PollLifetime(Graph.Device) == rhi::RasterStatus::Ready);
+            status = Graph.Graph.Poll();
+        }
+        return status;
+    }
+};
+} // namespace
+
+TEST_CASE("Identified meshes are reused by revision and changed in a spare copy", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    // The drawn copy and its spare.
+    CHECK(fixture.GetResources().CreatedMeshes == 2);
+    CHECK(fixture.HasCurrentCopy() == true);
+
+    // The same revision costs no comparison of bytes, whatever address holds it.
+    ++fixture.Revisions.Geometry;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().ReusedMeshes == 1);
+    CHECK(rhi::reference::BufferWrites == 0);
+
+    // Each change writes one block of vertices and one of indices, and nothing is uploaded again.
+    constexpr usize CHANGES = 6;
+    for (usize change = 0; change < CHANGES; ++change)
+    {
+        const bool shouldAppend = change % 2 == 1;
+        const usize written = rhi::reference::BufferWriteBytes;
+        fixture.Change(shouldAppend);
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.HasCurrentCopy() == true);
+        CHECK(fixture.GetResources().UpdatedMeshes == change + 1);
+        CHECK(fixture.GetResources().CreatedMeshes == 2);
+        // The spare is one revision behind, so it takes two changes.
+        const usize blocks = 2 * (renderer::internal::VERTICES_PER_BLOCK * sizeof(renderer::internal::Vertex) +
+                                  renderer::internal::INDICES_PER_BLOCK * sizeof(uint32));
+        CHECK(rhi::reference::BufferWriteBytes - written <= blocks);
+        fixture.Draw();
+        rhi::reference::Completed = rhi::reference::Submitted;
+    }
+
+    // An owner that cannot list its changes gets a whole upload.
+    fixture.Change();
+    fixture.Content.BaseRevision = fixture.Content.Revision;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMeshes == 3);
+    CHECK(fixture.HasCurrentCopy() == true);
+}
+
+TEST_CASE("A mesh that outgrows its copies is uploaded whole with room to grow", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    const uint64 created = fixture.GetResources().CreatedMeshes;
+    // Just past the room of a new copy, and within one upload of the reference backend.
+    constexpr usize MORE_TRIANGLES = 515;
+    for (usize triangle = 0; triangle < MORE_TRIANGLES; ++triangle)
+    {
+        fixture.Change(true);
+    }
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMeshes == created + 1);
+    CHECK(fixture.GetResources().UpdatedMeshes == 0);
+    CHECK(fixture.HasCurrentCopy() == true);
+}
+
+TEST_CASE("Frames that the GPU still reads keep their copy of a changed mesh", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    // The GPU does not finish this frame until the test says so.
+    fixture.Draw();
+    fixture.Change();
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().UpdatedMeshes == 1);
+    CHECK(fixture.GetResources().CreatedMeshes == 2);
+    // The frame reads one copy and the drawable scene holds the other, so the next change needs a third.
+    const usize writes = rhi::reference::BufferWrites;
+    fixture.Change();
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(rhi::reference::BufferWrites == writes);
+    CHECK(fixture.GetResources().CreatedMeshes == 3);
+    CHECK(fixture.HasCurrentCopy() == true);
+    // From here three copies are enough, also while the frame is unfinished.
+    constexpr usize CHANGES = 3;
+    for (usize change = 0; change < CHANGES; ++change)
+    {
+        fixture.Change();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMeshes == 3);
+        CHECK(fixture.GetResources().UpdatedMeshes == change + 2);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    rhi::reference::Completed = rhi::reference::Submitted;
+    fixture.Draw();
+}
+
+TEST_CASE("A failed change of an identified mesh keeps the drawable scene", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    fixture.Change();
+    const uint64 drawable = fixture.Graph.Graph.GetDrawableSceneRevision();
+
+    SECTION("a failed write is replaced by a whole upload")
+    {
+        rhi::reference::BufferWriteStatus = rhi::RasterStatus::OutOfMemory;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().UpdatedMeshes == 0);
+        CHECK(fixture.GetResources().CreatedMeshes == 3);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    SECTION("a backend that cannot write buffers uploads whole meshes")
+    {
+        rhi::reference::BufferWriteStatus = rhi::RasterStatus::Unsupported;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMeshes == 3);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    SECTION("without a write or an upload the last scene stays drawable")
+    {
+        rhi::reference::BufferWriteStatus = rhi::RasterStatus::OutOfMemory;
+        rhi::reference::Next = rhi::RasterStatus::Failed;
+        CHECK(fixture.Update() == rhi::RasterStatus::Failed);
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        rhi::reference::BufferWriteStatus = rhi::RasterStatus::Ready;
+        rhi::reference::Next = rhi::RasterStatus::Ready;
+        fixture.Draw();
+        // The next change lists the refused one as well.
+        fixture.Change();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.HasCurrentCopy() == true);
+        rhi::reference::Completed = rhi::reference::Submitted;
+        fixture.Draw();
+    }
+    SECTION("an invalid vertex is refused before any write")
+    {
+        fixture.Positions[0].Y = std::numeric_limits<float32>::infinity();
+        CHECK(fixture.Update() == rhi::RasterStatus::InvalidDescription);
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        CHECK(rhi::reference::BufferWrites == 0);
+        fixture.Positions[0].Y = 0;
+        fixture.Change();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    SECTION("counts without their storage are refused before any read")
+    {
+        const bool hasIndices = GENERATE(false, true);
+        fixture.HasIndexStorage = hasIndices;
+        fixture.HasPositionStorage = hasIndices == false;
+        CHECK(fixture.Update() == rhi::RasterStatus::InvalidDescription);
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        CHECK(rhi::reference::BufferWrites == 0);
+        fixture.HasIndexStorage = true;
+        fixture.HasPositionStorage = true;
+        ++fixture.Revisions.Geometry;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.HasCurrentCopy() == true);
+    }
+    SECTION("an index outside the mesh is refused")
+    {
+        fixture.Indices[0] = static_cast<uint32>(fixture.Positions.GetSize());
+        CHECK(fixture.Update() == rhi::RasterStatus::InvalidDescription);
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        CHECK(rhi::reference::BufferWrites == 0);
+    }
+}
+
+TEST_CASE("A geometry change keeps the materials whose inputs are equal", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Color = {1, 1, 1};
+    light.Direction = {0, 0, -1};
+    light.Intensity = 1;
+    fixture.Inputs.Lights = {&light, 1};
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMaterials == 1);
+    CHECK(fixture.GetResources().ReusedMaterials == 0);
+    const auto moveInside = [&fixture]() {
+        fixture.Change();
+        fixture.Positions[0].X = 0;
+        fixture.Positions[0].Y += 0.01F;
+    };
+    moveInside();
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMaterials == 1);
+    CHECK(fixture.GetResources().ReusedMaterials == 1);
+
+    SECTION("a frame in flight and later scenes share one material")
+    {
+        // The GPU does not finish this frame until the test says so.
+        fixture.Draw();
+        constexpr usize CHANGES = 4;
+        for (usize change = 0; change < CHANGES; ++change)
+        {
+            moveInside();
+            REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+            CHECK(fixture.HasCurrentCopy() == true);
+        }
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        CHECK(fixture.GetResources().ReusedMaterials == CHANGES + 1);
+        // Replacing the material leaves the submitted frame its own.
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        rhi::reference::Completed = rhi::reference::Submitted;
+        fixture.Draw();
+    }
+    SECTION("a changed material is created again")
+    {
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        moveInside();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a changed light creates the materials again")
+    {
+        light.Intensity = 2;
+        ++fixture.Revisions.Lights;
+        moveInside();
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a caller without revisions gets new materials")
+    {
+        fixture.Revisions = {};
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 2);
+        // The scene that it replaces had no revisions either.
+        fixture.Revisions = {1, 1, 1, 1, 1};
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 3);
+        CHECK(fixture.GetResources().ReusedMaterials == 1);
+    }
+    SECTION("a failed replacement leaves the drawable scene its material")
+    {
+        const uint64 drawable = fixture.Graph.Graph.GetDrawableSceneRevision();
+        fixture.Material.Emission = {0, 1, 0};
+        ++fixture.Revisions.Materials;
+        rhi::reference::Next = rhi::RasterStatus::Failed;
+        CHECK(fixture.Update() == rhi::RasterStatus::Failed);
+        rhi::reference::Next = rhi::RasterStatus::Ready;
+        CHECK(fixture.Graph.Graph.GetDrawableSceneRevision() == drawable);
+        fixture.Draw();
+        rhi::reference::Completed = rhi::reference::Submitted;
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        // The next scene compares with the drawable one, so the earlier values find its material again.
+        fixture.Material.Emission = {1, 0, 0};
+        ++fixture.Revisions.Materials;
+        REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+        CHECK(fixture.GetResources().CreatedMaterials == 1);
+        CHECK(fixture.GetResources().ReusedMaterials == 2);
+        fixture.Draw();
+    }
+}
+
+TEST_CASE("Meshes without an identity are still compared by their bytes", "[render-graph][forward][resources]")
+{
+    IdentifiedMeshFixture fixture;
+    fixture.Content = {};
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMeshes == 1);
+    ++fixture.Revisions.Geometry;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().ReusedMeshes == 1);
+    fixture.Positions[0].X += 0.01F;
+    ++fixture.Revisions.Geometry;
+    REQUIRE(fixture.Update() == rhi::RasterStatus::Ready);
+    CHECK(fixture.GetResources().CreatedMeshes == 2);
+    CHECK(fixture.GetResources().UpdatedMeshes == 0);
+    CHECK(rhi::reference::BufferWrites == 0);
+    CHECK(fixture.HasCurrentCopy() == true);
 }
 
 TEST_CASE("spatial graph passes retain resize and camera transactions without scene coverage",

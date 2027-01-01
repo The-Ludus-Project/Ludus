@@ -111,6 +111,11 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(package['stages'], runtime['stages'])
             table = report['query_collections']
             self.assertEqual(table, names['query_collections'])
+            from ludus_tools import render_graph_provider_library as library
+            inspected = library.describe(manifest, helper=os.environ['LUDUS_RG1_HELPER'], output=output)
+            self.assertEqual(table, inspected['query_collections'])
+            self.assertEqual(report['generation'], inspected['published_generation'])
+            self.assertFalse(inspected['operation_choices'])
             self.assertEqual(table['specialization_count'], len(PROVIDERS))
             self.assertEqual(table['operations']['surface']['providers'], PROVIDERS)
             self.assertEqual(table['operations']['blocker']['empty'], 'Clear')

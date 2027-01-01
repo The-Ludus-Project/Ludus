@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/python'))
 # scripts/script-qualification runs this file with runpy, which leaves its directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ludus_tools import behavior_workspace
+from ludus_tools import behavior_graph, behavior_workspace, project_setup
+from ludus_tools.identity import load_prefix_manifest
 from ludus_tools.package_native import validate_native
 from ludus_tools.package_verify import inventory
 from ludus_tools.errors import ToolingError
@@ -43,6 +44,9 @@ REQUESTED_THRESHOLD = 3
 ACCEPTED_OPEN_TICK = 5
 REQUESTED_OPEN_TICK = 7
 INVALID_THRESHOLD = 11
+CHECKPOINTS = {'two': ACCEPTED_THRESHOLD, 'three': REQUESTED_THRESHOLD}
+SAMPLE = ROOT / 'examples/scripted-game'
+GRAPH = Path('behaviors/encounter.json')
 # Two-instance variant (door_fixture.h): two doors share the sequence and a display label.
 DOOR_INSTANCE_IDS = [1, 2]
 DOOR_INSTANCE_LABEL = 'Door'
@@ -475,7 +479,7 @@ def replay(observer, package, threshold, work, label):
 
 def door_rule(project):
     """Return the If node that governs the door command in the authored sequence."""
-    value = document(project / 'behaviors/encounter.json')
+    value = document(project / GRAPH)
     parents = [node for node in value['nodes'] if node['kind'] == 'If' and DOOR_OPEN_NODE in node['children']]
     require(len(parents) == 1, 'door rule is ambiguous')
     return value, parents[0]
@@ -485,7 +489,7 @@ def candidate(project, work, command, threshold, label):
     """Save a door threshold edit and cook it in isolation from the running build."""
     value, rule = door_rule(project)
     rule['threshold'] = threshold
-    atomic(project / 'behaviors/encounter.json', json.dumps(value, indent=2) + '\n')
+    atomic(project / GRAPH, json.dumps(value, indent=2) + '\n')
     result = subprocess.run(list(map(str, command)), cwd=work, capture_output=True, text=True, timeout=180)
     (work / (label + '.log')).write_text(result.stdout + result.stderr)
     return result.returncode == 0
@@ -589,7 +593,23 @@ def apply_door_edit(source, door, cmake, build):
     require(cook_pointer(build / 'encounter') == door['repaired']['key'], 'packaged build cooked another candidate than the replay')
 
 
-def release(work, source, cmake, build, manifest, door, play):
+# Space has mask 4 in src/door_input.h. After two presses hold it or release and press again.
+HELD = '40444'
+PRESSED_AGAIN = '40404'
+
+
+def check_checkpoint_trace(text, frames, package, threshold):
+    value = parse(text)
+    require(value['package'] == package and value['trace']['frames'] == len(frames),
+            'trace used another package or frame count')
+    rows = play_capture.replay_rows(text)
+    count = ACCEPTED_THRESHOLD if frames == HELD else REQUESTED_THRESHOLD
+    expected = [[press, 0, press, int(press >= threshold)] for press in range(1, count + 1)]
+    require([row[:4] for row in rows] == expected, f'unexpected door decisions for {frames}: {rows}')
+    return rows
+
+
+def release(work, source, cmake, build, manifest, package, threshold, play=None):
     payload = work / 'payload'
     run([cmake, '--install', build, '--prefix', payload, '--component', 'GameRelease', '--strip'], work, 'install-player')
     require(manifest['build_flavor'] == 'Release' and not any(manifest['sanitizers'].values()), 'release must use a nonsanitized Release SDK')
@@ -625,21 +645,28 @@ def release(work, source, cmake, build, manifest, door, play):
         env = {key: value for key, value in os.environ.items() if key not in {'LD_LIBRARY_PATH', 'LD_PRELOAD', 'LUDUS_SDK_PREFIX', 'PYTHONPATH'}}
         env['PATH'] = '/usr/bin:/bin'
         executions = []
-        for args in [('scripted_game', '--headless', '--max-frames', '2'),
-                     ('scripted_game_release_verify', '--threshold', str(REQUESTED_THRESHOLD)),
-                     ('scripted_game_release_verify', '--trace', play['frames'])]:
+        checks = [('scripted_game', '--headless', '--max-frames', '2'),
+                  ('scripted_game_release_verify', '--threshold', str(threshold))]
+        traces = [play['frames']] if play is not None else [HELD, PRESSED_AGAIN]
+        checks.extend(('scripted_game_release_verify', '--trace', frames) for frames in traces)
+        for args in checks:
             result = subprocess.run([str(extracted / 'bin' / args[0]), *args[1:]], cwd=extracted,
                                     env=env, capture_output=True, text=True, timeout=60)
             require(result.returncode == 0, 'extracted player failed: ' + result.stderr[-8192:])
             executions.append({'entry': 'bin/' + args[0], 'arguments': list(args[1:]), 'exit_code': result.returncode})
             if args[1] == '--trace':
-                rows = play_capture.replay_rows(result.stdout)
-                require(rows == play_capture.decisions(play['capture']), 'extracted player diverged from the captured Play run')
+                if play is None:
+                    rows = check_checkpoint_trace(result.stdout, args[2], package, threshold)
+                else:
+                    rows = play_capture.replay_rows(result.stdout)
+                    require(rows == play_capture.decisions(play['capture']), 'extracted player diverged from the captured Play run')
                 executions[-1]['decisions'] = rows
             elif args[0] == 'scripted_game_release_verify':
-                player = player_replay(result.stdout, REQUESTED_THRESHOLD, manifest, door['repaired']['key'])
+                player = player_replay(result.stdout, threshold, manifest, package)
+                require(player['report']['passed'] and player['instances']['passed'], 'extracted door replay failed')
                 executions[-1]['replay'] = player
-                executions[-1]['why'] = explain_door(player['report'], 'player', None, None)
+                expected = 'player' if threshold == REQUESTED_THRESHOLD else 'accepted'
+                executions[-1]['why'] = explain_door(player['report'], expected, None, None)
     finally:
         for path, moved in reversed(hidden):
             moved.rename(path)
@@ -725,9 +752,53 @@ def cpu_model():
     return platform.processor() or 'unavailable'
 
 
+def copy_sample(destination):
+    shutil.copytree(SAMPLE, destination, ignore=shutil.ignore_patterns(
+        'out', 'CMakeUserPresets.json', '.ludus', '.vscode', 'compile_commands.json'))
+
+
+def prepare_checkpoint(destination, name, saved_graph=None):
+    """Materialize the complete SDK consumer without importing local setup or executing user build files."""
+    expected = CHECKPOINTS[name]
+    graph, rule = door_rule(SAMPLE)
+    require(rule['threshold'] == ACCEPTED_THRESHOLD, 'scripted-game must start at the reviewed two-press rule')
+    rule['threshold'] = expected
+    if saved_graph is not None:
+        require(saved_graph.stat().st_size <= behavior_graph.MAX_BYTES, 'saved graph exceeds the sequence limit')
+        saved = behavior_graph.parse(saved_graph.read_text(encoding='utf-8'))
+        require(behavior_graph.executable(saved) == behavior_graph.executable(graph),
+                f'Checkpoint {name} expects the sample with threshold {expected} at {rule["id"]}. '
+                'Check the selected file and Save asset before retrying.')
+        graph = saved
+    copy_sample(destination)
+    atomic(destination / GRAPH, json.dumps(graph, indent=2) + '\n')
+
+
+def check_checkpoint_sdk(sdk):
+    _, descriptor, _ = project_setup.supported_project(SAMPLE, 'linux-clang-release')
+    try:
+        identity = load_prefix_manifest(sdk)
+        project_setup.validate_native_identity(identity, descriptor)
+        behavior_workspace.arguments(SAMPLE, SAMPLE / 'out', sdk)
+    except (ToolingError, ValueError) as error:
+        raise ValueError(f'{error}. Select the Behavior-enabled Linux Release install with --sdk '
+                         '(see S7 reference acceptance).') from error
+    print(f'Behavior SDK: {sdk} ({identity.source_revision}, {identity.flavor})', flush=True)
+
+
 def qualify(args):
+    output = args.output.resolve()
+    require(output.is_relative_to(ROOT / 'out') and output != ROOT / 'out',
+            'output must be a task-owned directory under out/')
+    if args.prepare_only:
+        require(not output.exists(), 'choose a new checkpoint directory to preserve existing edits')
+        prepare_checkpoint(output, args.checkpoint)
+        print(f'Open {output / "ludus.project.json"}')
+        return
     workload = profile(args.profile)
     sdk = args.sdk.resolve()
+    if args.checkpoint:
+        check_checkpoint_sdk(sdk)
     manifest_path = sdk / 'share/Ludus/LudusSdkManifest.json'
     manifest = document(manifest_path)
     require('Behavior' in manifest['components'], 'opt-in Behavior SDK required')
@@ -737,19 +808,23 @@ def qualify(args):
     tools = ROOT / 'out/host-tools'
     cmake, ninja, python, compiler = (tools / path for path in ('venv/bin/cmake', 'venv/bin/ninja', 'venv/bin/python', 'bin/clang++'))
     require(all(path.is_file() for path in (cmake, ninja, python, compiler)), 'prepare pinned host tools explicitly')
-    work = args.output.resolve()
-    require(work.is_relative_to(ROOT / 'out') and work != ROOT / 'out', 'output must be a task-owned directory under out/')
-    output = work
+    require(not output.is_relative_to(sdk), 'choose an output directory outside the SDK')
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=output, prefix='run-'))
     evidence = work / 'evidence.json'
     copied_sdk = work / 'sdk'
     shutil.copytree(sdk, copied_sdk, symlinks=True)
     source = work / 'project'
-    shutil.copytree(ROOT / 'examples/scripted-game', source, ignore=shutil.ignore_patterns('out', 'CMakeUserPresets.json'))
+    if args.checkpoint:
+        prepare_checkpoint(source, args.checkpoint, args.saved_graph)
+    else:
+        copy_sample(source)
     sources = {str(path.relative_to(source)): digest(path) for path in sorted(source.rglob('*')) if path.is_file()}
     cache = {'CMAKE_BUILD_TYPE': manifest['build_type'], 'CMAKE_CXX_COMPILER': str(compiler), 'CMAKE_MAKE_PROGRAM': str(ninja),
              'CMAKE_PREFIX_PATH': str(copied_sdk), 'CMAKE_EXPORT_COMPILE_COMMANDS': 'ON', 'SCRIPTED_GAME_QUALIFICATION': 'ON'}
+    if args.checkpoint:
+        threshold = CHECKPOINTS[args.checkpoint]
+        cache['SCRIPTED_GAME_DOOR_CHECKPOINT'] = str(threshold)
     for setting, field in [('SAMPLES', 'samples'), ('WARMUP', 'warmup_samples'), ('ACTIVE', 'active_encounters'),
                            ('INACTIVE', 'inactive_encounters'), ('HEAP', 'heap_limit_bytes'), ('SAFEPOINTS', 'safepoints')]:
         cache['SCRIPTED_GAME_' + setting] = str(workload[field])
@@ -758,12 +833,15 @@ def qualify(args):
                'testPresets': [{'name': 'qualification', 'configurePreset': 'qualification', 'output': {'outputOnFailure': True}}]}
     (source / 'CMakeUserPresets.json').write_text(json.dumps(presets, indent=2) + '\n')
     for kind in ('configure', 'build', 'test'):
-        run([cmake, '--list-presets=' + kind], source, 'presets-' + kind)
+        listed, _ = run([cmake, '--list-presets=' + kind], source, 'presets-' + kind)
+        require('"qualification"' in listed, f'missing {kind} preset for qualification')
     _, configure_ns = run([cmake, '--preset', 'qualification'], source, 'configure')
     _, build_ns = run([cmake, '--build', '--preset', 'qualification', '--parallel', '2'], source, 'build')
     tests_text, _ = run([tools / 'venv/bin/ctest', '--preset', 'qualification', '--show-only=json-v1'], source, 'test-inventory')
     tests = [item['name'] for item in parse(tests_text)['tests']]
-    require(tests == TESTS, 'acceptance test inventory changed')
+    expected_tests = (['scripted_game_static', 'scripted_game_door_replay', 'scripted_game_release_semantics']
+                      if args.checkpoint else TESTS)
+    require(tests == expected_tests, 'acceptance test inventory changed')
     run([tools / 'venv/bin/ctest', '--preset', 'qualification', '--no-tests=error'], source, 'test')
     build = source / 'out/build'
     commands = document(build / 'compile_commands.json')
@@ -775,7 +853,17 @@ def qualify(args):
               'sdk_manifest_sha256': digest(manifest_path), 'sdk': manifest, 'sources': sources,
               'build': {'configure_ns': configure_ns, 'build_ns': build_ns, 'exception_free': True, 'compile_commands_sha256': digest(build / 'compile_commands.json')}, 'correctness_only': args.verify_only, 'format_tidy_checked': args.check,
               'acceptance': {'tests': tests, 'test_log_sha256': digest(source / 'test.log')}}
-    if not args.verify_only:
+    if args.checkpoint:
+        package = cook_pointer(build / 'encounter')
+        observer = build / 'benchmarks/scripted_game_qualification'
+        provider = replay(observer, build / 'encounter' / package / 'behavior.lupack', threshold, work, 'checkpoint')
+        require(provider['passed'] and provider['instances']['passed'], 'checkpoint failed the door fixture')
+        expected = OPENED_AT_REQUESTED if threshold == REQUESTED_THRESHOLD else OPENED_AT_ACCEPTED
+        require(why_answers(provider)['journey'] == (expected, expected), 'unexpected opening tick')
+        report['scope'] = 'scripted-game-door-checkpoint'
+        report['checkpoint'] = {'name': args.checkpoint, 'threshold': threshold, 'package': package, 'replay': provider}
+        report['release'] = release(work, source, cmake, build, manifest, package, threshold)
+    elif not args.verify_only:
         target = {'os': manifest['target_os'], 'arch': manifest['target_arch'], 'pointer_bits': 64}
         timing_text, _ = run([build / 'benchmarks/scripted_game_qualification', '--measure'], work, 'timing')
         counting_text, _ = run([build / 'benchmarks/scripted_game_allocations', '--measure'], work, 'counting')
@@ -797,21 +885,39 @@ def qualify(args):
         apply_door_edit(source, report['door'], cmake, build)
         report['play'] = play_journey(work, source, cmake, build, report['door'],
                                       build / 'benchmarks/scripted_game_qualification')
-        report['release'] = release(work, source, cmake, build, manifest, report['door'], report['play'])
+        report['release'] = release(work, source, cmake, build, manifest, report['door']['repaired']['key'],
+                                    REQUESTED_THRESHOLD, report['play'])
         report['iteration'] = iteration(work, source, copied_sdk, python, build / 'benchmarks/scripted_game_qualification')
     atomic(evidence, json.dumps(report, sort_keys=True, indent=2) + '\n')
     atomic(output / 'current.json', json.dumps({'version': 1, 'run': work.name, 'evidence_sha256': digest(evidence)}) + '\n')
-    print('S7 reference qualification PASS: ' + str(evidence))
+    if args.checkpoint:
+        opened = why_answers(provider)['journey'][0]
+        print(f'Checkpoint {args.checkpoint} PASS: opened at tick {opened["tick"]} '
+              f'after {opened["interactions"]} fresh presses. Package {package}')
+        print(f'Extracted Release evidence: {evidence}')
+    else:
+        print('S7 reference qualification PASS: ' + str(evidence))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--sdk', type=Path)
+    parser.add_argument('--checkpoint', choices=CHECKPOINTS, help='Build and replay one scripted-game door checkpoint')
+    parser.add_argument('--prepare-only', action='store_true', help='Write just the editable checkpoint to a new --output')
+    parser.add_argument('--saved-graph', type=Path, help='Use this saved encounter.json with the stock checkpoint project')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--profile', type=Path, default=ROOT / 'config/behavior_qualification.json')
     parser.add_argument('--verify-only', action='store_true')
     parser.add_argument('--check', action='store_true', help='Check sample formatting and every consumer translation unit with pinned tidy')
     args = parser.parse_args()
+    if args.prepare_only and (not args.checkpoint or args.saved_graph or args.sdk or args.check):
+        parser.error('--prepare-only takes --checkpoint and --output only')
+    if not args.prepare_only and not args.sdk:
+        parser.error('--sdk is required to run acceptance')
+    if args.saved_graph and not args.checkpoint:
+        parser.error('--saved-graph requires --checkpoint')
+    if args.checkpoint and args.verify_only:
+        parser.error('checkpoint acceptance requires an extracted Release run')
     try:
         qualify(args)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, ToolingError) as error:

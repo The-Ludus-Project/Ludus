@@ -1,6 +1,8 @@
 // Editor icon system: the shipped Lucide files parse, draw in the palette, and rasterise into one bounded cache.
 
+#include "design_tokens.h"
 #include "internal/editor_icons.h"
+#include "internal/theme_colour.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -155,6 +157,21 @@ TEST_CASE("An accent icon draws in the palette accent and greys out when disable
     CHECK(FindOpaqueColour(GetEditorIcon(EditorIcon::Play).pixmap(size, QIcon::Normal).toImage()) ==
           palette.color(QPalette::Active, QPalette::ButtonText));
     CHECK(GetEditorIconCacheCount() == 3);
+}
+
+TEST_CASE("A tinted icon draws in its theme colour and greys out when disabled", "[editor][icons]")
+{
+    ClearEditorIconCache();
+    const QSize size(EDITOR_ICON_SIZE, EDITOR_ICON_SIZE);
+    const QIcon danger = GetEditorTintedIcon(EditorIcon::Stop, design::ThemeColour::StatusDanger);
+    const QIcon warning = GetEditorTintedIcon(EditorIcon::Stop, design::ThemeColour::StatusWarning);
+    const QColor dangerColour = GetThemeQColour(design::ThemeColour::StatusDanger);
+    CHECK(FindOpaqueColour(danger.pixmap(size, QIcon::Normal).toImage()) == dangerColour);
+    CHECK(FindOpaqueColour(danger.pixmap(size, QIcon::Selected).toImage()) == dangerColour);
+    CHECK(FindOpaqueColour(danger.pixmap(size, QIcon::Disabled).toImage()) ==
+          QApplication::palette().color(QPalette::Disabled, QPalette::ButtonText));
+    CHECK(FindOpaqueColour(warning.pixmap(size, QIcon::Normal).toImage()) ==
+          GetThemeQColour(design::ThemeColour::StatusWarning));
 }
 
 TEST_CASE("Editor icon cache stays bounded", "[editor][icons]")

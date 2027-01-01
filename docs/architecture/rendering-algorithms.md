@@ -68,7 +68,7 @@ requires a different implementation for each boundary representation.
 | --- | --- |
 | [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
-| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and conservative skipping of empty raster work in direct execution | Per-operation obligations and effect checks across nested and merged work |
+| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-authoring.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
 | [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
 
 A project can implement operations over data it can already read. A new
@@ -503,6 +503,12 @@ of the RT1 reference captures. On Linux with llvmpipe, use the CI setting
 Set `ShouldMeasurePreparation` to record snapshot and receiver times.
 Camera zero also requests CPU submission timing from preparation for
 encoding through the single-call `Render` submission, excluding readback.
+The installed consumer checks six captures per edit across execution modes
+and pruning settings. It emits a single camera sample from the direct
+capture with pruning enabled, after the unpruned control. Each host emits
+27 samples per replay. The original measurements below predate this
+additional execution-mode comparison.
+
 Each `camera,` line gives method, edit, inputs, retained count, snapshot
 and traversal nanoseconds summed across passes, CPU submission nanoseconds,
 whole-submission GPU nanoseconds (−1 if unavailable), peak RHI logical

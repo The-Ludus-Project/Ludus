@@ -335,6 +335,7 @@ int main()
 /CMakeUserPresets.json
 /.vscode/settings.json
 /.ludus/
+/.ludus-trash/
 # Scene writers recreate this lock. Keep the scene catalog and required objects available to a fresh checkout.
 /assets/.scene-writer.lock
 # macOS Finder metadata.

@@ -207,6 +207,7 @@ struct RenderGraphPackage::State final
     bool CanHaveForwardSurfaceCharts = false;
     bool CanHaveDeferredProbeGBuffer = false;
     bool CanHaveDeferredSurfaceChartGBuffer = false;
+    bool HasAtmosphereLighting = false;
     bool CanHaveClusteredForward = false;
     bool CanHaveDirectionalNearCascades = false;
     bool CanRefinePointShadowFaces = false;
@@ -418,13 +419,15 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
         {
             return RenderGraphPackageStatus::Malformed;
         }
-        const bool isProgramCompute = role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST;
+        const bool isProgramCompute =
+            role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST && role < format::ATMOSPHERE_LIGHTING_STAGE_ROLE;
         if (isProgramCompute == true && CanHaveProgramCompute == false)
         {
             return RenderGraphPackageStatus::Malformed;
         }
         const bool isDeferredRole =
-            role >= format::DEFERRED_STAGE_ROLE_FIRST && role <= format::DEFERRED_OPAQUE_GBUFFER_STAGE_ROLE;
+            (role >= format::DEFERRED_STAGE_ROLE_FIRST && role <= format::DEFERRED_OPAQUE_GBUFFER_STAGE_ROLE) ||
+            role == format::ATMOSPHERE_LIGHTING_STAGE_ROLE;
         const bool isSpecializedForward =
             role >= format::FORWARD_SURFACE_CHART_STAGE_ROLE && role <= format::FORWARD_REALTIME_STAGE_ROLE;
         if (isSpecializedForward == true && CanHaveForwardSurfaceCharts == false)
@@ -700,6 +703,11 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeStages(ByteReader& ino
     for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
     {
         const bool hasClusteredTarget = Stages[format::CLUSTERED_FORWARD_FRAGMENT_ROLE][target].IsPresent;
+        if (Stages[format::ATMOSPHERE_LIGHTING_STAGE_ROLE][target].IsPresent !=
+            (HasAtmosphereLighting == true && Stages[format::DEFERRED_STAGE_ROLE_FIRST][target].IsPresent == true))
+        {
+            return RenderGraphPackageStatus::Malformed;
+        }
         // The probe G-buffer accompanies every deferred target of a package that connects Baked Lighting.
         if (Stages[format::DEFERRED_PROBE_GBUFFER_STAGE_ROLE][target].IsPresent !=
             (hasDeferredProbe == true && Stages[format::DEFERRED_STAGE_ROLE_FIRST][target].IsPresent == true))
@@ -1002,7 +1010,7 @@ RenderGraphPackageStatus RenderGraphPackage::State::AppendSceneResourceBindings(
 RenderGraphPackageStatus RenderGraphPackage::State::DecodeExternalInputs(ByteReader& inoutReader) noexcept
 {
     const uint32 count = inoutReader.ReadWord();
-    if (inoutReader.IsOk() == false || count == 0)
+    if (inoutReader.IsOk() == false || (count == 0 && HasAtmosphereLighting == false))
     {
         return RenderGraphPackageStatus::Malformed;
     }
@@ -1078,6 +1086,10 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeExternalInputs(ByteRea
         const uint32 slots = format::GetExternalInputCount(pass);
         KernelExternalInputCount = slots > KernelExternalInputCount ? slots : KernelExternalInputCount;
     }
+    if (count == 0)
+    {
+        return RenderGraphPackageStatus::Ready;
+    }
     // Only the scene compute kernel with persistent buffers has the slots, and a layout exists for each target it has.
     bool hasKernel = false;
     for (usize target = 0; target < format::SHADER_TARGET_COUNT; ++target)
@@ -1096,7 +1108,7 @@ RenderGraphPackageStatus RenderGraphPackage::State::DecodeExternalInputs(ByteRea
             }
         }
     }
-    // The cooker writes this version only for a graph whose passes read an external input.
+    // A nonempty table needs at least one external input reader.
     return hasKernel == false || KernelExternalInputCount == 0 ? RenderGraphPackageStatus::Malformed
                                                                : RenderGraphPackageStatus::Ready;
 }
@@ -1313,8 +1325,9 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     const uint32 magic = reader.ReadWord();
     const uint32 version = reader.ReadWord();
     if (magic != expectedMagic ||
-        (version != format::EXTERNAL_INPUT_PACKAGE_VERSION && version != format::TERRAIN_LAYER_PACKAGE_VERSION &&
-         version != format::SCENE_DOMAIN_PACKAGE_VERSION && version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
+        (version != format::ATMOSPHERE_LIGHTING_PACKAGE_VERSION && version != format::EXTERNAL_INPUT_PACKAGE_VERSION &&
+         version != format::TERRAIN_LAYER_PACKAGE_VERSION && version != format::SCENE_DOMAIN_PACKAGE_VERSION &&
+         version != format::SPATIAL_ANTIALIASING_PACKAGE_VERSION &&
          version != format::POINT_SHADOW_FACE_PACKAGE_VERSION && version != format::DRAW_SELECTION_PACKAGE_VERSION &&
          version != format::COLOR_ENCODING_PACKAGE_VERSION && version != format::PROGRAM_NAME_PACKAGE_VERSION &&
          version != format::PROGRAM_COMPUTE_PACKAGE_VERSION && version != format::NAMED_UNIFORM_PACKAGE_VERSION &&
@@ -1364,6 +1377,7 @@ RenderGraphPackageStatus RenderGraphPackage::decode(BorrowedView<const uint8> by
     candidate->HasForwardStages = version >= format::FORWARD_PACKAGE_VERSION;
     candidate->CanHaveForwardSurfaceCharts = version >= format::FORWARD_SURFACE_CHART_PACKAGE_VERSION;
     candidate->CanHaveDeferredProbeGBuffer = version >= format::DEFERRED_PROBE_GBUFFER_PACKAGE_VERSION;
+    candidate->HasAtmosphereLighting = version >= format::ATMOSPHERE_LIGHTING_PACKAGE_VERSION;
     candidate->CanHaveDeferredSurfaceChartGBuffer = version >= format::DEFERRED_SURFACE_CHART_GBUFFER_PACKAGE_VERSION;
     // Earlier clustered deferred resolves read emitter records without the bounding-sphere header word.
     candidate->CanHaveClusteredDeferred = version >= format::RASTER_MESH_LIGHT_BOUND_PACKAGE_VERSION;
@@ -2129,7 +2143,7 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
     result.ProgramComputeMask = state.ProgramComputeMask;
     for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
     {
-        if (role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST)
+        if (role >= format::RAY_PROGRAM_COMPUTE_STAGE_ROLE_FIRST && role < format::ATMOSPHERE_LIGHTING_STAGE_ROLE)
         {
             // A per-program kernel replaces only the artifact of RayCompute or RecordReadCompute.
             rhi::ShaderDescription& artifact =
@@ -2166,9 +2180,10 @@ RenderGraphPrograms RenderGraphPackage::GetPrograms(const rhi::RasterShaderDescr
         }
         const bool isRecordReader = role == format::RECORD_READ_COMPUTE_STAGE_ROLE;
         rhi::RasterShaderDescription& description =
-            isRecordReader == true                      ? result.RecordReadCompute
-            : role >= format::DEFERRED_STAGE_ROLE_FIRST ? *deferredMembers[role - format::DEFERRED_STAGE_ROLE_FIRST]
-            : role == format::FORWARD_DEPTH_STAGE_ROLE  ? result.ForwardDepth
+            role == format::ATMOSPHERE_LIGHTING_STAGE_ROLE ? result.DeferredAtmosphereLightingFragment
+            : isRecordReader == true                       ? result.RecordReadCompute
+            : role >= format::DEFERRED_STAGE_ROLE_FIRST    ? *deferredMembers[role - format::DEFERRED_STAGE_ROLE_FIRST]
+            : role == format::FORWARD_DEPTH_STAGE_ROLE     ? result.ForwardDepth
             : role == format::CLUSTERED_FORWARD_FRAGMENT_ROLE ? result.ForwardFragment
             : role == format::NATIVE_RAY_STAGE_ROLE           ? result.NativeRayStages
             : role >= format::FORWARD_STAGE_ROLE_FIRST        ? *forwardMembers[role - format::FORWARD_STAGE_ROLE_FIRST]

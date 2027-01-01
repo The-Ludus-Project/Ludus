@@ -37,6 +37,16 @@
       "unit": ""
     },
     {
+      "id": "hairReroll",
+      "label": "Hair reroll",
+      "type": "integer",
+      "default": 0,
+      "help": "Number of the last hair reroll. The next reroll draws from it and from the entity, so repeating it gives the same hair.",
+      "unit": "",
+      "min": 0,
+      "max": 2147483647
+    },
+    {
       "id": "scalpStyle",
       "label": "Hair style",
       "type": "string",

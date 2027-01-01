@@ -72,6 +72,7 @@ bool PrepareCameraView(const RenderScene& scene,
     }
     outView.Atmosphere = scene.GetAtmosphereForView();
     outView.Rain = scene.Rain;
+    outView.FoliageWind = scene.FoliageWind;
     return true;
 }
 

@@ -39,6 +39,7 @@
 #include <ludus/graphics/rhi/spatial_upscale.h>
 
 #include <cmath>
+#include <cstring>
 
 using namespace ludus::foundation;
 using namespace ludus::graphics::renderer::testing;
@@ -612,6 +613,317 @@ TEST_CASE("default clustered deferred matches forward material shading and prese
         REQUIRE(update() == rhi::RasterStatus::Ready);
         render();
         CHECK(fixture.Pixels[GetPixel(WIDTH / 2, HEIGHT / 2) + 2] > 0);
+    }
+}
+
+TEST_CASE("Meshes updated in place draw the same pixels as meshes uploaded whole", "[render-graph][forward-lit][gpu]")
+{
+    GraphGpuFixture fixture;
+    const renderer::RenderGraphPrograms programs =
+        packages::rg2_forward_lit::MakePrograms(shaders::renderer_composite::Vertex(),
+                                                shaders::renderer_composite::Fragment());
+    const auto settle = [&](rhi::RasterStatus status) -> rhi::RasterStatus {
+        constexpr usize POLL_ATTEMPTS = 10000;
+        for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+        {
+            threading::SleepFor(timing::Milliseconds(1));
+            status = fixture.Graph.Poll();
+        }
+        return status;
+    };
+    REQUIRE(settle(fixture.Graph.Initialize(fixture.Device,
+                                            packages::rg2_forward_lit::MakePlan(),
+                                            programs,
+                                            nullptr,
+                                            WIDTH,
+                                            HEIGHT)) == rhi::RasterStatus::Ready);
+    // A wall of tiles over the whole view. An edit raises a tile, which changes its shade, or removes it.
+    constexpr usize COLUMNS = 48;
+    constexpr usize ROWS = 32;
+    constexpr usize CORNERS = 4;
+    constexpr usize TILE_INDICES = 6;
+    Array<math::Vector3> positions;
+    Array<math::Vector3> normals;
+    Array<uint32> indices;
+    REQUIRE(positions.TryResize(COLUMNS * ROWS * CORNERS) == true);
+    REQUIRE(normals.TryResize(positions.GetSize()) == true);
+    REQUIRE(indices.TryResize(COLUMNS * ROWS * TILE_INDICES) == true);
+    const auto writeTile = [&](usize tile, bool isPresent, const math::Vector3& normal) {
+        const usize row = tile / COLUMNS;
+        const float32 left = -1 + 2 * static_cast<float32>(tile % COLUMNS) / COLUMNS;
+        const float32 bottom = -1 + 2 * static_cast<float32>(row) / ROWS;
+        const StaticArray<uint32, TILE_INDICES> corners{{0, 1, 2, 0, 2, 3}};
+        for (usize corner = 0; corner < CORNERS; ++corner)
+        {
+            const float32 x = corner == 1 || corner == 2 ? 2.0F / COLUMNS : 0.0F;
+            const float32 y = corner >= 2 ? 2.0F / ROWS : 0.0F;
+            positions[tile * CORNERS + corner] = {left + x, bottom + y, 0.5F};
+            normals[tile * CORNERS + corner] = normal;
+        }
+        for (usize index = 0; index < TILE_INDICES; ++index)
+        {
+            const uint32 corner = isPresent == true ? corners[index] : 0;
+            indices[tile * TILE_INDICES + index] = static_cast<uint32>(tile * CORNERS) + corner;
+        }
+    };
+    for (usize tile = 0; tile < COLUMNS * ROWS; ++tile)
+    {
+        writeTile(tile, true, {0, 0, 1});
+    }
+    renderer::RenderGraphMesh& mesh = fixture.Meshes[0];
+    mesh.Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+    mesh.Geometry.Normals = normals.GetData();
+    const uint32 materialIndex = 0;
+    mesh.MaterialBindings = {&materialIndex, 1};
+    renderer::SceneShaderMaterial material;
+    renderer::DirectLight light;
+    light.SourceId = 1;
+    light.Color = {1, 1, 1};
+    light.Direction = {0, 0, -1};
+    light.Intensity = 1;
+    renderer::SceneShaderInputs inputs;
+    inputs.Materials = {&material, 1};
+    inputs.Lights = {&light, 1};
+    renderer::RenderGraphMeshContent content;
+    content.Identity = renderer::MakeRenderGraphMeshIdentity();
+    content.Revision = 1;
+    content.BaseRevision = 1;
+    uint64 revision = 0;
+    renderer::RenderGraphReport report;
+    renderer::Renderer compositor;
+    REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                       shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+    renderer::ViewMapping mapping;
+    REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                         {0, 0, WIDTH, HEIGHT},
+                                         WIDTH,
+                                         HEIGHT,
+                                         mapping) == rhi::RasterStatus::Ready);
+    rhi::TextureHandle texture;
+    rhi::TextureAspect aspect;
+    REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+    renderer::Presentation presentation;
+    REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+    const auto draw = [&](const renderer::RenderGraphMeshContent& drawn) {
+        mesh.Content = drawn;
+        ++revision;
+        REQUIRE(settle(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                            {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                            {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                            revision,
+                                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                            report,
+                                            &inputs,
+                                            revision)) == rhi::RasterStatus::Ready);
+        REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+        REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+        REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+        rhi::SubmissionToken completion;
+        REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+        const rhi::RasterStatus confirmed = fixture.Graph.ConfirmSubmission(completion);
+        REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
+        REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+    };
+    draw(content);
+    StaticArray<uint8, PIXEL_BYTES> previous = fixture.Pixels;
+    Array<renderer::RenderGraphMeshRange> changedVertices;
+    Array<renderer::RenderGraphMeshRange> changedIndices;
+    constexpr usize EDITS = 8;
+    constexpr usize TILE_STEP = 181;
+    for (usize edit = 0; edit < EDITS; ++edit)
+    {
+        ++content.Revision;
+        const usize tile = (COLUMNS * ROWS / 2 + edit * TILE_STEP) % (COLUMNS * ROWS);
+        writeTile(tile, edit % 2 == 0, {0.8F, 0, 0.6F});
+        REQUIRE(changedVertices.TryAdd(
+        {
+            .First = static_cast<uint32>(tile * CORNERS),
+            .Count = static_cast<uint32>(CORNERS),
+            .Revision = content.Revision,
+        }) == true);
+        REQUIRE(changedIndices.TryAdd(
+        {
+            .First = static_cast<uint32>(tile * TILE_INDICES),
+            .Count = static_cast<uint32>(TILE_INDICES),
+            .Revision = content.Revision,
+        }) == true);
+        content.Vertices = changedVertices.AsView();
+        content.Indices = changedIndices.AsView();
+        draw(content);
+        const StaticArray<uint8, PIXEL_BYTES> updated = fixture.Pixels;
+        CHECK(updated != previous);
+        // Without an identity the same mesh is uploaded whole.
+        draw({});
+        CHECK(updated == fixture.Pixels);
+        previous = updated;
+    }
+    CHECK(fixture.Graph.GetReport().Resources.UpdatedMeshes >= EDITS - 1);
+}
+
+TEST_CASE("Deferred scenes that share materials and G-buffers draw the same pixels as new ones",
+          "[render-graph][clustered-deferred][gpu]")
+{
+    // Each step replaces the scene. A geometry step moves a triangle inside unchanged scene bounds.
+    enum class Step : uint8
+    {
+        Geometry,
+        Bounds, ///< Move the triangle's corner outside the scene bounds, which the light clusters cover.
+        Material,
+        Light,
+    };
+    const StaticArray<Step, 9> steps{{Step::Geometry,
+                                      Step::Geometry,
+                                      Step::Geometry,
+                                      Step::Material,
+                                      Step::Geometry,
+                                      Step::Light,
+                                      Step::Geometry,
+                                      Step::Bounds,
+                                      Step::Geometry}};
+    constexpr usize RUN_COUNT = 2; // With revisions, then without them, which prepares every scene whole.
+    StaticArray<Array<uint8>, RUN_COUNT> pixels{};
+    for (usize run = 0; run < RUN_COUNT; ++run)
+    {
+        const bool hasRevisions = run == 0;
+        GraphGpuFixture fixture;
+        const core::UniquePtr<renderer::RenderGraphPackage> package =
+            LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+        const renderer::RenderGraphPrograms programs =
+            package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        const auto settle = [&fixture](rhi::RasterStatus status) -> rhi::RasterStatus {
+            constexpr usize POLL_ATTEMPTS = 10000;
+            for (usize attempt = 0; attempt < POLL_ATTEMPTS && status == rhi::RasterStatus::Pending; ++attempt)
+            {
+                threading::SleepFor(timing::Milliseconds(1));
+                status = fixture.Graph.Poll();
+            }
+            return status;
+        };
+        REQUIRE(
+            settle(fixture.Graph.Initialize(fixture.Device, package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+        constexpr usize CORNERS = 7;
+        // A wall over the view, and a triangle in front of it whose last corner moves.
+        StaticArray<math::Vector3, CORNERS> positions{{{-1, -1, 0.4F},
+                                                       {1, -1, 0.4F},
+                                                       {1, 1, 0.4F},
+                                                       {-1, 1, 0.4F},
+                                                       {-0.5F, -0.5F, 0.5F},
+                                                       {0.5F, -0.5F, 0.5F},
+                                                       {0, 0.5F, 0.5F}}};
+        const StaticArray<uint32, 9> indices{{0, 1, 2, 0, 2, 3, 4, 5, 6}};
+        StaticArray<math::Vector3, CORNERS> normals{};
+        for (math::Vector3& normal : normals)
+        {
+            normal = {0, 0, 1};
+        }
+        renderer::RenderGraphMesh& mesh = fixture.Meshes[0];
+        mesh.Geometry = {positions.GetData(), positions.GetSize(), indices.GetData(), indices.GetSize()};
+        mesh.Geometry.Normals = normals.GetData();
+        const uint32 materialIndex = 0;
+        mesh.MaterialBindings = {&materialIndex, 1};
+        renderer::SceneShaderMaterial material;
+        renderer::DirectLight light;
+        light.SourceId = 1;
+        light.Color = {1, 1, 1};
+        light.Direction = {-0.6F, 0, -0.8F};
+        light.Intensity = 1;
+        light.ShouldCastRasterShadows = true;
+        renderer::SceneShaderInputs inputs;
+        inputs.Materials = {&material, 1};
+        inputs.Lights = {&light, 1};
+        inputs.Environment = {0.02F, 0.03F, 0.01F};
+        renderer::Renderer compositor;
+        REQUIRE(compositor.Initialize(fixture.Device, programs.ColorVertex, programs.ColorFragment) ==
+                rhi::RasterStatus::Ready);
+        REQUIRE(compositor.InitializeViews(shaders::renderer_composite::Vertex(),
+                                           shaders::renderer_composite::Fragment()) == rhi::RasterStatus::Ready);
+        renderer::ViewMapping mapping;
+        REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                             {0, 0, WIDTH, HEIGHT},
+                                             WIDTH,
+                                             HEIGHT,
+                                             mapping) == rhi::RasterStatus::Ready);
+        rhi::TextureHandle texture;
+        rhi::TextureAspect aspect;
+        REQUIRE(fixture.Graph.GetExportAllocation(0, texture, aspect) == rhi::RasterStatus::Ready);
+        renderer::Presentation presentation;
+        REQUIRE(compositor.PreparePresentation(texture, mapping, presentation) == rhi::RasterStatus::Ready);
+        renderer::RenderGraphSceneRevisions revisions{1, 1, 1, 1, 1};
+        renderer::RenderGraphReport report;
+        uint64 sceneRevision = 0;
+        for (const Step step : steps)
+        {
+            if (step == Step::Material)
+            {
+                material.BaseColor = {0.2F, 0.6F, 0.8F};
+                ++revisions.Materials;
+            }
+            else if (step == Step::Light)
+            {
+                light.Color = {1, 0.5F, 0.25F};
+                ++revisions.Lights;
+            }
+            else
+            {
+                positions[CORNERS - 1].X += 0.1F;
+                positions[CORNERS - 1].Z += step == Step::Bounds ? 0.2F : 0.0F;
+                ++revisions.Geometry;
+            }
+            ++sceneRevision;
+            REQUIRE(settle(fixture.Graph.Update({fixture.Meshes.GetData(), fixture.Meshes.GetSize()},
+                                                {fixture.Items.GetData(), fixture.Items.GetSize()},
+                                                {fixture.Cameras.GetData(), fixture.Cameras.GetSize()},
+                                                sceneRevision,
+                                                renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                                report,
+                                                &inputs,
+                                                sceneRevision,
+                                                hasRevisions == true ? revisions
+                                                                     : renderer::RenderGraphSceneRevisions{})) ==
+                    rhi::RasterStatus::Ready);
+            CHECK(fixture.Graph.GetAllocationReport().DeferredAllocations == 3);
+            REQUIRE(rhi::BeginFrame(fixture.Device, fixture.Surface) == rhi::DeviceStatus::Ready);
+            REQUIRE(fixture.Graph.Encode(fixture.Surface) == rhi::RasterStatus::Ready);
+            REQUIRE(compositor.DrawPresentation(presentation) == rhi::RasterStatus::Ready);
+            rhi::SubmissionToken completion;
+            REQUIRE(rhi::EndFrame(fixture.Device, completion) == rhi::RasterStatus::Ready);
+            const rhi::RasterStatus confirmed = fixture.Graph.ConfirmSubmission(completion);
+            REQUIRE((confirmed == rhi::RasterStatus::Ready || confirmed == rhi::RasterStatus::Pending));
+            REQUIRE(rhi::backend::ReadHeadlessPixels(MakeSpan(fixture.Pixels)) == true);
+            for (const uint8 value : fixture.Pixels)
+            {
+                REQUIRE(pixels[run].TryAdd(value) == true);
+            }
+        }
+        const renderer::RenderGraphSceneResourceReport resources = fixture.Graph.GetReport().Resources;
+        const uint64 reusedTargets = fixture.Graph.GetAllocationReport().ReusedDeferredTargets;
+        if (hasRevisions == true)
+        {
+            // The first scene, the changed material, light and bounds each need a new one.
+            constexpr usize CREATED = 4;
+            CHECK(resources.CreatedMaterials == CREATED);
+            CHECK(resources.ReusedMaterials == steps.GetSize() - CREATED);
+            // Only the changed material asks for new G-buffers.
+            CHECK(reusedTargets == steps.GetSize() - 2);
+        }
+        else
+        {
+            CHECK(resources.CreatedMaterials == steps.GetSize());
+            CHECK(resources.ReusedMaterials == 0);
+            CHECK(reusedTargets == 0);
+        }
+    }
+    CHECK(pixels[0] == pixels[1]);
+    // Every step shows, so an image that a later scene failed to replace would differ.
+    for (usize step = 1; step < steps.GetSize(); ++step)
+    {
+        CAPTURE(step);
+        CHECK(std::memcmp(pixels[0].GetData() + step * PIXEL_BYTES,
+                          pixels[0].GetData() + (step - 1) * PIXEL_BYTES,
+                          PIXEL_BYTES) != 0);
     }
 }
 
@@ -2541,6 +2853,275 @@ void DrawDeferredShadowScenes(const PackageLocation& location, Array<uint64>& in
             }
         }
         CHECK(maximumDifference <= MAX_CHANNEL_DIFFERENCE);
+    }
+    SECTION("curved and angular casters keep their lit faces clear and their contact shadows attached")
+    {
+        // A World Sphere on a 12 m floor under a Sun 40 degrees up. Its map texels are about 1.6 x 1.1 cm, so one
+        // comparison spans two or more of the sphere's facets. Extending one facet's plane past the edge it shares
+        // with the next puts it in front of the convex surface, which then shadowed itself in specks. Check every pixel
+        // of the sphere, a cube and a thin tile against triangle intersections: lit faces match an unshadowed control
+        // and the floor stays dark up to the object that rests on it.
+        materials[1].Emission = {};
+        constexpr usize SEGMENTS = 24;
+        constexpr usize RINGS = 12;
+        constexpr usize CORNERS_PER_QUAD = 6;
+        constexpr usize FLOOR_CORNERS = CORNERS_PER_QUAD;
+        constexpr float32 FLOOR_HALF_EXTENT_METERS = 6;
+        constexpr float32 RADIUS_METERS = .5F;
+        constexpr float32 TILE_THICKNESS_METERS = .06F;
+        Array<math::Vector3> positionsWorld;
+        Array<math::Vector3> normalsWorld;
+        Array<uint32> cornerIndices;
+        // Flat-shaded triangles, wound counterclockwise seen from outside the convex shape around interiorWorld.
+        const auto addTriangle =
+            [&](math::Vector3 first, math::Vector3 second, math::Vector3 third, math::Vector3 interiorWorld) {
+                math::Vector3 normalWorld;
+                if (math::TryNormalize(math::Cross(second - first, third - first), normalWorld) !=
+                    math::MathStatus::Success)
+                {
+                    return;
+                }
+                const bool isInward = math::Dot(normalWorld, first - interiorWorld) < 0;
+                const StaticArray<math::Vector3, VERTEX_COUNT> corners{
+                    {first, isInward == true ? third : second, isInward == true ? second : third}};
+                for (const math::Vector3& corner : corners)
+                {
+                    REQUIRE(cornerIndices.TryAdd(static_cast<uint32>(positionsWorld.GetSize())) == true);
+                    REQUIRE(positionsWorld.TryAdd(corner) == true);
+                    REQUIRE(normalsWorld.TryAdd(isInward == true ? -normalWorld : normalWorld) == true);
+                }
+            };
+        const auto addQuad = [&](const StaticArray<math::Vector3, WALL_VERTEX_COUNT>& corners,
+                                 math::Vector3 interiorWorld) {
+            addTriangle(corners[0], corners[1], corners[2], interiorWorld);
+            addTriangle(corners[0], corners[2], corners[3], interiorWorld);
+        };
+        const auto addBox = [&](float32 heightMeters) {
+            const math::Vector3 interiorWorld{0, 0, heightMeters * 0.5F};
+            constexpr usize AXIS_COUNT = 3;
+            const StaticArray<float32, AXIS_COUNT> halfExtents{{RADIUS_METERS, RADIUS_METERS, heightMeters * 0.5F}};
+            for (usize axis = 0; axis < AXIS_COUNT; ++axis)
+            {
+                for (const float32 side : {-1.0F, 1.0F})
+                {
+                    const auto corner = [&](float32 across, float32 along) {
+                        StaticArray<float32, AXIS_COUNT> offset;
+                        offset[axis] = side * halfExtents[axis];
+                        offset[(axis + 1) % AXIS_COUNT] = across * halfExtents[(axis + 1) % AXIS_COUNT];
+                        offset[(axis + 2) % AXIS_COUNT] = along * halfExtents[(axis + 2) % AXIS_COUNT];
+                        return interiorWorld + math::Vector3{offset[0], offset[1], offset[2]};
+                    };
+                    addQuad({{corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)}}, interiorWorld);
+                }
+            }
+        };
+        const auto addSphere = [&]() {
+            const math::Vector3 centerWorld{0, 0, RADIUS_METERS};
+            const auto corner = [&](usize segment, usize ring) {
+                const float32 azimuth = 2 * math::kPiF * static_cast<float32>(segment) / static_cast<float32>(SEGMENTS);
+                const float32 polar = math::kPiF * static_cast<float32>(ring) / static_cast<float32>(RINGS);
+                return centerWorld + math::Vector3{std::sin(polar) * std::cos(azimuth),
+                                                   std::sin(polar) * std::sin(azimuth),
+                                                   std::cos(polar)} *
+                                         RADIUS_METERS;
+            };
+            for (usize ring = 0; ring < RINGS; ++ring)
+            {
+                for (usize segment = 0; segment < SEGMENTS; ++segment)
+                {
+                    addQuad({{corner(segment, ring),
+                              corner(segment, ring + 1),
+                              corner(segment + 1, ring + 1),
+                              corner(segment + 1, ring)}},
+                            centerWorld);
+                }
+            }
+        };
+        const auto addFloor = [&]() {
+            constexpr float32 EXTENT = FLOOR_HALF_EXTENT_METERS;
+            addQuad({{{-EXTENT, -EXTENT, 0}, {EXTENT, -EXTENT, 0}, {EXTENT, EXTENT, 0}, {-EXTENT, EXTENT, 0}}},
+                    {0, 0, -1});
+        };
+        constexpr float32 NO_HIT = 1000;
+        // Nearest triangle a ray meets beyond startMeters, by Moller and Trumbore's test. The floor is triangle 0
+        // and 1.
+        const auto trace =
+            [&](math::Vector3 originWorld, math::Vector3 directionWorld, float32 startMeters, usize& outCorner) {
+                float32 nearest = NO_HIT;
+                for (usize corner = 0; corner < positionsWorld.GetSize(); corner += VERTEX_COUNT)
+                {
+                    const math::Vector3 edge = positionsWorld[corner + 1] - positionsWorld[corner];
+                    const math::Vector3 otherEdge = positionsWorld[corner + 2] - positionsWorld[corner];
+                    const math::Vector3 perpendicular = math::Cross(directionWorld, otherEdge);
+                    const float32 determinant = math::Dot(edge, perpendicular);
+                    if (determinant == 0)
+                    {
+                        continue;
+                    }
+                    const math::Vector3 offset = originWorld - positionsWorld[corner];
+                    const float32 u = math::Dot(offset, perpendicular) / determinant;
+                    const math::Vector3 lateral = math::Cross(offset, edge);
+                    const float32 v = math::Dot(directionWorld, lateral) / determinant;
+                    const float32 distance = math::Dot(otherEdge, lateral) / determinant;
+                    if (u >= 0 && v >= 0 && u + v <= 1 && distance > startMeters && distance < nearest)
+                    {
+                        nearest = distance;
+                        outCorner = corner;
+                    }
+                }
+                return nearest;
+            };
+        // Only the red light casts. Its otherwise identical green control shows the unoccluded contribution.
+        const math::Vector3 lightWorld{-.32374F, .69427F, -.64279F};
+        StaticArray<renderer::DirectLight, 2> lights;
+        lights[0].SourceId = 1;
+        lights[0].Kind = renderer::LightKind::Directional;
+        lights[0].Color = {1, 0, 0};
+        lights[0].Intensity = 3;
+        lights[0].Direction = lightWorld;
+        lights[1] = lights[0];
+        lights[1].SourceId = 2;
+        lights[1].Color = {0, 1, 0};
+        lights[1].ShouldCastRasterShadows = false;
+        inputs.Lights = {lights.GetData(), lights.GetSize()};
+        const StaticArray<uint32, 1> floorMaterial{{0}};
+        meshes[0].MaterialBindings = {floorMaterial.GetData(), floorMaterial.GetSize()};
+        enum class Shape : uint8
+        {
+            Sphere,
+            Cube,
+            Tile
+        };
+        for (const Shape shape : {Shape::Sphere, Shape::Cube, Shape::Tile})
+        {
+            positionsWorld.Clear();
+            normalsWorld.Clear();
+            cornerIndices.Clear();
+            addFloor();
+            if (shape == Shape::Sphere)
+            {
+                addSphere();
+            }
+            else
+            {
+                addBox(shape == Shape::Cube ? 2 * RADIUS_METERS : TILE_THICKNESS_METERS);
+            }
+            meshes[0].Geometry = {positionsWorld.GetData(),
+                                  positionsWorld.GetSize(),
+                                  cornerIndices.GetData(),
+                                  cornerIndices.GetSize()};
+            meshes[0].Geometry.Normals = normalsWorld.GetData();
+            // Toward the lit side, toward the terminator the specks filled, and from above the cast shadow.
+            const StaticArray<math::Vector3, 3> eyesWorld{{{0, -4, 1.4F}, {-3.2F, -2.2F, 1.2F}, {-1.4F, 2.6F, 3}}};
+            for (const math::Vector3& eyeWorld : eyesWorld)
+            {
+                renderer::ViewMapping viewMapping;
+                REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                                     {0, 0, WIDTH, HEIGHT},
+                                                     WIDTH,
+                                                     HEIGHT,
+                                                     viewMapping) == rhi::RasterStatus::Ready);
+                constexpr float32 FIELD_OF_VIEW_RADIANS = .3F;
+                const math::Vector3 targetWorld{0, 0, shape == Shape::Tile ? 0 : RADIUS_METERS * 0.5F};
+                renderer::ProjectionDescription projection;
+                projection.Kind = renderer::ProjectionKind::Perspective;
+                REQUIRE(math::TryLookAt(eyeWorld, targetWorld, {0, 0, 1}, projection.WorldToView) ==
+                        math::MathStatus::Success);
+                projection.VerticalFovRadians = FIELD_OF_VIEW_RADIANS;
+                projection.Near = EDITOR_NEAR_PLANE_METERS;
+                projection.Far = EDITOR_FAR_PLANE_METERS;
+                REQUIRE(renderer::BuildViewDescription(projection, viewMapping, fixture.Cameras[0]) ==
+                        rhi::RasterStatus::Ready);
+                fixture.Cameras[0].CameraPosition = eyeWorld;
+                math::Vector3 forwardWorld;
+                math::Vector3 rightWorld;
+                REQUIRE(math::TryNormalize(targetWorld - eyeWorld, forwardWorld) == math::MathStatus::Success);
+                REQUIRE(math::TryNormalize(math::Cross(forwardWorld, {0, 0, 1}), rightWorld) ==
+                        math::MathStatus::Success);
+                const math::Vector3 upWorld = math::Cross(rightWorld, forwardWorld);
+                REQUIRE(update(1) == rhi::RasterStatus::Ready);
+                render();
+                REQUIRE(fixture.Graph.GetReport().Resources.DirectionalShadowLights == 1);
+                uint32 litPixels = 0;
+                uint32 falselyDark = 0;
+                uint32 shadowedPixels = 0;
+                uint32 falselyLit = 0;
+                for (uint32 y = 0; y < HEIGHT; ++y)
+                {
+                    for (uint32 x = 0; x < WIDTH; ++x)
+                    {
+                        const float32 halfHeight = std::tan(FIELD_OF_VIEW_RADIANS * 0.5F);
+                        const float32 across = ((static_cast<float32>(x) + 0.5F) / WIDTH * 2 - 1) * halfHeight *
+                                               (static_cast<float32>(WIDTH) / HEIGHT);
+                        const float32 above = (1 - (static_cast<float32>(y) + 0.5F) / HEIGHT * 2) * halfHeight;
+                        const math::Vector3 rayWorld = forwardWorld + rightWorld * across + upWorld * above;
+                        usize corner = 0;
+                        const float32 distance = trace(eyeWorld, rayWorld, 0, corner);
+                        if (distance == NO_HIT)
+                        {
+                            continue;
+                        }
+                        const math::Vector3 hitWorld = eyeWorld + rayWorld * distance;
+                        const usize pixel = GetPixel(x, y);
+                        const int32 shadowed = fixture.Pixels[pixel];
+                        const int32 control = fixture.Pixels[pixel + 1];
+                        constexpr int32 MINIMUM_CONTROL = 24;
+                        constexpr int32 CHANNEL_TOLERANCE = 3;
+                        if (control < MINIMUM_CONTROL)
+                        {
+                            continue;
+                        }
+                        if (corner >= FLOOR_CORNERS)
+                        {
+                            // Every shape is convex, so a face turned to the light receives it.
+                            ++litPixels;
+                            falselyDark += shadowed < control - CHANNEL_TOLERANCE ? 1U : 0U;
+                            continue;
+                        }
+                        // Leave out the filtered shadow edge: a floor pixel counts when its neighbourhood of about two
+                        // map texels, stretched along the floor, has one visibility.
+                        constexpr float32 EDGE_METERS = .05F;
+                        constexpr float32 START_METERS = .0001F;
+                        uint32 blockedProbes = 0;
+                        constexpr uint32 PROBES_PER_SIDE = 3;
+                        for (uint32 probe = 0; probe < PROBES_PER_SIDE * PROBES_PER_SIDE; ++probe)
+                        {
+                            const math::Vector3 probeWorld =
+                                hitWorld + math::Vector3{static_cast<float32>(probe % PROBES_PER_SIDE) - 1,
+                                                         static_cast<float32>(probe / PROBES_PER_SIDE) - 1,
+                                                         0} *
+                                               EDGE_METERS;
+                            usize blocker = 0;
+                            blockedProbes += trace(probeWorld, -lightWorld, START_METERS, blocker) < NO_HIT ? 1U : 0U;
+                        }
+                        if (blockedProbes == PROBES_PER_SIDE * PROBES_PER_SIDE)
+                        {
+                            ++shadowedPixels;
+                            falselyLit += shadowed > CHANNEL_TOLERANCE ? 1U : 0U;
+                        }
+                        else if (blockedProbes == 0)
+                        {
+                            ++litPixels;
+                            falselyDark += shadowed < control - CHANNEL_TOLERANCE ? 1U : 0U;
+                        }
+                    }
+                }
+                CAPTURE(static_cast<uint32>(shape),
+                        eyeWorld.X,
+                        eyeWorld.Y,
+                        litPixels,
+                        shadowedPixels,
+                        falselyDark,
+                        falselyLit);
+                CHECK(litPixels > 0);
+                // A receiver beside the terminator can lie on a facet that none of its four texels stores. One such
+                // pixel appeared in 99 views with the light turned a few degrees; extending only the casters' planes
+                // darkened up to 47.
+                constexpr uint32 MAXIMUM_FALSELY_DARK_PIXELS = 2;
+                CHECK(falselyDark <= MAXIMUM_FALSELY_DARK_PIXELS);
+                CHECK(falselyLit == 0);
+            }
+        }
     }
     SECTION("far perspective camera keeps steep receivers free of self-shadowing")
     {

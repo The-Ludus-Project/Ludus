@@ -319,10 +319,11 @@ TEST_CASE("recorded groups resolve Perfetto counters across repeated names and r
         QJsonObject{{QStringLiteral("scope_identity"), 1}, {QStringLiteral("operations"), QJsonArray{west}}},
         QJsonObject{{QStringLiteral("scope_identity"), 2}, {QStringLiteral("operations"), QJsonArray{east}}}};
     const QJsonObject plan{{QStringLiteral("runtime_sha256"), runtime}, {QStringLiteral("gpu_scopes"), scopes}};
+    // MSVC copies an array that is the only element of another. QJsonValue keeps the nesting.
     const QJsonObject frame{{QStringLiteral("deviceSession"), 3},
                             {QStringLiteral("frameId"), 7},
                             {QStringLiteral("runtime_sha256"), runtime},
-                            {QStringLiteral("mergedScopes"), QJsonArray{QJsonArray{1, 2}}}};
+                            {QStringLiteral("mergedScopes"), QJsonArray{QJsonValue(QJsonArray{1, 2})}}};
     trace.insert(QStringLiteral("ludusGpuGraphFrames"), QJsonArray{frame});
     trace.insert(QStringLiteral("ludusGpuGraphPlans"), QJsonObject{{runtime, plan}});
     const QList<RecordedFrame> frames = ReadRecordedFrames(trace);

@@ -75,6 +75,7 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(fixed_tick)
     add_subdirectory(gameplay_agents)
     add_subdirectory(human_wardrobe)
+    add_subdirectory(retarget)
     # A relocated SDK must also support codecs inside a private gameplay module.
     add_library(ludus_sdk_reflection_module MODULE reflection_module.cpp)
     target_link_libraries(ludus_sdk_reflection_module PRIVATE consumer_reflection)

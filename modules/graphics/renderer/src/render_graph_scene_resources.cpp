@@ -1,8 +1,11 @@
 #include "internal/render_graph_scene_resources.h"
 #include "internal/foliage.h"
+#include "internal/mesh_changes.h"
+#include "internal/mesh_upload.h"
 #include "internal/raster_mesh_light_grid.h"
 #include "internal/raster_mesh_light_shadows.h"
 #include "internal/raster_mesh_lights.h"
+#include "internal/scene_material.h"
 #include "internal/scene_material_validation.h"
 #include <ludus/graphics/renderer/deferred_layout.h>
 
@@ -249,6 +252,8 @@ enum MeshKeyPart : uint8
     MESH_KEY_PART_COUNT,
 };
 constexpr usize NO_RESOURCE = ~usize{0};
+/// Copies kept of one identified mesh: the drawn one, one that the GPU can still read, and one to write.
+constexpr usize IDENTIFIED_MESH_COPIES = 3;
 /// Largest probe irradiance multiplier the renderer's bounded-colour admission accepts.
 constexpr float32 MAX_PROBE_IRRADIANCE_SCALE = 10000;
 // Separate CPU identity-copy budget, covering current/pending/idle assets together.
@@ -290,14 +295,20 @@ bool Append(Array<uint8>& inoutBytes, const T* valuesOrNull, usize count) noexce
     }
     return bytes == 0 || inoutBytes.TryAddRange({reinterpret_cast<const uint8*>(valuesOrNull), bytes}) == true;
 }
+/// Whether the streams agree with the counts. CreateMesh and updateMesh check the values.
+bool IsMeshComplete(const MeshDescription& mesh) noexcept
+{
+    return mesh.VertexCount != 0 && mesh.IndexCount != 0 && mesh.IndexCount % TRIANGLE_CORNER_COUNT == 0 &&
+           mesh.Positions != nullptr && mesh.Indices != nullptr && mesh.Normals != nullptr &&
+           mesh.Tangents.IsValid() == true && mesh.Colors.IsValid() == true &&
+           mesh.MaterialTexcoords1.IsValid() == true &&
+           (mesh.Tangents.IsEmpty() == true || mesh.Tangents.GetSize() == mesh.VertexCount) &&
+           (mesh.Colors.IsEmpty() == true || mesh.Colors.GetSize() == mesh.VertexCount) &&
+           (mesh.MaterialTexcoords1.IsEmpty() == true || mesh.MaterialTexcoords1.GetSize() == mesh.VertexCount);
+}
 bool MakeMeshKey(const MeshDescription& mesh, Array<uint8>& outBytes) noexcept
 {
-    if (mesh.VertexCount == 0 || mesh.IndexCount == 0 || mesh.IndexCount % TRIANGLE_CORNER_COUNT != 0 ||
-        mesh.Normals == nullptr || mesh.Tangents.IsValid() == false || mesh.Colors.IsValid() == false ||
-        mesh.MaterialTexcoords1.IsValid() == false ||
-        (mesh.Tangents.IsEmpty() == false && mesh.Tangents.GetSize() != mesh.VertexCount) ||
-        (mesh.Colors.IsEmpty() == false && mesh.Colors.GetSize() != mesh.VertexCount) ||
-        (mesh.MaterialTexcoords1.IsEmpty() == false && mesh.MaterialTexcoords1.GetSize() != mesh.VertexCount))
+    if (IsMeshComplete(mesh) == false)
     {
         return false;
     }
@@ -411,7 +422,9 @@ struct ForwardSceneResources::State final
     struct MeshEntry final
     {
         Mesh Handle{};
-        Array<uint8> Key;
+        Array<uint8> Key;    ///< Copied content; empty for an identified mesh.
+        uint64 Identity = 0; ///< RenderGraphMeshContent::Identity, or zero.
+        uint64 Revision = 0; ///< Revision of an identified mesh that this copy holds.
         usize Pins = 0;
         bool IsUsed = false;
     };
@@ -453,20 +466,53 @@ struct ForwardSceneResources::State final
             static_cast<void>(rhi::Destroy(Device, entry.Handle));
         }
     }
+    void ReleaseMesh(MeshEntry& inoutEntry) noexcept
+    {
+        IdentityBytes -= inoutEntry.Key.GetSize();
+        static_cast<void>(RendererOrNull->Release(inoutEntry.Handle));
+        inoutEntry = {};
+    }
+    /// Whether a generation still draws a copy of this identified mesh, so that a spare is worth keeping.
+    [[nodiscard]] bool IsIdentityPinned(uint64 identity) const noexcept
+    {
+        for (const MeshEntry& entry : Meshes)
+        {
+            if (identity != 0 && entry.IsUsed == true && entry.Identity == identity && entry.Pins != 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    /// Release copies that no generation pins, except the spares of drawn identified meshes.
     void EvictIdleMeshes() noexcept
     {
         for (MeshEntry& entry : Meshes)
         {
-            if (entry.IsUsed == true && entry.Pins == 0)
+            if (entry.IsUsed == true && entry.Pins == 0 && IsIdentityPinned(entry.Identity) == false)
             {
-                IdentityBytes -= entry.Key.GetSize();
-                static_cast<void>(RendererOrNull->Release(entry.Handle));
-                entry = {};
+                ReleaseMesh(entry);
             }
         }
     }
+    /// Release every spare copy of an identified mesh.
+    /// @return False when there was none.
+    bool ReleaseSpareMeshes() noexcept
+    {
+        bool hasReleased = false;
+        for (MeshEntry& entry : Meshes)
+        {
+            if (entry.IsUsed == true && entry.Pins == 0 && entry.Identity != 0)
+            {
+                ReleaseMesh(entry);
+                hasReleased = true;
+            }
+        }
+        return hasReleased;
+    }
     void EvictIdle() noexcept
     {
+        static_cast<void>(ReleaseSpareMeshes());
         EvictIdleMeshes();
         for (TextureEntry& entry : Textures)
         {
@@ -478,6 +524,174 @@ struct ForwardSceneResources::State final
             }
         }
     }
+    /// Index of an unused mesh entry, after releasing idle ones when none is left, or NO_RESOURCE.
+    usize FindFreeMeshEntry() noexcept
+    {
+        for (usize attempt = 0; attempt < 2; ++attempt)
+        {
+            for (usize index = 0; index < Meshes.GetSize(); ++index)
+            {
+                if (Meshes[index].IsUsed == false)
+                {
+                    return index;
+                }
+            }
+            EvictIdle();
+        }
+        return NO_RESOURCE;
+    }
+    /// Upload a whole copy of an identified mesh.
+    Status CreateMeshCopy(const RenderGraphMesh& mesh, usize& outIndex) noexcept
+    {
+        const usize index = FindFreeMeshEntry();
+        if (index == NO_RESOURCE)
+        {
+            return Status::CapacityExceeded;
+        }
+        MeshEntry& entry = Meshes[index];
+        const Status status = RendererOrNull->createMesh(mesh.Geometry, Renderer::MeshUse::Changing, entry.Handle);
+        if (IsAccepted(status) == true)
+        {
+            entry.Identity = mesh.Content.Identity;
+            entry.Revision = mesh.Content.Revision;
+            entry.IsUsed = true;
+            ++Report.CreatedMeshes;
+            outIndex = index;
+        }
+        return status;
+    }
+    /// Write the changes since `inoutEntry`'s revision into it.
+    /// @return Ready; InvalidDescription for changes that no copy can take; otherwise another copy must be used, and
+    /// an entry that cannot serve later either has been released.
+    Status UpdateMeshCopy(const RenderGraphMesh& mesh, const math::Aabb3& boundsMesh, MeshEntry& inoutEntry) noexcept
+    {
+        const RenderGraphMeshContent& content = mesh.Content;
+        Array<IndexRange> vertices;
+        Array<IndexRange> indices;
+        if (TryFindChangedRuns(content.Vertices,
+                               inoutEntry.Revision,
+                               mesh.Geometry.VertexCount,
+                               VERTICES_PER_BLOCK,
+                               vertices) == false ||
+            TryFindChangedRuns(content.Indices,
+                               inoutEntry.Revision,
+                               mesh.Geometry.IndexCount,
+                               INDICES_PER_BLOCK,
+                               indices) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        const Status status =
+            RendererOrNull->updateMesh({mesh.Geometry, boundsMesh, vertices.AsView(), indices.AsView()},
+                                       inoutEntry.Handle);
+        if (status == Status::Ready)
+        {
+            inoutEntry.Revision = content.Revision;
+        }
+        else if (status == Status::CapacityExceeded ||
+                 RendererOrNull->GetStatus(inoutEntry.Handle) == Status::InvalidHandle)
+        {
+            ReleaseMesh(inoutEntry);
+        }
+        return status;
+    }
+    /// Release the stalest idle copies until one more fits IDENTIFIED_MESH_COPIES.
+    /// @return False when the cache had no copy of the mesh.
+    bool TrimMeshCopies(uint64 identity) noexcept
+    {
+        bool hasCopy = false;
+        while (true)
+        {
+            usize count = 0;
+            MeshEntry* stalestOrNull = nullptr;
+            for (MeshEntry& entry : Meshes)
+            {
+                if (entry.IsUsed == false || entry.Identity != identity)
+                {
+                    continue;
+                }
+                ++count;
+                if (entry.Pins == 0 && (stalestOrNull == nullptr || entry.Revision < stalestOrNull->Revision))
+                {
+                    stalestOrNull = &entry;
+                }
+            }
+            hasCopy = hasCopy == true || count != 0;
+            if (count < IDENTIFIED_MESH_COPIES || stalestOrNull == nullptr)
+            {
+                return hasCopy;
+            }
+            ReleaseMesh(*stalestOrNull);
+        }
+    }
+    /// Pin a copy of an identified mesh at its current revision: the one that has it, else an idle one brought up to
+    /// date, else a new one.
+    Status AcquireIdentifiedMesh(const RenderGraphMesh& mesh, const math::Aabb3& boundsMesh, usize& outIndex) noexcept
+    {
+        const RenderGraphMeshContent& content = mesh.Content;
+        if (IsMeshComplete(mesh.Geometry) == false || content.BaseRevision > content.Revision ||
+            content.Vertices.IsValid() == false || content.Indices.IsValid() == false)
+        {
+            return Status::InvalidDescription;
+        }
+        for (usize index = 0; index < Meshes.GetSize(); ++index)
+        {
+            MeshEntry& entry = Meshes[index];
+            if (entry.IsUsed == false || entry.Identity != content.Identity || entry.Revision != content.Revision)
+            {
+                continue;
+            }
+            const Status status = RendererOrNull->GetStatus(entry.Handle);
+            if (IsAccepted(status) == true)
+            {
+                ++entry.Pins;
+                ++Report.ReusedMeshes;
+                outIndex = index;
+                return Status::Ready;
+            }
+            if (entry.Pins != 0)
+            {
+                return status;
+            }
+            ReleaseMesh(entry);
+        }
+        const bool canUpdate = RendererOrNull->canUpdateMeshes();
+        for (usize index = 0; canUpdate == true && index < Meshes.GetSize(); ++index)
+        {
+            MeshEntry& entry = Meshes[index];
+            if (entry.IsUsed == false || entry.Identity != content.Identity || entry.Pins != 0 ||
+                CanUpdateFrom(content, entry.Revision) == false)
+            {
+                continue;
+            }
+            const Status status = UpdateMeshCopy(mesh, boundsMesh, entry);
+            if (status == Status::Ready)
+            {
+                entry.Pins = 1;
+                ++Report.UpdatedMeshes;
+                outIndex = index;
+                return Status::Ready;
+            }
+            if (status == Status::InvalidDescription)
+            {
+                return status;
+            }
+        }
+        const bool hasOlderCopy = TrimMeshCopies(content.Identity);
+        const Status status = CreateMeshCopy(mesh, outIndex);
+        if (IsAccepted(status) == false)
+        {
+            return status;
+        }
+        Meshes[outIndex].Pins = 1;
+        if (hasOlderCopy == false && canUpdate == true)
+        {
+            // Make the spare with the scene, not at the first change. Without room for it, that change makes one.
+            usize spare = NO_RESOURCE;
+            static_cast<void>(CreateMeshCopy(mesh, spare));
+        }
+        return status;
+    }
     Status AcquireMesh(const MeshDescription& mesh, usize& outIndex) noexcept
     {
         Array<uint8> key;
@@ -488,7 +702,7 @@ struct ForwardSceneResources::State final
         for (usize i = 0; i < Meshes.GetSize(); ++i)
         {
             MeshEntry& entry = Meshes[i];
-            if (entry.IsUsed == true && AreBytesEqual(entry.Key, key) == true)
+            if (entry.IsUsed == true && entry.Identity == 0 && AreBytesEqual(entry.Key, key) == true)
             {
                 const Status status = RendererOrNull->GetStatus(entry.Handle);
                 if (IsAccepted(status) == false)
@@ -497,9 +711,7 @@ struct ForwardSceneResources::State final
                     {
                         return status;
                     }
-                    IdentityBytes -= entry.Key.GetSize();
-                    static_cast<void>(RendererOrNull->Release(entry.Handle));
-                    entry = {};
+                    ReleaseMesh(entry);
                     continue;
                 }
                 ++entry.Pins;
@@ -681,7 +893,8 @@ struct ForwardSceneGeneration::State final
     Array<usize> TexturePins;
     Array<SceneItem> Items;
     Array<LitMaterialDescription> Descriptions;
-    Array<MaterialVersion> Materials;
+    /// One per description; shared with the previous generation where the inputs are equal.
+    Array<SharedPtr<SceneMaterial>> Materials;
     Array<DirectLight> Lights;
     Array<uint64> BakedLightIds;
     usize SurfaceChartDraws = 0;
@@ -706,15 +919,39 @@ struct ForwardSceneGeneration::State final
     bool HasRoomScaleItem = false;
     SharedPtr<EnvironmentMap> Environment;
     usize PreparedMaterials = 0;
+    /// Share the materials of `previous` that this generation would create again. Poll creates the others.
+    void ReuseMaterials(const State& previous) noexcept
+    {
+        const LightClusterDescription& previousClusters = previous.Clusters;
+        if (previous.OwnerOrNull != OwnerOrNull || previous.Lights != Lights ||
+            previous.BakedLightIds != BakedLightIds || AreClusterGridsEqual(previousClusters, Clusters) == false ||
+            AreMaterialShadowsEqual(previous.ShadowResources->Atlas, ShadowResources->Atlas) == false)
+        {
+            return;
+        }
+        // Draws keep their order, so an added or a removed draw only shifts the matches after it.
+        usize next = 0;
+        for (usize index = 0; index < Descriptions.GetSize(); ++index)
+        {
+            for (const usize source : StaticArray<usize, 2>{{next, index}})
+            {
+                if (source >= previous.Materials.GetSize() || previous.Materials[source].Get() == nullptr ||
+                    AreLitMaterialsEqual(previous.Descriptions[source], Descriptions[index]) == false ||
+                    OwnerOrNull->RendererOrNull->GetStatus(previous.Materials[source]->Handle) != Status::Ready)
+                {
+                    continue;
+                }
+                Materials[index] = previous.Materials[source];
+                next = source + 1;
+                break;
+            }
+        }
+    }
     ~State() noexcept
     {
         if (OwnerOrNull == nullptr)
         {
             return;
-        }
-        for (MaterialVersion& material : Materials)
-        {
-            static_cast<void>(OwnerOrNull->RendererOrNull->Release(material));
         }
         for (const usize index : MeshPins)
         {
@@ -1195,7 +1432,17 @@ Status ForwardSceneGeneration::Poll() noexcept
     }
     for (; state.PreparedMaterials < state.Descriptions.GetSize(); ++state.PreparedMaterials)
     {
-        LitMaterialDescription& description = state.Descriptions[state.PreparedMaterials];
+        SharedPtr<SceneMaterial>& material = state.Materials[state.PreparedMaterials];
+        if (material.Get() != nullptr)
+        {
+            owner.Report.DroppedLights = material->DroppedLights;
+            owner.Report.OverflowClusters = material->OverflowClusters;
+            owner.Report.ClusterAssignments = material->ClusterAssignments;
+            ++owner.Report.ReusedMaterials;
+            continue;
+        }
+        // The stored description borrows nothing, so a later generation can compare its own with it.
+        LitMaterialDescription description = state.Descriptions[state.PreparedMaterials];
         description.Lights = state.Lights.GetData();
         description.LightCount = state.Lights.GetSize();
         if (rhi::IsNull(description.Bake.Texture) == false)
@@ -1207,27 +1454,38 @@ Status ForwardSceneGeneration::Poll() noexcept
         const MaterialProgram program = rhi::IsNull(description.Bake.Texture) == false ? owner.SurfaceChartProgram
                                         : rhi::IsNull(description.ProbeVolume.Texture) == false ? owner.ProbeProgram
                                                                                                 : owner.Program;
+        SharedPtr<SceneMaterial> created;
+        if (TryMakeShared(GetSystemAllocationDomain(), created) != OwnershipStatus::Ok)
+        {
+            return Status::OutOfMemory;
+        }
         const Status status = owner.RendererOrNull->createLitMaterial(program,
                                                                       description,
-                                                                      state.Materials[state.PreparedMaterials],
+                                                                      created->Handle,
                                                                       selection,
                                                                       &state.ShadowResources->Atlas);
         if (IsAccepted(status) == false)
         {
             return status;
         }
+        created->RendererOrNull = owner.RendererOrNull;
+        created->DroppedLights = selection.Dropped;
+        created->OverflowClusters = selection.OverflowCells;
+        created->ClusterAssignments = selection.Assignments;
+        material = Move(created);
         owner.Report.DroppedLights = selection.Dropped;
         owner.Report.OverflowClusters = selection.OverflowCells;
         owner.Report.ClusterAssignments = selection.Assignments;
+        ++owner.Report.CreatedMaterials;
     }
     for (usize i = 0; i < state.Materials.GetSize(); ++i)
     {
-        const Status status = owner.RendererOrNull->GetStatus(state.Materials[i]);
+        const Status status = owner.RendererOrNull->GetStatus(state.Materials[i]->Handle);
         if (status != Status::Ready)
         {
             return status;
         }
-        state.Items[i].Surface = state.Materials[i];
+        state.Items[i].Surface = state.Materials[i]->Handle;
     }
     return Status::Ready;
 }
@@ -1292,11 +1550,28 @@ void ForwardSceneResources::EvictIdleMeshes() noexcept
 }
 
 Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
+                                      BorrowedView<const math::Aabb3> meshBounds,
                                       core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                       const DirectionalNearFootprint& footprint,
-                                      const ForwardSceneGeneration* matchingCastersOrNull,
-                                      bool canReuseGeometry) noexcept
+                                      const ForwardSceneReuse& reuse) noexcept
 {
+    const Status status = prepareOnce(scene, meshBounds, outGeneration, footprint, reuse);
+    // Spare mesh copies only save time, so the scene gets their memory when it does not fit beside them.
+    if (status == Status::CapacityExceeded && mState->ReleaseSpareMeshes() == true)
+    {
+        return prepareOnce(scene, meshBounds, outGeneration, footprint, reuse);
+    }
+    return status;
+}
+
+Status ForwardSceneResources::prepareOnce(const RenderGraphSceneDescription& scene,
+                                          BorrowedView<const math::Aabb3> meshBounds,
+                                          core::UniquePtr<ForwardSceneGeneration>& outGeneration,
+                                          const DirectionalNearFootprint& footprint,
+                                          const ForwardSceneReuse& reuse) noexcept
+{
+    const ForwardSceneGeneration* matchingCastersOrNull = reuse.MatchingCastersOrNull;
+    LUDUS_ASSERT(meshBounds.GetSize() == scene.Meshes.GetSize());
     if (mState.Get() == nullptr || outGeneration.Get() != nullptr)
     {
         return Status::InvalidState;
@@ -1358,7 +1633,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             }
         }
     }
-    if (canReuseGeometry == true && matchingCastersOrNull != nullptr &&
+    if (reuse.CanReuseGeometry == true && matchingCastersOrNull != nullptr &&
         matchingCastersOrNull->CanReuseDirectionalNearCascades(footprint) == true)
     {
         const DeferredShadowAtlas& atlas = matchingCastersOrNull->GetShadowResources().Atlas;
@@ -1418,8 +1693,9 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
     {
         return Status::OutOfMemory;
     }
-    if (scene.Inputs.EnvironmentWidth != 0 || scene.Inputs.EnvironmentHeight != 0 ||
-        scene.Inputs.EnvironmentPixels.IsEmpty() == false)
+    const bool hasEnvironment = scene.Inputs.EnvironmentWidth != 0 || scene.Inputs.EnvironmentHeight != 0 ||
+                                scene.Inputs.EnvironmentPixels.IsEmpty() == false;
+    if (hasEnvironment == true)
     {
         usize count = 0;
         if (TryMultiply(usize(scene.Inputs.EnvironmentWidth), usize(scene.Inputs.EnvironmentHeight), count) == false ||
@@ -1427,6 +1703,18 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
         {
             return Status::InvalidDescription;
         }
+        if (reuse.CanReuseEnvironment == true && reuse.PreviousOrNull != nullptr)
+        {
+            const SharedPtr<EnvironmentMap>& previous = reuse.PreviousOrNull->mState->Environment;
+            if (previous.Get() != nullptr && previous->GetStatus() == Status::Ready)
+            {
+                candidate.Environment = previous;
+            }
+        }
+    }
+    if (hasEnvironment == true && candidate.Environment.Get() == nullptr)
+    {
+        const usize count = scene.Inputs.EnvironmentPixels.GetSize();
         Array<math::Vector4> pixels;
         if (pixels.TryResize(count) == false)
         {
@@ -1594,7 +1882,11 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 return Status::Unsupported;
             }
             usize meshIndex = NO_RESOURCE;
-            Status status = owner.AcquireMesh(geometry, meshIndex);
+            // Slots and charts derive other geometry from the mesh, which its identity does not name.
+            const bool isIdentified = mesh.Content.Identity != 0 && geometry.Indices == mesh.Geometry.Indices;
+            Status status = isIdentified == true
+                                ? owner.AcquireIdentifiedMesh(mesh, meshBounds[item.MeshIndex], meshIndex)
+                                : owner.AcquireMesh(geometry, meshIndex);
             if (IsAccepted(status) == false)
             {
                 return status;
@@ -1638,12 +1930,11 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
             }
             if (owner.IsClustered == true)
             {
-                math::Aabb3 boundsMesh = math::EmptyAabb3();
-                for (usize vertex = 0; vertex < geometry.VertexCount; ++vertex)
-                {
-                    const math::Vector3 positionMesh = geometry.Positions[vertex];
-                    boundsMesh = math::Merge(boundsMesh, {positionMesh, positionMesh});
-                }
+                // A chart mesh has its own vertices. Material slots only select indices.
+                math::Aabb3 boundsMesh =
+                    geometry.Positions == mesh.Geometry.Positions
+                        ? meshBounds[item.MeshIndex]
+                        : ComputePositionBounds(geometry.Positions, {0, static_cast<uint32>(geometry.VertexCount)});
                 math::Aabb3 boundsWorld;
                 if (math::TryTransformAabb(item.MeshToWorld, boundsMesh, boundsWorld) != math::MathStatus::Success)
                 {
@@ -1653,14 +1944,13 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 {
                     if (item.FoliageLodPixels > 0)
                     {
-                        const MeshDescription& farGeometry = scene.Meshes[item.FoliageLodMesh].Geometry;
-                        for (usize vertex = 0; vertex < farGeometry.VertexCount; ++vertex)
-                        {
-                            const math::Vector3 positionMesh = farGeometry.Positions[vertex];
-                            boundsMesh = math::Merge(boundsMesh, {positionMesh, positionMesh});
-                        }
+                        boundsMesh = math::Merge(boundsMesh, meshBounds[item.FoliageLodMesh]);
                     }
-                    boundsWorld = GetStandBounds(**item.FoliageOrNull, GetFoliageRadius(boundsMesh));
+                    const float32 windMargin =
+                        item.FoliageWind.IsAnchored == false && IsValidFoliageWindProfile(item.FoliageWind) == true
+                            ? item.FoliageWind.MaximumMainBendMetres + item.FoliageWind.MaximumDetailBendMetres
+                            : 0.0F;
+                    boundsWorld = GetStandBounds(**item.FoliageOrNull, GetFoliageRadius(boundsMesh) + windMargin);
                 }
                 candidate.BoundsWorld = math::Merge(candidate.BoundsWorld, boundsWorld);
                 const bool isRoomScaleItem = HasRoomScaleBounds(boundsWorld);
@@ -1770,6 +2060,7 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
                 drawing.FoliageOrNull = *item.FoliageOrNull;
                 drawing.LodGeometry = coarse;
                 drawing.LodPixels = item.FoliageLodPixels;
+                drawing.FoliageWind = item.FoliageWind;
             }
             drawing.SourceId = candidate.Items.GetSize() + 1;
             drawing.InstanceIndex = static_cast<uint32>(candidate.Items.GetSize());
@@ -2034,6 +2325,10 @@ Status ForwardSceneResources::Prepare(const RenderGraphSceneDescription& scene,
     if (candidate.Materials.TryResize(candidate.Descriptions.GetSize()) == false)
     {
         return Status::OutOfMemory;
+    }
+    if (reuse.PreviousOrNull != nullptr)
+    {
+        candidate.ReuseMaterials(*reuse.PreviousOrNull->mState);
     }
     const Status status = generation->Poll();
     if (IsAccepted(status) == true)

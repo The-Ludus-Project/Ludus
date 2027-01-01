@@ -92,23 +92,14 @@ bool TryGetSceneClass(RenderGraphMaterial coverage, format::SceneClass& outClass
     }
     return false;
 }
-math::Aabb3 ComputeMeshBounds(const RenderGraphMesh& mesh) noexcept
+math::Aabb3
+ComputeMeshBounds(const RenderGraphMesh& mesh, const KeptMeshBounds* previousOrNull, KeptMeshBounds& outKept) noexcept
 {
     if (mesh.Layout != RenderGraphLayout::Static || mesh.Geometry.Positions == nullptr)
     {
         return mesh.HasDiagnosticBounds == true ? mesh.BoundsMesh : math::EmptyAabb3();
     }
-    math::Aabb3 bounds = math::EmptyAabb3();
-    for (usize vertex = 0; vertex < mesh.Geometry.VertexCount; ++vertex)
-    {
-        const math::Vector3 position = mesh.Geometry.Positions[vertex];
-        if (math::IsFinite(position) == false)
-        {
-            return math::EmptyAabb3();
-        }
-        bounds = math::Merge(bounds, {position, position});
-    }
-    return bounds;
+    return ComputeKeptBounds(mesh, previousOrNull, outKept);
 }
 bool IsOutsideCameras(const SceneMember& member, BorrowedView<const ViewDescription> cameras) noexcept
 {
@@ -338,20 +329,25 @@ bool TryMakeSceneMembers(BorrowedView<const RenderGraphMesh> meshes,
                                 previous->MeshBounds.GetSize() == meshes.GetSize();
     if (canReuseBounds == true)
     {
-        if (table->MeshBounds.TryAddRange(previous->MeshBounds.AsView()) == false)
+        if (table->MeshBounds.TryAddRange(previous->MeshBounds.AsView()) == false ||
+            table->KeptBounds.TryAddRange(previous->KeptBounds.AsView()) == false)
         {
             return false;
         }
     }
     else
     {
-        if (table->MeshBounds.TryResize(meshes.GetSize()) == false)
+        if (table->MeshBounds.TryResize(meshes.GetSize()) == false ||
+            table->KeptBounds.TryResize(meshes.GetSize()) == false)
         {
             return false;
         }
         for (usize mesh = 0; mesh < meshes.GetSize(); ++mesh)
         {
-            table->MeshBounds[mesh] = ComputeMeshBounds(meshes[mesh]);
+            const KeptMeshBounds* previousOrNull = previous.Get() != nullptr && mesh < previous->KeptBounds.GetSize()
+                                                       ? &previous->KeptBounds[mesh]
+                                                       : nullptr;
+            table->MeshBounds[mesh] = ComputeMeshBounds(meshes[mesh], previousOrNull, table->KeptBounds[mesh]);
         }
     }
     for (const RenderGraphItem& item : items)
@@ -528,6 +524,60 @@ bool ApplySceneExclusions(const SceneRoleRules& rules,
     }
     outItems = {inoutStorage.GetData(), inoutStorage.GetSize()};
     return true;
+}
+ScenePassDecision ClassifyEmptyPass(const SceneRoleRules& rules,
+                                    const SceneMemberTable& table,
+                                    usize index,
+                                    const format::Pass& pass) noexcept
+{
+    // An identity on both attachments preserves their previous contents for every later use, including
+    // exports, probes and sampled reads. Never erase an initialization or a discard at a merge boundary.
+    if (format::GetTechniqueFamily(pass.Program) != format::Technique::ColorAndDepth ||
+        IsDeadWithoutDraws(pass) == false || pass.ColorStore != format::Store::Store ||
+        pass.DepthStore != format::Store::Store || pass.SourceColor != format::ABSENT ||
+        pass.Buffer0 != format::ABSENT || pass.Buffer1 != format::ABSENT || format::GetExternalInputCount(pass) != 0 ||
+        format::GetShaderTextureCount(pass) != 0 || format::UsesStorageTexture(pass) == true ||
+        pass.WorkItemCount != 0 || pass.AccumulationSamples != 0 || pass.ToneMappingExposure != 0 ||
+        pass.DenoisingQuality != 0 || pass.Antialiasing != format::SpatialAntialiasing::Off)
+    {
+        return ScenePassDecision::ObservableEffect;
+    }
+    constexpr format::SceneRole ROLE = format::SceneRole::Receiver;
+    const uint32 service = rules.GetService(index);
+    if (service != DeriveRasterService(pass, false))
+    {
+        return ScenePassDecision::Unproved;
+    }
+    bool hasExcluded = false;
+    bool isLoading = false;
+    for (const SceneMember& member : table.Members)
+    {
+        if (format::IsSceneClassServed(service, ROLE, member.Class) == false)
+        {
+            continue;
+        }
+        switch (ClassifyMember(rules, member, ROLE).Status)
+        {
+            case SceneParticipation::IntentionallyExcluded:
+                hasExcluded = true;
+                break;
+            case SceneParticipation::Pending:
+                isLoading = true;
+                break;
+            case SceneParticipation::Covered:
+                return ScenePassDecision::Participating;
+            case SceneParticipation::Conflicting:
+            case SceneParticipation::Unsupported:
+                return ScenePassDecision::Missing;
+            case SceneParticipation::Unknown:
+                return ScenePassDecision::Unproved;
+        }
+    }
+    if (isLoading == true)
+    {
+        return ScenePassDecision::Loading;
+    }
+    return hasExcluded == true ? ScenePassDecision::Excluded : ScenePassDecision::Empty;
 }
 bool IsDeadWithoutDraws(const format::Pass& pass) noexcept
 {

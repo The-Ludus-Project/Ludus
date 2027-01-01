@@ -33,6 +33,8 @@ from .toolchain import PINNED_LLVM_MAJOR
 from .shader_tools import REPAIR_MESSAGE, preparation_steps, project_shader_tools, verify_translator
 
 OWNER = "ludus.dev/project-setup/1"
+# Setup adds the missing rules to a project. Checked-in examples list them all, so setup leaves them unchanged.
+IGNORE_RULES = (b"/CMakeUserPresets.json", b"/.ludus/", b"/.ludus-trash/", b"/assets/.scene-writer.lock", b".DS_Store")
 
 
 def read_object(path: Path) -> dict:
@@ -649,7 +651,11 @@ def prepare_local_presets(source, configured, records, build_type, *, keep_web, 
         if inherited in roots:
             fields = dict(fields, inherits=inherited)
         elif not standalone and not profile.startswith("windows-msvc-"):
-            raise ToolingError(INVALID_PROJECT, f"Missing supported base preset: {profile}")
+            configuration = fields.get("cacheVariables", {}).get("CMAKE_BUILD_TYPE", build_type)
+            raise ToolingError(INVALID_PROJECT, f"Missing supported base preset: {profile}. "
+                               f"Add a configurePresets entry named '{profile}' or '{profile}-base' "
+                               f"to {source / 'CMakePresets.json'} with generator Ninja and "
+                               f"cacheVariables.CMAKE_BUILD_TYPE set to {configuration}. Run Repair Project Setup again.")
         name = "ludus-local-" + profile
         marker = {OWNER: profile}
         local["configurePresets"].append(dict(fields, name=name, hidden=False,
@@ -746,11 +752,14 @@ def _repair_project(path, paths, descriptor, source, tooling_root, sdk, web_sdk,
             with store.select_engine(sdk, paths.project_dir):
                 write_object(paths.local_settings_path, local_settings.to_json())
         ignore = source / ".gitignore"
-        contents = ignore.read_text() if ignore.exists() else ""
-        for entry in ("/CMakeUserPresets.json", "/.ludus/", "/assets/.scene-writer.lock", ".DS_Store"):
-            if entry not in contents.splitlines():
-                contents += "\n" + entry + "\n"
-        ignore.write_text(contents)
+        # Preserve custom rules and line endings byte for byte, even on repeated repair.
+        contents = ignore.read_bytes() if ignore.exists() else b""
+        lines = contents.splitlines()
+        missing = [entry for entry in IGNORE_RULES if entry not in lines]
+        if missing:
+            newline = b"\r\n" if b"\r\n" in contents else b"\n"
+            with ignore.open("ab") as stream:
+                stream.write(b"".join(newline + entry + newline for entry in missing))
         _list(source, configured, records, runner, env)
         for profile in records:
             cancel_check()

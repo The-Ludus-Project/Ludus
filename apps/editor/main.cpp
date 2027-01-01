@@ -9,6 +9,7 @@
 #include "internal/application_icon.h"
 #include "internal/controller.h"
 #include "internal/device_world_capture.h"
+#include "internal/display_colour_space.h"
 #include "internal/editor_files.h"
 #include "internal/main_window.h"
 #if defined(LUDUS_EDITOR_MOBILE_PREVIEW)
@@ -95,6 +96,8 @@ void ForwardQtMessage(QtMsgType type, const QMessageLogContext& /*context*/, con
 
 int main(int argc, char** argv)
 {
+    // Before any window, including the mobile preview's.
+    ludus::editor::DeclareWindowColourSpace();
 #if defined(LUDUS_EDITOR_WORLD_DEMO)
     // The optional World Demo sample library: its Worlds open, preview and save only when it is registered.
     ludus::editor::RegisterWorldDemoSupport();

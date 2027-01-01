@@ -95,6 +95,17 @@ bool PlayerVoxelRecord::Apply(const WalkVoxelAction& action,
     return true;
 }
 
+void PlayerVoxelRecord::RecordUpdate(float64 seconds) noexcept
+{
+    for (; mDrawnEdits < mEdits.GetSize(); ++mDrawnEdits)
+    {
+        if (mEdits[mDrawnEdits].Edit.Status == VoxelSimulationStatus::Success)
+        {
+            mEdits[mDrawnEdits].RendererSeconds = seconds;
+        }
+    }
+}
+
 bool PlayerVoxelRecord::IsEmpty() const noexcept
 {
     return mEdits.IsEmpty() == true && mDrops.IsEmpty() == true;
@@ -128,6 +139,7 @@ bool PlayerVoxelRecord::TryWrite(const PlayerVoxels& voxels, Array<uint8>& outBy
         WriteMilliseconds(writer, R"(,"rebuildMilliseconds":)", edit.RebuildSeconds);
         WriteMilliseconds(writer, R"(,"editToCollisionMilliseconds":)", edit.ColliderSeconds);
         WriteMilliseconds(writer, R"(,"drawGeometryMilliseconds":)", edit.DrawSeconds);
+        WriteMilliseconds(writer, R"(,"rendererMilliseconds":)", edit.RendererSeconds);
         writer.Raw("}");
     }
     writer.Raw(R"(],"drops":[)");

@@ -78,6 +78,9 @@ void Reset() noexcept
     DrawResult = RasterStatus::Ready;
     Discards = 0;
     Copies = 0;
+    BufferWriteStatus = RasterStatus::Ready;
+    BufferWrites = 0;
+    BufferWriteBytes = 0;
     AnnotationCount = 0;
     OpenPassLabels = 0;
     PassLabelsOpenAtPassEnd = 0;
@@ -406,6 +409,22 @@ RasterStatus RasterCreateBuffer(usize slot,
     std::memcpy(reference::BufferBytes[slot].GetData(), bytes.GetDataOrNull(), bytes.GetSize());
     reference::BufferSizes[slot] = bytes.GetSize();
     return Created(internal::RasterKind::Buffer, request);
+}
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    if (reference::BufferWriteStatus != RasterStatus::Ready)
+    {
+        return reference::BufferWriteStatus;
+    }
+    for (const BufferWrite& write : writes)
+    {
+        std::memcpy(reference::BufferBytes[slot].GetData() + write.Offset,
+                    write.Bytes.GetDataOrNull(),
+                    write.Bytes.GetSize());
+        reference::BufferWriteBytes += write.Bytes.GetSize();
+    }
+    ++reference::BufferWrites;
+    return RasterStatus::Ready;
 }
 RasterStatus
 RasterCreateTexture(usize slot, const TextureDescription& info, const TextureUpload& upload, uint32 request) noexcept

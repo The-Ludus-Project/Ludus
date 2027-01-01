@@ -164,8 +164,7 @@ struct HairPose final
 struct HairSubject final
 {
     foundation::Array<Triangle> Triangles;
-    /// The first vertex bound to the same surface point, per skin vertex; UV seams share one.
-    foundation::Array<uint32> Groups;
+    uint32 VertexCount = 0;
     /// The neutral expression, then the pose tests.
     foundation::Array<HairPose> Poses;
 };

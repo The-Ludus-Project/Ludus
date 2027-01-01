@@ -295,6 +295,7 @@ TEST_CASE("Search results stay whole and move no control of the overlay", "[code
         return places.join(QStringLiteral(" | ")).toStdString();
     };
     const std::string opened = getPlaces();
+    const QSize openedHint = bound.FindOrNull->sizeHint();
     CHECK(bound.StatusOrNull->isVisible() == false);
     if (isNarrow == false)
     {
@@ -310,6 +311,8 @@ TEST_CASE("Search results stay whole and move no control of the overlay", "[code
     bound.FindOrNull->setText(QStringLiteral("absent"));
     QApplication::processEvents();
     const std::string typed = getPlaces();
+    // Whichever row is the widest in this platform's style, the field asks for no more room than before.
+    CHECK(bound.FindOrNull->sizeHint() == openedHint);
     CHECK((isNarrow == true || typed == opened) == true);
     const auto checkResult = [&bound, &typed, &getPlaces](const QString& expected) {
         QApplication::processEvents();

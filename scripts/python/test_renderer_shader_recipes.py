@@ -13,7 +13,7 @@ SHADERS = ROOT / "modules/graphics/renderer/shaders"
 
 
 class RendererShaderRecipesTests(unittest.TestCase):
-    def configure(self, installed=False, names=None):
+    def configure(self, installed=False, names=None, system="Linux"):
         recipes = json.loads((SHADERS / "recipes.json").read_text())
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -27,6 +27,7 @@ class RendererShaderRecipesTests(unittest.TestCase):
             project.mkdir()
             (project / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.29)\nproject(Recipes NONE)\n"
+                f"set(CMAKE_SYSTEM_NAME {system})\n"
                 "add_library(cooked INTERFACE)\n"
                 "function(ludus_require_file path)\n"
                 ' if(NOT EXISTS "${path}")\n message(FATAL_ERROR "Missing ${path}")\n endif()\n'
@@ -95,6 +96,42 @@ class RendererShaderRecipesTests(unittest.TestCase):
                     for entry in [vertex, fragment, compute]:
                         if entry:
                             self.assertIn(entry + "(", text)
+
+    def test_metal_buffer_lengths_translate_only_on_apple(self):
+        name = "renderer_compute_skinning"
+        for system, expected in [("Darwin", "TRUE"), ("iOS", "TRUE"), ("Linux", "FALSE"), ("Windows", "FALSE")]:
+            for installed in [False, True]:
+                with self.subTest(system=system, installed=installed):
+                    result, calls = self.configure(installed, [name], system)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual([call.split("|")[7] for call in calls], [expected])
+
+    def test_buffer_length_queries_declare_a_metal_route(self):
+        # Pull requests compile no Metal, where Slang rejects GetDimensions() on a structured buffer.
+        recipes = json.loads((SHADERS / "recipes.json").read_text())
+        includes = [SHADERS, *(ROOT / "modules").glob("*/*/shaders")]
+        routes = ("metal_buffer_lengths", "software_ray_queries", "native_ray_queries")
+        querying = set()
+        for name, recipe in recipes.items():
+            pending = [SHADERS / recipe["source"]]
+            seen = set()
+            text = ""
+            while pending:
+                source = pending.pop()
+                if source in seen:
+                    continue
+                seen.add(source)
+                body = re.sub(r"//[^\n]*", "", source.read_text())
+                text += body
+                for relative in re.findall(r'^\s*#\s*include\s+"([^"\n]+)"', body, re.M):
+                    pending.extend([path for root in [source.parent, *includes]
+                                    if (path := (root / relative).resolve()).is_file()][:1])
+            buffers = set(re.findall(r"\b(?:RW)?StructuredBuffer\s*<[^;>]+>\s+(\w+)", text))
+            if any(re.search(rf"\b{buffer}\s*\.\s*GetDimensions\s*\(", text) for buffer in buffers):
+                querying.add(name)
+                self.assertTrue(any(recipe.get(route) for route in routes),
+                                f"{name} queries a structured buffer's length; add metal_buffer_lengths to its recipe")
+        self.assertIn("renderer_compute_skinning", querying)
 
     def test_unknown_and_duplicate_recipes_fail_configure(self):
         for names, diagnostic in [

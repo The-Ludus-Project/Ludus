@@ -310,16 +310,19 @@ QT_QPA_PLATFORM=cocoa LUDUS_RELEASE_TEST_SDK=/absolute/path/to/release-sdk \
 ## Play on Device
 
 **Partly implemented.** The [preparation job](#prepare-a-device-demo-package),
-the [iPad player](#run-a-demo-on-an-ipad) and the
+the [iPad player](#run-a-demo-on-an-ipad), the
 [deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device)
-work from the command line. The Editor action that joins them is tracked in
-[#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613).
+and the Editor's **Play → Play on Device...** / **Deploy Current View to Device**
+actions ([#3613](https://github.com/The-Ludus-Project/Ludus/issues/3613)) are
+implemented. Physical iPad offline verification remains pending.
 
 A rendering developer has a World framed in the Mac Editor and
 wants to walk into a meeting with just an iPad. In the Play menu, choose
-**Play on Device**, select the connected iPad and check the World, camera,
-graph and mode shown in the summary. After setup, one action repeats the
-deployment to that target. Wait for **Ready to unplug**. The app opens at
+**Play on Device...**, select the connected iPad, choose the built
+`ludus_device_player.app` and local `.mobileprovision` development profile, and
+check the World, camera, graph, mode, parameters and revision shown in the
+summary. After setup, **Play → Deploy Current View to Device** repeats the
+deployment in one action. Wait for **Ready to unplug**. The app opens at
 that view, accepts touch navigation and offers **Reset View**. Disconnect
 the cable, close the Editor and reopen the app from the Home Screen offline.
 The iPad renders each frame with its own GPU.
@@ -412,7 +415,15 @@ The Apple transport is implemented by the shared
 [deployment job](../development/mobile-support-plan.md#deploy-to-a-selected-device):
 explicit selection, development signing, install, launch and first-frame
 correlation, with **Reinstall Previous Demo** as `mobile-deploy reinstall`.
-The Editor action is still proposed.
+The Editor's non-modal **Play on Device** window (`Play → Play on Device...`,
+and one-action repeat via `Play → Deploy Current View to Device`) runs these
+same jobs off the GUI thread, keeps device and signing settings in local
+`QSettings` (`playOnDevice/`), shows **Build & Preview** when the viewport
+holds a stale or failed graph frame, cancels cleanly via `SIGTERM`, and offers
+**Reinstall Previous Demo** after a failed or uncertain install. Development
+signing expires on Apple's schedule; reconnect the iPad to re-sign and update.
+The desktop viewport, `ludus.start.json`, authored files and undo history are
+left untouched on every outcome.
 
 ### Prepare a device demo package
 
@@ -1922,7 +1933,7 @@ World order, `minimum` and `maximum` are inclusive cells, and lengths are in met
 A box starts at rest unless the step adds a `velocity` in metres per second.
 `editVoxels` is `remove`, `add` or `paint`. The walk then saves `result/voxels.json`
 with each edit's status, revision, rebuilt chunks and times, and the final position
-of every box. A refused edit, such as one that would fill the player's cells, is
+of every box. `rendererMilliseconds` is the renderer's scene update after the edit. A refused edit, such as one that would fill the player's cells, is
 recorded there and does not end the walk.
 
 Add `--raster-trial <empty directory>` after the walk arguments to time the view where

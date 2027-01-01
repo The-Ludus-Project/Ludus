@@ -15,10 +15,14 @@
 #include "internal/code_editor_panel.h"
 #include "internal/code_language_registry.h"
 #include "internal/code_navigation.h"
+#include "internal/device_demo_graph_state.h"
+#include "internal/disclosure_button.h"
 #include "internal/editor_icons.h"
 #include "internal/error_list.h"
 #include "internal/graph_bindings_document.h"
+#include "internal/graph_properties_layout.h"
 #include "internal/item_selection.h"
+#include "internal/new_render_graph_dialog.h"
 #include "internal/path_text.h"
 #include "internal/property_panel_fit.h"
 #include "internal/render_graph_canvas.h"
@@ -751,6 +755,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     // commands that act on it are the shell's renderGraph.* menu and toolbar commands.
     mPath->setObjectName(QStringLiteral("renderGraphPath"));
     mPath->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    static_cast<PathLabel*>(mPath)->SetFolderBoundaryElision(true);
     mConfiguration->setObjectName(QStringLiteral("renderGraphConfiguration"));
     mConfiguration->setToolTip(QStringLiteral("Root configuration to validate and cook; choices are authored."));
     mConfiguration->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -814,6 +819,16 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     QVBoxLayout* inspectorLayout = new QVBoxLayout(mInspector);
     mFields->setRowWrapPolicy(QFormLayout::WrapLongRows);
     mFields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    mFields->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    mFields->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    mFields->setContentsMargins(0, 0, 0, 0);
+    mFields->setHorizontalSpacing(design::SPACING_MEDIUM);
+    mFields->setVerticalSpacing(design::SPACING_SMALL);
+    inspectorLayout->setContentsMargins(design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM,
+                                        design::SPACING_MEDIUM);
+    inspectorLayout->setSpacing(design::SPACING_SMALL);
     inspectorLayout->addLayout(mFields);
     mLayoutX->setObjectName(QStringLiteral("renderGraphLayoutX"));
     mLayoutY->setObjectName(QStringLiteral("renderGraphLayoutY"));
@@ -825,6 +840,9 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     mGraphSummary->setWordWrap(true);
     mGraphSummary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     mGraphSummary->setForegroundRole(QPalette::PlaceholderText);
+    QWidget* summarySeparator = &MakeGraphPropertiesSeparator(*mInspector);
+    summarySeparator->setObjectName(QStringLiteral("renderGraphSummarySeparator"));
+    inspectorLayout->addWidget(summarySeparator);
     inspectorLayout->addWidget(mGraphSummary);
     mNodeTools->setObjectName(QStringLiteral("renderGraphNodeTools"));
     QVBoxLayout* nodeToolsLayout = new QVBoxLayout(mNodeTools);
@@ -869,6 +887,8 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     QPushButton* add = new QPushButton(QStringLiteral("Add Node"), mInspector);
     add->setObjectName(QStringLiteral("renderGraphAddNode"));
     QHBoxLayout* addRow = new QHBoxLayout;
+    addRow->setContentsMargins(0, design::SPACING_EXTRA_SMALL, 0, 0);
+    addRow->setSpacing(design::SPACING_SMALL);
     addRow->addWidget(mNewKind, 1);
     addRow->addWidget(add);
     inspectorLayout->addLayout(addRow);
@@ -1401,7 +1421,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         mStatus->setText(message);
     });
     connect(&mLiveBuild, &RenderGraphLiveBuild::BuildRequested, this, [this]() {
-        static_cast<void>(buildAndPreview(RenderGraphSource::Saved));
+        static_cast<void>(buildAndPreview(RenderGraphSource::Saved, PreviewTrigger::Automatic));
     });
     connect(&mLiveBuild, &RenderGraphLiveBuild::DraftBuildRequested, this, &RendererWorkspace::buildLiveDraft);
     connect(mTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current, QTreeWidgetItem*) {
@@ -1478,7 +1498,12 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
         }
     }
     mQuickAdd->SetNodePorts(quickAddPorts);
-    mQuickAdd->SetUnavailableRequirements({{QStringLiteral("denoiser"), GetDenoiseUnavailableMessage()}});
+    const auto refreshRequirements = [this]() {
+        mQuickAdd->SetUnavailableRequirements(
+            GetUnavailableTemplateRequirements(mCanvas->GetDeviceProfile(), GetDenoiseUnavailableMessage()));
+    };
+    connect(mCanvas, &RenderGraphCanvas::DeviceProfileChanged, this, refreshRequirements);
+    refreshRequirements();
     mQuickAdd->SetRecent(settings.value(QStringLiteral("renderGraph/quickAddRecent")).toStringList());
     mQuickAdd->SetPinned(settings.value(QStringLiteral("renderGraph/quickAddPinned")).toStringList());
     connect(mQuickAdd, &RenderGraphQuickAdd::HistoryChanged, this, [this]() {
@@ -1872,7 +1897,7 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
             EndViewportTrace(mWorkerStartupTrace);
             if (mShouldPreviewAfterWorker == true)
             {
-                static_cast<void>(buildAndPreview(mSourceAfterWorker));
+                static_cast<void>(buildAndPreview(mSourceAfterWorker, PreviewTrigger::Explicit));
             }
             else
             {
@@ -1913,6 +1938,10 @@ RendererWorkspace::RendererWorkspace(const ToolingPaths& tooling, QWidget* paren
     connect(&mCanvas->GetHistory(), &RenderGraphHistory::Changed, this, &RendererWorkspace::refreshScriptNotes);
     renderStatus();
     renderPreview();
+    // The source status and shader assistance lines belong to the Source view. Until the first view change ran
+    // updateChromeVisibility they stayed visible, so the Canvas view opened with a taller status row and the
+    // outline and canvas ended higher than in the other views.
+    updateChromeVisibility();
 }
 
 void RendererWorkspace::SetChromeVisible(bool isVisible)
@@ -2223,47 +2252,16 @@ bool RendererWorkspace::PromptNewGraph(const QString& templateIdentity)
         return false;
     }
     const uint64 epoch = mEpoch;
-    QDialog dialog(this);
-    dialog.setObjectName(QStringLiteral("newRenderGraphDialog"));
-    dialog.setWindowTitle(QStringLiteral("New Render Graph"));
-    QFormLayout* fields = new QFormLayout(&dialog);
-    QLabel* destination = new QLabel(QStringLiteral("Creates editable graph and shader sources in:\n%1/<name>/")
-                                         .arg(QDir(mProjectRoot).filePath(QStringLiteral("graphs"))),
-                                     &dialog);
-    destination->setObjectName(QStringLiteral("newRenderGraphDestination"));
-    fields->addRow(destination);
-    QLineEdit* name = new QLineEdit(QStringLiteral("Main"), &dialog);
-    name->setObjectName(QStringLiteral("newRenderGraphName"));
-    fields->addRow(QStringLiteral("Name"), name);
-    QComboBox* graphTemplate = new QComboBox(&dialog);
-    graphTemplate->setObjectName(QStringLiteral("newRenderGraphTemplate"));
-    for (const RenderGraphTemplate& entry :
-         RenderGraphTemplateRegistry::GetBuiltIn().GetTemplates(RenderGraphTemplateKind::Graph))
-    {
-        graphTemplate->addItem(entry.Label, entry.Identity);
-        graphTemplate->setItemData(graphTemplate->count() - 1, entry.Description, Qt::ToolTipRole);
-    }
-    if (templateIdentity.isEmpty() == false && graphTemplate->findData(templateIdentity) >= 0)
-    {
-        graphTemplate->setCurrentIndex(graphTemplate->findData(templateIdentity));
-    }
-    fields->addRow(QStringLiteral("Template"), graphTemplate);
-    QLabel* description = new QLabel(&dialog);
-    description->setWordWrap(true);
-    fields->addRow(description);
-    const auto describe = [description, graphTemplate, &dialog]() {
-        description->setText(graphTemplate->currentData(Qt::ToolTipRole).toString());
-        dialog.adjustSize();
+    NewRenderGraphDialog dialog(mProjectRoot, this);
+    dialog.SelectTemplate(templateIdentity);
+    const auto refreshRequirements = [this, &dialog]() {
+        dialog.SetUnavailableRequirements(
+            GetUnavailableTemplateRequirements(mCanvas->GetDeviceProfile(), GetDenoiseUnavailableMessage()));
     };
-    describe();
-    connect(graphTemplate, &QComboBox::currentIndexChanged, &dialog, describe);
-    QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Create"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    fields->addRow(buttons);
+    connect(mCanvas, &RenderGraphCanvas::DeviceProfileChanged, &dialog, refreshRequirements);
+    refreshRequirements();
     return dialog.exec() == QDialog::Accepted && epoch == mEpoch &&
-           CreateGraph(name->text().trimmed(), graphTemplate->currentData().toString()) == true;
+           CreateGraph(dialog.GetGraphName(), dialog.GetTemplateIdentity()) == true;
 }
 
 bool RendererWorkspace::CreateGraph(const QString& name, const QString& templateIdentity)
@@ -2842,7 +2840,7 @@ bool RendererWorkspace::Build()
 
 bool RendererWorkspace::BuildAndPreview()
 {
-    return buildAndPreview(RenderGraphSource::Draft);
+    return buildAndPreview(RenderGraphSource::Draft, PreviewTrigger::Explicit);
 }
 
 bool RendererWorkspace::canPreviewDocument()
@@ -2860,7 +2858,7 @@ bool RendererWorkspace::canPreviewDocument()
     return true;
 }
 
-bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
+bool RendererWorkspace::buildAndPreview(RenderGraphSource source, PreviewTrigger trigger)
 {
     if (canPreviewDocument() == false)
     {
@@ -2875,6 +2873,11 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         // lane does not immediately replace them with an older saved build.
         mLiveBuild.MarkRequested(getBuildIdentity(RenderGraphSource::Saved));
         mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
+        // Opening a World already loaded this generation. Loading it again would draw every shadow map once more.
+        if (trigger == PreviewTrigger::Automatic && keepDefaultPreview(source) == true)
+        {
+            return true;
+        }
         return PreviewRuntime(source);
     }
     if (startBuild(true, source) == false)
@@ -2892,6 +2895,27 @@ bool RendererWorkspace::buildAndPreview(RenderGraphSource source)
         mLiveBuild.MarkDraftRequested(getBuildIdentity(RenderGraphSource::Draft));
     }
     return true;
+}
+
+bool RendererWorkspace::keepDefaultPreview(RenderGraphSource source)
+{
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    const QString runtime = GetDefaultRenderGraphRuntime();
+    if (mPreviewOrNull->IsLoadingOrDrawing(runtime, runtime) == false)
+    {
+        return false;
+    }
+    mIsDefaultPreview = true;
+    mPreviewInputIdentity = getBuildIdentity(source);
+    mPreviewSourceVersion = source;
+    setProblem(mBuildProblem, {});
+    renderPreview();
+    mBindingOrNull->ClearBuildProblem();
+    return true;
+#else
+    static_cast<void>(source);
+    return false;
+#endif
 }
 
 bool RendererWorkspace::CanBuild() const
@@ -3248,7 +3272,7 @@ void RendererWorkspace::buildLiveDraft()
     {
         return;
     }
-    static_cast<void>(buildAndPreview(RenderGraphSource::Draft));
+    static_cast<void>(buildAndPreview(RenderGraphSource::Draft, PreviewTrigger::Automatic));
 }
 
 bool RendererWorkspace::hasUnsavedShaderDraft() const
@@ -4200,9 +4224,14 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
             {
                 const QJsonObject node = nodeValue.toObject();
                 const QString nodeId = node.value(QStringLiteral("id")).toString();
-                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(
-                    configurationItem,
-                    {nodeId + QStringLiteral(" : ") + node.value(QStringLiteral("kind")).toString()});
+                // The node name leads and its kind follows as a dimmed qualifier, which is elided before the
+                // name, so a narrow outline still reads the name ("renderSize · RenderSize") instead of
+                // cutting it in the middle.
+                QTreeWidgetItem* nodeItem = new QTreeWidgetItem(configurationItem, {nodeId});
+                const QString kind = node.value(QStringLiteral("kind")).toString();
+                nodeItem->setData(0, DOCUMENT_QUALIFIER_ROLE, kind);
+                const QString nodeDescription = nodeId + GetDocumentQualifierSeparator() + kind;
+                nodeItem->setToolTip(0, nodeDescription);
                 nodeItem->setData(0, FILE_ROLE, file);
                 nodeItem->setData(0, CONFIGURATION_ROLE, configurationId);
                 nodeItem->setData(0, NODE_ROLE, nodeId);
@@ -4211,7 +4240,8 @@ void RendererWorkspace::renderTree(bool shouldRefreshInspector, QWidget* editOri
                 {
                     nodeItem->setForeground(0, unavailableText);
                     nodeItem->setToolTip(0,
-                                         nodeAvailability.Label + QStringLiteral("\n") + nodeAvailability.Explanation);
+                                         nodeDescription + QStringLiteral("\n") + nodeAvailability.Label +
+                                             QStringLiteral("\n") + nodeAvailability.Explanation);
                 }
                 nodeItem->setSelected(file == mSelectedFile && configurationId == mSelectedConfiguration &&
                                       mSelectedNodes.contains(nodeId) == true);
@@ -4976,21 +5006,18 @@ void RendererWorkspace::populateGraphSettings(QFormLayout& outFields, QWidget& i
         &RenderGraphSettingsEditor::SettingEdited,
         this,
         [this, editor](const QString& identity, const QJsonValue& value) { setGraphSetting(identity, value, editor); });
-    QToolButton* section = new QToolButton(&inoutParent);
-    section->setObjectName(QStringLiteral("renderGraphToggleSettings"));
-    section->setText(QStringLiteral("Graph settings"));
-    section->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    section->setCheckable(true);
-    section->setChecked(mIsGraphSettingsSectionExpanded);
-    section->setArrowType(mIsGraphSettingsSectionExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-    editor->setVisible(mIsGraphSettingsSectionExpanded);
-    connect(section, &QToolButton::toggled, this, [this, editor, section](bool isExpanded) {
+    DisclosureButton& section = AddGraphDisclosureSection(outFields,
+                                                          inoutParent,
+                                                          QStringLiteral("Graph settings"),
+                                                          *editor,
+                                                          mIsGraphSettingsSectionExpanded);
+    section.setObjectName(QStringLiteral("renderGraphToggleSettings"));
+    connect(&section, &QToolButton::toggled, this, [this](bool isExpanded) {
         mIsGraphSettingsSectionExpanded = isExpanded;
-        section->setArrowType(isExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-        editor->setVisible(isExpanded);
     });
-    outFields.addRow(section);
-    outFields.addRow(editor);
+    QFormLayout* settingsFormOrNull = qobject_cast<QFormLayout*>(editor->layout());
+    LUDUS_REQUIRE(settingsFormOrNull != nullptr);
+    AddGraphPropertiesGrid(*settingsFormOrNull, inoutParent);
 }
 
 void RendererWorkspace::setGraphSetting(const QString& identity, const QJsonValue& value, QWidget* editOrigin)
@@ -5052,7 +5079,13 @@ void RendererWorkspace::renderEdges()
     const QJsonArray outputs = configuration.value(QStringLiteral("outputs")).toArray();
     const QJsonArray inputs = configuration.value(QStringLiteral("inputs")).toArray();
     const bool hasSelection = mSelectedNodes.isEmpty() == false;
-    mGraphSummary->setVisible(hasSelection == false && configuration.isEmpty() == false);
+    const bool isSummaryVisible = hasSelection == false && configuration.isEmpty() == false;
+    mGraphSummary->setVisible(isSummaryVisible);
+    QWidget* summarySeparatorOrNull = mInspector->findChild<QWidget*>(QStringLiteral("renderGraphSummarySeparator"));
+    if (summarySeparatorOrNull != nullptr)
+    {
+        summarySeparatorOrNull->setVisible(isSummaryVisible);
+    }
     mConnections->setVisible(hasSelection == true && configuration.isEmpty() == false);
     QStringList outputNames;
     for (const QJsonValueConstRef output : outputs)
@@ -6990,6 +7023,95 @@ QString RendererWorkspace::GetProjectRootGraphPath() const
         return {};
     }
     return relative;
+}
+
+DeviceDemoGraphState RendererWorkspace::GetDeviceDemoGraphState() const
+{
+    DeviceDemoGraphState state;
+    state.IsLoaded = mDocument.IsLoaded();
+    state.IsBuiltIn = mDocument.IsBuiltIn();
+    state.IsDirty = IsDirty();
+    state.IsJobActive = IsJobActive();
+    state.IsBuildPending = IsBuildPending();
+    state.Configuration = GetConfiguration();
+    state.BuildProblem = GetRenderProblem();
+    state.BuildSettings = mBuildSettings;
+    if (state.IsLoaded == false || state.IsBuiltIn == true || mProjectRoot.isEmpty() == true)
+    {
+        return state;
+    }
+    const QString rootAbsolute =
+        QFileInfo(QDir(mDocument.GetPackageRoot()).filePath(mDocument.GetRootGraph())).canonicalFilePath();
+    if (rootAbsolute.isEmpty() == false)
+    {
+        const QString relativeRoot = QDir(mProjectRoot).relativeFilePath(rootAbsolute);
+        if (relativeRoot.isEmpty() == false && relativeRoot.startsWith(QStringLiteral("../")) == false &&
+            QDir::isAbsolutePath(relativeRoot) == false)
+        {
+            state.RootGraphPath = relativeRoot;
+        }
+    }
+    const QString manifestRelativeName = manifestFile();
+    const QString manifestAbsolute =
+        QFileInfo(QDir(mDocument.GetPackageRoot()).filePath(manifestRelativeName)).canonicalFilePath();
+    if (manifestAbsolute.isEmpty() == false)
+    {
+        const QString relativeManifest = QDir(mProjectRoot).relativeFilePath(manifestAbsolute);
+        if (relativeManifest.isEmpty() == false && relativeManifest.startsWith(QStringLiteral("../")) == false &&
+            QDir::isAbsolutePath(relativeManifest) == false)
+        {
+            state.GraphManifestPath = relativeManifest;
+        }
+        QFile manifestFileHandle(manifestAbsolute);
+        if (manifestFileHandle.open(QIODevice::ReadOnly) == true)
+        {
+            const QJsonObject manifestObject =
+                QJsonDocument::fromJson(manifestFileHandle.read(MAX_DEVICE_DEMO_MANIFEST_BYTES)).object();
+            const QJsonArray settingsArray = manifestObject.value(QStringLiteral("settings")).toArray();
+            QStringList settingParts;
+            for (const QJsonValue entry : settingsArray)
+            {
+                const QJsonObject setting = entry.toObject();
+                const QString id = setting.value(QStringLiteral("id")).toString();
+                if (id.isEmpty() == true)
+                {
+                    continue;
+                }
+                const QJsonValue value = setting.value(QStringLiteral("value"));
+                const QString text =
+                    value.isBool() == true
+                        ? (value.toBool() == true ? QStringLiteral("true") : QStringLiteral("false"))
+                        : (value.isDouble() == true ? QString::number(value.toDouble()) : value.toString());
+                settingParts.append(QStringLiteral("%1=%2").arg(id, text));
+            }
+            state.SettingsSummary = settingParts.join(QStringLiteral(", "));
+        }
+    }
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    if (mPreviewOrNull != nullptr && mPreviewOrNull->GetPresentedGeneration() != 0 &&
+        mPreviewOrNull->HasPresentedCatalogue() == true)
+    {
+        const RenderGraphPreviewSource& source = mPreviewOrNull->GetActiveSource();
+        const QString expectedRuntime = GetRuntimePackagePath();
+        const QString activeRuntime = mPreviewOrNull->GetActivePackagePath();
+        state.IsPreviewPresented = true;
+        state.PresentedGeneration = mPreviewOrNull->GetPresentedGeneration();
+        state.PresentedSourceRevision = source.SourceRevision;
+        state.PresentedInputIdentity = source.InputIdentity;
+        state.IsPreviewFallback =
+            expectedRuntime.isEmpty() == false && activeRuntime.isEmpty() == false &&
+            QFileInfo(activeRuntime).canonicalFilePath() != QFileInfo(expectedRuntime).canonicalFilePath();
+        const QByteArray draftIdentity =
+            ComputeRenderGraphBuildIdentity(mDocument, state.Configuration, RenderGraphSource::Draft);
+        state.IsPreviewCurrent = source.InputIdentity.isEmpty() == false && source.InputIdentity == draftIdentity &&
+                                 state.IsPreviewFallback == false;
+        if (state.IsPreviewFallback == false && expectedRuntime.isEmpty() == false)
+        {
+            state.PresentedBuildTreePath = buildDirectory();
+        }
+    }
+#endif
+    return state;
 }
 
 void RendererWorkspace::renderCanvas()

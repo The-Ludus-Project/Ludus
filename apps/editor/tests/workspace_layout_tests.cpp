@@ -6,6 +6,7 @@
 #include "internal/code_references_window.h"
 #include "internal/controller.h"
 #include "internal/document_well.h"
+#include "internal/editor_style.h"
 #include "internal/error_list.h"
 #include "internal/main_window.h"
 #include "internal/play_progress.h"
@@ -15,6 +16,7 @@
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 #include "internal/script_workspace.h"
+#include "internal/theme_colour.h"
 #include "internal/world_workspace.h"
 
 #include <ludus/foundation/base/types.h>
@@ -24,6 +26,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QByteArray>
+#include <QColor>
 #include <QComboBox>
 #include <QDir>
 #include <QDockWidget>
@@ -34,12 +37,14 @@
 #include <QHeaderView>
 #include <QHelpEvent>
 #include <QIcon>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QKeySequence>
 #include <QLabel>
+#include <QPalette>
 #include <QPixmap>
 #include <QPushButton>
 #include <QRect>
@@ -1002,6 +1007,66 @@ TEST_CASE("The Error List shows severity as an icon and hides an empty Code colu
     CHECK(tableOrNull->isColumnHidden(CODE_COLUMN) == false);
     REQUIRE(tableOrNull->rowCount() == 1);
     CHECK(tableOrNull->item(0, CODE_COLUMN)->text() == QStringLiteral("RenderGraphPreviewFailed"));
+}
+
+TEST_CASE("Error List rows colour errors and warnings in every appearance", "[editor][layout][error-list]")
+{
+    // Large enough for every drawing to hold a pixel its stroke covers completely.
+    constexpr int SAMPLE_SIZE = 96;
+    constexpr int OPAQUE_ALPHA = 255;
+    const auto getInk = [](const QTableWidget& table, int row, QIcon::Mode mode) {
+        const QTableWidgetItem* itemOrNull = table.item(row, 0);
+        REQUIRE(itemOrNull != nullptr);
+        const QImage image = itemOrNull->icon().pixmap(QSize(SAMPLE_SIZE, SAMPLE_SIZE), 1.0, mode).toImage();
+        for (int y = 0; y < image.height(); ++y)
+        {
+            for (int x = 0; x < image.width(); ++x)
+            {
+                if (qAlpha(image.pixel(x, y)) == OPAQUE_ALPHA)
+                {
+                    return QColor::fromRgb(image.pixel(x, y));
+                }
+            }
+        }
+        return QColor();
+    };
+    /// Puts the application's palette back, also when a check ends the case early.
+    struct PaletteRestorer final
+    {
+        QPalette Original = QApplication::palette();
+        ~PaletteRestorer()
+        {
+            QApplication::setPalette(Original);
+        }
+    };
+    const PaletteRestorer restorer;
+
+    ErrorListEntry message;
+    message.Severity = ErrorListSeverity::Message;
+    message.Producer = ErrorListProducer::Build;
+    message.Description = QStringLiteral("Build finished.");
+    ErrorListEntry warning = message;
+    warning.Severity = ErrorListSeverity::Warning;
+    ErrorListEntry error = message;
+    error.Severity = ErrorListSeverity::Error;
+    ErrorList list;
+    list.ReplaceEntries(ErrorListProducer::Build, {message, warning, error});
+    const QTableWidget* tableOrNull = list.findChild<QTableWidget*>(QStringLiteral("errorListTable"));
+    REQUIRE(tableOrNull != nullptr);
+    REQUIRE(tableOrNull->rowCount() == 3);
+    // The rows stay as they are while the appearance changes, as when the system switches to dark.
+    for (const bool isDark : {true, false})
+    {
+        QApplication::setPalette(MakeEditorPalette(restorer.Original, isDark, false));
+        CAPTURE(isDark);
+        for (const QIcon::Mode mode : {QIcon::Normal, QIcon::Selected})
+        {
+            CHECK(getInk(*tableOrNull, 0, mode) ==
+                  QApplication::palette().color(QPalette::Active, QPalette::ButtonText));
+            CHECK(getInk(*tableOrNull, 1, mode) == GetThemeQColour(design::ThemeColour::StatusWarning));
+            CHECK(getInk(*tableOrNull, 2, mode) == GetThemeQColour(design::ThemeColour::StatusDanger));
+        }
+    }
 }
 
 TEST_CASE("The Project Explorer opens under the documents across their width on a MacBook Air", "[editor][layout]")

@@ -411,6 +411,7 @@ bool PreviewGpuGeneration::prepareRenderer() noexcept
     limits.Meshes = static_cast<uint32>(PREVIEW_MESH_CAPACITY);
     limits.Objects = static_cast<uint32>(MAX_PREVIEW_OBJECTS);
     limits.Materials = static_cast<uint32>(PREVIEW_MATERIAL_CAPACITY) * MATERIAL_VERSIONS_PER_SLOT;
+    limits.MaterialPrograms = 4; // ludus-style: magic-number headroom for rigid, wind, and debug programs
     limits.Snapshots = 8;
     limits.HostBytes = usize{128} * 1024 * 1024;
     return acceptStage(Renderer.Initialize(Device,
@@ -491,12 +492,29 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
             const PreviewShaderProgram program = Shading == PreviewShading::ClearCoatTrial
                                                      ? PreviewShaderProgram::ClusteredClearCoatTrial
                                                      : PreviewShaderProgram::ClusteredAuthored;
-            return acceptStage(Renderer.PrewarmLitProgram(Shaders.Get(program, PreviewShaderStage::Vertex),
-                                                          Shaders.Get(program, PreviewShaderStage::Fragment),
-                                                          Shaders.Get(PreviewShaderProgram::ClusteredAuthoredShadow,
-                                                                      PreviewShaderStage::Fragment),
-                                                          mProgram),
-                               PreparationStage::Assets);
+            const rhi::RasterStatus prewarmed = Renderer.PrewarmLitProgram(
+                Shaders.Get(program, PreviewShaderStage::Vertex),
+                Shaders.Get(program, PreviewShaderStage::Fragment),
+                Shaders.Get(PreviewShaderProgram::ClusteredAuthoredShadow, PreviewShaderStage::Fragment),
+                mProgram);
+            if (IsAccepted(prewarmed) == false)
+            {
+                return false;
+            }
+            if (hasBendingFoliage() == true && Shading != PreviewShading::ClearCoatTrial)
+            {
+                const rhi::RasterStatus windPrewarmed = Renderer.PrewarmLitProgram(
+                    Shaders.Get(PreviewShaderProgram::ClusteredAuthoredFoliageWind, PreviewShaderStage::Vertex),
+                    Shaders.Get(PreviewShaderProgram::ClusteredAuthoredFoliageWind, PreviewShaderStage::Fragment),
+                    Shaders.Get(PreviewShaderProgram::ClusteredAuthoredFoliageWindShadow, PreviewShaderStage::Fragment),
+                    mFoliageWindProgram);
+                if (IsAccepted(windPrewarmed) == false)
+                {
+                    return false;
+                }
+                mHasFoliageWindProgram = true;
+            }
+            return acceptStage(prewarmed, PreparationStage::Assets);
         }
         if (shouldUseUnlitDebugView() == true)
         {
@@ -509,7 +527,7 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
                                    getDebugFillMode()),
                                PreparationStage::Assets);
         }
-        return acceptStage(
+        const rhi::RasterStatus prewarmed =
             shouldUseLitMaterials() == true
                 ? Renderer.PrewarmLitProgram(Shaders.Get(PreviewShaderProgram::Lit, PreviewShaderStage::Vertex),
                                              Shaders.Get(PreviewShaderProgram::Lit, PreviewShaderStage::Fragment),
@@ -518,8 +536,24 @@ bool PreviewGpuGeneration::prepareMaterials() noexcept
                 : Renderer.PrewarmMaterialProgram(
                       Shaders.Get(PreviewShaderProgram::Material, PreviewShaderStage::Vertex),
                       Shaders.Get(PreviewShaderProgram::Material, PreviewShaderStage::Fragment),
-                      mProgram),
-            PreparationStage::Assets);
+                      mProgram);
+        if (IsAccepted(prewarmed) == false)
+        {
+            return false;
+        }
+        if (shouldUseLitMaterials() == false && hasBendingFoliage() == true)
+        {
+            const rhi::RasterStatus windPrewarmed = Renderer.PrewarmMaterialProgram(
+                Shaders.Get(PreviewShaderProgram::MaterialFoliageWind, PreviewShaderStage::Vertex),
+                Shaders.Get(PreviewShaderProgram::MaterialFoliageWind, PreviewShaderStage::Fragment),
+                mFoliageWindProgram);
+            if (IsAccepted(windPrewarmed) == false)
+            {
+                return false;
+            }
+            mHasFoliageWindProgram = true;
+        }
+        return acceptStage(prewarmed, PreparationStage::Assets);
     }
     return status == rhi::RasterStatus::Pending ||
            (status == rhi::RasterStatus::Ready &&
@@ -585,6 +619,18 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
     if (programStatus != rhi::RasterStatus::Ready)
     {
         return false;
+    }
+    if (mHasFoliageWindProgram == true)
+    {
+        const rhi::RasterStatus windProgramStatus = Renderer.GetStatus(mFoliageWindProgram);
+        if (windProgramStatus == rhi::RasterStatus::Pending)
+        {
+            return true;
+        }
+        if (windProgramStatus != rhi::RasterStatus::Ready)
+        {
+            return false;
+        }
     }
     if (mAreAssetsCreated == false)
     {
@@ -809,6 +855,11 @@ bool PreviewGpuGeneration::prepareAssets(QString& outError) noexcept
         {
             return false;
         }
+        if (mHasFoliageWindProgram == true && shouldUseLitMaterials() == false &&
+            IsAccepted(Renderer.CreateMaterial(mFoliageWindProgram, description, mFoliageWindMaterials[i])) == false)
+        {
+            return false;
+        }
     }
     mStage = PreparationStage::Snapshot;
     return true;
@@ -922,6 +973,7 @@ rhi::RasterStatus PreviewGpuGeneration::makeUnlitItems(Array<renderer::SceneItem
         const PreviewObject& object = getDraw(i);
         renderer::SceneItem& item = items[i];
         item.FoliageOrNull = object.FoliageOrNull;
+        item.FoliageWind = object.FoliageWind;
         item.Geometry = mMeshes[object.Mesh];
         item.Transform = object.Transform;
         item.Material.Color = Shading == PreviewShading::Solid ? math::Vector4{1, 1, 1, 1} : object.Tint;
@@ -931,12 +983,16 @@ rhi::RasterStatus PreviewGpuGeneration::makeUnlitItems(Array<renderer::SceneItem
         {
             // Debug views need a lit material on every object; untextured ones share the default slot.
             const int32 slot = object.Surface >= 0 ? object.Surface : getDefaultDebugMaterial();
-            const rhi::RasterStatus status = Renderer.GetStatus(mMaterials[slot]);
+            const renderer::MaterialVersion selected =
+                mHasFoliageWindProgram == true && shouldUseLitMaterials() == false && isBendingFoliage(object) == true
+                    ? mFoliageWindMaterials[slot]
+                    : mMaterials[slot];
+            const rhi::RasterStatus status = Renderer.GetStatus(selected);
             if (status != rhi::RasterStatus::Ready)
             {
                 return status;
             }
-            item.Surface = mMaterials[slot];
+            item.Surface = selected;
             if (isDebugView == true)
             {
                 item.Material.Color = {1, 1, 1, 1};
@@ -1297,12 +1353,37 @@ const PreviewObject& PreviewGpuGeneration::getDraw(usize index) const noexcept
                                             : Source.FoliageParts.at(position - Source.Objects.size()).Draw;
 }
 
+bool PreviewGpuGeneration::isBendingFoliage(const PreviewObject& object) const noexcept
+{
+    return object.FoliageOrNull.Get() != nullptr && object.FoliageWind.IsAnchored == false &&
+           object.FoliageWind.MaximumMainBendMetres > 0;
+}
+
+bool PreviewGpuGeneration::isBendingFoliageIndex(usize index) const noexcept
+{
+    return isBendingFoliage(getDraw(index));
+}
+
+bool PreviewGpuGeneration::hasBendingFoliage() const noexcept
+{
+    const usize count = getDrawCount();
+    for (usize i = 0; i < count; ++i)
+    {
+        if (isBendingFoliageIndex(i) == true)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 #if defined(LUDUS_EDITOR_GPU_PREVIEW)
 void PreviewGpuGeneration::describeFoliage(usize index, renderer::SceneItem& outItem) const noexcept
 {
     const PreviewObject& part = getDraw(index);
     outItem.Geometry = mMeshes[part.Mesh];
     outItem.FoliageOrNull = part.FoliageOrNull;
+    outItem.FoliageWind = part.FoliageWind;
     // Object IDs are hashes of entity keys; skip the one that happens to match, so the snapshot stays unique.
     outItem.SourceId = ~static_cast<uint64>(index);
     const Array<resources::SceneObject>& objects = Source.Definition->Objects;
@@ -1484,7 +1565,9 @@ rhi::RasterStatus PreviewGpuGeneration::createLightingMaterial(usize objectIndex
         SetUnresolvedMaterialDiagnostic(material);
     }
     renderer::LightSelection report;
-    return resources.Renderer.CreateLitMaterial(mProgram, material, outMaterial, report);
+    const renderer::MaterialProgram selectedProgram =
+        mHasFoliageWindProgram == true && isBendingFoliageIndex(objectIndex) == true ? mFoliageWindProgram : mProgram;
+    return resources.Renderer.CreateLitMaterial(selectedProgram, material, outMaterial, report);
 #else
     static_cast<void>(objectIndex);
     static_cast<void>(hasShadows);
@@ -1651,6 +1734,18 @@ bool PreviewGpuGeneration::prepareLighting(rhi::SurfaceHandle surface, QString& 
             description.Width = description.Height = preview_lighting::SHADOW_ATLAS_PIXELS;
             description.Regions = resources.Lighting.Shadows.GetData();
             description.Count = resources.Lighting.ShadowCount;
+            if (mHasFoliageWindProgram == true &&
+                resources.Source.FoliageWind.Mode == renderer::FoliageWindMode::Active)
+            {
+                description.FoliageWindOrNull = &resources.Source.FoliageWind;
+                if (resources.Source.HasStartView == true)
+                {
+                    mShadowWindCameraPosition = {static_cast<float32>(resources.Source.StartView.EyeWorld.X),
+                                                 static_cast<float32>(resources.Source.StartView.EyeWorld.Y),
+                                                 static_cast<float32>(resources.Source.StartView.EyeWorld.Z)};
+                }
+                description.FoliageWindCameraPositionOrNull = &mShadowWindCameraPosition;
+            }
             if (IsAccepted(resources.Renderer.PrepareShadowAtlas(resources.Casters, description, resources.Shadows)) ==
                 false)
             {

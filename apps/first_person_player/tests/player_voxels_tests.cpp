@@ -317,6 +317,68 @@ TEST_CASE("Play draws exactly the published cells after edits across chunk seams
     CHECK(play.Scene.Items[play.Meshes.GetSize()].IsIntentionallyExcluded == true);
 }
 
+TEST_CASE("Play names the runs of each drawn mesh that an edit changed", "[playable-world][voxel]")
+{
+    Course play;
+    OpenCourse(play, {3, course::FLOOR_METRES + EYE_HEIGHT_METRES, LANE_Z});
+    usize identifiedCount = 0;
+    for (const ludus::graphics::renderer::RenderGraphMesh& mesh : play.Scene.Meshes)
+    {
+        if (mesh.Content.Identity == 0)
+        {
+            continue;
+        }
+        ++identifiedCount;
+        CHECK(mesh.Content.Revision == 1);
+        for (const ludus::graphics::renderer::RenderGraphMesh& other : play.Scene.Meshes)
+        {
+            CHECK((&other == &mesh || other.Content.Identity != mesh.Content.Identity));
+        }
+    }
+    CHECK(identifiedCount > 0);
+    const usize spareMesh = play.Scene.Items[play.Meshes.GetSize()].MeshIndex;
+    CHECK(play.Scene.Meshes[spareMesh].Content.Identity == 0);
+
+    const voxel::VoxelCellBox box
+    {
+        .Minimum = { .X = 30, .Y = 3, .Z = 1 },
+        .Maximum = { .X = 33, .Y = 4, .Z = 4 },
+    };
+    REQUIRE(Edit(play,
+                 {
+                     .Operation = voxel::VoxelEditOperation::Add,
+                     .Box = box,
+                     .Material = SPARE_MATERIAL,
+                 })
+                .Edit.Status == VoxelSimulationStatus::Success);
+    const ludus::graphics::renderer::RenderGraphMesh& spare = play.Scene.Meshes[spareMesh];
+    const uint64 identity = spare.Content.Identity;
+    CHECK(identity != 0);
+    CHECK(spare.Content.Revision == 2);
+    CHECK(spare.Content.BaseRevision == 1);
+    usize listedIndices = 0;
+    for (const ludus::graphics::renderer::RenderGraphMeshRange& run : spare.Content.Indices)
+    {
+        CHECK(run.Revision == 2);
+        listedIndices += run.Count;
+    }
+    CHECK(listedIndices == spare.Geometry.IndexCount);
+
+    // Without faces the item is excluded and draws no named content. With faces again, it is the same mesh.
+    REQUIRE(Edit(play, { .Operation = voxel::VoxelEditOperation::Remove, .Box = box }).Edit.Status ==
+            VoxelSimulationStatus::Success);
+    CHECK(play.Scene.Meshes[spareMesh].Content.Identity == 0);
+    REQUIRE(Edit(play,
+                 {
+                     .Operation = voxel::VoxelEditOperation::Add,
+                     .Box = box,
+                     .Material = SPARE_MATERIAL,
+                 })
+                .Edit.Status == VoxelSimulationStatus::Success);
+    CHECK(play.Scene.Meshes[spareMesh].Content.Identity == identity);
+    CHECK(play.Scene.Meshes[spareMesh].Content.Revision == 4);
+}
+
 TEST_CASE("A walk plan edits voxels and drops boxes, and the record keeps what they did", "[playable-world][voxel]")
 {
     constexpr std::string_view PLAN =
@@ -338,6 +400,8 @@ TEST_CASE("A walk plan edits voxels and drops boxes, and the record keeps what t
         const WalkControls controls = walk.Sample({ .EyeWorld = play.EyeWorld, .Yaw = 0, .SpeedMetresPerSecond = 4 });
         REQUIRE(record.Apply(controls.Voxels, play.Session.GetTick(), play.Session.Voxels, play.Walk, play.Scene) ==
                 true);
+        // Only the first renderer step after an edit counts, and only for the edit that changed the World.
+        record.RecordUpdate(static_cast<float64>(tick + 1));
         Advance(play, 1);
     }
     REQUIRE(walk.GetOutcome() == WalkOutcome::Reached);
@@ -354,6 +418,15 @@ TEST_CASE("A walk plan edits voxels and drops boxes, and the record keeps what t
     CHECK(status == "success");
     REQUIRE(root.Get("edits").At(1).Get("status").String(status) == true);
     CHECK(status == "occupied");
+    float64 firstMilliseconds = 0;
+    float64 secondMilliseconds = 1;
+    REQUIRE(root.Get("edits").At(0).Get("rendererMilliseconds").Number(firstMilliseconds) == true);
+    REQUIRE(root.Get("edits").At(1).Get("rendererMilliseconds").Number(secondMilliseconds) == true);
+    constexpr float64 MILLISECONDS_PER_SECOND = 1000;
+    // The drop, 90 ticks of waiting, then the edit.
+    CHECK(firstMilliseconds > 90 * MILLISECONDS_PER_SECOND);
+    CHECK(firstMilliseconds < 95 * MILLISECONDS_PER_SECOND);
+    CHECK(secondMilliseconds == 0);
     REQUIRE(root.Get("drops").Count() == 1);
     REQUIRE(root.Get("drops").At(0).Get("status").String(status) == true);
     CHECK(status == "success");

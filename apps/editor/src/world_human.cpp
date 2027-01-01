@@ -27,11 +27,16 @@ const QString FOLDER = QStringLiteral("folder");
 const QString FACE = QStringLiteral("face");
 const QString APPEARANCE = QStringLiteral("appearance");
 const QString HAIRLINE = QStringLiteral("hairline");
+const QString HAIR_REROLL = QStringLiteral("hairReroll");
 const QString HAIR_LIBRARY_FILE = QStringLiteral("hair.json");
 
 /// Component property prefixes in HumanHairRegion order.
 constexpr StaticArray<QLatin1StringView, HUMAN_HAIR_REGION_COUNT> REGION_KEYS{
     {"scalp"_L1, "brows"_L1, "lashes"_L1, "facialHair"_L1}};
+
+/// Most changes a picture makes to the other regions and the hairline: each region is refreshed, dyed and left out at
+/// most once.
+constexpr usize MAX_PICTURE_STEPS = 1 + (3 * HUMAN_HAIR_REGION_COUNT);
 
 QString GetRegionKey(usize region, QLatin1StringView property)
 {
@@ -129,6 +134,7 @@ HumanRecipe ReadHumanRecipe(const QJsonObject& component)
     recipe.Face = component.value(FACE).toString();
     recipe.Appearance = component.value(APPEARANCE).toString();
     recipe.Hairline = component.value(HAIRLINE).toString();
+    recipe.HairReroll = component.value(HAIR_REROLL).toInt(0);
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         HumanHairPick& pick = recipe.Hair[i];
@@ -145,7 +151,8 @@ QJsonObject MakeHumanComponent(const HumanRecipe& recipe)
     QJsonObject component{{FOLDER, recipe.Folder},
                           {FACE, recipe.Face},
                           {APPEARANCE, recipe.Appearance},
-                          {HAIRLINE, recipe.Hairline}};
+                          {HAIRLINE, recipe.Hairline},
+                          {HAIR_REROLL, recipe.HairReroll}};
     for (usize i = 0; i < HUMAN_HAIR_REGION_COUNT; ++i)
     {
         const HumanHairPick& pick = recipe.Hair[i];
@@ -490,6 +497,77 @@ HumanHairProposal InspectHumanHair(const HumanHairLibrary& library, const HumanR
                                  repaired});
     }
     return proposal;
+}
+
+HumanPictureRecipe MakeHumanPictureRecipe(const HumanHairLibrary& library,
+                                          const HumanRecipe& current,
+                                          HumanHairRegion region,
+                                          const QString& style)
+{
+    HumanPictureRecipe picture;
+    picture.Recipe = library.WithStyle(current, region, style);
+    picture.Recipe.HairReroll = 0;
+    for (HumanHairPick& pick : picture.Recipe.Hair)
+    {
+        pick.IsLocked = false;
+    }
+    QStringList without;
+    QString hairline;
+    // Each step removes one problem of another region or the hairline, so the steps are bounded. What remains is about
+    // the style itself, and its cook explains it.
+    for (usize step = 0; step < MAX_PICTURE_STEPS; ++step)
+    {
+        HumanHairReport report;
+        if (library.Check(picture.Recipe, report) == true)
+        {
+            break;
+        }
+        if (report.Issue == HumanHairIssue::UnknownHairline ||
+            (report.Issue == HumanHairIssue::IncompatibleHairline && report.Region == region &&
+             report.RepairHairline.View().empty() == false))
+        {
+            picture.Recipe.Hairline = report.Issue == HumanHairIssue::UnknownHairline
+                                          ? ToText(library.GetCatalogue().Hairlines[0].View())
+                                          : ToText(report.RepairHairline.View());
+            hairline = GetHumanChoiceName(picture.Recipe.Hairline).toLower();
+            continue;
+        }
+        const HumanHairRegion other = report.Issue == HumanHairIssue::ConflictingStyles && report.Region == region
+                                          ? report.OtherRegion
+                                          : report.Region;
+        if (other == region)
+        {
+            break;
+        }
+        const QString otherStyle = GetPick(picture.Recipe, other).Style;
+        if (report.Issue == HumanHairIssue::StaleFit)
+        {
+            picture.Recipe = library.WithStyle(picture.Recipe, other, otherStyle);
+        }
+        else if (report.Issue == HumanHairIssue::UnknownDye)
+        {
+            GetPick(picture.Recipe, other).Dye = ToText(library.GetCatalogue().Dyes[0].Id.View());
+        }
+        else if (otherStyle.isEmpty() == false)
+        {
+            picture.Recipe = library.WithStyle(picture.Recipe, other, {});
+            without.append(GetHumanChoiceName(otherStyle));
+        }
+        else
+        {
+            break;
+        }
+    }
+    if (hairline.isEmpty() == false)
+    {
+        picture.Note = QStringLiteral("Shown with the %1 hairline.").arg(hairline);
+    }
+    if (without.isEmpty() == false)
+    {
+        picture.Note += picture.Note.isEmpty() == true ? QString() : QStringLiteral(" ");
+        picture.Note += QStringLiteral("Shown without %1.").arg(without.join(QStringLiteral(" and ")));
+    }
+    return picture;
 }
 
 QStringList ListHumanFiles(const QString& projectRoot, const QString& folder, const QString& kind)

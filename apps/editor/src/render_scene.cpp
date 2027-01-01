@@ -174,15 +174,13 @@ constexpr float64 MAX_PREVIEW_COORDINATE = 1e6;
 constexpr float32 MAX_PREVIEW_COORDINATE_FLOAT = 1e6F;
 /// Orthogonality tolerance for a World object's composed transform.
 constexpr float32 WORLD_TRANSFORM_TOLERANCE = 1e-4F;
-/// Members of a preview mesh document: version, positions, uvs and indices.
-constexpr usize PREVIEW_MESH_FIELD_COUNT = 4;
 /// Most positions one preview mesh may declare.
 constexpr usize MAX_PREVIEW_MESH_POSITIONS = 4096;
 /// Most triangle indices one preview mesh may declare.
 constexpr usize MAX_PREVIEW_MESH_INDICES = 12288;
 /// Indices per triangle in a preview mesh index list.
 constexpr usize TRIANGLE_INDEX_COUNT = 3;
-/// Components of a preview mesh position (X, Y and Z).
+/// Components of a preview mesh position or normal (X, Y and Z).
 constexpr usize POSITION_COMPONENT_COUNT = 3;
 /// Unitless scale on the farthest scene-bound corner distance, so geometry on the bound is not
 /// clipped by rounding at a finite far plane.
@@ -795,12 +793,16 @@ bool Mesh(const QByteArray& bytes, PreviewMesh& mesh, QString& error)
     const auto object = document.Root();
     const auto positions = object.Get("positions"), uvs = object.Get("uvs"), indices = object.Get("indices");
     uint64 version = 0;
-    if (object.Fields({"version", "positions", "uvs", "indices"}) == false ||
-        object.MemberCount() != PREVIEW_MESH_FIELD_COUNT || object.Get("version").Integer(version) == false ||
-        version != 1 || positions.Array() == false || positions.Count() == 0 ||
-        positions.Count() > MAX_PREVIEW_MESH_POSITIONS || uvs.Array() == false || uvs.Count() != positions.Count() ||
-        indices.Array() == false || indices.Count() == 0 || indices.Count() > MAX_PREVIEW_MESH_INDICES ||
-        indices.Count() % TRIANGLE_INDEX_COUNT != 0)
+    // Optional: a mesh without normals is shaded with one normal per triangle.
+    const parsing::JsonValue normals = object.Get("normals");
+    const bool hasNormals = normals.Valid();
+    const bool hasKnownFields = hasNormals == true
+                                    ? object.Fields({"version", "positions", "uvs", "indices", "normals"})
+                                    : object.Fields({"version", "positions", "uvs", "indices"});
+    if (hasKnownFields == false || object.Get("version").Integer(version) == false || version != 1 ||
+        positions.Array() == false || positions.Count() == 0 || positions.Count() > MAX_PREVIEW_MESH_POSITIONS ||
+        uvs.Array() == false || uvs.Count() != positions.Count() || indices.Array() == false || indices.Count() == 0 ||
+        indices.Count() > MAX_PREVIEW_MESH_INDICES || indices.Count() % TRIANGLE_INDEX_COUNT != 0)
     {
         return Fail(error, QStringLiteral("Mesh needs v1, 1–4096 XYZ positions, matching UVs and triangle indices."));
     }
@@ -827,6 +829,26 @@ bool Mesh(const QByteArray& bytes, PreviewMesh& mesh, QString& error)
         }
         mesh.Positions.append(p);
         mesh.Uvs.append(t);
+    }
+    if (hasNormals == true && (normals.Array() == false || normals.Count() != positions.Count()))
+    {
+        return Fail(error,
+                    QStringLiteral("Mesh normals must match the positions, one XYZ direction each. Remove normals to "
+                                   "shade each triangle flat."));
+    }
+    for (usize i = 0; hasNormals == true && i < normals.Count(); ++i)
+    {
+        const parsing::JsonValue source = normals.At(i);
+        math::Vector3 normalMesh;
+        if (source.Array() == false || source.Count() != POSITION_COMPONENT_COUNT ||
+            number(source.At(0), normalMesh.X) == false || number(source.At(1), normalMesh.Y) == false ||
+            number(source.At(2), normalMesh.Z) == false ||
+            math::TryNormalize(normalMesh, normalMesh) != math::MathStatus::Success)
+        {
+            return Fail(error,
+                        QStringLiteral("Mesh normals[%1] must be three finite numbers that are not all zero.").arg(i));
+        }
+        mesh.Normals.append(normalMesh);
     }
     for (usize i = 0; i < indices.Count(); ++i)
     {
@@ -3283,6 +3305,7 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
     if (environment.HasWeather == true)
     {
         Rain = environment.Rain;
+        FoliageWind = environment.FoliageWind;
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {
@@ -3689,7 +3712,7 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
     view.EnableLod = isReference == false;
     view.LodWidth = width;
     view.LodHeight = height;
-    outView = view;
+    outView = foundation::Move(view);
     outError.clear();
     return true;
 }

@@ -79,7 +79,7 @@ MAX_BYTES = 4 * 1024 * 1024
 MAX_GENERATED_BYTES = 8 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
 # Keep its aggregate bound separate from the native compiler's per-request bound.
-MAX_FILES = 512
+MAX_FILES = 640
 MAX_SHADER_INCLUDE_DEPTH = 16
 MAX_PACKAGE_FILES = 8192
 MAX_PACKAGE_INDEX_BYTES = 2 * 1024 * 1024
@@ -349,7 +349,7 @@ def validate_manifest(value, *, check_ray_targets=True):
     return _validate_manifest(value, check_ray_targets)[:4]
 
 
-def _validate_manifest(value, check_ray_targets):
+def _validate_manifest(value, check_ray_targets, *, operation_program=None):
     keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest',
          ('settings', query_slots.FIELD, operations.FIELD))
     from . import render_graph_settings
@@ -479,7 +479,9 @@ def _validate_manifest(value, check_ray_targets):
             used.add(binding['id']); slots.add(binding['slot'])
             require(type(binding['schema']) is str and binding['schema'] in schemas and schemas[binding['schema']]['role'] == 'Uniform', 'Schema', program['id'], 'binding requires uniform schema')
         programs[program['id']] = program
-    bindings, collection_declarations = operations.validate(value, programs, sys.modules[__name__])
+    # The library inspects one candidate binding at a time. Builds always validate every program.
+    targets = programs if operation_program is None else {operation_program: programs[operation_program]}
+    bindings, collection_declarations = operations.validate(value, targets, sys.modules[__name__])
     techniques = {}
     bounded_list(value['techniques'], 8, 'techniques')
     for technique in value['techniques']:

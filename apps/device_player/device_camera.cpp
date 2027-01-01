@@ -247,7 +247,7 @@ bool DeviceCamera::BuildView(uint32 width, uint32 height, rr::ViewDescription& o
     view.EnableLod = true;
     view.LodWidth = width;
     view.LodHeight = height;
-    outView = view;
+    outView = foundation::Move(view);
     return true;
 }
 } // namespace ludus::device_player

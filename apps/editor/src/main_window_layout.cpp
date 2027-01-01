@@ -13,6 +13,7 @@
 #include "internal/document_well.h"
 #include "internal/edit_history.h"
 #include "internal/editor_commands.h"
+#include "internal/editor_guides.h"
 #include "internal/editor_icons.h"
 #include "internal/editor_style.h"
 #include "internal/engine_pin.h"
@@ -540,6 +541,10 @@ void MainWindow::BuildUi()
         }
     });
     Scripts_ = new ScriptWorkspace(Controller_, mDocuments);
+    Scripts_->EnableScriptCreation();
+    connect(Scripts_, &ScriptWorkspace::NewScriptRequested, this, [this]() {
+        changeProjectItem(ProjectItemAction::Create, ProjectItemKind::Scripts, {});
+    });
     Renderer_ = new RendererWorkspace(Controller_->Tooling(), mDocuments);
     mCodeArea = new CodeEditorArea(mDocuments);
     mCodeArea->setObjectName(QStringLiteral("codeEditorArea"));
@@ -1088,6 +1093,9 @@ void MainWindow::BuildUi()
     welcomeActions->addWidget(mSampleButtonOrNull);
     welcomeActions->addStretch();
     recentLayout->addLayout(welcomeActions);
+    QPushButton* firstProjectGuide = CreateFirstProjectLink(recentPanel);
+    firstProjectGuide->setIcon(GetEditorAccentIcon(EditorIcon::Help));
+    recentLayout->addWidget(firstProjectGuide, 0, Qt::AlignLeft);
     mWelcomeNewReasonOrNull = new QLabel(recentPanel);
     mWelcomeNewReasonOrNull->setObjectName(QStringLiteral("welcomeNewProjectReason"));
     mWelcomeNewReasonOrNull->setWordWrap(true);

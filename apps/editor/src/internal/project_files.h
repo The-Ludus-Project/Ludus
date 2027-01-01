@@ -3,6 +3,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QString>
 #include <QStringList>
 
@@ -12,6 +13,16 @@ namespace ludus::editor
 struct ProjectFileResult final
 {
     QString Path;
+    QString Error;
+};
+
+/// Snapshot of one removal. Paths are project-relative, parents before children.
+struct ProjectRemoval final
+{
+    QString Name;
+    QStringList Files;
+    QStringList Directories;
+    QString WholeFolder;
     QString Error;
 };
 
@@ -58,6 +69,13 @@ public:
     /// On success Path holds the recoverable folder. No references are rewritten.
     [[nodiscard]] static bool
     RemoveRenderGraphFolder(const QString& root, const QString& graph, ProjectFileResult& outResult);
+
+    /// Return local removal directories newest first. Never follow a redirected history.
+    [[nodiscard]] static QFileInfoList GetRemovals(const QString& root, QString& outError);
+    /// Inspect one removal without following child links. An error disables restoration.
+    [[nodiscard]] static ProjectRemoval InspectRemoval(const QString& root, const QString& name);
+    /// Recheck the snapshot and all destinations before moving. Roll back earlier moves on failure.
+    [[nodiscard]] static bool Restore(const QString& root, const ProjectRemoval& removal, QString& outError);
 
 private:
     [[nodiscard]] static bool moveToRecovery(const QString& root,

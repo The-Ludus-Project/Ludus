@@ -9,6 +9,7 @@
 #include "deferred_layout.luslh"
 #define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
 #define LUDUS_SKINNED 0
+#define LUDUS_FOLIAGE_WIND 0
 #include "renderer_lit.luslh"
 
 struct GBufferOutput

@@ -10,9 +10,9 @@ struct MotionGuide {
     }
 
     private static let moves = [
-        "Slide the iPad sideways.",
-        "Lift the iPad straight up.",
-        "Move the iPad toward the subject.",
+        "Slide the iPad sideways without turning. Watch the shot offset below.",
+        "Lift the iPad straight up without tilting.",
+        "Move the iPad toward the subject without tilting. Watch Forward below.",
         "Pan by turning to look left or right.",
         "Tilt the top edge toward or away from you.",
         "Roll by turning the screen like a steering wheel."
@@ -21,6 +21,7 @@ struct MotionGuide {
     private static let travel: Float = 0.50
     private static let pause = 2 * PosePolicy.microseconds
     private(set) var step = Step.idle
+    private var pendingFrame: PoseMeasurement?
     private var reference: PoseMeasurement?
     private var resting: PoseMeasurement?
     private var elapsed: UInt64 = 0
@@ -33,6 +34,7 @@ struct MotionGuide {
     private var isOffLine = false
     private var needsUpright = false
     private var lostOrigin: UInt64?
+    private var hadTrackingLoss = false
 
     var prompt: String {
         switch step {
@@ -93,7 +95,9 @@ struct MotionGuide {
         step = .outward
     }
 
-    mutating func hold() {
+    mutating func hold(trackingUnavailable: Bool) {
+        hadTrackingLoss = hadTrackingLoss || trackingUnavailable
+        pendingFrame = nil
         if step == .outward || step == .returning { step = .interrupted }
         if lostOrigin == nil { lostOrigin = reference?.origin }
         reference = nil
@@ -101,12 +105,14 @@ struct MotionGuide {
     }
 
     mutating func resume(_ sample: PoseMeasurement?) {
+        pendingFrame = nil
         guard let sample else { return }
         if let origin = lostOrigin {
-            if step == .cover { step = .reset }
+            if step == .cover && hadTrackingLoss { step = .reset }
             else if step == .reset && origin != sample.origin { step = .finished }
         }
         lostOrigin = nil
+        hadTrackingLoss = false
         reference = sample
     }
 
@@ -114,14 +120,30 @@ struct MotionGuide {
         2 * atan2(simd_length(rotation.imag), abs(rotation.real)) * 180 / .pi
     }
 
-    mutating func observe(_ sample: PoseMeasurement) {
+    // The travel check measures physical rests at sensor cadence. The six
+    // movement prompts only count poses that reached the displayed raster.
+    mutating func receive(_ sample: PoseMeasurement) {
+        if step == .outward || step == .returning { observe(sample) }
+    }
+
+    mutating func extract(_ sample: PoseMeasurement) {
+        if case .move = step { pendingFrame = sample }
+    }
+
+    mutating func publish() {
+        guard let sample = pendingFrame else { return }
+        pendingFrame = nil
+        observe(sample)
+    }
+
+    private mutating func observe(_ sample: PoseMeasurement) {
         guard lostOrigin == nil else { return }
         switch step {
         case .move, .outward, .returning: break
         default: return
         }
         guard let start = reference else { reference = sample; return }
-        guard start.origin == sample.origin else { hold(); return }
+        guard start.origin == sample.origin else { hold(trackingUnavailable: false); return }
         guard sample.captureUs > start.captureUs else { return }
         let offset = sample.position - start.position
         let initial = simd_quatf(vector: start.rotation)

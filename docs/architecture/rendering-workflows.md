@@ -846,7 +846,8 @@ infinite-line result to the endpoints or add implicit corner terms.
 copy, repair and share providers of a `SceneTraversal` slot from the canvas,
 Details, Code or a tool window. See
 [Use the Algorithm Library](../development/render-graph-authoring.md#use-the-algorithm-library).
-**Proposed:** other operations, adapters and browsing without a pass.
+The same chooser supports [direction proposals and their dependencies](../development/render-graph-authoring.md#inspect-and-repair-a-direction-proposal).
+Adapters and browsing without a pass remain proposed.
 
 The Library is a searchable view of the project package and
 installed SDK. Start at a selected graph slot or browse by operation.
@@ -880,15 +881,16 @@ rules](editor-architecture.md#asynchronous-work-and-publication).
 
 ## Follow a Stage 2 binding from the World to LUSL
 
-**Proposed** · [Algorithm Library extension #4714](https://github.com/The-Ludus-Project/Ludus/issues/4714)
+**Partly implemented** · [Algorithm Library extension #4714](https://github.com/The-Ludus-Project/Ludus/issues/4714)
 · [Installed comparison #4715](https://github.com/The-Ludus-Project/Ludus/issues/4715)
 
 Start with a saved mixed World, a full scan and a separate optical detector.
 Use the [Stage 2 operation contracts](rendering-algorithms.md#stage-2-operation-contracts)
 for the expected decisions. Keep Properties hidden for this exercise.
-The existing [Algorithm Library](#algorithm-library) supports traversal slots.
-The following exercise requires the additional operations and inspection
-paths in the proposal.
+The [Algorithm Library](#algorithm-library) binds traversal slots and
+exclusive proposals. It can inspect published query collection membership
+when the compiler reports it. The complete exercise below also needs
+optical adapter support and experiment replay.
 
 1. **Transport and sampling.** Open the camera caller on the canvas. Follow
    its continuation proposal to the Library. Copy a proposal into the project,
