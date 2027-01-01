@@ -173,6 +173,8 @@ const void* GetTargetIdentityOrNull(const WindowInfo& window) noexcept
             return window.Win32WindowOrNull;
         case platform::WindowSystem::UIKit:
             return window.MetalLayerOrNull;
+        case platform::WindowSystem::Android:
+            return window.AndroidWindowOrNull;
     }
     return nullptr;
 }

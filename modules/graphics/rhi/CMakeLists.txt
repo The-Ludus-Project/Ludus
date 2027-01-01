@@ -98,7 +98,7 @@ elseif(WIN32)
     ludus_configure_win32_target(ludus_graphics_rhi)
     target_link_libraries(ludus_graphics_rhi PRIVATE d3d12 dxgi dxguid user32)
 else()
-    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/presentation_vulkan.cpp src/device_fault_vulkan.cpp src/surface_formats_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp src/queue_domains_unsupported.cpp)
+    target_sources(ludus_graphics_rhi PRIVATE src/rhi_vulkan.cpp src/presentation_vulkan.cpp src/device_fault_vulkan.cpp src/surface_formats_vulkan.cpp src/window_surface_vulkan.cpp src/volk_impl.cpp src/vma.cpp src/hosted_vulkan.cpp src/hosted_consumer_vulkan.cpp src/queue_domains_unsupported.cpp)
     target_link_libraries(ludus_graphics_rhi PRIVATE volk::volk_headers ${CMAKE_DL_LIBS})
     file(READ "${PROJECT_SOURCE_DIR}/config/vulkan_memory_allocator.json" vma_pin)
     string(JSON vma_header_sha GET "${vma_pin}" sha256 "vk_mem_alloc.h")
@@ -117,6 +117,8 @@ else()
     target_compile_definitions(ludus_graphics_rhi PRIVATE VK_NO_PROTOTYPES)
     if(LUDUS_PLATFORM_ENABLE_WAYLAND)
         target_compile_definitions(ludus_graphics_rhi PRIVATE VK_USE_PLATFORM_WAYLAND_KHR)
+    elseif(ANDROID)
+        target_compile_definitions(ludus_graphics_rhi PRIVATE VK_USE_PLATFORM_ANDROID_KHR)
     endif()
 endif()
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -158,6 +160,7 @@ if(LUDUS_BUILD_TESTS AND NOT APPLE AND NOT WIN32)
         tests/buffer_access_vulkan_tests.cpp
         tests/buffer_range_vulkan_tests.cpp
         tests/surface_formats_vulkan_tests.cpp
+        tests/window_surface_vulkan_tests.cpp
         tests/presentation_vulkan_tests.cpp
         tests/depth_barrier_vulkan_tests.cpp)
     target_include_directories(ludus_graphics_rhi_tests PRIVATE src)

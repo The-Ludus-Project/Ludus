@@ -19,6 +19,7 @@
 #include "internal/surface.h"
 #include "internal/surface_formats_vulkan.h"
 #include "internal/vma.h"
+#include "internal/window_surface_vulkan.h"
 #include <ludus/foundation/containers/borrowed_view.hpp>
 
 #include <ludus/graphics/rhi/lifetime.h>
@@ -150,6 +151,8 @@ struct VulkanSurface final
     /// Incremented whenever CreateTargets() recreates this surface's depth attachment.
     uint64 DepthEpoch = 0;
     bool ShouldResize = true;
+    /// The compositor rotates this swapchain's images, which the driver reports as suboptimal on every frame.
+    bool IsRotatedByCompositor = false;
     bool IsConnected = false;
     uint64 RenderedFrames = 0;
     uint64 PresentedFrames = 0;
@@ -728,7 +731,8 @@ bool CreateTargets() noexcept
         info.imageArrayLayers = 1;
         info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        info.preTransform = caps.currentTransform;
+        info.preTransform = SelectSurfaceTransform(caps);
+        GetActiveSurface().IsRotatedByCompositor = info.preTransform != caps.currentTransform;
         for (auto alpha : {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
                            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
                            VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
@@ -1101,10 +1105,10 @@ bool CreateSharedInstance(const ApplicationInfo& app) noexcept
     }
     constexpr usize MAX_INSTANCE_EXTENSIONS = 5;
     StaticArray<const char*, MAX_INSTANCE_EXTENSIONS> extensions;
-    extensions[0] = VK_KHR_SURFACE_EXTENSION_NAME;
-    extensions[1] = "VK_KHR_wayland_surface";
     uint32 extensionCount = 0;
-#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
+#if defined(LUDUS_RHI_WINDOW_SURFACE_EXTENSION)
+    extensions[0] = VK_KHR_SURFACE_EXTENSION_NAME;
+    extensions[1] = LUDUS_RHI_WINDOW_SURFACE_EXTENSION;
     extensionCount = 2;
     uint32 availableCount = 0;
     if (Check(vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, nullptr)) == false ||
@@ -1360,7 +1364,8 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
     {
         return GetActiveSurface().Window.System == window.System &&
                GetActiveSurface().Window.Display == window.Display &&
-               GetActiveSurface().Window.Surface == window.Surface;
+               GetActiveSurface().Window.Surface == window.Surface &&
+               GetActiveSurface().Window.AndroidWindowOrNull == window.AndroidWindowOrNull;
     }
     GetActiveSurface().Window = window;
     if (IsHostedWindow() == true && window.HostedSurfaceOrNull == nullptr)
@@ -1370,23 +1375,11 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
     GetVulkan().IsHeadless = window.System == platform::WindowSystem::Headless || IsHostedWindow() == true;
     if (GetVulkan().IsHeadless == false)
     {
-#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
-        if (window.System != platform::WindowSystem::Wayland || window.Display == nullptr || window.Surface == nullptr)
+        if (HasNativeWindow(window) == false ||
+            Check(CreateWindowSurface(GetVulkan().Instance, window, GetActiveSurface().Surface)) == false)
         {
             return false;
         }
-        VkWaylandSurfaceCreateInfoKHR info{};
-        info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
-        info.display = window.Display;
-        info.surface = window.Surface;
-        if (Check(vkCreateWaylandSurfaceKHR(GetVulkan().Instance, &info, nullptr, &GetActiveSurface().Surface)) ==
-            false)
-        {
-            return false;
-        }
-#else
-        return false;
-#endif
     }
     uint32 count = 0;
     if (Check(vkEnumeratePhysicalDevices(GetVulkan().Instance, &count, nullptr)) == false || count == 0 ||
@@ -1464,8 +1457,7 @@ static bool ConnectPrimarySurface(const WindowInfo& window, bool& outIsAdapterAm
                     false ||
                 countExtensions > 512)
             {
-                LUDUS_LOG_ERROR(LOG_RHI,
-                                "Wayland rendering requires surface/swapchain maintenance1 for safe retirement");
+                LUDUS_LOG_ERROR(LOG_RHI, "Presentation requires surface/swapchain maintenance1 for safe retirement");
                 return false;
             }
             VkExtensionProperties propertiesExtensions[512]{};
@@ -1968,8 +1960,7 @@ StartupError Start(const ApplicationInfo& app, const WindowInfo& window, uint32 
     // Native ignores the browser selection (the facade already rejected a forced
     // browser backend via Supports); Vulkan is the only native backend.
     const bool isValidHosted = window.System == platform::WindowSystem::Hosted && window.HostedSurfaceOrNull != nullptr;
-    if (window.System != platform::WindowSystem::Headless && isValidHosted == false &&
-        (window.System != platform::WindowSystem::Wayland || window.Display == nullptr || window.Surface == nullptr))
+    if (window.System != platform::WindowSystem::Headless && isValidHosted == false && HasNativeWindow(window) == false)
     {
         return StartupError::InvalidWindow;
     }
@@ -2147,18 +2138,13 @@ StartupError CreateSurface(usize slot, const WindowInfo& window) noexcept
         return StartupError::InvalidWindow;
     }
     VulkanSurface& surface = GetVulkan().Surfaces[slot];
-    if (window.System == platform::WindowSystem::Wayland)
+    if (window.System != platform::WindowSystem::Headless && window.System != platform::WindowSystem::Hosted)
     {
-#if defined(VK_USE_PLATFORM_WAYLAND_KHR)
-        if (window.Display == nullptr || window.Surface == nullptr)
+        if (HasNativeWindow(window) == false)
         {
             return StartupError::InvalidWindow;
         }
-        VkWaylandSurfaceCreateInfoKHR info{};
-        info.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR;
-        info.display = window.Display;
-        info.surface = window.Surface;
-        if (Check(vkCreateWaylandSurfaceKHR(GetVulkan().Instance, &info, nullptr, &surface.Surface)) == false)
+        if (Check(CreateWindowSurface(GetVulkan().Instance, window, surface.Surface)) == false)
         {
             return StartupError::SurfaceUnavailable;
         }
@@ -2173,9 +2159,6 @@ StartupError CreateSurface(usize slot, const WindowInfo& window) noexcept
             surface.Surface = VK_NULL_HANDLE;
             return StartupError::SurfaceUnavailable;
         }
-#else
-        return StartupError::InvalidWindow;
-#endif
     }
     surface.Window = window;
     surface.Target = { .Width = window.Width, .Height = window.Height };
@@ -2342,7 +2325,7 @@ FrameStatus AcquireFrameSurface(const Frame& frame) noexcept
         }
         if (result == VK_SUBOPTIMAL_KHR)
         {
-            GetActiveSurface().ShouldResize = true;
+            GetActiveSurface().ShouldResize |= GetActiveSurface().IsRotatedByCompositor == false;
         }
         else if (Check(result) == false)
         {
@@ -2621,7 +2604,8 @@ FrameStatus End() noexcept
         }
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
         {
-            GetActiveSurface().ShouldResize = true;
+            GetActiveSurface().ShouldResize |=
+                result == VK_ERROR_OUT_OF_DATE_KHR || GetActiveSurface().IsRotatedByCompositor == false;
             return result == VK_ERROR_OUT_OF_DATE_KHR ? FrameStatus::Skipped : FrameStatus::Ready;
         }
         if (Check(result) == false)
