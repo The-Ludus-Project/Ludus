@@ -4,6 +4,7 @@
 #include "internal/world_climate.h"
 #include "internal/world_earth_time_field.h"
 #include "internal/world_weather_start.h"
+#include "internal/world_wind_preview.h"
 
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/base/core.h>
@@ -193,6 +194,15 @@ PreviewEnvironment WorldEnvironmentSession::MakeEnvironment() const
         if (mClimateProblem.isEmpty() == true)
         {
             environment.CloudDisplacementWorld = mSimulation.GetCloudDisplacementWorld();
+        }
+        weather::WindSnapshot windSnapshot;
+        if (mSimulation.TryCaptureWind({}, windSnapshot) == weather::WeatherSimulationStatus::Success)
+        {
+            constexpr uint64 DETAIL_CLOCK_WRAP_SECONDS = 1024;
+            const uint64 wrappedTicks = mTick % (static_cast<uint64>(TICKS_PER_SECOND) * DETAIL_CLOCK_WRAP_SECONDS);
+            const foundation::float32 timeSeconds =
+                static_cast<foundation::float32>(wrappedTicks) / static_cast<foundation::float32>(TICKS_PER_SECOND);
+            environment.FoliageWind = MakeFoliageWind(windSnapshot, timeSeconds);
         }
     }
     return environment;

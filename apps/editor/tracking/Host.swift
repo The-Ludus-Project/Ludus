@@ -50,8 +50,11 @@ final class PoseHost {
     enum Phase { case listening, approval, waiting, sharing, ended }
     private(set) var phase = Phase.listening
     private var status = "Preparing pairing…"
+    private enum HoldReason { case late, trackingUnavailable, originChanged, disconnected }
+    private var lastHold: HoldReason?
     var message: String {
         if phase == .sharing && pose == nil {
+            if lastHold == .late { return "Shot paused · Waiting for a fresh pose. Keep the iPad close to the Mac." }
             return holds == 0 && mark == nil
                 ? "Finding the room · Point the rear camera at a well-lit surface and move slowly."
                 : "Shot paused · Uncover the rear camera. Move slowly until tracking returns, or tap Reset tracking on iPad."
@@ -98,6 +101,7 @@ final class PoseHost {
     // include time spent servicing another viewport's pending submission.
     func measure(now: UInt64) {
         guard let pose, let mark, mark.origin == pose.measurement.origin else { return }
+        guide.extract(pose.measurement)
         if ages.count < Self.capacity {
             ages.append(now - pose.captureUs)
         } else {
@@ -160,7 +164,10 @@ final class PoseHost {
     private func accept(_ connection: NWConnection) {
         let candidate = PoseLink(connection)
         link = candidate
-        candidate.onEnd = { [weak self] in self?.end("Tracker disconnected or code rejected.") }
+        candidate.onEnd = { [weak self] in
+            guard let self else { return }
+            self.end(self.phase == .listening ? "Connection failed or code rejected." : "Tracker disconnected.")
+        }
         candidate.onReady = { [weak self] in
             guard let self, self.checkDeadline() else { return }
             self.listener?.cancel()
@@ -215,14 +222,16 @@ final class PoseHost {
                 self.expireSample(now: now)
                 switch self.admission.admit(reply, for: request, now: now, maxAge: self.maximumAge) {
                 case .accepted(let value):
-                    if let old = self.pose, old.measurement.origin != value.measurement.origin { self.hold() }
-                    self.guide.observe(value.measurement)
+                    if let old = self.pose, old.measurement.origin != value.measurement.origin {
+                        self.hold(.originChanged)
+                    }
+                    self.guide.receive(value.measurement)
                     self.pose = value
                     let wake = self.wakeConsumer
                     self.wakeConsumer = nil
                     wake?()
                 case .lost:
-                    self.hold()
+                    self.hold(reply.measurement == nil ? .trackingUnavailable : .late)
                     self.discarded += 1
                 case .rejected: self.discarded += 1
                 case .repeated: break
@@ -243,11 +252,12 @@ final class PoseHost {
     }
 
     func expireSample(now: UInt64) {
-        if let pose, now - pose.captureUs > maximumAge - pose.uncertaintyUs { hold() }
+        if let pose, now - pose.captureUs > maximumAge - pose.uncertaintyUs { hold(.late) }
     }
 
-    private func hold() {
-        guide.hold()
+    private func hold(_ reason: HoldReason) {
+        lastHold = reason
+        guide.hold(trackingUnavailable: reason == .trackingUnavailable)
         if pose != nil { holds += 1 }
         pose = nil
     }
@@ -261,7 +271,7 @@ final class PoseHost {
         link?.close()
         link = nil
         key = ""
-        hold()
+        hold(.disconnected)
         statistics = ""
         guide = MotionGuide()
         status = reason + " Choose Pair iPad to show a fresh code."

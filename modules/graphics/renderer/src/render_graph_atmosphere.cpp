@@ -1016,6 +1016,42 @@ RenderGraphAtmosphereProgram::~RenderGraphAtmosphereProgram() noexcept
     static_cast<void>(rhi::Destroy(mDevice, mVertex));
 }
 
+Status
+RenderGraphAtmosphereProgram::InitializeSurface([[maybe_unused]] rhi::DeviceHandle device,
+                                                [[maybe_unused]] const rhi::RasterShaderDescription& surface) noexcept
+{
+#if defined(LUDUS_RENDERER_ATMOSPHERE_SHADERS)
+#    if defined(LUDUS_RENDERER_TEST_READBACK)
+    if (hasAtmosphereShadersForTesting == true)
+    {
+        return Status::Ready;
+    }
+#    endif
+    // The cooker wraps the callback in renderer_atmosphere_deferred. Reuse its reflected bindings, including
+    // the sky visibility texture and the longer view block, without holding on to the package's shader bytes.
+    mDevice = device;
+    rhi::RasterShaderDescription description = shaders::renderer_atmosphere_deferred::Fragment();
+    description.Artifact = surface.Artifact;
+    description.ShouldPrepareAsynchronously = surface.ShouldPrepareAsynchronously;
+    PassResources& pass = mPasses[static_cast<usize>(Stage::Surface)];
+    const Status status = rhi::CreateRasterShader(device, description, pass.Shader);
+    mHasProjectSurface = IsAccepted(status);
+    return status;
+#else
+    // Minimal builds can draw ordinary deferred views. Prepare still rejects Atmosphere requests.
+    return Status::Ready;
+#endif
+}
+Status RenderGraphAtmosphereProgram::GetSurfaceStatus() const noexcept
+{
+    return mHasProjectSurface == true ? rhi::GetStatus(mDevice, mPasses[static_cast<usize>(Stage::Surface)].Shader)
+                                      : Status::Ready;
+}
+bool RenderGraphAtmosphereProgram::HasProjectSurface() const noexcept
+{
+    return mHasProjectSurface;
+}
+
 Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
 {
     if (mPhase == Phase::Empty)
@@ -1057,7 +1093,10 @@ Status RenderGraphAtmosphereProgram::Prepare(rhi::DeviceHandle device) noexcept
             PassResources& pass = mPasses[index];
             const rhi::RasterShaderDescription& description = descriptions[index];
             pass.Bindings = description.Bindings;
-            status = rhi::CreateRasterShader(device, description, pass.Shader);
+            if (index != static_cast<usize>(Stage::Surface) || mHasProjectSurface == false)
+            {
+                status = rhi::CreateRasterShader(device, description, pass.Shader);
+            }
             if (IsAccepted(status) == true)
             {
                 status = rhi::CreateBindingLayout(device, description.Bindings, pass.Layout);

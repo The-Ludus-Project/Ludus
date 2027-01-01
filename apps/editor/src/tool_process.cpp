@@ -201,6 +201,10 @@ void ToolProcess::SendRequest()
     request.insert(QStringLiteral("operation"), QString::fromLatin1(ToolOperationName(Launch_.Operation)));
     request.insert(QStringLiteral("project"), Launch_.ProjectPath);
     request.insert(QStringLiteral("expected_sha256"), Launch_.ExpectedSha256);
+    if (Launch_.Operation == ToolOperation::ProjectMigrate)
+    {
+        request.insert(QStringLiteral("engine_version"), Launch_.MigrationEngineVersion);
+    }
     if (Launch_.Operation == ToolOperation::ProjectSetup || Launch_.Operation == ToolOperation::ProjectCreate)
     {
         request.insert(QStringLiteral("sdk"), Launch_.SetupSdk);

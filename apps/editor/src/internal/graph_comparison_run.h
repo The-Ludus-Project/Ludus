@@ -38,6 +38,9 @@ struct GraphComparisonCandidate final
     /// Nonempty for a project's already built package, independent of the live workspace generation.
     QString BuiltPackage{};
     QByteArray BuiltIdentity{};
+    /// For ray accumulation, pin the build generation and root configuration separately from the UI label.
+    QByteArray BuiltGeneration{};
+    RenderGraphCaptureTarget BuiltRayTarget{};
 };
 
 /// What a graph comparison measures each candidate against.

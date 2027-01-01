@@ -21,6 +21,13 @@ macOS bundles include the derived ICNS resource for Finder and Dock. The shared
 PNG sources live in `docs/wiki/assets/` and also supply the wiki and browser
 editor package; launching the native editor does not need those files on disk.
 
+Choose **Help → Ludus Guides** or search for **Ludus Guides** in the command
+palette to open the [wiki home](../wiki/index.md). On Welcome, **First project guide**
+opens the [first-project walkthrough](../wiki/getting-started/first-project.md).
+Both links work before you open a project. The editor asks your browser to
+open a guide only when you choose it. If the browser cannot open, choose
+**Copy Address** in the message and paste the address into a browser.
+
 macOS builds also bundle an external crash handler. **Help > Crash Reporting**
 controls consent and shows local report status; see
 [crash reporting setup and symbols](diagnostics.md#macos-editor-crash-reporting)
@@ -89,8 +96,8 @@ destination and reject child symlinks; package copies are bounded to 64 MiB,
 4096 entries and 12 directory levels, and publish only after the full copy succeeds.
 
 Select several files under **Render Graphs** and choose **Remove** or press
-Delete (Backspace on macOS) to move them together. Confirm the files in the
-dialog. If their open package has edits, **Save and Move to Trash** saves the
+Delete (Backspace on macOS) to remove them together. Confirm the files in the
+dialog. If their open package has edits, **Save and Remove** saves the
 package first. The Editor reloads a surviving root graph or opens the project
 default. When the project has no default graph, it uses the built-in graph.
 
@@ -102,17 +109,25 @@ matches, the Project Explorer says so below the tree.
 
 To remove a whole package, right-click its folder or one of its graph files
 and choose **Remove Render Graph Folder**. Check the folder path in the
-confirmation. For example, removing `Lighting` moves all of `graphs/Lighting/`,
+confirmation. For example, selecting `Lighting` removes all of `graphs/Lighting/`,
 including shaders, hidden files and subfolders, even when search hides them.
 Close any Code tabs using files inside it and switch away from
-any World or script loaded from it first. Choose **Save and Move to Trash** to
+any World or script loaded from it first. Choose **Save and Remove** to
 include pending graph edits. The folder action is unavailable for graphs at the
-project root. **Remove** and the Delete shortcut still move only selected files.
+project root. **Remove** and the Delete shortcut still remove only selected files.
 
-Remove preserves each file's relative path in one recovery folder under
-`.ludus-trash`. To restore the files, move them back to their original paths and
-choose **Refresh**. References in other files keep their original paths. Switch
-away from a loaded World, graph shader, or script source before removing it.
+To bring files back, right-click anywhere in **Project Explorer** and choose
+**Restore Removed Files**. Choose a removal by local date and time and check
+the list of original paths. **Restore** brings back the whole selection,
+including hidden files and empty subfolders in a removed graph folder.
+If a path is already taken, nothing moves. Rename or move the item at that
+path and try again.
+
+The Editor keeps removed files in the project's `.ludus-trash` folder.
+New projects ignore this folder in Git. Run **Repair Project Setup** to add
+the rule to an older project. References in other files keep their original
+paths. Switch away from a loaded World, graph shader, or script source before
+removing it.
 
 The Configuration workspace retains its explicitly loaded preview/draft across
 project changes. Quitting prompts for unsaved preferences. Project settings,
@@ -183,7 +198,9 @@ searched; use the type filter for those. Ancestors of matches stay visible for
 context and can be selected when they also match the query. Filtering and collapsing
 deselect rows that are no longer available for group edits. Picking a
 filtered-out entity in the viewport clears the search and reveals its
-selection. Search pauses while inspector edits need Apply or Reset.
+selection. Search pauses while inspector edits need Apply or Reset. After a
+rename, search and the tooltip use the new name. The renamed row stays listed
+until you change the search or the filter, so its inspector stays open.
 
 In the World entity list, Ctrl+D / Command+D duplicates the selected group;
 Delete (also Backspace on macOS) asks to delete the group. Each group operation
@@ -770,7 +787,8 @@ The layout follows Visual Studio, built on Qt Widgets' own docking:
   group also show an icon beside the label; Undo, Redo, Pause, Resume and Cancel are
   icon-only; every other button stays text only. Project Explorer
   rows and the Error List severities carry icons too. The icons are Lucide
-  drawings (ISC), drawn in the palette's button text colour (Play's in the accent); see
+  drawings (ISC), drawn in the palette's button text colour (Play's in the accent,
+  and an Error List row's error or warning in its status colour); see
   [Editor icons](#editor-icons) for attribution and contribution instructions.
   **View → Toolbars** hides or shows the Standard and Play and Build toolbars. Explorer rows show
   document names without file extensions, whatever their kind; the tooltip keeps the whole
@@ -894,7 +912,9 @@ colour, and a metal with nothing around it to reflect stays dark outside its
 highlights. Lit viewports, render graphs, reference captures and packaged
 Worlds read the same values. A World saved before these fields existed keeps 0 and
 0.5 until you edit them. For material presets or texture maps, use an
-[imported mesh](#material-presets-in-the-material-group).
+[imported mesh](#material-presets-in-the-material-group). The Sphere is shaded
+smoothly, so its highlight stays continuous, but its outline is a polygon. For an
+exact outline, use an [Analytic Sphere](#place-analytic-surfaces).
 
 Lights start two metres above and in front of the origin, aimed down 45 degrees.
 **Sun** is a directional light of 10 lux, placed and aimed as described in
@@ -1348,6 +1368,10 @@ raster graph. Use **Rendering → Force raster** to switch to that graph if a pr
 and casts no shadows. The toggle lives in the viewport session, so it never edits the World or changes lighting
 diagnostics, Play mode or reference renders.
 
+On macOS the Editor declares its windows as sRGB, and the system converts them for the display. A colour looks the
+same in the viewport, a colour swatch and the built game, including on a wide-gamut (P3) display. Earlier Editors
+showed colours there more saturated than the game did; stored values and exported images have not changed.
+
 ### Rendering layouts
 
 **View → Rendering Layout** arranges the graph canvas, Code and World for a
@@ -1784,6 +1808,70 @@ blocks it, and choosing it asks first:
 
 ![Properties of a generated human with a locked bob, next to the dialog that opens when the full beard is chosen. The dialog says that the full beard grows on the same skin as the locked bob, and offers Use Short beard and Cancel.](../assets/editor/generated-human-hair.png)
 
+#### Compare hairstyles in pictures
+
+Select **Choose Hair from Pictures…** in the **Generated Human** section. A
+window shows every style of one hair region on this human, with the same camera
+and dye. The pictures appear one after another while you keep working. You can
+already choose a style whose picture is not finished.
+
+![The hair picker for a generated human. Three pictures of the same head show no hair, a cropped cut and a bob, which is in use. Below them are the dye list, the closed lock, Reroll Unlocked Hair and the keyboard commands.](../assets/editor/generated-human-pictures.png)
+
+Click a picture to use its style. As in Properties, it applies as one undo step,
+and a style that another part blocks asks first. The line under the pictures
+explains the marked style. For example, it names the part that was left out to
+show a blocked style, or the file to restore if a style cannot be drawn. After
+you restore the file, open the region again to draw the picture.
+
+![The Facial hair pictures of a human with a locked bob. The full beard is drawn on the bald head and marked “blocked by Bob”. The line below says that it grows on the same skin as the locked bob and is shown without it.](../assets/editor/generated-human-blocked-picture.png)
+
+You can do everything in the window without a mouse:
+
+| Action | Keyboard | Controller |
+| --- | --- | --- |
+| Move between styles | Arrow keys | Direction pad or left stick |
+| Use the marked style | Return or Space | A (Cross) |
+| Previous or next region | Page Up, Page Down | LB, RB (L1, R1) |
+| Previous or next dye | Shift+D, D | LT, RT (L2, R2) |
+| Lock or unlock the region | L | Y (Triangle) |
+| Reroll unlocked hair | R | X (Square) |
+| Undo, redo | The Editor's shortcuts | View, Menu (Create, Options) |
+| Close, or cancel a question | Escape | B (Circle) |
+
+The keys work while the pictures have the keyboard focus. A controller works
+while the window or its question is in front. With several controllers, the one
+you pressed last is in use. Buttons count by position, so the labels on your
+controller may differ. For example, Nintendo controllers print B on the button
+that the table calls A.
+
+| Editor | Controllers | Limits |
+| --- | --- | --- |
+| macOS | Those that macOS supports as game controllers | — |
+| Windows | Xbox controllers, and others that support XInput | PlayStation and Nintendo controllers have no XInput support of their own, so the Editor does not see them. |
+| Linux | Those whose driver follows the kernel's [gamepad layout](https://docs.kernel.org/input/gamepad.html), including Xbox and PlayStation controllers | Your account needs read access to the controller below `/dev/input`. systemd gives it to the person logged in at the computer. A controller without a driver of its own may have buttons in other places. |
+| Browser | Those that the browser reports with its [standard layout](https://www.w3.org/TR/gamepad/#remapping) | Press any button once after opening the window, because a browser hides controllers until then. If the Editor is embedded in another page, that page must allow the `gamepad` permission. |
+
+On Windows and Linux, a controller that you connect while the window is open
+starts working within about two seconds. If the line of commands below the
+pictures still names keys, the Editor has not found a controller. The keyboard
+does everything the controller does.
+
+These readers are tested with scripted readings. They have not been tried with a
+physical controller yet.
+
+#### Reroll hair
+
+Select **Reroll Unlocked Hair** in Properties or in the picker. The Editor draws
+a style for every region that has one and no lock, and one dye for all of them.
+Locked regions, regions set to **None** and the hairline stay as they are.
+The result always fits together and is one undo step.
+
+Rerolls are repeatable. Undo a reroll and select the button again to get the
+same result. Select it once more for the next one. If no other combination fits,
+or everything is locked, nothing changes and the message says what to unlock.
+
+#### Solve problems with a generated human
+
 If the human cannot be cooked, the view keeps the last one and Properties names
 the cause, such as a missing file. Play leaves generated humans out. See
 [Choose hair in World](../architecture/human-character-generation.md#choose-hair-in-world)
@@ -2044,6 +2132,42 @@ for pass timing, clock calibration and later process targets.
 
 ### Find the authored operation for a GPU timing sample
 
+In a fresh project, choose **Performance Analysis**, open a World and cook the
+project graph. Wait for the World to draw. In **Profiling**, choose **Both**
+to include CPU preparation, or **GPU** for device timings alone. Use
+**Ctrl+Alt+F9** (**Cmd+Alt+F9** on macOS), move the camera, then use the same
+shortcut to stop. After the save completes, select **Inspect GPU costs…**.
+Use **Open trace…** for another Editor Perfetto JSON file up to 64 MiB.
+
+1. Choose the recorded device session and frame. The viewer starts on the first
+   frame with a duration. Each row identifies a scope and physical pass index.
+   **Group only** gives one duration for all the operations underneath it.
+   Compare CPU preparation on Perfetto's CPU tracks separately.
+2. Use the arrow keys to select a qualified operation and expand its shader
+   stages. Two instances ending in `draw` can have different configurations.
+   Copy the full program ID, manifest, entry point or runtime hash from the
+   details. The stages describe cooked bindings. Only a graphics debugger can
+   establish which shader ran at a particular pixel.
+3. Choose **Verify source…** and locate the graph or shader file from the
+   recorded build. The read-only pane displays files up to 2 MiB whose SHA-256
+   matches the recorded digest. For a stale file, locate the original revision.
+   Change and rebuild the live graph, then return to the same recording. Its
+   selections and timings stay pinned. Navigation leaves unsaved edits intact.
+4. For execution history, **Frame capture controls** minimizes the viewer and
+   focuses [Capture target](#capture-a-gpu-frame-for-xcode-or-renderdoc).
+   Check the live target, revision and capability before capturing a new frame.
+   The debugger cannot replay a historical timing sample.
+
+**Missing timing** means the plan supplied a scope but the recording supplied
+no duration. **Culled** identifies an omitted pass or subgraph instance.
+An unsupported device can still report frame times. If the plan is unavailable
+or the scope disagrees with it, the viewer preserves observed counters without
+guessing membership. Rebuild and record again for missing source metadata.
+The export embeds at most 16 distinct cooked plans. For older recordings and
+offline analysis, keep a copy of each original sidecar.
+
+#### Look up a scope offline
+
 Keep the original Editor Perfetto JSON export and the
 `.lurgrt.resources.json` sidecar from the cooked World graph. Each recorded
 World graph frame carries the SHA-256 of the cooked package submitted on that
@@ -2088,10 +2212,10 @@ scope rows, and each frame reports `operation_not_in_plan`. Frame rows carry a
 passes the frame omitted for query capacity; the Editor export reports drops
 only for the whole recording.
 
-The World viewport records each authored raster operation in its own scope,
-so its samples never report a group. Merged groups need renderer pass merging,
-which the [RG4 optimization gates](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
-keep separate from this lookup.
+The World viewport records physical groups from the renderer's submission
+report when [raster merging](../architecture/render-graph-authoring.md#delivery-optimization-gates-and-acceptance)
+is active. Two frames with the same cooked package can have different groups.
+Both the viewer and the offline lookup use the group recorded on each frame.
 
 To produce a real recording with repeated pass names on macOS, run the hidden
 `[.profiling-gpu]` case **World graph GPU scopes resolve same-named instances
@@ -2861,8 +2985,11 @@ Build the native editor using [Enable the rendered authoring surface](#enable-th
    viewport after a short debounce, before **Apply Changes** commits the edit.
    Incomplete or invalid text retains the last valid image without changing the
    document or moving keyboard focus. **Reset Fields** restores the applied view.
-   **Tint…** opens a display-sRGB picker and fills pending linear RGB values;
-   Apply/Reset still own the transaction, while numeric fields remain available.
+   **Viewport → Tint…** opens a display-sRGB picker over the linear RGB fields. When
+   the pointer rests, the World shows the colour with the picker still open.
+   **OK** keeps it as an unapplied edit; **Cancel** restores the previous values
+   exactly. Apply/Reset still own the transaction, while numeric fields remain
+   available.
    **Save World** persists the applied data. Invalid fields stay in the inspector.
 4. Expand **Camera and diagnostics**. Use editor camera controls or select
    **Preview Camera** to see its authored pose and lens. **Frame all visible
@@ -3706,7 +3833,9 @@ Paths are normalized project-relative regular files; traversal, absolute paths,
 symlinks and unreadable files reject. Mesh files are strict JSON objects with
 `version: 1`, `positions` (XYZ arrays), matching `uvs` (top-left XY arrays) and
 triangle-list `indices`. Each index must be a nonnegative integer JSON token within the vertex array
-(decimal/exponent indices are not accepted).
+(decimal/exponent indices are not accepted). An optional `normals` array gives each
+position one XYZ direction for smooth shading; the Editor normalizes it. Without
+`normals`, Lit viewports shade each triangle flat.
 Meshes have at most 4096 vertices/12288 indices and a 1 MiB file limit. PNG color
 textures have a 4 MiB file limit, at most 2048 pixels per axis, one initialized
 mip and nearest/clamp sampling; bytes are interpreted as sRGB with opaque output.
@@ -6689,8 +6818,10 @@ accumulate. The graph image is the
 viewport's graph output at the reference camera, whichever graph that is: a
 converged capture of an accumulating graph, or one frame of a raster graph. The
 summary says which. The render graph side uses the viewport's exposure, but not
-the World grid, which the reference never draws. The difference image is red where
-the render graph is brighter than the reference and blue where it is darker. It is
+the World grid, which the reference never draws. The difference image is orange where
+the render graph is brighter than the reference and blue where it is darker. Errors of
+the same size look equally strong in either colour. Runs saved by earlier Editors use red
+instead of orange. The image is
 black where they agree, saturates at 0.25 display units, and is grey where no
 reference sample exists yet. The statistics cover pixels with at least one
 reference sample. The summary labels an unfinished capture **INCOMPLETE** and a
@@ -6917,21 +7048,28 @@ re-tracing the scene or changing random samples.
 #### Compare an edited graph with the original
 
 1. Keep each graph in its own project folder, for example `graphs/Main` and
-   `graphs/MyLighting`. Save and **Build & Preview** each before opening
-   **Reference… → Compare with…** in the World viewport. A bound World may
-   still show a different graph.
-2. Select **Main/main.lurender.json#Last build** in the first row. Choose
-   **Add graph output** and select **MyLighting/main.lurender.json#Last build**
-   in the second. Each row uses the last built package on disk, including any
-   drafts in that build. Rebuild after edits. These choices are for a single
-   comparison. Remove them to use an experiment recipe.
-3. Use RT1 as the shared baseline. Keep exposure and tone curve fixed.
-   **Capture** freezes one World, camera and extent for both images. Check
-   both rows are complete and use the same measurement space. Lower RMSE
-   means closer agreement across the whole image. Inspect **Difference** on
-   the shadowed walls to see where the lighting changed.
+   `graphs/MyLighting`. Open the World and set the camera. In a
+   [bound project](render-graph-authoring.md#choose-a-bound-viewport-graph),
+   select the graph and configuration in the viewport too. Save and choose
+   **Build & Preview** for each graph. Check **Showing** and
+   [the lighting caption](render-graph-authoring.md#lighting-views).
+2. In **Reference… → Compare with…**, select **Main/main.lurender.json#Last build**
+   in the first row. Choose **Add graph output** and select
+   **MyLighting/main.lurender.json#Last build** in the second. Each row uses
+   the last built package on disk, including any drafts in that build.
+   Rebuild after edits. Remove these rows to use an experiment recipe.
+3. Keep **RT1 reference** as the baseline. Keep exposure and tone mapping
+   fixed. **Capture** freezes one World, camera and extent for both images.
+   Check both rows are complete and use the same measurement space. Lower
+   RMSE means closer agreement across the whole image. Inspect **Difference**
+   on the shadowed walls to see where the lighting changed.
 4. **Save…** the results and [reopen the comparison](#reopen-a-saved-graph-comparison)
-   to check the folder names, images and numbers.
+   to check the folder names, images and numbers. If the values are close,
+   repeat the capture to check how much they vary.
+
+For ray accumulation, **Last build** uses the selected package’s saved
+generation and configuration to build its capture profile. If the build
+files are missing or out of date, rebuild that graph and reopen the comparison.
 
 #### Reopen a saved graph comparison
 
@@ -7878,21 +8016,15 @@ and arguments.
 
 ### External installed-SDK projects (provider `cmake`)
 
-An external project (`examples/editor-sdk-project/`) uses `provider: "cmake"`,
-`source_dir: "."`, and its own `CMakePresets.json`. Its two supported native
-presets must produce single-config Ninja trees at `<source>/out/build/<preset>`.
-The sample's preset supplies `CMAKE_PREFIX_PATH` from `$env{LUDUS_SDK_PREFIX}`;
-the matching SDK must already be installed:
+Choose **File → Open Sample → editor-sdk-project** for a writable copy of a
+version-2 external CMake project. **Project → Repair Project Setup** selects an
+installed SDK or prepares an engine, then configures, builds and tests the
+sample. Its Linux and macOS presets use Ninja. The sample links FoundationBase
+from the SDK and compiles no engine sources.
 
-```bash
-./scripts/install-sdk linux-clang-development   # produces out/install/<preset>
-export LUDUS_SDK_PREFIX="$PWD/out/install/linux-clang-development"
-./scripts/editor --project examples/editor-sdk-project/ludus.project.json
-```
-
-The adapter does not choose, build, or install an SDK, and never injects engine
-Conan profiles into the external project. The external project compiles no engine
-sources. Unsupported generators/tree layouts fail explicitly.
+For an older external project, [update the project](project-sdk-workflow.md#migrate-a-version-1-project)
+when the desktop Editor offers, then run repair. The engine workspace example
+above uses the checkout and needs no update.
 
 ## Operations, cancellation and close
 
@@ -8072,6 +8204,24 @@ To add an icon:
    `EDITOR_ICON_COUNT` in step.
 3. Run the editor tests tagged `[icons]`. The resource helper in
    `apps/editor/CMakeLists.txt` discovers SVG files in that directory automatically.
+4. Look at the icon at 14, 16 and 20 pixels without display scaling, beside the
+   icons it appears with. Where two share an outline and differ only inside it, as
+   the error and information circles do, pick another drawing or add a second cue.
+
+Error List rows show severity as an icon alone, so errors and warnings also use
+their status colour (`GetEditorTintedIcon`). The colour follows the theme and stays
+on a selected row.
+
+![Error List rows before and after errors and warnings took their status colours, in the dark and light appearances](../assets/editor/error-list-severity.png)
+
+*The same seven rows before, on the left, and after. The icons are 16 pixels, without
+display scaling.*
+
+Thanks to Yannis Abelas and Ioanna Aravani for
+[City icons of the world](https://www.behance.net/gallery/58083769/City-icons-of-the-world)
+(Behance, 2017). It gives the smallest size its icons are designed for, 90 by 90
+pixels, and lets each landmark break the shared circle. The size check adapts the
+first idea to the Editor's sizes. The status colour is a Ludus choice.
 
 ### Which commands get a label
 

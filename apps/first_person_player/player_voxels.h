@@ -27,6 +27,8 @@ struct PlayerVoxelEdit final
                                              ///< including the draw faces staged between them.
     foundation::float64 DrawSeconds = 0;     ///< Draw geometry published after the colliders. The whole edit takes
                                              ///< ColliderSeconds + DrawSeconds.
+    foundation::float64 RendererSeconds = 0; ///< The renderer's next Update, which PlayerVoxelRecord::RecordUpdate
+                                             ///< adds. Edits of one tick share it.
 };
 
 /// Collidable voxel grids of one mounted Play World: cells, colliders, draw geometry and dropped boxes.
@@ -113,6 +115,13 @@ private:
         foundation::uint16 Material = 0;
         foundation::usize Item = 0;
         foundation::usize Mesh = 0;
+        foundation::uint64 Identity = 0; ///< Names the material's mesh to the renderer.
+        /// Changed runs of the mesh, which the scene borrows.
+        // Explicit defaults keep designated initializers warning-clean.
+        // NOLINTNEXTLINE(readability-redundant-member-init)
+        foundation::Array<graphics::renderer::RenderGraphMeshRange> Corners{};
+        // NOLINTNEXTLINE(readability-redundant-member-init)
+        foundation::Array<graphics::renderer::RenderGraphMeshRange> Indices{};
     };
     struct Grid final
     {
@@ -131,8 +140,9 @@ private:
     [[nodiscard]] bool addPaletteItems(const PlayerVoxelGrid& source,
                                        Grid& inoutGrid,
                                        cooked_scene::CookedSceneInputs& inoutScene) noexcept;
-    /// Point the scene's meshes at the grid's current ones, which move when their storage grows.
-    static void bindMeshes(const Grid& grid, cooked_scene::CookedSceneInputs& inoutScene) noexcept;
+    /// Point the scene's meshes at the grid's current ones, which move when their storage grows, and list their recent
+    /// changes.
+    static void bindMeshes(Grid& inoutGrid, cooked_scene::CookedSceneInputs& inoutScene) noexcept;
 
     foundation::Array<foundation::UniquePtr<Grid>> mGrids;
     foundation::Array<gameplay::voxel::VoxelChunkSurface> mLentSurfaces;

@@ -1,0 +1,7 @@
+/out/
+/CMakeUserPresets.json
+/.ludus/
+/.vscode/
+/.ludus-trash/
+/assets/.scene-writer.lock
+.DS_Store

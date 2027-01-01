@@ -24,6 +24,8 @@ struct QueryProviderRow final
     bool IsDeclared = false;
     bool IsDefault = false;
     bool IsBound = false; ///< The caller's effective provider.
+    bool IsOperation = false;
+    bool IsCollection = false;
     QJsonObject Implementation;
     QJsonObject Compatibility;
 };

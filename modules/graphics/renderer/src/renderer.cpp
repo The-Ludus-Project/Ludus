@@ -36,6 +36,7 @@
 #include "internal/light_cluster_texture.h"
 #include "internal/ltc_table_data.h"
 #include "internal/mesh_ranges.h"
+#include "internal/mesh_upload.h"
 #include "internal/motion_pass.h"
 #include "internal/probe_volume.h"
 #include "internal/raster_mesh_light_shadows.h"
@@ -50,6 +51,7 @@
 #include "internal/uniform_set_table.h"
 #include "internal/visibility_buffer.h"
 
+#include "../shaders/foliage_wind_layout.h"
 #include "../shaders/skinning_layout.h"
 
 // Slot tables of the LUSL recipes the renderer binds, generated from the recipe sources
@@ -286,6 +288,13 @@ bool ValidColor(math::Vector4 color) noexcept
 {
     return math::IsFinite(color) && color.X >= 0 && color.X <= 1 && color.Y >= 0 && color.Y <= 1 && color.Z >= 0 &&
            color.Z <= 1 && color.W >= 0 && color.W <= 1;
+}
+/// Room of a changing mesh: a share of its elements and a minimum, so that small edits rarely need new buffers.
+constexpr usize CHANGING_MESH_ROOM_DIVISOR = 8;
+constexpr usize CHANGING_MESH_MINIMUM_ROOM = 1536;
+usize GetChangingCapacity(usize count, usize limit) noexcept
+{
+    return math::Min(limit, count + math::Max(count / CHANGING_MESH_ROOM_DIVISOR, CHANGING_MESH_MINIMUM_ROOM));
 }
 struct SlotIdentity
 {
@@ -772,6 +781,9 @@ struct Renderer::State final
         core::UniquePtr<internal::ReferenceMeshData> Reference;
         rhi::BufferHandle Vertices{}, Indices{};
         uint32 VertexCount = 0, IndexCount = 0, References = 0;
+        /// Elements the buffers of a changing mesh hold; zero for a fixed mesh.
+        uint32 VertexCapacity = 0;
+        uint32 IndexCapacity = 0;
         /// Skinned meshes only: the influence buffer and one bind-mesh box per palette entry.
         rhi::BufferHandle Influences{};
         Array<math::Aabb3> SkinBounds;
@@ -815,6 +827,9 @@ struct Renderer::State final
         /// A skinned packet draws one item with these bindings instead of its material's.
         usize SkinPoseSlot = NO_SKIN_POSE;
         rhi::BindingSetHandle SkinBindings{};
+        /// True when the packet uses a foliage-wind shader and owns FoliageWindBindings.
+        bool HasFoliageWind = false;
+        rhi::BindingSetHandle FoliageWindBindings{};
     };
     struct ViewRecord final : SlotIdentity
     {
@@ -830,6 +845,9 @@ struct Renderer::State final
         bool ShouldRenderGlass = false;
         Array<internal::FoliageChoice> Choices;
         Array<Packet> Packets;
+        rhi::BufferHandle FoliageWindBuffer{};
+        bool HasFoliageWindBuffer = false;
+        Array<rhi::BindingSetHandle> FoliageWindBindingSets;
         internal::VisibleRanges VisibleBlocks;
         usize RangePacket = 0;
         /// DrawMotionView's instances cover packets below MotionCount.
@@ -882,6 +900,8 @@ struct Renderer::State final
         bool IsBakeBindingOmitted = false;
         /// The vertex stage reads influences and a palette, which each snapshot item binds.
         bool IsSkinned = false;
+        /// The vertex stage reads per-instance foliage wind records at LUDUS_FOLIAGE_WIND_BINDING.
+        bool IsFoliageWind = false;
         uint32 VariantCount = 6;
         static constexpr usize REQUEST_CAPACITY =
             PROGRAM_VARIANT_COUNT + 1 + 2 * DEPTH_PIPELINE_COUNT + 2 * GBUFFER_PIPELINE_COUNT;
@@ -1449,6 +1469,17 @@ struct Renderer::State final
         static_cast<void>(rhi::Destroy(Device, view.MotionInstances));
         view.MotionInstances = {};
         view.HasMotion = false;
+        for (rhi::BindingSetHandle& windBinding : view.FoliageWindBindingSets)
+        {
+            static_cast<void>(rhi::Destroy(Device, windBinding));
+        }
+        static_cast<void>(view.FoliageWindBindingSets.TryResize(0));
+        if (view.HasFoliageWindBuffer == true)
+        {
+            static_cast<void>(rhi::Destroy(Device, view.FoliageWindBuffer));
+            view.FoliageWindBuffer = {};
+            view.HasFoliageWindBuffer = false;
+        }
         if (view.Grid.Get() != nullptr)
         {
             HostBytes -= sizeof(WorldGridBuffers);
@@ -2615,7 +2646,8 @@ Status Renderer::drawView(PreparedView handle, const rhi::RasterPassDescription&
                                    ? program.OpaqueGBufferPipelines[depthPipeline]
                                    : program.GBufferPipelines[depthPipeline];
                 }
-                bindings = packet.SkinPoseSlot != NO_SKIN_POSE && s.SkinPoses.HasCompute() == false
+                bindings = packet.HasFoliageWind == true ? packet.FoliageWindBindings
+                           : packet.SkinPoseSlot != NO_SKIN_POSE && s.SkinPoses.HasCompute() == false
                                ? packet.SkinBindings
                                : material.Bindings;
             }
@@ -3143,6 +3175,52 @@ bool CanReadSkinBuffers(rhi::DeviceHandle device) noexcept
     return rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready &&
            info.Profile.RasterStorage.MaxVertexStorageBuffers >= SKIN_VERTEX_STORAGE_COUNT;
 }
+constexpr uint32 FOLIAGE_WIND_VERTEX_STORAGE_COUNT = 1;
+rhi::RasterBinding MakeFoliageWindBinding() noexcept
+{
+    rhi::RasterBinding binding;
+    binding.Binding = LUDUS_FOLIAGE_WIND_BINDING;
+    binding.Kind = rhi::RasterBindingKind::StorageRead;
+    binding.Visibility = rhi::RasterVisibility::Vertex;
+    binding.MinSize = sizeof(math::Vector4);
+    return binding;
+}
+template <typename Bindings>
+bool AreFoliageWindBindingsValid(const Bindings& bindings) noexcept
+{
+    if (bindings.GetSize() != FOLIAGE_WIND_VERTEX_STORAGE_COUNT)
+    {
+        return false;
+    }
+    const rhi::RasterBinding& binding = bindings[0];
+    return binding.Binding == LUDUS_FOLIAGE_WIND_BINDING && binding.Kind == rhi::RasterBindingKind::StorageRead &&
+           binding.Visibility == rhi::RasterVisibility::Vertex && binding.MinSize == sizeof(math::Vector4);
+}
+bool CanReadFoliageWindBuffers(rhi::DeviceHandle device) noexcept
+{
+    rhi::DeviceInfo info;
+    return rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready &&
+           info.Profile.RasterStorage.MaxVertexStorageBuffers >= FOLIAGE_WIND_VERTEX_STORAGE_COUNT;
+}
+usize GetFoliageWindStorageAlignment(rhi::DeviceHandle device) noexcept
+{
+    rhi::DeviceInfo info;
+    if (rhi::GetDeviceInfo(device, info) == rhi::DeviceStatus::Ready &&
+        info.Profile.Compute.StorageOffsetAlignment > sizeof(math::Vector4))
+    {
+        return info.Profile.Compute.StorageOffsetAlignment;
+    }
+    return sizeof(math::Vector4);
+}
+usize AlignUp(usize value, usize alignment) noexcept
+{
+    if (alignment <= 1)
+    {
+        return value;
+    }
+    const usize remainder = value % alignment;
+    return remainder == 0 ? value : value + (alignment - remainder);
+}
 } // namespace
 Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
                                 const rhi::RasterShaderDescription& fragment,
@@ -3177,7 +3255,9 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
     {
         return Status::InvalidDescription;
     }
-    const bool isSkinned = vertex.Bindings.IsEmpty() == false;
+    const bool isFoliageWind =
+        vertex.Bindings.IsEmpty() == false && AreFoliageWindBindingsValid(vertex.Bindings) == true;
+    const bool isSkinned = vertex.Bindings.IsEmpty() == false && isFoliageWind == false;
     if (isSkinned == true && (isLit == false || AreSkinBindingsValid(vertex.Bindings) == false))
     {
         return Status::InvalidDescription;
@@ -3413,6 +3493,10 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
             return Status::Unsupported;
         }
     }
+    if (isFoliageWind == true && CanReadFoliageWindBuffers(mState->Device) == false)
+    {
+        return Status::Unsupported;
+    }
     auto& s = *mState;
     usize slot = 0;
     auto status = FreeSlot(s.Programs, slot);
@@ -3432,6 +3516,7 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
     p.HasAuthoredProfile = hasAuthoredProfile;
     p.IsBakeBindingOmitted = isBakeBindingOmitted;
     p.IsSkinned = isSkinned;
+    p.IsFoliageWind = isFoliageWind;
     p.Hdr = isLit == true && s.Hdr;
     p.VariantCount = isLit == true && p.Hdr == false ? LDR_LIT_PROGRAM_VARIANT_COUNT : PROGRAM_VARIANT_COUNT;
     status = rhi::CreateRasterShader(s.Device, vertex, p.Vertex);
@@ -3462,6 +3547,10 @@ Status Renderer::prewarmProgram(const rhi::RasterShaderDescription& vertex,
         {
             layout[layoutCount++] = MakeSkinBinding(LUDUS_SKIN_INFLUENCE_BINDING);
             layout[layoutCount++] = MakeSkinBinding(LUDUS_SKIN_PALETTE_BINDING);
+        }
+        else if (isFoliageWind == true)
+        {
+            layout[layoutCount++] = MakeFoliageWindBinding();
         }
         status = rhi::CreateBindingLayout(s.Device, {layout.GetData(), layoutCount}, p.Layout);
     }
@@ -4163,9 +4252,9 @@ Status Renderer::GetStatus(MaterialVersion handle) noexcept
             return ready;
         }
     }
-    if (s.Programs[m->ProgramSlot].IsSkinned == true)
+    if (s.Programs[m->ProgramSlot].IsSkinned == true || s.Programs[m->ProgramSlot].IsFoliageWind == true)
     {
-        // The program's layout also names a palette, so each snapshot item binds these resources with its pose.
+        // The program's layout also names vertex storage buffers, so each snapshot item or packet binds them.
         return m->Setup = Status::Ready;
     }
     if (m->BindingCreated == false)
@@ -4284,15 +4373,22 @@ Status Renderer::Release(UniformSet& handle) noexcept
 
 Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) noexcept
 {
+    return createMesh(description, MeshUse::Fixed, output);
+}
+bool Renderer::canUpdateMeshes() const noexcept
+{
+    return mState.Get() != nullptr && mState->HasVisibilityInputs == false && mState->Reference.Get() == nullptr;
+}
+Status Renderer::createMesh(const MeshDescription& input, MeshUse use, Mesh& outMesh) noexcept
+{
     if (mState.Get() == nullptr || mState->Setup != Status::Ready)
     {
         return Status::NotReady;
     }
-    if (Access::Owner(output) != 0)
+    if (Access::Owner(outMesh) != 0)
     {
         return Status::InvalidState;
     }
-    const auto& input = description;
     rhi::RasterCapabilities caps;
     auto status = rhi::GetRasterCapabilities(mState->Device, caps);
     if (status != Status::Ready)
@@ -4319,37 +4415,6 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return Status::InvalidDescription;
     }
-    for (usize i = 0; i < input.VertexCount; ++i)
-    {
-        if (input.MaterialTexcoords1.IsEmpty() == false && math::IsFinite(input.MaterialTexcoords1[i]) == false)
-        {
-            return Status::InvalidDescription;
-        }
-        if (input.Colors.IsEmpty() == false)
-        {
-            const math::Vector4 color = input.Colors[i];
-            if (math::IsFinite(color) == false || color.X < 0 || color.Y < 0 || color.Z < 0 || color.W < 0 ||
-                color.X > 1 || color.Y > 1 || color.Z > 1 || color.W > 1)
-            {
-                return Status::InvalidDescription;
-            }
-        }
-        if (input.Tangents.IsEmpty() == false)
-        {
-            const math::Vector4 tangent = input.Tangents[i];
-            math::Vector3 normal;
-            if (math::IsFinite(tangent) == false || (tangent.W != 0 && tangent.W != 1 && tangent.W != -1) ||
-                math::TryNormalize(input.Normals[i], normal) != math::MathStatus::Success)
-            {
-                return Status::InvalidDescription;
-            }
-            const math::Vector3 axis{tangent.X, tangent.Y, tangent.Z};
-            if (tangent.W != 0 && math::Length(axis - normal * math::Dot(normal, axis)) <= 1e-8F)
-            {
-                return Status::InvalidDescription;
-            }
-        }
-    }
     const bool isSkinned = input.SkinInfluences.GetSize() != 0;
     if (input.SkinInfluences.IsValid() == false ||
         (isSkinned == true && input.SkinInfluences.GetSize() != input.VertexCount) ||
@@ -4366,27 +4431,13 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return Status::Unsupported;
     }
-    auto bounds = math::EmptyAabb3();
-    for (usize i = 0; i < input.VertexCount; ++i)
+    const internal::IndexRange allVertices{0, static_cast<uint32>(input.VertexCount)};
+    if (internal::AreVerticesValid(input, allVertices) == false ||
+        internal::AreIndicesValid(input, {0, static_cast<uint32>(input.IndexCount)}) == false)
     {
-        const auto position = input.Positions[i];
-        if (math::IsFinite(position) == false ||
-            (input.Texcoords != nullptr && math::IsFinite(input.Texcoords[i]) == false) ||
-            (input.BakeTexcoords != nullptr && math::IsFinite(input.BakeTexcoords[i]) == false) ||
-            (input.Normals != nullptr &&
-             (math::IsFinite(input.Normals[i]) == false || math::Length(input.Normals[i]) == 0)))
-        {
-            return Status::InvalidDescription;
-        }
-        bounds = math::Merge(bounds, {position, position});
+        return Status::InvalidDescription;
     }
-    for (usize i = 0; i < input.IndexCount; ++i)
-    {
-        if (input.Indices[i] >= input.VertexCount)
-        {
-            return Status::InvalidDescription;
-        }
-    }
+    const math::Aabb3 bounds = internal::ComputePositionBounds(input.Positions, allVertices);
     usize slot = 0;
     status = FreeSlot(mState->MeshRecords, slot);
     if (status != Status::Ready)
@@ -4399,37 +4450,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         return Status::OutOfMemory;
     }
-    for (usize i = 0; i < input.VertexCount; ++i)
-    {
-        const auto uv = input.Texcoords != nullptr ? input.Texcoords[i] : math::Vector2{};
-        math::Vector3 normal{0, 0, 1};
-        if (input.Normals != nullptr)
-        {
-            static_cast<void>(math::TryNormalize(input.Normals[i], normal));
-        }
-        math::Vector4 tangent{};
-        if (input.Tangents.IsEmpty() == false)
-        {
-            const math::Vector4 source = input.Tangents[i];
-            math::Vector3 axis{source.X, source.Y, source.Z};
-            if (source.W != 0)
-            {
-                static_cast<void>(math::TryNormalize(axis - normal * math::Dot(normal, axis), axis));
-            }
-            else
-            {
-                axis = {};
-            }
-            tangent = {axis.X, axis.Y, axis.Z, source.W};
-        }
-        vertices[i] = {input.Positions[i],
-                       uv,
-                       normal,
-                       input.BakeTexcoords != nullptr ? input.BakeTexcoords[i] : uv,
-                       tangent,
-                       input.Colors.IsEmpty() == false ? input.Colors[i] : math::Vector4{1, 1, 1, 1},
-                       input.MaterialTexcoords1.IsEmpty() == false ? input.MaterialTexcoords1[i] : uv};
-    }
+    internal::WriteVertices(input, allVertices, {vertices.GetData(), vertices.GetSize()});
     Array<internal::SkinInfluenceRecord> influences;
     Array<math::Aabb3> skinBounds;
     if (isSkinned == true)
@@ -4480,7 +4501,7 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     {
         upload = visibilityIndices.AsView();
     }
-    else if (input.Normals != nullptr && isSkinned == false)
+    else if (input.Normals != nullptr && isSkinned == false && use == MeshUse::Fixed)
     {
         const usize indexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(uint32));
         levels = internal::BuildTerrainLevels({input.Positions, input.VertexCount}, upload, indexLimit, terrainIndices);
@@ -4497,6 +4518,22 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
         {
             upload = repairedIndices.AsView();
         }
+    }
+    const usize vertexCount = vertices.GetSize();
+    const bool hasRoom = use == MeshUse::Changing && isSkinned == false && canUpdateMeshes() == true;
+    Array<uint32> roomyIndices;
+    if (hasRoom == true)
+    {
+        const usize indexLimit = math::Min(MAX_MESH_ELEMENT_COUNT, caps.MaxBufferSize / sizeof(uint32));
+        const usize indexCapacity = GetChangingCapacity(input.IndexCount, indexLimit);
+        // The added elements only reserve memory: no draw reads past the counts.
+        if (vertices.TryResize(GetChangingCapacity(vertexCount, vertexLimit)) == false ||
+            roomyIndices.TryEnsureCapacity(indexCapacity) == false || roomyIndices.TryAddRange(upload) == false ||
+            roomyIndices.TryResize(indexCapacity, 0) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        upload = roomyIndices.AsView();
     }
     const usize vertexBytes =
         hasVisibilityInputs == true ? input.IndexCount * sizeof(VisibilityVertex) : vertices.GetSize() * sizeof(Vertex);
@@ -4548,7 +4585,9 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.Reference = core::Move(referenceMesh);
     mesh.Used = mesh.Owned = true;
     mesh.References = 0;
-    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertices.GetSize());
+    mesh.VertexCount = static_cast<uint32>(hasVisibilityInputs == true ? input.IndexCount : vertexCount);
+    mesh.VertexCapacity = hasRoom == true ? static_cast<uint32>(vertices.GetSize()) : 0;
+    mesh.IndexCapacity = hasRoom == true ? static_cast<uint32>(roomyIndices.GetSize()) : 0;
     mesh.IndexCount = static_cast<uint32>(input.IndexCount);
     if (hasVisibilityInputs == false && input.Normals != nullptr && isSkinned == false)
     {
@@ -4562,11 +4601,120 @@ Status Renderer::CreateMesh(const MeshDescription& description, Mesh& output) no
     mesh.Levels = levels;
     mesh.Bounds = bounds;
     mesh.HasNormals = input.Normals != nullptr;
-    output = Access::Make<Mesh>({mState->Owner, mesh.Generation, slot});
+    outMesh = Access::Make<Mesh>({mState->Owner, mesh.Generation, slot});
     return status == Status::Pending || second == Status::Pending || third == Status::Pending ||
                    (mesh.Reference && mesh.Reference->NativeStatus == Status::Pending)
                ? Status::Pending
                : Status::Ready;
+}
+Status Renderer::updateMesh(const internal::MeshUpdate& update, Mesh& inoutMesh) noexcept
+{
+    if (mState.Get() == nullptr || mState->Setup != Status::Ready)
+    {
+        return Status::NotReady;
+    }
+    State::MeshRecord* meshOrNull = Resolve(mState->MeshRecords, mState->Owner, inoutMesh);
+    if (meshOrNull == nullptr)
+    {
+        return Status::InvalidHandle;
+    }
+    State::MeshRecord& mesh = *meshOrNull;
+    const MeshDescription& input = update.Geometry;
+    if (mesh.VertexCapacity == 0 || mesh.Generation + 1 == LAST_ID)
+    {
+        return Status::Unsupported;
+    }
+    if (mesh.References != 0)
+    {
+        return Status::InvalidState;
+    }
+    if (input.VertexCount > mesh.VertexCapacity || input.IndexCount > mesh.IndexCapacity)
+    {
+        return Status::CapacityExceeded;
+    }
+    if (input.VertexCount < mesh.VertexCount || input.IndexCount == 0 || input.IndexCount % TRIANGLE_INDEX_COUNT != 0 ||
+        input.Positions == nullptr || input.Indices == nullptr || input.Normals == nullptr)
+    {
+        return Status::InvalidDescription;
+    }
+    usize changedVertices = 0;
+    for (const internal::IndexRange& run : update.Vertices)
+    {
+        if (run.First >= run.End || run.End > input.VertexCount || internal::AreVerticesValid(input, run) == false)
+        {
+            return Status::InvalidDescription;
+        }
+        changedVertices += run.End - run.First;
+    }
+    for (const internal::IndexRange& run : update.Indices)
+    {
+        if (run.First >= run.End || run.End > input.IndexCount || run.First % internal::INDICES_PER_BLOCK != 0 ||
+            internal::AreIndicesValid(input, run) == false)
+        {
+            return Status::InvalidDescription;
+        }
+    }
+    Array<Vertex> vertices;
+    Array<rhi::BufferWrite> vertexWrites;
+    Array<rhi::BufferWrite> indexWrites;
+    if (vertices.TryResize(changedVertices) == false ||
+        vertexWrites.TryEnsureCapacity(update.Vertices.GetSize()) == false ||
+        indexWrites.TryEnsureCapacity(update.Indices.GetSize()) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    usize written = 0;
+    for (const internal::IndexRange& run : update.Vertices)
+    {
+        const usize count = run.End - run.First;
+        Vertex* target = vertices.GetData() + written;
+        internal::WriteVertices(input, run, {target, count});
+        vertexWrites.Add(
+            {run.First * sizeof(Vertex), {reinterpret_cast<const uint8*>(target), count * sizeof(Vertex)}});
+        written += count;
+    }
+    for (const internal::IndexRange& run : update.Indices)
+    {
+        indexWrites.Add(
+            {run.First * sizeof(uint32),
+             {reinterpret_cast<const uint8*>(input.Indices + run.First), (run.End - run.First) * sizeof(uint32)}});
+    }
+    Status status = Status::Ready;
+    if (vertexWrites.IsEmpty() == false)
+    {
+        status = rhi::WriteIdleBuffer(mState->Device, mesh.Vertices, vertexWrites.AsView());
+        if (status == Status::InvalidState || status == Status::NotReady || status == Status::Unsupported)
+        {
+            return status;
+        }
+    }
+    if (status == Status::Ready && indexWrites.IsEmpty() == false)
+    {
+        status = rhi::WriteIdleBuffer(mState->Device, mesh.Indices, indexWrites.AsView());
+        if (vertexWrites.IsEmpty() == true &&
+            (status == Status::InvalidState || status == Status::NotReady || status == Status::Unsupported))
+        {
+            return status;
+        }
+    }
+    if (status != Status::Ready)
+    {
+        // The buffers now mix two contents.
+        static_cast<void>(Release(inoutMesh));
+        return status;
+    }
+    mesh.VertexCount = static_cast<uint32>(input.VertexCount);
+    mesh.IndexCount = static_cast<uint32>(input.IndexCount);
+    mesh.Bounds = update.BoundsMesh;
+    mState->HostBytes -= mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+    internal::UpdateBlockBounds(update,
+                                { .AvailableBytes = mState->Capacities.HostBytes - mState->HostBytes },
+                                mesh.Blocks);
+    mState->HostBytes += mesh.Blocks.GetCapacity() * sizeof(math::Aabb3);
+    // Anything that remembers the earlier content by its handle must not match the new one.
+    ++mesh.Generation;
+    inoutMesh = Access::Make<Mesh>({mState->Owner, mesh.Generation, Access::Slot(inoutMesh)});
+    return Status::Ready;
 }
 Status Renderer::GetStatus(Mesh handle) const noexcept
 {
@@ -4965,12 +5113,21 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             {
                 return Status::Unsupported;
             }
+            if (IsValidFoliageWindProfile(item.FoliageWind) == false)
+            {
+                return Status::InvalidDescription;
+            }
             if (TryAdd(snapshot.RootCount, item.FoliageOrNull->Roots.GetSize(), snapshot.RootCount) == false ||
                 snapshot.RootCount > static_cast<usize>(~uint32{0}) - count)
             {
                 return Status::CapacityExceeded;
             }
             ++snapshot.PartCount;
+        }
+        else if (materialSlot != NO_MATERIAL &&
+                 mState->Programs[mState->Materials[materialSlot].ProgramSlot].IsFoliageWind == true)
+        {
+            return Status::Unsupported;
         }
         destination.Input = item;
         // Retain only after the whole snapshot validates.
@@ -5247,9 +5404,20 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
     {
         return status;
     }
+    const bool hasRequestedWind = description.FoliageWind.Mode == FoliageWindMode::Active;
+    const bool canUseWindBuffers = CanReadFoliageWindBuffers(Device);
+    const bool isValidWind = IsValidFoliageWind(description.FoliageWind);
+    if (description.FoliageWind.Mode == FoliageWindMode::CalmFallback ||
+        (hasRequestedWind == true && (canUseWindBuffers == false || isValidWind == false)))
+    {
+        inoutReport.IsFoliageWindCalmFallback = true;
+    }
+    const bool isWindEnabled = hasRequestedWind == true && canUseWindBuffers == true && isValidWind == true;
+    const usize windAlignment = GetFoliageWindStorageAlignment(Device);
     usize offset = 0;
     usize submitted = 0;
     usize packets = 0;
+    usize windBufferBytes = 0;
     for (usize index = 0; index < snapshot.Count; ++index)
     {
         const Item& item = snapshot.Items[index];
@@ -5263,6 +5431,9 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
             previousOrNull == nullptr
                 ? BorrowedView<const FoliageChoice>{}
                 : BorrowedView<const FoliageChoice>{previousOrNull->Choices.GetData() + offset, size};
+        const float32 windMargin = isWindEnabled == true
+                                       ? ComputeFoliageWindBoundsMargin(item.Input.FoliageWind, description.FoliageWind)
+                                       : 0.0F;
         internal::FoliageSelection selection;
         status = internal::SelectFoliage(stand,
                                          item.Bounds,
@@ -5271,15 +5442,47 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
                                          description,
                                          previous,
                                          {inoutView.Choices.GetData() + offset, size},
-                                         selection);
+                                         selection,
+                                         windMargin);
         if (status != Status::Ready)
         {
             return status;
         }
         offset += size;
         submitted += selection.Fine + selection.Coarse;
-        packets += description.Reference == true ? selection.Fine + selection.Coarse
-                                                 : usize{selection.Fine != 0} + usize{selection.Coarse != 0};
+        const usize itemPackets = description.Reference == true
+                                      ? selection.Fine + selection.Coarse
+                                      : usize{selection.Fine != 0} + usize{selection.Coarse != 0};
+        packets += itemPackets;
+        const bool hasWindProgram = item.MaterialSlot != NO_MATERIAL &&
+                                    Programs[Materials[item.MaterialSlot].ProgramSlot].IsFoliageWind == true;
+        if (hasWindProgram == true)
+        {
+            if (description.Reference == true)
+            {
+                const usize padded = AlignUp(sizeof(FoliageWindInstance), windAlignment);
+                windBufferBytes =
+                    AlignUp(windBufferBytes, windAlignment) + (selection.Fine + selection.Coarse) * padded;
+            }
+            else
+            {
+                if (selection.Fine != 0)
+                {
+                    windBufferBytes =
+                        AlignUp(windBufferBytes, windAlignment) + selection.Fine * sizeof(FoliageWindInstance);
+                }
+                if (selection.Coarse != 0)
+                {
+                    windBufferBytes =
+                        AlignUp(windBufferBytes, windAlignment) + selection.Coarse * sizeof(FoliageWindInstance);
+                }
+            }
+        }
+        else if (isWindEnabled == true && item.Input.FoliageWind.IsAnchored == false &&
+                 item.Input.FoliageWind.MaximumMainBendMetres > 0)
+        {
+            inoutReport.IsFoliageWindCalmFallback = true;
+        }
         inoutReport.LodObjects += static_cast<uint32>(selection.Coarse);
         inoutReport.CulledFoliagePages += selection.CulledPages;
     }
@@ -5315,6 +5518,20 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
         inoutView.Packets[packet + packets].First += submitted;
     }
     inoutView.DrawCount += packets;
+    Array<uint8> windBytes;
+    if (windBufferBytes != 0 && windBytes.TryResize(windBufferBytes, 0) == false)
+    {
+        return Status::OutOfMemory;
+    }
+    struct WindSlice final
+    {
+        usize PacketIndex = 0;
+        usize MaterialSlot = NO_MATERIAL;
+        usize Offset = 0;
+        usize Size = 0;
+    };
+    Array<WindSlice> windSlices;
+    usize windCursor = 0;
     usize written = 0;
     offset = 0;
     for (usize index = 0; index < snapshot.Count; ++index)
@@ -5326,19 +5543,24 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
             continue;
         }
         const FoliageStand& stand = *source.FoliageOrNull;
+        const bool hasWindProgram = item.MaterialSlot != NO_MATERIAL &&
+                                    Programs[Materials[item.MaterialSlot].ProgramSlot].IsFoliageWind == true;
         const FoliageChoice levels[]{FoliageChoice::Fine, FoliageChoice::Coarse};
         for (const FoliageChoice level : levels)
         {
             const bool isCoarse = level == FoliageChoice::Coarse;
             const usize mesh = isCoarse == true ? Access::Slot(source.LodGeometry) : item.MeshSlot;
             const usize first = written;
+            usize sliceOffset = 0;
+            usize sliceCount = 0;
             for (usize root = 0; root < stand.Roots.GetSize(); ++root)
             {
                 if (inoutView.Choices[offset + root] != level)
                 {
                     continue;
                 }
-                const math::Affine3& transform = stand.Roots[root].Transform;
+                const FoliageStand::Root& placement = stand.Roots[root];
+                const math::Affine3& transform = placement.Transform;
                 status = MakeInstance(handle,
                                       item,
                                       transform,
@@ -5351,19 +5573,117 @@ Status Renderer::State::AppendFoliage(Snapshot handle,
                     return status;
                 }
                 Order[written] = {static_cast<uint32>(index), static_cast<uint32>(root), isCoarse};
-                if (written == first || description.Reference == true)
+                const bool isNewPacket = written == first || description.Reference == true;
+                if (isNewPacket == true)
                 {
-                    inoutView.Packets[packet++] =
-                        {mesh, opaqueCount + written, 1, Layer::Opaque, item.MaterialSlot, item.UniformSlot, {}};
+                    if (hasWindProgram == true)
+                    {
+                        windCursor = AlignUp(windCursor, windAlignment);
+                        sliceOffset = windCursor;
+                        sliceCount = 0;
+                        if (windSlices.TryAdd({packet, item.MaterialSlot, sliceOffset, 0}) == false)
+                        {
+                            return Status::OutOfMemory;
+                        }
+                    }
+                    inoutView.Packets[packet++] = {mesh,
+                                                   opaqueCount + written,
+                                                   1,
+                                                   Layer::Opaque,
+                                                   item.MaterialSlot,
+                                                   item.UniformSlot,
+                                                   {},
+                                                   NO_SKIN_POSE,
+                                                   {},
+                                                   hasWindProgram,
+                                                   {}};
                 }
                 else
                 {
                     ++inoutView.Packets[packet - 1].Count;
                 }
+                if (hasWindProgram == true)
+                {
+                    FoliageWindInstance windInstance{};
+                    if (isWindEnabled == true && source.FoliageWind.IsAnchored == false)
+                    {
+                        const FoliageKey key{stand.Domain,
+                                             placement.CellX,
+                                             placement.CellZ,
+                                             placement.Layer,
+                                             placement.Slot};
+                        const float32 distanceMetres = math::Length(transform.Translation - description.CameraPosition);
+                        const float32 detailFade = ComputeFoliageDetailFade(distanceMetres, source.FoliageWind);
+                        windInstance = ComputeFoliageInstanceWind(description.FoliageWind,
+                                                                  source.FoliageWind,
+                                                                  transform,
+                                                                  key,
+                                                                  detailFade);
+                        if (windInstance.BendAndHeight.X != 0 || windInstance.BendAndHeight.Y != 0 ||
+                            windInstance.BendAndHeight.W > 0)
+                        {
+                            ++inoutReport.DeformedFoliageInstances;
+                            inoutReport.MaximumFoliageDisplacementMetres =
+                                math::Max(inoutReport.MaximumFoliageDisplacementMetres,
+                                          windInstance.DetailWaveAndLimit.W);
+                        }
+                    }
+                    const usize writeOffset = windCursor;
+                    for (usize byte = 0; byte < sizeof(FoliageWindInstance); ++byte)
+                    {
+                        windBytes[writeOffset + byte] = reinterpret_cast<const uint8*>(&windInstance)[byte];
+                    }
+                    windCursor += sizeof(FoliageWindInstance);
+                    ++sliceCount;
+                    windSlices[windSlices.GetSize() - 1].Size = sliceCount * sizeof(FoliageWindInstance);
+                }
                 ++written;
             }
         }
         offset += stand.Roots.GetSize();
+    }
+    if (windSlices.IsEmpty() == false)
+    {
+        const Status bufferStatus = rhi::CreateBuffer(Device,
+                                                      {rhi::BufferRole::Storage, windBytes.GetSize()},
+                                                      {windBytes.GetData(), windBytes.GetSize()},
+                                                      inoutView.FoliageWindBuffer);
+        if (Accepted(bufferStatus) == false)
+        {
+            return bufferStatus;
+        }
+        inoutView.HasFoliageWindBuffer = true;
+        if (inoutView.FoliageWindBindingSets.TryEnsureCapacity(windSlices.GetSize()) == false)
+        {
+            return Status::OutOfMemory;
+        }
+        for (const WindSlice& slice : windSlices)
+        {
+            const MaterialRecord& material = Materials[slice.MaterialSlot];
+            StaticArray<rhi::RasterBindingResource, rhi::RASTER_BINDING_COUNT> resources{};
+            usize bindingCount = DescribeMaterialBindings(material, resources);
+            resources[bindingCount] = {};
+            resources[bindingCount].Binding = LUDUS_FOLIAGE_WIND_BINDING;
+            resources[bindingCount].Buffer = inoutView.FoliageWindBuffer;
+            resources[bindingCount].Offset = slice.Offset;
+            resources[bindingCount].Size = slice.Size;
+            ++bindingCount;
+            rhi::BindingSetHandle bindingSet;
+            const Status created = rhi::CreateBindingSet(Device,
+                                                         Programs[material.ProgramSlot].Layout,
+                                                         {resources.GetData(), bindingCount},
+                                                         bindingSet);
+            if (Accepted(created) == false)
+            {
+                return created;
+            }
+            if (inoutView.FoliageWindBindingSets.TryAdd(bindingSet) == false)
+            {
+                static_cast<void>(rhi::Destroy(Device, bindingSet));
+                return Status::OutOfMemory;
+            }
+            inoutView.Packets[slice.PacketIndex].FoliageWindBindings = bindingSet;
+        }
     }
     inoutReport.Visible = static_cast<uint32>(total);
     return Status::Ready;
@@ -6030,6 +6350,22 @@ Status Renderer::GetStatus(PreparedView handle) const noexcept
             {
                 return ready;
             }
+        }
+        if (view->Packets[i].HasFoliageWind == true)
+        {
+            const Status ready = rhi::GetStatus(mState->Device, view->Packets[i].FoliageWindBindings);
+            if (ready != Status::Ready)
+            {
+                return ready;
+            }
+        }
+    }
+    if (view->HasFoliageWindBuffer == true)
+    {
+        const Status ready = rhi::GetStatus(mState->Device, view->FoliageWindBuffer);
+        if (ready != Status::Ready)
+        {
+            return ready;
         }
     }
     if (view->HasMotion == true && view->MotionCount != 0)
@@ -7267,6 +7603,14 @@ Renderer::PrepareShadowAtlas(Snapshot handle, const ShadowAtlasDescription& desc
         view.WorldToClip = regions[i].WorldToClip;
         view.Reference = false;
         view.ShadowCasters = true;
+        if (description.FoliageWindOrNull != nullptr)
+        {
+            view.FoliageWind = *description.FoliageWindOrNull;
+            if (description.FoliageWindCameraPositionOrNull != nullptr)
+            {
+                view.CameraPosition = *description.FoliageWindCameraPositionOrNull;
+            }
+        }
         ViewReport report;
         const auto ready = PrepareView(handle, view, atlas.Views[i], report);
         if (Accepted(ready))
@@ -7377,14 +7721,18 @@ Status Renderer::DrawShadowAtlas(ShadowAtlas handle, uint32 reservedDraws) noexc
             const auto& mesh = s.MeshRecords[packet.MeshSlot];
             auto pipeline = s.FlatShadow;
             auto bindings = s.Bindings;
-            // Computed casters use the same depth pipeline as rigid geometry.
+            // Skinned (when not compute-skinned) and foliage-wind casters need their program's vertex stage;
+            // its shadow fragment stores the same raster depth.
             const bool isSkinned = packet.SkinPoseSlot != NO_SKIN_POSE && s.SkinPoses.HasCompute() == false;
-            if (packet.MaterialSlot != NO_MATERIAL &&
-                (isSkinned == true || s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Masked))
+            const bool hasWind = packet.HasFoliageWind;
+            if (packet.MaterialSlot != NO_MATERIAL && (isSkinned == true || hasWind == true ||
+                                                       s.Materials[packet.MaterialSlot].Alpha == MaterialAlpha::Masked))
             {
                 const auto& material = s.Materials[packet.MaterialSlot];
                 pipeline = s.Programs[material.ProgramSlot].ShadowPipeline;
-                bindings = isSkinned == true ? packet.SkinBindings : material.Bindings;
+                bindings = hasWind == true     ? packet.FoliageWindBindings
+                           : isSkinned == true ? packet.SkinBindings
+                                               : material.Bindings;
             }
             const rhi::RasterVertexSlice slices[]{
                 {s.GetDrawVertices(mesh, packet.SkinPoseSlot), 0, mesh.VertexCount * sizeof(Vertex)},

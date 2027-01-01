@@ -610,8 +610,9 @@ SavedGraphComparisonView* CreateSavedGraphComparisonView(const QString& manifest
                 .arg(state));
     AddExperimentHeader(*layout, run);
     AddText(*layout,
-            QStringLiteral("Saved differences show per-pixel luminance changes. Red is brighter, blue is darker, "
-                           "and grey marks pixels without a comparison."));
+            QStringLiteral("Saved differences show per-pixel luminance changes. Orange is brighter, blue is "
+                           "darker, and grey marks pixels without a comparison. Older runs use red instead of "
+                           "orange."));
     QHBoxLayout* body = new QHBoxLayout;
     QVBoxLayout* baselineLayout = new QVBoxLayout;
     const QJsonObject baseline = run.value(QStringLiteral("baseline")).toObject();

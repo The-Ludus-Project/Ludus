@@ -1,5 +1,7 @@
 #include "internal/render_graph_light_transport_editor.h"
 
+#include "internal/graph_properties_layout.h"
+
 #include <ludus/foundation/base/types.h>
 
 #include <QComboBox>
@@ -42,7 +44,7 @@ RenderGraphLightTransportEditor::RenderGraphLightTransportEditor(const QStringLi
     mMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     fields->addRow(QStringLiteral("RGB"), mRgb);
     fields->addRow(QStringLiteral("Wave"), mWave);
-    fields->addRow(mMessage);
+    AddGraphPropertiesHelp(*fields, *mMessage);
     QStringList missing;
     for (const QString& name : {transport.Rgb, transport.Wave})
     {

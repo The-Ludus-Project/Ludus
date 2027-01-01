@@ -25,6 +25,8 @@ class QToolButton;
 class QLabel;
 class QPushButton;
 class QSpinBox;
+class QSplitter;
+class QTabBar;
 class QTableWidget;
 QT_END_NAMESPACE
 namespace ludus::editor
@@ -37,7 +39,6 @@ class ScriptLanguageService;
 class CodeDocumentController;
 class PlayCapturePanel;
 class StateView;
-class InspectorSection;
 // Project-owned source/sequence drafts. Process and play ownership stay in the
 // controller. Loading only reads bounded files; cooking/activation are explicit.
 class ScriptWorkspace final : public QWidget
@@ -78,8 +79,13 @@ public:
     void Redo();
     void Send(const QString& action);
 
+    /// Offer the main window's existing New Script action in the empty state.
+    void EnableScriptCreation();
+
 Q_SIGNALS:
     void DocumentChanged();
+    /// The empty state's New Script action was chosen.
+    void NewScriptRequested();
     void CookDiagnosticsChanged();
 
 private:
@@ -88,6 +94,10 @@ private:
     void RenderGraph();
     /// Shows the "No script selected" state in place of the editor while no script is chosen.
     void renderEmptyState();
+    /// Give expanded debugger or replay controls a usable share below the editor.
+    void arrangeTools(bool isExpanded);
+    /// Show one lower tab, or collapse the lower pane to its tab bar.
+    void showTools(foundation::int32 tab, bool isExpanded);
     /// Greys the controls that need a script, with a tooltip saying why, while none is chosen.
     void applyScriptAvailability();
     void refreshCookDiagnostics();
@@ -168,7 +178,16 @@ private:
     QList<QJsonObject> CookDiagnostics_;
     QList<QByteArray> Undo_;
     QList<QByteArray> Redo_;
-    InspectorSection* mDebugger;
+    /// Tabs choosing between the debugger and the replay controls.
+    QTabBar* mToolsTabs;
+    /// Collapses or expands the lower pane.
+    QToolButton* mToolsToggle;
+    /// The scrolling body of the lower pane.
+    QWidget* mToolsScroll;
+    bool mAreToolsExpanded = false;
+    bool mCanCreateScript = false;
+    QWidget* mDebugger;
+    QWidget* mReplay;
     bool mWasPlaying = false;
     bool mWasScriptPaused = false;
     QList<QPushButton*> DebugControls_;
@@ -182,6 +201,12 @@ private:
     CodeEditor* Text_;
     QWidget* mEmptyPage;
     StateView* mEmptyState;
+    /// The asset action row, hidden while no script is chosen.
+    QWidget* mAssetActions;
+    /// Editor above, debugger and replay panels below.
+    QSplitter* mSplitter;
+    /// Tabs and scrolling pane holding the debugger and replay panels, hidden while no script is chosen.
+    QWidget* mToolsPane;
     CodeDocumentController* SourceController_;
     ScriptLanguageService* Assistance_;
     LuauReferenceHost* mReferenceHostOrNull = nullptr;

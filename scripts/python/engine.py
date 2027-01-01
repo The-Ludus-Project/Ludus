@@ -3075,6 +3075,8 @@ def command_install_sdk(args: argparse.Namespace) -> int:
     run([consumer_build / "gameplay_agents" / "ludus_world_agent_replay"], cwd=root, env=tool_env(root))
     run([consumer_build / "gameplay_agents" / "waypoints" / "ludus_gameplay_waypoint_replay"],
         cwd=root, env=tool_env(root))
+    run([sys.executable, consumer_source / "retarget" / "check.py",
+         consumer_build / "retarget" / "ludus_retarget_step"], cwd=root, env=tool_env(root))
     wardrobe = consumer_build / "human_wardrobe"
     for phase in ("cook", "reopen"):
         run([wardrobe / "ludus_human_wardrobe_replay", phase,

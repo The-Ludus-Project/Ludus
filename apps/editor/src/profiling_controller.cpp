@@ -50,6 +50,7 @@ public:
     profile::GpuTraceCoverage Coverage;
     ViewportTraceSnapshot ViewportSnapshot;
     QJsonArray GraphFrames;
+    QJsonObject GraphPlans;
     HostedProducerRecord HostedProducer;
     bool IsHosted = false;
     QString Destination;
@@ -106,6 +107,7 @@ protected:
             if (GraphFrames.isEmpty() == false)
             {
                 trace.insert(QStringLiteral("ludusGpuGraphFrames"), GraphFrames);
+                trace.insert(QStringLiteral("ludusGpuGraphPlans"), GraphPlans);
             }
             const QByteArray serialized = QJsonDocument(trace).toJson(QJsonDocument::Compact);
             if (Bytes.TryResize(static_cast<usize>(serialized.size())) == false)
@@ -296,17 +298,30 @@ void ProfilingController::connectPreview()
     connect(mPreviewOrNull,
             &RenderPreview::GpuProfileSubmission,
             this,
-            [this](uint64 frameId, uint64 deviceSession, const QByteArray& runtimeIdentity) {
+            [this](uint64 frameId,
+                   uint64 deviceSession,
+                   const QByteArray& runtimeIdentity,
+                   const QJsonObject& timingPlan,
+                   const QJsonArray& mergedScopes) {
                 if (mState == ProfilingState::Recording && mIsStopping == false && mMode != ProfilingMode::Cpu)
                 {
                     ++mCoverage.EligibleFrames;
                     if (runtimeIdentity.isEmpty() == false && deviceSession == mDeviceSession &&
                         mGraphFrames.size() < static_cast<qsizetype>(MAX_GPU_SAMPLES))
                     {
+                        // Retain each admitted plan once. After the bound, frames still identify the missing plan.
+                        constexpr qsizetype MAX_RECORDED_PLANS = 16;
+                        const QString revision = QString::fromLatin1(runtimeIdentity);
+                        if (mGraphPlans.size() < MAX_RECORDED_PLANS && mGraphPlans.contains(revision) == false &&
+                            timingPlan.value(QStringLiteral("runtime_sha256")).toString() == revision)
+                        {
+                            mGraphPlans.insert(revision, timingPlan);
+                        }
                         mGraphFrames.append(QJsonObject{
                             {QStringLiteral("frameId"), static_cast<qint64>(frameId)},
                             {QStringLiteral("deviceSession"), static_cast<qint64>(deviceSession)},
-                            {QStringLiteral("runtime_sha256"), QString::fromLatin1(runtimeIdentity)},
+                            {QStringLiteral("runtime_sha256"), revision},
+                            {QStringLiteral("mergedScopes"), mergedScopes},
                         });
                     }
                 }
@@ -669,6 +684,7 @@ void ProfilingController::beginExport()
     mJobOrNull->Coverage = mCoverage;
     mJobOrNull->ViewportSnapshot = Move(mViewportSnapshot);
     mJobOrNull->GraphFrames.swap(mGraphFrames);
+    mJobOrNull->GraphPlans.swap(mGraphPlans);
     mJobOrNull->Destination = mDestination;
     mJobOrNull->ShouldIncludeCpu = mMode != ProfilingMode::Gpu;
     connect(mJobOrNull, &QThread::finished, this, &ProfilingController::finishExport);

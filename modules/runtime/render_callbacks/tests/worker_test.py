@@ -6,7 +6,6 @@ import subprocess
 import sys
 import unittest
 
-WORKER, REPLAY, MANIFEST = sys.argv[1:4]
 MAGIC = 0x4243524C
 VERSION = 1
 HEADER = struct.Struct("<5IQ")
@@ -93,4 +92,5 @@ class WorkerTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    WORKER, REPLAY, MANIFEST = sys.argv[1:4]
     unittest.main(argv=sys.argv[:1])

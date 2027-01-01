@@ -206,6 +206,20 @@ Commit the updated navigation index alongside the source. CI checks the index,
 strict Markdown/anchor validation and source/output coverage; it does not ask
 contributors to maintain synchronized copies of prose.
 
+### Help readers find their place
+
+- When a guide has many sections, follow its opening with a short table from task to
+  section. Put milestone names, stage history and acceptance evidence after the tasks.
+- In a design document, say near the top which behavior has shipped and which is
+  pending, and link the open issue. Update that status in the change that ships the
+  behavior, and remove words such as *future* and *proposed* from what now exists.
+
+Adapted from "Go from overview to more specific" and "Capture different versions" in
+Pencil & Paper's
+[UX Design Documentation Guide](https://www.pencilandpaper.io/articles/ux-design-documentation-guide)
+(August 1, 2023). The guide warns that readers can mistake future plans for current
+scope. Ludus had the reverse: shipped features were still described as future.
+
 ## Offline reading
 
 For raw documentation, obtain the repository or extract the documentation

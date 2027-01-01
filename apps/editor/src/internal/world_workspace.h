@@ -57,6 +57,7 @@ namespace ludus::editor
 class WorldPropertyEditor;
 class WorldStripPanel;
 class WorldHumanPanel;
+class WorldHumanPicker;
 class WorldEntitySearch;
 // Desktop, project-owned schema UI. No runtime pools or project code are loaded.
 class PlayViewportSource;
@@ -68,6 +69,7 @@ struct RenderScene;
 struct TerrainRouteJob;
 class WorldSequenceTimeline;
 class LevelWorkspace;
+class ColourSwatch;
 class InspectorLabelColumn;
 class InspectorSection;
 struct WorldRenderable;
@@ -194,6 +196,21 @@ public:
     [[nodiscard]] LUDUS_INLINE bool IsSavePending() const noexcept
     {
         return SavePending_;
+    }
+    /// True when the entity inspector holds edits that have not been applied to the World document yet.
+    [[nodiscard]] LUDUS_INLINE bool HasUnappliedEdits() const noexcept
+    {
+        return Pending_;
+    }
+    /// Number of unapplied inspector field edits waiting for Apply or Reset.
+    [[nodiscard]] LUDUS_INLINE foundation::int32 GetUnappliedEditCount() const
+    {
+        return countUnappliedFields();
+    }
+    /// True while a blocking scene assembly or validation operation runs.
+    [[nodiscard]] LUDUS_INLINE bool IsSceneBusy() const noexcept
+    {
+        return SceneBusy();
     }
     [[nodiscard]] bool CanSave() const noexcept
     {
@@ -730,7 +747,14 @@ private:
     void commitHuman(const QString& id, const QJsonObject& human);
     /// Show why the viewport could not cook the selected human beside its choices; empty clears it.
     void showHumanCookError(const QString& error);
+    /// Show why a choice was not applied, wherever it was made.
+    void showHumanError(const QString& error);
+    /// Open the pictures of the selected human's hair styles, or bring them to the front.
+    void openHumanPicker();
+    /// Close the pictures unless they belong to the only selected entity, which is still a Generated Human.
+    void closeStaleHumanPicker();
     QPointer<WorldHumanPanel> mHumanPanelOrNull;
+    QPointer<WorldHumanPicker> mHumanPickerOrNull;
     StripSelection mStripSelection;
     QString mStripEntity;
     void initializeSequenceTimeline(QLayout& inoutFiles, QVBoxLayout& inoutHeader);
@@ -792,6 +816,8 @@ private:
     void markInspectorPending();
     void markInspectorPendingWithoutPreview();
     void setInspectorPending(bool shouldPreview);
+    /// Preview the colours this swatch's picker reports as pending inspector edits, and undo them when it reverts.
+    void connectColourSwatch(ColourSwatch& inoutSwatch);
     /// A colour picker closed without a change: preview the fields as they were, pending only if they were before.
     void revertPickedColour();
     /// Offer Create Render Variable on a scalar field of the schema.
@@ -823,6 +849,7 @@ private:
     [[nodiscard]] bool setSlotCoating(const QString& entityId, const QJsonObject& coating, QString& outError);
     void restoreInheritedCoating();
     void applySharedCoating();
+    /// Open the colour picker on the fields the preview binding maps to an entity's tint, with a live World preview.
     void PickTint(const QString& id, const QJsonObject& binding);
     void Snapshot();
     /// Create sun as one undoable edit and select it; the status gives the reason when the World cannot be edited.

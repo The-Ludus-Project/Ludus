@@ -202,6 +202,11 @@ private:
     void removeTab(CodeDocumentTab* tab);
     void mirrorEdit(CodeDocumentTab* source);
     void moveWorkspaceHistory(CodeDocumentTab& inoutTab, bool shouldRedo);
+    /// The tab's file name, followed by the folders that tell it apart while another file with that name is open:
+    /// "shade.lusl · restir_gi".
+    [[nodiscard]] QString getTabLabel(const CodeDocumentTab& tab) const;
+    /// Retitle every tab whose file has the name of path, after one of them opened or closed.
+    void updateSameNamedTabs(const QString& path);
     void updateTabDecoration(CodeDocumentTab* tab);
     void onCurrentChanged();
     [[nodiscard]] CodeDocumentTab*

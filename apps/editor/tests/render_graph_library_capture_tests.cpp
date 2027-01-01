@@ -86,3 +86,23 @@ TEST_CASE("A library capture builds once per generation and target and ignores s
     CHECK(requested == 4);
     CHECK(capture.GetError().isEmpty() == true);
 }
+
+TEST_CASE("Last build profile requests distinguish project folders from the viewport", "[editor][render-graph-capture]")
+{
+    RenderGraphLibraryCapture capture;
+    const QByteArray generation("shared");
+    RenderGraphCaptureTarget target{QStringLiteral("main.lurender.json"), QStringLiteral("Default"), {}, true};
+    capture.Request(generation, target);
+    capture.AcceptBuild(generation, target, QStringLiteral("viewport.lurgrt"), {});
+    target.BuiltFolder = QStringLiteral("Main");
+    CHECK(capture.IsReadyFor(generation, target) == false);
+    capture.Request(generation, target);
+    const RenderGraphCaptureTarget previous = target;
+    target.BuiltFolder = QStringLiteral("Edited");
+    capture.Request(generation, target);
+    capture.AcceptBuild(generation, previous, QStringLiteral("main.lurgrt"), QStringLiteral("main.lurgcp"));
+    CHECK(capture.GetState() == LibraryCaptureState::Building);
+    capture.AcceptBuild(generation, target, QStringLiteral("edited.lurgrt"), QStringLiteral("edited.lurgcp"));
+    CHECK(capture.IsReadyFor(generation, target) == true);
+    CHECK(capture.GetProfilePath() == QStringLiteral("edited.lurgcp"));
+}

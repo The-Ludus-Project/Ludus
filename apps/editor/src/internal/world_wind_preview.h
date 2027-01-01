@@ -3,6 +3,8 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/weather/climate.h>
+#include <ludus/gameplay/weather/wind.h>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 
 #include <QList>
 #include <QString>
@@ -25,6 +27,11 @@ struct WorldWindPreview final
     /// for the distance the clouds have moved.
     QList<QList<foundation::math::Vector3>> LinesWorld;
 };
+
+/// Convert an immutable GameplayWeather presentation wind snapshot into the renderer's FoliageWindDescription.
+/// Returns a calm snapshot when the speed cap is nonpositive or every layer and source is zero.
+[[nodiscard]] graphics::renderer::FoliageWindDescription
+MakeFoliageWind(const gameplay::weather::WindSnapshot& snapshot, foundation::float32 timeSeconds = 0) noexcept;
 
 /// Resolve the authored wind at a tick and position, without Play overrides.
 /// @param climate Loaded climate.

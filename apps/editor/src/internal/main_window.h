@@ -105,6 +105,8 @@ struct SpawnFooting;
 enum class PlayMode : foundation::uint8;
 enum class PlayProgressStage : foundation::uint8;
 class PlayProgressNotice;
+class PlayOnDeviceDialog;
+struct PlayOnDeviceSnapshot;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -140,6 +142,7 @@ private Q_SLOTS:
     void OnRemoveArgument();
     void OnCopyJobDetails();
     void OnSetupProject();
+    void offerProjectUpdate();
     void OnDebuggerSetupRequested();
     /// Explain a Play that stopped because the World's bound render graph cannot play, and offer a one-run Engine
     /// Raster Play when the World allows it or the World's bindings for repair (main_window_play.cpp).
@@ -748,6 +751,14 @@ private:
     QAction* const mPlaySettingsAction;
     /// Play > Play From Selected Spawn: play the open World from its selected spawn once, leaving the saved start.
     QAction* const mPlaySelectedSpawnAction;
+    /// Play > Play on Device...: open Play on Device to deploy the current viewport view to a paired physical iPad.
+    QAction* const mPlayOnDeviceAction;
+    /// Play > Deploy to Device: one-action repeat using the saved local device and development signing profile.
+    QAction* const mPlayOnDeviceRepeatAction;
+    /// Non-modal Play on Device window; null until first opened.
+    QPointer<PlayOnDeviceDialog> mPlayOnDeviceDialogOrNull;
+    [[nodiscard]] PlayOnDeviceSnapshot capturePlayOnDeviceSnapshot() const;
+    void openPlayOnDevice(bool shouldStartImmediately);
     /// A prepared built-in Play snapshot retained so Restart replays the accepted state unchanged.
     struct AcceptedPlaySnapshot final
     {

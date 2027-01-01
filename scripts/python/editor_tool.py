@@ -1066,6 +1066,17 @@ class Operation:
             if self._operation == "project_create":
                 return self._execute_setup(None)
             descriptor = self._load_clean_descriptor()
+            if self._operation == "project_migrate":
+                from ludus_tools.create import migrate_v1_to_v2
+                from ludus_tools.native import default_profile
+
+                self._writer.phase(self._stage)
+                self._check_cancel()
+                # Version 1 only had Linux profiles. Keep the build flavor on this desktop.
+                preset = default_profile().rsplit("-", 1)[0] + "-" + descriptor.preset.rsplit("-", 1)[1]
+                migrate_v1_to_v2(self._project_path.parent, engine_version=self._options["engine_version"],
+                                 expected_sha256=self._expected, preset=preset)
+                return OperationResult("success", self._stage, "Ok", "Project updated. Choose Project > Repair Project Setup.")
             if self._operation == "play_world":
                 return self._play_world(descriptor)
             if self._operation in ("project_check", "project_setup"):
@@ -1951,7 +1962,7 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     except ValueError as exc:
         raise ProtocolError("request job is not hex") from exc
     operation = message.get("operation")
-    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_platforms", "project_ci_pin"):
+    if operation not in ("configure", "build", "build_run", "play_world", "build_debug", "build_generation", "build_render_callbacks", "cook_scripts", "inspect_setup", "release_init", "package", "project_check", "project_setup", "project_create", "project_migrate", "project_platforms", "project_ci_pin"):
         raise ProtocolError("unknown operation")
     project = message.get("project")
     if not isinstance(project, str) or not os.path.isabs(project):
@@ -1960,6 +1971,13 @@ def _validate_request(message: dict) -> tuple[str, str, Path, str]:
     if not isinstance(expected, str) or (expected and len(expected) != 64):
         raise ProtocolError("expected_sha256 must be 64 hex characters")
     fields = {"platform": 16, "itch_target": 128} if operation == "release_init" else {"profile": 64, "version": 128, "sdk": 4096} if operation == "package" else {}
+    if operation == "project_migrate":
+        from ludus_tools.create import DESCRIPTOR_NAME
+        from ludus_tools.descriptor import MAX_VERSION_BYTES
+
+        if Path(project).name != DESCRIPTOR_NAME or not expected:
+            raise ProtocolError("project_migrate requires the saved ludus.project.json and its digest")
+        fields = {"engine_version": MAX_VERSION_BYTES}
     if operation == "package" and not isinstance(message.get("prepare_engine", False), bool):
         raise ProtocolError("prepare_engine must be boolean")
     if operation in ("project_setup", "project_create"):

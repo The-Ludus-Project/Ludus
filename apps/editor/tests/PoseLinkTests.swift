@@ -133,7 +133,9 @@ struct PoseTests {
         func update(_ position: SIMD3<Float>) {
             pose.captureUs += 20_000
             pose.position = position
-            guide.observe(pose)
+            guide.receive(pose)
+            guide.extract(pose)
+            guide.publish()
         }
         func rest(_ x: Float) {
             for _ in 0...100 { update([x, 0, 0]) }
@@ -143,7 +145,21 @@ struct PoseTests {
         update(.zero)
         update([0.01, 0, 0])
         precondition(guide.step == .move(0))
+        // Unrendered poses can cross the threshold, then return before
+        // the camera is extracted. A hold also invalidates an in-flight frame.
+        pose.captureUs += 20_000
+        pose.position = [0.1, 0, 0]
+        guide.receive(pose)
+        precondition(guide.step == .move(0))
+        guide.extract(pose)
+        precondition(guide.step == .move(0))
+        guide.hold(trackingUnavailable: false)
+        guide.publish()
+        precondition(guide.step == .move(0))
+        pose.position = .zero
+        guide.resume(pose)
         update([0.1, 0, 0])
+        precondition(guide.step == .move(1))
         update([0.1, 0.1, 0])
         update([0.1, 0.1, -0.1])
         precondition(guide.step == .move(3))
@@ -154,13 +170,17 @@ struct PoseTests {
             update(pose.position)
         }
         precondition(guide.step == .cover)
-        guide.hold()
+        guide.hold(trackingUnavailable: false)
+        guide.resume(pose)
+        precondition(guide.step == .cover)
+        guide.hold(trackingUnavailable: false)
+        guide.hold(trackingUnavailable: true)
         guide.resume(pose)
         precondition(guide.step == .reset)
-        guide.hold()
+        guide.hold(trackingUnavailable: false)
         guide.resume(pose)
         precondition(guide.step == .reset)
-        guide.hold()
+        guide.hold(trackingUnavailable: false)
         pose.origin += 1
         guide.resume(pose)
         precondition(guide.step == .finished)
@@ -173,9 +193,9 @@ struct PoseTests {
         rest(-0.50)
         precondition(guide.step == .outward)
         update([0.5, 0, 0])
-        for _ in 0...110 { guide.observe(pose) }
+        for _ in 0...110 { guide.receive(pose) }
         precondition(guide.step == .outward && guide.prompt.contains("Stay still"))
-        guide.hold()
+        guide.hold(trackingUnavailable: false)
         guide.resume(pose)
         precondition(guide.step == .interrupted)
         for travel: Float in [0.5, 0.55] {
@@ -303,6 +323,9 @@ struct PoseTests {
         host.calibrate()
         host.measure(now: PosePolicy.now())
         precondition(host.statistics.contains("0.500 m") && host.statistics.contains("age p50/p95"))
+        host.expireSample(now: PosePolicy.now() + age + 1)
+        precondition(host.pose == nil && host.message.contains("fresh pose"))
+        wait("fresh pose after delay") { host.pose != nil }
         let other = PoseSender()
         other.pair(address: address, key: key)
         wait("second writer refused") { other.phase == .stopped }
@@ -310,6 +333,7 @@ struct PoseTests {
         sender.stop()
         let stopped = samples
         wait("local stop") { host.phase == .ended }
+        precondition(host.message.contains("Tracker disconnected") && !host.message.contains("rejected"))
         sender.start(hasPermission: true)
         host.approve()
         precondition(sender.phase == .stopped && host.pose == nil && samples == stopped)

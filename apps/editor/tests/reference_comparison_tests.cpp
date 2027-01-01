@@ -13,6 +13,7 @@
 #include <ludus/foundation/containers/borrowed_view.hpp>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
+#include <ludus/foundation/math/vector.hpp>
 #include <ludus/gameplay/camera/camera.hpp>
 
 #include <ludus/graphics/rhi/device.h>
@@ -66,6 +67,17 @@ constexpr int32 SAVED_WORLD_WIDTH = 96;
 constexpr int32 SAVED_WORLD_HEIGHT = 64;
 constexpr uint64 TEST_SERVICE_BUDGET_NANOSECONDS = 50'000'000;
 constexpr uint32 POLL_MICROSECONDS = 200;
+
+/// Relative luminance of an eight-bit sRGB pixel, with Rec. 709 weights.
+float32 ComputePixelLuminance(QRgb pixel)
+{
+    const math::Vector3 weights{0.2126F, 0.7152F, 0.0722F};
+    const QColor colour(pixel);
+    return math::Dot(weights,
+                     math::Vector3{math::DecodeSrgb(colour.redF()),
+                                   math::DecodeSrgb(colour.greenF()),
+                                   math::DecodeSrgb(colour.blueF())});
+}
 
 QVector<renderer::ReferencePixel> MakeReference(float32 radiance)
 {
@@ -223,6 +235,31 @@ TEST_CASE("A darker raster reports negative luminance bias and a blue difference
     CHECK(json.value(QStringLiteral("space")).toString() == QStringLiteral("display"));
     CHECK(json.contains(QStringLiteral("peakSignalToNoiseRatio")) == true);
     CHECK(DescribeReferenceComparison(comparison).contains(QStringLiteral("darker")) == true);
+}
+
+TEST_CASE("Equal gains and losses look equally strong in the difference image", "[editor][reference-comparison]")
+{
+    constexpr int32 BASELINE_GREY = 100;
+    // The smallest eight-bit step that counts as visibly different, and one beyond full scale.
+    const int32 step = GENERATE(13, 70);
+    CAPTURE(step);
+    QImage baseline(2, 1, QImage::Format_RGB32);
+    baseline.fill(qRgb(BASELINE_GREY, BASELINE_GREY, BASELINE_GREY));
+    QImage candidate(baseline.size(), baseline.format());
+    candidate.setPixel(0, 0, qRgb(BASELINE_GREY + step, BASELINE_GREY + step, BASELINE_GREY + step));
+    candidate.setPixel(1, 0, qRgb(BASELINE_GREY - step, BASELINE_GREY - step, BASELINE_GREY - step));
+    ReferenceComparison comparison;
+    QImage difference;
+    QString error;
+    REQUIRE(CompareDisplayImages(baseline, candidate, {}, comparison, difference, error) == true);
+    REQUIRE(comparison.VisiblyDifferentFraction == 1);
+    const QRgb brighter = difference.pixel(0, 0);
+    const QRgb darker = difference.pixel(1, 0);
+    CHECK(qRed(brighter) > qBlue(brighter));
+    CHECK(qBlue(darker) > qRed(darker));
+    // Equal luminance means equal CIELAB lightness. Rounding to eight bits moves the faint pair by a few percent.
+    constexpr float32 LUMINANCE_TOLERANCE = 0.06F;
+    CHECK(ComputePixelLuminance(darker) == Catch::Approx(ComputePixelLuminance(brighter)).epsilon(LUMINANCE_TOLERANCE));
 }
 
 TEST_CASE("Linear comparison uses raw radiance and relative MSE for RGBA16F output", "[editor][reference-comparison]")

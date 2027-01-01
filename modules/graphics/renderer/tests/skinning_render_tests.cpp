@@ -89,6 +89,9 @@ struct Stage final
     rr::LightClusterDescription Clusters;
 
     bool HasCompute = false;
+    /// False when the device cannot run compute skinning; the stage is then unusable. Cases that also cover the
+    /// raster path return, because a skip in one generated variant marks the whole case skipped.
+    bool IsSupported = true;
 
     explicit Stage(bool shouldCompute = false) : HasCompute(shouldCompute)
     {
@@ -129,7 +132,8 @@ struct Stage final
             const Status created = Renderer.InitializeComputeSkinning(shaders::renderer_compute_skinning::Compute());
             if (created == Status::Unsupported)
             {
-                SKIP("[capability-unavailable:compute-skinning] Use Vulkan with four compute storage bindings");
+                IsSupported = false;
+                return;
             }
             Wait(Device, created, [&] { return Renderer.PollComputeSkinning(); });
         }
@@ -522,6 +526,10 @@ Array<OracleTexel> ComputeExpectedMotion(const SkinnedBar& current,
 TEST_CASE("Skinned lighting matches the CPU-posed mesh", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const bool isReverse = GENERATE(false, true);
     const SkinnedBar bar = MakeSkinnedBar();
     const rr::Mesh skinnedMesh = stage.CreateBar(bar, true);
@@ -570,6 +578,10 @@ TEST_CASE("Skinned lighting matches the CPU-posed mesh", "[renderer][gpu][skinni
 TEST_CASE("Skinned casters shadow like the CPU-posed mesh", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const rr::MaterialAlpha alpha = GENERATE(rr::MaterialAlpha::Opaque, rr::MaterialAlpha::Masked);
     const SkinnedBar bar = MakeSkinnedBar();
     const BarPalette palette = MakeBarPalette({ .BendRadians = 1.2F });
@@ -631,6 +643,10 @@ TEST_CASE("Skinned casters shadow like the CPU-posed mesh", "[renderer][gpu][ski
 TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const bool isReverse = GENERATE(false, true);
     const bool isSkinned = GENERATE(false, true);
     CAPTURE(isReverse, isSkinned);
@@ -709,6 +725,10 @@ TEST_CASE("Motion vectors follow the previous palette, transform and camera", "[
 TEST_CASE("Motion history ends when the camera, transform or palette has none", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const SkinnedBar bar = MakeSkinnedBar();
     const BarPalette palette = MakeBarPalette({ .BendRadians = 1.0F });
     const BarPalette previousPalette = MakeBarPalette({ .BendRadians = 0.7F });
@@ -744,6 +764,10 @@ TEST_CASE("Motion history ends when the camera, transform or palette has none", 
 TEST_CASE("Skinned items follow their pose's bounds and reject mismatched poses", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const SkinnedBar bar = MakeSkinnedBar();
     const rr::Mesh mesh = stage.CreateBar(bar, true);
     const rr::Mesh other = stage.CreateBar(bar, true);
@@ -820,6 +844,10 @@ TEST_CASE("Skinned items follow their pose's bounds and reject mismatched poses"
 TEST_CASE("A skinned level switch keeps the pose, the motion and the bounds", "[renderer][gpu][skinning]")
 {
     Stage stage(GENERATE(false, true));
+    if (stage.IsSupported == false)
+    {
+        return;
+    }
     const SkinnedBar bar = MakeSkinnedBar();
     // The coarse level numbers its palette in reverse, as a separately cooked level may.
     SkinnedBar coarse = bar;
@@ -874,6 +902,10 @@ TEST_CASE("Computed vertex frames match the CPU through the partial group and su
     constexpr float32 POSITION_METRES = 2e-6F;
     constexpr float32 DIRECTION_ERROR = 3e-6F;
     Stage stage(true);
+    if (stage.IsSupported == false)
+    {
+        SKIP("[capability-unavailable:compute-skinning] Use Vulkan with four compute storage bindings");
+    }
     const rhi::DeviceHandle device = stage.Device;
     const SkinnedBar bar = MakeSkinnedBar();
     // Rest bends about an elbow whose bind coordinates are on the straight bar.

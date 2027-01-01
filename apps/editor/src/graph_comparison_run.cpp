@@ -164,6 +164,23 @@ bool GraphComparisonRun::Start(RenderPreview& inoutPreview,
                 QStringLiteral("Build and preview %1 again, then reopen Compare with…").arg(candidate.Target.Library);
             return false;
         }
+        if (candidate.IsDisplayFrame == false)
+        {
+            ViewportRasterSource built;
+            built.PackagePath = candidate.BuiltPackage;
+            QString configuration;
+            if (ViewportGraphCapture::ReadGenerationIdentity(built,
+                                                             candidate.BuiltGeneration,
+                                                             outError,
+                                                             &configuration) == false)
+            {
+                return false;
+            }
+            if (configuration.isEmpty() == false)
+            {
+                candidate.BuiltRayTarget = {QString(DEFAULT_RENDER_GRAPH_ROOT), configuration, {}, true, folder};
+            }
+        }
     }
     const bool hasDisplayBaseline = baseline.Kind == GraphComparisonBaselineKind::DisplayImage;
     if (hasDisplayBaseline == true && baseline.DisplayImage.isNull() == true)
@@ -391,8 +408,11 @@ void GraphComparisonRun::prepareCandidate()
             return;
         }
     }
-    else if (candidate.HasSavedTarget == true)
+    const bool isBuiltRay = candidate.BuiltRayTarget.BuiltFolder.isEmpty() == false;
+    if (isBuiltRay == true || (candidate.BuiltPackage.isEmpty() == true && candidate.HasSavedTarget == true))
     {
+        const QByteArray& generation = isBuiltRay == true ? candidate.BuiltGeneration : mGenerationIdentity;
+        const RenderGraphCaptureTarget& target = isBuiltRay == true ? candidate.BuiltRayTarget : candidate.Target;
         RenderGraphLibraryCapture* libraryOrNull = mWorkspace->GetLibraryCaptureOrNull();
         if (libraryOrNull == nullptr)
         {
@@ -400,15 +420,14 @@ void GraphComparisonRun::prepareCandidate()
                             QStringLiteral("Build the project graph before capturing libraries."));
             return;
         }
-        const bool isRequested = libraryOrNull->GetGenerationIdentity() == mGenerationIdentity &&
-                                 libraryOrNull->GetTarget() == candidate.Target;
-        if (mHasRequestedCandidate == false &&
-            libraryOrNull->IsReadyFor(mGenerationIdentity, candidate.Target) == false)
+        const bool isRequested =
+            libraryOrNull->GetGenerationIdentity() == generation && libraryOrNull->GetTarget() == target;
+        if (mHasRequestedCandidate == false && libraryOrNull->IsReadyFor(generation, target) == false)
         {
             if (mWorkspace->IsJobActive() == false)
             {
                 mHasRequestedCandidate = true;
-                libraryOrNull->Request(mGenerationIdentity, candidate.Target);
+                libraryOrNull->Request(generation, target);
             }
             return;
         }
@@ -422,15 +441,22 @@ void GraphComparisonRun::prepareCandidate()
                           "The capture build request was replaced. Start a new run after other graph jobs finish."));
             return;
         }
-        if (libraryOrNull->IsReadyFor(mGenerationIdentity, candidate.Target) == false)
+        if (libraryOrNull->IsReadyFor(generation, target) == false)
         {
             return;
         }
         source = {};
         source.PackagePath = libraryOrNull->GetPackagePath();
-        source.OutputTarget = candidate.Target.IsRootConfiguration == true
-                                  ? candidate.Target.Output
-                                  : QString::fromLatin1(LIBRARY_CAPTURE_EXPORT);
+        // A root capture recooks the selected configuration alongside its optional higher-budget profile.
+        if (isBuiltRay == true && ReadBuiltPackageIdentity(source.PackagePath) != candidate.BuiltIdentity)
+        {
+            finishCandidate(QStringLiteral("failed"),
+                            QStringLiteral("The capture build differs from the selected graph. "
+                                           "Build & Preview it again and restart the comparison."));
+            return;
+        }
+        source.OutputTarget =
+            target.IsRootConfiguration == true ? target.Output : QString::fromLatin1(LIBRARY_CAPTURE_EXPORT);
         if (source.OutputTarget.isEmpty() == false && ViewportGraphCapture::FindExportResource(source.PackagePath,
                                                                                                source.OutputTarget,
                                                                                                source.OutputResource,
@@ -441,7 +467,7 @@ void GraphComparisonRun::prepareCandidate()
         }
         profile = libraryOrNull->GetProfilePath();
     }
-    else
+    else if (candidate.BuiltPackage.isEmpty() == true)
     {
         RenderGraphCaptureProfile* profileOrNull = mWorkspace->GetCaptureProfileOrNull();
         if (candidate.IsDisplayFrame == false && profileOrNull != nullptr)
@@ -527,7 +553,7 @@ void GraphComparisonRun::startCandidate(const ViewportRasterSource& source, cons
         isLoaded = mRaster.Load(mDevice, mSurface, source, mExtent, extent, error);
     }
     if (isLoaded == true && candidate.BuiltPackage.isEmpty() == false &&
-        ReadBuiltPackageIdentity(source.PackagePath) != candidate.BuiltIdentity)
+        ReadBuiltPackageIdentity(candidate.BuiltPackage) != candidate.BuiltIdentity)
     {
         finishCandidate(QStringLiteral("failed"), QStringLiteral("This graph changed. Start a new comparison."));
         return;

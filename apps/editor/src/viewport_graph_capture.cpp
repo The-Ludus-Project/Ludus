@@ -16,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 
@@ -436,7 +437,8 @@ QJsonObject ViewportGraphCapture::GetActiveBindings() const
 
 bool ViewportGraphCapture::ReadGenerationIdentity(const ViewportRasterSource& source,
                                                   QByteArray& outIdentity,
-                                                  QString& outError)
+                                                  QString& outError,
+                                                  QString* outRayConfigurationOrNull)
 {
     QByteArray bytes;
     if (source.PackagePath.isEmpty() == true || ReadPackageBytes(source.PackagePath, bytes) == false)
@@ -455,8 +457,41 @@ bool ViewportGraphCapture::ReadGenerationIdentity(const ViewportRasterSource& so
         return false;
     }
     const BorrowedView<const uint8> identity = package->GetGenerationIdentity();
-    outIdentity =
-        QByteArray(reinterpret_cast<const char*>(identity.GetDataOrNull()), static_cast<qsizetype>(identity.GetSize()));
+    const QByteArray generation(reinterpret_cast<const char*>(identity.GetDataOrNull()),
+                                static_cast<qsizetype>(identity.GetSize()));
+    if (outRayConfigurationOrNull != nullptr)
+    {
+        outRayConfigurationOrNull->clear();
+        const renderer::RenderGraphPlan plan = package->GetPlan();
+        for (const format::Pass& pass : plan.Passes)
+        {
+            if (pass.Program != format::Technique::RayTracing)
+            {
+                continue;
+            }
+            // The same generation can be cooked for different root configurations.
+            QByteArray names;
+            const QString path = GetTargetNamesPath(source.PackagePath);
+            const bool hasNames = QFileInfo(path).canonicalFilePath() == path && ReadPackageBytes(path, names) == true;
+            const QJsonObject metadata = hasNames == true ? QJsonDocument::fromJson(names).object() : QJsonObject{};
+            const QString configuration = metadata.value(QStringLiteral("timing_context"))
+                                              .toObject()
+                                              .value(QStringLiteral("configuration"))
+                                              .toString();
+            if (configuration.isEmpty() == true ||
+                metadata.value(QStringLiteral("generation")).toString().toLatin1() != generation.toHex() ||
+                metadata.value(QStringLiteral("runtime_sha256")).toString().toLatin1() !=
+                    QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex())
+            {
+                outError = QStringLiteral("The ray graph has no matching build metadata. "
+                                          "Build & Preview it again, then reopen Compare with…");
+                return false;
+            }
+            *outRayConfigurationOrNull = configuration;
+            break;
+        }
+    }
+    outIdentity = generation;
     return true;
 }
 

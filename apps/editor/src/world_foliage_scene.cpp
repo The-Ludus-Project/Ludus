@@ -250,6 +250,7 @@ bool AppendWorldFoliage(const PreviewObject& terrain,
             part.Draw.Texture = inoutScene.Surfaces[part.Draw.Surface].Texture;
             part.Draw.FoliageLodMesh = static_cast<uint32>(AddMesh(source.LodMesh, inoutScene));
             part.Draw.FoliageLodPixels = source.LodPixels;
+            part.Draw.FoliageWind = source.Wind;
             if (ExtractStand(inoutScene, part, outError) == false)
             {
                 return false;

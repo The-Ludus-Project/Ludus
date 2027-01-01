@@ -131,9 +131,13 @@ public:
     /// PNG path written beside a `.lurgcap` path by Save.
     [[nodiscard]] static QString GetDisplayImagePath(const QString& capturePath);
     /// Read the generation identity of the runtime package a capture of source would decode.
+    /// @param outRayConfigurationOrNull When supplied, require matching build metadata for a ray graph
+    /// and return its root configuration. Raster graphs return an empty string without needing metadata.
     /// @return False with outError when the package cannot be read or decoded; outIdentity is unchanged then.
-    [[nodiscard]] static bool
-    ReadGenerationIdentity(const ViewportRasterSource& source, QByteArray& outIdentity, QString& outError);
+    [[nodiscard]] static bool ReadGenerationIdentity(const ViewportRasterSource& source,
+                                                     QByteArray& outIdentity,
+                                                     QString& outError,
+                                                     QString* outRayConfigurationOrNull = nullptr);
     /// Resolve the logical resource that one Export root of a cooked runtime package exports, through the names
     /// sidecar the cooker writes beside it (GetTargetNamesPath), so a capture can name an Export that is not the
     /// package's first exported colour.

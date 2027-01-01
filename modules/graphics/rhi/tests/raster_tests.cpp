@@ -3411,6 +3411,121 @@ TEST_CASE("R8 index updates refresh CPU draw bounds", "[rhi][r8]")
     REQUIRE(DiscardCommands(session.Device, batch) == RasterStatus::Ready);
 }
 
+TEST_CASE("R8 index updates refresh the summarized draw bounds of long index buffers", "[rhi][r8]")
+{
+    // Draw validation reads one stored maximum for each whole block of 256 indices.
+    constexpr usize INDEX_COUNT = 768;
+    constexpr usize CHANGED_INDEX = 300;
+    Session session;
+    Scene scene(session.Device);
+    uint32 indices[INDEX_COUNT]{};
+    BufferHandle buffer;
+    REQUIRE(CreateBuffer(session.Device, {BufferRole::Index32, sizeof(indices)}, Bytes(indices), buffer) ==
+            RasterStatus::Ready);
+    RasterDraw draw = scene.Draw();
+    draw.Indices = buffer;
+    draw.IndexCount = INDEX_COUNT;
+    const auto record = [&](uint32 value) {
+        TransferTicket update;
+        REQUIRE(RequestBufferUpdate(session.Device,
+                                    buffer,
+                                    CHANGED_INDEX * sizeof(uint32),
+                                    reinterpret_cast<const uint8*>(&value),
+                                    sizeof(value),
+                                    update) == RasterStatus::Pending);
+        reference::Transfers[0][0] = RasterStatus::Ready;
+        REQUIRE(GetStatus(session.Device, update) == RasterStatus::Ready);
+        REQUIRE(Release(session.Device, update) == RasterStatus::Ready);
+        CommandBatch batch;
+        REQUIRE(BeginCommands(session.Device, batch) == RasterStatus::Ready);
+        const RasterStatus status = RecordDraw(session.Device, batch, draw);
+        REQUIRE(DiscardCommands(session.Device, batch) == RasterStatus::Ready);
+        return status;
+    };
+    CHECK(record(99) == RasterStatus::InvalidDescription);
+    CHECK(record(2) == RasterStatus::Ready);
+}
+
+TEST_CASE("R8 idle buffer writes replace several runs without a ticket", "[rhi][r8]")
+{
+    Session session;
+    Scene scene(session.Device);
+    const StaticArray<uint8, 16> initial{};
+    BufferHandle buffer;
+    REQUIRE(CreateBuffer(session.Device,
+                         {BufferRole::Vertex, initial.GetSize()},
+                         {initial.GetData(), initial.GetSize()},
+                         buffer) == RasterStatus::Ready);
+    const StaticArray<uint8, 4> first{{1, 2, 3, 4}};
+    const StaticArray<uint8, 8> second{{5, 6, 7, 8, 9, 10, 11, 12}};
+    const StaticArray<BufferWrite, 2> writes{
+        {{0, {first.GetData(), first.GetSize()}}, {8, {second.GetData(), second.GetSize()}}}};
+    const BorrowedView<const BufferWrite> view{writes.GetData(), writes.GetSize()};
+    REQUIRE(WriteIdleBuffer(session.Device, buffer, view) == RasterStatus::Ready);
+    CHECK(GetStatus(session.Device, buffer) == RasterStatus::Ready);
+    CHECK(reference::BufferWrites == 1);
+    CHECK(reference::BufferWriteBytes == 12);
+
+    SECTION("a malformed run changes nothing")
+    {
+        const auto reject = [&](const BufferWrite& write) {
+            const StaticArray<BufferWrite, 2> list{{writes[0], write}};
+            CHECK(WriteIdleBuffer(session.Device, buffer, {list.GetData(), list.GetSize()}) ==
+                  RasterStatus::InvalidDescription);
+        };
+        reject({2, {first.GetData(), 4}});
+        reject({0, {first.GetData(), 3}});
+        reject({0, {first.GetData(), 0}});
+        reject({12, {second.GetData(), 8}});
+        reject({~usize{3}, {first.GetData(), 4}});
+        CHECK(WriteIdleBuffer(session.Device, buffer, {}) == RasterStatus::InvalidDescription);
+        CHECK(WriteIdleBuffer(session.Device, {}, view) == RasterStatus::InvalidHandle);
+        CHECK(reference::BufferWrites == 1);
+    }
+    SECTION("a mutation in progress is not ready")
+    {
+        TransferTicket update;
+        REQUIRE(RequestBufferUpdate(session.Device, buffer, 0, first.GetData(), 4, update) == RasterStatus::Pending);
+        CHECK(WriteIdleBuffer(session.Device, buffer, view) != RasterStatus::Ready);
+        reference::Transfers[0][0] = RasterStatus::Ready;
+        REQUIRE(GetStatus(session.Device, update) == RasterStatus::Ready);
+        REQUIRE(Release(session.Device, update) == RasterStatus::Ready);
+        CHECK(WriteIdleBuffer(session.Device, buffer, view) == RasterStatus::Ready);
+    }
+    SECTION("a backend without a writable address reports it")
+    {
+        reference::BufferWriteStatus = RasterStatus::Unsupported;
+        CHECK(WriteIdleBuffer(session.Device, buffer, view) == RasterStatus::Unsupported);
+        CHECK(GetStatus(session.Device, buffer) == RasterStatus::Ready);
+    }
+}
+
+TEST_CASE("R8 idle buffer writes wait for frames and leases and refresh draw bounds", "[rhi][r8]")
+{
+    Session session;
+    Scene scene(session.Device);
+    const StaticArray<uint16, 2> outside{{99, 1}};
+    const StaticArray<uint16, 2> inside{{0, 1}};
+    const auto write = [&](const StaticArray<uint16, 2>& indices) {
+        const BufferWrite run{0, {reinterpret_cast<const uint8*>(indices.GetData()), sizeof(indices)}};
+        return WriteIdleBuffer(session.Device, scene.Indices, {&run, 1});
+    };
+    const auto record = [&]() {
+        CommandBatch batch;
+        REQUIRE(BeginCommands(session.Device, batch) == RasterStatus::Ready);
+        const RasterStatus status = RecordDraw(session.Device, batch, scene.Draw());
+        // The retained batch leases the buffer that it recorded.
+        CHECK((status != RasterStatus::Ready || write(inside) == RasterStatus::InvalidState));
+        REQUIRE(DiscardCommands(session.Device, batch) == RasterStatus::Ready);
+        return status;
+    };
+    CHECK(record() == RasterStatus::Ready);
+    REQUIRE(write(outside) == RasterStatus::Ready);
+    CHECK(record() == RasterStatus::InvalidDescription);
+    REQUIRE(write(inside) == RasterStatus::Ready);
+    CHECK(record() == RasterStatus::Ready);
+}
+
 TEST_CASE("R8 staging startup limits reject malformed requests", "[rhi][r8]")
 {
     DeviceDescription description;

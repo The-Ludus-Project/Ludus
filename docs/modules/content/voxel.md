@@ -212,6 +212,12 @@ corners of removed faces stay in the vertex arrays without a triangle until a la
 face reuses them. Those corners lie inside the grid, so bounds taken from all
 vertices are never too small. A material without faces keeps an entry with no indices.
 
+`GetChanges` lists, for each mesh, the corners and indices that the last eight updates
+wrote, with a revision that grows when that mesh changes. The player passes them to the
+renderer as a mesh's
+[changed runs](../../development/render-graph-authoring.md#change-part-of-a-mesh), so
+the next frame's cost follows the edited chunks too.
+
 The tests check the triangles against the cells face by face, and cast rays at
 both the mesh and the CPU oracle: they must report the same face and palette
 index.
@@ -369,7 +375,9 @@ The script deletes the projects, then runs each app with an empty environment. O
 course, a box slides over a chunk seam and stops at a one-cell step, another box falls
 when its floor is removed, an edit into the player's feet is refused, and the player
 climbs the step and is stopped by the wall. On the courtyards, 96 edits give the times
-in `results.json`; `wholeEditMilliseconds` covers collision and draw geometry together.
+in `results.json`; `wholeEditMilliseconds` covers collision and draw geometry together,
+and `rendererMilliseconds` the renderer's scene update for the next frame.
+`withoutRepeats` has the same times for 96 edits that never return to an earlier state.
 Use a new output folder for each run.
 
 ![Voxel Courtyard in the packaged app after edits: a box on a new brick block, two boxes in a dug hole and one on the grass](../../assets/voxel/collide-edited.png)

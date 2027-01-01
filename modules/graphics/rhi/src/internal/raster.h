@@ -452,6 +452,10 @@ RasterStatus RasterCreateBuffer(foundation::usize,
                                 const BufferDescription&,
                                 ludus::foundation::BorrowedView<const foundation::uint8>,
                                 foundation::uint32) noexcept;
+/// Replace runs of an idle buffer's bytes; see WriteIdleBuffer. The last value is the record's current request.
+RasterStatus RasterWriteBuffer(foundation::usize,
+                               ludus::foundation::BorrowedView<const BufferWrite>,
+                               foundation::uint32) noexcept;
 RasterStatus
 RasterCreateTexture(foundation::usize, const TextureDescription&, const TextureUpload&, foundation::uint32) noexcept;
 RasterStatus RasterCreateView(foundation::usize, const internal::RasterViewSource&, foundation::uint32) noexcept;

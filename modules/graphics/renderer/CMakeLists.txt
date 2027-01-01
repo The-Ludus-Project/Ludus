@@ -61,7 +61,7 @@ target_link_libraries(ludus_renderer_probe_volume PRIVATE
 target_compile_options(ludus_renderer_probe_volume PRIVATE $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-ffp-contract=off>)
 ludus_apply_project_defaults(ludus_renderer_probe_volume)
 
-add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_capture_tiles.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
+add_library(ludus_graphics_renderer STATIC src/light_transformer_graph.cpp src/light_transformer_encoded_queries.cpp src/light_transformer_encoder.cpp src/light_transformer_topology.cpp src/light_transformer.cpp src/point_neighbors.cpp src/render_script_work.cpp src/surface_points.cpp src/gpu_denoiser.cpp src/denoising.cpp src/render_graph.cpp src/render_graph_forward.cpp src/render_graph_deferred.cpp src/raster_mesh_lights.cpp src/raster_mesh_light_polygons.cpp src/raster_mesh_light_grid.cpp src/raster_mesh_light_shadows.cpp src/directional_near_cascade.cpp src/render_graph_scene_resources.cpp src/scene_material.cpp src/texture_mip_chain.cpp src/visibility_buffer.cpp src/render_graph_ray.cpp src/render_graph_ray_path.cpp src/render_graph_capture.cpp src/render_graph_capture_tiles.cpp src/result_readback.cpp src/render_graph_failures.cpp src/render_graph_upscale.cpp src/render_graph_ordered.cpp src/render_graph_program_cache.cpp src/render_graph_metalfx.cpp src/render_graph_ray_scene.cpp src/gpu_preview_ray.cpp src/gpu_preview_camera.cpp src/gpu_preview_graph.cpp src/render_graph_storage.cpp src/scene_shader.cpp src/render_graph_activation.cpp src/render_graph_pool.cpp src/renderer.cpp src/world_grid.cpp src/uniform_set_table.cpp src/viewport.cpp src/views.cpp src/overlays.cpp src/selection_outline.cpp src/lighting.cpp src/hair_card.cpp src/skin_diffusion.cpp src/static_lighting.cpp src/static_lighting_corners.cpp "$<TARGET_OBJECTS:ludus_renderer_probe_grid>" "$<TARGET_OBJECTS:ludus_renderer_probe_volume>" src/environment.cpp src/atmosphere_environment.cpp src/sdr_compositor.cpp src/reference_bsdf.cpp src/reference_fiber.cpp src/reference_strand_intersection.cpp src/reference_strand_scene.cpp src/reference_strand_capture.cpp src/reference_coating.cpp src/reference_dielectric.cpp src/reference_medium.cpp src/reference_subsurface.cpp src/ltc_table.cpp "$<TARGET_OBJECTS:ludus_renderer_ltc_table_data>" src/ggx_albedo_table.cpp "${ludus_ggx_albedo_table_source}" src/reference_scene.cpp src/reference_path.cpp src/reference_path_trace.cpp src/reference_light_sampling.cpp src/reference_compute.cpp src/metropolis.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/external_input.cpp src/render_graph_browser_selection.cpp src/dynamic_diffuse.cpp src/render_graph_screen_space_gi.cpp src/render_graph_atmosphere.cpp src/voxel_cloud.cpp src/render_graph_clear_glass.cpp src/render_graph_antialiasing.cpp src/render_graph_world_features.cpp src/world_feature.cpp src/analytic_surface.cpp src/voxel_query.cpp src/voxel_bounds.cpp src/bounded_field.cpp src/scene_participation.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/rain.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/world_optics.cpp)
@@ -69,9 +69,10 @@ target_sources(ludus_graphics_renderer PRIVATE src/planar_screen.cpp)
 target_link_libraries(ludus_graphics_renderer PRIVATE Ludus::FoundationParsingJson)
 target_sources(ludus_graphics_renderer PRIVATE src/graph_execution.cpp src/graph_capture_placement.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/cpu_ray.cpp src/cpu_graph.cpp src/graph_executors.cpp src/graph_schedule.cpp src/graph_placement.cpp src/graph_residency.cpp src/graph_transfer.cpp src/graph_frame.cpp src/graph_frame_worker.cpp src/cpu_geometry.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/foliage.cpp src/foliage_visibility.cpp src/foliage_wind.cpp)
 target_sources(ludus_graphics_renderer PRIVATE src/dynamic_ray_scene.cpp src/skinning.cpp src/skin_pose_table.cpp src/compute_skinning.cpp src/motion_pass.cpp)
-target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp)
+target_sources(ludus_graphics_renderer PRIVATE src/terrain_normals.cpp src/terrain_levels.cpp src/static_cluster_view.cpp
+    src/mesh_upload.cpp src/mesh_changes.cpp)
 # The renderer binds the LUSL recipes its callers compile by the recipes' generated slot tables
 # (LUSL L5d wave 2). Lowering needs only luslc, so builds without offline shader tools keep them.
 ludus_generate_renderer_shader_slots(TARGET ludus_graphics_renderer SHADERS
@@ -144,6 +145,7 @@ target_sources(ludus_graphics_renderer PUBLIC FILE_SET public_headers TYPE HEADE
     include/ludus/graphics/renderer/graph_frame.hpp
     include/ludus/graphics/renderer/static_cluster_view.hpp
     include/ludus/graphics/renderer/foliage.hpp
+    include/ludus/graphics/renderer/foliage_wind.hpp
     include/ludus/graphics/renderer/dynamic_ray_scene.hpp
     include/ludus/graphics/renderer/skinning.hpp
     include/ludus/graphics/renderer/light_transformer_encoder.hpp
@@ -262,6 +264,12 @@ install(FILES
     shaders/skin_diffusion_layout.luslh
     shaders/renderer_skin_diffusion.luslh
     shaders/skinning_layout.h
+    shaders/foliage_wind_layout.h
+    shaders/foliage_wind_layout.luslh
+    shaders/foliage_wind.luslh
+    shaders/renderer_foliage_wind_bindings.slang
+    shaders/renderer_lit_foliage_wind.lusl
+    shaders/renderer_material_foliage_wind.lusl
     shaders/skinning_layout.luslh
     shaders/renderer_skinning.luslh
     shaders/renderer_skinning_bindings.slang
@@ -580,6 +588,7 @@ if(LUDUS_BUILD_TESTS)
         tests/raster_mesh_lights_tests.cpp
         tests/terrain_normals_tests.cpp
         tests/mesh_ranges_tests.cpp
+        tests/mesh_changes_tests.cpp
         tests/terrain_levels_tests.cpp
         tests/raster_mesh_light_grid_tests.cpp
         tests/raster_mesh_light_shadows_tests.cpp
@@ -609,6 +618,7 @@ if(LUDUS_BUILD_TESTS)
         tests/world_feature_tests.cpp
         tests/dynamic_ray_scene_tests.cpp
         tests/skinning_tests.cpp
+        tests/foliage_wind_tests.cpp
         "$<TARGET_OBJECTS:ludus_renderer_earth_sky_quadrature>"
     )
     target_include_directories(ludus_renderer_tests PRIVATE ../rhi/src ../rhi/tests "${PROJECT_SOURCE_DIR}/tests/sdk_consumer")
@@ -774,15 +784,19 @@ endif()
 if(TARGET ludus_graph_transfer_device_tests AND LUDUS_SLANG_COMPILER AND TARGET luslc AND
    ((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SPIRV_VALIDATOR) OR (APPLE AND LUDUS_SPIRV_CROSS) OR
     (WIN32 AND CMAKE_HOST_WIN32 AND LUDUS_DXC_DIRECTORY)))
-    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp)
+    target_sources(ludus_graph_transfer_device_tests PRIVATE tests/graph_frame_device_tests.cpp
+        tests/graph_qualification_tests.cpp)
     target_compile_definitions(ludus_graph_transfer_device_tests PRIVATE
         "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
-    foreach(kernel IN ITEMS graph_visibility graph_output)
+    foreach(kernel IN ITEMS graph_visibility graph_output graph_aperture graph_ray)
         ludus_compile_shader(TARGET ludus_graph_transfer_device_tests NAME ${kernel}
             SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/${kernel}.lusl" COMPUTE ComputeMain)
     endforeach()
     add_test(NAME ludus_graph_frame_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-frame]")
     add_test(NAME ludus_graph_fork_device_tests COMMAND ludus_graph_transfer_device_tests "[graph-fork]")
+    add_test(NAME ludus_graph_qualification_tests COMMAND ludus_graph_transfer_device_tests "[graph-qualification]")
+    set_tests_properties(ludus_graph_qualification_tests PROPERTIES
+        SKIP_RETURN_CODE 4 LABELS "renderer;gpu;reference-compute" TIMEOUT "${renderer_test_case_timeout_seconds}")
     set_tests_properties(ludus_graph_frame_device_tests ludus_graph_fork_device_tests PROPERTIES
         SKIP_RETURN_CODE 4 LABELS "renderer;gpu" TIMEOUT "${renderer_test_case_timeout_seconds}")
 endif()
@@ -1541,6 +1555,14 @@ function(ludus_add_default_render_graph_fixtures target)
         target_compile_definitions(${target} PRIVATE
             LUDUS_RG3_CLUSTERED_${configuration_constant}_DIRECTORY="${clustered_package_directory}")
     endforeach()
+    set(edited_lighting_staged "${CMAKE_CURRENT_BINARY_DIR}/rg2-inputs/edited_lighting")
+    ludus_stage_linear_default_render_graph("${edited_lighting_staged}")
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/edited_lighting.lusl"
+        "${edited_lighting_staged}/main_shaders/lighting.lusl" COPYONLY)
+    ludus_compile_render_graph(TARGET ${target} NAME rg2_edited_lighting
+        MANIFEST "${edited_lighting_staged}/main.lushader.json" CONFIGURATION Default RUNTIME_PACKAGE)
+    cmake_path(GET rg2_edited_lighting_RUNTIME_PACKAGE PARENT_PATH edited_lighting_directory)
+    target_compile_definitions(${target} PRIVATE LUDUS_RG3_EDITED_LIGHTING_DIRECTORY="${edited_lighting_directory}")
     # LUSL L5d wave 2: the same default graph cooked from the retained Slang originals of its lit and deferred
     # recipes (renderer_clustered_authored.slang, renderer_deferred_material.slang, renderer_deferred_lighting.slang),
     # which the deferred parity case draws beside the LUSL recipes on one device.
@@ -1723,7 +1745,10 @@ function(ludus_add_cpu_parity_tests)
         # AVX-512: x - float64(int32(x)) is 0 for the graph's 116 million wavelengths. On 20 hosted machines every run
         # failed without AVX-512 and passed with it, and every run passed at 128 bits (run 52736232375). Other Vulkan
         # drivers ignore the variable.
-        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128")
+        # The driver's shader cache does not record the width. Code cached at one width and run at the other gave the
+        # wrong result above or crashed the starter test in every run (run 52920382250), so this test uses no cache.
+        set_property(TEST ludus_render_graph_cpu_parity_float64 APPEND PROPERTY
+            ENVIRONMENT "LP_NATIVE_VECTOR_WIDTH=128" "MESA_SHADER_CACHE_DISABLE=true")
     endif()
 endfunction()
 
@@ -3746,6 +3771,21 @@ if(TARGET ludus_rhi_render_tests)
         SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/motion_probe.lusl" VERTEX VertexMain FRAGMENT FragmentMain RASTER)
     add_test(NAME ludus_skinning_render_tests COMMAND ludus_skinning_render_tests)
     set_tests_properties(ludus_skinning_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
+        SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
+    # Foliage F3 (#1697): World wind deformation, pass agreement, calm fallback and lit ribbon normals.
+    add_executable(ludus_foliage_wind_render_tests tests/foliage_wind_render_tests.cpp)
+    target_link_libraries(ludus_foliage_wind_render_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
+        Ludus::FoundationTime Catch2::Catch2WithMain)
+    ludus_apply_project_defaults(ludus_foliage_wind_render_tests)
+    ludus_enable_test_exceptions(ludus_foliage_wind_render_tests)
+    ludus_add_software_vulkan_thread_stack(ludus_foliage_wind_render_tests)
+    ludus_compile_renderer_shaders(TARGET ludus_foliage_wind_render_tests SHADERS renderer_flat renderer_composite
+        renderer_output renderer_shadow renderer_material renderer_material_foliage_wind
+        renderer_clustered_authored renderer_clustered_authored_shadow renderer_clustered_authored_depth
+        renderer_clustered_authored_foliage_wind renderer_clustered_authored_foliage_wind_shadow
+        renderer_clustered_authored_foliage_wind_depth)
+    add_test(NAME ludus_foliage_wind_render_tests COMMAND ludus_foliage_wind_render_tests)
+    set_tests_properties(ludus_foliage_wind_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
         SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
     # Voxel V3 (#3787): Bare vs Chebyshev vs Directional empty-space bound parity and GPU benchmark.
     add_executable(ludus_voxel_bounds_gpu_tests tests/voxel_bounds_gpu_tests.cpp)

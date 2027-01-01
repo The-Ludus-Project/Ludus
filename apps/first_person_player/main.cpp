@@ -1182,11 +1182,14 @@ bool Play(core::UniquePtr<PlayerWorld>& inoutActive,
             {
                 return false;
             }
+            const uint64 updateStart = time::NowTicks();
             rhi::RasterStatus updated = world.Renderer.Update(world.Scene,
                                                               view,
                                                               world.Simulation.GetGeometryRevision(),
                                                               hasLightChange,
                                                               hasInstanceChange);
+            gVoxelRecord.RecordUpdate(static_cast<float64>(time::NowTicks() - updateStart) /
+                                      static_cast<float64>(time::NANOSECONDS_PER_SECOND));
             if (behaviorStage.HasLightChange == true || behaviorStage.HasDoorChange == true)
             {
                 world.Behavior.Finish(updated == rhi::RasterStatus::Ready, world.Scene, world.Walk);
