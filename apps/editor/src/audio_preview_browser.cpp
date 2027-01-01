@@ -14,6 +14,11 @@ void AudioPreview::Play(const QString&, const audio::content::Music&)
 {
     Q_EMIT Message(QStringLiteral("Audio preview requires the desktop editor in this browser preview."));
 }
+void AudioPreview::Audition(const ScoreRequest& request)
+{
+    Q_EMIT Transport(request.Run, QStringLiteral("Open the desktop editor to audition a score."));
+}
+void AudioPreview::Control(const ScoreControl&) {}
 void AudioPreview::Import(const ContentImportSource&)
 {
     QTimer::singleShot(0, this, [this]() {

@@ -65,6 +65,13 @@ public:
                                       const Sound* draft = nullptr,
                                       const Music* musicDraft = nullptr,
                                       const ludus::content::Catalog* snapshot = nullptr) noexcept;
+    /// Preview an unsaved version-two music document against the current catalog.
+    /// The control owner supplies a music ID and complete UTF-8 JSON. The loader
+    /// validates and copies the score before returning Pending. No file is written.
+    /// As with Begin, drain any pending job first. Invalid input or a mismatched
+    /// ID leaves installed leases untouched. Poll checks the sources and routing.
+    [[nodiscard]] ContentStatus
+    BeginScoreDraft(std::string_view root, std::string_view id, std::string_view json) noexcept;
     /// Install completed acquisition on the control owner after routing checks.
     /// @param routing Bus/group names borrowed during this call.
     /// @param output Receives the new lease on Ok; preserved on failure/Pending.
@@ -120,6 +127,12 @@ public:
     void Service() noexcept;
 
 private:
+    [[nodiscard]] ContentStatus begin(std::string_view root,
+                                      std::string_view id,
+                                      const Sound* draftOrNull,
+                                      const Music* musicDraftOrNull,
+                                      const ludus::content::Catalog* snapshotOrNull,
+                                      std::string_view scoreDraft) noexcept;
     struct Impl;
     Impl* mImpl = nullptr;
 };

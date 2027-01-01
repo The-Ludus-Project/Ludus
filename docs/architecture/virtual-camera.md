@@ -359,6 +359,15 @@ place the two marks. **Set mark A** is available only during setup.
 - If the Mac rejects the code or the listener has closed, open **Pair iPad**
   and scan a new code. Never reuse an earlier clipboard entry.
 
+| Tracking has returned | After **Resume here** |
+| --- | --- |
+| ![Paused monitor with the shot 50 cm right of its start](../assets/editor/virtual-camera-paused.png) | ![The same framing with the shot offset reset to zero](../assets/editor/virtual-camera-resumed.png) |
+
+In this synthetic Metal test the tracker moved 50 cm right before losing
+tracking. Compare the yellow square and the edges of the board. They stay
+in the same place while **Shot from start** returns to zero. The next move
+starts from the held shot, even if the iPad moved during the pause.
+
 ### Check tracking and latency
 
 The one-writer listener uses Network.framework TLS with a random 128-bit
@@ -393,7 +402,9 @@ Run the [replay capture](#check-the-live-replay) with
 `LUDUS_EDITOR_TRACKER_LOOPBACK=1` to drive the same monitor with a synthetic
 sender over TLS. The sender reads the QR image from the panel. The test
 applies an unsaved edit, checks the moving view and frustum, undoes the
-edit and replaces the World. Run
+edit and replaces the World. It also revokes the grant and pairs a
+stationary replacement at a different position. The displayed pixels
+must match the held shot before and after **Resume here**. Run
 `out/build/macos-clang-development/apps/editor/ludus_pose_link_tests`
 for admission, refusal, expiry, malformed input, revoke and Stop cases.
 

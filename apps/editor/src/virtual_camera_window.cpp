@@ -17,12 +17,12 @@
 
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -57,6 +57,7 @@ public:
         mImage->setObjectName(QStringLiteral("virtualCameraImage"));
         mImage->setAlignment(Qt::AlignCenter);
         mImage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        mImage->installEventFilter(this);
         layout->addWidget(mImage, 1);
         mStatus = new QLabel(this);
         mStatus->setWordWrap(true);
@@ -136,10 +137,15 @@ protected:
         }
     }
 
-    void resizeEvent(QResizeEvent* event) override
+    bool eventFilter(QObject* watched, QEvent* event) override
     {
-        QDialog::resizeEvent(event);
-        fitImage();
+        // The controls can resize the image area without resizing the dialog.
+        // Refit the last published frame even while tracking is paused.
+        if (watched == mImage && event->type() == QEvent::Resize)
+        {
+            fitImage();
+        }
+        return QDialog::eventFilter(watched, event);
     }
 
 private:

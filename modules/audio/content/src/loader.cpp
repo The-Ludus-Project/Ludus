@@ -102,6 +102,11 @@ struct Acquisition final
             Result = ContentStatus::Invalid;
             return;
         }
+        if (Dynamic.Get() != nullptr)
+        {
+            Result = IsMusic == true ? Dynamic->Open(Root.View(), Catalog, Cancelled) : ContentStatus::Invalid;
+            return;
+        }
         if (Draft == false && MusicDraft == false)
         {
             Result =
@@ -333,6 +338,23 @@ ContentStatus Loader::Begin(std::string_view root,
                             const Music* musicDraft,
                             const ludus::content::Catalog* snapshot) noexcept
 {
+    return begin(root, id, draft, musicDraft, snapshot, {});
+}
+ContentStatus Loader::BeginScoreDraft(std::string_view root, std::string_view id, std::string_view json) noexcept
+{
+    if (json.empty() == true || json.size() > ludus::content::MAX_DOCUMENT_BYTES)
+    {
+        return ContentStatus::Invalid;
+    }
+    return begin(root, id, nullptr, nullptr, nullptr, json);
+}
+ContentStatus Loader::begin(std::string_view root,
+                            std::string_view id,
+                            const Sound* draftOrNull,
+                            const Music* musicDraftOrNull,
+                            const ludus::content::Catalog* snapshotOrNull,
+                            std::string_view scoreDraft) noexcept
+{
     if (mImpl == nullptr)
     {
         return ContentStatus::OutOfMemory;
@@ -342,7 +364,7 @@ ContentStatus Loader::Begin(std::string_view root,
         return ContentStatus::Pending;
     }
     if (ludus::content::ValidId(id) == false || root.size() > ludus::content::MAX_ROOT_BYTES ||
-        (draft != nullptr && musicDraft != nullptr))
+        (draftOrNull != nullptr && musicDraftOrNull != nullptr))
     {
         return ContentStatus::Invalid;
     }
@@ -364,9 +386,9 @@ ContentStatus Loader::Begin(std::string_view root,
     job->Session = mImpl->Audio.GetSession();
     (void)job->Root.Set(root);
     (void)job->Id.Set(id);
-    if (snapshot != nullptr)
+    if (snapshotOrNull != nullptr)
     {
-        for (const auto& entry : snapshot->Entries())
+        for (const ludus::content::Resource& entry : snapshotOrNull->Entries())
         {
             const auto status = job->Catalog.Put(entry);
             if (status != ContentStatus::Ok)
@@ -377,11 +399,26 @@ ContentStatus Loader::Begin(std::string_view root,
         }
         job->HasSnapshot = true;
     }
+    if (scoreDraft.empty() == false)
+    {
+        job->Dynamic.Reset(new (std::nothrow) internal::ScoreRevision());
+        if (job->Dynamic.Get() == nullptr)
+        {
+            delete job;
+            return ContentStatus::OutOfMemory;
+        }
+        const ContentStatus status = ReadMusicScore(scoreDraft, job->Dynamic->Score, job->Error);
+        if (status != ContentStatus::Ok || job->Dynamic->Score.Id.View() != id)
+        {
+            delete job;
+            return status == ContentStatus::Ok ? ContentStatus::Invalid : status;
+        }
+    }
     Bytes canonical;
     Diagnostic error;
-    if (draft != nullptr)
+    if (draftOrNull != nullptr)
     {
-        const auto result = WriteSound(*draft, canonical);
+        const ContentStatus result = WriteSound(*draftOrNull, canonical);
         if (result != ContentStatus::Ok)
         {
             delete job;
@@ -394,9 +431,9 @@ ContentStatus Loader::Begin(std::string_view root,
         }
         job->Draft = true;
     }
-    if (musicDraft != nullptr)
+    if (musicDraftOrNull != nullptr)
     {
-        const auto result = WriteMusic(*musicDraft, canonical);
+        const ContentStatus result = WriteMusic(*musicDraftOrNull, canonical);
         if (result != ContentStatus::Ok)
         {
             delete job;

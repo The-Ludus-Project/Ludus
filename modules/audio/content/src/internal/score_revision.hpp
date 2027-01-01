@@ -47,7 +47,7 @@ struct ScoreRevision final
                 }
                 SourceInfo info;
                 if (InspectSource(layer.Input, layer.Format, info) != Status::Ok || section.LoopEnd > info.Frames ||
-                    (j != 0 && (info.Frames != first.Frames || info.SampleRate != first.SampleRate)))
+                    (j != 0 && AreMusicLayersAligned(first, info) == false))
                 {
                     return ContentStatus::Invalid;
                 }

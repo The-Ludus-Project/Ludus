@@ -22,6 +22,7 @@ namespace camera = gameplay::camera;
 namespace math = foundation::math;
 using foundation::float32;
 using foundation::float64;
+using foundation::int32;
 using foundation::uint64;
 
 constexpr float64 POSITION_TOLERANCE = 1e-5;
@@ -98,7 +99,11 @@ TEST_CASE("Touch holds the clutch through a drifting finger and a loss of tracki
     panel.CheckShotAt({5, 0, 0});
 
     // The iPad camera is covered on the way back, and the finger lifts before tracking recovers.
+    // The shot is drawn above the panel, so a taller message would zoom the held framing.
+    const int32 width = panel.Controls.minimumSizeHint().width();
+    const int32 height = panel.Controls.heightForWidth(width);
     panel.Controls.LoseTracking();
+    CHECK(panel.Controls.heightForWidth(width) == height);
     QTest::touchEvent(&clutch, touch).release(0, center, &clutch);
     CHECK(panel.Controls.GetShot().IsClutched() == true);
     CHECK(panel.Get<QLabel>("shotState").text().contains(QStringLiteral("clutch stays held")) == true);
@@ -106,6 +111,7 @@ TEST_CASE("Touch holds the clutch through a drifting finger and a loss of tracki
     panel.CheckShotAt({5, 0, 0});
     panel.Controls.Resume();
     CHECK(panel.Controls.GetShot().IsClutched() == false);
+    CHECK(panel.Controls.heightForWidth(width) == height);
     panel.Move({});
     panel.CheckShotAt({5, 0, 0});
     panel.Move({0.5, 0, 0});

@@ -8943,6 +8943,68 @@ void CheckTrackedTranslation(const RenderPreview& preview, const RenderGraphPrev
     CHECK(forward.x() < start.x());
     CHECK(render({}) == start);
 }
+
+void PairVirtualCameraTracker(QDialog& inoutMonitor,
+                              QProcess& inoutTracker,
+                              bool shouldStayStill,
+                              int32 timeoutMilliseconds)
+{
+    QPushButton* pairOrNull = inoutMonitor.findChild<QPushButton*>(QStringLiteral("trackerPair"));
+    QPushButton* approveOrNull = inoutMonitor.findChild<QPushButton*>(QStringLiteral("trackerApprove"));
+    QLabel* instructionOrNull = inoutMonitor.findChild<QLabel*>(QStringLiteral("trackerInstruction"));
+    REQUIRE(pairOrNull != nullptr);
+    REQUIRE(approveOrNull != nullptr);
+    REQUIRE(instructionOrNull != nullptr);
+    pairOrNull->click();
+    QLabel* codeOrNull = inoutMonitor.findChild<QLabel*>(QStringLiteral("trackerCode"));
+    REQUIRE(codeOrNull != nullptr);
+    REQUIRE(QTest::qWaitFor([&]() { return codeOrNull->isVisible() == true && codeOrNull->pixmap().isNull() == false; },
+                            timeoutMilliseconds) == true);
+    QBuffer image;
+    REQUIRE(image.open(QIODevice::WriteOnly) == true);
+    REQUIRE(codeOrNull->pixmap().save(&image, "PNG") == true);
+    inoutTracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
+                       {QStringLiteral("--simulate-tracker")});
+    REQUIRE(inoutTracker.waitForStarted() == true);
+    inoutTracker.write(image.data().toBase64() + '\n');
+    REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, timeoutMilliseconds) == true);
+    REQUIRE(codeOrNull->isVisible() == false);
+    REQUIRE(codeOrNull->pixmap().isNull() == true);
+    REQUIRE(instructionOrNull->text().contains(QStringLiteral("2 of 4")) == true);
+    approveOrNull->click();
+    REQUIRE(instructionOrNull->text().contains(QStringLiteral("3 of 4")) == true);
+    inoutTracker.write(shouldStayStill == true ? "start-still\n" : "start\n");
+    inoutTracker.closeWriteChannel();
+}
+
+void CheckVirtualCameraReconnection(QDialog& inoutMonitor,
+                                    QProcess& inoutTracker,
+                                    const QLabel& image,
+                                    int32 timeoutMilliseconds)
+{
+    QPushButton* revokeOrNull = inoutMonitor.findChild<QPushButton*>(QStringLiteral("trackerRevoke"));
+    QPushButton* resumeOrNull = inoutMonitor.findChild<QPushButton*>(QStringLiteral("trackerResume"));
+    QLabel* offsetOrNull = inoutMonitor.findChild<QLabel*>(QStringLiteral("trackerShotOffset"));
+    REQUIRE(revokeOrNull != nullptr);
+    REQUIRE(resumeOrNull != nullptr);
+    REQUIRE(offsetOrNull != nullptr);
+    const QImage held = image.pixmap().toImage();
+    REQUIRE(held.isNull() == false);
+    revokeOrNull->click();
+    REQUIRE(QTest::qWaitFor([&]() { return inoutTracker.state() == QProcess::NotRunning; }, timeoutMilliseconds) ==
+            true);
+    REQUIRE(inoutTracker.exitCode() == 0);
+    CHECK(offsetOrNull->isVisible() == false);
+    PairVirtualCameraTracker(inoutMonitor, inoutTracker, true, timeoutMilliseconds);
+    REQUIRE(QTest::qWaitFor([&]() { return resumeOrNull->isVisible(); }, timeoutMilliseconds) == true);
+    CHECK(image.pixmap().size() == held.size());
+    CHECK(image.pixmap().toImage() == held);
+    resumeOrNull->click();
+    REQUIRE(QTest::qWaitFor([&]() { return offsetOrNull->isVisible(); }, timeoutMilliseconds) == true);
+    CHECK(offsetOrNull->text().contains(QStringLiteral("Right 0 cm")) == true);
+    CHECK(image.pixmap().size() == held.size());
+    CHECK(image.pixmap().toImage() == held);
+}
 } // namespace
 #    endif
 
@@ -9099,12 +9161,10 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
     QPixmap guideImage;
     if (shouldTrack == true)
     {
-        QPushButton* pairOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerPair"));
         QLabel* informationOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInformation"));
         QLabel* offsetOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerShotOffset"));
         REQUIRE(offsetOrNull != nullptr);
         REQUIRE(offsetOrNull->isVisible() == false);
-        QPushButton* approveOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerApprove"));
         QPushButton* calibrateOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerCalibrate"));
         QLabel* instructionOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerInstruction"));
         QPushButton* movementOrNull = monitorOrNull->findChild<QPushButton*>(QStringLiteral("trackerMovement"));
@@ -9118,30 +9178,9 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
         REQUIRE(markOrNull != nullptr);
         REQUIRE(endOrNull != nullptr);
         REQUIRE(detailsOrNull != nullptr);
-        REQUIRE(pairOrNull != nullptr);
         REQUIRE(informationOrNull != nullptr);
-        REQUIRE(approveOrNull != nullptr);
         REQUIRE(calibrateOrNull != nullptr);
-        pairOrNull->click();
-        QLabel* codeOrNull = monitorOrNull->findChild<QLabel*>(QStringLiteral("trackerCode"));
-        REQUIRE(codeOrNull != nullptr);
-        REQUIRE(QTest::qWaitFor([&]() { return codeOrNull->isVisible() && codeOrNull->pixmap().isNull() == false; },
-                                TIMEOUT_MILLISECONDS) == true);
-        QBuffer image;
-        REQUIRE(image.open(QIODevice::WriteOnly) == true);
-        REQUIRE(codeOrNull->pixmap().save(&image, "PNG") == true);
-        tracker.start(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("ludus_pose_link_tests")),
-                      {QStringLiteral("--simulate-tracker")});
-        REQUIRE(tracker.waitForStarted() == true);
-        tracker.write(image.data().toBase64() + '\n');
-        REQUIRE(QTest::qWaitFor([&]() { return approveOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
-        REQUIRE(codeOrNull->isVisible() == false);
-        REQUIRE(codeOrNull->pixmap().isNull() == true);
-        REQUIRE(instructionOrNull->text().contains(QStringLiteral("2 of 4")) == true);
-        approveOrNull->click();
-        REQUIRE(instructionOrNull->text().contains(QStringLiteral("3 of 4")) == true);
-        tracker.write("start\n");
-        tracker.closeWriteChannel();
+        PairVirtualCameraTracker(*monitorOrNull, tracker, false, TIMEOUT_MILLISECONDS);
         REQUIRE(QTest::qWaitFor([&]() { return calibrateOrNull->isVisible(); }, TIMEOUT_MILLISECONDS) == true);
         REQUIRE(instructionOrNull->text().contains(QStringLiteral("4 of 4")) == true);
         calibrateOrNull->click();
@@ -9295,6 +9334,7 @@ TEST_CASE("Virtual Camera replays the open World without changing its primary vi
 #    if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     if (shouldTrack == true)
     {
+        CheckVirtualCameraReconnection(*monitorOrNull, tracker, *imageOrNull, TIMEOUT_MILLISECONDS);
         REQUIRE(world.CanUndo() == true);
         REQUIRE(world.Dirty() == true);
         world.Undo();

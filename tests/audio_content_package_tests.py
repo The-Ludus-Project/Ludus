@@ -1,3 +1,4 @@
+import array
 import importlib.machinery
 import importlib.util
 import json
@@ -12,15 +13,49 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples/audio-content"))
 from generate_fixtures import generate
-from generate_transition_fixture import generate as generate_score
+from generate_transition_fixture import BAR, RATE, generate as generate_score
+from verify_transition_capture import verify as verify_transition
 loader = importlib.machinery.SourceFileLoader("package_audio", str(ROOT / "scripts/package-audio-content"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 pack = importlib.util.module_from_spec(spec)
 loader.exec_module(pack)
 VALIDATOR = sys.argv.pop(1)
+TRANSITION = sys.argv.pop(1)
 
 
 class PackageTests(unittest.TestCase):
+    def test_composer_fixture_keeps_its_original_accent_and_timing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            content = Path(temporary) / "content"
+            generate_score(content)
+            path = content / "journey.json"
+            score = json.loads(path.read_text())
+            takes = {}
+            for timing in ("beat", "bar"):
+                score["transitions"][0]["quantize"] = timing
+                path.write_text(json.dumps(score))
+                package = pack.package(VALIDATOR, content, Path(temporary) / "release", ["music/journey"])
+                self.assertEqual(json.loads((package / "journey.json").read_text()), score)
+                self.assertEqual((package / "accent.json").read_bytes(), (content / "accent.json").read_bytes())
+                rendered = Path(temporary) / f"{timing}.wav"
+                verify_transition(TRANSITION, package, rendered, accepted=timing)
+                with wave.open(str(rendered), "rb") as capture:
+                    self.assertEqual(capture.getnframes(), 2 * BAR)
+                    self.assertEqual(capture.getframerate(), RATE)
+                    takes[timing] = array.array("h", capture.readframes(2 * BAR))[::2]
+            # Compare the music itself. Both takes must share their lead-in and
+            # play the same incoming bar at the two distinct accepted boundaries.
+            beat = RATE // 2
+            self.assertEqual(takes["beat"][:beat], takes["bar"][:beat])
+            self.assertNotEqual(takes["beat"][beat:BAR], takes["bar"][beat:BAR])
+            self.assertEqual(takes["beat"][beat:beat + BAR], takes["bar"][BAR:])
+            # A stale beat expectation must fail on the bar package and preserve the previous take.
+            previous = Path(temporary) / "beat.wav"
+            original = previous.read_bytes()
+            with self.assertRaisesRegex(ValueError, "24384.*96384"):
+                verify_transition(TRANSITION, package, previous, accepted="beat")
+            self.assertEqual(previous.read_bytes(), original)
+
     def test_dynamic_dependencies_and_capacity_preserve_last_good_package(self):
         with tempfile.TemporaryDirectory() as temporary:
             content = Path(temporary) / "content"
@@ -50,15 +85,17 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 pack.package(VALIDATOR, content, output, ["music/journey"])
             layers.pop()
-            # Two stems in one section must have equal lengths and sample rates.
+            # Two stems in one section must have equal lengths, sample rates and channel counts.
             layers[1]["source"] = "source/arrive"
             path.write_text(json.dumps(score))
             source = content / "arrive.wav"
             with wave.open(str(source), "rb") as original:
                 samples = original.readframes(original.getnframes())
-            for rate, data in ((44100, samples), (48000, samples[:-4])):
-                with self.subTest(rate=rate), wave.open(str(source), "wb") as changed:
-                    changed.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+            for rate, channels, data in (
+                (44100, 2, samples), (48000, 2, samples[:-4]), (48000, 1, samples[:len(samples) // 2])
+            ):
+                with self.subTest(rate=rate, channels=channels), wave.open(str(source), "wb") as changed:
+                    changed.setparams((channels, 2, rate, 0, "NONE", "not compressed"))
                     changed.writeframes(data)
                 with self.assertRaises(subprocess.CalledProcessError):
                     pack.package(VALIDATOR, content, output, ["music/journey"])
