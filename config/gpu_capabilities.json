@@ -178,6 +178,12 @@
       ]
     },
     {
+      "pattern": "^ludus_dynamic_diffuse: (Live DDGI follows|A superseded DDGI refresh leaves) .*$",
+      "capabilities": [
+        "inline-ray-queries"
+      ]
+    },
+    {
       "pattern": "^(ludus_rhi_ray_queries|ludus_dynamic_ray_scene|ludus_editor_dynamic_ray_world)$",
       "capabilities": [
         "inline-ray-queries"

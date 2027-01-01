@@ -284,6 +284,7 @@ install(FILES
     shaders/renderer_antialiasing.lusl
     shaders/renderer_skin_blur.lusl
     shaders/renderer_dynamic_diffuse.slang
+    shaders/probe_volume_lookup.luslh
     shaders/renderer_screen_space_gi.lusl
     shaders/renderer_skin_composite.lusl
     shaders/renderer_point_neighbors.lusl
@@ -3787,6 +3788,36 @@ if(TARGET ludus_rhi_render_tests)
     add_test(NAME ludus_foliage_wind_render_tests COMMAND ludus_foliage_wind_render_tests)
     set_tests_properties(ludus_foliage_wind_render_tests PROPERTIES LABELS "renderer;gpu" TIMEOUT 300
         SKIP_REGULAR_EXPRESSION [=[\[capability-unavailable:(portable-raster|vertex-storage-buffers)\]]=])
+    # Live DDGI probes (#2386) against RT1 and a static bake with a moving door. Windows builds have no probe shaders.
+    if(NOT WIN32)
+        add_executable(ludus_dynamic_diffuse_tests tests/dynamic_diffuse_tests.cpp tests/two_room_fixture.cpp)
+        target_link_libraries(ludus_dynamic_diffuse_tests PRIVATE Ludus::GraphicsRenderer Ludus::FoundationThreading
+            Ludus::FoundationTime Ludus::Resources Catch2::Catch2WithMain)
+        target_compile_definitions(ludus_dynamic_diffuse_tests PRIVATE
+            "LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS=${renderer_test_reference_cold_gpu_timeout_seconds}")
+        ludus_apply_project_defaults(ludus_dynamic_diffuse_tests)
+        ludus_enable_test_exceptions(ludus_dynamic_diffuse_tests)
+        ludus_add_software_vulkan_thread_stack(ludus_dynamic_diffuse_tests)
+        ludus_compile_renderer_shaders(TARGET ludus_dynamic_diffuse_tests SHADERS renderer_flat renderer_composite
+            renderer_output renderer_shadow renderer_lit renderer_lit_shadow renderer_reference renderer_reference_reduce)
+        ludus_compile_shader(TARGET ludus_dynamic_diffuse_tests NAME dynamic_diffuse_lookup
+            SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic_diffuse_lookup.lusl" COMPUTE ComputeMain
+            INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${PROJECT_SOURCE_DIR}/modules/foundation/math/shaders")
+        if(APPLE)
+            target_compile_definitions(ludus_dynamic_diffuse_tests PRIVATE LUDUS_TEST_METAL=1)
+        endif()
+        # Each case is its own test, so a ray-query skip is reported although the fallback case passes. Catch2 3.4
+        # flattens list-valued PROPERTIES, so the labels follow discovery.
+        catch_discover_tests(ludus_dynamic_diffuse_tests TEST_PREFIX "ludus_dynamic_diffuse: "
+            TEST_LIST LUDUS_DYNAMIC_DIFFUSE_CASES PROPERTIES TIMEOUT ${renderer_test_case_timeout_seconds}
+            SKIP_RETURN_CODE 4 DISCOVERY_MODE PRE_TEST)
+        set(dynamic_diffuse_labels_file "${CMAKE_CURRENT_BINARY_DIR}/dynamic_diffuse_labels.cmake")
+        file(WRITE "${dynamic_diffuse_labels_file}"
+            "if(LUDUS_DYNAMIC_DIFFUSE_CASES)\n"
+            "    set_tests_properties(\${LUDUS_DYNAMIC_DIFFUSE_CASES} PROPERTIES LABELS \"renderer;gpu;reference-compute\")\n"
+            "endif()\n")
+        set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${dynamic_diffuse_labels_file}")
+    endif()
     # Voxel V3 (#3787): Bare vs Chebyshev vs Directional empty-space bound parity and GPU benchmark.
     add_executable(ludus_voxel_bounds_gpu_tests tests/voxel_bounds_gpu_tests.cpp)
     target_link_libraries(ludus_voxel_bounds_gpu_tests PRIVATE Ludus::GraphicsRenderer Ludus::ContentVoxel
