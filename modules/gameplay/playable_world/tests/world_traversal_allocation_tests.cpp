@@ -150,7 +150,11 @@ TEST_CASE("A traversal reports exhausted storage as Allocation and recovers on r
     Products assets;
     REQUIRE(assets.TryCook() == true);
     WorldTraversal stream;
-    REQUIRE(stream.TryInitialize(assets.Source, LIMITS) == Result::Success);
+    RequireEveryFailureRecovers([&]() { return stream.TryInitialize(assets.Source, LIMITS); },
+                                [&]() {
+                                    TraversalReader empty;
+                                    CHECK(stream.TryRead(empty) == false);
+                                });
 
     // Publish one generation first. The landing page has no required resource, so only terrain and foliage allocate.
     uint64 accepted = 0;

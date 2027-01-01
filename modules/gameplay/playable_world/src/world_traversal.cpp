@@ -448,9 +448,10 @@ Result WorldTraversal::TryInitialize(const TraversalSource& source, TraversalBud
     {
         return Result::Allocation;
     }
-    if (surface::TryReadTerrainManifest(source.Terrain, state->Manifest) != surface::TerrainCookStatus::Success)
+    const surface::TerrainCookStatus parsed = surface::TryReadTerrainManifest(source.Terrain, state->Manifest);
+    if (parsed != surface::TerrainCookStatus::Success)
     {
-        return Result::Terrain;
+        return parsed == surface::TerrainCookStatus::AllocationFailed ? Result::Allocation : Result::Terrain;
     }
     if (state->Manifest.GetLayout().CellsPerPage > budget.CellsPerPage)
     {
