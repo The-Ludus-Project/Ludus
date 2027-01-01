@@ -212,7 +212,7 @@ TEST_CASE("Edge ownership survives index reversal but never crosses publications
     scene.Items = {bench.Items.GetData(), 2};
     CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::MissingOwner);
     scene.Items = {bench.Items.GetData(), 1};
-    bench.Quads[0][0].Y = -LUDUS_SLICE_HEIGHT_WORLD * 0.25F;
+    bench.Quads[0][0].Y = static_cast<float32>(-LUDUS_SLICE_HEIGHT_WORLD * 0.25);
     CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::UnsupportedTip);
     bench.Quads[0][0].Y = 0;
     CHECK(renderer::ValidateOpticalBoundary(scene, SEGMENT) == Admission::OutsideSegment);
