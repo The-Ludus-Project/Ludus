@@ -13,6 +13,8 @@
 #include <QList>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QRect>
+#include <QSize>
 #include <QVBoxLayout>
 
 namespace ludus::editor
@@ -27,7 +29,8 @@ constexpr float32 THIN_RATIO = 10;
 constexpr QRgb BACKGROUND = 0xff161d25;
 constexpr QRgb GENTLE = 0xff427570;
 constexpr QRgb STEEP = 0xffffba50;
-constexpr QRgb CONFLICT = 0xffff4a69;
+// Light enough to stand out from gentle ground with red-green colour blindness, where a deeper pink does not.
+constexpr QRgb CONFLICT = 0xffff7ac0;
 constexpr QRgb SPIKE = 0xff71ccff;
 
 struct Neighborhood final
@@ -107,15 +110,31 @@ bool AnalyzeTerrainMesh(const RenderScene& scene, const QString& id, TerrainAnal
         return false;
     }
     report.Heatmap.fill(BACKGROUND);
+    // A mark covers the vertex spacing of a grid with as many samples along X as along Z, rounded up so that
+    // neighbouring marks meet.
+    const float64 cells = math::Max(math::Sqrt(static_cast<float64>(positions.GetSize())) - 1, 1.0);
+    const auto getMarkSize = [&](float64 sideMesh) {
+        return static_cast<int32>(sideMesh / extent * (MAP_SIZE / cells)) + 2;
+    };
+    const QSize markSize(getMarkSize(static_cast<float64>(high.X) - static_cast<float64>(low.X)),
+                         getMarkSize(static_cast<float64>(high.Z) - static_cast<float64>(low.Z)));
     const auto mark = [&](math::Vector3 pointMesh, QRgb colour) {
         const int32 x = static_cast<int32>((static_cast<float64>(pointMesh.X) - static_cast<float64>(low.X)) / extent *
                                            (MAP_SIZE - 1));
         const int32 z = static_cast<int32>((static_cast<float64>(pointMesh.Z) - static_cast<float64>(low.Z)) / extent *
                                            (MAP_SIZE - 1));
-        const QRgb previous = report.Heatmap.pixel(x, z);
-        if (previous == BACKGROUND || previous == GENTLE || colour == CONFLICT || colour == SPIKE)
+        const QRect covered = QRect(QPoint(x - (markSize.width() / 2), z - (markSize.height() / 2)), markSize)
+                                  .intersected(report.Heatmap.rect());
+        for (int32 row = covered.top(); row <= covered.bottom(); ++row)
         {
-            report.Heatmap.setPixel(x, z, colour);
+            for (int32 column = covered.left(); column <= covered.right(); ++column)
+            {
+                const QRgb previous = report.Heatmap.pixel(column, row);
+                if (previous == BACKGROUND || previous == GENTLE || colour == CONFLICT || colour == SPIKE)
+                {
+                    report.Heatmap.setPixel(column, row, colour);
+                }
+            }
         }
     };
     QList<Neighborhood> neighbors(static_cast<qsizetype>(positions.GetSize()));
