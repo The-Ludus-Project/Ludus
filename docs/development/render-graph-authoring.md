@@ -8715,6 +8715,133 @@ absolute difference across all three power estimates was below 5e-7
 against the 0.004 limit. See the [backend ledger](gpu-coverage-ledger.md)
 for the remaining physical adapter gaps.
 
+#### Replay the mixed World
+
+The [#4715](https://github.com/The-Ludus-Project/Ludus/issues/4715)
+qualification project lives in `tests/sdk_consumer/diffraction_worlds`.
+Open `mixed.world.json` with the default World schema. The blue mesh is
+the built-in plane, the grey screen is a half-plane and the distance
+field starts behind the camera. The point light marks the centre of the
+extended source for a one-cell detector. The test reader supports these
+particular transforms and components. It hashes World entity IDs like the Editor's
+procedural extraction. Mesh records use that stable hash in the SDK test
+and an object slot in the Editor. Compare primitive IDs within each host.
+The fixture reader has no general asset loader.
+
+With an installed native SDK, its dependencies and shader tools, export
+the inputs to a new directory. The export includes the unchanged
+shared-primary estimator, the other diffraction Worlds and three
+independent reference headers. The engine, graph compiler and detector
+template come from the installation. With the same toolchain and package
+search paths as the renderer SDK consumer, run the following commands
+from the checkout. Set `Ludus_DIR` to the installed directory containing
+`LudusConfig.cmake`.
+
+```sh
+consumer=tests/sdk_consumer/diffraction_worlds
+python3 "$consumer/compare.py" --stage out/experiment
+cmake -S "out/experiment/$consumer" -B out/experiment-build -G Ninja -DLudus_DIR="$Ludus_DIR"
+cmake --build out/experiment-build
+ctest --test-dir out/experiment-build -V -R '^ludus_sdk_diffraction_mixed_world$'
+```
+
+The test records `comparison/comparison.json` under the build directory,
+then reopens it and runs the four packages in fresh processes under
+`comparison/replay`. Keep the report and its sibling route directories
+together. Each `paths.bin` contains seven 64 × 64 arrays of little-endian
+`SharedPrimaryPathRecord` values. Read them in the state order in
+`compare.py`. The wave log and report keep the complex probes, means,
+second moments, interference controls, null counts and sample key.
+To compare another clean build with a saved run, use the command printed
+by `ctest -N -V` for this test, append `--reopen` and replace the comparison
+directory argument with the saved directory. Only its `replay` subdirectory
+is regenerated. The World digest, package bytes, selected kernels, provider
+identities, reducers, limits and role counts must match. Timings may vary.
+
+In the Editor, select **Off-camera blocker**. Clear **Exclude from
+diffraction** in **Distance Field**. Optical admission now reports
+`MissingFieldBoundary`. Restore the checkmark, leaving **Enabled** on.
+The `[mixed-experiment]` Editor test checks the extracted scene before
+and after this edit, undo, redo, save and reopen. The optical admission
+check runs on the extracted inputs. The Inspector does not run the
+optical solver. To load the installed packages in the same Editor test,
+set `LUDUS_MIXED_GRAPHS` to the absolute path of
+`out/experiment-build/ludus-graphs/ludus_sdk_diffraction_worlds`.
+Set `LUDUS_MIXED_CAPTURE` to a writable directory to record the Inspector
+and presented images. The four installed packages ran on the reopened
+Editor extraction with authored World materials. The three displayed
+RGB images matched pixel for pixel. The opaque plane supplies the hybrid
+package's named `Mask.Threshold` value of zero even without a cutout.
+
+The SDK test independently rejects overlapping triangle
+owners in a draft and an invalid march budget at runtime. It draws the
+previous generation after rejection and accepts the next valid update.
+
+**Measured on physical Apple M5 Metal, macOS 26.6, at `90118b32c`.**
+The exported project and checkout produced byte-identical packages.
+One camera sample per pixel ran through triangle scan, ray-only BVH
+and matched hybrid primary visibility. The analytic and Field providers
+participated throughout. Across 28,672 paths per route, both comparisons
+matched on seed, primitive and source identity, status, vertex and light
+counts, continuation identity and failure flags. Distances must agree
+within 0.0005 × max(1, distance in metres). For each raw linear RGB and
+direct channel the limit is max(0.005, 1% of the control magnitude).
+The largest channel differences were zero for ray-only BVH and 2.39e-7
+for hybrid, rounded up.
+
+| State | Paths with accepted light | Paths reaching a second surface | CPU midpoint power | CPU slice mean ± one standard error |
+| --- | ---: | ---: | ---: | ---: |
+| Clear | 3,328 | 173 | 0.487034 | 0.488475 ± 0.005593 |
+| Field moved behind eye into beam | 3,089 | 187 | 0.258218 | 0.246763 ± 0.003249 |
+| Field removed | 3,328 | 159 | 0.487034 | 0.488475 ± 0.005593 |
+| Field reinserted | 3,094 | 181 | 0.258218 | 0.246763 ± 0.003249 |
+| Camera pan | 2,833 | 180 | 0.258218 | 0.246763 ± 0.003249 |
+| Incident edge leg clipped | 3,200 | 181 | 0.436681 | 0.438338 ± 0.005248 |
+| Outgoing edge leg clipped | 3,348 | 192 | 0.453125 | 0.450203 ± 0.005179 |
+
+The World revision seeds RGB paths, so compare routes at the same revision.
+The moved Field changed no primary hit. Its shadow removed 239 accepted
+light samples. The surface and blocker roles each covered three objects,
+two after deletion. Counts in the report are covered, excluded, unsupported,
+conflicting, unknown and pending, in that order. These are static service
+declarations. Hybrid receiver reporting credits the raster mesh only and
+marks the two procedural classes unsupported. Check `primary_hits` and the
+raw records for actual resolved hits. Both RGB camera routes saw 1,664
+screen and 1,664 mesh pixels in the clear view. The unmodelled Field is
+excluded from boundary enumeration alone. The optical test binds the
+analytic edge explicitly.
+
+With 16,384 draws per method, key 3690, both uniform and slice estimates
+must agree with midpoint integration within five estimated standard errors
+plus 0.005 for quadrature. Removing interference must fail that test on
+the clear view. Clipping either edge leg leaves the first midpoint's direct
+field at (1, 0). Across all 21 CPU/GPU pairs the maximum complex distance
+was below 2.60e-6 and all three scalar errors below 8.55e-5, within the
+[boundary limits](#bind-a-straight-diffraction-boundary). The separate
+450/650 nm calibration control replaces one complete camera pair by 3.5
+and retains a second pair worth 3.5, giving 7. Double ownership and
+conversion of relative power to camera RGB both fail without changing
+the accepted value. This does not calibrate the simulated knife edge
+for a physical camera.
+
+| Installed route | Package bytes | Shader artifacts | First preparation (ms) | Later median preparation (ms) | Later median draw through completion (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Triangle scan | 564,576 | 4 | 2.028 | 1.113 | 0.951 |
+| Ray-only BVH | 573,068 | 4 | 2.225 | 1.349 | 1.839 |
+| Hybrid BVH | 948,848 | 6 | 1.899 | 1.126 | 1.043 |
+| Optical slice | 800,312 | 6 | 1.905 | 1.676 | 8.991 |
+
+Preparation spans update through publication. Later medians use six edits
+in each of two processes. Draw time includes host submission and the wait
+for completion, before readback. The hybrid fixture also runs its small
+probe buffer. Stage and total times are separate in the report. A zero
+submission counter means timing was unavailable. These wall times under
+concurrent host load give no isolated GPU traversal, refit cost or peak
+memory bound. Defaults stay unchanged pending repeatable matched-quality
+benefit. Camera candidate optimization belongs to
+[#3688](https://github.com/The-Ludus-Project/Ludus/issues/3688).
+See the [GPU ledger](gpu-coverage-ledger.md) for remaining hardware gaps.
+
 #### Evidence for the virtual detector
 
 The CPU cases (`virtual_detector_tests.cpp`, `[virtual-detector]`) compare complex
