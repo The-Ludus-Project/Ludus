@@ -145,9 +145,11 @@ public:
     [[nodiscard]] TraversalStatus TrySupplyFoliage(TraversalFoliageRequest request,
                                                    foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
     /// Poll bound resources and publish only a fully pinned cut. Service the manager separately.
-    /// Stale leaves any newer generation unchanged. Other failures keep this one pending. After Allocation or Budget,
-    /// free storage, service the manager or release readers, then poll again. After any other failure cancel and
-    /// begin again. A held retiring generation can apply backpressure.
+    /// Stale means a newer ticket replaced this one, so drop it. Other failures keep this generation pending. After
+    /// Allocation or Budget, free storage, service the manager or release readers, then poll again. If Budget repeats,
+    /// cancel and begin with less demand. After Resource, Terrain or Foliage cancel and begin again. The manager needs
+    /// a lease per required resource for the live and pending cuts together. A held retiring generation can apply
+    /// backpressure.
     [[nodiscard]] TraversalStatus TryCommit(foundation::uint64 generation) noexcept;
     /// Discard only this pending generation.
     void Cancel(foundation::uint64 generation) noexcept;

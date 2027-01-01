@@ -227,6 +227,10 @@ lease. Optional refinements remain outside this required set.
    Keep the player at the last safe position on `Pending`. Keep presenting the
    accepted generation on failure. After `Allocation` or `Budget`, free storage,
    service the manager or release readers, then poll the same ticket again.
+   If `Budget` repeats, cancel the ticket and begin with less demand. The live
+   cut keeps its leases until it is replaced, so give the manager a lease per
+   required resource for both the live and the pending cut. Drop a `Stale`
+   ticket, because a newer one has replaced it.
    After `Resource`, `Terrain` or `Foliage`, cancel the ticket, repair its
    input and begin again. Publication requires the physical meshes, retained
    collision pins, placements and required leases together.
