@@ -315,6 +315,7 @@ private:
     ViewportGraphCapture mGraphCapture;
     /// Package the current raster capture loaded, recorded with a saved comparison.
     ViewportRasterSource mRasterSource;
+    QString mComparisonLabel;
     /// The comparison side is a converged graph capture rather than one raster frame.
     bool mIsGraphComparison = false;
     /// Why a comparison fell back to one raster frame; empty for a graph comparison.

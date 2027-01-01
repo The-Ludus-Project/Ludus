@@ -99,8 +99,15 @@ QJsonObject MakeSingleComparison(const QJsonObject& report)
         {QStringLiteral("traversal"), reference.value(QStringLiteral("traversal"))},
         {QStringLiteral("error"), reference.value(QStringLiteral("error"))},
     };
+    QString label = raster.value(QStringLiteral("label")).toString();
+    if (label.isEmpty() == true)
+    {
+        const QFileInfo package(raster.value(QStringLiteral("package")).toString());
+        label = package.fileName().isEmpty() == true ? stem
+                                                     : package.dir().dirName() + QLatin1Char('/') + package.fileName();
+    }
     const QJsonObject row{
-        {QStringLiteral("label"), raster.value(QStringLiteral("label")).toString(stem)},
+        {QStringLiteral("label"), label},
         {QStringLiteral("state"), state},
         {QStringLiteral("image"), stem + QStringLiteral(".raster.png")},
         {QStringLiteral("difference"), stem + QStringLiteral(".difference.png")},

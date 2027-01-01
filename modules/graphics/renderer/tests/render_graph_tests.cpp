@@ -1045,7 +1045,14 @@ TEST_CASE("resize publishes resources with a ready scene and creates no shader o
     CHECK(fixture.Graph.GetDrawableSceneRevision() == 1);
     REQUIRE(fixture.Graph.GetExport(0, oldOutput, aspect) == rhi::RasterStatus::Ready);
     REQUIRE(fixture.Graph.Resize(193, 129) == rhi::RasterStatus::Pending);
+    fixture.Cameras[0].Preparation.Traversal = format::CameraTraversal::Compact;
+    fixture.Cameras[0].WorldToClip.Columns[3].X = 5;
     REQUIRE(fixture.Update(report) == rhi::RasterStatus::Ready); // Same World revision, new resolution.
+    const renderer::CameraPreparationReport resized =
+        fixture.Graph.GetSceneParticipationReport(renderer::SceneExtraction::Drawing).Passes[0].Preparation;
+    CHECK(resized.Traversal == format::CameraTraversal::Compact);
+    CHECK(resized.InputCount == ITEM_COUNT);
+    CHECK(resized.Retained == 0);
     CHECK(fixture.Graph.HasPendingResize() == false);
     REQUIRE(fixture.Graph.GetResourceDescription(0, drawing) == true);
     CHECK(drawing.Width == 97);

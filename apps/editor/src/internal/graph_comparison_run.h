@@ -31,6 +31,8 @@ struct GraphComparisonCandidate final
     foundation::uint32 ExpectedBounces = 0;
     bool HasSavedTarget = false;
     bool IsDisplayFrame = false;
+    bool IsAutomatic = false;
+    QByteArray SourceIdentity{};
 };
 
 /// What a graph comparison measures each candidate against.

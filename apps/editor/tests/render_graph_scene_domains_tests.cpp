@@ -362,6 +362,11 @@ TEST_CASE("The participation panel separates culling, exclusion, approximation a
     renderer::SceneParticipationRecord culled =
         MakeRecord(format::SceneRole::Receiver, renderer::SceneParticipation::Covered, 0);
     culled.IsOutsideView = true;
+    culled.SourceId = 17;
+    culled.HasBounds = true;
+    culled.BoundsWorld = {{4, 0, 0}, {5, 1, 1}};
+    culled.Preparation.InputCount = 9;
+    culled.Preparation.Retained = 2;
     renderer::SceneParticipationRecord approximate =
         MakeRecord(format::SceneRole::Blocker, renderer::SceneParticipation::Covered, 1);
     approximate.IsApproximate = true;
@@ -379,6 +384,7 @@ TEST_CASE("The participation panel separates culling, exclusion, approximation a
     snapshot.ObjectId = QStringLiteral("house");
     snapshot.ObjectName = QStringLiteral("House");
     snapshot.Members = 4;
+    snapshot.HasCameraCandidates = true;
     snapshot.Drawing =
         MakeRenderGraphParticipationRows({culled, approximate, excluded, unsupported}, {MAIN_PASS, SHADOW_PASS});
     view.SetSnapshot(snapshot);
@@ -395,6 +401,16 @@ TEST_CASE("The participation panel separates culling, exclusion, approximation a
     CHECK(replacementOrNull->isVisible() == true);
     REQUIRE(rowsOrNull->rowCount() == 4);
     CHECK(rowsOrNull->item(0, 1)->text().contains(QStringLiteral("culled")) == true);
+    QLabel* detailOrNull = view.findChild<QLabel*>(QStringLiteral("renderGraphParticipationDetail"));
+    REQUIRE(detailOrNull != nullptr);
+    CHECK(detailOrNull->text().contains(QStringLiteral("Source 17 has World bounds (4, 0, 0) to (5, 1, 1) m")) == true);
+    CHECK(detailOrNull->text().contains(QStringLiteral("2 of 9")) == true);
+    QPushButton* inspectOrNull = view.findChild<QPushButton*>(QStringLiteral("renderGraphInspectCamera"));
+    REQUIRE(inspectOrNull != nullptr);
+    REQUIRE(inspectOrNull->isVisible() == true);
+    QSignalSpy inspections(&view, &RenderGraphSceneParticipationView::CameraExampleRequested);
+    inspectOrNull->click();
+    CHECK(inspections.size() == 1);
     CHECK(rowsOrNull->item(1, 1)->text().contains(QStringLiteral("approximate")) == true);
     CHECK(rowsOrNull->item(1, 1)->text().contains(QStringLiteral("culled")) == false);
     CHECK(rowsOrNull->item(2, 1)->text() == QStringLiteral("Intentionally excluded"));

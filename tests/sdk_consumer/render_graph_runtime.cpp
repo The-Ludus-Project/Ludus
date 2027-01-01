@@ -523,7 +523,8 @@ struct LifecycleState final
     StaticArray<uint64, EXECUTION_COUNT> PrunedTicks{};
     StaticArray<uint32, EXECUTION_COUNT> Skipped{};
     usize Step = 0;
-    uint32 Pipelines = 0;     ///< Native pipelines of the generation before the first edit.
+    uint32 Pipelines = 0; ///< Native pipelines of the generation before the first edit.
+    bool IsArmed = false;
     bool IsPreparing = false; ///< The current step's World is submitted and not drawable yet.
 };
 LifecycleState gLifecycle;
@@ -569,7 +570,7 @@ bool AdvanceLifecycleUpdate() noexcept
     items[1].SourceId = lifecycle::PANE_ID;
     items[1].Coverage = renderer::RenderGraphMaterial::Transparent;
     items[1].Material.Color = NEAR_PANE;
-    items[1].MeshToWorld.Translation.Z = lifecycle::PANE_DEPTH_OFFSET;
+    items[1].MeshToWorld = lifecycle::MakePaneTransform(step);
     gCameras[0] = lifecycle::MakeCamera(step);
     renderer::RenderGraphReport report;
     const rhi::RasterStatus updated = gActivation.Update({gMeshes.GetData(), gMeshes.GetSize()},
@@ -656,6 +657,10 @@ void FinishLifecycleStep() noexcept
         gLifecycle.ControlTicks[mode] += elapsed;
         gLifecycle.ShouldPrune = true;
         return;
+    }
+    if (EXECUTIONS[mode] == renderer::RenderGraphExecution::Direct)
+    {
+        lifecycle::ReportFrame(gDevice, step, report, gLifecycle.IsArmed);
     }
     gLifecycle.PrunedTicks[mode] += elapsed;
     gLifecycle.Skipped[mode] += report.SkippedPasses;
@@ -859,6 +864,9 @@ void Tick() noexcept
     }
     if (gStep == Step::CaptureLifecycle && gLifecycle.Started == 0)
     {
+        // Match the timing setup on both direct captures. Only the default pruned one supplies a camera sample.
+        gLifecycle.IsArmed = EXECUTIONS[gLifecycle.Mode] == renderer::RenderGraphExecution::Direct &&
+                             rhi::ArmGpuTiming(gDevice) == rhi::RasterStatus::Ready;
         gLifecycle.Started = time::NowTicks();
         renderer::RenderGraph& graph = *gActivation.GetActiveOrNull();
         if (graph.SetExecution(EXECUTIONS[gLifecycle.Mode]) != rhi::RasterStatus::Ready ||
@@ -898,6 +906,9 @@ int main()
 #endif
     rhi::DeviceDescription description;
     description.Required.PortableRaster = true;
+#if !defined(LUDUS_PLATFORM_WEB)
+    description.EnableGpuTiming = true;
+#endif
     const int32 selection = Selection();
     description.Selection = selection == 1   ? rhi::BackendSelection::WebGPU
                             : selection == 2 ? rhi::BackendSelection::WebGL2

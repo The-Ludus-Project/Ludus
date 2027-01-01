@@ -156,6 +156,18 @@ void RendererWorkspace::addSceneDomainActions(QMenu& inoutMenu, const QJsonObjec
 void RendererWorkspace::setupSceneParticipation()
 {
     mSceneParticipation->hide();
+#if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
+    connect(mSceneParticipation, &RenderGraphSceneParticipationView::CameraExampleRequested, this, [this]() {
+        const QString id = mPreviewOrNull != nullptr ? mPreviewOrNull->FindCameraExample() : QString();
+        if (id.isEmpty() == true)
+        {
+            mSceneParticipation->ShowProblem(QStringLiteral("No selectable camera receiver. Draw a World with a "
+                                                            "static mesh and try again."));
+            return;
+        }
+        ShowObjectParticipation(id, id);
+    });
+#endif
     connect(mSceneParticipation,
             &RenderGraphSceneParticipationView::PassRequested,
             this,
@@ -311,6 +323,14 @@ void RendererWorkspace::refreshSceneParticipation()
         const RenderGraphPreviewSource& source = mPreviewOrNull->GetActiveSource();
         snapshot.HasGraph = drawing.SceneRevision != 0;
         snapshot.Members = drawing.Members;
+        for (usize pass = 0; pass < drawing.PassCount; ++pass)
+        {
+            if (drawing.Passes[pass].Preparation.InputCount > 0)
+            {
+                snapshot.HasCameraCandidates = true;
+                break;
+            }
+        }
         snapshot.PendingMembers = drawing.PendingMembers;
         snapshot.HasNewerExtraction = latest.SceneRevision != drawing.SceneRevision;
         snapshot.Plan =

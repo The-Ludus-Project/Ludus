@@ -162,8 +162,13 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                                 QString& outError,
                                 const QByteArray& sceneIdentity,
                                 const QByteArray& frozenPackage,
-                                const QByteArray& generation)
+                                const QByteArray& generation,
+                                bool* outIsRasterOrNull)
 {
+    if (outIsRasterOrNull != nullptr)
+    {
+        *outIsRasterOrNull = false;
+    }
     Release();
     mError.clear();
     if (sceneIdentity.isEmpty() == false && static_cast<usize>(sceneIdentity.size()) != format::CAPTURE_IDENTITY_BYTES)
@@ -253,6 +258,13 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
                 break;
             }
         }
+    }
+    if (outIsRasterOrNull != nullptr && renderer::FindRenderGraphCaptureProblem(plan, settings.Output) ==
+                                            renderer::RenderGraphCaptureProblem::RasterRoute)
+    {
+        *outIsRasterOrNull = true;
+        Release();
+        return false;
     }
     const QByteArray identity = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     if (static_cast<usize>(identity.size()) == settings.PackageIdentity.GetSize())

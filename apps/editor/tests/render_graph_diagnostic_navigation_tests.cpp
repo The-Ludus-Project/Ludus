@@ -633,7 +633,10 @@ TEST_CASE("Viewport renderer recovery opens the exact current shader or graph no
     constexpr int32 JOURNEY_WIDTH = 435;
     constexpr int32 WIDE_WIDTH = 1600;
     constexpr int32 HOST_HEIGHT = 600;
-    QWidget host;
+    // macOS and Windows limit a window to the size of the screen, and a hosted runner's screen is 1024x768. A host
+    // inside the window keeps the requested width.
+    QWidget window;
+    QWidget host(&window);
     QVBoxLayout* hostLayout = new QVBoxLayout(&host);
     hostLayout->setContentsMargins(0, 0, 0, 0);
     hostLayout->setSpacing(0);
@@ -645,12 +648,14 @@ TEST_CASE("Viewport renderer recovery opens the exact current shader or graph no
     const QPushButton* actionOrNull = notice->findChild<QPushButton*>(QStringLiteral("viewportRenderRecoveryPrimary"));
     REQUIRE(messageOrNull != nullptr);
     REQUIRE(actionOrNull != nullptr);
-    host.show();
+    window.show();
     for (const int32 width : {WIDE_WIDTH, NARROW_WIDTH, JOURNEY_WIDTH, WIDE_WIDTH})
     {
         INFO("Host width " << width);
         host.resize(width, HOST_HEIGHT);
-        // Changing the arrangement asks the host to lay out again.
+        // Changing the arrangement asks the host to lay out again. Until then the notice can already have its new
+        // height while its buttons are still where the previous arrangement put them.
+        QCoreApplication::processEvents();
         REQUIRE(QTest::qWaitFor([&]() {
                     return notice->width() == width && notice->height() == notice->heightForWidth(width) &&
                            image->height() + notice->height() == HOST_HEIGHT;
