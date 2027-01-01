@@ -40,7 +40,7 @@ class HarfBuzzPinnedRecipe(ConanFile):
     def requirements(self):
         # FreeType first; HarfBuzz links it (avoids the circular hb-assisted
         # auto-hinter path the design intentionally forgoes).
-        self.requires("freetype/2.14.3")
+        self.requires("freetype/2.15.0")
 
     def config_options(self):
         if self.settings.os == "Windows":

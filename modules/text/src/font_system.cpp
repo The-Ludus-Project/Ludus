@@ -1,5 +1,6 @@
 // CPU Text implementation: owned font bytes/faces and immutable UTF-8 shaped
-// runs/metrics through the pinned FreeType 2.14.3 + HarfBuzz 14.5.1 sources.
+// runs/metrics through the pinned FreeType + HarfBuzz sources (conan.lock;
+// browser builds use config/web_toolchain.json).
 // See .kiro/specs/text-font-rendering/design.md section 3.
 //
 // FreeType and HarfBuzz are confined to this translation unit; their types
@@ -176,6 +177,22 @@ namespace
     uint32 generation = cursor;
     cursor = (cursor >= kMaxGeneration) ? 1U : cursor + 1U;
     return generation;
+}
+
+// Load a named instance's advance-width variations before anything measures it. FreeType 2.15.0 reads the HVAR
+// table during the first glyph load and only then returns unrounded advances, so without this the first glyph
+// shaped would be measured differently from the same glyph shaped later. Older releases are unaffected.
+// Thanks to the FreeType Project for src/truetype/ttdriver.c (tt_get_advances) and ttgload.c, release 2.15.0:
+// https://github.com/freetype/freetype/blob/VER-2-15-0/src/truetype/ttdriver.c
+[[nodiscard]] Status PrepareInstanceMetrics(FT_Face face, uint32 faceIndex) noexcept
+{
+    if ((faceIndex >> NAMED_INSTANCE_SHIFT) == 0)
+    {
+        return Status::Ok;
+    }
+    // The metrics are read before the outline, so a damaged .notdef outline still leaves the table loaded.
+    const FT_Error error = FT_Load_Glyph(face, 0, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP);
+    return error == FT_Err_Out_Of_Memory ? Status::OutOfMemory : Status::Ok;
 }
 
 // Thanks to the HarfBuzz contributors, "FreeType integration", Manual 14.5.1:
@@ -397,6 +414,13 @@ Status LoadFont(FontSystem* system, std::span<const uint8> bytes, uint32 faceInd
     {
         FT_Done_Face(face);
         return Status::UnsupportedFont;
+    }
+
+    const Status metricsStatus = PrepareInstanceMetrics(face, faceIndex);
+    if (metricsStatus != Status::Ok)
+    {
+        FT_Done_Face(face);
+        return metricsStatus;
     }
 
     hb_font_t* hbFont = hb_ft_font_create_referenced(face);

@@ -251,3 +251,51 @@ TEST_CASE("A named instance selects a variable font's weight for shaping and cov
     CHECK(LoadFont(guard.System, variable, MAX_FACE_INDEX + 1, &font) == Status::InvalidArgument);
     CHECK(font.IsValid() == false);
 }
+
+TEST_CASE("A named instance measures text the same whatever was shaped before it", "[text][raster][variable]")
+{
+    constexpr uint16 REGULAR_INSTANCE = 4;
+    constexpr uint16 BOLD_INSTANCE = 7;
+    constexpr uint32 MEASURED_PIXEL_HEIGHT = 200;
+    constexpr uint32 OTHER_PIXEL_HEIGHT = 100;
+    constexpr char TEXT[] = "שלום";
+    const ludus::foundation::Array<ludus::foundation::uint8> bytes = LoadFixtureFont("NotoSansHebrew-VF.ttf");
+    REQUIRE(bytes.IsEmpty() == false);
+    RunSpec spec
+    {
+        .PixelHeight = MEASURED_PIXEL_HEIGHT,
+        .TextDirection = Direction::RightToLeft,
+        .Script = {'H', 'e', 'b', 'r'},
+        .Language = {'h', 'e', '\0'},
+        .LanguageTag = {},
+    };
+    for (const uint16 instance : {uint16{0}, REGULAR_INSTANCE, BOLD_INSTANCE})
+    {
+        CAPTURE(instance);
+        SystemGuard guard;
+        FontId font;
+        REQUIRE(LoadFont(guard.System, bytes, MakeNamedInstanceIndex(0, instance), &font) == Status::Ok);
+
+        LayoutId first;
+        LayoutId other;
+        LayoutId repeated;
+        spec.PixelHeight = MEASURED_PIXEL_HEIGHT;
+        REQUIRE(ShapeRun(guard.System, font, TEXT, spec, &first) == Status::Ok);
+        // Another size drops the shaper's cached advances, so the repeat measures every glyph again.
+        spec.PixelHeight = OTHER_PIXEL_HEIGHT;
+        REQUIRE(ShapeRun(guard.System, font, TEXT, spec, &other) == Status::Ok);
+        spec.PixelHeight = MEASURED_PIXEL_HEIGHT;
+        REQUIRE(ShapeRun(guard.System, font, TEXT, spec, &repeated) == Status::Ok);
+
+        LayoutView firstView;
+        LayoutView repeatedView;
+        REQUIRE(GetLayout(guard.System, first, &firstView) == Status::Ok);
+        REQUIRE(GetLayout(guard.System, repeated, &repeatedView) == Status::Ok);
+        REQUIRE(firstView.Glyphs.size() == repeatedView.Glyphs.size());
+        for (usize i = 0; i < firstView.Glyphs.size(); ++i)
+        {
+            CAPTURE(i);
+            CHECK(firstView.Glyphs[i].XAdvance == repeatedView.Glyphs[i].XAdvance);
+        }
+    }
+}

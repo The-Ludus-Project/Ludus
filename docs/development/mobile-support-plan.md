@@ -323,7 +323,7 @@ SDK platform. M1 pins AGP, Gradle and GameActivity in the same file.
 
 | Dependency | Pin owner | License | Role | iOS action | Android action |
 | --- | --- | --- | --- | --- | --- |
-| FreeType 2.14.3 | Conan (`conanfile.py`) | FreeType License (FTL) or GPLv2 | Target library (text) | Conan iOS profile, static | Conan Android profile, static |
+| FreeType 2.15.0 | Conan (`conanfile.py`) | FreeType License (FTL) or GPLv2 | Target library (text) | Conan iOS profile, static | Conan Android profile, static |
 | HarfBuzz 14.5.1 | Local recipe `third_party/harfbuzz` | MIT | Target library (text) | Same | Same |
 | volk 1.4.357.0 | Conan | MIT | Vulkan loader for the target | **Exclude**: today only `Macos` is excluded | Keep; load `libvulkan.so` |
 | Vulkan Memory Allocator 3.5.0 | `config/vulkan_memory_allocator.json` | MIT | Target library (Vulkan RHI) | Not used | Keep |

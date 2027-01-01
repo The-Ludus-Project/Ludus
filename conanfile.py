@@ -9,11 +9,12 @@ class LudusRecipe(ConanFile):
     settings = "os", "arch", "compiler", "build_type"
 
     # Text/font rendering pins (.kiro/specs/text-font-rendering/design.md section 2).
-    # FreeType 2.14.3 is on ConanCenter; HarfBuzz 14.5.1 is not, so it is built
+    # FreeType 2.15.0 is on ConanCenter; HarfBuzz 14.5.1 is not, so it is built
     # from a local recipe under third_party/harfbuzz (exported during bootstrap).
     # FreeType is configured static with PNG/zlib/Brotli/BZip2 and its own
-    # HarfBuzz-assisted auto-hinter disabled; HarfBuzz is static with OpenType +
-    # FreeType integration and no GLib/ICU/Graphite/Cairo/subset/utils/tests or
+    # HarfBuzz-assisted auto-hinter disabled. Its recipe also disables Apple's HVF
+    # driver, which upstream would link from the macOS SDK. HarfBuzz is static
+    # with OpenType + FreeType integration and no GLib/ICU/Graphite/Cairo/subset/utils/tests or
     # experimental raster/vector/GPU/wasm backends.
     def requirements(self) -> None:
         if self.settings.os != "Macos":

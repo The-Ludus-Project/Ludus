@@ -3,8 +3,8 @@
     "requires": [
         "vulkan-headers/1.4.357.0#1a38d7d226af6397679de25505ea13a9%1789470998.122",
         "volk/1.4.357.0#4469847ca407a836f5927bbecacad8bf%1789470996.207",
-        "harfbuzz/14.5.1#771de11b726dcadec5a05143b072b755%1794202485.9259882",
-        "freetype/2.14.3#4ee27b7918b546a96d7e6898e3a02b34%1774443541.191",
+        "harfbuzz/14.5.1#d1c648284add073ad020bcc43dedb213%1798817293.7095463",
+        "freetype/2.15.0#0f0c86e212ae787ef3d7dab7db43fad1%1793007537.49",
         "catch2/3.4.0#cd429ea37a50455be3d7c91657e64beb%1797535229.6877692"
     ],
     "build_requires": [
