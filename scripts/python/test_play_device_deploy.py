@@ -359,7 +359,7 @@ class DeployTests(DeployTestCase):
                          ["tools", "select", "sign", "install", "launch", "process", "first-frame"])
         self.assertEqual(report["deviceChanges"], {"beforeInstall": "absent", "install": "installed", "launch": "started"})
         self.assertEqual(self.host.device.installed[BUNDLE], build)
-        kept = mobile_deploy.read_verified(self.state, BUNDLE)
+        kept = mobile_deploy.read_verified(self.state, BUNDLE, mobile_deploy.VERIFIED_APP_NAME)
         self.assertEqual(kept["build"], build)
         stamped = plistlib.loads((mobile_deploy.verified_directory(self.state, BUNDLE) / "Ludus.app/Info.plist").read_bytes())
         self.assertEqual((stamped["CFBundleIdentifier"], stamped[mobile_deploy.BUILD_KEY]), (BUNDLE, build))
@@ -380,7 +380,7 @@ class DeployTests(DeployTestCase):
         self.assertEqual(status, mobile_deploy.EXIT_CODES["failed"])
         self.assertEqual(report["stage"], "first-frame")
         self.assertIn(("process", "passed"), [(stage["stage"], stage["status"]) for stage in report["stages"]])
-        self.assertIsNone(mobile_deploy.read_verified(self.state, BUNDLE))
+        self.assertIsNone(mobile_deploy.read_verified(self.state, BUNDLE, mobile_deploy.VERIFIED_APP_NAME))
 
     def test_a_stale_record_never_establishes_readiness(self):
         self.host.device.record = ("LudusDeploy event=launch pid=7 ms=1 build=" + mobile_deploy.compute_build_identity(self.app)
@@ -479,7 +479,7 @@ class RecoveryTests(DeployTestCase):
         self.host.device.install_failure = "disconnect"
         status, _, _ = self.deploy(app=replacement)
         self.assertEqual(status, mobile_deploy.EXIT_CODES["unknown"])
-        self.assertEqual(mobile_deploy.read_verified(self.state, BUNDLE)["build"], first)
+        self.assertEqual(mobile_deploy.read_verified(self.state, BUNDLE, mobile_deploy.VERIFIED_APP_NAME)["build"], first)
         self.host.device.install_failure = None
         status, output, report = self.run_job("reinstall", "--device", self.handle, "--bundle-id", BUNDLE,
                                               "--frame-timeout", "0")
@@ -514,7 +514,7 @@ def write_demo(directory: Path, scene=b"scene") -> str:
     data = device_package.encode_manifest({
         "format": device_package.FORMAT, "version": device_package.VERSION, "target": {"id": "ipados-metal"},
         "world": {"scene": "world/scene.luscn"}, "graph": {"runtime": "graph/runtime.lurgrt"},
-        "shaders": [{"library": "shaders/a.metallib"}],
+        "shaders": [{"library": "shaders/a.metallib", "msl_sha256": "a" * 64}],
         "camera": {name: 0 for name in ("eye", "target", "up", "vertical_fov", "drawable", "aspect_policy")},
         "payloads": [{"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
                      for name, data in payloads.items()]})
@@ -570,6 +570,16 @@ class DemoTests(DeployTestCase):
         self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["usage"], "demo"))
         status, _, report = self.deploy("--save-frame", str(self.root / "frame"), app=self.player)
         self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["usage"], "demo"))
+        self.assertEqual(self.installs(), [])
+
+    def test_a_demo_for_another_platform_names_the_target_to_prepare(self):
+        manifest = json.loads((self.demo / device_package.MANIFEST).read_bytes())
+        manifest["target"]["id"] = "android-vulkan"
+        manifest["shaders"] = [{"spirv_sha256": "a" * 64}]
+        (self.demo / device_package.MANIFEST).write_bytes(device_package.encode_manifest(manifest))
+        status, _, report = self.deploy("--demo", str(self.demo), app=self.player)
+        self.assertEqual((status, report["stage"]), (mobile_deploy.EXIT_CODES["usage"], "demo"))
+        self.assertIn("--target ipados-metal", report["repair"])
         self.assertEqual(self.installs(), [])
 
     def test_another_demo_on_the_device_fails(self):

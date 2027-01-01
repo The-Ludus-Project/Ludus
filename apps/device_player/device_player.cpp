@@ -73,8 +73,8 @@ bool DevicePlayer::Open(const platform::NativeWindowInfo& window) noexcept
     if (rhi::CreateDevice({ .Name = "Ludus Demo", .Version = 1 }, window, description, mDevice, mSurface) !=
         rhi::DeviceStatus::Ready)
     {
-        mFailure = "This iPad's graphics cannot run the demo. Restart the iPad and open the demo again, or deploy it "
-                   "to an iPad with iPadOS 17 or later.";
+        mFailure = "This device's graphics cannot run the demo. Restart the device and open the demo again, or deploy "
+                   "it to another one that Play on Device supports.";
         return false;
     }
     mHasDevice = true;
@@ -82,7 +82,7 @@ bool DevicePlayer::Open(const platform::NativeWindowInfo& window) noexcept
     mRendererOrNull = core::UniquePtr<DeviceRenderer>{rendererOrNull};
     if (mRendererOrNull.Get() == nullptr)
     {
-        mFailure = "This iPad ran out of memory while opening the demo. Close other apps and open it again.";
+        mFailure = "This device ran out of memory while opening the demo. Close other apps and open it again.";
         return false;
     }
     if (mRendererOrNull->Open(mDevice, mSurface, *mPackageOrNull) == false)
@@ -203,5 +203,16 @@ uint64 DevicePlayer::GetCompletedFrames() const noexcept
 bool DevicePlayer::ReadFrame(DeviceFrame& outFrame) noexcept
 {
     return mRendererOrNull.Get() != nullptr && mRendererOrNull->ReadFrame(outFrame) == true;
+}
+
+bool DevicePlayer::GetAdapter(rhi::AdapterInfo& outAdapter) const noexcept
+{
+    rhi::DeviceInfo info;
+    if (mHasDevice == false || rhi::GetDeviceInfo(mDevice, info) != rhi::DeviceStatus::Ready)
+    {
+        return false;
+    }
+    outAdapter = info.Adapter;
+    return true;
 }
 } // namespace ludus::device_player

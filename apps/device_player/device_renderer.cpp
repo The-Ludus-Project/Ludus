@@ -66,7 +66,8 @@ template <typename Poll>
                    "in "
                    "the Editor, then prepare and deploy the demo again.";
         case rr::RenderGraphSceneRejection::ClearGlassProfile:
-            return "The demo's World uses clear glass or water, which its graph cannot draw on this iPad. Change those "
+            return "The demo's World uses clear glass or water, which its graph cannot draw on this device. Change "
+                   "those "
                    "materials or the graph, then prepare and deploy the demo again.";
         case rr::RenderGraphSceneRejection::UniformSets:
             return "The demo's objects use too many different graph values. Reduce them in the Editor, then prepare "
@@ -90,10 +91,11 @@ template <typename Poll>
     }
     if (status == Status::CapacityExceeded || status == Status::OutOfMemory)
     {
-        return "The demo's World does not fit this iPad's graphics memory. Use a smaller World or smaller textures, "
+        return "The demo's World does not fit this device's graphics memory. Use a smaller World or smaller textures, "
                "then prepare and deploy the demo again.";
     }
-    return "This iPad could not draw the demo's World with its graph. Prepare the demo again on the Mac and deploy it.";
+    return "This device could not draw the demo's World with its graph. Prepare the demo again in the Editor and "
+           "deploy it.";
 }
 } // namespace
 
@@ -144,7 +146,7 @@ bool DeviceRenderer::Open(rhi::DeviceHandle device, rhi::SurfaceHandle surface, 
     if (mScene.Build(package.GetScene()) == false)
     {
         static_cast<void>(
-            fail("This iPad ran out of memory while preparing the demo's World. Close other apps and open "
+            fail("This device ran out of memory while preparing the demo's World. Close other apps and open "
                  "the demo again."));
         return false;
     }
@@ -156,7 +158,7 @@ bool DeviceRenderer::Open(rhi::DeviceHandle device, rhi::SurfaceHandle surface, 
 Status DeviceRenderer::initializeGraph() noexcept
 {
     const rr::RenderGraphPackage& graph = mPackageOrNull->GetGraph();
-    // Device libraries load without a compiler, but pipelines still build; keep that off the UIKit thread.
+    // Device libraries load without a compiler, but pipelines still build; keep that off the host's UI thread.
     return mGraph.Initialize(
         mDevice,
         graph.GetPlan(),
@@ -274,7 +276,7 @@ bool DeviceRenderer::observeCompletion() noexcept
     mHasOutstandingFrame = false;
     if (status != Status::Ready)
     {
-        static_cast<void>(fail("The iPad's graphics stopped while drawing the demo. Open the demo again."));
+        static_cast<void>(fail("The device's graphics stopped while drawing the demo. Open the demo again."));
         return true;
     }
     ++mCompletedFrames;
@@ -309,14 +311,15 @@ DeviceRenderer::Advance(const DeviceCamera& camera, uint32 width, uint32 height,
         mDrawableHeight = height;
         if (rhi::SetFrameTarget(mDevice, mSurface, { .Width = width, .Height = height }) != rhi::DeviceStatus::Ready)
         {
-            return fail("This iPad cannot draw at its current screen size. Rotate the iPad and open the demo again.");
+            return fail(
+                "This device cannot draw at its current screen size. Rotate the device and open the demo again.");
         }
         if (mPhase > Phase::Graph)
         {
             const Status resized = mGraph.Resize(mFit.Width, mFit.Height);
             if (resized != Status::Ready && resized != Status::Pending)
             {
-                return fail("This iPad ran out of graphics memory at its new screen size. Open the demo again.");
+                return fail("This device ran out of graphics memory at its new screen size. Open the demo again.");
             }
             mPhase = Phase::Scene;
         }
@@ -328,7 +331,7 @@ DeviceRenderer::Advance(const DeviceCamera& camera, uint32 width, uint32 height,
         rr::ViewDescription view;
         if (camera.BuildView(mFit.Width, mFit.Height, view) == false)
         {
-            return fail("The demo's camera has no valid view. Prepare the demo again on the Mac and deploy it.");
+            return fail("The demo's camera has no valid view. Prepare the demo again in the Editor and deploy it.");
         }
         if (IsSameView(view, mView) == false)
         {
@@ -363,8 +366,8 @@ DeviceRenderer::Advance(const DeviceCamera& camera, uint32 width, uint32 height,
         return fail(
             mPhase == Phase::Scene
                 ? DescribeRejection(mGraph, status)
-                : std::string_view{"This iPad could not prepare the demo's render graph or its compiled shaders. "
-                                   "Prepare the demo again on the Mac and deploy it."});
+                : std::string_view{"This device could not prepare the demo's render graph or its compiled shaders. "
+                                   "Prepare the demo again in the Editor and deploy it."});
     }
     // A moved camera keeps the image's allocation, so its prepared presentation stays valid.
     mPhase = mPhase == Phase::Scene && mShouldPresentAnew == false ? Phase::Ready
@@ -385,7 +388,7 @@ DeviceRenderer::Step DeviceRenderer::draw(bool shouldPresent) noexcept
     if (rhi::SetFrameTarget(mDevice, mSurface, target) != rhi::DeviceStatus::Ready ||
         mGraph.PrepareEncoding() != Status::Ready)
     {
-        return fail("The iPad's graphics stopped before drawing the demo. Open the demo again.");
+        return fail("The device's graphics stopped before drawing the demo. Open the demo again.");
     }
     const rhi::DeviceStatus acquired = rhi::BeginFrame(mDevice, mSurface);
     if (acquired == rhi::DeviceStatus::Skipped)
@@ -394,7 +397,7 @@ DeviceRenderer::Step DeviceRenderer::draw(bool shouldPresent) noexcept
     }
     if (acquired != rhi::DeviceStatus::Ready)
     {
-        return fail("The iPad's screen became unavailable to the demo. Open the demo again.");
+        return fail("The device's screen became unavailable to the demo. Open the demo again.");
     }
     // Clearing the whole attachment paints the bars beside the captured aspect black.
     const bool isDrawn =
@@ -407,7 +410,7 @@ DeviceRenderer::Step DeviceRenderer::draw(bool shouldPresent) noexcept
         mGraph.HasUnconfirmedEncoding() == true ? mGraph.ConfirmSubmission(completion) : Status::Failed;
     if (ended != Status::Ready || isDrawn == false || (confirmed != Status::Ready && confirmed != Status::Pending))
     {
-        return fail("The iPad's graphics rejected a frame of the demo. Open the demo again.");
+        return fail("The device's graphics rejected a frame of the demo. Open the demo again.");
     }
     mCompletion = completion;
     mHasOutstandingFrame = true;

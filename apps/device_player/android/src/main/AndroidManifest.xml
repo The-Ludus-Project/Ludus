@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
+    <!-- The demo needs no network, so the app requests no permission. -->
+    <application android:label="Ludus Demo" android:theme="@style/Theme.AppCompat.NoActionBar" android:allowBackup="false">
+        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="ludus_device_player" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

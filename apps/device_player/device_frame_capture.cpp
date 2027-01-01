@@ -1,12 +1,12 @@
-// Draws a prepared package on this Mac with the device player's own code and saves the image. The iPad saves the same
-// file, so the two can be compared (docs/architecture/playable-world-workflow.md, "Play on Device").
+// Draws a prepared package on this computer with the device player's own code and saves the image. The device saves the
+// same file, so the two can be compared (docs/architecture/playable-world-workflow.md, "Play on Device").
 //
 //   ludus_device_frame_capture <package directory> <existing output directory> <drawable width> <drawable height>
 //   ludus_device_frame_capture --check <package directory> <expected identity>
 //
 //   ludus_device_frame_capture --exercise <package directory>
 //
-// --check admits the package as an iPad does, compiled iPadOS shaders included, without a GPU.
+// --check admits the package as its target's device does, compiled shaders included, without a GPU.
 // --exercise navigates by touch, rotates, suspends, recreates the device and resets the view. The captured view must
 // then draw exactly its first image again.
 #include "device_frame.h"
@@ -40,8 +40,9 @@ constexpr uint32 EXERCISE_WIDTH = 820;
 constexpr uint32 EXERCISE_HEIGHT = 1180;
 constexpr foundation::float32 EXERCISE_DRAG_PIXELS = 120;
 constexpr uint64 EXERCISE_CONTACT = 1;
-/// The oldest iPadOS this target supports (device_package.py, TARGETS).
-constexpr uint32 CHECKED_OS_MAJOR = 17;
+/// The oldest systems the targets support (device_package.py, TARGETS).
+constexpr uint32 CHECKED_IPADOS_MAJOR = 17;
+constexpr uint32 CHECKED_ANDROID_MAJOR = 10;
 
 enum Argument : foundation::uint8
 {
@@ -86,6 +87,31 @@ constexpr time::Duration POLL_INTERVAL = time::Milliseconds(1);
         return {};
     }
     return package;
+}
+
+/// Admit the package as a device of its own target does.
+[[nodiscard]] bool CheckPackage(std::string_view directory, std::string_view identity) noexcept
+{
+    PackageHost host
+    {
+        .Target = PackageTarget::IpadosMetal,
+        .OsMajor = CHECKED_IPADOS_MAJOR,
+        .Shaders = ShaderSource::DevicePrograms,
+        .ExpectedIdentity = identity,
+    };
+    DevicePackage* firstOrNull = new (std::nothrow) DevicePackage;
+    const foundation::core::UniquePtr<DevicePackage> first{firstOrNull};
+    PackageProblem problem;
+    if (first.Get() != nullptr && first->Load(directory, host, problem) == true)
+    {
+        return true;
+    }
+    if (problem.Status == PackageStatus::UnsupportedTarget)
+    {
+        host.Target = PackageTarget::AndroidVulkan;
+        host.OsMajor = CHECKED_ANDROID_MAJOR;
+    }
+    return LoadPackage(directory, host).Get() != nullptr;
 }
 
 /// Advance until the image of the current view and size is complete.
@@ -265,13 +291,7 @@ int main(int argumentCount, char** arguments)
     bool isOk = false;
     if (argumentCount == CHECK_ARGUMENTS && arguments[ARGUMENT_PACKAGE] == CHECK_OPTION)
     {
-        const PackageHost host
-        {
-            .OsMajor = CHECKED_OS_MAJOR,
-            .Shaders = ShaderSource::DeviceLibraries,
-            .ExpectedIdentity = arguments[CHECK_ARGUMENTS - 1],
-        };
-        isOk = LoadPackage(arguments[CHECK_ARGUMENTS - 2], host).Get() != nullptr;
+        isOk = CheckPackage(arguments[CHECK_ARGUMENTS - 2], arguments[CHECK_ARGUMENTS - 1]);
     }
     else if (argumentCount == EXERCISE_ARGUMENTS && arguments[ARGUMENT_PACKAGE] == EXERCISE_OPTION)
     {

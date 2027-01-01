@@ -39,8 +39,29 @@ constexpr uint32 MAX_VERSION_PART = 1000;
 constexpr float64 MIN_VIEW_LENGTH_SQUARED = 1.0e-12;
 constexpr std::string_view SELECT_RASTER =
     "Select a raster configuration of the graph in the Editor, then prepare and deploy the demo again.";
-constexpr std::string_view PREPARE_AGAIN = " Prepare the demo again on the Mac and deploy it.";
+constexpr std::string_view PREPARE_AGAIN = " Prepare the demo again in the Editor and deploy it.";
 constexpr std::string_view RASTER_OPERATION = "Raster";
+
+/// A target as its manifest names it, and the system its people know it by.
+struct TargetDescription final
+{
+    PackageTarget Target = PackageTarget::IpadosMetal;
+    std::string_view Id;
+    std::string_view Backend;
+    std::string_view System;
+};
+constexpr usize TARGET_COUNT = 2;
+constexpr StaticArray<TargetDescription, TARGET_COUNT> TARGETS{
+    {
+        {PackageTarget::IpadosMetal, "ipados-metal", "Metal", "iPadOS"},
+        {PackageTarget::AndroidVulkan, "android-vulkan", "Vulkan", "Android"},
+    },
+};
+
+[[nodiscard]] const TargetDescription& DescribeTarget(PackageTarget target) noexcept
+{
+    return TARGETS[static_cast<usize>(target)];
+}
 
 PackageStatus
 Reject(PackageProblem& outProblem, PackageStatus status, std::initializer_list<std::string_view> parts) noexcept
@@ -273,7 +294,7 @@ bool DevicePackage::Load(std::string_view directory, const PackageHost& host, Pa
         static_cast<void>(
             Reject(outProblem,
                    PackageStatus::Missing,
-                   {"This app contains no demo. Prepare a demo on the Mac, stage it into the app and deploy it."}));
+                   {"This app contains no demo. Use Play on Device in the Editor to prepare and deploy one."}));
         return false;
     }
     PackageStatus status = readManifest(outProblem);
@@ -352,13 +373,25 @@ PackageStatus DevicePackage::checkTarget(const PackageHost& host, PackageProblem
 {
     const JsonValue target = mDocument.Root().Get("target");
     const std::string_view name = GetString(target.Get("id"));
-    if (name != PACKAGE_TARGET || GetString(target.Get("backend")) != "Metal")
+    bool isKnown = false;
+    for (const TargetDescription& known : TARGETS)
+    {
+        if (known.Id == name && known.Backend == GetString(target.Get("backend")))
+        {
+            mTarget = known.Target;
+            isKnown = true;
+        }
+    }
+    const TargetDescription& supported = DescribeTarget(host.Target);
+    if (isKnown == false || (host.Shaders == ShaderSource::DevicePrograms && mTarget != host.Target))
     {
         return Reject(outProblem,
                       PackageStatus::UnsupportedTarget,
                       {"This demo was prepared for ",
                        name.empty() == true ? std::string_view{"an unknown target"} : name,
-                       ", which this player cannot run. Prepare it for ipados-metal and deploy it."});
+                       ", which this player cannot run. Prepare it for ",
+                       supported.Id,
+                       " and deploy it."});
     }
     SystemVersion required;
     const std::string_view minimum = GetString(target.Get("minimum_os"));
@@ -366,14 +399,18 @@ PackageStatus DevicePackage::checkTarget(const PackageHost& host, PackageProblem
     {
         return Reject(outProblem,
                       PackageStatus::Malformed,
-                      {"The demo names no minimum iPadOS version.", PREPARE_AGAIN});
+                      {"The demo names no minimum system version.", PREPARE_AGAIN});
     }
-    if (host.Shaders == ShaderSource::DeviceLibraries &&
+    if (host.Shaders == ShaderSource::DevicePrograms &&
         (host.OsMajor < required.Major || (host.OsMajor == required.Major && host.OsMinor < required.Minor)))
     {
         return Reject(outProblem,
                       PackageStatus::UnsupportedTarget,
-                      {"This demo needs iPadOS ", minimum, " or later. Update the iPad, or choose another one."});
+                      {"This demo needs ",
+                       supported.System,
+                       " ",
+                       minimum,
+                       " or later. Update this device, or deploy the demo to another one."});
     }
     const JsonValue passes = mDocument.Root().Get("graph").Get("passes");
     if (passes.Array() == false || passes.Count() == 0)
@@ -600,11 +637,53 @@ PackageStatus DevicePackage::loadGraph(const PackageHost& host, PackageProblem& 
                       PackageStatus::Mismatched,
                       {"The demo's render graph is not the one its manifest names.", PREPARE_AGAIN});
     }
-    const PackageStatus loaded = loadLibraries(outProblem);
-    if (loaded != PackageStatus::Ok || host.Shaders == ShaderSource::RuntimeSource)
+    if (mTarget == PackageTarget::AndroidVulkan)
     {
-        return loaded;
+        return checkSpirvModules(outProblem);
     }
+    const PackageStatus loaded = loadLibraries(outProblem);
+    return loaded != PackageStatus::Ok || host.Shaders == ShaderSource::RuntimeSource ? loaded
+                                                                                      : useMetalLibraries(outProblem);
+}
+
+PackageStatus DevicePackage::checkSpirvModules(PackageProblem& outProblem) noexcept
+{
+    // Preparation admitted these modules for the device. The generation must carry them and nothing else.
+    const JsonValue shaders = mDocument.Root().Get("shaders");
+    if (shaders.Array() == false || shaders.Count() == 0 || shaders.Count() > MAX_SHADERS)
+    {
+        return Reject(outProblem,
+                      PackageStatus::Malformed,
+                      {"The demo's shader list is missing or too long.", PREPARE_AGAIN});
+    }
+    Array<graphics::renderer::RenderGraphSpirvModule> modules;
+    JsonArrayReader reader{shaders};
+    for (JsonValue shader = reader.ReadNext(); shader.Valid() == true; shader = reader.ReadNext())
+    {
+        graphics::renderer::RenderGraphSpirvModule module;
+        module.EntryName = GetString(shader.Get("entry"));
+        if (TryReadDigest(GetString(shader.Get("spirv_sha256")), module.Sha256) == false)
+        {
+            return Reject(outProblem,
+                          PackageStatus::Malformed,
+                          {"The demo's shader list is malformed.", PREPARE_AGAIN});
+        }
+        if (modules.TryAdd(module) == false)
+        {
+            return RejectMemory(outProblem);
+        }
+    }
+    if (mGraph.HasOnlySpirvModules({modules.GetData(), modules.GetSize()}) == false)
+    {
+        return Reject(outProblem,
+                      PackageStatus::Mismatched,
+                      {"The demo's compiled shaders do not match its render graph.", PREPARE_AGAIN});
+    }
+    return PackageStatus::Ok;
+}
+
+PackageStatus DevicePackage::useMetalLibraries(PackageProblem& outProblem) noexcept
+{
     Array<graphics::renderer::RenderGraphMetalLibrary> table;
     const JsonValue shaders = mDocument.Root().Get("shaders");
     JsonArrayReader reader{shaders};

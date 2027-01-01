@@ -192,6 +192,20 @@
         "LUDUS_BUILD_FLAVOR": "Development",
         "LUDUS_ANDROID_EMULATOR": "ON"
       }
+    },
+    {
+      "name": "android-device-player-development",
+      "displayName": "Android ARM64 package player Clang Development",
+      "inherits": "android-clang-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "LUDUS_BUILD_FLAVOR": "Development",
+        "LUDUS_MOBILE_DEVICE_PLAYER": "ON",
+        "LUDUS_SLANG_COMPILER": "${sourceDir}/out/shader-tools/slang/bin/slangc",
+        "LUDUS_SPIRV_VALIDATOR": "${sourceDir}/out/shader-tools/spirv-tools/usr/bin/spirv-val",
+        "LUDUS_LUSLC": "${sourceDir}/out/build/host-luslc/tools/luslc/luslc",
+        "volk_DIR": "${sourceDir}/out/conan/android-device-player-development"
+      }
     }
   ],
   "buildPresets": [
@@ -246,6 +260,10 @@
     {
       "name": "android-emulator-clang-development",
       "configurePreset": "android-emulator-clang-development"
+    },
+    {
+      "name": "android-device-player-development",
+      "configurePreset": "android-device-player-development"
     }
   ],
   "testPresets": [

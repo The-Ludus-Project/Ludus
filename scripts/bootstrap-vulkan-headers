@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Install the pinned Vulkan headers and volk loader source for the Android device player.
+
+Prints the package directory that the android-device-player-development preset reads as volk_DIR. The RHI compiles
+volk from its source with the target's compiler, so the package of this computer serves the Android build: only its
+headers are used (modules/graphics/rhi/src/volk_impl.cpp). Versions come from conan.lock. Run ./init.sh --cli first.
+"""
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/python"))
+
+import engine  # noqa: E402
+
+PRESET = "android-device-player-development"
+BUILD_TYPE = "RelWithDebInfo"
+
+
+def locked_reference(root: Path, name: str) -> str:
+    """Return the ``name/version`` that conan.lock pins."""
+    requires = json.loads((root / "conan.lock").read_text(encoding="utf-8"))["requires"]
+    references = [entry.partition("#")[0] for entry in requires if entry.startswith(name + "/")]
+    if len(references) != 1:
+        raise engine.EngineError(f"conan.lock must pin one {name}. Restore it from Git.")
+    return references[0]
+
+
+def main() -> int:
+    if len(sys.argv) > 1:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    output = ROOT / "out/conan" / PRESET
+    try:
+        if not engine.conan(ROOT).is_file():
+            raise engine.EngineError("The managed Conan is missing. Run ./init.sh --cli, then this script again.")
+        profile = engine.install_conan_profile(ROOT)
+        output.mkdir(parents=True, exist_ok=True)
+        with engine.conan_cache_lock(ROOT):
+            engine.run([engine.conan(ROOT), "remote", "update", "conancenter", "--url", "https://center2.conan.io"],
+                       cwd=ROOT, env=engine.tool_env(ROOT))
+            engine.run([engine.conan(ROOT), "install", "--requires", locked_reference(ROOT, "volk"),
+                        "--generator", "CMakeDeps", "--output-folder", str(output),
+                        "--profile:host", str(profile), "--profile:build", str(profile),
+                        "--settings:host", "build_type=" + BUILD_TYPE, "--settings:build", "build_type=Release",
+                        "--lockfile", str(ROOT / "conan.lock"), "--build=missing"],
+                       cwd=ROOT, env=engine.tool_env(ROOT))
+    except engine.EngineError as error:
+        print("bootstrap-vulkan-headers: " + str(error), file=sys.stderr)
+        return 1
+    print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

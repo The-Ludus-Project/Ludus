@@ -1,4 +1,5 @@
-# Play on Device: the player of a prepared package (scripts/python/ludus_tools/device_package.py) on an iPad.
+# Play on Device: the player of a prepared package (scripts/python/ludus_tools/device_package.py) on
+# an iPad or an Android device.
 # See docs/architecture/playable-world-workflow.md, "Play on Device".
 if(WIN32 OR EMSCRIPTEN)
     return()
@@ -23,8 +24,10 @@ if(LUDUS_BUILD_TESTS)
     set_tests_properties(ludus_device_package_tests PROPERTIES LABELS "unit;mobile" TIMEOUT 60)
 endif()
 
-# The player itself draws with Metal. The Mac builds it for reference images; the iPad app links the same library.
-if(NOT APPLE OR (NOT LUDUS_MOBILE_DEVICE_PLAYER AND NOT LUDUS_BUILD_SHADER_WORKER))
+# The player draws with Metal on Apple platforms and with Vulkan on Android and Linux. Desktop builds with shader tools
+# make the reference images; the iPad and Android apps link the same library.
+if(NOT LUDUS_MOBILE_DEVICE_PLAYER AND NOT LUDUS_BUILD_SHADER_WORKER
+        AND NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LUDUS_SLANG_COMPILER AND LUDUS_SPIRV_VALIDATOR))
     return()
 endif()
 add_library(ludus_device_renderer STATIC device_renderer.cpp device_player.cpp device_frame.cpp)
@@ -38,18 +41,11 @@ get_property(device_graph GLOBAL PROPERTY LUDUS_DEFAULT_RENDER_GRAPH_DIR)
 ludus_compile_render_graph(TARGET ludus_device_renderer NAME player_raster MANIFEST "${device_graph}/main.lushader.json")
 
 if(LUDUS_MOBILE_DEVICE_PLAYER)
-    set(LUDUS_DEVICE_PLAYER_BUNDLE_ID "org.ludus.device.player"
-        CACHE STRING "Bundle identifier of the built app; mobile-deploy replaces it with the profile's")
-    add_executable(ludus_device_player MACOSX_BUNDLE ios/host.mm)
-    set_target_properties(ludus_device_player PROPERTIES
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in")
-    target_compile_options(ludus_device_player PRIVATE
-        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-fno-objc-exceptions>")
-    target_include_directories(ludus_device_player PRIVATE
-        "${PROJECT_SOURCE_DIR}/apps/mobile" "${PROJECT_SOURCE_DIR}/apps/mobile/ios")
-    target_link_libraries(ludus_device_player PRIVATE ludus_device_renderer ludus_mobile_record ludus_mobile_session
-        Ludus::FoundationTime "-framework UIKit" "-framework Foundation" "-framework QuartzCore")
-    ludus_apply_project_defaults(ludus_device_player)
+    if(ANDROID)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AndroidPlayer.cmake")
+    else()
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/IosPlayer.cmake")
+    endif()
     return()
 endif()
 

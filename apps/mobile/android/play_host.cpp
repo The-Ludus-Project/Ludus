@@ -1,5 +1,7 @@
 #include "play_host.hpp"
 
+#include "motion.hpp"
+
 #include <ludus/foundation/math/scalar.hpp>
 
 #include <android/asset_manager.h>
@@ -17,8 +19,6 @@ using foundation::float64;
 using foundation::uint8;
 using foundation::usize;
 using foundation::math::Max;
-using input::ContactKind;
-using input::TouchPhase;
 
 filesystem::Result ReadPack(AAssetManager* manager, filesystem::ProviderHandle& outPackage) noexcept
 {
@@ -103,44 +103,6 @@ bool OpenRoots(GameActivity& inoutActivity, const filesystem::ProviderHandle& pa
     }
     inoutActivity.vm->DetachCurrentThread();
     return isOpen;
-}
-
-void IngestPointer(const GameActivityMotionEvent& event,
-                   uint32 index,
-                   TouchPhase phase,
-                   PlaySession& inoutPlay) noexcept
-{
-    const GameActivityPointerAxes& pointer = event.pointers[index];
-    const int tool = GameActivityPointerAxes_getToolType(&pointer);
-    if (tool != AMOTION_EVENT_TOOL_TYPE_FINGER && tool != AMOTION_EVENT_TOOL_TYPE_STYLUS &&
-        tool != AMOTION_EVENT_TOOL_TYPE_ERASER)
-    {
-        WritePlayRecord({"ignored-pointer",
-                         inoutPlay.GetGeneration(),
-                         0,
-                         static_cast<uint64>(pointer.id),
-                         0,
-                         foundation::time::Now().Nanoseconds,
-                         {},
-                         0,
-                         static_cast<uint32>(tool)});
-        return;
-    }
-    // GameActivity gives this SurfaceView's local positions in pixels. Use the
-    // pointer index only to fetch its record, never as the stable native key.
-    const TouchPosition positionPixel{GameActivityPointerAxes_getX(&pointer), GameActivityPointerAxes_getY(&pointer)};
-    const uint64 nativeTimeNanoseconds = event.eventTime > 0 ? static_cast<uint64>(event.eventTime) : 0;
-    const input::TouchRecord record
-    {
-        .Source = input::RecordSource::Native,
-        .Phase = phase,
-        .Kind = tool == AMOTION_EVENT_TOOL_TYPE_FINGER ? ContactKind::Finger : ContactKind::Stylus,
-        .NativeContactKey = static_cast<uint64>(pointer.id),
-        .PositionPixel = positionPixel,
-        .HasNativeTime = nativeTimeNanoseconds != 0,
-        .NativeTimeNanoseconds = nativeTimeNanoseconds,
-    };
-    inoutPlay.Ingest(record, index + 1);
 }
 } // namespace
 
@@ -285,45 +247,37 @@ PlayGeometry ReadAndroidPlayGeometry(android_app& inoutApplication, ANativeWindo
             generation};
 }
 
-// Thanks to Android's MotionEvent documentation, “Pointers”: the remaining
-// contact's array index may change when another lifts; its ID stays stable.
-// https://developer.android.com/reference/android/view/MotionEvent
 void IngestAndroidMotion(const GameActivityMotionEvent& event, PlaySession& inoutPlay) noexcept
 {
-    const uint32 count = event.pointerCount;
-    if (count > GAMEACTIVITY_MAX_NUM_POINTERS_IN_MOTION_EVENT)
+    MotionBatch batch;
+    switch (TranslateMotion(event, batch))
     {
-        inoutPlay.Suspend();
-        return;
+        case MotionResult::Oversized:
+            inoutPlay.Suspend();
+            return;
+        case MotionResult::AllCancelled:
+            inoutPlay.CancelContacts();
+            return;
+        case MotionResult::Pointers:
+            break;
     }
-    const int action = event.action & AMOTION_EVENT_ACTION_MASK;
-    if (action == AMOTION_EVENT_ACTION_CANCEL && count == 0)
+    for (usize index = 0; index < batch.Count; ++index)
     {
-        inoutPlay.CancelContacts();
-        return;
-    }
-    if (action == AMOTION_EVENT_ACTION_MOVE || action == AMOTION_EVENT_ACTION_CANCEL)
-    {
-        const TouchPhase phase = action == AMOTION_EVENT_ACTION_MOVE ? TouchPhase::Moved : TouchPhase::Cancelled;
-        for (uint32 index = 0; index < count; ++index)
+        const MotionPointer& pointer = batch.Pointers[index];
+        if (pointer.IsTouch == true)
         {
-            IngestPointer(event, index, phase, inoutPlay);
+            inoutPlay.Ingest(pointer.Record, pointer.Index + 1);
+            continue;
         }
-    }
-    else if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_UP ||
-             action == AMOTION_EVENT_ACTION_POINTER_DOWN || action == AMOTION_EVENT_ACTION_POINTER_UP)
-    {
-        const uint32 index = static_cast<uint32>((event.action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
-                                                 AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
-        if (index < count)
-        {
-            const bool hasBegun = action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN;
-            // MotionEvent.FLAG_CANCELED marks an individual cancelled pointer-up on recent Android versions.
-            constexpr int CANCELLED_POINTER_FLAG = 0x20;
-            const TouchPhase ending =
-                (event.flags & CANCELLED_POINTER_FLAG) != 0 ? TouchPhase::Cancelled : TouchPhase::Ended;
-            IngestPointer(event, index, hasBegun == true ? TouchPhase::Began : ending, inoutPlay);
-        }
+        WritePlayRecord({"ignored-pointer",
+                         inoutPlay.GetGeneration(),
+                         0,
+                         pointer.Record.NativeContactKey,
+                         0,
+                         foundation::time::Now().Nanoseconds,
+                         {},
+                         0,
+                         static_cast<uint32>(pointer.Tool)});
     }
 }
 

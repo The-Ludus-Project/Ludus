@@ -2,6 +2,7 @@
 
 #include "../host_record.hpp"
 
+#include "activity.hpp"
 #include "vulkan_fixture.hpp"
 
 #if LUDUS_MOBILE_PLAYABLE
@@ -67,9 +68,7 @@ struct Attachment
     ANativeWindow* WindowOrNull = nullptr;
     uint64 Generation = 0;
     bool HasGraphics = false;
-    bool IsFocused = false;
-    bool IsResumed = false;
-    bool IsStarted = false;
+    mobile::ActivityStages Stages;
 #if LUDUS_MOBILE_PLAYABLE
     bool ShouldDiscardMotion = true;
 #endif
@@ -138,28 +137,9 @@ void HandleCommand(android_app* application, int32 command) noexcept
     {
         ReportGraphics({"command", attachment.Generation, 0, nameOrNull});
     }
+    const bool isStageCommand = mobile::ApplyActivityCommand(command, attachment.Stages);
     switch (command)
     {
-        case APP_CMD_START:
-            attachment.IsStarted = true;
-            break;
-        case APP_CMD_RESUME:
-            attachment.IsStarted = true;
-            attachment.IsResumed = true;
-            break;
-        case APP_CMD_GAINED_FOCUS:
-            attachment.IsFocused = true;
-            break;
-        case APP_CMD_LOST_FOCUS:
-            attachment.IsFocused = false;
-            break;
-        case APP_CMD_PAUSE:
-            attachment.IsResumed = false;
-            break;
-        case APP_CMD_STOP:
-            attachment.IsStarted = false;
-            attachment.IsResumed = false;
-            break;
         case APP_CMD_INIT_WINDOW:
             RetireWindow(attachment);
             if (application->window != nullptr)
@@ -188,66 +168,25 @@ void HandleCommand(android_app* application, int32 command) noexcept
             RetireWindow(attachment);
             return;
         default:
-            return;
+            break;
     }
-#if LUDUS_MOBILE_PLAYABLE
-    if (attachment.IsStarted == false || attachment.IsFocused == false || attachment.IsResumed == false)
+    if (isStageCommand == false)
     {
-        if (gSession.GetSnapshot().Application == State::Active)
-        {
-            gPlay.Suspend();
-            attachment.ShouldDiscardMotion = true;
-        }
+        return;
+    }
+    const State state = mobile::GetActivityState(attachment.Stages);
+#if LUDUS_MOBILE_PLAYABLE
+    if (state != State::Active && gSession.GetSnapshot().Application == State::Active)
+    {
+        gPlay.Suspend();
+        attachment.ShouldDiscardMotion = true;
     }
 #endif
-    if (attachment.IsStarted == false)
+    if (state == State::Active && gSession.GetSnapshot().Application != State::Active)
     {
-        gSession.SetState(State::Background);
+        gGraphics.Resume();
     }
-    else if (attachment.IsResumed == true && attachment.IsFocused == true)
-    {
-        if (gSession.GetSnapshot().Application != State::Active)
-        {
-            gGraphics.Resume();
-        }
-        gSession.SetState(State::Active);
-    }
-    else
-    {
-        gSession.SetState(State::Inactive);
-    }
-}
-
-// GameActivity consumes destroy on the native thread while the Activity object
-// is still owned by the glue. Only an orderly finish ends the process session.
-bool IsFinishing(GameActivity* activity) noexcept
-{
-    JNIEnv* environmentOrNull = nullptr;
-    const int status = activity->vm->GetEnv(reinterpret_cast<void**>(&environmentOrNull), JNI_VERSION_1_6);
-    const bool shouldAttach = status == JNI_EDETACHED;
-    if ((shouldAttach == true && activity->vm->AttachCurrentThread(&environmentOrNull, nullptr) != JNI_OK) ||
-        environmentOrNull == nullptr)
-    {
-        return true;
-    }
-    jclass type = environmentOrNull->GetObjectClass(activity->javaGameActivity);
-    jmethodID methodOrNull = type == nullptr ? nullptr : environmentOrNull->GetMethodID(type, "isFinishing", "()Z");
-    bool isFinishing = methodOrNull == nullptr ||
-                       environmentOrNull->CallBooleanMethod(activity->javaGameActivity, methodOrNull) == JNI_TRUE;
-    if (environmentOrNull->ExceptionCheck() == JNI_TRUE)
-    {
-        environmentOrNull->ExceptionClear();
-        isFinishing = true;
-    }
-    if (type != nullptr)
-    {
-        environmentOrNull->DeleteLocalRef(type);
-    }
-    if (shouldAttach == true)
-    {
-        activity->vm->DetachCurrentThread();
-    }
-    return isFinishing;
+    gSession.SetState(state);
 }
 } // namespace
 
@@ -390,7 +329,7 @@ extern "C" void android_main(android_app* application)
     gPlay.Suspend();
     runtime.Detach(*application->activity);
 #endif
-    const bool isFinishing = IsFinishing(application->activity);
+    const bool isFinishing = mobile::IsFinishing(*application->activity);
     if (isFinishing == true)
     {
         gGraphics.Finish();

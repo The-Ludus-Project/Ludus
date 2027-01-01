@@ -78,7 +78,7 @@ void LoadBundledPackage(LoadedPackage& outLoaded) noexcept
     // The Simulator refuses libraries built for a device, so it compiles the package's source like a Mac does.
     constexpr ShaderSource SHADERS = ShaderSource::RuntimeSource;
 #else
-    constexpr ShaderSource SHADERS = ShaderSource::DeviceLibraries;
+    constexpr ShaderSource SHADERS = ShaderSource::DevicePrograms;
 #endif
     const PackageHost host
     {

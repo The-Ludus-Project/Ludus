@@ -23,10 +23,15 @@ namespace ludus::device_player
 inline constexpr std::string_view PACKAGE_MANIFEST = "demo.json";
 inline constexpr std::string_view PACKAGE_FORMAT = "LudusDeviceDemo";
 inline constexpr foundation::uint64 PACKAGE_VERSION = 1;
-/// The one target this player runs. Other targets need their own player and evidence.
-inline constexpr std::string_view PACKAGE_TARGET = "ipados-metal";
 /// Hexadecimal characters of one SHA-256 identity.
 inline constexpr foundation::usize PACKAGE_DIGEST_CHARACTERS = 64;
+
+/// A target `ludus device prepare` supports. Other targets need their own player and evidence.
+enum class PackageTarget : foundation::uint8
+{
+    IpadosMetal,   ///< "ipados-metal": iPadOS, with Metal libraries compiled on the Mac.
+    AndroidVulkan, ///< "android-vulkan": Android, with the SPIR-V of the graph's runtime generation.
+};
 
 enum class PackageStatus : foundation::uint8
 {
@@ -44,19 +49,24 @@ enum class PackageStatus : foundation::uint8
 /// A short, stable name of a status for launch records.
 [[nodiscard]] std::string_view DescribePackageStatus(PackageStatus status) noexcept;
 
-/// Where the graph's Metal stages come from.
+/// Where the graph's stages come from.
 enum class ShaderSource : foundation::uint8
 {
-    DeviceLibraries, ///< The package's precompiled iPadOS libraries. Every stage needs one.
-    RuntimeSource,   ///< The same stages' MSL, compiled at run time: Mac reference images and the iOS Simulator only.
+    /// What the target's device loads: the package's precompiled iPadOS libraries, or the SPIR-V modules that
+    /// preparation admitted for Android. Every stage needs one.
+    DevicePrograms,
+    /// The same stages as the runtime generation stores them for this host's backend, whatever the package's target:
+    /// desktop reference images and the iOS Simulator only.
+    RuntimeSource,
 };
 
 /// What the launching host offers the package.
 struct PackageHost final
 {
-    foundation::uint32 OsMajor = 0; ///< Running OS version; not compared for RuntimeSource.
+    PackageTarget Target = PackageTarget::IpadosMetal; ///< Target this player runs; not compared for RuntimeSource.
+    foundation::uint32 OsMajor = 0;                    ///< Running OS version; not compared for RuntimeSource.
     foundation::uint32 OsMinor = 0;
-    ShaderSource Shaders = ShaderSource::DeviceLibraries;
+    ShaderSource Shaders = ShaderSource::DevicePrograms;
     /// Package identity the app was built with, or empty when no app names one.
     std::string_view ExpectedIdentity;
 };
@@ -123,7 +133,9 @@ private:
     [[nodiscard]] PackageStatus readCamera(PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus loadWorld(PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus loadGraph(const PackageHost& host, PackageProblem& outProblem) noexcept;
+    [[nodiscard]] PackageStatus useMetalLibraries(PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus loadLibraries(PackageProblem& outProblem) noexcept;
+    [[nodiscard]] PackageStatus checkSpirvModules(PackageProblem& outProblem) noexcept;
     [[nodiscard]] PackageStatus checkUnusedPayloads(PackageProblem& outProblem) noexcept;
     /// A payload as one manifest section names it.
     struct PayloadReference final
@@ -144,6 +156,7 @@ private:
     foundation::Array<Library> mLibraries;
     foundation::StaticString<PACKAGE_DIGEST_CHARACTERS> mIdentity;
     PackageCamera mCamera;
+    PackageTarget mTarget = PackageTarget::IpadosMetal;
     resources::SceneDefinition mScene;
     graphics::renderer::RenderGraphPackage mGraph;
 };

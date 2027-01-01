@@ -13,8 +13,8 @@ inline constexpr std::string_view FRAME_PIXELS_FILE = "ludus-demo-frame.rgba";
 inline constexpr std::string_view FRAME_DESCRIPTION_FILE = "ludus-demo-frame.json";
 inline constexpr foundation::uint64 FRAME_VERSION = 1;
 
-/// Save a frame of an admitted package into an existing native directory, replacing an earlier one. The iPad app and
-/// the Mac's reference tool share it, so their files compare byte for byte in layout.
+/// Save a frame of an admitted package into an existing native directory, replacing an earlier one. The device
+/// apps and the desktop reference tool share it, so their files compare byte for byte in layout.
 /// @return False when a file could not be written; a partial frame may remain without its description.
 [[nodiscard]] bool
 WriteDeviceFrame(std::string_view directory, const DevicePackage& package, const DeviceFrame& frame) noexcept;

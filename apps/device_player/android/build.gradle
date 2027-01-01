@@ -1,0 +1,46 @@
+// The development APK of the Play on Device player. scripts/mobile-deploy adds a prepared demo to a copy of it and signs
+// that copy. See docs/architecture/playable-world-workflow.md, "Run a demo on an Android device".
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath "com.android.tools.build:gradle:${gradle.mobilePins.androidGradlePlugin}" }
+}
+apply plugin: 'com.android.application'
+
+def nativeLibs = providers.gradleProperty('nativeLibs').getOrElse(
+        file('../../../out/build/android-device-player-development/apps/device_player/jniLibs').path)
+
+android {
+    namespace 'org.ludus.player'
+    compileSdk gradle.mobilePins.platform.split('-').last().toInteger()
+    buildToolsVersion gradle.mobilePins.buildTools
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    defaultConfig {
+        // Choose another ID when an app signed with a different key already uses this one on the device.
+        applicationId providers.gradleProperty('playerApplicationId').getOrElse('org.ludus.device.player')
+        minSdk 29
+        targetSdk gradle.mobilePins.platform.split('-').last().toInteger()
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets.main.jniLibs.srcDirs = [nativeLibs]
+}
+dependencies {
+    implementation "androidx.games:games-activity:${gradle.mobilePins.gameActivity}"
+    // AppCompat pulls the merged stdlib and older split JDK jars through separate paths.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:${gradle.mobilePins.kotlinBom}")
+    implementation "androidx.appcompat:appcompat:${gradle.mobilePins.appCompat}"
+}
+
+tasks.named('preBuild').configure {
+    doFirst {
+        def nativeHost = file("${nativeLibs}/arm64-v8a/libludus_device_player.so")
+        if (!nativeHost.isFile()) {
+            throw new GradleException("Build ludus_device_player with the android-device-player-development preset " +
+                    "before packaging: ${nativeHost}")
+        }
+    }
+}

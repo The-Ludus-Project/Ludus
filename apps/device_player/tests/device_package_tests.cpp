@@ -92,14 +92,16 @@ public:
         Write(PACKAGE_MANIFEST, manifest.GetView());
         mIdentity = Hash(manifest.GetView());
     }
-    [[nodiscard]] PackageProblem Load(uint32 major = 17, std::string_view expected = {}) const
+    [[nodiscard]] PackageProblem
+    Load(uint32 major = 17, std::string_view expected = {}, PackageTarget target = PackageTarget::IpadosMetal) const
     {
         DevicePackage package;
         PackageProblem problem;
         const PackageHost host
         {
+            .Target = target,
             .OsMajor = major,
-            .Shaders = ShaderSource::DeviceLibraries,
+            .Shaders = ShaderSource::DevicePrograms,
             .ExpectedIdentity = expected,
         };
         CHECK_FALSE(package.Load(mRoot.GetView(), host, problem));
@@ -166,13 +168,31 @@ TEST_CASE("The package must match this device before anything is activated", "[d
     fixture.WriteManifest({ .Target = R"({"id":"android-vulkan","backend":"Vulkan","minimum_os":"17.0"})" });
     const PackageProblem other = fixture.Load();
     CHECK(other.Status == PackageStatus::UnsupportedTarget);
-    CHECK(other.Message.GetView().find("android-vulkan") != std::string_view::npos);
+    CHECK(other.Message.GetView().find("prepared for android-vulkan") != std::string_view::npos);
+    CHECK(other.Message.GetView().find("Prepare it for ipados-metal") != std::string_view::npos);
     fixture.WriteManifest({ .Target = R"({"id":"ipados-metal","backend":"Metal","minimum_os":"17"})" });
     CHECK(fixture.GetStatus() == PackageStatus::Malformed);
     fixture.WriteManifest({ .Pass = "RayTrace" });
     const PackageProblem unsupported = fixture.Load();
     CHECK(unsupported.Status == PackageStatus::UnsupportedOperation);
     CHECK(unsupported.Message.GetView().find("Draw is a RayTrace pass") != std::string_view::npos);
+}
+
+TEST_CASE("The Android player admits only Vulkan demos for its system", "[device-player][package]")
+{
+    Fixture fixture;
+    const PackageProblem metal = fixture.Load(17, {}, PackageTarget::AndroidVulkan);
+    CHECK(metal.Status == PackageStatus::UnsupportedTarget);
+    CHECK(metal.Message.GetView().find("Prepare it for android-vulkan") != std::string_view::npos);
+    fixture.WriteManifest({ .Target = R"({"id":"android-vulkan","backend":"Vulkan","minimum_os":"10.0"})" });
+    const PackageProblem old = fixture.Load(9, {}, PackageTarget::AndroidVulkan);
+    CHECK(old.Status == PackageStatus::UnsupportedTarget);
+    CHECK(old.Message.GetView().find("needs Android 10.0 or later") != std::string_view::npos);
+    // A supported system passes this check, and the placeholder graph then fails to decode.
+    CHECK(fixture.Load(10, {}, PackageTarget::AndroidVulkan).Status == PackageStatus::Malformed);
+    // A name paired with another target's backend is not a target.
+    fixture.WriteManifest({ .Target = R"({"id":"android-vulkan","backend":"Metal","minimum_os":"10.0"})" });
+    CHECK(fixture.Load(10, {}, PackageTarget::AndroidVulkan).Status == PackageStatus::UnsupportedTarget);
 }
 
 TEST_CASE("An app refuses a demo other than the one it was deployed with", "[device-player][package]")

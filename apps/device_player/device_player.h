@@ -7,6 +7,7 @@
 #include <ludus/foundation/base/core.h>
 
 #include <ludus/foundation/base/pointer.hpp>
+#include <ludus/graphics/rhi/adapter.h>
 #include <ludus/input/touch.h>
 #include <ludus/platform/native_window.h>
 
@@ -59,6 +60,8 @@ public:
     [[nodiscard]] const DevicePackage* GetPackageOrNull() const noexcept;
     [[nodiscard]] foundation::uint64 GetCompletedFrames() const noexcept;
     [[nodiscard]] bool ReadFrame(DeviceFrame& outFrame) noexcept;
+    /// Name the GPU and driver of the open device, for the launch record. @return False without a ready device.
+    [[nodiscard]] bool GetAdapter(graphics::rhi::AdapterInfo& outAdapter) const noexcept;
 
 private:
     // Released in reverse order: the renderer's graph borrows the package.
