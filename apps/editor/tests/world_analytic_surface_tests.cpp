@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
+#include <ludus/foundation/math/projection.hpp>
 #include <ludus/graphics/renderer/optical_slice.hpp>
 
 #include <QDir>
@@ -184,6 +185,84 @@ void ShowScene(RenderPreview& inoutPreview, RenderScene scene)
     REQUIRE(inoutPreview.SetScene(scene) == true);
     inoutPreview.Navigate(0, {0, 0}, 1, false);
 }
+
+/// Replay the exported packages when recording installed qualification evidence. Keep the same
+/// extraction and revision for every route so that the shared estimator sees the same seeds.
+void CheckInstalledViews(const WorldDocument& world)
+{
+    const QString packages = qEnvironmentVariable("LUDUS_MIXED_GRAPHS");
+    if (packages.isEmpty() == true)
+    {
+        return;
+    }
+    RenderPreview source;
+    const RenderScene scene = LoadScene(world);
+    REQUIRE(source.SetScene(scene) == true);
+    REQUIRE(source.Start() == true);
+    REQUIRE(source.AdmitOffscreenDevice() == true);
+    tests::ViewportProjectGraph project;
+    RenderGraphPreview* previewOrNull = project.GetWorkspace().GetPreviewOrNull();
+    REQUIRE(previewOrNull != nullptr);
+    REQUIRE(previewOrNull->Attach(source.GetDevice(), source.GetSurface()) == true);
+    constexpr foundation::int32 EXTENT = 64;
+    previewOrNull->SetReferenceSize({EXTENT, EXTENT});
+    renderer::ViewDescription camera;
+    camera.CameraPosition = {-0.02F, 0, 0.17F};
+    camera.CameraForward = {0, 0, -1};
+    camera.Depth = renderer::DepthConvention::ReverseZ;
+    camera.OrthographicCamera = false;
+    math::Matrix4 look;
+    math::Matrix4 projection;
+    REQUIRE(math::TryLookAt(camera.CameraPosition, camera.CameraPosition + camera.CameraForward, {0, 1, 0}, look) ==
+            math::MathStatus::Success);
+    REQUIRE(math::TryPerspectiveReverseZ(1.05F, 1, 0.01F, 10, projection) == math::MathStatus::Success);
+    camera.WorldToClip = projection * look;
+    RenderGraphExtraction extraction;
+    QString error;
+    REQUIRE(MakeRenderGraphExtraction(scene, camera, 1, extraction, error, {}, RenderGraphMaterialSource::World) ==
+            true);
+    QImage control;
+    for (const QString& name : {QStringLiteral("mixed_scan"),
+                                QStringLiteral("mixed_ray_only"),
+                                QStringLiteral("mixed_hybrid"),
+                                QStringLiteral("optical_slice")})
+    {
+        CAPTURE(name.toStdString());
+        const uint64 previous = previewOrNull->GetPresentedGeneration();
+        previewOrNull->SetExtraction(extraction);
+        const QString path = QDir(packages).filePath(name + QLatin1Char('/') + name + QStringLiteral(".lurgrt"));
+        const RenderGraphPreviewLoad result = previewOrNull->Load(path);
+        INFO(previewOrNull->GetStatus().toStdString());
+        REQUIRE(result == RenderGraphPreviewLoad::Staged);
+        const bool isReady = QTest::qWaitFor(
+            [&] {
+                previewOrNull->Tick();
+                return previewOrNull->GetPresentedGeneration() > previous ||
+                       previewOrNull->GetReport().Candidate == renderer::RenderGraphCandidateState::Failed;
+            },
+            120000);
+        INFO(previewOrNull->GetStatus().toStdString());
+        INFO(previewOrNull->GetDisplayStatus().toStdString());
+        REQUIRE(isReady == true);
+        REQUIRE(previewOrNull->GetPresentedGeneration() > previous);
+        REQUIRE(previewOrNull->GetPresentedRevision() == 1);
+        REQUIRE(previewOrNull->GetImage().isNull() == false);
+        const QImage& image = previewOrNull->GetImage();
+        if (name == QStringLiteral("mixed_scan"))
+        {
+            control = image;
+        }
+        else if (name != QStringLiteral("optical_slice"))
+        {
+            CHECK(image == control);
+        }
+        const QString destination = qEnvironmentVariable("LUDUS_MIXED_CAPTURE");
+        if (destination.isEmpty() == false)
+        {
+            REQUIRE(previewOrNull->GetImage().save(QDir(destination).filePath(name + QStringLiteral(".png"))) == true);
+        }
+    }
+}
 } // namespace
 
 TEST_CASE("Repair the saved mixed World's Field boundary without dropping visibility",
@@ -214,7 +293,8 @@ TEST_CASE("Repair the saved mixed World's Field boundary without dropping visibi
         const RenderScene scene = LoadScene(workspace.Document());
         QString error;
         RenderGraphExtraction extraction;
-        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error, {}, RenderGraphMaterialSource::World) ==
+                true);
         REQUIRE(extraction.Items.size() == 1);
         REQUIRE(extraction.AnalyticSurfaces.size() == 1);
         REQUIRE(extraction.Fields.size() == 1);
@@ -246,7 +326,7 @@ TEST_CASE("Repair the saved mixed World's Field boundary without dropping visibi
             return;
         }
         REQUIRE(QDir().mkpath(path) == true);
-        workspace.resize(1520, 1000);
+        workspace.resize(1800, 1040);
         workspace.show();
         QCoreApplication::processEvents();
         QWidget* sectionOrNull = getControl();
@@ -276,6 +356,7 @@ TEST_CASE("Repair the saved mixed World's Field boundary without dropping visibi
     REQUIRE(workspace.Save() == true);
     REQUIRE(workspace.Open(file) == true);
     checkBoundary(true);
+    CheckInstalledViews(workspace.Document());
 }
 
 TEST_CASE("Analytic presets create an exact sphere and an upward unbounded plane that extraction carries",

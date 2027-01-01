@@ -15,7 +15,6 @@ namespace
 constexpr uint32 SCREEN = 0;
 constexpr uint32 PLANE = 1;
 constexpr uint32 FIELD = 2;
-constexpr float32 ZERO_THRESHOLD = 0;
 constexpr StaticArray<math::Vector3, QUAD_VERTICES> PLANE_MESH{
     {{-0.5F, 0, -0.5F}, {-0.5F, 0, 0.5F}, {0.5F, 0, 0.5F}, {0.5F, 0, -0.5F}}};
 
@@ -72,7 +71,11 @@ bool ReadMember(JsonValue components, const Placement& placement, uint64 sourceI
     {
         std::string_view name;
         std::string_view texture;
-        if (inoutExperiment.MeshCount != 0 || mesh.Get("mesh").String(name) == false || name != "mesh.plane" ||
+        std::string_view mode;
+        const JsonValue coverage = mesh.Get("coverage");
+        if (inoutExperiment.MeshCount != 0 || coverage.Get("mode").String(mode) == false || mode != "opaque" ||
+            ReadScalar(coverage.Get("values"), "Mask.Threshold", inoutExperiment.MaskThreshold) == false ||
+            mesh.Get("mesh").String(name) == false || name != "mesh.plane" ||
             mesh.Get("texture").String(texture) == false || texture.empty() == false ||
             mesh.Get("visible").Boolean(isEnabled) == false || isEnabled == false)
         {
@@ -231,7 +234,7 @@ bool RunMixed(GraphRun& inoutRun, const Experiment& saved, bool isOptical) noexc
     }
     Experiment experiment = saved;
     experiment.Surfaces[0].MaterialIndex = SCREEN;
-    experiment.Item.Uniforms = {&ZERO_THRESHOLD, inoutRun.UniformCount};
+    experiment.Item.Uniforms = {&experiment.MaskThreshold, inoutRun.UniformCount};
     for (const std::string_view state : {"clear", "moved", "removed", "restored", "pan", "incident", "outgoing"})
     {
         if (state == "moved")

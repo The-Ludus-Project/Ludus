@@ -107,7 +107,13 @@
           "g": 0.55,
           "b": 0.9,
           "metallic": 0,
-          "roughness": 0.6
+          "roughness": 0.6,
+          "coverage": {
+            "mode": "opaque",
+            "values": {
+              "Mask.Threshold": 0
+            }
+          }
         }
       }
     },

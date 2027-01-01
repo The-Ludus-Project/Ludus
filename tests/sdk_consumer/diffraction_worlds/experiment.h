@@ -48,6 +48,7 @@ struct Experiment final
     renderer::RenderGraphMesh Blocker;
     renderer::RenderGraphItem Item;
     usize MeshCount = 0;
+    float32 MaskThreshold = 0;
     renderer::BoundedField Field;
     static constexpr usize MATERIAL_COUNT = 3;
     StaticArray<renderer::SceneShaderMaterial, MATERIAL_COUNT> Materials{};
