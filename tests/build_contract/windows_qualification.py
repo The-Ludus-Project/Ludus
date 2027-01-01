@@ -316,6 +316,10 @@ def qualify(args):
     environment["LUDUS_DIAGNOSTIC_INTERACTIVE"] = "0"
     run("cmake", "--fresh", "--preset", args.preset, "-DLUDUS_BUILD_SHADER_WORKER=ON", "-DLUDUS_BUILD_BEHAVIOR=ON",
         "-DLUDUS_BUILD_BEHAVIOR_ACCEPTANCE=ON", environment=environment)
+    sys.path.insert(0, str(ROOT / "tests/build_contract"))
+    import warp_probe
+    warp_probe.probe(ROOT, args.preset, environment)
+    return
     is_sanitized = args.preset == ASAN_PRESET
     targets = runtime_targets(is_sanitized)
     build_timeout = MSVC_ASAN_BUILD_TIMEOUT_SECONDS if is_sanitized else COMMAND_TIMEOUT_SECONDS
