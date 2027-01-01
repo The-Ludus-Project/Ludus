@@ -6,6 +6,8 @@
 #    include "renderer_clustered_authored.h"
 #    include "renderer_clustered_authored_debug.h"
 #    include "renderer_clustered_authored_debug_shadow.h"
+#    include "renderer_clustered_authored_foliage_wind.h"
+#    include "renderer_clustered_authored_foliage_wind_shadow.h"
 #    include "renderer_clustered_authored_shadow.h"
 #    include "renderer_clustered_clear_coat_trial.h"
 #    include "renderer_composite.h"
@@ -16,6 +18,7 @@
 #    include "renderer_lit_debug_shadow.h"
 #    include "renderer_lit_shadow.h"
 #    include "renderer_material.h"
+#    include "renderer_material_foliage_wind.h"
 #    include "renderer_output.h"
 #    include "renderer_shadow.h"
 #endif
@@ -50,6 +53,8 @@ const char* GetPreviewShaderRecipeName(PreviewShaderProgram program) noexcept
             return "renderer_composite";
         case PreviewShaderProgram::Material:
             return "renderer_material";
+        case PreviewShaderProgram::MaterialFoliageWind:
+            return "renderer_material_foliage_wind";
         case PreviewShaderProgram::Output:
             return "renderer_output";
         case PreviewShaderProgram::Shadow:
@@ -66,6 +71,10 @@ const char* GetPreviewShaderRecipeName(PreviewShaderProgram program) noexcept
             return "renderer_clustered_authored";
         case PreviewShaderProgram::ClusteredAuthoredShadow:
             return "renderer_clustered_authored_shadow";
+        case PreviewShaderProgram::ClusteredAuthoredFoliageWind:
+            return "renderer_clustered_authored_foliage_wind";
+        case PreviewShaderProgram::ClusteredAuthoredFoliageWindShadow:
+            return "renderer_clustered_authored_foliage_wind_shadow";
         case PreviewShaderProgram::ClusteredAuthoredDebug:
             return "renderer_clustered_authored_debug";
         case PreviewShaderProgram::ClusteredAuthoredDebugShadow:
@@ -90,6 +99,10 @@ rhi::RasterShaderDescription GetBuiltInPreviewShader(PreviewShaderProgram progra
             return SelectStage(stage, shaders::renderer_composite::Vertex, shaders::renderer_composite::Fragment);
         case PreviewShaderProgram::Material:
             return SelectStage(stage, shaders::renderer_material::Vertex, shaders::renderer_material::Fragment);
+        case PreviewShaderProgram::MaterialFoliageWind:
+            return SelectStage(stage,
+                               shaders::renderer_material_foliage_wind::Vertex,
+                               shaders::renderer_material_foliage_wind::Fragment);
         case PreviewShaderProgram::Output:
             return SelectStage(stage, shaders::renderer_output::Vertex, shaders::renderer_output::Fragment);
         case PreviewShaderProgram::Shadow:
@@ -112,6 +125,14 @@ rhi::RasterShaderDescription GetBuiltInPreviewShader(PreviewShaderProgram progra
             return SelectStage(stage,
                                shaders::renderer_clustered_authored_shadow::Vertex,
                                shaders::renderer_clustered_authored_shadow::Fragment);
+        case PreviewShaderProgram::ClusteredAuthoredFoliageWind:
+            return SelectStage(stage,
+                               shaders::renderer_clustered_authored_foliage_wind::Vertex,
+                               shaders::renderer_clustered_authored_foliage_wind::Fragment);
+        case PreviewShaderProgram::ClusteredAuthoredFoliageWindShadow:
+            return SelectStage(stage,
+                               shaders::renderer_clustered_authored_foliage_wind_shadow::Vertex,
+                               shaders::renderer_clustered_authored_foliage_wind_shadow::Fragment);
         case PreviewShaderProgram::ClusteredAuthoredDebug:
             return SelectStage(stage,
                                shaders::renderer_clustered_authored_debug::Vertex,

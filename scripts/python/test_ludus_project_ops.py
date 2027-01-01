@@ -275,6 +275,15 @@ class Migration(unittest.TestCase):
         }
         (project_dir / "ludus.project.json").write_text(json.dumps(v1, indent=2))
 
+    def test_engine_workspace_does_not_offer_sdk_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td) / "workspace"
+            self._write_v1(project, provider="ludus")
+            with self.assertRaises(operations.LegacyProjectError) as failure:
+                operations.resolve_project(project, store=SdkStore(Path(td) / "store"))
+            self.assertIn("scripts/build", failure.exception.message)
+            self.assertNotIn("Update Project", failure.exception.message)
+
     def test_migrate_preserves_and_locks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "legacy"
@@ -286,6 +295,26 @@ class Migration(unittest.TestCase):
             self.assertEqual(d.run_args, ["--x"])
             self.assertEqual(d.engine.version, "0.1.0")
             self.assertTrue((proj / "ludus.lock.json").is_file())
+
+    def test_failed_descriptor_replace_preserves_original_and_allows_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            project = Path(td)
+            self._write_v1(project)
+            path = project / "ludus.project.json"
+            original = path.read_bytes()
+            replace = os.replace
+
+            def fail_descriptor(source, destination):
+                if destination == path:
+                    raise OSError("descriptor in use")
+                replace(source, destination)
+
+            with patch("os.replace", side_effect=fail_descriptor), self.assertRaisesRegex(ToolingError, "in use"):
+                create.migrate_v1_to_v2(project, engine_version="0.1.0")
+            self.assertEqual(original, path.read_bytes())
+            self.assertFalse((project / "ludus.lock.json").exists())
+            create.migrate_v1_to_v2(project, engine_version="0.1.0")
+            self.assertEqual(2, descriptor.parse_descriptor_file(path).version)
 
     def test_migrate_requires_engine(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -369,6 +398,15 @@ class Resolution(unittest.TestCase):
         tar = Path(self.td.name) / "sdk.tar.gz"
         _make_sdk_tar(tar, _manifest_json(**over))
         return self.store.install_archive(tar)
+
+    def test_scripted_game_needs_an_sdk_with_behavior(self) -> None:
+        installed = self._install()
+        project = Path(__file__).resolve().parents[2] / "examples/scripted-game"
+        with self.assertRaises(ToolingError) as failure:
+            operations.resolve_project(project, store=self.store, cli_sdk_prefix=installed.prefix,
+                                       enforce_host_toolchain=False)
+        self.assertIn("LUDUS_BUILD_BEHAVIOR=ON", failure.exception.message)
+        self.assertIn("Repair Project Setup", failure.exception.message)
 
     def test_cli_override_precedence(self) -> None:
         installed = self._install()

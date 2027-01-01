@@ -214,20 +214,26 @@ struct VersionTable final
         }
     }
 };
-/// The cause of each physical boundary, from the cooked operations and the RHI raster groups.
+} // namespace
 void ExplainBoundaries(const OrderedLoweringInputs& inputs,
                        const StaticArray<uint32, format::MAX_PASSES>& groups,
                        RenderGraphExecutionReport& inoutReport) noexcept
 {
     const BorrowedView<const OrderedPass> passes = inputs.Passes;
-    StaticArray<StaticArray<uint32, format::MAX_RESOURCES>, format::MAX_PASSES> readVersions{};
-    StaticArray<StaticArray<uint32, format::MAX_RESOURCES>, format::MAX_PASSES> writtenVersions{};
+    // A pruned identity still writes a logical version in the cooked plan. Only physical adjacency
+    // and the search for the operation that forced a boundary use retained ordinals.
+    StaticArray<uint32, format::MAX_PASSES> sampledVersions{};
+    StaticArray<uint32, format::MAX_PASSES> writtenVersions{};
     VersionTable table;
-    for (usize pass = 0; pass < passes.GetSize(); ++pass)
+    for (usize cooked = 0; cooked < inputs.Plan.GetSize(); ++cooked)
     {
-        readVersions[pass] = table.Versions;
-        table.Write(inputs.Plan[passes[pass].Cooked]);
-        writtenVersions[pass] = table.Versions;
+        const format::Pass& operation = inputs.Plan[cooked];
+        if (operation.SourceColor != format::ABSENT)
+        {
+            sampledVersions[cooked] = table.Versions[operation.SourceColor];
+        }
+        table.Write(operation);
+        writtenVersions[cooked] = table.Versions[operation.Color];
     }
     for (usize pass = 0; pass < passes.GetSize(); ++pass)
     {
@@ -265,7 +271,7 @@ void ExplainBoundaries(const OrderedLoweringInputs& inputs,
                                                  : RenderGraphPassBoundary::Incompatible;
             inoutReport.BoundaryOperation[cooked] = passes[writer].Cooked;
             inoutReport.BoundaryResource[cooked] = color;
-            inoutReport.BoundaryVersion[cooked] = readVersions[pass][color];
+            inoutReport.BoundaryVersion[cooked] = writtenVersions[passes[writer].Cooked];
             continue;
         }
         usize reader = pass;
@@ -279,7 +285,7 @@ void ExplainBoundaries(const OrderedLoweringInputs& inputs,
             inoutReport.Boundaries[cooked] = RenderGraphPassBoundary::InterveningRead;
             inoutReport.BoundaryOperation[cooked] = passes[reader].Cooked;
             inoutReport.BoundaryResource[cooked] = source;
-            inoutReport.BoundaryVersion[cooked] = readVersions[reader][source];
+            inoutReport.BoundaryVersion[cooked] = sampledVersions[passes[reader].Cooked];
             continue;
         }
         const usize other = writer + 1;
@@ -287,9 +293,11 @@ void ExplainBoundaries(const OrderedLoweringInputs& inputs,
         inoutReport.Boundaries[cooked] = RenderGraphPassBoundary::InterveningOperation;
         inoutReport.BoundaryOperation[cooked] = passes[other].Cooked;
         inoutReport.BoundaryResource[cooked] = written;
-        inoutReport.BoundaryVersion[cooked] = writtenVersions[other][written];
+        inoutReport.BoundaryVersion[cooked] = writtenVersions[passes[other].Cooked];
     }
 }
+namespace
+{
 /// Physical passes from the RHI raster groups, with their loads, stores, readers and planned traffic.
 Status DescribePhysicalPasses(const OrderedLoweringInputs& inputs,
                               const StaticArray<uint32, format::MAX_PASSES>& groups,

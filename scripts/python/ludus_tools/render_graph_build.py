@@ -40,6 +40,7 @@ from . import render_graph_buffers as buffers
 from . import render_graph_query_slots as query_slots
 from . import render_graph_operations as operations
 from . import render_graph_operation_plan as operation_plan
+from . import render_graph_collections as collections
 
 VERSION = 1
 # DXIL (Direct3D 12) stages compile only on a Windows host with the pinned DXC (--dxc-path).
@@ -78,7 +79,7 @@ MAX_BYTES = 4 * 1024 * 1024
 MAX_GENERATED_BYTES = 8 * 1024 * 1024
 # A package combines independent stage closures, graph metadata and SDK helpers.
 # Keep its aggregate bound separate from the native compiler's per-request bound.
-MAX_FILES = 512
+MAX_FILES = 640
 MAX_SHADER_INCLUDE_DEPTH = 16
 MAX_PACKAGE_FILES = 8192
 MAX_PACKAGE_INDEX_BYTES = 2 * 1024 * 1024
@@ -348,7 +349,7 @@ def validate_manifest(value, *, check_ray_targets=True):
     return _validate_manifest(value, check_ray_targets)[:4]
 
 
-def _validate_manifest(value, check_ray_targets):
+def _validate_manifest(value, check_ray_targets, *, operation_program=None):
     keys(value, ('version', 'id', 'profiles', 'schemas', 'programs', 'techniques', 'budgets'), 'build manifest',
          ('settings', query_slots.FIELD, operations.FIELD))
     from . import render_graph_settings
@@ -478,7 +479,9 @@ def _validate_manifest(value, check_ray_targets):
             used.add(binding['id']); slots.add(binding['slot'])
             require(type(binding['schema']) is str and binding['schema'] in schemas and schemas[binding['schema']]['role'] == 'Uniform', 'Schema', program['id'], 'binding requires uniform schema')
         programs[program['id']] = program
-    bindings = operations.validate(value, programs, sys.modules[__name__])
+    # The library inspects one candidate binding at a time. Builds always validate every program.
+    targets = programs if operation_program is None else {operation_program: programs[operation_program]}
+    bindings, collection_declarations = operations.validate(value, targets, sys.modules[__name__])
     techniques = {}
     bounded_list(value['techniques'], 8, 'techniques')
     for technique in value['techniques']:
@@ -494,7 +497,7 @@ def _validate_manifest(value, check_ray_targets):
                 keys(scene_interface, ('version', 'surface_queries', 'visibility_queries'), 'scene interface',
                      ('payload', 'local_payload_bytes', 'visibility_buffer', 'line_queries', 'line_traversal',
                       'polygonal_light_sampling', 'capture_visibility_queries', 'kernel_linking',
-                      'scene_query_providers', 'requires_voxel_light_proposal'))
+                      'scene_query_providers', collections.FIELD, 'requires_voxel_light_proposal'))
                 if 'visibility_buffer' in scene_interface:
                     require(type(scene_interface['visibility_buffer']) is bool, 'Schema', 'visibility_buffer', 'Boolean required')
                 # Optional and additive: stages the projected-solid-angle, LTC, reservoir and LTC-table helpers.
@@ -621,6 +624,7 @@ def _validate_manifest(value, check_ray_targets):
     require(counts['pipelines'] <= LIMITS['pipelines'], 'Capacity', 'pipelines',
             f'{recipe_count} raster recipes across {profile_count} target profiles make {counts["pipelines"]} pipelines, '
             f'over the supported {LIMITS["pipelines"]}; reuse recipes or reduce target profiles')
+    collections.bind(techniques, collection_declarations, value['profiles'], sys.modules[__name__])
     return schemas, programs, techniques, counts, bindings
 
 
@@ -789,6 +793,7 @@ def tool_identity(helper, compiler, validator, cross, *, worker_socket=None, has
     paths['generator/render_graph_buffers.py'] = Path(buffers.__file__)
     paths['generator/render_graph_forward.py'] = Path(forward.__file__)
     paths['generator/render_graph_domains.py'] = Path(domains.__file__)
+    paths['generator/render_graph_collections.py'] = Path(collections.__file__)
     paths['tool/slangc'] = Path(compiler).resolve()
     if luslc:
         # LUSL programs and buffer layouts record the compiler that lowered them.
@@ -1363,6 +1368,10 @@ def capture_graph_shader_inputs(manifest, *, helper, root=None, compiler=None, c
         bindings, programs, library.assets[graph_path]['id'], snapshot, Path(helper).resolve(),
         sys.modules[__name__], plans=plans, budgets=value['budgets'], profiles=value['profiles'],
         luslc=luslc, style=lusl_style)
+    interface = techniques.get(ray.TECHNIQUE, {}).get('scene_interface', {})
+    if collections.FIELD in interface:
+        collections.check_budget(interface['scene_query_providers'], len(snapshot.operation_specializations),
+                                 value['budgets'], sys.modules[__name__])
     # Lowering checks every LUSL program, including one whose pass no selected route schedules.
     language_programs = {identity for identity, program in programs.items()
                          if language.is_language_source(program['source'])}
@@ -1588,7 +1597,10 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     for plan in plans:
         for operation in plan['passes']:
             if 'scene' in operation:
-                operation['scene_service'] = domains.derive_service(operation, techniques[operation['technique']])
+                technique = techniques[operation['technique']]
+                operation['scene_service'] = domains.derive_service(operation, technique)
+                if technique['id'] == ray.TECHNIQUE and collections.FIELD in technique.get('scene_interface', {}):
+                    collections.check_pass(plan, operation, technique['scene_interface'], sys.modules[__name__])
         domains.check(plan, sys.modules[__name__])
     variants, selected_programs = select_graph_programs(plans, techniques, reachable_only=configuration is not None)
     require(len(variants) <= ray.MAX_RAY_PROGRAMS, 'Capacity', 'ray programs',
@@ -1727,6 +1739,17 @@ def prepare_sources(manifest, helper, *, root=None, ray_path_capture=False, capt
     require(len(plans) <= value['budgets']['configurations'], 'Capacity', 'root configurations',
             f'{len(plans)} root configurations exceed budgets.configurations {value["budgets"]["configurations"]}')
     return snapshot, value, schemas, programs, techniques, counts, closures, plans, library, graph_path, ray_profiles
+
+
+def _program_source_map(program, authored):
+    """Keep the compiled source and a verified path back through LUSL lowering and renderer wrappers."""
+    result = {'source': program['source'], 'function': program['function'],
+              'input_schema': program['input'], 'output_schema': program['output']}
+    if authored and authored['source'] == program['source']:
+        path = authored.get('language_source', authored['source'])
+        if path != program['source'] or authored['function'] != program['function']:
+            result['authored'] = {'source': path, 'function': authored['function']}
+    return result
 
 
 def build_package(manifest, output, *, helper, compiler, validator=None, spirv_cross=None, root=None, cancel=None, worker_socket=None,
@@ -2076,9 +2099,12 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             payload['provenance'] = {p: digest(data) for p, data in sorted(snapshot.files.items())}
             payload['tools'] = tool_hashes
             payload['source_map'] = {'build_manifest': manifest_label, 'root_graph': library.label(graph_path),
-                                     'programs': {pid: {'source': p['source'], 'function': p['function'],
-                                                        'input_schema': p['input'], 'output_schema': p['output']}
+                                     'programs': {pid: _program_source_map(p, authored_programs_by_identity.get(pid))
                                                   for pid, p in sorted(programs.items())}}
+            interface = techniques.get(ray.TECHNIQUE, {}).get('scene_interface', {})
+            if collections.FIELD in interface:
+                payload[collections.FIELD] = collections.inventory(payload, interface[collections.FIELD])
+                collections.verify(payload, sys.modules[__name__])
             if snapshot.operation_specializations:
                 payload['operation_inventory'] = operation_plan.inventory(snapshot, payload)
                 operation_plan.verify(payload, sys.modules[__name__])
@@ -2114,6 +2140,8 @@ def build_package(manifest, output, *, helper, compiler, validator=None, spirv_c
             if snapshot.language_reports:
                 report['lusl'] = snapshot.language_reports
             # Resolved query slot bindings, their generated entries and the passes that use them.
+            if collections.FIELD in payload:
+                report[collections.FIELD] = payload[collections.FIELD]
             if 'operation_inventory' in payload:
                 report['operation_inventory'] = payload['operation_inventory']
             if snapshot.operation_bindings:
@@ -2156,6 +2184,7 @@ def verify_package(path):
     require(identity(inventory) == path.name, 'Package', str(path), 'generation identity mismatch')
     payload = document(read(path / 'package.json', 2 * 1024 * 1024), 'package descriptor')
     operation_plan.verify(payload, sys.modules[__name__])
+    collections.verify(payload, sys.modules[__name__])
     return payload
 
 

@@ -23,7 +23,9 @@
       "visible": "visible",
       "r": "r",
       "g": "g",
-      "b": "b"
+      "b": "b",
+      "metallic": "metallic",
+      "roughness": "roughness"
     }
   },
   "camera": null,

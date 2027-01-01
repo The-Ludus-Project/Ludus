@@ -6,6 +6,7 @@
 #include "internal/render_graph_navigation.h"
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
+#include "internal/viewport_render_recovery.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -625,6 +626,44 @@ TEST_CASE("Viewport renderer recovery opens the exact current shader or graph no
     REQUIRE(graphActionOrNull != nullptr);
     REQUIRE(graphActionOrNull->isVisible() == true);
     CHECK(graphActionOrNull->text() == primaryOrNull->text());
+
+    // A narrow viewport once gave the message a column beside the buttons that was a few letters wide. Most of the
+    // text was cut off and about 200 px above and below the notice stayed blank (batch 52923160096).
+    constexpr int32 NARROW_WIDTH = 280;
+    constexpr int32 JOURNEY_WIDTH = 435;
+    constexpr int32 WIDE_WIDTH = 1600;
+    constexpr int32 HOST_HEIGHT = 600;
+    QWidget host;
+    QVBoxLayout* hostLayout = new QVBoxLayout(&host);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    hostLayout->setSpacing(0);
+    QWidget* image = new QWidget(&host);
+    hostLayout->addWidget(image, 1);
+    ViewportRenderRecoveryNotice* notice = new ViewportRenderRecoveryNotice(workspace, &host);
+    hostLayout->addWidget(notice);
+    const QLabel* messageOrNull = notice->findChild<QLabel*>(QStringLiteral("viewportRenderRecoveryMessage"));
+    const QPushButton* actionOrNull = notice->findChild<QPushButton*>(QStringLiteral("viewportRenderRecoveryPrimary"));
+    REQUIRE(messageOrNull != nullptr);
+    REQUIRE(actionOrNull != nullptr);
+    host.show();
+    for (const int32 width : {WIDE_WIDTH, NARROW_WIDTH, JOURNEY_WIDTH, WIDE_WIDTH})
+    {
+        INFO("Host width " << width);
+        host.resize(width, HOST_HEIGHT);
+        // Changing the arrangement asks the host to lay out again.
+        REQUIRE(QTest::qWaitFor([&]() {
+                    return notice->width() == width && notice->height() == notice->heightForWidth(width) &&
+                           image->height() + notice->height() == HOST_HEIGHT;
+                }) == true);
+        CHECK(notice->isVisible() == true);
+        CHECK(messageOrNull->height() >= messageOrNull->heightForWidth(messageOrNull->width()));
+        // At the journey's width the shorter arrangement depends on the platform's font.
+        if (width != JOURNEY_WIDTH)
+        {
+            const bool isUnderMessage = actionOrNull->geometry().top() > messageOrNull->geometry().bottom();
+            CHECK(isUnderMessage == (width == NARROW_WIDTH));
+        }
+    }
     if (location.contains(QStringLiteral("line")) == true)
     {
         REQUIRE(primaryOrNull->text() == QStringLiteral("Open shader"));

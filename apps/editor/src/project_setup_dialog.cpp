@@ -13,12 +13,34 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QWidget>
 
 namespace ludus::editor
 {
+QMessageBox* CreateProjectUpdateDialog(QWidget* parent, const QString& projectName, const QString& engineVersion)
+{
+    QMessageBox* dialog = new QMessageBox(QMessageBox::Question,
+                                          QStringLiteral("Update Project"),
+                                          QStringLiteral("Update %1 to project version 2?").arg(projectName),
+                                          QMessageBox::Cancel,
+                                          parent);
+    dialog->setObjectName(QStringLiteral("projectUpdateDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setTextFormat(Qt::PlainText);
+    dialog->setInformativeText(
+        QStringLiteral("To build with this Editor, update ludus.project.json for this computer and create "
+                       "ludus.lock.json for Ludus %1. Your launch settings and CMake presets stay intact.\n\n"
+                       "After updating, choose Project → Repair Project Setup to select an engine and build. "
+                       "Cancel leaves the project unchanged.")
+            .arg(engineVersion));
+    dialog->addButton(QStringLiteral("Update Project"), QMessageBox::AcceptRole);
+    dialog->setDefaultButton(QMessageBox::Cancel);
+    return dialog;
+}
+
 namespace
 {
 /// Largest `.ludus/setup.json` the setup dialog reads.

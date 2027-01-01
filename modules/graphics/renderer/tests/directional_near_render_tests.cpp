@@ -561,6 +561,75 @@ TEST_CASE("Near directional shadows preserve the doorway across camera updates",
         const uint8 blocked = sample(-1, 0, 0);
         const uint8 exposed = sample(0, 0, 0);
         CHECK(blocked < exposed);
+
+        // Light Court (#4771). One large clipped face under a 23-degree Sun. Probe the full foreground:
+        // the false shadows repeat at the map's texel pitch and can miss a single centre probe.
+        constexpr float32 HALF_EXTENT_METRES = 540;
+        constexpr float32 GROUND_Y = -0.01F;
+        const StaticArray<math::Vector3, WALL_VERTEX_COUNT> groundWorld{
+            {{-HALF_EXTENT_METRES, GROUND_Y, -HALF_EXTENT_METRES},
+             {-HALF_EXTENT_METRES, GROUND_Y, HALF_EXTENT_METRES},
+             {HALF_EXTENT_METRES, GROUND_Y, HALF_EXTENT_METRES},
+             {HALF_EXTENT_METRES, GROUND_Y, -HALF_EXTENT_METRES}}};
+        const StaticArray<math::Vector3, WALL_VERTEX_COUNT> normalsWorld{{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}}};
+        const StaticArray<uint32, WALL_INDEX_COUNT> indices{{0, 1, 2, 0, 2, 3}};
+        meshes[0].Geometry = {groundWorld.GetData(), groundWorld.GetSize(), indices.GetData(), indices.GetSize()};
+        meshes[0].Geometry.Normals = normalsWorld.GetData();
+        materials[0] = {};
+        lights[0].Direction = {0.9065203F, -0.39073113F, 0.159844F};
+        inputs.Lights = {lights.GetData(), 1};
+        renderer::ViewMapping mapping;
+        REQUIRE(renderer::ResolveViewMapping({WIDTH, HEIGHT, renderer::ScreenFit::Stretch},
+                                             {0, 0, WIDTH, HEIGHT},
+                                             WIDTH,
+                                             HEIGHT,
+                                             mapping) == Status::Ready);
+        renderer::ProjectionDescription projection;
+        projection.Kind = renderer::ProjectionKind::Perspective;
+        const math::Vector3 eyeWorld{-4.4F, 2.4F, 11.6F};
+        REQUIRE(math::TryLookAt(eyeWorld, {0.1F, 1.6F, 0.2F}, {0, 1, 0}, projection.WorldToView) ==
+                math::MathStatus::Success);
+        projection.VerticalFovRadians = math::DegreesToRadians(34.F);
+        projection.Near = 0.01F;
+        projection.Far = 1000;
+        REQUIRE(renderer::BuildViewDescription(projection, mapping, camera) == Status::Ready);
+        camera.CameraPosition = eyeWorld;
+        camera.LightingView = renderer::DeferredLightingView::ShadowCoverage;
+        camera.LightingViewSourceId = lights[0].SourceId;
+        renderer::RenderGraphReport groundReport;
+        const Status updated = graph.Update({meshes.GetData(), 1},
+                                            {items.GetData(), 1},
+                                            {&camera, 1},
+                                            ++revision,
+                                            renderer::RenderGraphCoveragePolicy::RejectIncomplete,
+                                            groundReport,
+                                            &inputs,
+                                            ++contentRevision);
+        REQUIRE(Wait(updated, [&] { return graph.Poll(); }) == Status::Ready);
+        render();
+        const renderer::RenderGraphSceneResourceReport resources = graph.GetReport().Resources;
+        REQUIRE(resources.DirectionalNearRegions == 1);
+        // At a coincident tap there is no slope-rounding margin. Exercise the synthetic reproduction's
+        // five-code depth offset even on devices that rasterize the clipped plane more accurately.
+        const renderer::DirectionalCascadeReport& near = resources.DrawableDirectionalShadows[0].Near;
+        REQUIRE(near.Draws > 0);
+        constexpr float32 DEPTH_ERROR = 5.F / 65535.F;
+        const math::Vector4 receiverWorld{0, GROUND_Y, 5, 1};
+        const float32 receiverDepth = (near.WorldToClip * receiverWorld).Z;
+        CHECK(receiverDepth - near.Bias <= receiverDepth - DEPTH_ERROR);
+        // A blocker one centimetre above the slate along the same ray must still occlude the receiver.
+        const math::Vector3 lightWorld = lights[0].Direction;
+        const math::Vector3 offsetWorld = lightWorld * (0.01F / lightWorld.Y);
+        const math::Vector4 blockerWorld =
+            receiverWorld + math::Vector4{offsetWorld.X, offsetWorld.Y, offsetWorld.Z, 0};
+        CHECK(receiverDepth - near.Bias > (near.WorldToClip * blockerWorld).Z);
+        constexpr uint32 FOREGROUND_ROWS = 8;
+        uint8 minimumVisibility = 255;
+        for (usize pixel = (HEIGHT - FOREGROUND_ROWS) * WIDTH * CHANNELS; pixel < pixels.GetSize(); pixel += CHANNELS)
+        {
+            minimumVisibility = math::Min(minimumVisibility, pixels[pixel]);
+        }
+        CHECK(minimumVisibility >= 254);
     }
     if (shouldMeasure == true)
     {

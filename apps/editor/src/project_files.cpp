@@ -1,9 +1,11 @@
 #include "internal/project_files.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QLatin1StringView>
 #include <QList>
 #include <QSet>
 #include <QStringList>
@@ -13,6 +15,11 @@ namespace ludus::editor
 {
 namespace
 {
+constexpr QLatin1StringView HISTORY{".ludus-trash"};
+constexpr QLatin1StringView FOLDER_RECORD{".folder"};
+// One UTF-8 path, including a full extended-length Windows path.
+constexpr foundation::int64 MAX_FOLDER_RECORD_BYTES = 128LL * 1024;
+
 [[nodiscard]] bool IsLeafName(const QString& name)
 {
     return name.isEmpty() == false && name.startsWith(QLatin1Char('.')) == false &&
@@ -309,17 +316,17 @@ bool ProjectFiles::moveToRecovery(const QString& root,
                                   ProjectFileResult& outResult)
 {
     const QDir project(QFileInfo(root).canonicalFilePath());
-    const QString trash = project.filePath(QStringLiteral(".ludus-trash"));
+    const QString trash = project.filePath(QString(HISTORY));
     if (IsSafePath(root, QFileInfo(trash)) == false || QDir().mkpath(trash) == false)
     {
         outResult.Error = QStringLiteral(
-            "Check project permissions and make sure .ludus-trash is a local folder without symbolic links.");
+            "Cannot remove files. Check project permissions and remove symbolic links from the recovery path.");
         return false;
     }
     QTemporaryDir staging(QDir(trash).filePath(QStringLiteral("removal-XXXXXX")));
     if (staging.isValid() == false)
     {
-        outResult.Error = QStringLiteral("Cannot create a recovery folder. Check project folder permissions.");
+        outResult.Error = QStringLiteral("Cannot remove files. Check project folder permissions.");
         return false;
     }
     const QDir recovery(staging.path());
@@ -327,8 +334,7 @@ bool ProjectFiles::moveToRecovery(const QString& root,
     {
         if (QDir().mkpath(QFileInfo(recovery.filePath(relative)).absolutePath()) == false)
         {
-            outResult.Error =
-                QStringLiteral("Cannot prepare recovery for %1. Check project folder permissions.").arg(relative);
+            outResult.Error = QStringLiteral("Cannot remove %1. Check project folder permissions.").arg(relative);
             return false;
         }
     }
@@ -336,11 +342,13 @@ bool ProjectFiles::moveToRecovery(const QString& root,
     {
         const QString& relative = relativePaths.first();
         const QString destination = recovery.filePath(relative);
-        if (QDir().rename(project.filePath(relative), destination) == false)
+        // Older removals only mirror paths. Record the folder boundary so even an empty
+        // replacement directory counts as a conflict, without walking the package on removal.
+        if (Create(recovery.path(), QString(FOLDER_RECORD), relative.toUtf8(), outResult.Error) == false ||
+            QDir().rename(project.filePath(relative), destination) == false)
         {
-            outResult.Error =
-                QStringLiteral("Cannot move %1 to recovery. Check folder permissions and refresh Project Explorer.")
-                    .arg(relative);
+            outResult.Error = QStringLiteral("Cannot remove %1. Check folder permissions and refresh Project Explorer.")
+                                  .arg(relative);
             return false;
         }
         staging.setAutoRemove(false);
@@ -353,7 +361,8 @@ bool ProjectFiles::moveToRecovery(const QString& root,
         QFile file(project.filePath(relative));
         if (file.rename(recovery.filePath(relative)) == false)
         {
-            outResult.Error = QStringLiteral("Cannot move %1 to recovery. %2").arg(relative, file.errorString());
+            outResult.Error = QStringLiteral("Cannot remove %1. %2 Check file permissions and try again.")
+                                  .arg(relative, file.errorString());
             QStringList unrestored;
             while (movedCount > 0)
             {
@@ -376,6 +385,189 @@ bool ProjectFiles::moveToRecovery(const QString& root,
     }
     staging.setAutoRemove(false);
     outResult.Path = relativePaths.size() == 1 ? recovery.filePath(relativePaths.first()) : recovery.path();
+    return true;
+}
+
+QFileInfoList ProjectFiles::GetRemovals(const QString& root, QString& outError)
+{
+    outError.clear();
+    const QDir history(QDir(QFileInfo(root).canonicalFilePath()).filePath(QString(HISTORY)));
+    if (IsSafePath(root, QFileInfo(history.path())) == false ||
+        (QFileInfo::exists(history.path()) == true && history.isReadable() == false))
+    {
+        outError = QStringLiteral("Cannot list removed files. Check project folder permissions and symbolic links.");
+        return {};
+    }
+    return history.entryInfoList({QStringLiteral("removal-*")}, QDir::Dirs | QDir::NoSymLinks, QDir::Time);
+}
+
+ProjectRemoval ProjectFiles::InspectRemoval(const QString& root, const QString& name)
+{
+    ProjectRemoval removal;
+    removal.Name = name;
+    const QDir history(QDir(QFileInfo(root).canonicalFilePath()).filePath(QString(HISTORY)));
+    const QDir recovery(history.filePath(name));
+    if (IsLeafName(name) == false || name.startsWith(QStringLiteral("removal-")) == false ||
+        IsSafePath(root, QFileInfo(recovery.path())) == false || recovery.exists() == false)
+    {
+        removal.Error = QStringLiteral("Cannot find this removal. Reopen Restore Removed Files to refresh the list.");
+        return removal;
+    }
+
+    // Traverse only the selected removal. Treat even a locally edited record as untrusted:
+    // a folder name must match a directory we actually visited.
+    QStringList pending{QString()};
+    foundation::int32 count = 0;
+    while (pending.isEmpty() == false)
+    {
+        const QString parent = pending.takeFirst();
+        const QDir directory(recovery.filePath(parent));
+        if (directory.isReadable() == false)
+        {
+            removal.Error = QStringLiteral("Cannot restore %1. Check folder permissions and try again.").arg(parent);
+            return removal;
+        }
+        QDirIterator entries(directory.path(), QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+        while (entries.hasNext() == true)
+        {
+            const QFileInfo entry(entries.next());
+            const QString relative = recovery.relativeFilePath(entry.filePath());
+            if (++count > MAX_COPY_ENTRIES || relative.count(QLatin1Char('/')) > MAX_COPY_DEPTH)
+            {
+                removal.Error = QStringLiteral("This removal is too large to list. Restore it manually from %1.")
+                                    .arg(recovery.path());
+                return removal;
+            }
+            if (entry.isSymLink() == true || (entry.isFile() == false && entry.isDir() == false))
+            {
+                removal.Error = QStringLiteral("Cannot restore %1. Check for symbolic links or special files in %2.")
+                                    .arg(relative, recovery.path());
+                return removal;
+            }
+            if (relative == FOLDER_RECORD)
+            {
+                QByteArray record;
+                if (Read(recovery.path(), entry.filePath(), MAX_FOLDER_RECORD_BYTES, record, removal.Error) == false ||
+                    record.isEmpty() == true)
+                {
+                    removal.Error =
+                        QStringLiteral("Cannot read the folder name. Check the removal in %1.").arg(recovery.path());
+                    return removal;
+                }
+                removal.WholeFolder = QString::fromUtf8(record);
+            }
+            else if (relative.startsWith(QLatin1Char('.')) == true)
+            {
+                removal.Error = QStringLiteral("Unexpected hidden path %1. Inspect %2 before restoring.")
+                                    .arg(relative, recovery.path());
+                return removal;
+            }
+            else if (entry.isDir() == true)
+            {
+                removal.Directories.append(relative);
+                pending.append(relative);
+            }
+            else
+            {
+                removal.Files.append(relative);
+            }
+        }
+    }
+    removal.Directories.sort();
+    removal.Files.sort();
+    if (removal.Files.isEmpty() == true ||
+        (removal.WholeFolder.isEmpty() == false && removal.Directories.contains(removal.WholeFolder) == false))
+    {
+        removal.Error = QStringLiteral("This removal is incomplete. Check the files in %1.").arg(recovery.path());
+    }
+    return removal;
+}
+
+bool ProjectFiles::Restore(const QString& root, const ProjectRemoval& removal, QString& outError)
+{
+    outError.clear();
+    const ProjectRemoval current = InspectRemoval(root, removal.Name);
+    if (current.Error.isEmpty() == false || current.Files != removal.Files ||
+        current.Directories != removal.Directories || current.WholeFolder != removal.WholeFolder)
+    {
+        outError = QStringLiteral("The removed files changed. Reopen Restore Removed Files and check the list.");
+        return false;
+    }
+
+    const QDir project(QFileInfo(root).canonicalFilePath());
+    const QDir recovery(QDir(project.filePath(QString(HISTORY))).filePath(current.Name));
+    // Move the first missing directory as a unit, including hidden files and empty subfolders.
+    // Existing parents can be shared by several independent file removals.
+    const QSet<QString> directories(current.Directories.cbegin(), current.Directories.cend());
+    QStringList moves;
+    QSet<QString> movingFolders;
+    QStringList existingParents;
+    for (const QString& relative : current.Directories + current.Files)
+    {
+        const QString parent = QFileInfo(relative).path();
+        const bool isFolder = directories.contains(relative);
+        if (movingFolders.contains(parent) == true)
+        {
+            if (isFolder == true)
+            {
+                movingFolders.insert(relative);
+            }
+            continue;
+        }
+        const QFileInfo destination(project.filePath(relative));
+        if (destination.isSymLink() == true || destination.exists() == true)
+        {
+            if (isFolder == true && relative != current.WholeFolder && destination.isSymLink() == false &&
+                destination.isDir() == true)
+            {
+                existingParents.prepend(relative);
+                continue;
+            }
+            outError =
+                QStringLiteral("Cannot restore %1. Rename or move the existing item, then try again.").arg(relative);
+            return false;
+        }
+        moves.append(relative);
+        if (isFolder == true)
+        {
+            movingFolders.insert(relative);
+        }
+    }
+    qsizetype moved = 0;
+    for (const QString& relative : moves)
+    {
+        if (IsSafePath(root, QFileInfo(recovery.filePath(relative))) == false ||
+            IsSafePath(root, QFileInfo(project.filePath(relative))) == false ||
+            QDir().rename(recovery.filePath(relative), project.filePath(relative)) == false)
+        {
+            outError =
+                QStringLiteral("Cannot restore %1. Check permissions and free the original path, then try again.")
+                    .arg(relative);
+            while (moved > 0)
+            {
+                const QString& previous = moves.at(--moved);
+                if (IsSafePath(root, QFileInfo(recovery.filePath(previous))) == false ||
+                    IsSafePath(root, QFileInfo(project.filePath(previous))) == false ||
+                    QDir().rename(project.filePath(previous), recovery.filePath(previous)) == false)
+                {
+                    outError += QStringLiteral("\nCheck %1 in the project. It could not be returned to %2.")
+                                    .arg(previous, recovery.path());
+                }
+            }
+            return false;
+        }
+        ++moved;
+    }
+    // Never delete recursively: an unrelated file could have appeared during the restore.
+    for (const QString& parent : existingParents)
+    {
+        recovery.rmdir(parent);
+    }
+    if (current.WholeFolder.isEmpty() == false)
+    {
+        QFile::remove(recovery.filePath(QString(FOLDER_RECORD)));
+    }
+    QDir().rmdir(recovery.path());
     return true;
 }
 } // namespace ludus::editor

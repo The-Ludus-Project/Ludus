@@ -1,5 +1,6 @@
 #define LUDUS_DEFERRED_SKIN 0
 #define LUDUS_DEFERRED_SKY_VISIBILITY_INPUT 0
+#define LUDUS_DXIL 0
 #include "renderer_atmosphere_layout.luslh"
 #include "foundation_math.luslh"
 static const uint32 ATMOSPHERE_CLIP_ROWS = 4;
@@ -678,6 +679,11 @@ uint32 GetAerialStepCount(float32 distanceKilometres, float32 zenithCosine, floa
 
 // The clear-air view segment from the camera to positionWorld: its transmittance and the radiance it scatters toward
 // the camera. Outside the shell the segment is empty (transmittance one, nothing scattered).
+// Share the clear-air integration across the surface and both cloud paths. Inlining all three copies puts the
+// wrapped SPIR-V fragment over the graph stage budget. DXC requires this vector signature to be inlined.
+#if LUDUS_DXIL == 0
+[noinline]
+#endif
 void IntegrateClearAtmosphereViewSegment(in float32x3 positionWorld,
                                          out float32x3 transmittance,
                                          out float32x3 inscattered)

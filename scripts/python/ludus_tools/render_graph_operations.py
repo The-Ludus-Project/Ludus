@@ -44,11 +44,19 @@ def validate(value, programs, build):
     declarations = value.get(FIELD, [])
     build.bounded_list(declarations, slots.MAX_SLOTS, FIELD)
     operations = {}
+    collections = {}
     for operation in declarations:
+        if isinstance(operation, dict) and operation.get('cardinality') == 'Collection':
+            record = build.collections.validate(operation, build)
+            identity = record['id']
+            build.require(identity not in operations and identity not in collections, 'Schema', identity,
+                          'choose a distinct operation id')
+            collections[identity] = record
+            continue
         build.keys(operation, ('id', 'interface', 'profiles', 'providers', *DIRECTION), FIELD, ('default',))
         build.name(operation['id'], 'operation id')
         where = f"operations.{operation['id']}"
-        build.require(operation['id'] not in operations, 'Schema', where, 'choose a distinct operation id')
+        build.require(operation['id'] not in operations and operation['id'] not in collections, 'Schema', where, 'choose a distinct operation id')
         build.name(operation['interface'], where + '.interface')
         for field, expected in DIRECTION.items():
             actual = operation[field]
@@ -102,7 +110,7 @@ def validate(value, programs, build):
         build.require(not missing, 'Capability', provider['source'],
                       f"choose a provider supporting {', '.join(missing)} or remove those package profiles")
         bindings[identity] = operation, provider
-    return bindings, operations
+    return (bindings, operations), collections
 
 
 def _preamble():

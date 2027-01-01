@@ -42,6 +42,21 @@ struct RangeBudget final
     usize MaximumDraws;
 };
 
+/// Box of the block of indices that starts at `first`.
+inline math::Aabb3
+ComputeBlockBounds(const math::Vector3* positions, const uint32* indices, usize indexCount, usize first) noexcept
+{
+    const usize end = math::Min(first + INDICES_PER_BLOCK, indexCount);
+    const math::Vector3 start = positions[indices[first]];
+    math::Aabb3 bounds{start, start};
+    for (usize i = first + 1; i < end; ++i)
+    {
+        const math::Vector3 point = positions[indices[i]];
+        bounds = math::Merge(bounds, {point, point});
+    }
+    return bounds;
+}
+
 // Called once on validated mesh upload. Optional metadata must fit the remaining
 // host budget. An empty table leaves the ordinary indexed draw intact.
 inline void BuildBlockBounds(const math::Vector3* positions,
@@ -62,16 +77,7 @@ inline void BuildBlockBounds(const math::Vector3* positions,
     }
     for (usize block = 0; block < count; ++block)
     {
-        const usize first = block * INDICES_PER_BLOCK;
-        const usize end = math::Min(first + INDICES_PER_BLOCK, indexCount);
-        const math::Vector3 start = positions[indices[first]];
-        math::Aabb3 bounds{start, start};
-        for (usize i = first + 1; i < end; ++i)
-        {
-            const math::Vector3 point = positions[indices[i]];
-            bounds = math::Merge(bounds, {point, point});
-        }
-        outBlocks[block] = bounds;
+        outBlocks[block] = ComputeBlockBounds(positions, indices, indexCount, block * INDICES_PER_BLOCK);
     }
 }
 

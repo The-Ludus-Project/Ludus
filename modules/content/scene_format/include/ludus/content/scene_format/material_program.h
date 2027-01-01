@@ -201,6 +201,8 @@ struct MaterialProgramInstruction final
     foundation::uint8 OperandB = 0;    ///< Second source register for Add, Multiply and Lerp.
     foundation::uint8 OperandC = 0;    ///< Interpolation register for Lerp.
     foundation::StaticArray<foundation::uint8, MATERIAL_PROGRAM_INSTRUCTION_PADDING> Reserved{}; ///< Zero.
+    /// Compares every field, unused slots included.
+    [[nodiscard]] constexpr bool operator==(const MaterialProgramInstruction&) const noexcept = default;
 };
 
 /// One leaf lobe of the weighted mixture; 32 bytes on the wire. Parameters an operation does not
@@ -221,6 +223,8 @@ struct MaterialProgramLobe final
     foundation::StaticArray<foundation::float32, MATERIAL_RGB_CHANNELS> K{};
     /// CosinePower exponent at zero roughness, in [0,LUDUS_PROJECT_BRDF_MAX_POWER].
     foundation::float32 Power = 0;
+    /// Compares every field, unused slots included.
+    [[nodiscard]] constexpr bool operator==(const MaterialProgramLobe&) const noexcept = default;
 };
 
 /// A complete bounded closure program, also the LUSCN version-11 program record.
@@ -237,6 +241,8 @@ struct MaterialProgram final
     foundation::StaticArray<MaterialProgramInstruction, MAX_MATERIAL_PROGRAM_INSTRUCTIONS>
         Instructions{};                                                               ///< Straight-line parameter code.
     foundation::StaticArray<MaterialProgramLobe, MAX_MATERIAL_PROGRAM_LOBES> Lobes{}; ///< Weighted leaf lobes.
+    /// Compares every field, unused slots included.
+    [[nodiscard]] constexpr bool operator==(const MaterialProgram&) const noexcept = default;
 };
 
 /// Exact serialized instruction width, derived from its field schema.

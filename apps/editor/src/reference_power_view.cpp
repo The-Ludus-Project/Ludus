@@ -4,6 +4,7 @@
 #include "internal/captured_image_view.h"
 #include "internal/preview_viewport.h"
 #include "internal/reference_capture_window.h"
+#include "internal/reference_comparison.h"
 #include "internal/viewport_reference_capture.h"
 
 #include <ludus/content/render_graph_format/capture.h>
@@ -67,7 +68,8 @@ constexpr float64 MAXIMUM_RECEIVER_DISTANCE_METRES = 2'000'000;
 constexpr float64 PERCENT_SCALE = 100;
 constexpr int32 PERCENT_DECIMALS = 3;
 constexpr int32 MAXIMUM_DISPLAY_CHANNEL = 255;
-constexpr int32 TINT_SECONDARY_DIVISOR = 3;
+/// Smallest drawn fraction, so every residual that is not zero keeps one colour level.
+constexpr float64 MINIMUM_DISPLAY_FRACTION = 1.0 / MAXIMUM_DISPLAY_CHANNEL;
 constexpr float64 RECEIVER_BORDER_FRACTION = 0.05;
 constexpr float64 FRAME_ALIGNMENT_TOLERANCE = 1e-6;
 constexpr float64 MINIMUM_BEAM_LENGTH_METRES = 1e-9;
@@ -818,10 +820,8 @@ PowerResult ComputePower(const PowerRequest& request)
         for (uint32 column = 0; column < open.Width; ++column)
         {
             const float64 residual = powers[usize{row} * open.Width + column].Candidate;
-            const int32 brightness =
-                residual == 0 ? 0 : qMax(1, qRound(MAXIMUM_DISPLAY_CHANNEL * (std::abs(residual) / fullScale)));
-            const int32 green = brightness * 2 / TINT_SECONDARY_DIVISOR;
-            output[column] = residual >= 0 ? qRgb(brightness, green, 0) : qRgb(0, green, brightness);
+            const float64 fraction = residual == 0 ? 0 : qMax(MINIMUM_DISPLAY_FRACTION, std::abs(residual) / fullScale);
+            output[column] = GetSignedDifferenceColour(residual >= 0 ? fraction : -fraction);
         }
     }
 

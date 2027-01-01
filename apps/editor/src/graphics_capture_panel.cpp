@@ -123,6 +123,11 @@ GraphicsCaptureController& GraphicsCapturePanel::GetController() noexcept
     return mController;
 }
 
+void GraphicsCapturePanel::FocusTarget()
+{
+    mTarget->setFocus(Qt::OtherFocusReason);
+}
+
 void GraphicsCapturePanel::TriggerCapture()
 {
     mOpenStatus.clear();

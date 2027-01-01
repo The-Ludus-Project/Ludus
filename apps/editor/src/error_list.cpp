@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -195,18 +196,20 @@ constexpr foundation::int32 MINIMUM_TABLE_ROWS = 2;
     return QStringLiteral("Message");
 }
 
-[[nodiscard]] EditorIcon GetSeverityIcon(ErrorListSeverity severity)
+/// A row's severity is its icon alone. Error and Message are the same circle around a small mark, which is hard to
+/// tell apart at list size, so errors and warnings also take their status colour. Messages stay quiet.
+[[nodiscard]] QIcon GetSeverityIcon(ErrorListSeverity severity)
 {
     switch (severity)
     {
         case ErrorListSeverity::Error:
-            return EditorIcon::Error;
+            return GetEditorTintedIcon(EditorIcon::Error, design::ThemeColour::StatusDanger);
         case ErrorListSeverity::Warning:
-            return EditorIcon::Warning;
+            return GetEditorTintedIcon(EditorIcon::Warning, design::ThemeColour::StatusWarning);
         case ErrorListSeverity::Message:
             break;
     }
-    return EditorIcon::Information;
+    return GetEditorIcon(EditorIcon::Information);
 }
 } // namespace
 
@@ -768,7 +771,7 @@ void ErrorList::render()
         mTable->insertRow(row);
         const QString severityName = GetSeverityName(entry.Severity);
         QTableWidgetItem* severity = new QTableWidgetItem();
-        severity->setIcon(GetEditorIcon(GetSeverityIcon(entry.Severity)));
+        severity->setIcon(GetSeverityIcon(entry.Severity));
         severity->setToolTip(severityName);
         severity->setData(Qt::AccessibleTextRole, severityName);
         severity->setData(ENTRY_ROLE, static_cast<foundation::int32>(index));

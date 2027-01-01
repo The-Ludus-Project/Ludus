@@ -26,6 +26,8 @@ public:
     [[nodiscard]] GraphicsCaptureController& GetController() noexcept;
     /// Capture the selected target, as the Capture GPU Frame command does.
     void TriggerCapture();
+    /// Hand off from a historical recording to the live target chooser without starting a capture.
+    void FocusTarget();
     /// Open the last completed capture in its viewer; false, with the status set, when none opens.
     [[nodiscard]] bool OpenLastCapture();
 

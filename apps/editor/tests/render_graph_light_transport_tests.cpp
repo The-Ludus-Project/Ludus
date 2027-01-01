@@ -20,6 +20,18 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "design_tokens.h"
+
+#include <QFormLayout>
+#include <QImage>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTest>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
 using namespace ludus::editor;
 using namespace ludus::foundation;
 namespace
@@ -453,4 +465,188 @@ TEST_CASE("Tree refreshes announce the complete configuration list", "[editor][r
     INFO(incomplete.join(QStringLiteral(" ")).toStdString());
     CHECK(incomplete.isEmpty() == true);
     CHECK(workspace.GetConfigurations() == expected);
+}
+
+TEST_CASE("Graph properties headers keep their position and chevron side when expanded",
+          "[editor][render-graph][graph-properties][usability]")
+{
+    constexpr int32 PROPERTIES_WIDTH = 460;
+    constexpr int32 PROPERTIES_HEIGHT = 760;
+    constexpr int32 NARROW_PROPERTIES_WIDTH = 280;
+
+    QTemporaryDir project;
+    const QString package = MakeTransportPackage(project);
+    WriteGraph(QDir(package).filePath(QStringLiteral("main.lushader.json")),
+               R"json({"version":1,"id":"Build","profiles":["metal"],"settings":[
+      {"id":"EXPOSURE","label":"Exposure","type":"Float32","minimum":0,"maximum":100,"value":1},
+      {"id":"SHADOWS","label":"Shadows","type":"Bool","value":true}],"programs":[],"schemas":[]})json");
+
+    RendererWorkspace workspace({});
+    QWidget properties;
+    QVBoxLayout* layout = new QVBoxLayout(&properties);
+    layout->setContentsMargins(0, 0, 0, 0);
+    QScrollArea* inspectorOrNull = qobject_cast<QScrollArea*>(workspace.TakeInspectorPanel(&properties));
+    REQUIRE(inspectorOrNull != nullptr);
+    layout->addWidget(inspectorOrNull);
+    inspectorOrNull->show();
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT)) == true);
+    workspace.SetLivePreview(false);
+    REQUIRE(workspace.SelectNode(ROOT, DEFAULT, {}) == true);
+    properties.resize(PROPERTIES_WIDTH, PROPERTIES_HEIGHT);
+    properties.show();
+    properties.activateWindow();
+    const auto settle = []() {
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+    };
+    settle();
+
+    QToolButton* settingsOrNull = properties.findChild<QToolButton*>(QStringLiteral("renderGraphToggleSettings"));
+    QToolButton* modesOrNull = properties.findChild<QToolButton*>(QStringLiteral("renderGraphToggleRenderModes"));
+    QWidget* settingsContentOrNull = properties.findChild<QWidget*>(QStringLiteral("renderGraphSettingsEditor"));
+    QWidget* modesContentOrNull = properties.findChild<QWidget*>(QStringLiteral("renderGraphLightTransportEditor"));
+    REQUIRE(settingsOrNull != nullptr);
+    REQUIRE(modesOrNull != nullptr);
+    REQUIRE(settingsContentOrNull != nullptr);
+    REQUIRE(modesContentOrNull != nullptr);
+    QWidget* panel = inspectorOrNull->widget();
+    REQUIRE(panel != nullptr);
+    settingsOrNull->setChecked(false);
+    modesOrNull->setChecked(false);
+    settle();
+
+    // The chevron is the first ink drawn from the left. Everything further right up to the title area is separated
+    // from a full header's centre, so compare the rendered columns on either side.
+    const auto checkChevron = [](QToolButton& inoutHeader, bool isExpanded) {
+        CHECK(inoutHeader.arrowType() == (isExpanded == true ? Qt::DownArrow : Qt::RightArrow));
+    };
+
+    struct SectionCase final
+    {
+        QToolButton* Header;
+        QWidget* Content;
+    };
+    for (const SectionCase entry : {SectionCase{ .Header = settingsOrNull, .Content = settingsContentOrNull },
+                                    SectionCase{ .Header = modesOrNull, .Content = modesContentOrNull }})
+    {
+        QToolButton& header = *entry.Header;
+        INFO(header.text().toStdString());
+        settle();
+        const QRect collapsed(header.mapTo(panel, QPoint()), header.size());
+        const QMargins margins = panel->layout()->contentsMargins();
+        CHECK(collapsed.x() == margins.left());
+        CHECK(collapsed.width() == panel->width() - margins.left() - margins.right());
+        checkChevron(header, false);
+
+        // Render the chevron region and the corresponding region at the far right before and after expanding.
+        const QImage before = RenderWidgetAtLogicalSize(header);
+        const QColor background = before.pixelColor(before.width() - 2, before.height() / 2);
+        const auto countInk = [&](const QImage& image, const QRect& region) {
+            int32 count = 0;
+            for (int32 y = 0; y < image.height(); ++y)
+            {
+                for (int32 x = std::max(0, region.x()); x < std::min(image.width(), region.x() + region.width()); ++x)
+                {
+                    if (image.pixelColor(x, y) != background)
+                    {
+                        ++count;
+                    }
+                }
+            }
+            return count;
+        };
+        const int32 chevronWidth = design::SPACING_LARGE + design::SPACING_EXTRA_SMALL;
+        const int32 titleEnd = chevronWidth + design::SPACING_EXTRA_SMALL +
+                               header.fontMetrics().horizontalAdvance(header.text()) + design::SPACING_SMALL;
+        CHECK(countInk(before, QRect(0, 0, chevronWidth, before.height())) > 0);
+        CHECK(countInk(before, QRect(titleEnd, 0, before.width() - titleEnd, before.height())) == 0);
+
+        header.setFocus(Qt::TabFocusReason);
+        QTest::keyClick(&header, Qt::Key_Space);
+        settle();
+        CHECK(header.isChecked() == true);
+        CHECK(entry.Content->isVisible() == true);
+        const QRect expanded(header.mapTo(panel, QPoint()), header.size());
+        CHECK(expanded == collapsed);
+        checkChevron(header, true);
+        header.clearFocus();
+        settle();
+
+        const QImage after = RenderWidgetAtLogicalSize(header);
+        CHECK(countInk(after, QRect(0, 0, chevronWidth, after.height())) > 0);
+        CHECK(countInk(after, QRect(titleEnd, 0, after.width() - titleEnd, after.height())) == 0);
+        const QRect chevronArea(0, 0, chevronWidth, before.height());
+        CHECK(before.copy(chevronArea) != after.copy(chevronArea));
+        const QRect titleArea(chevronWidth, 0, before.width() - chevronWidth, before.height());
+        // The title begins at the same place whether the chevron points right or down.
+        const auto findFirstInk = [&](const QImage& image) {
+            for (int32 x = titleArea.left(); x < image.width(); ++x)
+            {
+                for (int32 y = 0; y < image.height(); ++y)
+                {
+                    if (image.pixelColor(x, y) != background)
+                    {
+                        return x;
+                    }
+                }
+            }
+            return -1;
+        };
+        CHECK(findFirstInk(before) == findFirstInk(after));
+
+        properties.activateWindow();
+        header.setFocus(Qt::TabFocusReason);
+        settle();
+        REQUIRE(header.hasFocus() == true);
+        const QImage focused = RenderWidgetAtLogicalSize(header);
+        CHECK(focused != after);
+        CHECK(QRect(header.mapTo(panel, QPoint()), header.size()) == collapsed);
+        const QRect focusedChevron(0, 0, chevronWidth, header.height() - design::SPACING_EXTRA_SMALL);
+        CHECK(focused.copy(focusedChevron) == after.copy(focusedChevron));
+    }
+
+    // Both sections are expanded now and share one form grid.
+    QComboBox* rgbOrNull = properties.findChild<QComboBox*>(QStringLiteral("renderGraphRgbMode"));
+    QComboBox* waveOrNull = properties.findChild<QComboBox*>(QStringLiteral("renderGraphWaveMode"));
+    QWidget* exposureOrNull = properties.findChild<QWidget*>(QStringLiteral("renderGraphSetting_EXPOSURE"));
+    QLabel* helpOrNull = properties.findChild<QLabel*>(QStringLiteral("renderGraphLightTransportMessage"));
+    QLabel* summaryOrNull = properties.findChild<QLabel*>(QStringLiteral("renderGraphSummary"));
+    QWidget* separatorOrNull = properties.findChild<QWidget*>(QStringLiteral("renderGraphSummarySeparator"));
+    REQUIRE(rgbOrNull != nullptr);
+    REQUIRE(waveOrNull != nullptr);
+    REQUIRE(exposureOrNull != nullptr);
+    REQUIRE(helpOrNull != nullptr);
+    REQUIRE(summaryOrNull != nullptr);
+    REQUIRE(separatorOrNull != nullptr);
+    const auto getX = [panel](const QWidget& widget) { return widget.mapTo(panel, QPoint()).x(); };
+    const auto getY = [panel](const QWidget& widget) { return widget.mapTo(panel, QPoint()).y(); };
+    CHECK(getX(*rgbOrNull) == getX(*waveOrNull));
+    CHECK(getX(*rgbOrNull) == getX(*exposureOrNull));
+    CHECK(rgbOrNull->width() == waveOrNull->width());
+    CHECK(getX(*helpOrNull) == getX(*rgbOrNull));
+    CHECK(getY(*helpOrNull) >= getY(*waveOrNull) + waveOrNull->height());
+    CHECK(separatorOrNull->isVisible() == true);
+    CHECK(getY(*separatorOrNull) >= getY(*modesContentOrNull) + modesContentOrNull->height());
+    CHECK(getY(*summaryOrNull) >= getY(*separatorOrNull) + separatorOrNull->height());
+
+    properties.resize(NARROW_PROPERTIES_WIDTH, PROPERTIES_HEIGHT);
+    settle();
+    INFO("panel " << panel->width() << ", viewport " << inspectorOrNull->viewport()->width() << ", minimum "
+                  << panel->minimumSizeHint().width() << "/" << panel->minimumWidth() << ", vertical scrollbar "
+                  << inspectorOrNull->verticalScrollBar()->isVisible());
+    CHECK(inspectorOrNull->horizontalScrollBar()->maximum() == 0);
+    CHECK(settingsOrNull->width() == modesOrNull->width());
+    CHECK(getX(*settingsOrNull) == panel->layout()->contentsMargins().left());
+
+    // Clicking the far end of the full-width header collapses the section as well.
+    QTest::mouseClick(modesOrNull,
+                      Qt::LeftButton,
+                      Qt::NoModifier,
+                      QPoint(modesOrNull->width() - design::SPACING_SMALL, modesOrNull->height() / 2));
+    settle();
+    CHECK(modesOrNull->isChecked() == false);
+    CHECK(modesContentOrNull->isVisible() == false);
+    CHECK(modesOrNull->arrowType() == Qt::RightArrow);
 }

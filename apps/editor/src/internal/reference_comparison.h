@@ -12,6 +12,7 @@
 
 #include <QImage>
 #include <QJsonObject>
+#include <QRgb>
 #include <QString>
 
 namespace ludus::editor
@@ -20,6 +21,14 @@ namespace ludus::editor
 inline constexpr foundation::float64 REFERENCE_VISIBLE_DISPLAY_ERROR = 0.05;
 /// Signed display-luminance difference drawn at full colour in the difference image.
 inline constexpr foundation::float32 REFERENCE_DIFFERENCE_FULL_SCALE = 0.25F;
+
+/// Colour of a signed difference on black: orange above zero, blue below it, black at zero.
+/// The two end colours have the same CIELAB lightness, so an equal loss and gain look equally strong. Pure red and
+/// pure blue do not: blue is far darker. Thanks to Rune Madsen, "Perceptually uniform color spaces", Programming
+/// Design Systems, whose warning about data scales prompted this:
+/// https://programmingdesignsystems.com/color/perceptually-uniform-color-spaces/index.html
+/// @param fraction Difference as a fraction of full scale; values beyond -1 and 1 saturate.
+[[nodiscard]] QRgb GetSignedDifferenceColour(foundation::float64 fraction) noexcept;
 /// Denominator offset of the relative mean squared error, in linear radiance units; keeps dark
 /// reference pixels from dominating, following the convention of Rousselle et al.
 inline constexpr foundation::float64 REFERENCE_RELATIVE_ERROR_EPSILON = 0.01;
@@ -147,7 +156,7 @@ BeginGraphComparison(const graphics::renderer::ReferenceCaptureInfo& information
 /// @param raster Read-back raster output; RGBA8 compares in display space, RGBA16F in linear space.
 /// @param display Display transform of the raster output (ComputeReferenceDisplayTransform). The reference, and a
 /// linear raster for the visible-difference test and the difference image, are display-encoded with it.
-/// @param outDifference Receives a signed display-luminance difference image: red where the raster
+/// @param outDifference Receives a signed display-luminance difference image: orange where the raster
 /// is brighter, blue where it is darker, black where they agree and grey where no reference sample
 /// exists, saturating at REFERENCE_DIFFERENCE_FULL_SCALE.
 /// @return False with outError (outputs unchanged) for mismatched extents, an invalid or depth

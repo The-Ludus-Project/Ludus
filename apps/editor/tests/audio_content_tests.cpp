@@ -128,16 +128,19 @@ TEST_CASE("Audio editor saves drafts, reopens canonical data and preserves exter
     REQUIRE(content::ReadFile(root.constData(), "hit.json", 100, current) == content::Status::Ok);
     REQUIRE(current.String() == "{}");
 }
-TEST_CASE("Audio import runs away from GUI, preserves ID on reimport and quiesces on close",
+TEST_CASE("Audio import runs off the GUI thread and retains the last valid artifact after a malformed WAV",
           "[editor][audio][concurrency]")
 {
-    QTemporaryDir directory, exported;
+    constexpr int32 IMPORT_WAIT_MILLISECONDS = 5000;
+    QTemporaryDir directory;
+    QTemporaryDir exported;
     REQUIRE(directory.isValid());
     REQUIRE(exported.isValid());
     const auto wav = audio::test::MakeSineWav(44100, 1, 44100);
     const auto exportRoot = exported.path().toUtf8();
     REQUIRE(content::SaveFile(exportRoot.constData(), "export.wav", wav, nullptr) == content::Status::Ok);
     std::atomic<uint32> imported{0};
+    std::atomic<bool> hasDecodeError{false};
     std::atomic<bool> importedOnGui{false};
     ludus::editor::AudioPreview preview;
     const auto* guiThread = QThread::currentThread();
@@ -161,18 +164,12 @@ TEST_CASE("Audio import runs away from GUI, preserves ID on reimport and quiesce
         .Id = QStringLiteral("source/hit"),
     };
     preview.Import(source);
-    for (int i = 0; i < 500 && imported.load(std::memory_order_acquire) == 0; ++i)
-    {
-        QTest::qWait(10);
-    }
-    REQUIRE(imported.load(std::memory_order_acquire) == 1);
+    REQUIRE(QTest::qWaitFor([&imported] { return imported.load(std::memory_order_acquire) == 1; },
+                            IMPORT_WAIT_MILLISECONDS));
     REQUIRE_FALSE(importedOnGui.load(std::memory_order_relaxed));
     preview.Import(source);
-    for (int i = 0; i < 500 && imported.load(std::memory_order_acquire) < 2; ++i)
-    {
-        QTest::qWait(10);
-    }
-    REQUIRE(imported.load(std::memory_order_acquire) == 2);
+    REQUIRE(QTest::qWaitFor([&imported] { return imported.load(std::memory_order_acquire) == 2; },
+                            IMPORT_WAIT_MILLISECONDS));
     REQUIRE_FALSE(importedOnGui.load(std::memory_order_relaxed));
     const auto root = directory.path().toUtf8();
     content::Bytes bytes;
@@ -182,14 +179,39 @@ TEST_CASE("Audio import runs away from GUI, preserves ID on reimport and quiesce
             content::Status::Ok);
     REQUIRE(catalog.Read(bytes.String(), diagnostic) == content::Status::Ok);
     REQUIRE(catalog.Entries().size() == 1);
-    REQUIRE(catalog.Find("source/hit") != nullptr);
+    const content::Resource* resourceOrNull = catalog.Find("source/hit");
+    REQUIRE(resourceOrNull != nullptr);
+    const content::Digest catalogDigest = content::Hash(bytes.Data());
+
+    // Exercise the same worker with the WAV that used to keep it from returning (#4628).
+    const content::Digest sourceDigest = content::Hash(wav);
+    REQUIRE(
+        content::SaveFile(exportRoot.constData(), "export.wav", audio::test::FORGED_FORMAT_SIZE_WAV, &sourceDigest) ==
+        content::Status::Ok);
+    QObject::connect(
+        &preview,
+        &ludus::editor::AudioPreview::Message,
+        &preview,
+        [&hasDecodeError](const QString& message) {
+            if (message == QStringLiteral("Source decoding failed; the last valid artifact is retained."))
+            {
+                hasDecodeError.store(true, std::memory_order_release);
+            }
+        },
+        Qt::DirectConnection);
+    preview.Import(source);
+    REQUIRE(QTest::qWaitFor([&hasDecodeError] { return hasDecodeError.load(std::memory_order_acquire); },
+                            IMPORT_WAIT_MILLISECONDS));
     preview.Stop();
     preview.Shutdown();
-    for (int i = 0; i < 500 && preview.Finished() == false; ++i)
-    {
-        QTest::qWait(10);
-    }
-    REQUIRE(preview.Finished());
+    REQUIRE(QTest::qWaitFor([&preview] { return preview.Finished(); }, CLOSE_WAIT_MILLISECONDS));
+    CHECK(imported.load(std::memory_order_acquire) == 2);
+    REQUIRE(content::ReadFile(root.constData(), "catalog.json", content::MAX_DOCUMENT_BYTES, bytes) ==
+            content::Status::Ok);
+    CHECK(content::Hash(bytes.Data()) == catalogDigest);
+    REQUIRE(content::ReadFile(root.constData(), resourceOrNull->Path.View(), wav.GetSize(), bytes) ==
+            content::Status::Ok);
+    CHECK(content::Hash(bytes.Data()) == sourceDigest);
 }
 
 TEST_CASE("Cancelling close preserves the audio draft and does not save workspace preferences",

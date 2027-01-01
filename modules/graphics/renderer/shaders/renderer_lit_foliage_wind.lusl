@@ -1,0 +1,6 @@
+// The wind-deformed lit material recipes (renderer_lit_foliage_wind, renderer_clustered_authored_foliage_wind
+// and their shadow and depth variants): renderer_lit.luslh's entry points with vertex-stage foliage wind.
+#define LUDUS_RASTER_CLEAR_COAT_TRIAL 0
+#define LUDUS_SKINNED 0
+#define LUDUS_FOLIAGE_WIND 1
+#include "renderer_lit.luslh"

@@ -10,6 +10,8 @@
 #include <ludus/graphics/renderer/render_graph.hpp>
 
 #include <QByteArray>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -71,6 +73,8 @@ struct RenderGraphTargetCatalogue final
     bool HasNames = false;
     /// True only when the sidecar also binds the exact runtime bytes, distinguishing configurations.
     bool HasExactRuntimeNames = false;
+    /// Immutable profiling metadata admitted with the submitted package. Never reread the live sidecar during export.
+    QJsonObject TimingPlan;
     /// Why the names sidecar was not used; empty when HasNames or when none was found.
     QString NamesProblem;
     /// Logical float32 values each drawn item of this generation supplies; zero when its techniques read none.
@@ -95,6 +99,9 @@ struct RenderGraphTargetCatalogue final
                                            const WorldCoverage& coverage,
                                            QVector<foundation::float32>& outValues,
                                            QStringList& outMissing);
+
+/// One-based cooked scope identities joined by the RHI in this submission, never inferred from a sample count.
+[[nodiscard]] QJsonArray GetMergedGpuScopes(const graphics::renderer::RenderGraphExecutionReport& report);
 
 /// Path of the names sidecar the cooker writes beside a runtime package.
 [[nodiscard]] QString GetTargetNamesPath(const QString& runtimePackagePath);

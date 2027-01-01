@@ -1321,6 +1321,7 @@ struct RenderGraph::State final
     }
     /// Recording path of later frames (SetExecution) and the latest ordered-graph lowering.
     RenderGraphExecution Execution = RenderGraphExecution::Direct;
+    bool ShouldPruneEmptyPasses = true;
     RenderGraphExecutionReport ExecutionReport = MakeExecutionReport(RenderGraphExecution::Direct);
     /// Failure summary read-back of PollRayFailures, in flight while HasFailureReadback.
     rhi::ReadbackTicket FailureReadback{};
@@ -1493,7 +1494,8 @@ struct RenderGraph::State final
         ExternalInputSet ExternalInputs{};
         StaticArray<internal::RenderGraphRayPass, format::MAX_PASSES> RayPasses{};
         StaticArray<internal::RenderGraphUpscalePass, format::MAX_PASSES> UpscalePasses{};
-        StaticArray<core::UniquePtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
+        /// Shared with the scene that this one replaces while their extents and materials stay the same.
+        StaticArray<SharedPtr<internal::RenderGraphDeferredTargets>, format::MAX_PASSES> DeferredTargets{};
         rhi::OrderedGraph RayGraph{};
         bool IsRayGraphPrepared = false;
         /// OrderedGraph or MergedOrderedGraph lowering of the next frame; rebuilt between frames.
@@ -1501,8 +1503,8 @@ struct RenderGraph::State final
         bool IsRasterGraphPrepared = false;
         StaticArray<ViewDescription, format::MAX_CAMERAS> Cameras{};
         PassInputs Inputs{};
-        StaticArray<StaticArray<SceneItem, format::MAX_ITEMS>, format::MAX_PASSES> Items{};
-        StaticArray<usize, format::MAX_PASSES> Counts{};
+        /// Draws of each raster pass; a forward generation holds its own.
+        StaticArray<Array<SceneItem>, format::MAX_PASSES> Items{};
         StaticArray<bool, format::MAX_PASSES> HasSnapshots{};
         StaticArray<bool, format::MAX_PASSES> HasViews{};
         usize MeshCount = 0;
@@ -1512,6 +1514,8 @@ struct RenderGraph::State final
         internal::SceneMemberTablePtr Members;
         /// What the latest encoded frame of this scene did with each pass.
         StaticArray<ScenePassActivity, format::MAX_PASSES> Activities{};
+        StaticArray<ScenePassDecision, format::MAX_PASSES> Decisions{};
+        StaticArray<ScenePassDecision, format::MAX_PASSES> RecordedDecisions{};
         RenderGraphSceneRevisions Revisions{};
         /// Atmosphere of the ray camera the World-feature tables were resolved from (internal::AreRayAtmospheresEqual).
         AtmosphereDescription RayAtmosphere{};
@@ -1949,6 +1953,32 @@ struct RenderGraph::State final
         }
         return size;
     }
+    /// Let a replacement of the current scene draw into the same G-buffers, as a camera update does. Frames draw
+    /// them in submission order, so a frame in flight keeps its contents.
+    void ShareDeferredTargets(Scene& inoutScene) noexcept
+    {
+        const StaticArray<format::Resource, format::MAX_RESOURCES>& preparingResources =
+            Resizing.Get() != nullptr ? Resizing->Resources : Resources;
+        const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =
+            Resizing.Get() != nullptr ? Resizing->Textures : Textures;
+        for (usize i = 0; i < Header.PassCount; ++i)
+        {
+            const SharedPtr<internal::RenderGraphDeferredTargets>& targets = Current->DeferredTargets[i];
+            if (targets.Get() == nullptr)
+            {
+                continue;
+            }
+            const uint32 backing = preparingResources[Passes[i].Depth].Backing;
+            if (targets->CanServe(textures[backing],
+                                  preparingResources[backing].Width,
+                                  preparingResources[backing].Height) == true)
+            {
+                inoutScene.DeferredTargets[i] = targets;
+                inoutScene.DeferredAttachmentBytes = Current->DeferredAttachmentBytes;
+                ++Allocation.ReusedDeferredTargets;
+            }
+        }
+    }
     Status PollScene(Scene& inoutScene) noexcept
     {
         if (Resizing.Get() != nullptr)
@@ -2139,10 +2169,9 @@ struct RenderGraph::State final
             }
             if (inoutScene.HasSnapshots[i] == false)
             {
-                const BorrowedView<const SceneItem> items =
-                    inoutScene.ForwardGeneration.Get() != nullptr
-                        ? inoutScene.ForwardGeneration->GetItems()
-                        : BorrowedView<const SceneItem>{inoutScene.Items[i].GetData(), inoutScene.Counts[i]};
+                const BorrowedView<const SceneItem> items = inoutScene.ForwardGeneration.Get() != nullptr
+                                                                ? inoutScene.ForwardGeneration->GetItems()
+                                                                : inoutScene.Items[i].AsView();
                 const Status created =
                     context.CreateSnapshot(items.GetDataOrNull(), items.GetSize(), inoutScene.Snapshots[i]);
                 if (IsAccepted(created) == false)
@@ -2234,14 +2263,11 @@ struct RenderGraph::State final
                 }
                 if (inoutScene.DeferredTargets[i].Get() == nullptr)
                 {
-                    internal::RenderGraphDeferredTargets* allocationOrNull =
-                        new (std::nothrow) internal::RenderGraphDeferredTargets;
-                    if (allocationOrNull == nullptr)
+                    if (TryMakeShared(GetSystemAllocationDomain(), inoutScene.DeferredTargets[i]) !=
+                        OwnershipStatus::Ok)
                     {
                         return Status::OutOfMemory;
                     }
-                    inoutScene.DeferredTargets[i] =
-                        core::UniquePtr<internal::RenderGraphDeferredTargets>{allocationOrNull};
                     const uint32 backing = preparingResources[Passes[i].Depth].Backing;
                     const StaticArray<rhi::TextureHandle, format::MAX_RESOURCES>& textures =
                         Resizing.Get() != nullptr ? Resizing->Textures : Textures;
@@ -2308,6 +2334,8 @@ struct RenderGraph::State final
         for (usize pass = 0; pass < Header.PassCount && RecordingStatus == Status::Ready; ++pass)
         {
             const format::Pass& operation = Passes[pass];
+            Current->RecordedDecisions[pass] =
+                ShouldPruneEmptyPasses == true ? Current->Decisions[pass] : ScenePassDecision::Disabled;
             if (CanSkipEmptyPass(pass) == true)
             {
                 // An unchanged image is this pass's complete output, so the frame still counts as drawn.
@@ -2422,15 +2450,37 @@ struct RenderGraph::State final
         }
         return {LatestMembers.Get(), {AdmittedCameras.GetData(), Header.CameraCount}, LatestRevision};
     }
-    /// Whether the drawing scene gives a raster pass nothing to draw and the pass would leave its attachments
-    /// unchanged. Lit profiles compose more than draws, and visibility producers belong to the ray sequence.
+    /// Decide once for a complete extraction. Camera changes never alter a role's membership.
+    void ClassifyPasses(Scene& inoutScene) const noexcept
+    {
+        for (usize pass = 0; pass < Header.PassCount; ++pass)
+        {
+            ScenePassDecision& decision = inoutScene.Decisions[pass];
+            const format::Pass& operation = Passes[pass];
+            if (HasForwardProfile() == true || Programs.HasClusteredDeferred == true ||
+                Programs.HasClusteredForward == true || Model.Get() != nullptr ||
+                format::IsImageTechnique(operation.Program) == true ||
+                operation.Program == format::Technique::RayTracing || IsVisibilityProducer(pass) == true)
+            {
+                decision = ScenePassDecision::ObservableEffect;
+            }
+            else if (inoutScene.Items[pass].IsEmpty() == false)
+            {
+                decision = ScenePassDecision::Participating;
+            }
+            else
+            {
+                decision = inoutScene.Members.Get() == nullptr
+                               ? ScenePassDecision::Unproved
+                               : internal::ClassifyEmptyPass(RoleRules, *inoutScene.Members, pass, operation);
+            }
+        }
+    }
     [[nodiscard]] bool CanSkipEmptyPass(usize pass) const noexcept
     {
-        const format::Pass& operation = Passes[pass];
-        return Execution == RenderGraphExecution::Direct && HasForwardProfile() == false &&
-               format::IsImageTechnique(operation.Program) == false &&
-               operation.Program != format::Technique::RayTracing && Current->Counts[pass] == 0 &&
-               internal::IsDeadWithoutDraws(operation) == true && IsVisibilityProducer(pass) == false;
+        const ScenePassDecision decision = Current->Decisions[pass];
+        return ShouldPruneEmptyPasses == true &&
+               (decision == ScenePassDecision::Empty || decision == ScenePassDecision::Excluded);
     }
     /// Whether a raster pass produces the visibility pair of the ray pass after it or after the next producer.
     [[nodiscard]] bool IsVisibilityProducer(usize pass) const noexcept
@@ -2538,10 +2588,17 @@ struct RenderGraph::State final
         }
         StaticArray<internal::OrderedViewDraws, format::MAX_PASSES> views{};
         StaticArray<internal::OrderedPass, format::MAX_PASSES> passes{};
+        usize retainedCount = 0;
         for (usize pass = 0; pass < Header.PassCount; ++pass)
         {
             const format::Pass& operation = Passes[pass];
-            internal::OrderedPass& lowered = passes[pass];
+            // Filter before measuring reads, lifetimes, resources and merge boundaries. Keep original cooked
+            // ordinals for diagnostics. The first writer of each backing clears or upscales, so it always survives.
+            if (CanSkipEmptyPass(pass) == true)
+            {
+                continue;
+            }
+            internal::OrderedPass& lowered = passes[retainedCount++];
             lowered.Cooked = static_cast<uint32>(pass);
             lowered.Name = PassScopes[pass].Name.GetData();
             lowered.Backing = Resources[operation.Color].Backing;
@@ -2572,7 +2629,7 @@ struct RenderGraph::State final
         }
         internal::OrderedLoweringInputs inputs;
         inputs.Device = Device;
-        inputs.Passes = {passes.GetData(), Header.PassCount};
+        inputs.Passes = {passes.GetData(), retainedCount};
         inputs.Resources = {Resources.GetData(), Header.ResourceCount};
         inputs.Plan = {Passes.GetData(), Header.PassCount};
         inputs.Textures = {Textures.GetData(), Header.ResourceCount};
@@ -2982,6 +3039,20 @@ Status RenderGraph::SetExecution(RenderGraphExecution execution) noexcept
     state.Execution = execution;
     return Status::Ready;
 }
+Status RenderGraph::SetEmptyPassPruning(bool shouldPrune) noexcept
+{
+    if (mState.Get() == nullptr || mState->IsReady == false || mState->Recording.IsOpen() == true ||
+        mState->HasExternalRecording == true)
+    {
+        return Status::InvalidState;
+    }
+    if (mState->ShouldPruneEmptyPasses != shouldPrune)
+    {
+        mState->DiscardRasterGraph();
+        mState->ShouldPruneEmptyPasses = shouldPrune;
+    }
+    return Status::Ready;
+}
 RenderGraphExecutionReport RenderGraph::GetExecutionReport() const noexcept
 {
     return mState.Get() == nullptr ? MakeExecutionReport(RenderGraphExecution::Direct) : mState->ExecutionReport;
@@ -3306,9 +3377,10 @@ Status RenderGraph::Initialize(rhi::DeviceHandle device,
             return Status::InvalidDescription;
         }
     }
-    // The probe and surface-chart G-buffer fragments are optional and accompany only the deferred profile.
+    // Specialized G-buffer and Atmosphere fragments accompany only the deferred profile.
     if ((HasShaderArtifact(programs.DeferredProbeGBufferFragment) == true ||
-         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true) &&
+         HasShaderArtifact(programs.DeferredSurfaceChartGBufferFragment) == true ||
+         HasShaderArtifact(programs.DeferredAtmosphereLightingFragment) == true) &&
         programs.HasClusteredDeferred == false)
     {
         return Status::InvalidDescription;
@@ -4362,10 +4434,13 @@ Status RenderGraph::pollPreparation() noexcept
     {
         if (state.HasDeferredProgram == false)
         {
-            const Status status = state.DeferredProgram.Initialize(state.Device,
-                                                                   state.Programs.DeferredLightingVertex,
-                                                                   state.Programs.DeferredLightingFragment,
-                                                                   state.Programs.DeferredDepthCopyFragment);
+            const rhi::RasterShaderDescription& surface = state.Programs.DeferredAtmosphereLightingFragment;
+            const Status status =
+                state.DeferredProgram.Initialize(state.Device,
+                                                 state.Programs.DeferredLightingVertex,
+                                                 state.Programs.DeferredLightingFragment,
+                                                 state.Programs.DeferredDepthCopyFragment,
+                                                 HasShaderArtifact(surface) == true ? &surface : nullptr);
             if (IsAccepted(status) == false)
             {
                 return status;
@@ -5126,6 +5201,13 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         candidate->Cameras[camera] = cameras[camera];
         candidate->Cameras[camera].OverlayToClip = cameras[camera].WorldToClip;
     }
+    // Other materials or draws may need fewer attachments than the current G-buffers keep.
+    if (hasRevisions == true && state.Current.Get() != nullptr &&
+        state.Current->Revisions.Materials == revisions.Materials &&
+        state.Current->Revisions.Instances == revisions.Instances)
+    {
+        state.ShareDeferredTargets(*candidate);
+    }
     const auto drawsItem = [&state](const RenderGraphItem& item, const RenderGraphMesh& mesh) noexcept {
         bool isDrawn = false;
         for (usize pass = 0; pass < state.Header.PassCount; ++pass)
@@ -5182,8 +5264,7 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
         source.SourceGeneration = sceneRevision;
         // Unchanged caster inputs allow a replacement to retain submitted visibility. The resource owner
         // separately checks normalized light values that participate in shadow allocation.
-        const internal::ForwardSceneGeneration* matchingCastersOrNull = nullptr;
-        bool canReuseGeometry = false;
+        internal::ForwardSceneReuse reuse;
         if (hasRevisions == true && state.Current.Get() != nullptr && state.Current->CoveragePolicy == policy)
         {
             if (state.Current->Revisions.Geometry != revisions.Geometry)
@@ -5194,18 +5275,23 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
             }
             RenderGraphSceneRevisions previous = state.Current->Revisions;
             previous.Lights = revisions.Lights;
-            canReuseGeometry = previous == revisions;
+            reuse.CanReuseGeometry = previous == revisions;
             previous.Environment = revisions.Environment;
             if (previous == revisions)
             {
-                matchingCastersOrNull = state.Current->ForwardGeneration.Get();
+                reuse.MatchingCastersOrNull = state.Current->ForwardGeneration.Get();
+            }
+            if (state.Current->Revisions != RenderGraphSceneRevisions{})
+            {
+                reuse.PreviousOrNull = state.Current->ForwardGeneration.Get();
+                reuse.CanReuseEnvironment = state.Current->Revisions.Environment == revisions.Environment;
             }
         }
         const Status prepared = state.ForwardResources.Prepare(source,
+                                                               state.LatestMembers->MeshBounds.AsView(),
                                                                candidate->ForwardGeneration,
                                                                footprint,
-                                                               matchingCastersOrNull,
-                                                               canReuseGeometry);
+                                                               reuse);
         if (IsAccepted(prepared) == false)
         {
             return prepared;
@@ -5404,9 +5490,13 @@ Status RenderGraph::updateScene(BorrowedView<const RenderGraphMesh> meshes,
                 // OverlayToClip is the extracted camera matrix in this graph
                 // profile, so world-space diagnostic geometry follows navigation.
             }
-            candidate->Items[pass][candidate->Counts[pass]++] = drawing;
+            if (candidate->Items[pass].TryAdd(drawing) == false)
+            {
+                return Status::OutOfMemory;
+            }
         }
     }
+    state.ClassifyPasses(*candidate);
     const StaticArray<format::Resource, format::MAX_RESOURCES>& preparingResources =
         state.Resizing.Get() != nullptr ? state.Resizing->Resources : state.Resources;
     RenderGraphSceneDescription rayScene{meshes,
@@ -5608,19 +5698,36 @@ RenderGraphAllocationReport RenderGraph::GetAllocationReport() const noexcept
         return {};
     }
     RenderGraphAllocationReport report = mState->Allocation;
-    for (const State::Scene* sceneOrNull : {mState->Current.Get(), mState->Pending.Get()})
+    const State::Scene* currentOrNull = mState->Current.Get();
+    for (const State::Scene* sceneOrNull : {currentOrNull, static_cast<const State::Scene*>(mState->Pending.Get())})
     {
-        if (sceneOrNull != nullptr && sceneOrNull->DeferredAttachmentBytes != 0)
-        {
-            report.DeferredAllocations += DEFERRED_TARGET_COUNT;
-            report.DeferredAttachmentBytes += sceneOrNull->DeferredAttachmentBytes;
-        }
         if (sceneOrNull == nullptr)
         {
             continue;
         }
-        for (const core::UniquePtr<internal::RenderGraphDeferredTargets>& targets : sceneOrNull->DeferredTargets)
+        // Count G-buffers that a pending scene shares with the current one once.
+        const auto isShared = [currentOrNull, sceneOrNull](usize pass) noexcept {
+            return sceneOrNull != currentOrNull && currentOrNull != nullptr &&
+                   sceneOrNull->DeferredTargets[pass].Get() == currentOrNull->DeferredTargets[pass].Get();
+        };
+        bool hasOwnTargets = false;
+        for (usize pass = 0; pass < sceneOrNull->DeferredTargets.GetSize(); ++pass)
         {
+            hasOwnTargets = hasOwnTargets == true ||
+                            (sceneOrNull->DeferredTargets[pass].Get() != nullptr && isShared(pass) == false);
+        }
+        if (sceneOrNull->DeferredAttachmentBytes != 0 && hasOwnTargets == true)
+        {
+            report.DeferredAllocations += DEFERRED_TARGET_COUNT;
+            report.DeferredAttachmentBytes += sceneOrNull->DeferredAttachmentBytes;
+        }
+        for (usize pass = 0; pass < sceneOrNull->DeferredTargets.GetSize(); ++pass)
+        {
+            const SharedPtr<internal::RenderGraphDeferredTargets>& targets = sceneOrNull->DeferredTargets[pass];
+            if (isShared(pass) == true)
+            {
+                continue;
+            }
             const uint64 glassBytes = targets.Get() != nullptr ? targets->GetClearGlassAttachmentBytes() : 0;
             if (glassBytes != 0)
             {
@@ -5810,6 +5917,8 @@ SceneParticipationReport RenderGraph::GetSceneParticipationReport(SceneExtractio
         for (usize pass = 0; pass < mState->Header.PassCount; ++pass)
         {
             report.Passes[pass].Activity = mState->Current->Activities[pass];
+            report.Passes[pass].Decision = mState->Current->RecordedDecisions[pass];
+            report.SkippedPasses += report.Passes[pass].Activity == ScenePassActivity::SkippedEmpty ? 1U : 0U;
         }
     }
     return report;
@@ -5907,6 +6016,32 @@ SkyVisibilityReport RenderGraph::GetSkyVisibilityReport() const noexcept
             2 * static_cast<float32>(SKY_VISIBILITY_LOCAL_RADIUS_METRES) / static_cast<float32>(coarse.Interior.Width);
     }
     return report;
+}
+DeferredLightingSource RenderGraph::GetDrawableLightingSource(uint32 resource) const noexcept
+{
+    if (mState.Get() == nullptr || mState->Current.Get() == nullptr || resource >= mState->Header.ResourceCount)
+    {
+        return DeferredLightingSource::None;
+    }
+    const State& state = *mState;
+    uint32 output = resource;
+    for (usize count = state.Header.PassCount; count > 0; --count)
+    {
+        const format::Pass& pass = state.Passes[count - 1];
+        const uint32 color = pass.Color;
+        if (color < state.Header.ResourceCount && state.Resources[color].Backing == state.Resources[output].Backing)
+        {
+            if (format::IsImageTechnique(pass.Program) == true && pass.SourceColor < state.Header.ResourceCount)
+            {
+                // An upscale only resamples an earlier pass's image. That pass chose the lighting shader.
+                output = pass.SourceColor;
+                continue;
+            }
+            const internal::RenderGraphDeferredPass* passOrNull = state.Current->DeferredPasses[count - 1].Get();
+            return passOrNull == nullptr ? DeferredLightingSource::None : passOrNull->GetLightingSource();
+        }
+    }
+    return DeferredLightingSource::None;
 }
 bool RenderGraph::HasDrawableScreenSpaceDiffuse() const noexcept
 {

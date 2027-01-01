@@ -612,6 +612,56 @@ and hit targets.
   (Igarashi and Hinckley, *Speed-dependent Automatic Zooming for Browsing Large
   Documents*, UIST 2000). Both are disabled under `MotionMode::Reduced`.
 
+### Bind a header to scrolling
+
+Read the logical offset after scrolling and before laying out the header. For
+example, to fade in a name and shrink a portrait to half size over 100 pixels,
+include `<ludus/ui/virtual_list.hpp>` and use the same progress for both.
+
+```cpp
+constexpr ludus::ui::ScrollTransition PORTRAIT{0, 100};
+const ludus::ui::float32 progress = PORTRAIT.ComputeProgress(list.GetScrollOffset());
+const ludus::ui::float32 nameOpacity = progress;
+const ludus::ui::float32 portraitScale = 1 - 0.5f * progress;
+```
+
+Change the two endpoints to choose where the effect starts and ends. Progress
+is linear and clamps to zero and one. Non-finite inputs and empty or reversed
+ranges return zero. A jump or reversal needs no history. For two effects on
+one list, sample its offset once and pass it to each range. At 75 pixels the
+portrait is 75% through its transition and an inventory range of 50–250 is
+12.5% through its own. For independent panels, read each list separately.
+
+The [U4 header example](../../tools/ui-scroll-trials/scroll_headers.hpp) binds
+inventory height and summary opacity to that second range. It uses the same
+clip for drawing and pointer routing. When the summary disappears, it sets
+the Details button’s `Visible` flag to false in the same document update.
+Opacity alone leaves a hit target. If Details had focus, the example moves
+focus to Sort. Reversing the scroll makes Details reachable again without
+moving focus. A held press that loses its target cannot activate Sort on
+release.
+
+With a native [Editor build](ui-validation.md#u4-virtualized-lists-and-update-scaling)
+configured for Qt, build the optional example. Substitute your native preset
+for `macos-clang-development` in both lines.
+
+```sh
+cmake --build --preset macos-clang-development --target ludus_ui_scroll_headers
+out/build/macos-clang-development/tools/ui-scroll-trials/ludus_ui_scroll_headers
+```
+
+Scroll each panel independently. Use Tab or the arrow keys to focus a button
+and Return to activate it. Press M to switch to reduced motion. The compact
+portrait and name stay visible, and the inventory summary and Details button
+switch off together at 250 pixels without intermediate motion. To reproduce
+these views, append `--capture` and an existing output directory to the
+executable command. This writes three PNGs using each range’s start, midpoint
+and end.
+
+| Expanded | Midway | Collapsed |
+| --- | --- | --- |
+| [![Large pilot portrait and full inventory header](../assets/ui/scroll-headers/expanded.png)](../assets/ui/scroll-headers/expanded.png) | [![Name appearing while the summary and Details button fade](../assets/ui/scroll-headers/midway.png)](../assets/ui/scroll-headers/midway.png) | [![Compact portrait with name and inventory capacity above Sort](../assets/ui/scroll-headers/collapsed.png)](../assets/ui/scroll-headers/collapsed.png) |
+
 ## Delivery sequence and acceptance
 
 | Milestone | Deliverable | Acceptance |

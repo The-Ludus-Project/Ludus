@@ -1,11 +1,14 @@
 // Environment tool wind preview: the runtime's authoritative wind query and cloud displacement at one preview tick.
 #include "internal/world_wind_preview.h"
 
+#include "internal/world_foliage_species.h"
+
 #include <ludus/content/scene_format/playable_world.h>
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/gameplay/weather/weather_simulation.h>
 #include <ludus/gameplay/weather/wind.h>
+#include <ludus/graphics/renderer/foliage_wind.hpp>
 
 namespace ludus::editor
 {
@@ -86,6 +89,85 @@ bool TryAdvanceTo(uint64 tick, weather::WeatherSimulation& inoutSimulation)
 }
 } // namespace
 
+graphics::renderer::FoliageWindDescription MakeFoliageWind(const weather::WindSnapshot& snapshot,
+                                                           float32 timeSeconds) noexcept
+{
+    namespace rr = graphics::renderer;
+    rr::FoliageWindDescription result;
+    result.Tick = snapshot.Tick;
+    result.TimeSeconds = math::IsFinite(timeSeconds) == true ? timeSeconds : 0.0F;
+    result.OriginWorld = snapshot.OriginWorld;
+    result.GroundHeightMetres = snapshot.GroundHeightMetres;
+    result.CloudHeightMetres = snapshot.CloudHeightMetres;
+    result.MaximumSpeedMetresPerSecond = snapshot.MaximumSpeedMetresPerSecond;
+    result.GustStrength = snapshot.GustStrength;
+    result.GustPhaseTurns = snapshot.GustPhaseTurns;
+    result.GustWaveXTurnsPerMetre = snapshot.GustWaveXTurnsPerMetre;
+    result.GustWaveZTurnsPerMetre = snapshot.GustWaveZTurnsPerMetre;
+
+    bool hasWind = false;
+    const auto hasVelocity = [](const math::Vector3& velocity) noexcept {
+        return velocity.X != 0.0F || velocity.Y != 0.0F || velocity.Z != 0.0F;
+    };
+    const auto copyLayer = [&](const weather::WindSnapshotLayer& source) noexcept {
+        hasWind = hasWind == true || hasVelocity(source.GroundWindWorld) == true ||
+                  hasVelocity(source.CloudWindWorld) == true;
+        return rr::FoliageWindLayer
+        {
+            .GroundWindWorld = source.GroundWindWorld,
+            .CloudWindWorld = source.CloudWindWorld,
+            .MinimumX = source.MinimumX,
+            .MinimumZ = source.MinimumZ,
+            .MaximumX = source.MaximumX,
+            .MaximumZ = source.MaximumZ,
+            .FeatherMetres = source.FeatherMetres,
+            .Weight = source.Weight,
+            .IsUnbounded = source.IsUnbounded,
+            .HasGroundWind = source.HasGroundWind,
+            .HasCloudWind = source.HasCloudWind,
+        };
+    };
+    for (const weather::WindSnapshotLayer& layer : snapshot.ClimateLayers)
+    {
+        if (result.ClimateLayers.TryAdd(copyLayer(layer)) == false)
+        {
+            break;
+        }
+    }
+    for (const weather::WindSnapshotLayer& layer : snapshot.OverrideLayers)
+    {
+        if (result.OverrideLayers.TryAdd(copyLayer(layer)) == false)
+        {
+            break;
+        }
+    }
+    for (const weather::WindSnapshotSource& source : snapshot.Sources)
+    {
+        const rr::FoliageWindSourceKind kind = source.Kind == format::WindSourceKind::Radial
+                                                   ? rr::FoliageWindSourceKind::Radial
+                                                   : rr::FoliageWindSourceKind::Directional;
+        hasWind =
+            hasWind == true || (kind == rr::FoliageWindSourceKind::Radial ? source.RadialSpeedMetresPerSecond != 0.0F
+                                                                          : hasVelocity(source.VelocityWorld) == true);
+        const rr::FoliageWindSource converted
+        {
+            .Kind = kind,
+            .Center = source.Center,
+            .RadiusMetres = source.RadiusMetres,
+            .FalloffMetres = source.FalloffMetres,
+            .VelocityWorld = source.VelocityWorld,
+            .RadialSpeedMetresPerSecond = source.RadialSpeedMetresPerSecond,
+        };
+        if (result.Sources.TryAdd(converted) == false)
+        {
+            break;
+        }
+    }
+    result.Mode = hasWind == true && result.MaximumSpeedMetresPerSecond > 0.0F ? rr::FoliageWindMode::Active
+                                                                               : rr::FoliageWindMode::Calm;
+    return result;
+}
+
 WorldWindPreview PreviewWorldWind(const weather::Climate& climate, uint64 tick, const math::Vector3d& positionWorld)
 {
     WorldWindPreview preview;
@@ -114,14 +196,59 @@ WorldWindPreview PreviewWorldWind(const weather::Climate& climate, uint64 tick, 
     }
     const math::Vector3d windWorld = weather::ConvertWindVelocity(sample.Velocity);
     AppendArrow(positionWorld, windWorld, preview.LinesWorld);
-    preview.Text = QStringLiteral("Wind at height %1 m: %2 m/s%3\nClimate %4, gust %5, %6 source(s) %7 m/s\n")
+    const float64 windSpeed = math::Length(windWorld);
+    const float32 horizontalSpeed =
+        static_cast<float32>(math::Sqrt(windWorld.X * windWorld.X + windWorld.Z * windWorld.Z));
+    preview.Text = QStringLiteral("Wind at height %1 m: %2 m/s (speed %3 m/s)%4\n"
+                                  "Climate %5, gust %6, %7 source(s) %8 m/s\n")
                        .arg(positionWorld.Y, 0, 'f', 1)
-                       .arg(FormatVector(windWorld),
-                            sample.IsCapped == true ? QStringLiteral(", held at the speed cap") : QString(),
+                       .arg(FormatVector(windWorld))
+                       .arg(windSpeed, 0, 'f', 2)
+                       .arg(sample.IsCapped == true ? QStringLiteral(", held at the speed cap") : QString(),
                             FormatVector(weather::ConvertWindVelocity(sample.Mean)),
                             FormatVector(weather::ConvertWindVelocity(sample.Gust)))
                        .arg(sample.SourceCount)
                        .arg(FormatVector(weather::ConvertWindVelocity(sample.Sources)));
+    if (windSpeed <= 0)
+    {
+        preview.Text += QStringLiteral("Foliage wind: calm (rest pose, 0.00 m max bend; trunks anchored)\n");
+    }
+    else
+    {
+        constexpr int DECIMALS = 2;
+        const WorldFoliageAssets& assets = GetWorldFoliageAssets();
+        QStringList bounds;
+        for (const WorldFoliageSpecies& species : GetWorldFoliageSpecies())
+        {
+            float32 maximumBend = 0;
+            bool hasAnchoredPart = false;
+            for (const WorldFoliagePart& part : assets.Parts)
+            {
+                if (part.SpeciesKey != species.Key)
+                {
+                    continue;
+                }
+                if (part.Wind.IsAnchored == true)
+                {
+                    hasAnchoredPart = true;
+                }
+                else
+                {
+                    const float32 mainBend = math::Min(horizontalSpeed * part.Wind.MainBendMetresPerMetrePerSecond,
+                                                       part.Wind.MaximumMainBendMetres);
+                    const float32 detailBend = part.Wind.MaximumDetailBendMetres;
+                    maximumBend = math::Max(maximumBend, mainBend + detailBend);
+                }
+            }
+            bounds.append(hasAnchoredPart == true ? QStringLiteral("%1 <= %2 m (trunk anchored)")
+                                                        .arg(species.Name)
+                                                        .arg(static_cast<float64>(maximumBend), 0, 'f', DECIMALS)
+                                                  : QStringLiteral("%1 <= %2 m")
+                                                        .arg(species.Name)
+                                                        .arg(static_cast<float64>(maximumBend), 0, 'f', DECIMALS));
+        }
+        preview.Text += QStringLiteral("Foliage deformation bounds: %1\n").arg(bounds.join(QStringLiteral(", ")));
+    }
     if (tick > MAX_CLOUD_TRACER_TICKS)
     {
         preview.Text += QStringLiteral("Cloud movement is shown up to %1 ticks. Choose an earlier preview time to see "

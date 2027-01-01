@@ -62,7 +62,7 @@ QString WriteQuadSource(const QDir& directory, const QString& name, ludus::found
                            {QStringLiteral("material"), QStringLiteral("Matte")},
                            {QStringLiteral("positions"),
                             QJsonArray{corner(-0.5, -0.5), corner(0.5, -0.5), corner(0.5, 0.5), corner(-0.5, 0.5)}},
-                           {QStringLiteral("polygons"), QJsonArray{QJsonArray{0, 1, 2, 3}}}};
+                           {QStringLiteral("polygons"), QJsonArray{QJsonValue(QJsonArray{0, 1, 2, 3})}}};
     const QJsonObject source{{QStringLiteral("version"), 1},
                              {QStringLiteral("name"), name},
                              {QStringLiteral("camera"),

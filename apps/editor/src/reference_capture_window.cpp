@@ -404,9 +404,11 @@ ReferenceCaptureWindow::ReferenceCaptureWindow(RenderPreview* preview,
         updateStatus();
         Q_EMIT CaptureFinished();
     });
-    mSource->setToolTip(QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph saves "
-                                       "the linear mean of its Accumulate. CPU renders one frame of the selected "
-                                       "configuration and output from trusted graph sources."));
+    mSource->setToolTip(
+        QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph saves "
+                       "the linear mean of its Accumulate. CPU renders one frame of the selected "
+                       "configuration and output from trusted graph sources. Set placement and export devices "
+                       "in World Graph → Execution."));
 #else
     mSource->setToolTip(QStringLiteral("RT1 reference path-traces the scene as ground truth. Render graph saves "
                                        "the linear mean of its Accumulate."));

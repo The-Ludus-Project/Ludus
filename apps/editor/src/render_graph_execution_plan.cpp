@@ -12,11 +12,14 @@
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSplitter>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QTreeWidget>
@@ -28,6 +31,9 @@ namespace ludus::editor
 using namespace foundation;
 namespace
 {
+/// Relative heights of the operations table and the selected operation's resource uses.
+constexpr int32 OPERATIONS_SHARE = 3;
+constexpr int32 OPERATION_USES_SHARE = 1;
 QString FormatOrders(const QVector<int32>& orders)
 {
     QStringList text;
@@ -48,6 +54,37 @@ QJsonObject FindNode(const QJsonObject& record, const QString& identity)
     }
     return {};
 }
+
+/// A single row that keeps its full text for accessibility and elides what it paints when the view is narrow.
+class PlanStatusLabel final : public QLabel
+{
+public:
+    explicit PlanStatusLabel(QWidget* parent) : QLabel(parent)
+    {
+        setTextFormat(Qt::PlainText);
+        setWordWrap(false);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return {0, fontMetrics().height()};
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        return sizeHint();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setFont(font());
+        painter.setPen(palette().color(isEnabled() == true ? QPalette::Active : QPalette::Disabled, foregroundRole()));
+        painter.drawText(contentsRect(),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()));
+    }
+};
 } // namespace
 
 RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& document,
@@ -58,7 +95,7 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
       mReveal(new QPushButton(QStringLiteral("Reveal on Canvas"), mPage)),
       mResourceUses(new RenderGraphPlanResourceUses(*mPage)),
       mToggle(new QAction(QStringLiteral("Execution Plan"), this)), mState(new QLabel(&inoutToolbar)),
-      mPageState(new QLabel(mPage))
+      mPageState(new PlanStatusLabel(mPage))
 {
     mPage->hide();
     mPage->setObjectName(QStringLiteral("renderGraphPlanPage"));
@@ -82,26 +119,41 @@ RenderGraphExecutionPlan::RenderGraphExecutionPlan(const RenderGraphDocument& do
         QStringLiteral("Validate the graph to inspect its accepted serial plan and source provenance."));
     mReveal->setObjectName(QStringLiteral("renderGraphRevealPlanOperation"));
     mPageState->setObjectName(QStringLiteral("renderGraphPlanPageState"));
-    mPageState->setWordWrap(true);
-    mPageState->setTextFormat(Qt::PlainText);
-    mPageState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     QTabWidget* views = new QTabWidget(mPage);
     views->setObjectName(QStringLiteral("renderGraphPlanViews"));
+    // The same flat strip of inner tabs as the Variables view, leaving the height to the plan.
+    views->setDocumentMode(true);
+    views->tabBar()->setExpanding(false);
+    views->tabBar()->setDrawBase(false);
     QWidget* operationsPage = new QWidget(views);
     QSplitter* split = new QSplitter(Qt::Vertical, operationsPage);
+    split->setObjectName(QStringLiteral("renderGraphPlanOperationsSplit"));
     split->addWidget(mOperations);
     split->addWidget(mResourceUses->GetOperationUses());
     split->setCollapsible(0, false);
     split->setCollapsible(1, false);
+    // The operations are the plan: they take most of the height, and the selected operation's uses sit below.
+    split->setStretchFactor(0, OPERATIONS_SHARE);
+    split->setStretchFactor(1, OPERATION_USES_SHARE);
+    split->setSizes({OPERATIONS_SHARE, OPERATION_USES_SHARE});
     QVBoxLayout* operationsLayout = new QVBoxLayout(operationsPage);
     operationsLayout->addWidget(split, 1);
-    operationsLayout->addWidget(mReveal);
+    operationsLayout->addWidget(mReveal, 0, Qt::AlignLeft);
     views->addTab(operationsPage, QStringLiteral("Operations"));
     views->addTab(mResourceUses, QStringLiteral("Resources"));
     views->addTab(mRaw, QStringLiteral("Raw JSON"));
+    // One elided row reports the plan's state; its tooltip holds the full explanation. With no plan and no
+    // failure, one centred empty state replaces the empty table, its tabs and the disabled button.
+    mPageState->hide();
+    QLabel* empty = new QLabel(mPage);
+    empty->setObjectName(QStringLiteral("renderGraphPlanEmpty"));
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setWordWrap(true);
+    empty->setText(QStringLiteral("Plan unavailable. Validate the graph to see its operations in logical order."));
     QVBoxLayout* layout = new QVBoxLayout(mPage);
     layout->addWidget(mPageState);
     layout->addWidget(views, 1);
+    layout->addWidget(empty, 1);
     connect(mResourceUses, &RenderGraphPlanResourceUses::ResourceSelected, this, [this, views]() {
         views->setCurrentWidget(mResourceUses);
     });
@@ -492,6 +544,17 @@ void RenderGraphExecutionPlan::refreshControls()
     mState->setToolTip(text);
     mState->setVisible(IsEnabled());
     updatePageState();
+    const bool isUnavailable =
+        mFreshness == RenderGraphPlanFreshness::Unavailable && mOperations->topLevelItemCount() == 0;
+    if (QLabel* emptyOrNull = mPage->findChild<QLabel*>(QStringLiteral("renderGraphPlanEmpty")); emptyOrNull != nullptr)
+    {
+        emptyOrNull->setVisible(isUnavailable);
+    }
+    if (QTabWidget* viewsOrNull = mPage->findChild<QTabWidget*>(QStringLiteral("renderGraphPlanViews"));
+        viewsOrNull != nullptr)
+    {
+        viewsOrNull->setVisible(isUnavailable == false);
+    }
     const QString snapshot = describeSnapshot();
     mOperations->setAccessibleDescription(snapshot);
     mAvailableOrders.clear();
@@ -540,15 +603,27 @@ QString RenderGraphExecutionPlan::describeSnapshot() const
 void RenderGraphExecutionPlan::updatePageState()
 {
     const QString state = describeSnapshot();
-    const QString text = state +
-                         QStringLiteral(" Serial contract operations include Export/Present and folded processing. "
-                                        "Logical order gives no GPU timing or allocation retirement information.") +
-                         mNavigationFailure;
-    if (mPageState->text() == text)
+    QString summary = state;
+    if (mNavigationFailure.isEmpty() == false)
+    {
+        // Lead with the navigation failure so the cause stays visible when the row is elided.
+        summary = mNavigationFailure.trimmed() + QLatin1Char(' ') + state;
+    }
+    const QString text =
+        state + QStringLiteral(" Serial contract operations include Export/Present and folded processing. "
+                               "Logical order gives no GPU timing or allocation retirement information.");
+    const QString details =
+        mNavigationFailure.isEmpty() == true ? text : mNavigationFailure.trimmed() + QLatin1Char(' ') + text;
+    const bool hasStatus =
+        mRoot.isEmpty() == false || mLatestOutcome.isEmpty() == false || mNavigationFailure.isEmpty() == false;
+    mPageState->setVisible(hasStatus);
+    if (mPageState->text() == summary)
     {
         return;
     }
-    mPageState->setText(text);
+    mPageState->setText(summary);
+    mPageState->setToolTip(details.toHtmlEscaped());
+    mPageState->setAccessibleDescription(details);
     if (mPage->isVisible() == true)
     {
         announceSnapshot();

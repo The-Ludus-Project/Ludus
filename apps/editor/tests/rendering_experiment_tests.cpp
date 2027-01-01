@@ -571,10 +571,12 @@ TEST_CASE("Reopen a single-output RT1 comparison saved before graph folders", "[
         {QStringLiteral("reference"),
          QJsonObject{{QStringLiteral("file"), QStringLiteral("trial.one.luhdr")}, {QStringLiteral("complete"), false}}},
         {QStringLiteral("raster"),
-         QJsonObject{{QStringLiteral("package"), QStringLiteral("graphs/Edited/main.lurgrt")}}},
+         QJsonObject{{QStringLiteral("frames"), 1},
+                     {QStringLiteral("package"), QStringLiteral("graphs/Edited/main.lurgrt")}}},
         {QStringLiteral("metrics"),
          QJsonObject{{QStringLiteral("width"), TEST_EXTENT},
                      {QStringLiteral("height"), TEST_EXTENT},
+                     {QStringLiteral("space"), QStringLiteral("display")},
                      {QStringLiteral("comparedPixels"), 1},
                      {QStringLiteral("rootMeanSquareError"), 0.125}}},
     };
@@ -591,7 +593,7 @@ TEST_CASE("Reopen a single-output RT1 comparison saved before graph folders", "[
     {
         text.append(label->text());
     }
-    CHECK(text.join(QLatin1Char(' ')).contains(QStringLiteral("Edited/main.lurgrt · Partial")) == true);
+    CHECK(text.join(QLatin1Char(' ')).contains(QStringLiteral("Edited/main.lurgrt · partial")) == true);
     CHECK(text.contains(QStringLiteral("RMSE  0.125")) == true);
 }
 

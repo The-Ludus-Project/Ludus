@@ -493,7 +493,7 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
     mBaselineView->setAccessibleName(QStringLiteral("Comparison baseline"));
     mCandidateView->setAccessibleName(QStringLiteral("Selected graph output"));
     mDifferenceView->setAccessibleName(QStringLiteral("Signed difference, graph minus baseline"));
-    mDifferenceView->setToolTip(QStringLiteral("Red: the graph is brighter. Blue: the graph is darker."));
+    mDifferenceView->setToolTip(QStringLiteral("Orange: the graph is brighter. Blue: the graph is darker."));
     for (CapturedImageView* view : {mBaselineView, mCandidateView, mDifferenceView})
     {
         connect(view, &CapturedImageView::SaveReported, this, &GraphComparisonPanel::ImageSaveReported);

@@ -129,6 +129,7 @@ class DocumentationBuildTests(unittest.TestCase):
                 "[Code](../../modules/demo.hpp)\n"
                 "[Local book][book]\n\n[book]: ../../references/Private%20Book.pdf#page=2\n"
                 "\n```text\n[Example](../../missing-example.hpp)\n```\n"),
+            "docs/wiki/getting-started/first-project.md": "# Create your first project\n",
             "docs/architecture/design.md": "# Design\n\n## Contract\n\nCanonical design text.\n\n[Guide](../wiki/index.md)\n",
             "docs/architecture/images/diagram.svg": '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
             "docs/development/building.md": "# Building Ludus\n",
@@ -145,13 +146,14 @@ class DocumentationBuildTests(unittest.TestCase):
             path.write_text(content)
         (cls.root / "docs/README.md").write_text(index_text(cls.root))
         (cls.root / "mkdocs.yml").write_text(
-            "site_name: Test\nsite_url: https://example.test/Ludus/\n"
+            "site_name: Test\nsite_url: https://the-ludus-project.github.io/Ludus/\n"
             "repo_url: https://github.com/The-Ludus-Project/Ludus\nedit_uri: edit/main/docs/\n"
             "docs_dir: docs\nsite_dir: out/wiki\nexclude_docs: /api-main.md\n"
             "theme:\n  name: material\n  font: false\n  features:\n    - content.action.edit\nplugins:\n  - search\n"
             "markdown_extensions:\n  - fenced_code\n  - toc\n"
             "validation:\n  nav:\n    omitted_files: warn\n  links:\n    anchors: warn\n"
-            f"hooks:\n  - {SCRIPTS / 'python/wiki_docs_hook.py'}\nnav:\n  - Home: index.md\n  - Build: development/building.md\n")
+            f"hooks:\n  - {SCRIPTS / 'python/wiki_docs_hook.py'}\nnav:\n  - Home: index.md\n"
+            "  - First project: getting-started/first-project.md\n  - Build: development/building.md\n")
         result = subprocess.run([sys.executable, "-m", "mkdocs", "build", "--strict"],
                                 cwd=cls.root, capture_output=True, text=True, check=False)
         if result.returncode:
@@ -182,6 +184,15 @@ class DocumentationBuildTests(unittest.TestCase):
         result = self.command("check-wiki", "--documentation-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(self.command("check-wiki").returncode, 0)
+
+    def test_editor_guide_must_stay_at_its_published_address(self):
+        pages = json.loads((self.root / "out/wiki/documentation-sources.json").read_text())["pages"]
+        base = "https://the-ludus-project.github.io/Ludus/"
+        self.assertEqual(CHECK.check_editor_guides(base, pages), [])
+        self.assertTrue(CHECK.check_editor_guides(base + "moved/", pages))
+        guide = next(page for page in pages if page["source"].endswith("/first-project.md"))
+        guide["output"] = "moved.html"
+        self.assertIn("Editor guide docs/wiki/getting-started/first-project.md", CHECK.check_editor_guides(base, pages)[0])
 
     def test_offline_archive_preserves_sources_and_pages_and_omits_private_material(self):
         result = self.command("package-docs")

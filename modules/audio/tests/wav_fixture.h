@@ -7,6 +7,7 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/borrowed_view.hpp>
+#include <ludus/foundation/containers/static_array.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -17,6 +18,18 @@ using ludus::foundation::Array;
 using ludus::foundation::uint16;
 using ludus::foundation::uint32;
 using ludus::foundation::uint8;
+
+// A RIFF/WAVE file whose format chunk claims 0xFFFFFFFF bytes. miniaudio before 0.11.26 converted the
+// remainder to a negative seek and parsed the same chunks forever (CVE-2026-150624). Thanks to the
+// reporter of mackron/miniaudio issue 1151, "Infinite loop in ma_dr_wav_init__internal from a 69-byte
+// WAV with a forged chunk size", for the sample: https://github.com/mackron/miniaudio/issues/1151
+inline constexpr foundation::usize FORGED_WAV_BYTES = 69;
+inline constexpr foundation::StaticArray<uint8, FORGED_WAV_BYTES> FORGED_FORMAT_SIZE_WAV = {{
+    0x52, 0x49, 0x46, 0x46, 0x24, 0x77, 0x01, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x27, 0x00, 0x00, 0x02, 0x00, 0x01, 0x00, 0x10, 0x20, 0x64, 0x61, 0x74, 0x61, 0x00, 0x56, 0x56, 0x56, 0x56,
+    0x2F, 0xFF, 0xFF, 0xFF, 0x6F, 0x2D, 0x00, 0x80, 0x58, 0xAD, 0xFF, 0xA6, 0x60, 0x04, 0x00,
+}};
 
 inline void PutU32(Array<uint8>& b, uint32 v)
 {

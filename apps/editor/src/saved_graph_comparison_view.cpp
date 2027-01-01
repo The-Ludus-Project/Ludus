@@ -65,26 +65,40 @@ QLabel* AddText(QVBoxLayout& inoutLayout, const QString& text, QLatin1StringView
     return label;
 }
 
-// Paired captures predate the multi-output manifest. Keep their original metrics and
-// use only sibling PNGs derived from the chosen report, never paths supplied by JSON.
-QJsonObject ReadPairedComparison(const QString& path, const QJsonObject& report)
+// SaveCapture writes a single RT1 comparison beside the HDR file. Adapt its original
+// schema in memory so old and new captures share the batch viewer and its image checks.
+QJsonObject MakeSingleComparison(const QJsonObject& report)
 {
     const QJsonObject reference = report.value(QStringLiteral("reference")).toObject();
     const QJsonObject raster = report.value(QStringLiteral("raster")).toObject();
     const QJsonObject metrics = report.value(QStringLiteral("metrics")).toObject();
-    QString stem = QFileInfo(path).fileName();
-    const QString suffix = QStringLiteral(".comparison.json");
-    if (stem.endsWith(suffix) == false || reference.isEmpty() == true || raster.isEmpty() == true ||
-        metrics.value(QStringLiteral("comparedPixels")).isDouble() == false)
+    const QString file = reference.value(QStringLiteral("file")).toString();
+    const QString stem = QFileInfo(file).completeBaseName();
+    const QString capture = raster.value(QStringLiteral("capture")).toString();
+    // Before graph accumulation was supported the raster record only carried a frame count.
+    const bool isLegacyRaster = raster.contains(QStringLiteral("capture")) == false &&
+                                raster.value(QStringLiteral("frames")).isDouble() == true;
+    const QString space = metrics.value(QStringLiteral("space")).toString();
+    if (stem.isEmpty() == true || QFileInfo(file).fileName() != file ||
+        (isLegacyRaster == false && capture != QStringLiteral("raster") && capture != QStringLiteral("graph")) ||
+        (space != QStringLiteral("linear") && space != QStringLiteral("display")) ||
+        metrics.value(QStringLiteral("rootMeanSquareError")).isDouble() == false)
     {
         return {};
     }
-    stem.chop(suffix.size());
-    const QString state =
-        reference.value(QStringLiteral("failed")).toBool() == true
-            ? QStringLiteral("Failed")
-            : (reference.value(QStringLiteral("complete")).toBool() == true ? QStringLiteral("Complete")
-                                                                            : QStringLiteral("Partial"));
+    const bool hasFailed = reference.value(QStringLiteral("failed")).toBool();
+    const bool isComplete = reference.value(QStringLiteral("complete")).toBool() == true && hasFailed == false;
+    const QString referenceState = hasFailed == true    ? QStringLiteral("failed")
+                                   : isComplete == true ? QStringLiteral("complete")
+                                                        : QStringLiteral("partial");
+    const bool isPartial = isComplete == false || raster.value(QStringLiteral("stillAccumulating")).toBool() == true;
+    const QString state = isPartial == true ? QStringLiteral("partial") : QStringLiteral("complete");
+    const QJsonObject baseline{
+        {QStringLiteral("kind"), QStringLiteral("rt1")},
+        {QStringLiteral("state"), referenceState},
+        {QStringLiteral("traversal"), reference.value(QStringLiteral("traversal"))},
+        {QStringLiteral("error"), reference.value(QStringLiteral("error"))},
+    };
     QString label = raster.value(QStringLiteral("label")).toString();
     if (label.isEmpty() == true)
     {
@@ -92,21 +106,19 @@ QJsonObject ReadPairedComparison(const QString& path, const QJsonObject& report)
         label = package.fileName().isEmpty() == true ? stem
                                                      : package.dir().dirName() + QLatin1Char('/') + package.fileName();
     }
-    QJsonObject baseline = reference;
-    baseline.insert(QStringLiteral("state"), state);
-    baseline.insert(QStringLiteral("image"), stem + QStringLiteral(".png"));
     const QJsonObject row{
         {QStringLiteral("label"), label},
         {QStringLiteral("state"), state},
-        {QStringLiteral("metrics"), metrics},
         {QStringLiteral("image"), stem + QStringLiteral(".raster.png")},
         {QStringLiteral("difference"), stem + QStringLiteral(".difference.png")},
+        {QStringLiteral("metrics"), metrics},
     };
     return {
-        {QStringLiteral("state"), state},
         {QStringLiteral("width"), metrics.value(QStringLiteral("width"))},
         {QStringLiteral("height"), metrics.value(QStringLiteral("height"))},
+        {QStringLiteral("state"), state},
         {QStringLiteral("baseline"), baseline},
+        {QStringLiteral("referenceImage"), stem + QStringLiteral(".png")},
         {QStringLiteral("candidates"), QJsonArray{row}},
         {QStringLiteral("results"), QJsonArray{row}},
     };
@@ -123,20 +135,20 @@ QJsonObject ReadManifest(const QString& path, QString& outError)
     const QByteArray bytes = file.read(MAXIMUM_MANIFEST_BYTES + 1);
     if (bytes.size() > MAXIMUM_MANIFEST_BYTES)
     {
-        outError = QStringLiteral("Choose comparison.json or a saved *.comparison.json report.");
+        outError = QStringLiteral("Choose a saved .comparison.json file or comparison.json from a results folder.");
         return {};
     }
     QJsonParseError parseError;
     QJsonObject run = QJsonDocument::fromJson(bytes, &parseError).object();
     if (parseError.error != QJsonParseError::NoError)
     {
-        outError = QStringLiteral("The comparison file could not be read. %1. Choose an intact comparison report.")
+        outError = QStringLiteral("The comparison file could not be read. %1. Choose an intact comparison.json.")
                        .arg(parseError.errorString());
         return {};
     }
-    if (run.contains(QStringLiteral("baseline")) == false)
+    if (run.contains(QStringLiteral("reference")) == true && run.contains(QStringLiteral("baseline")) == false)
     {
-        run = ReadPairedComparison(path, run);
+        run = MakeSingleComparison(run);
     }
     const int32 schemaVersion = run.value(QStringLiteral("schemaVersion")).toInt(1);
     const int32 maxRows = schemaVersion >= EXPERIMENT_RESULT_SCHEMA_VERSION ? MAXIMUM_EXPERIMENT_ROWS
@@ -150,7 +162,7 @@ QJsonObject ReadManifest(const QString& path, QString& outError)
         extent.width() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE) ||
         extent.height() > static_cast<int32>(MAXIMUM_REFERENCE_LONG_SIDE))
     {
-        outError = QStringLiteral("Choose comparison.json or a saved *.comparison.json report.");
+        outError = QStringLiteral("Choose a saved .comparison.json file or comparison.json from a results folder.");
         return {};
     }
     return run;
@@ -605,8 +617,9 @@ SavedGraphComparisonView* CreateSavedGraphComparisonView(const QString& manifest
                 .arg(state));
     AddExperimentHeader(*layout, run);
     AddText(*layout,
-            QStringLiteral("Saved differences show per-pixel luminance changes. Red is brighter, blue is darker, "
-                           "and grey marks pixels without a comparison."));
+            QStringLiteral("Saved differences show per-pixel luminance changes. Orange is brighter, blue is "
+                           "darker, and grey marks pixels without a comparison. Older runs use red instead of "
+                           "orange."));
     QHBoxLayout* body = new QHBoxLayout;
     QVBoxLayout* baselineLayout = new QVBoxLayout;
     const QJsonObject baseline = run.value(QStringLiteral("baseline")).toObject();
@@ -629,11 +642,11 @@ SavedGraphComparisonView* CreateSavedGraphComparisonView(const QString& manifest
     }
     else
     {
-        AddImage(*baselineLayout,
-                 directory,
-                 baseline.value(QStringLiteral("image")).toString(QStringLiteral("baseline.png")),
-                 QStringLiteral("Shared baseline"),
-                 extent);
+        const QString image = run.value(QStringLiteral("referenceImage")).toString(QStringLiteral("baseline.png"));
+        const QString title = run.contains(QStringLiteral("referenceImage")) == true
+                                  ? QStringLiteral("Reference image")
+                                  : QStringLiteral("Shared baseline");
+        AddImage(*baselineLayout, directory, image, title, extent);
         AddText(*baselineLayout,
                 QStringLiteral("%1 · %2").arg(baselineName, baseline.value(QStringLiteral("state")).toString()));
     }

@@ -1,6 +1,7 @@
 #include "internal/viewport_render_recovery.h"
 
 #include "design_tokens.h"
+#include "internal/flow_layout.h"
 #include "internal/render_graph_availability.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_preview.h"
@@ -8,16 +9,17 @@
 #include "internal/render_preview.h"
 #include "internal/renderer_workspace.h"
 
+#include <ludus/foundation/math/scalar.hpp>
+
 #include <QApplication>
+#include <QBoxLayout>
 #include <QClipboard>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QGridLayout>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QToolButton>
-#include <QVBoxLayout>
 
 namespace ludus::editor
 {
@@ -343,10 +345,13 @@ bool RendererWorkspace::RestoreViewportPreview(bool shouldUseRaster)
 ViewportRenderRecoveryNotice::ViewportRenderRecoveryNotice(RendererWorkspace& inoutWorkspace, QWidget* parent)
     : QWidget(parent), mWorkspace(inoutWorkspace), mMessage(new QLabel(this)), mActionProblem(new QLabel(this)),
       mPrimary(new QPushButton(this)), mDetails(new QPushButton(QStringLiteral("Show diagnostics"), this)),
-      mRaster(new QPushButton(QStringLiteral("Use raster preview"), this))
+      mRaster(new QPushButton(QStringLiteral("Use raster preview"), this)),
+      mRow(new QBoxLayout(QBoxLayout::LeftToRight)), mActions(new FlowLayout(nullptr, design::SPACING_SMALL))
 {
     setObjectName(QStringLiteral("viewportRenderRecovery"));
-    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    // The wrapped message needs more height in a narrower viewport. A fixed height would stay at the size hint, cut
+    // the message off and leave the rest of the row blank.
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
     mMessage->setObjectName(QStringLiteral("viewportRenderRecoveryMessage"));
     mMessage->setTextFormat(Qt::PlainText);
     mMessage->setWordWrap(true);
@@ -357,18 +362,23 @@ ViewportRenderRecoveryNotice::ViewportRenderRecoveryNotice(RendererWorkspace& in
     mPrimary->setProperty("visualRole", QStringLiteral("primary"));
     mDetails->setObjectName(QStringLiteral("viewportRenderRecoveryDetails"));
     mRaster->setObjectName(QStringLiteral("viewportRenderRecoveryRaster"));
-    QGridLayout* layout = new QGridLayout(this);
-    layout->setContentsMargins(design::SPACING_SMALL,
-                               design::SPACING_SMALL,
-                               design::SPACING_SMALL,
-                               design::SPACING_SMALL);
-    layout->setColumnStretch(2, 1);
-    constexpr foundation::int32 COLUMN_COUNT = 3;
-    layout->addWidget(mMessage, 0, 0, 1, COLUMN_COUNT);
-    layout->addWidget(mPrimary, 1, 0);
-    layout->addWidget(mDetails, 1, 1);
-    layout->addWidget(mRaster, 1, 2, Qt::AlignLeft);
-    layout->addWidget(mActionProblem, 2, 0, 1, COLUMN_COUNT);
+    // One compact row where it fits: the message leads, and its actions sit beside it instead of under it, so the
+    // notice takes one line of the document rather than a tall block. arrangeActions handles narrow viewports.
+    QVBoxLayout* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(design::SPACING_SMALL,
+                              design::SPACING_SMALL,
+                              design::SPACING_SMALL,
+                              design::SPACING_SMALL);
+    outer->setSpacing(design::SPACING_EXTRA_SMALL);
+    mRow->setContentsMargins(0, 0, 0, 0);
+    mRow->setSpacing(design::SPACING_SMALL);
+    mRow->addWidget(mMessage, 1);
+    mRow->addLayout(mActions);
+    mActions->addWidget(mPrimary);
+    mActions->addWidget(mDetails);
+    mActions->addWidget(mRaster);
+    outer->addLayout(mRow);
+    outer->addWidget(mActionProblem);
 
     connect(mPrimary, &QPushButton::clicked, this, &ViewportRenderRecoveryNotice::activatePrimary);
     connect(mDetails, &QPushButton::clicked, this, &ViewportRenderRecoveryNotice::showDiagnostics);
@@ -415,15 +425,41 @@ void ViewportRenderRecoveryNotice::refresh()
     {
         mMessage->setText(mRecovery.Guidance.isEmpty() == true
                               ? mRecovery.Message
-                              : mRecovery.Message + QLatin1Char('\n') + mRecovery.Guidance);
+                              : mRecovery.Message + QLatin1Char(' ') + mRecovery.Guidance);
         mPrimary->setText(GetActionLabel(mRecovery.Action));
         mDetails->setVisible(mRecovery.Action != ViewportRenderAction::ShowDiagnostics);
         mRaster->setVisible(mRecovery.CanUseRaster);
+        arrangeActions();
     }
     setVisible(HasProblem());
     if (hasPreviousProblem != HasProblem())
     {
         Q_EMIT ProblemVisibilityChanged(HasProblem());
+    }
+}
+
+void ViewportRenderRecoveryNotice::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    arrangeActions();
+}
+
+void ViewportRenderRecoveryNotice::arrangeActions()
+{
+    // The buttons or their labels may have changed since the layout last measured them.
+    mActions->invalidate();
+    const QSize actions = mActions->sizeHint();
+    const foundation::int32 available = contentsRect().marginsRemoved(layout()->contentsMargins()).width();
+    const foundation::int32 beside = available - mRow->spacing() - actions.width();
+    // The minimum hint is as wide as the longest word, which cannot wrap.
+    const bool canSitBeside =
+        beside >= mMessage->minimumSizeHint().width() &&
+        foundation::math::Max(mMessage->heightForWidth(beside), actions.height()) <=
+            mMessage->heightForWidth(available) + mRow->spacing() + mActions->heightForWidth(available);
+    const QBoxLayout::Direction direction = canSitBeside == true ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+    if (mRow->direction() != direction)
+    {
+        mRow->setDirection(direction);
     }
 }
 
@@ -472,10 +508,11 @@ void ViewportRenderRecoveryNotice::activatePrimary()
                 mRecovery.Message = QStringLiteral("The preview still couldn't start.");
                 mRecovery.Guidance = QStringLiteral("Close and reopen Ludus, then open this World again.");
                 mRecovery.Action = ViewportRenderAction::ShowDiagnostics;
-                mMessage->setText(mRecovery.Message + QLatin1Char('\n') + mRecovery.Guidance);
+                mMessage->setText(mRecovery.Message + QLatin1Char(' ') + mRecovery.Guidance);
                 mPrimary->setText(GetActionLabel(mRecovery.Action));
                 mDetails->hide();
                 mRaster->hide();
+                arrangeActions();
                 show();
             }
             return;

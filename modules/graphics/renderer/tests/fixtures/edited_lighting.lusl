@@ -1,0 +1,8 @@
+#include "graph_schemas.luslh"
+
+DeferredLightingOutput LightingMain(in DeferredVarying value)
+{
+    DeferredLightingOutput shaded = ResolveDeferredLighting(value);
+    shaded.Color.xyz = saturate(shaded.Color.xyz) * 0.125 + float32x3(0.125, 0.5, 0.75);
+    return shaded;
+}

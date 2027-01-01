@@ -449,6 +449,20 @@ FormatCapabilities FormatLimits(RasterFormat format) noexcept
     return result;
 }
 
+// The copy target accepts index buffers without touching a vertex array's binding.
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32) noexcept
+{
+    glBindBuffer(GL_COPY_WRITE_BUFFER, GetRasterWebGl().Buffers[slot]);
+    for (const BufferWrite& write : writes)
+    {
+        glBufferSubData(GL_COPY_WRITE_BUFFER,
+                        static_cast<GLintptr>(write.Offset),
+                        static_cast<GLsizeiptr>(write.Bytes.GetSize()),
+                        write.Bytes.GetDataOrNull());
+    }
+    glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+    return RasterGlResult();
+}
 RasterStatus RasterCreateBuffer(usize slot,
                                 const BufferDescription& info,
                                 ludus::foundation::BorrowedView<const uint8> bytes,

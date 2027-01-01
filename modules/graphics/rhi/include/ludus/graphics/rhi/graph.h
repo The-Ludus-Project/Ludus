@@ -62,6 +62,8 @@ struct RasterRectangle final
     ludus::foundation::uint32 Width = 0;
     /// Vertical pixel count.
     ludus::foundation::uint32 Height = 0;
+    /// Compares position and size.
+    [[nodiscard]] constexpr bool operator==(const RasterRectangle&) const noexcept = default;
 };
 /// One selected color attachment, with independent initialization and optional MSAA resolve.
 struct RasterColorAttachment final

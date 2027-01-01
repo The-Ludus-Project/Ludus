@@ -63,6 +63,8 @@ existing item that covers the work.
   review.
 - Use **In Validation** when required acceptance evidence is the remaining
   step. Record the pending or failing check and its link on the issue or PR.
+  Tick each issue checkbox [when you post its evidence](docs/wiki/contribute/index.md#prioritize-roadmap-work),
+  so the open boxes show what remains.
   Do not hold an issue there for hardware the project lacks: follow
   [GPU acceptance per backend and capability](#gpu-acceptance-per-backend-and-capability).
   Do not hold a finished feature there for a trial with other people: give the trial

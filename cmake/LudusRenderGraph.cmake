@@ -13,6 +13,7 @@ function(_ludus_render_graph_helper_files out)
         renderer_environment_layout.luslh probe_volume_layout.luslh deferred_layout.luslh deferred_binding_slots.luslh
         renderer_atmosphere_layout.luslh terrain_layer_layout.luslh
         renderer_skinning.luslh renderer_skinning_bindings.slang skinning_layout.luslh skinning_layout.h
+        foliage_wind.luslh renderer_foliage_wind_bindings.slang foliage_wind_layout.luslh foliage_wind_layout.h
         renderer_surface_functions.slang renderer_eye.slang material_scattering.slang material_program.slang material_program.h coated_diffuse.slang dielectric.slang coated_diffuse_layout.h conductor_spectrum.h material.h scene_shader.slang stochastic_reuse.slang primary_hit_record.slang scene_query.slang scene_analytic.slang scene_field.slang emitter_chord.slang scene_edge_hit.slang scene_edge_visibility.slang scene_detector.slang scene_payload.slang visibility_buffer.slang ray_shader.slang
         ray_shader.luslh foundation_math.luslh scene_shader.luslh scene_payload.luslh scene_triangle_queries.luslh renderer_deferred_fullscreen.luslh
         triangle_loop_queries.luslh compute_bvh_queries.luslh query_providers.json
@@ -40,7 +41,7 @@ function(_ludus_render_graph_helper_files out)
         list(APPEND helper_files renderer_lit.slang)
     endif()
     foreach(manifest IN LISTS manifests)
-        foreach(recipe renderer_gpu_preview renderer_gpu_preview_image renderer_authored renderer_authored_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_deferred_material renderer_deferred_lighting renderer_deferred_depth renderer_flat renderer_output renderer_shadow)
+        foreach(recipe renderer_gpu_preview renderer_gpu_preview_image renderer_authored renderer_authored_shadow renderer_clustered_authored renderer_clustered_authored_shadow renderer_deferred_material renderer_deferred_lighting renderer_atmosphere_deferred renderer_deferred_depth renderer_flat renderer_output renderer_shadow)
             string(JSON source GET "${manifest}" "${recipe}" source)
             list(APPEND helper_files "${source}")
         endforeach()

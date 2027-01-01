@@ -53,8 +53,8 @@ for the example of integrating light sampling and continuation in one loop.
 
 The [exclusive direction proposal](../development/render-graph-authoring.md#bind-a-direction-proposal)
 supports [nested role and class resolution](../development/render-graph-authoring.md#resolve-proposals-by-scene-role)
-for scene compute. Collections, measurement
-composition and Editor inspection below remain proposals.
+for scene compute. [Mixed query collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+bind the built-in surface and blocker reducers. Editor inspection below remains proposed.
 
 A researcher supplies a second
 direction proposal in an installed project. Selecting it replaces both sampling
@@ -68,7 +68,7 @@ requires a different implementation for each boundary representation.
 | --- | --- |
 | [Exclusive triangle traversal slots](../development/render-graph-authoring.md#bind-triangle-query-providers) and their component dependencies | [A project direction proposal with paired density evaluation](../development/render-graph-authoring.md#bind-a-direction-proposal) in shader manifest v2 |
 | [Scene query v2](../development/render-graph-authoring.md#query-scenes-through-interface-v2) with a finite list of built-in representations | Independently authored providers and reducers over admitted data |
-| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and conservative skipping of empty raster work in direct execution | Per-operation obligations and effect checks across nested and merged work |
+| [Scene roles](../development/render-graph-authoring.md#declare-scene-domains-per-role) and [empty raster work](../development/render-graph-authoring.md#empty-work) in direct, ordered and merged execution | Effect checks for other operations and custom reducers |
 | [Matched primary visibility](../development/render-graph-authoring.md#share-primary-interactions-between-hybrid-visibility-and-ray-only-paths) and [separate detector power](../development/render-graph-authoring.md#measure-a-field-on-a-virtual-detector) | Checked composition of estimates of a common measurement |
 
 A project can implement operations over data it can already read. A new
@@ -283,9 +283,10 @@ triangles. A finite explicit tuple, or the slot default, binds one provider and
 its `Component` dependencies. The build generates and lowers one concrete LUSL
 entry per binding and checks conformance, role, stage, profiles, declared
 resources against reflected engine calls, and the specialization budget. The
-pass cooks as a `Custom` traversal, so the runtime format is unchanged. Collections with
-reducers and other stages remain proposed. Engine-owned providers for analytic
-spheres, planes and half-planes use a separate manifest list, `scene_query_providers`
+pass cooks as a `Custom` traversal, so the runtime format is unchanged.
+[Scene compute collections](../development/render-graph-authoring.md#reduce-mixed-scene-queries)
+bind engine-owned representations per role in manifest v2. Projects can also
+keep the shared manifest list `scene_query_providers`
 ([Trace analytic spheres and planes](../development/render-graph-authoring.md#trace-analytic-spheres-and-planes)).
 
 Here is a proposed slot binding for the worked example. The names are local

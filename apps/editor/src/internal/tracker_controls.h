@@ -14,14 +14,19 @@ namespace ludus::editor
 {
 class RenderPreview;
 
-/// Mac-only pairing UI. The host, camera and widgets all live on the GUI thread.
+/// Mac-only pairing UI. The GUI reads snapshots from the serial network queue.
 /// A new epoch invalidates a raster result still in flight at a control transition.
 class TrackerControls final : public QWidget
 {
+    Q_OBJECT
 public:
     TrackerControls(QWidget& inoutParent, RenderPreview& inoutPreview, foundation::uint64 worldId);
     ~TrackerControls() override;
     void Stop();
+    [[nodiscard]] LUDUS_INLINE bool IsTracking() const noexcept
+    {
+        return mCamera.IsTracking();
+    }
     void Refresh(bool isExtraction = false);
     [[nodiscard]] gameplay::camera::CameraSample Sample();
     void Published(const gameplay::camera::CameraSample& shot);
@@ -29,16 +34,28 @@ public:
     {
         return mIsSelected;
     }
+    [[nodiscard]] LUDUS_INLINE bool IsShowingCode() const noexcept
+    {
+        return mPort != 0;
+    }
     [[nodiscard]] LUDUS_INLINE foundation::uint64 GetEpoch() const noexcept
     {
         return mEpoch;
     }
 
+Q_SIGNALS:
+    void PoseReady();
+
 private:
+    void armNotification();
     void pair();
     void revoke();
+    void clearOffer();
+    void showOffer();
     void calibrate(bool shouldResume);
     void hold();
+    void beginCheck(bool shouldMeasure);
+    void showGuidance(const QString& message, const QString& prompt, bool canSetMark);
 
     QPointer<RenderPreview> mPreview;
     foundation::uint64 mWorldId;
@@ -47,8 +64,22 @@ private:
     LiveCamera mCamera;
     LiveMeasurement mLatest;
     gameplay::camera::CameraSample mPublished;
-    QString mAddresses;
+    QString mOffer;
+    foundation::uint16 mPort = 0;
+    QWidget* mPairing;
+    QLabel* mRecipient;
+    QLabel* mCode;
+    QLabel* mCountdown;
+    QPushButton* mCopy;
+    QLabel* mInstruction;
+    QLabel* mOffset;
     QLabel* mInformation;
+    QPushButton* mMovement;
+    QPushButton* mTravel;
+    QPushButton* mSetMark;
+    QPushButton* mEndCheck;
+    QPushButton* mDetails;
+    QString mCalibrationFailure;
     QPushButton* mPair;
     QPushButton* mApprove;
     QPushButton* mCalibrate;

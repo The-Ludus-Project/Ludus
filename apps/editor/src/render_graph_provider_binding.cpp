@@ -348,6 +348,65 @@ QJsonObject FindGraphNode(const QMap<QString, QByteArray>& files, const RenderGr
     return nodeIndex < 0 ? QJsonObject{} : nodes.at(nodeIndex).toObject();
 }
 
+/// An operation belongs to a manifest program shared by every caller. Leave the graph and traversal alone.
+bool BindOperation(QJsonObject& inoutManifest, const QJsonObject& node, const QJsonObject& choice, QString& outError)
+{
+    QJsonObject effective;
+    if (ResolveRenderGraphPipelineOptions(node, effective, outError) == false)
+    {
+        return false;
+    }
+    const QString programId = choice.value(QStringLiteral("program")).toString();
+    bool hasCaller = false;
+    for (const QJsonValueConstRef value : effective.value(QStringLiteral("shaders")).toArray())
+    {
+        const QJsonObject shader = value.toObject();
+        if (shader.value(QStringLiteral("stage")).toString() == QStringLiteral("compute") &&
+            shader.value(QStringLiteral("program")).toString() == programId)
+        {
+            hasCaller = true;
+        }
+    }
+
+    QJsonArray programs = inoutManifest.value(QStringLiteral("programs")).toArray();
+    const qsizetype index = FindRecord(programs, programId);
+    const QJsonArray operations = inoutManifest.value(QStringLiteral("operations")).toArray();
+    const qsizetype declaration = FindRecord(operations, choice.value(QStringLiteral("operation")).toString());
+    const QJsonObject before = choice.value(QStringLiteral("before")).toObject();
+    const QJsonObject after = choice.value(QStringLiteral("after")).toObject();
+    outError = QStringLiteral("The binding for %1 changed or is unavailable. Refresh the Algorithm Library and "
+                              "select a compatible provider.")
+                   .arg(programId);
+    if (hasCaller == false || effective.value(QStringLiteral("kind")).toString() != QStringLiteral("ComputePipeline") ||
+        choice.value(QStringLiteral("is_compatible")).toBool() == false || index < 0 || declaration < 0 ||
+        before.isEmpty() == true || after.isEmpty() == true)
+    {
+        return false;
+    }
+    const QJsonObject operation = operations.at(declaration).toObject();
+    QJsonObject program = programs.at(index).toObject();
+    if (program.value(QStringLiteral("stage")).toString() != QStringLiteral("compute") ||
+        program.value(QStringLiteral("operation")).toObject() != before ||
+        operation.value(QStringLiteral("cardinality")).toString() != QStringLiteral("Exclusive") ||
+        FindRecord(operation.value(QStringLiteral("providers")).toArray(),
+                   choice.value(QStringLiteral("provider")).toString()) < 0)
+    {
+        return false;
+    }
+    for (const QString& field : {QStringLiteral("id"), QStringLiteral("version"), QStringLiteral("scene_role")})
+    {
+        if (before.value(field) != after.value(field))
+        {
+            return false;
+        }
+    }
+    program.insert(QStringLiteral("operation"), after);
+    programs.replace(index, program);
+    inoutManifest.insert(QStringLiteral("programs"), programs);
+    outError.clear();
+    return true;
+}
+
 /// Remove every public option of caller that the binding invalidates, with its uses.
 QStringList RemoveConflictingOptions(QMap<QString, QByteArray>& inoutFiles,
                                      const RenderGraphNodeSelection& caller,
@@ -423,6 +482,10 @@ QStringList ListProviderBindingRemovals(const RenderGraphSnapshot& snapshot,
                                         const RenderGraphNodeSelection& caller,
                                         const QueryProviderChoice& choice)
 {
+    if (choice.Operation.isEmpty() == false)
+    {
+        return {};
+    }
     QMap<QString, QByteArray> files = snapshot.Files;
     return RemoveConflictingOptions(files,
                                     caller,
@@ -443,6 +506,15 @@ RenderGraphDocumentStatus BindQueryProvider(RenderGraphSnapshot& inoutSnapshot,
     if (ReadManifest(inoutSnapshot, manifest, build, outError) == false)
     {
         return RenderGraphDocumentStatus::Malformed;
+    }
+    if (choice.Operation.isEmpty() == false)
+    {
+        if (BindOperation(build, FindGraphNode(inoutSnapshot.Files, caller), choice.Operation, outError) == false)
+        {
+            return RenderGraphDocumentStatus::Conflict;
+        }
+        inoutSnapshot.Files.insert(manifest, EncodeCanonicalJson(build));
+        return RenderGraphDocumentStatus::Ok;
     }
     QString provider;
     const RenderGraphDocumentStatus declared = DeclareProvider(build, choice, provider, outError);

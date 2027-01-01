@@ -70,8 +70,43 @@ void ShowMessage(QLabel& inoutLabel, const QString& message)
 }
 } // namespace
 
-WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent, const QString& projectRoot, const QJsonObject& human)
-    : QWidget(&inoutParent), mProjectRoot(projectRoot), mRecipe(ReadHumanRecipe(human)),
+QMessageBox& AskHumanConflict(QWidget& inoutParent,
+                              const HumanHairProposal& proposal,
+                              const std::function<void(const HumanRecipe&)>& apply)
+{
+    const QString question =
+        proposal.Repairs.isEmpty() == true
+            ? QObject::tr("%1\n\nNothing changed. Unlock the other part or choose another style.").arg(proposal.Problem)
+            : proposal.Problem;
+    QMessageBox* confirm = new QMessageBox(QMessageBox::Question,
+                                           QObject::tr("These parts do not fit together"),
+                                           question,
+                                           QMessageBox::Cancel,
+                                           &inoutParent);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // A controller moves between the buttons, which the system's own alert does not show.
+    confirm->setOption(QMessageBox::Option::DontUseNativeDialog);
+#endif
+    confirm->setObjectName(QStringLiteral("humanConflict"));
+    confirm->setAttribute(Qt::WA_DeleteOnClose);
+    confirm->setDefaultButton(QMessageBox::Cancel);
+    for (qsizetype i = 0; i < proposal.Repairs.size(); ++i)
+    {
+        QPushButton* repair = confirm->addButton(proposal.Repairs[i].Action, QMessageBox::AcceptRole);
+        repair->setObjectName(QStringLiteral("humanRepair%1").arg(i));
+        QObject::connect(repair, &QPushButton::clicked, &inoutParent, [apply, recipe = proposal.Repairs[i].Recipe]() {
+            apply(recipe);
+        });
+    }
+    confirm->open();
+    return *confirm;
+}
+
+WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent,
+                                 const QString& projectRoot,
+                                 const QString& person,
+                                 const QJsonObject& human)
+    : QWidget(&inoutParent), mProjectRoot(projectRoot), mPerson(person), mRecipe(ReadHumanRecipe(human)),
       mMessage(MakeMessage(*this, QStringLiteral("humanMessage"))),
       mCookMessage(MakeMessage(*this, QStringLiteral("humanCookMessage")))
 {
@@ -100,6 +135,7 @@ WorldHumanPanel::WorldHumanPanel(QWidget& inoutParent, const QString& projectRoo
         {
             addRegionRow(*rows, static_cast<HumanHairRegion>(i));
         }
+        addHairActions(*rows);
         addStoredProblem(*rows);
     }
     rows->addRow(mMessage);
@@ -271,6 +307,30 @@ void WorldHumanPanel::addRegionRow(QFormLayout& inoutRows, HumanHairRegion regio
     inoutRows.addRow(name, field);
 }
 
+void WorldHumanPanel::addHairActions(QFormLayout& inoutRows)
+{
+    QPushButton* pictures = new QPushButton(tr("Choose Hair from Pictures…"), this);
+    pictures->setObjectName(QStringLiteral("humanPictures"));
+    pictures->setToolTip(tr("See every style on this human. Works with a mouse, the keyboard or a controller."));
+    connect(pictures, &QPushButton::clicked, this, &WorldHumanPanel::PicturesRequested);
+    inoutRows.addRow(pictures);
+    QPushButton* reroll = new QPushButton(tr("Reroll Unlocked Hair"), this);
+    reroll->setObjectName(QStringLiteral("humanReroll"));
+    reroll->setToolTip(tr("Draw another style and dye for every region that has a style and no lock."));
+    connect(reroll, &QPushButton::clicked, this, [this]() {
+        const HumanHairProposal proposal = RerollHumanHair(mLibrary, mRecipe, mPerson);
+        if (proposal.Problem.isEmpty() == true)
+        {
+            request(proposal.Recipe);
+        }
+        else
+        {
+            ShowError(proposal.Problem);
+        }
+    });
+    inoutRows.addRow(reroll);
+}
+
 void WorldHumanPanel::addStoredProblem(QFormLayout& inoutRows)
 {
     const HumanHairProposal stored = InspectHumanHair(mLibrary, mRecipe);
@@ -291,29 +351,9 @@ void WorldHumanPanel::apply(const HumanHairProposal& proposal, QComboBox& inoutC
         request(proposal.Recipe);
         return;
     }
-    const QString question =
-        proposal.Repairs.isEmpty() == true
-            ? tr("%1\n\nNothing changed. Unlock the other part or choose another style.").arg(proposal.Problem)
-            : proposal.Problem;
-    QMessageBox* confirm = new QMessageBox(QMessageBox::Question,
-                                           tr("These parts do not fit together"),
-                                           question,
-                                           QMessageBox::Cancel,
-                                           this);
-    confirm->setObjectName(QStringLiteral("humanConflict"));
-    confirm->setAttribute(Qt::WA_DeleteOnClose);
-    confirm->setDefaultButton(QMessageBox::Cancel);
-    for (qsizetype i = 0; i < proposal.Repairs.size(); ++i)
-    {
-        QPushButton* repair = confirm->addButton(proposal.Repairs[i].Action, QMessageBox::AcceptRole);
-        repair->setObjectName(QStringLiteral("humanRepair%1").arg(i));
-        connect(repair, &QPushButton::clicked, this, [this, recipe = proposal.Repairs[i].Recipe]() {
-            request(recipe);
-        });
-    }
     // The list shows the stored choice again; an accepted repair rebuilds the panel.
     inoutChoice.setCurrentIndex(previousIndex);
-    confirm->open();
+    static_cast<void>(AskHumanConflict(*this, proposal, [this](const HumanRecipe& recipe) { request(recipe); }));
 }
 
 void WorldHumanPanel::request(const HumanRecipe& recipe)

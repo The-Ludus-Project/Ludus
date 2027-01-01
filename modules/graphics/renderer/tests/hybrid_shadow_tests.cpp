@@ -895,8 +895,7 @@ void RenderCurvedShadowImages(const Device& device,
 void CheckCurvedShadow(std::string_view route,
                        const CurvedShadowScene& fixture,
                        const LinearImage& unoccluded,
-                       const LinearImage& shadowed,
-                       bool isGrazing)
+                       const LinearImage& shadowed)
 {
     // Ignore probes below eight linear codes, where a one-code error moves the visibility ratio by over 12%.
     constexpr float32 MINIMUM_CONTROL_CODES = 8;
@@ -1012,15 +1011,10 @@ void CheckCurvedShadow(std::string_view route,
                << ", maximum shadow visibility " << maximumShadowVisibility << ", contact edge displacement "
                << edgeDisplacement << " px (" << edgeDisplacement * PIXEL_WIDTH_WORLD << " m), crossings "
                << crossings);
-    // At grazing incidence, adjacent curved facets can share a shadow-map filter footprint.
-    // Bound the observed seam artifact to one column's worth of probes and half visibility,
-    // with one RGBA8 code of slack at the minimum admitted control radiance.
-    const usize allowedAttenuatedProbes = isGrazing == true ? HEIGHT - 2 : 0;
-    const float32 allowedLitLoss =
-        isGrazing == true ? .5F + 1 / MINIMUM_CONTROL_CODES : MAXIMUM_INTERIOR_VISIBILITY_LOSS;
-    CAPTURE(attenuatedLitProbes, allowedAttenuatedProbes, allowedLitLoss);
-    REQUIRE(attenuatedLitProbes <= allowedAttenuatedProbes);
-    REQUIRE(maximumLitLoss <= allowedLitLoss);
+    // Adjacent curved facets can share a shadow-map filter footprint, also at grazing incidence, where extending one
+    // facet's plane over the other used to darken a whole column beside a tessellation seam (#4868).
+    CAPTURE(attenuatedLitProbes);
+    REQUIRE(maximumLitLoss <= MAXIMUM_INTERIOR_VISIBILITY_LOSS);
     REQUIRE(falseLights == 0);
     REQUIRE(crossings == 1);
     REQUIRE(math::Abs(edgeDisplacement) <= MAXIMUM_CONTACT_DISPLACEMENT_PIXELS);
@@ -1042,12 +1036,11 @@ TEST_CASE("RT2 raster fallback retains curved-receiver shadow bias and contact v
              << "; light travel X/Z=" << travelWorld.X << "/" << travelWorld.Z << "; shadow slot "
              << renderer::internal::DIRECTIONAL_SHADOW_TEXELS << " texels; normalized depth base bias "
              << renderer::ShadowRegion{}.Bias << " plus per-tap projected reconstruction uncertainty");
-        const bool isGrazing = travelWorld == GRAZING_LIGHT_TRAVEL_WORLD;
         CurvedShadowScene fixture(travelWorld);
         LinearImage rasterControl{};
         LinearImage rasterShadowed{};
         RenderCurvedShadowImages(device, fixture, false, rasterControl, rasterShadowed);
-        CheckCurvedShadow("Default raster", fixture, rasterControl, rasterShadowed, isGrazing);
+        CheckCurvedShadow("Default raster", fixture, rasterControl, rasterShadowed);
 
         LinearImage fallbackControl{};
         LinearImage fallbackShadowed{};
@@ -1055,8 +1048,7 @@ TEST_CASE("RT2 raster fallback retains curved-receiver shadow bias and contact v
         CheckCurvedShadow(isAutomatic == true ? "Automatic fallback" : "ForceRaster",
                           fixture,
                           fallbackControl,
-                          fallbackShadowed,
-                          isGrazing);
+                          fallbackShadowed);
         REQUIRE(fallbackControl == rasterControl);
         REQUIRE(fallbackShadowed == rasterShadowed);
     }

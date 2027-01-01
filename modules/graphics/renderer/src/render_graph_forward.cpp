@@ -226,6 +226,10 @@ void SetRenderGraphForwardInterface(rhi::RasterShaderDescription& inoutDescripti
             inoutDescription.Bindings = {DEFERRED_BINDINGS.GetData(), DEFERRED_BINDINGS.GetSize()};
             inoutDescription.UniformMembers = {DEFERRED_MEMBERS.GetData(), DEFERRED_MEMBERS.GetSize()};
             break;
+        case format::StageRole::DeferredAtmosphereLightingFragment:
+            // InitializeSurface supplies the reflected layout of the same renderer recipe at shader creation.
+            inoutDescription.Artifact.Stage = rhi::ShaderStage::Fragment;
+            break;
         case format::StageRole::DeferredDepthCopyFragment:
             inoutDescription.Artifact.Stage = rhi::ShaderStage::Fragment;
             inoutDescription.Bindings = {DEPTH_COPY_BINDINGS.GetData(), DEPTH_COPY_BINDINGS.GetSize()};

@@ -323,15 +323,66 @@ again for each edited draw mesh. Now an edit checks the cells it reads and repla
 faces of the chunks it rebuilt. After "Edit to collision" ends, only the publication of
 those faces is left, because they are staged before the colliders are published.
 
-**The renderer still depends on the size of the grid.** The table ends when the scene
-has its new draw geometry. For the next frame, the renderer compares each mesh with the
-ones it holds, byte for byte, computes the bounds of all vertices and uploads each
-changed mesh whole. A temporary timer around that step gave, for the same edits on the
-larger grid, a median of 30 ms and a 95th percentile of 43 to 44 ms in three runs. Before
-the change it was 28 ms and 39 to 40 ms. A profile puts most of it in bounds and in
-copies of whole meshes. An edit there therefore still delays a frame. A game with
-frequent edits should keep each grid near the size of the courtyard until the renderer
-follows the edited ranges too.
+**The renderer follows the edited faces too.** The table ends when the scene has its new
+draw geometry. For the next frame, the renderer used to compare each mesh byte for byte,
+compute the bounds of all vertices and upload each changed mesh whole. Now the grid gives
+each draw mesh an identity and reports the runs of vertices and indices that changed. The
+renderer writes only those runs into a [spare copy of the mesh](../development/render-graph-authoring.md#change-part-of-a-mesh).
+
+The time of `Renderer.Update` for each edit, in ms:
+
+| Grid and edits | Median, before | Median, after | 95th percentile, before | 95th percentile, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 8.1 to 9.3 | 2.4 to 3.5 | 9.1 to 12.6 | **3.1 to 4.8** |
+| Courtyard, never repeating | 7.4 to 8.1 | 2.4 to 2.5 | 9.3 to 11.6 | **3.2 to 3.4** |
+| Tiled 2 × 2, repeating | 27.4 to 32.9 | 4.3 to 5.7 | 37.9 to 49.3 | **7.3 to 11.0** |
+| Tiled 2 × 2, never repeating | 28.7 to 32.7 | 4.4 to 6.1 | 40.4 to 49.8 | **7.0 to 8.4** |
+
+Measured on 2026-12-30 on the same Apple M5, in Release builds of the player at `4410a0f7f`
+(before) and `6e2174f8c` (after). The builds alternated for three runs of 96 edits each,
+and every run started and ended with at least 65 % of the processor idle. The repeating
+edits are those of the first table and return to earlier states. The others never do.
+
+The processor runs slower when it has less to do. On the larger grid, the whole edit of
+the first table takes 7.1 to 10.8 ms at the 95th percentile after this change, and 4.0 to
+5.3 ms before it, for the repeating edits. The rebuild runs the same code: when the main
+thread was kept busy after each update, its 95th percentile returned from 5.4 to 5.5 ms to
+3.0 to 3.1 ms. The whole edit and the renderer together still fall from 39 to 53 ms to 13
+to 22 ms, so an edit there can still miss one 60 Hz tick.
+
+**An edit keeps the parts of the scene that it did not change.** After that change, the
+mesh update itself was about 0.5 ms of each edit. Most of the rest prepared the scene
+again and did not depend on the size of the meshes. On the larger grid, the largest parts
+were creating the materials (2.5 ms), releasing the old ones (1.8 ms), creating the
+antialiasing resources with a new G-buffer (1.1 ms) and allocating a 6 MB draw table (0.7
+to 0.8 ms). Now a new scene
+[keeps the materials and the G-buffer](../development/render-graph-authoring.md#what-a-changed-scene-keeps)
+of the scene it replaces, and its draw table holds only its draws.
+
+The time of `Renderer.Update` for each edit, in ms:
+
+| Grid and edits | Median, before | Median, after | 95th percentile, before | 95th percentile, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 4.1 to 5.4 | 1.2 to 1.9 | 7.0 to 8.7 | **2.1 to 3.5** |
+| Courtyard, never repeating | 3.3 to 4.7 | 1.2 to 2.2 | 4.6 to 6.6 | **2.1 to 3.7** |
+| Tiled 2 × 2, repeating | 5.8 to 6.9 | 2.4 to 3.6 | 9.4 to 10.2 | **4.5 to 6.5** |
+| Tiled 2 × 2, never repeating | 5.7 to 8.0 | 2.7 to 3.7 | 12.5 to 14.1 | **5.1 to 6.9** |
+
+The whole edit and the renderer together, in ms. Edits over a tick are those that took more
+than 16.67 ms, out of 288:
+
+| Grid and edits | 95th percentile, before | 95th percentile, after | Over a tick, before | Over a tick, after |
+| --- | --- | --- | --- | --- |
+| Courtyard, repeating | 11.7 to 14.6 | **6.0 to 8.2** | 2 | 0 |
+| Courtyard, never repeating | 6.0 to 8.3 | **3.3 to 5.7** | 0 | 0 |
+| Tiled 2 × 2, repeating | 15.8 to 18.2 | **11.7 to 17.1** | 17 | 8 |
+| Tiled 2 × 2, never repeating | 16.4 to 17.9 | **8.1 to 10.9** | 17 | 0 |
+
+Measured on 2026-12-30 and 2026-12-31 on the same Apple M5 in the same way, in Release
+builds of the player at `a8433b2df` (before) and `30dbfac2e` (after). Compare the two
+columns of one table only: the processor's speed differs between the sessions. Repeating
+edits on the larger grid can still miss a tick. The rebuild before the renderer takes most
+of that time, and the slowest of those edits took 34.8 ms.
 
 [Check a Release package](../modules/content/voxel.md#check-a-release-package) repeats
 the table's measurement.

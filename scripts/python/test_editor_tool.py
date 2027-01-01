@@ -473,6 +473,39 @@ class RealProcessTests(unittest.TestCase):
         return {"protocol": 1, "job": job, "operation": operation,
                 "project": str(self.project), "expected_sha256": digest}
 
+    def migrate(self, digest):
+        client = self.client(self.context(self.make_runtime("")))
+        client.send(dict(self.request("project_migrate", digest), engine_version="0.1.0"))
+        events = client.events()
+        self.assertNotIn("command", [event["type"] for event in events])
+        return events[-1]
+
+    def test_confirmed_project_update_uses_host_profile_and_preserves_launch(self):
+        for host, profile in (("Linux", "linux-clang-debug"), ("Darwin", "macos-clang-debug"),
+                              ("Windows", "windows-msvc-debug")):
+            with self.subTest(host=host), patch("platform.system", return_value=host):
+                digest = self.write_project(["", "two words"])
+                result = self.migrate(digest)
+                self.assertEqual("success", result["outcome"], result)
+                project = json.loads(self.project.read_text())
+                self.assertEqual((2, profile, "app"), (project["version"], project["preset"], project["target"]))
+                self.assertEqual({"cwd": ".", "args": ["", "two words"]}, project["run"])
+                lock = self.source / "ludus.lock.json"
+                self.assertEqual("0.1.0", json.loads(lock.read_text())["engine"]["version"])
+                lock.unlink()
+
+    def test_update_refuses_a_changed_project_or_existing_lock(self):
+        digest = self.write_project()
+        current = self.write_project(["new"])
+        before = self.project.read_bytes()
+        self.assertEqual("Conflict", self.migrate(digest)["code"])
+        lock = self.source / "ludus.lock.json"
+        self.assertFalse(lock.exists())
+        lock.write_bytes(b"preserve")
+        self.assertEqual("Conflict", self.migrate(current)["code"])
+        self.assertEqual(b"preserve", lock.read_bytes())
+        self.assertEqual(before, self.project.read_bytes())
+
     @unittest.skipUnless(sys.platform == "darwin", "Built-in World Play uses Metal")
     def test_builtin_world_launch_reports_child_failure_and_drains_stop(self) -> None:
         digest = self.write_project()

@@ -67,6 +67,7 @@ struct FoliageSelection final
                                               const ViewDescription& view,
                                               foundation::BorrowedView<const FoliageChoice> previous,
                                               foundation::BorrowedView<FoliageChoice> choices,
-                                              FoliageSelection& outSelection) noexcept;
+                                              FoliageSelection& outSelection,
+                                              foundation::float32 windMargin = 0) noexcept;
 } // namespace internal
 } // namespace ludus::graphics::renderer

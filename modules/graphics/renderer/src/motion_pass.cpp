@@ -19,11 +19,11 @@ bool IsAccepted(Status status) noexcept
 {
     return status == Status::Ready || status == Status::Pending;
 }
-bool IsVertexStageValid(const rhi::RasterShaderDescription& vertex, bool isSkinned) noexcept
+bool IsVertexStageValid(const rhi::RasterShaderDescription& vertex, bool isSkinned, bool hasCompute) noexcept
 {
     if (vertex.Artifact.Stage != rhi::ShaderStage::Vertex || vertex.Inputs.GetSize() != ATTRIBUTE_COUNT ||
         vertex.UniformMembers.IsEmpty() == false ||
-        vertex.Bindings.GetSize() != (isSkinned == true ? SKINNED_BINDING_COUNT : 0))
+        vertex.Bindings.GetSize() != (isSkinned == true ? (hasCompute == true ? 1 : SKINNED_BINDING_COUNT) : 0))
     {
         return false;
     }
@@ -36,10 +36,11 @@ bool IsVertexStageValid(const rhi::RasterShaderDescription& vertex, bool isSkinn
             return false;
         }
     }
+    const uint32 firstBinding = hasCompute == true ? LUDUS_SKIN_PREVIOUS_PALETTE_BINDING : LUDUS_SKIN_INFLUENCE_BINDING;
     for (const rhi::RasterBinding& binding : vertex.Bindings)
     {
         if (binding.Kind != rhi::RasterBindingKind::StorageRead || binding.MinSize != sizeof(math::Vector4) ||
-            binding.Binding < LUDUS_SKIN_INFLUENCE_BINDING || binding.Binding > LUDUS_SKIN_PREVIOUS_PALETTE_BINDING)
+            binding.Binding < firstBinding || binding.Binding > LUDUS_SKIN_PREVIOUS_PALETTE_BINDING)
         {
             return false;
         }
@@ -53,14 +54,15 @@ Status MotionPass::Initialize(rhi::DeviceHandle device,
                               const rhi::RasterShaderDescription& rigidVertex,
                               const rhi::RasterShaderDescription* skinnedVertexOrNull,
                               const rhi::RasterShaderDescription& fragment,
-                              rhi::BindingLayoutHandle skinLayout) noexcept
+                              rhi::BindingLayoutHandle skinLayout,
+                              bool hasCompute) noexcept
 {
     if (mSetup != Status::NotReady)
     {
         return Status::InvalidState;
     }
-    if (IsVertexStageValid(rigidVertex, false) == false ||
-        (skinnedVertexOrNull != nullptr && IsVertexStageValid(*skinnedVertexOrNull, true) == false) ||
+    if (IsVertexStageValid(rigidVertex, false, false) == false ||
+        (skinnedVertexOrNull != nullptr && IsVertexStageValid(*skinnedVertexOrNull, true, hasCompute) == false) ||
         fragment.Artifact.Stage != rhi::ShaderStage::Fragment || fragment.Inputs.IsEmpty() == false ||
         fragment.Bindings.IsEmpty() == false || fragment.UniformMembers.IsEmpty() == false)
     {

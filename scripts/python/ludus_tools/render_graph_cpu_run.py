@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from . import render_graph_cpu as cpu
+from . import render_graph_controls as controls
 from . import render_graph_scene as scene_bundle
 from . import render_graph as graph
 from .errors import ToolingError
@@ -175,9 +176,10 @@ def _stage_kernels(work, package, plan, admitted):
         yield library, stage['entry'], layout
 
 
-def prepare_editor_frame(manifest, output, *, width, height, trust_source, **options):
+def prepare_editor_frame(manifest, output, *, width, height, trust_source, execution=None, **options):
     """Return the same selected operations as the CLI to the native Editor's private worker."""
     _require(trust_source is True, 'trust', 'review the source and confirm native execution before running')
+    policy = controls.read_controls(execution)
     work = Path(output)
     _require(not work.exists() and not work.is_symlink(), work, 'choose a fresh private build directory')
     work.mkdir()
@@ -198,15 +200,24 @@ def prepare_editor_frame(manifest, output, *, width, height, trust_source, **opt
     for library, entry, layout in _stage_kernels(work, package, plan, admitted):
         (work / (library + '.layout')).write_bytes(layout)
         stages.append({'library': library, 'entry': entry})
-    return {'resources': resources, 'operations': operations, 'outputs': outputs, 'stages': stages}
+    frame = {'resources': resources, 'operations': operations, 'outputs': outputs, 'stages': stages}
+    if policy:
+        frame['execution'] = controls.capture_request(policy, plan, (width, height), options['helper'])
+    return frame
 
 
-def _emit(work, package, plan, admitted, selection, frames, reset_at):
+def _emit(work, package, plan, admitted, selection, frames, reset_at, request):
     """Generate only numeric tables, fixed enum/symbol names and layout bytes. Never emit user identifiers."""
     resources, operations, outputs = selection
     lines = [f'constexpr uint32 FRAME_COUNT = {frames};', f'constexpr uint32 RESET_AT = {reset_at or 0};',
              f'constexpr usize KERNEL_COUNT = {len(plan["programs"])};',
              f'constexpr usize OPERATION_COUNT = {len(operations)};']
+    data = json.dumps(request, separators=(',', ':')).encode('utf-8') if request else b''
+    lines.append(f'constexpr usize REQUEST_SIZE = {len(data)};')
+    lines.append('constexpr uint8 REQUEST[] = {')
+    for offset in range(0, len(data), 64):
+        lines.append(','.join(map(str, data[offset:offset + 64])) + ',')
+    lines.append('0};')
     stages = []
     for index, (library, entry, layout) in enumerate(_stage_kernels(work, package, plan, admitted)):
         lines.append(f'constexpr uint8 LAYOUT{index}[] = {{' + ','.join(map(str, layout)) + '};')
@@ -264,9 +275,13 @@ def _command(command, work):
 
 
 def run_graph(manifest, output, *, executor, sdk, compiler, configuration='Default', frames=1,
-              width=640, height=480, trust_source=False, reset_at=None):
+              width=640, height=480, trust_source=False, reset_at=None, execution=None, validate_only=False):
     """Build from trusted source in a new private tree. Never authorize a project-supplied artifact cache."""
-    _require(executor == 'cpu', 'executor', 'explicitly select cpu for this command')
+    _require((executor == 'cpu' and execution is None) or (executor is None and execution is not None),
+             'executor', 'explicitly select cpu or an execution request')
+    policy = controls.read_controls(execution)
+    if validate_only and policy is None:
+        policy = controls.single_cpu()
     _require(trust_source is True, 'trust', 'review the source before allowing native code with --trust-source')
     _require(type(frames) is int and 1 <= frames <= MAX_FRAMES and
              (reset_at is None or type(reset_at) is int and 1 <= reset_at <= frames),
@@ -278,7 +293,7 @@ def run_graph(manifest, output, *, executor, sdk, compiler, configuration='Defau
     output = Path(output).absolute()
     _require(not output.exists() and not output.is_symlink(), output, 'choose a new capture directory')
     try:
-        return _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at)
+        return _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at, policy, validate_only)
     except OSError as error:
         raise ToolingError('RenderGraphCpuExecution', f'Cannot write CPU capture. Check paths and storage: {error}') from error
 
@@ -295,7 +310,7 @@ def _configure_command(host, tools, *, build='.', os_name=os.name, find=shutil.w
     return command
 
 
-def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at):
+def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames, width, height, reset_at, policy, validate_only):
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.cpu-build-') as temporary:
         work = Path(temporary)
@@ -310,7 +325,8 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
                  'capture', 'reduce the frame count or view size to keep raw outputs within 4 GiB')
         # Only the artifacts just compiled from explicitly trusted source cross into this one child process.
         admitted = _admit_fresh_package(package)
-        _emit(work, package, plan, admitted, selection, frames, reset_at)
+        request = controls.capture_request(policy, plan, (width, height), tools / 'shaders')
+        _emit(work, package, plan, admitted, selection, frames, reset_at, request)
         _command(_configure_command(host, tools), work)
         _command(['cmake', '--build', '.', '--target', 'cpu_capture'], work)
         executable = work / ('cpu_capture.exe' if os.name == 'nt' else 'cpu_capture')
@@ -320,9 +336,17 @@ def _capture(manifest, output, tools, host, sdk, compiler, configuration, frames
         with tempfile.TemporaryDirectory(dir=output.parent, prefix='.cpu-output-') as staging:
             capture = Path(staging) / 'frames'
             capture.mkdir()
+            _command([str(executable), *(['validate-only'] if validate_only else [])], work)
+            if request:
+                report = json.loads((work / 'execution.json').read_bytes())
+                report['allowed'] = request['allowed']
+                (capture / 'execution.json').write_text(json.dumps(report, ensure_ascii=False) + '\n', encoding='utf-8')
+                if validate_only:
+                    capture.rename(output)
+                    return {'validated': True, 'execution': report}
+                result['execution'] = report
             for number in range(1, frames + 1):
                 (capture / str(number)).mkdir()
-            _command([str(executable)], work)
             for item in outputs:
                 stream = work / item['file']
                 _require(stream.is_file() and stream.stat().st_size == frames * item['bytes'], stream,

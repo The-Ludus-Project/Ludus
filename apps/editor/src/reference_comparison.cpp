@@ -27,8 +27,9 @@ constexpr usize RGB_CHANNELS = 3;
 constexpr float32 LUMINANCE_RED = 0.2126F;
 constexpr float32 LUMINANCE_GREEN = 0.7152F;
 constexpr float32 LUMINANCE_BLUE = 0.0722F;
-/// Eight-bit channel maximum of the difference image.
-constexpr float32 DIFFERENCE_CHANNEL_MAXIMUM = 255;
+/// Full-scale colours of the difference image, both at CIELAB lightness 69.
+constexpr QRgb BRIGHTER_COLOUR = 0xFFFF8C00;
+constexpr QRgb DARKER_COLOUR = 0xFF00B4FF;
 /// Grey level marking pixels without a committed reference sample.
 constexpr int32 UNCOMPARED_GREY = 64;
 /// Decibels per decade of power ratio, and the base of that decade.
@@ -42,17 +43,20 @@ float32 ComputeLuminance(const RgbValue& value) noexcept
     return value[0] * LUMINANCE_RED + value[1] * LUMINANCE_GREEN + value[2] * LUMINANCE_BLUE;
 }
 
-int32 ScaleDifference(float32 difference) noexcept
-{
-    const float32 scaled = math::Clamp(difference / REFERENCE_DIFFERENCE_FULL_SCALE, 0.0F, 1.0F);
-    return static_cast<int32>(scaled * DIFFERENCE_CHANNEL_MAXIMUM + .5F);
-}
-
 QString GetSpaceName(ReferenceComparisonSpace space)
 {
     return space == ReferenceComparisonSpace::Display ? QStringLiteral("display") : QStringLiteral("linear");
 }
 } // namespace
+
+QRgb GetSignedDifferenceColour(float64 fraction) noexcept
+{
+    const QRgb fullColour = fraction >= 0 ? BRIGHTER_COLOUR : DARKER_COLOUR;
+    const float64 scale = math::Min(math::Abs(fraction), 1.0);
+    return qRgb(qRound(qRed(fullColour) * scale),
+                qRound(qGreen(fullColour) * scale),
+                qRound(qBlue(fullColour) * scale));
+}
 
 namespace
 {
@@ -157,7 +161,8 @@ void CompareRows(uint32 rowCount,
                 ++inoutRows.VisiblyDifferent;
             }
             const float32 displayDifference = ComputeLuminance(rasterDisplay) - ComputeLuminance(referenceDisplay);
-            row[x] = qRgb(ScaleDifference(displayDifference), 0, ScaleDifference(-displayDifference));
+            row[x] =
+                GetSignedDifferenceColour(static_cast<float64>(displayDifference / REFERENCE_DIFFERENCE_FULL_SCALE));
             inoutRows.MinimumSamples = math::Min(inoutRows.MinimumSamples, pixel.Samples);
             ++comparison.ComparedPixels;
         }

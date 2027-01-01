@@ -872,7 +872,7 @@ def cmd_render_graph(args) -> int:
             raise ToolingError("MissingTools", "Select project shader tools or supply --helper and --compiler.")
         payload = {"frame": prepare_editor_frame(args.manifest, args.output, width=args.width, height=args.height,
                                                  configuration=args.configuration, trust_source=args.trust_source,
-                                                 **options)}
+                                                 execution=args.execution, **options)}
         if args.project:
             options['cancel']()
         human = _json.dumps(payload, indent=2)
@@ -881,7 +881,7 @@ def cmd_render_graph(args) -> int:
         payload = {"run": run_graph(args.manifest, args.output, executor=args.executor, sdk=args.sdk,
                                     compiler=args.compiler, configuration=args.configuration, frames=args.frames,
                                     width=args.width, height=args.height, trust_source=args.trust_source,
-                                    reset_at=args.reset_at)}
+                                    reset_at=args.reset_at, execution=args.execution, validate_only=args.validate_only)}
         human = _json.dumps(payload, indent=2)
     elif args.graph_action in ("build-cpu", "verify-cpu-package"):
         from . import render_graph_cpu
@@ -1575,12 +1575,16 @@ def build_parser() -> argparse.ArgumentParser:
     frame.add_argument("--configuration", required=True)
     frame.add_argument("--width", type=int, required=True)
     frame.add_argument("--height", type=int, required=True)
+    frame.add_argument("--execution", type=Path)
     frame.add_argument("--trust-source", action="store_true")
     frame.set_defaults(func=cmd_render_graph)
     run_graph = graphs.add_parser("run", help="run a trusted configuration headlessly and export raw frames")
     run_graph.add_argument("manifest", help="trusted .lushader.json with a sibling .lurender.json")
     run_graph.add_argument("output", help="new directory for the complete capture")
-    run_graph.add_argument("--executor", choices=("cpu",), required=True, help="explicit single-device execution")
+    selection = run_graph.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--executor", choices=("cpu",), help="explicit single-device execution")
+    selection.add_argument("--execution", type=Path, help="external placement request or exported execution.json to replay")
+    run_graph.add_argument("--validate-only", action="store_true", help="export the plan without loading or executing shaders")
     run_graph.add_argument("--sdk", required=True, help="native installed SDK prefix")
     run_graph.add_argument("--compiler", required=True, help="pinned slangc executable")
     run_graph.add_argument("--configuration", default="Default")

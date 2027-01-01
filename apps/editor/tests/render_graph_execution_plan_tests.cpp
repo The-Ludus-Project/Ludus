@@ -746,3 +746,187 @@ TEST_CASE("Plan operations remain available when the optional resource report is
     CHECK(GetOperations(workspace).topLevelItemCount() == 3);
     CHECK(summaryOrNull->text().contains(QStringLiteral("Editor response budget")) == true);
 }
+
+namespace
+{
+QRect GetWidgetBounds(const QWidget& widget, const QWidget& ancestor)
+{
+    return {widget.mapTo(&ancestor, QPoint(0, 0)), widget.size()};
+}
+} // namespace
+
+TEST_CASE("Plan view shows a compact status when a plan becomes stale or a later validation fails",
+          "[editor][render-graph][execution-plan][layout]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QJsonObject plan = OpenWorkspace(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    RenderGraphExecutionPlan& overlay = canvas.GetExecutionPlan();
+    QWidget* page = overlay.GetPage();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    QTreeWidget* outlineOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("renderGraphTree"));
+    QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderGraphPlanPageState"));
+    REQUIRE(viewsOrNull != nullptr);
+    REQUIRE(outlineOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    viewsOrNull->setCurrentWidget(page);
+    QCoreApplication::processEvents();
+    CHECK(statusOrNull->isVisible() == false);
+    const QRect initialPage = GetWidgetBounds(*page, workspace);
+    const QRect initialOutline = GetWidgetBounds(*outlineOrNull, workspace);
+
+    const RenderGraphJobResult accepted = MakeResult(workspace, plan);
+    workspace.AcceptResult(accepted);
+    QCoreApplication::processEvents();
+    REQUIRE(overlay.GetFreshness() == RenderGraphPlanFreshness::Current);
+    CHECK(statusOrNull->isVisible() == true);
+    CHECK(statusOrNull->text().startsWith(QStringLiteral("Current plan")) == true);
+    CHECK(statusOrNull->text().contains(
+              QStringLiteral("Accepted configuration Default · draft revision %1").arg(accepted.Request.Revision)) ==
+          true);
+
+    SECTION("A later validation fails")
+    {
+        RenderGraphJobResult failed = MakeResult(workspace, plan);
+        failed.IsSuccessful = false;
+        failed.Code = QStringLiteral("InvalidGraph");
+        workspace.AcceptResult(failed);
+        QCoreApplication::processEvents();
+        CHECK(overlay.GetFreshness() == RenderGraphPlanFreshness::Current);
+        CHECK(statusOrNull->isVisible() == true);
+        CHECK(statusOrNull->text().contains(QStringLiteral("latest job failed")) == true);
+        CHECK(statusOrNull->toolTip().contains(QStringLiteral("latest job failed")) == true);
+
+        workspace.AcceptResult(MakeResult(workspace, plan));
+        CHECK(statusOrNull->text().contains(QStringLiteral("latest job failed")) == false);
+        failed.IsCancelled = true;
+        workspace.AcceptResult(failed);
+        CHECK(statusOrNull->isVisible() == true);
+        CHECK(statusOrNull->text().contains(QStringLiteral("latest job cancelled")) == true);
+    }
+    SECTION("Editing the graph makes the plan stale")
+    {
+        QString error;
+        REQUIRE(workspace.GetDocument().RenameNode(GetRoot(),
+                                                   GetDefault(),
+                                                   QStringLiteral("unused"),
+                                                   QStringLiteral("new_unused"),
+                                                   error) == RenderGraphDocumentStatus::Ok);
+        canvas.Rebuild();
+        Refresh(workspace);
+        QCoreApplication::processEvents();
+        REQUIRE(overlay.GetFreshness() == RenderGraphPlanFreshness::Stale);
+        CHECK(statusOrNull->isVisible() == true);
+        CHECK(statusOrNull->text().startsWith(QStringLiteral("Stale plan")) == true);
+        CHECK(statusOrNull->toolTip().contains(QStringLiteral("Accepted configuration Default")) == true);
+
+        RenderGraphJobResult failed = MakeResult(workspace, plan);
+        failed.IsSuccessful = false;
+        workspace.AcceptResult(failed);
+        CHECK(statusOrNull->isVisible() == true);
+        CHECK(statusOrNull->text().startsWith(QStringLiteral("Stale plan · latest job failed")) == true);
+    }
+
+    QCoreApplication::processEvents();
+    CHECK(GetOperations(workspace).topLevelItemCount() == 3);
+    CHECK(statusOrNull->wordWrap() == false);
+    const int32 rowHeight = statusOrNull->height();
+    CHECK(rowHeight > 0);
+    CHECK(rowHeight == statusOrNull->fontMetrics().height());
+    CHECK(GetWidgetBounds(*page, workspace) == initialPage);
+    CHECK(GetWidgetBounds(*outlineOrNull, workspace) == initialOutline);
+
+    // Narrowing the plan must not make a long status widen the page or wrap onto more lines.
+    constexpr int32 NARROW_WORKSPACE_WIDTH = 760;
+    constexpr int32 WORKSPACE_HEIGHT = 900;
+    workspace.resize(NARROW_WORKSPACE_WIDTH, WORKSPACE_HEIGHT);
+    QCoreApplication::processEvents();
+    CHECK(statusOrNull->isVisible() == true);
+    CHECK(statusOrNull->height() == rowHeight);
+    CHECK(page->rect().contains(GetWidgetBounds(*statusOrNull, *page)) == true);
+
+    const QRect narrowPlan = GetWidgetBounds(*viewsOrNull, workspace);
+    for (int32 index = 0; index < viewsOrNull->count(); ++index)
+    {
+        const QString name = viewsOrNull->tabText(index);
+        if (name == QStringLiteral("Canvas") || name == QStringLiteral("Scripts") ||
+            name == QStringLiteral("Variables"))
+        {
+            viewsOrNull->setCurrentIndex(index);
+            QCoreApplication::processEvents();
+            INFO(name.toStdString());
+            CHECK(GetWidgetBounds(*viewsOrNull, workspace) == narrowPlan);
+        }
+    }
+    viewsOrNull->setCurrentWidget(page);
+    overlay.Reset();
+    QCoreApplication::processEvents();
+    CHECK(statusOrNull->isVisible() == false);
+}
+
+TEST_CASE("Plan view shows the cause and repair when revealing an operation fails",
+          "[editor][render-graph][execution-plan][layout]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QJsonObject plan = OpenWorkspace(workspace, project);
+    RenderGraphCanvas& canvas = workspace.GetCanvas();
+    RenderGraphExecutionPlan& overlay = canvas.GetExecutionPlan();
+    QWidget* page = overlay.GetPage();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderGraphPlanPageState"));
+    REQUIRE(viewsOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    workspace.AcceptResult(MakeResult(workspace, plan));
+    viewsOrNull->setCurrentWidget(page);
+    QCoreApplication::processEvents();
+    const QRect initialPage = GetWidgetBounds(*page, workspace);
+
+    QString error;
+    REQUIRE(workspace.GetDocument().RenameNode(GetRoot(),
+                                               GetDefault(),
+                                               QStringLiteral("raster"),
+                                               QStringLiteral("renamed"),
+                                               error) == RenderGraphDocumentStatus::Ok);
+    Refresh(workspace);
+    REQUIRE(overlay.RevealOperation(1) == false);
+    QCoreApplication::processEvents();
+    CHECK(statusOrNull->isVisible() == true);
+    CHECK(viewsOrNull->currentWidget() == page);
+    CHECK(statusOrNull->text().startsWith(
+              QStringLiteral("Plan target unavailable. Its source node or exact caller binding changed.")) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Validate the current graph to update the plan.")) == true);
+    CHECK(statusOrNull->toolTip().contains(QStringLiteral("Plan target unavailable.")) == true);
+    CHECK(statusOrNull->toolTip().contains(QStringLiteral("Validate the current graph to update the plan.")) == true);
+    CHECK(GetWidgetBounds(*page, workspace) == initialPage);
+
+    REQUIRE(workspace.GetDocument().Undo() == true);
+    canvas.Rebuild();
+    Refresh(workspace);
+    REQUIRE(overlay.RevealOperation(1) == true);
+    CHECK(statusOrNull->text().contains(QStringLiteral("Plan target unavailable")) == false);
+    CHECK(statusOrNull->toolTip().contains(QStringLiteral("Plan target unavailable")) == false);
+}
+
+TEST_CASE("Plan view reports a failure even when no plan has been accepted",
+          "[editor][render-graph][execution-plan][layout]")
+{
+    QTemporaryDir project;
+    RendererWorkspace workspace({});
+    const QJsonObject plan = OpenWorkspace(workspace, project);
+    RenderGraphExecutionPlan& overlay = workspace.GetCanvas().GetExecutionPlan();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    QLabel* statusOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderGraphPlanPageState"));
+    REQUIRE(viewsOrNull != nullptr);
+    REQUIRE(statusOrNull != nullptr);
+    viewsOrNull->setCurrentWidget(overlay.GetPage());
+    RenderGraphJobResult failed = MakeResult(workspace, plan);
+    failed.IsSuccessful = false;
+    overlay.SetResult(failed);
+    QCoreApplication::processEvents();
+    CHECK(statusOrNull->isVisible() == true);
+    CHECK(statusOrNull->text() == QStringLiteral("Plan unavailable · latest job failed."));
+    overlay.Reset();
+    CHECK(statusOrNull->isVisible() == false);
+}

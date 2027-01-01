@@ -251,7 +251,7 @@ struct Record final
     RasterPipelineInfo Pipeline;
     StorageArray<uint8> Indices;
     /// Largest index (restart values as RESTART_INDEX_MAXIMUM) in each INDEX_MAXIMUM_BLOCK_INDICES block of
-    /// Indices. Index buffers are immutable after creation, so the maxima stay valid for the record's life.
+    /// Indices. Creation fills every block; RequestBufferUpdate refreshes the blocks it writes.
     StorageArray<uint32> IndexBlockMaxima;
     uint64 StorageBytes = 0;
     usize AuxiliaryHostBytes = 0;
@@ -1160,21 +1160,16 @@ LUDUS_INLINE usize CountIndexBlocks(usize count) noexcept
 {
     return (count + INDEX_MAXIMUM_BLOCK_INDICES - 1) / INDEX_MAXIMUM_BLOCK_INDICES;
 }
-/// Fills outMaxima with the per-block maxima of an index record's bytes. Returns false for a width other than
-/// 2 or 4 bytes, or when host storage cannot hold the maxima; the caller then abandons the record.
-bool BuildIndexBlockMaxima(const StorageArray<uint8>& indices, usize width, StorageArray<uint32>& outMaxima) noexcept
+/// Recomputes the maxima of blocks [firstBlock, endBlock) of an index record's bytes.
+void FillIndexBlockMaxima(const StorageArray<uint8>& indices,
+                          // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): bytes, then a half-open block range.
+                          usize width,
+                          usize firstBlock,
+                          usize endBlock,
+                          StorageArray<uint32>& inoutMaxima) noexcept
 {
-    if (IsIndexWidth(width) == false)
-    {
-        return false;
-    }
     const usize count = indices.GetSize() / width;
-    const usize blocks = CountIndexBlocks(count);
-    if (outMaxima.TryResize(blocks) == false)
-    {
-        return false;
-    }
-    for (usize block = 0; block < blocks; ++block)
+    for (usize block = firstBlock; block < endBlock; ++block)
     {
         const usize first = block * INDEX_MAXIMUM_BLOCK_INDICES;
         const usize end = math::Min(first + INDEX_MAXIMUM_BLOCK_INDICES, count);
@@ -1183,9 +1178,35 @@ bool BuildIndexBlockMaxima(const StorageArray<uint8>& indices, usize width, Stor
         {
             maximum = math::Max(maximum, ReadValidationIndex(indices.GetData(), width, i));
         }
-        outMaxima[block] = maximum;
+        inoutMaxima[block] = maximum;
     }
+}
+/// Fills outMaxima with the per-block maxima of an index record's bytes. Returns false for a width other than
+/// 2 or 4 bytes, or when host storage cannot hold the maxima; the caller then abandons the record.
+bool BuildIndexBlockMaxima(const StorageArray<uint8>& indices, usize width, StorageArray<uint32>& outMaxima) noexcept
+{
+    if (IsIndexWidth(width) == false)
+    {
+        return false;
+    }
+    const usize blocks = CountIndexBlocks(indices.GetSize() / width);
+    if (outMaxima.TryResize(blocks) == false)
+    {
+        return false;
+    }
+    FillIndexBlockMaxima(indices, width, 0, blocks, outMaxima);
     return true;
+}
+/// Refreshes the maxima of the blocks that cover `size` nonzero bytes from byte `offset` of an index record.
+/// The range lies within the record, whose maxima BuildIndexBlockMaxima built.
+void UpdateIndexBlockMaxima(const StorageArray<uint8>& indices,
+                            usize width,
+                            usize offset,
+                            usize size,
+                            StorageArray<uint32>& inoutMaxima) noexcept
+{
+    const usize blockBytes = INDEX_MAXIMUM_BLOCK_INDICES * width;
+    FillIndexBlockMaxima(indices, width, offset / blockBytes, (offset + size - 1) / blockBytes + 1, inoutMaxima);
 }
 /// Returns the largest index (restart values as RESTART_INDEX_MAXIMUM) in [first, first + count) of an
 /// index record whose maxima BuildIndexBlockMaxima built. Returns RESTART_INDEX_MAXIMUM, which no vertex count

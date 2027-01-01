@@ -43,6 +43,34 @@ def write_translator(root: Path, sdk: Path, *, binary: Path | None = None) -> Pa
     return binary
 
 
+class EditorSampleTests(unittest.TestCase):
+    def test_open_sample_projects_have_selectable_desktop_presets(self):
+        from ludus_tools.native import default_profile
+
+        root = Path(__file__).resolve().parents[2]
+        cmake = os.environ.get("LUDUS_TEST_CMAKE", shutil.which("cmake"))
+        profiles = {f"{system}-clang-{flavor}" for system in ("linux", "macos")
+                    for flavor in ("debug", "development", "release")}
+        for name in ("cornell-box", "live-edit-game", "scripted-game", "editor-sdk-project"):
+            with self.subTest(sample=name), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / name
+                shutil.copytree(root / "examples" / name, source,
+                                ignore=shutil.ignore_patterns("out", ".ludus", "CMakeUserPresets.json"))
+                paths, descriptor, _ = setup.supported_project(source)
+                lockfile.validate_descriptor_lock_agreement(descriptor.engine.version,
+                                                           lockfile.parse_lock_file(paths.lock_path))
+                presets = setup.read_object(source / "CMakePresets.json")
+                for key in ("configurePresets", "buildPresets", "testPresets"):
+                    self.assertLessEqual(profiles, {item["name"] for item in presets[key] if not item.get("hidden")})
+                if sys.platform in ("linux", "darwin"):
+                    native = default_profile().rsplit("-", 1)[0]
+                    records = {profile: {} for profile in profiles if profile.startswith(native)}
+                    configured = {"cmake": cmake}
+                    local, _ = setup.prepare_local_presets(source, configured, records, "RelWithDebInfo", keep_web=False)
+                    setup.write_object(source / "CMakeUserPresets.json", local)
+                    setup._list(source, configured, records, setup.run_command, os.environ.copy())
+
+
 class ProjectSetupTests(unittest.TestCase):
     profile = "linux-clang-development"
 
@@ -104,6 +132,42 @@ class ProjectSetupTests(unittest.TestCase):
                     setup.select_repair_sdk(self.project, tooling_root=self.tools)
                 select.assert_not_called()
 
+    def test_missing_base_preset_names_the_file_and_repair(self):
+        (self.project / "CMakePresets.json").write_text('{"version":6}')
+        with self.assertRaises(ToolingError) as failure:
+            self.repair()
+        for detail in (self.profile, "CMakePresets.json", "configurePresets", "Ninja", "RelWithDebInfo", "Repair Project Setup"):
+            self.assertIn(detail, failure.exception.message)
+        self.assertFalse((self.project / "CMakeUserPresets.json").exists())
+
+    def test_repair_builds_and_tests_a_migrated_project(self):
+        from ludus_tools.create import migrate_v1_to_v2
+
+        _isolate_sdk_store(self)
+        _add_cmake_package(self.sdk)
+        path = self.project / "ludus.project.json"
+        legacy = json.loads(path.read_text())
+        del legacy["engine"], legacy["template"]
+        legacy["version"] = 1
+        # Version 1 only admitted Linux profiles, even for projects opened on a Mac.
+        legacy["preset"] = "linux-clang-development"
+        path.write_text(json.dumps(legacy))
+        (self.project / "ludus.lock.json").unlink()
+        migrate_v1_to_v2(self.project, engine_version="0.1.0", preset=self.profile)
+        self.assertEqual(self.profile, json.loads(path.read_text())["preset"])
+
+        # Only the native Linux fixture has a real compiler and SDK headers for the target.
+        is_native_linux = sys.platform.startswith("linux") and self.profile.startswith("linux-")
+        runner = setup.run_command if is_native_linux else self.runner
+        for _ in range(2):
+            setup.repair_project(self.project, tooling_root=self.tools, sdk=self.sdk, runner=runner)
+            setup.check_project(self.project, tooling_root=self.tools, runner=runner)
+        if is_native_linux:
+            self.assertTrue((self.project / "out/build" / self.profile / legacy["target"]).is_file())
+        else:
+            self.assertTrue(any("--build" in command for command in self.calls))
+            self.assertTrue(any(Path(command[0]).name == "ctest" for command in self.calls))
+
     def test_fresh_clone_missing_local_setup_and_open_are_read_only(self):
         before = self.snapshot()
         with self.assertRaisesRegex(ToolingError, "setup is missing") as missing:
@@ -154,7 +218,7 @@ class ProjectSetupTests(unittest.TestCase):
         self.assertTrue(any(Path(a[0]).name == "ctest" for a in self.calls))
 
     def test_repair_ignores_runtime_files_and_keeps_project_rules(self):
-        runtime = ["/assets/.scene-writer.lock", ".DS_Store"]
+        runtime = ["/.ludus-trash/", "/assets/.scene-writer.lock", ".DS_Store"]
         created = (self.project / ".gitignore").read_text()
         self.assertTrue(set(runtime) <= set(created.splitlines()))
         self.repair()
@@ -164,10 +228,32 @@ class ProjectSetupTests(unittest.TestCase):
         ignore.write_text("/out/\n/CMakeUserPresets.json\n/.ludus/\n/custom/\n")
         self.repair()
         self.assertEqual(ignore.read_text(), "/out/\n/CMakeUserPresets.json\n/.ludus/\n/custom/\n"
-                         "\n/assets/.scene-writer.lock\n\n.DS_Store\n")
+                         "\n/.ludus-trash/\n\n/assets/.scene-writer.lock\n\n.DS_Store\n")
         before = ignore.read_bytes()
         self.repair()
         self.assertEqual(ignore.read_bytes(), before)
+
+    def test_repair_preserves_custom_ignore_bytes_and_ignores_only_root_removals(self):
+        ignore = self.project / ".gitignore"
+        custom = b"# local rules\r\n/other/\r\n!/other/keep"
+        ignore.write_bytes(custom)
+        self.repair()
+        repaired = ignore.read_bytes()
+        self.assertTrue(repaired.startswith(custom + b"\r\n"))
+        self.assertEqual(repaired.splitlines().count(b"/.ludus-trash/"), 1)
+        self.repair()
+        self.assertEqual(ignore.read_bytes(), repaired)
+
+    def test_setup_leaves_the_ignore_files_of_checked_in_examples_unchanged(self):
+        # Development CI sets up the Cornell box example and rejects any edit of its tracked files.
+        examples = Path(__file__).resolve().parents[2] / "examples"
+        checked = 0
+        for ignore in sorted(examples.glob("*/.gitignore")):
+            lines = ignore.read_bytes().splitlines()
+            if b"/.ludus/" in lines:
+                checked += 1
+                self.assertEqual([rule for rule in setup.IGNORE_RULES if rule not in lines], [], ignore)
+        self.assertGreater(checked, 0)
 
     def test_a_refreshed_engine_install_does_not_make_the_recorded_setup_stale(self):
         # ./init.sh rebuilds this editor's engine whenever the checkout moved; its install keeps its path and

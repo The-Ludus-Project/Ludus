@@ -79,6 +79,18 @@ def check_sources(root, site):
     return failures
 
 
+def check_editor_guides(base, pages):
+    """Keep the two browser destinations tested in editor_guides_tests.cpp live."""
+    published = {entry["source"]: base + entry["output"] for entry in pages}
+    home = "https://the-ludus-project.github.io/Ludus/"
+    guides = {
+        "docs/wiki/index.md": home,
+        "docs/wiki/getting-started/first-project.md": home + "getting-started/first-project/",
+    }
+    return [f"Editor guide {source} must be published at {url}"
+            for source, url in guides.items() if published.get(source) != url + "index.html"]
+
+
 def read_pages(paths, base):
     workers = min(MAX_PAGE_WORKERS, os.cpu_count() or 1, len(paths) // PAGE_BATCH_SIZE)
     if workers < 2:
@@ -178,6 +190,7 @@ def check(root, site, config, documentation_only=False):
                 manifest = json.loads((site / "documentation-sources.json").read_text(encoding="utf-8"))
                 static_pages = {entry["output"] for entry in manifest.get("assets", [])
                                 if entry["source"].endswith(".html")}
+                failures.extend(check_editor_guides(base, manifest["pages"]))
             for missing in sorted(set(pages) - {"404.html"} - APPLICATION_PAGES - static_pages - indexed):
                 failures.append(f"Page missing from search index: {missing}")
     except (OSError, ValueError, KeyError, TypeError) as error:
