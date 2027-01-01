@@ -46,6 +46,12 @@ struct RenderGraphMetalLibrary final
     std::string_view EntryName;                              ///< Entry function of that stage.
     foundation::BorrowedView<const foundation::uint8> Bytes; ///< Complete `.metallib` file image.
 };
+/// One SPIR-V stage that a device package's manifest names, by the module it was admitted with.
+struct RenderGraphSpirvModule final
+{
+    foundation::Sha256Digest Sha256; ///< Digest of the complete little-endian SPIR-V module.
+    std::string_view EntryName;      ///< Entry point of that stage.
+};
 /// Immutable decoded runtime generation. Decode copies the input bytes, so the
 /// caller (for example an unloadable game module) may release its buffer as soon
 /// as Decode returns. Borrowed plan/program views stay valid until Reset or
@@ -109,6 +115,12 @@ public:
     /// @return False, leaving every stage unchanged, when the package is empty, carries no Metal stage, or has a
     /// Metal stage without a nonempty matching library.
     [[nodiscard]] bool UseMetalLibraries(foundation::BorrowedView<const RenderGraphMetalLibrary> libraries) noexcept;
+    /// Whether the package's SPIR-V stages are the named modules and no others, for a target whose manifest admitted
+    /// each module before deployment (Play on Device). A module may serve several stages.
+    /// @param modules Modules matched to a stage by SHA-256 and entry name; read only during the call.
+    /// @return False when the package is empty, carries no SPIR-V stage, or a stage or module has no counterpart.
+    [[nodiscard]] bool
+    HasOnlySpirvModules(foundation::BorrowedView<const RenderGraphSpirvModule> modules) const noexcept;
     /// Whether this package requires externally supplied trained encoder/decoder setup.
     /// False for an empty package; no allocation or model loading occurs.
     [[nodiscard]] bool HasLightTransformer() const noexcept;

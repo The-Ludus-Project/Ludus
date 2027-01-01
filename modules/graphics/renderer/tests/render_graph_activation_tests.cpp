@@ -798,6 +798,28 @@ TEST_CASE("Offline Metal libraries replace every Metal stage or none", "[render-
     CHECK(loaded.ColorVertex.Artifact.MslEntry == "vertexMain");
 }
 
+TEST_CASE("A device package names exactly the SPIR-V modules its generation carries", "[render-graph][activation]")
+{
+    const Array<uint8> spirv = MakeSpirvBytes();
+    const Array<uint8> bytes = MakeMultiTargetPackageBytes(AsText(spirv), true);
+    const Sha256Digest digest = ComputeSha256({spirv.GetData(), spirv.GetSize()});
+    renderer::RenderGraphPackage package;
+    StaticArray<renderer::RenderGraphSpirvModule, 3> modules{{
+        {digest, "FragmentMain"},
+        {digest, "VertexMain"},
+        {digest, "OtherMain"},
+    }};
+    CHECK(package.HasOnlySpirvModules({modules.GetData(), 2}) == false);
+    REQUIRE(package.Decode({bytes.GetData(), bytes.GetSize()}) == renderer::RenderGraphPackageStatus::Ready);
+    CHECK(package.HasOnlySpirvModules({modules.GetData(), 2}) == true);
+    CHECK(package.HasOnlySpirvModules({}) == false);
+    // A stage nobody admitted, a module of another build and one the generation does not carry all differ.
+    CHECK(package.HasOnlySpirvModules({modules.GetData(), 1}) == false);
+    CHECK(package.HasOnlySpirvModules({modules.GetData(), modules.GetSize()}) == false);
+    modules[1].Sha256 = {};
+    CHECK(package.HasOnlySpirvModules({modules.GetData(), 2}) == false);
+}
+
 TEST_CASE("RG3 runtime packages carry DXIL containers as bytes for Direct3D 12", "[render-graph][activation]")
 {
     const Array<uint8> package = MakeDxilPackageBytes(static_cast<uint32>(format::ShaderTarget::Dxil));

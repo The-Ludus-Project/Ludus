@@ -1640,7 +1640,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_device.add_argument("--graph", required=True, help="project-relative .lushader.json build manifest")
     prepare_device.add_argument("--graph-root", help="project-relative graph package root (default: manifest directory)")
     prepare_device.add_argument("--configuration", default="Default")
-    prepare_device.add_argument("--target", default="ipados-metal", choices=("ipados-metal",))
+    prepare_device.add_argument("--target", default="ipados-metal", choices=("android-vulkan", "ipados-metal"))
     prepare_device.add_argument("--applied-world", help="frozen World document with applied unsaved edits")
     prepare_device.add_argument("--presented-generation", help="graph generation or build tree the viewport presented")
     prepare_device.add_argument("--editor", help="absolute Ludus Editor executable that captures the World")

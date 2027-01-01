@@ -4,7 +4,9 @@ One job serves the Editor and the CLI (`ludus device prepare`). It freezes the a
 viewport camera, the project graph with its configuration and Graph settings, and the exact source
 and artifact revisions. It reuses the Editor's World extraction and SceneCook (`ludus_editor
 --capture-device-world`), the RG1 graph and shader build, the RG3 runtime cook and the pinned
-shader chain, then compiles each Metal stage for the device with the platform's own Metal compiler.
+shader chain. For iPadOS it compiles each Metal stage with the platform's own Metal compiler; for
+Android the runtime generation already carries the SPIR-V the device loads, so it admits each module's
+version and capabilities against what the player's Vulkan device enables.
 It never selects Engine Raster or any other renderer in place of the project graph. A project with
 saved graph bindings must admit the root and configuration for the World (render_graph_binding_cook).
 
@@ -21,6 +23,7 @@ import hashlib
 import math
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -57,7 +60,44 @@ TARGETS = {
         'operations': ('Raster',),
         'stages': ('vertex', 'fragment'),
     },
+    'android-vulkan': {
+        'platform': 'Android',
+        'backend': 'Vulkan',
+        'profile': 'spirv',
+        # The shader profile of RG1 raster stages (spirv_1_3, validated for vulkan1.1 in compile_graph_stage.py).
+        'language': 'vulkan1.1-spirv1.3',
+        # minSdk 29 of the Android player (apps/device_player/android/build.gradle) is Android 10.
+        'minimum_os': '10.0',
+        'operations': ('Raster',),
+        'stages': ('vertex', 'fragment'),
+    },
 }
+# Thanks to Khronos Group, "SPIR-V Specification", 2.3 "Physical Layout of a SPIR-V Module" and 3.31 "Capability",
+# https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html, for the header and instruction encoding read here.
+SPIRV_MAGIC = 0x07230203
+SPIRV_HEADER_WORDS = 5
+SPIRV_MAX_VERSION = 0x00010300
+SPIRV_OP_EXTENSION = 10
+SPIRV_OP_MEMORY_MODEL = 14
+SPIRV_OP_CAPABILITY = 17
+# Capabilities that need no Vulkan feature, or one the RHI enables wherever the driver has it (rhi_vulkan.cpp).
+# Anything else would make pipeline creation fail on the device, far from the shader that asked for it.
+SPIRV_CAPABILITIES = {0: 'Matrix', 1: 'Shader', 29: 'SampledImageArrayDynamicIndexing', 40: 'InputAttachment',
+                      43: 'Sampled1D', 44: 'Image1D', 46: 'SampledBuffer', 47: 'ImageBuffer', 50: 'ImageQuery',
+                      51: 'DerivativeControl'}
+# Names for the message about a refused capability; others are reported by number.
+REFUSED_SPIRV_CAPABILITIES = {
+    2: 'Geometry', 3: 'Tessellation', 9: 'Float16', 10: 'Float64', 11: 'Int64', 12: 'Int64Atomics', 22: 'Int16',
+    25: 'ImageGatherExtended', 32: 'ClipDistance', 33: 'CullDistance', 35: 'SampleRateShading', 39: 'Int8',
+    45: 'SampledCubeArray', 49: 'StorageImageExtendedFormats', 55: 'StorageImageReadWithoutFormat',
+    56: 'StorageImageWriteWithoutFormat', 61: 'GroupNonUniform', 4427: 'DrawParameters', 4472: 'RayQueryKHR',
+    5284: 'FragmentBarycentricKHR', 5301: 'ShaderNonUniform', 5302: 'RuntimeDescriptorArray',
+    5307: 'SampledImageArrayNonUniformIndexing', 5347: 'PhysicalStorageBufferAddresses',
+    5379: 'DemoteToHelperInvocation'}
+# SPIR-V extensions core in Vulkan 1.1, so they need nothing from the device.
+SPIRV_EXTENSIONS = frozenset(('SPV_KHR_storage_buffer_storage_class', 'SPV_KHR_multiview', 'SPV_KHR_device_group',
+                              'SPV_KHR_shader_draw_parameters', 'SPV_KHR_16bit_storage',
+                              'SPV_KHR_variable_pointers'))
 # The repair for each operation kind the first device player cannot run yet.
 UNSUPPORTED_OPERATIONS = {
     'RayTracing': 'Ray tracing and compute passes need their own device evidence before Play on Device admits '
@@ -293,6 +333,58 @@ def device_stages(graph, target, manifest_label):
     return stages
 
 
+def read_spirv_module(source, label, location):
+    """Capabilities and extensions one SPIR-V module declares, and its version word."""
+    def damaged(condition):
+        require(condition, 'Shader', f'{label} is not a complete SPIR-V module. Prepare the demo again; if this '
+                'repeats, repair the shader tools with Project > Repair Project Setup.', location=location)
+    damaged(len(source) % 4 == 0 and len(source) >= SPIRV_HEADER_WORDS * 4)
+    words = struct.unpack(f'<{len(source) // 4}I', source)
+    damaged(words[0] == SPIRV_MAGIC)
+    capabilities, extensions, cursor = [], [], SPIRV_HEADER_WORDS
+    while cursor < len(words):
+        opcode, count = words[cursor] & 0xffff, words[cursor] >> 16
+        damaged(count > 0 and cursor + count <= len(words))
+        if opcode == SPIRV_OP_MEMORY_MODEL:
+            return words[1], capabilities, extensions
+        if opcode == SPIRV_OP_CAPABILITY:
+            damaged(count == 2)
+            capabilities.append(words[cursor + 1])
+        elif opcode == SPIRV_OP_EXTENSION:
+            text = source[(cursor + 1) * 4:(cursor + count) * 4].split(b'\0', 1)[0]
+            extensions.append(text.decode('utf-8', 'replace'))
+        cursor += count
+    damaged(False)
+
+
+def admit_spirv_stage(stage, target, configuration, graph):
+    """Reject a module the target's Vulkan device cannot load, naming the shader and the repair."""
+    settings = TARGETS[target]
+    location = {'source': stage['source_file'] or graph['root_graph'], 'configuration': configuration}
+    label = f'{location["source"]}: {stage["entry"]} ({stage["stage"]})'
+    version, capabilities, extensions = read_spirv_module(stage['source'], label, location)
+    where = f'{settings["platform"]} {settings["backend"]}'
+    require(version <= SPIRV_MAX_VERSION, 'Unsupported', f'{label} is SPIR-V {version >> 16}.{version >> 8 & 0xff}, '
+            f'newer than {where} Play on Device loads ({settings["language"]}). Select a raster configuration '
+            'without ray queries and prepare again.', location=location)
+    refused = [REFUSED_SPIRV_CAPABILITIES.get(value, f'capability {value}') for value in capabilities
+               if value not in SPIRV_CAPABILITIES]
+    refused += [value for value in extensions if value not in SPIRV_EXTENSIONS]
+    require(not refused, 'Unsupported', f'{label} needs {", ".join(refused[:8])}, which {where} Play on Device does '
+            'not enable. Remove that operation from the shader, or select a configuration without it, and prepare '
+            'again.', location=location)
+
+
+def package_spirv_stages(stages, target, configuration, graph):
+    """Shader records of an Android demo. The runtime generation holds the modules, so the package adds no file."""
+    shaders = []
+    for stage in stages:
+        admit_spirv_stage(stage, target, configuration, graph)
+        shaders.append({'program': stage['program'], 'stage': stage['stage'], 'entry': stage['entry'],
+                        'spirv_sha256': build.digest(stage['source'])})
+    return shaders
+
+
 def metal_compiler_identity(target, runner=subprocess.run):
     sdk = TARGETS[target]['sdk']
     try:
@@ -327,6 +419,25 @@ def compile_metal_library(source, entry, target, work, cancel, runner=subprocess
         require(result.returncode == 0, 'Shader', f'{entry} does not compile for {settings["platform"]} Metal: ' +
                 result.stderr.decode('utf-8', 'replace').strip()[-1536:])
     return read_bounded(library, MAX_LIBRARY_BYTES, 'device Metal library')
+
+
+def package_metal_stages(stages, target, *, package, work, cancel, metal_compiler, identity):
+    """Compile each distinct stage into a device library below package and return the shader records."""
+    shaders, libraries = [], {}
+    (package / SHADER_DIRECTORY).mkdir()
+    for index, stage in enumerate(stages):
+        key = build.identity({'target': target, 'compiler': identity, 'stage': stage['stage'],
+                              'entry': stage['entry'], 'source': build.digest(stage['source'])})
+        if key not in libraries:
+            library = metal_compiler(stage['source'], stage['entry'], target, work / f'stage-{index}', cancel)
+            relative = f'{SHADER_DIRECTORY}/{key}.metallib'
+            (package / relative).write_bytes(library)
+            libraries[key] = (relative, build.digest(library))
+        relative, library_digest = libraries[key]
+        shaders.append({'program': stage['program'], 'stage': stage['stage'], 'entry': stage['entry'],
+                        'msl_sha256': build.digest(stage['source']), 'library': relative,
+                        'library_sha256': library_digest})
+    return shaders
 
 
 # --- Presented generation and staleness --------------------------------------
@@ -401,8 +512,15 @@ def verify_package(path, *, expected_identity=None):
         require(size == payload['bytes'] and actual_digest == payload['sha256'], 'Package',
                 f'The demo payload {relative} is damaged. Prepare the demo again.')
     try:
+        backend = TARGETS[manifest['target']['id']]['backend']
+        require(type(manifest['shaders']) is list and manifest['shaders'], 'Package', 'The demo lists no shaders. '
+                'Prepare the demo again.')
+        for shader in manifest['shaders']:
+            digest_name = 'msl_sha256' if backend == 'Metal' else 'spirv_sha256'
+            require(is_digest(shader[digest_name]), 'Package', 'The demo shader list is malformed. Prepare the demo '
+                    'again.')
         references = [manifest['world']['scene'], manifest['graph']['runtime'],
-                      *(shader['library'] for shader in manifest['shaders'])]
+                      *(shader['library'] for shader in manifest['shaders'] if backend == 'Metal')]
         for name in ('eye', 'target', 'up', 'vertical_fov', 'drawable', 'aspect_policy'):
             require(name in manifest['camera'], 'Package', 'The demo camera is incomplete.')
     except (KeyError, TypeError):
@@ -497,7 +615,6 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
     expected_sources = presented_provenance(presented_generation) if presented_generation else None
     world_capture = world_capture or capture_world
     graph_builder = graph_builder or build_graph
-    metal_compiler = metal_compiler or compile_metal_library
     output.mkdir(parents=True, exist_ok=True)
     with BuildTreeLock(output):
         remove_stale_staging(output)
@@ -506,7 +623,6 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
             package = staging / 'package'
             (package / 'world').mkdir(parents=True)
             (package / 'graph').mkdir()
-            (package / SHADER_DIRECTORY).mkdir()
             work = staging / 'work'
             work.mkdir()
             sources_before = reload.fingerprint(package_root)
@@ -531,20 +647,15 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
             require(build.digest(runtime_bytes) == summary['runtime_sha256'], 'Stale', 'The cooked graph runtime changed '
                     'while it was staged. Prepare again.')
             (package / GRAPH_RUNTIME).write_bytes(runtime_bytes)
-            identity = (compiler_identity or metal_compiler_identity)(target)
-            shaders, libraries = [], {}
-            for index, stage in enumerate(stages):
-                key = build.identity({'target': target, 'compiler': identity, 'stage': stage['stage'],
-                                      'entry': stage['entry'], 'source': build.digest(stage['source'])})
-                if key not in libraries:
-                    library = metal_compiler(stage['source'], stage['entry'], target, work / f'stage-{index}', cancel)
-                    relative = f'{SHADER_DIRECTORY}/{key}.metallib'
-                    (package / relative).write_bytes(library)
-                    libraries[key] = (relative, build.digest(library))
-                relative, library_digest = libraries[key]
-                shaders.append({'program': stage['program'], 'stage': stage['stage'], 'entry': stage['entry'],
-                                'msl_sha256': build.digest(stage['source']), 'library': relative,
-                                'library_sha256': library_digest})
+            tool_identities = {'graph': summary['tools']}
+            if TARGETS[target]['backend'] == 'Metal':
+                identity = (compiler_identity or metal_compiler_identity)(target)
+                tool_identities['metal'] = identity
+                shaders = package_metal_stages(stages, target, package=package, work=work, cancel=cancel,
+                                               metal_compiler=metal_compiler or compile_metal_library,
+                                               identity=identity)
+            else:
+                shaders = package_spirv_stages(stages, target, configuration, summary)
             checkpoint(cancel)
             require(len(summary['provenance']) <= MAX_GRAPH_SOURCES, 'Capacity', f'{graph_label} has '
                     f'{len(summary["provenance"])} source files; a device demo holds at most {MAX_GRAPH_SOURCES}. '
@@ -558,7 +669,7 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
                 saved_digest, _ = digest_file(root / world, MAX_WORLD_BYTES, 'World')
                 require(saved_digest == capture['savedFileSha256'], 'Stale', f'{world} changed during '
                         'preparation. Save or apply it and prepare again.', location={'source': world})
-            require(len(libraries) <= MAX_LIBRARIES, 'Capacity', f'{graph_label} cooks more than {MAX_LIBRARIES} '
+            require(len({shader.get('library') for shader in shaders}) <= MAX_LIBRARIES, 'Capacity', f'{graph_label} cooks more than {MAX_LIBRARIES} '
                     'distinct stages for the device.', location={'source': graph_label})
             payloads = []
             for item in sorted(package.rglob('*')):
@@ -588,7 +699,7 @@ def prepare(*, root, world, camera, graph, output, configuration='Default', targ
                           'uniform_values': summary['uniform_values'], 'passes': summary['operations'],
                           'sources': summary['provenance'], 'binding': binding},
                 'shaders': shaders,
-                'tools': {'graph': summary['tools'], 'metal': identity},
+                'tools': tool_identities,
                 'payloads': payloads,
             }
             data = encode_manifest(demo)

@@ -1975,6 +1975,49 @@ bool RenderGraphPackage::UseMetalLibraries(BorrowedView<const RenderGraphMetalLi
     }
     return true;
 }
+bool RenderGraphPackage::HasOnlySpirvModules(BorrowedView<const RenderGraphSpirvModule> modules) const noexcept
+{
+    if (mState.Get() == nullptr || modules.IsValid() == false || modules.IsEmpty() == true)
+    {
+        return false;
+    }
+    constexpr usize SPIRV_TARGET = static_cast<usize>(format::ShaderTarget::Spirv);
+    StaticArray<Sha256Digest, format::STAGE_ROLE_COUNT> digests{};
+    for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
+    {
+        const State::StageView& stage = mState->Stages[role][SPIRV_TARGET];
+        if (stage.IsPresent == false)
+        {
+            continue;
+        }
+        // Decoded words are in host order, which is little-endian on every supported device.
+        digests[role] = ComputeSha256(
+            {reinterpret_cast<const uint8*>(stage.Words.GetData()), stage.Words.GetSize() * sizeof(uint32)});
+        bool isNamed = false;
+        for (const RenderGraphSpirvModule& module : modules)
+        {
+            isNamed |= module.Sha256 == digests[role] && module.EntryName == stage.Entry;
+        }
+        if (isNamed == false)
+        {
+            return false;
+        }
+    }
+    for (const RenderGraphSpirvModule& module : modules)
+    {
+        bool isCarried = false;
+        for (usize role = 0; role < format::STAGE_ROLE_COUNT; ++role)
+        {
+            const State::StageView& stage = mState->Stages[role][SPIRV_TARGET];
+            isCarried |= stage.IsPresent == true && module.Sha256 == digests[role] && module.EntryName == stage.Entry;
+        }
+        if (isCarried == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 RenderGraphPlan RenderGraphPackage::GetPlan() const noexcept
 {
     if (mState.Get() == nullptr)

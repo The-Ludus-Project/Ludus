@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -49,11 +50,27 @@ def fake_world_capture(*, editor, root, world, camera_path, applied_world, desti
     return manifest
 
 
+def spirv_module(body, *, version=0x00010300, capabilities=(1,), extensions=()):
+    """A SPIR-V module of a header, its declarations and a memory model; body only changes its digest."""
+    words = [device_package.SPIRV_MAGIC, version, 0, 1, 0]
+    for capability in capabilities:
+        words += [2 << 16 | device_package.SPIRV_OP_CAPABILITY, capability]
+    for extension in extensions:
+        text = extension.encode() + b'\0'
+        text += b'\0' * (-len(text) % 4)
+        words += [(1 + len(text) // 4) << 16 | device_package.SPIRV_OP_EXTENSION,
+                  *struct.unpack(f'<{len(text) // 4}I', text)]
+    words += [3 << 16 | device_package.SPIRV_OP_MEMORY_MODEL, 0, 1]
+    return struct.pack(f'<{len(words)}I', *words) + hashlib.sha256(body).digest()
+
+
 class FakeGraphBuilder:
     """The RG1 build and RG3 cook: stages carry the shader sources and the settings they read."""
 
     def __init__(self, operations=(('Rasterize', 'Raster'),), stages=('vertex', 'fragment'), on_build=None,
-                 exports_color=True):
+                 exports_color=True, profile='metal', module=None):
+        self.profile = profile
+        self.module = module or {}
         self.operations = operations
         self.exports_color = exports_color
         self.stages = stages
@@ -73,8 +90,9 @@ class FakeGraphBuilder:
             source = next(data for path, data in sources.items() if path.endswith(('color.slang' if stage == 'fragment'
                                                                                    else 'geometry.slang')))
             msl = b'// msl\n' + json.dumps(settings, sort_keys=True).encode() + source
-            stages.append({'program': stage.title(), 'stage': stage, 'profile': 'metal', 'entry': stage + 'Main',
-                           'source': msl, 'source_file': 'renderer/main_shaders/color.slang'})
+            source = msl if self.profile == 'metal' else spirv_module(msl, **self.module)
+            stages.append({'program': stage.title(), 'stage': stage, 'profile': self.profile, 'entry': stage + 'Main',
+                           'source': source, 'source_file': 'renderer/main_shaders/color.slang'})
         runtime_bytes = b'LURGRT' + digest(json.dumps(provenance, sort_keys=True).encode() + configuration.encode()).encode()
         Path(runtime).write_bytes(runtime_bytes)
         return {'generation': build.identity(provenance), 'provenance': provenance, 'tools': {'tool/slangc': 'b' * 64},
@@ -307,11 +325,65 @@ class DevicePackageTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(manifest))
         error = self.assert_error('Unsupported', self.prepare, contains='Add "metal" to its profiles')
         self.assertEqual(error.location, {'source': 'renderer/main.lushader.json'})
-        self.assert_error('Unsupported', lambda: self.prepare(target='android-vulkan'))
+        self.assert_error('Unsupported', lambda: self.prepare(target='visionos-metal'), contains='android-vulkan')
         # No fallback renderer replaced the graph: the previous demo is still the published one.
         self.assertEqual(self.pointer()['generation'], accepted['identity'])
         self.assertEqual(device_package.current_package(self.output)['graph']['root_graph'],
                          'renderer/main.lurender.json')
+
+    def prepare_for_android(self, **builder):
+        manifest = json.loads(self.manifest.read_text())
+        manifest['profiles'] = ['metal', 'spirv']
+        self.manifest.write_text(json.dumps(manifest))
+        compiler = mock.Mock(side_effect=AssertionError('an Android demo needs no Metal compiler'))
+        return self.prepare(target='android-vulkan', graph_builder=FakeGraphBuilder(profile='spirv', **builder),
+                            metal_compiler=compiler, compiler_identity=compiler)
+
+    def test_android_package_names_the_modules_its_runtime_holds(self):
+        result = self.prepare_for_android()
+        manifest = device_package.verify_package(Path(result['package']), expected_identity=result['identity'])
+        self.assertEqual(manifest['target'], {
+            'id': 'android-vulkan', 'platform': 'Android', 'backend': 'Vulkan', 'language': 'vulkan1.1-spirv1.3',
+            'minimum_os': '10.0', 'operations': ['Raster'], 'stages': ['vertex', 'fragment']})
+        self.assertEqual({payload['path'] for payload in manifest['payloads']},
+                         {'world/scene.luscn', 'graph/runtime.lurgrt'})
+        for shader in manifest['shaders']:
+            self.assertEqual(set(shader), {'program', 'stage', 'entry', 'spirv_sha256'})
+        self.assertEqual(set(manifest['tools']), {'graph'})
+        # The World and camera are the ones an iPad demo of the same view carries.
+        metal = device_package.verify_package(Path(self.prepare(output=self.base / 'metal')['package']))
+        self.assertEqual(manifest['world'], metal['world'])
+        self.assertEqual(manifest['camera'], metal['camera'])
+        self.assertEqual(manifest['graph']['configuration'], metal['graph']['configuration'])
+
+    def test_android_rejects_what_its_device_cannot_run_and_keeps_the_previous_demo(self):
+        self.assert_error('Unsupported', lambda: self.prepare(target='android-vulkan'),
+                          contains='Add "spirv" to its profiles')
+        accepted = self.prepare_for_android()
+        error = self.assert_error('Unsupported', lambda: self.prepare_for_android(
+            operations=(('PathTrace/Kernel', 'RayTracing'),)), contains='Android Vulkan cannot run')
+        self.assertEqual(error.location['node'], 'PathTrace')
+        for module, expected in (({'capabilities': (1, 10)}, 'needs Float64'),
+                                 ({'capabilities': (1, 60000)}, 'needs capability 60000'),
+                                 ({'extensions': ('SPV_KHR_ray_query',)}, 'needs SPV_KHR_ray_query'),
+                                 ({'version': 0x00010500}, 'SPIR-V 1.5')):
+            with self.subTest(expected):
+                error = self.assert_error('Unsupported', lambda: self.prepare_for_android(module=module),
+                                          contains=expected)
+                self.assertIn('vertexMain (vertex)', error.message)
+                self.assertIn('prepare again', error.message)
+                self.assertEqual(error.location, {'source': 'renderer/main_shaders/color.slang',
+                                                  'configuration': 'Default'})
+        self.prepare_for_android(module={'extensions': ('SPV_KHR_storage_buffer_storage_class',)})
+        self.assertEqual(self.pointer()['previous'], accepted['identity'])
+
+    def test_damaged_spirv_is_reported_as_a_shader_failure(self):
+        whole = spirv_module(b'')
+        self.assertEqual(device_package.read_spirv_module(whole, 'stage', None), (0x00010300, [1], []))
+        for source in (b'', whole[:-1], b'\0' * 64, whole[:28], whole[:20] + b'\0' * 16,
+                       whole[:20] + struct.pack('<I', 0xffff << 16 | 17)):
+            self.assert_error('Shader', lambda: device_package.read_spirv_module(source, 'stage', None),
+                              contains='not a complete SPIR-V module')
 
     def test_missing_dependency_and_corrupt_inputs_preserve_the_previous_package(self):
         accepted = self.prepare()
@@ -446,11 +518,18 @@ class DevicePackageTests(unittest.TestCase):
                                            '-mios-version-min=17.0'])
 
 
+TOOL_TARGET = 'ipados-metal' if sys.platform == 'darwin' else 'android-vulkan'
+SHADER_IDENTITY = {'ipados-metal': 'msl_sha256', 'android-vulkan': 'spirv_sha256'}[TOOL_TARGET]
+
+
 @unittest.skipUnless(os.environ.get('LUDUS_DEVICE_EDITOR') and os.environ.get('LUDUS_RG1_HELPER') and
-                     os.environ.get('LUDUS_RG1_SLANG') and shutil.which('xcrun'),
-                     'set LUDUS_DEVICE_EDITOR, LUDUS_RG1_HELPER and LUDUS_RG1_SLANG on a Mac with Xcode')
+                     os.environ.get('LUDUS_RG1_SLANG') and
+                     (shutil.which('xcrun') if TOOL_TARGET == 'ipados-metal' else os.environ.get('LUDUS_RG1_SPIRV_VAL')),
+                     'set LUDUS_DEVICE_EDITOR, LUDUS_RG1_HELPER and LUDUS_RG1_SLANG on a Mac with Xcode, or also '
+                     'LUDUS_RG1_SPIRV_VAL on Linux')
 class DevicePackageToolTests(unittest.TestCase):
-    """The real Editor capture, RG1 build, RG3 cook and iPadOS Metal compiler on the First-Play fixture World."""
+    """The real Editor capture, RG1 build and RG3 cook on the First-Play fixture World: with the iPadOS Metal compiler
+    on a Mac, and for Android Vulkan with spirv-val on Linux."""
 
     def create_project(self, base):
         """The First-Play World without its player, and a project graph whose shader paints an unmistakable color."""
@@ -462,7 +541,8 @@ class DevicePackageToolTests(unittest.TestCase):
                              if 'firstPersonPlayer' not in entity['components']]
         (root / 'room.world.json').write_text(json.dumps(world, indent=2))
         # The engine's default raster graph, as the Editor copies it for a project to edit.
-        render_graph.new_workspace(root / 'renderer', output='offscreen', renderer_static=True, profiles=['metal'])
+        render_graph.new_workspace(root / 'renderer', output='offscreen', renderer_static=True,
+                                   profiles=['metal' if TOOL_TARGET == 'ipados-metal' else 'spirv'])
         manifest_path = root / 'renderer/main.lushader.json'
         manifest = json.loads(manifest_path.read_text())
         manifest['settings'] = [{'id': 'Tint', 'label': 'Tint', 'type': 'Float32', 'value': 1.0,
@@ -479,11 +559,14 @@ class DevicePackageToolTests(unittest.TestCase):
         camera = base / 'camera.json'
         camera.write_text(json.dumps(CAMERA))
         tools = {'helper': os.environ['LUDUS_RG1_HELPER'], 'compiler': os.environ['LUDUS_RG1_SLANG']}
+        if TOOL_TARGET == 'android-vulkan':
+            tools['validator'] = os.environ['LUDUS_RG1_SPIRV_VAL']
         options = dict(root=root, world='room.world.json', camera=camera, graph='renderer/main.lushader.json',
-                       output=base / 'demo', editor=Path(os.environ['LUDUS_DEVICE_EDITOR']), tools=tools)
+                       output=base / 'demo', editor=Path(os.environ['LUDUS_DEVICE_EDITOR']), tools=tools,
+                       target=TOOL_TARGET)
         return world, color, manifest, manifest_path, options
 
-    def test_first_play_world_and_distinctive_shader_prepare_for_ipados(self):
+    def test_first_play_world_and_distinctive_shader_prepare_for_the_device(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             world, color, manifest, manifest_path, options = self.create_project(base)
@@ -495,9 +578,11 @@ class DevicePackageToolTests(unittest.TestCase):
             first = prepare()
             self.assertEqual(first['graph']['settings'], {'Tint': 1.0})
             self.assertFalse(first['world']['applied_edits'])
-            libraries = [Path(base / 'demo/generations' / first['identity']) / shader['library']
-                         for shader in first['shaders']]
-            self.assertTrue(libraries and all(path.read_bytes()[:4] == b'MTLB' for path in libraries))
+            self.assertEqual({shader['stage'] for shader in first['shaders']}, {'vertex', 'fragment'})
+            if TOOL_TARGET == 'ipados-metal':
+                libraries = [Path(base / 'demo/generations' / first['identity']) / shader['library']
+                             for shader in first['shaders']]
+                self.assertTrue(all(path.read_bytes()[:4] == b'MTLB' for path in libraries))
             # An applied, unsaved transform edit reaches only the World.
             moved = json.loads(json.dumps(world))
             moved['entities'][1]['components']['transform']['x'] += 2
@@ -606,8 +691,8 @@ class DevicePackageToolTests(unittest.TestCase):
                 # A changed stage that still names the other build's source: its library no longer belongs to the graph.
                 other = {(item['program'], item['stage']): item for item in manifests['second']['shaders']}
                 shader = next(item for item in manifest['shaders']
-                              if item['msl_sha256'] != other[item['program'], item['stage']]['msl_sha256'])
-                shader['msl_sha256'] = other[shader['program'], shader['stage']]['msl_sha256']
+                              if item[SHADER_IDENTITY] != other[item['program'], item['stage']][SHADER_IDENTITY])
+                shader[SHADER_IDENTITY] = other[shader['program'], shader['stage']][SHADER_IDENTITY]
 
             def text_world(package, manifest):
                 (package / manifest['world']['scene']).write_bytes(b'not a cooked World')
