@@ -2080,6 +2080,23 @@ before mutating again. `Release` can cancel notification early, but accepted
 GPU writes still execute. Destroying public handles also leaves physical backing
 retained until completion. Cancellation is not rollback.
 
+### Write an idle buffer without a ticket
+
+`WriteIdleBuffer(device, buffer, writes)` replaces any number of byte runs in one
+call and returns with the buffer `Ready`. It is not limited by `TransferBytes`,
+and its cost follows the written bytes. Use it with a small ring of copies: draw
+one copy while the GPU still reads another, and write a copy that nothing uses.
+
+The rules above still apply. A buffer that a lease or a submitted frame holds
+returns `InvalidState`, and one with an unfinished mutation returns `NotReady`.
+Try another copy, or create one. A buffer from `RequestUpload` returns
+`Unsupported` where only the GPU can write its memory. None of these change the
+buffer. After any other failure its contents are unspecified, so replace it.
+
+On Metal and Vulkan the bytes go straight to the memory that `CreateBuffer`
+mapped. WebGPU and WebGL order the write before later commands. D3D12 queues a
+copy from staging, so a second write waits until the first has finished.
+
 ### Texture rectangles and rows
 
 `TextureRegion{mip, x, y, width, height}` selects a nonempty top-oriented rectangle

@@ -5,6 +5,7 @@
 #include <ludus/foundation/base/types.h>
 
 #include <QColor>
+#include <QHash>
 #include <QJsonObject>
 #include <QModelIndex>
 #include <QPersistentModelIndex>
@@ -144,7 +145,8 @@ public:
                  const QStringList& selection,
                  const QString& current,
                  const QJsonObject& renderableBinding);
-    /// Update displayed names in place so applying inspector edits preserves focus.
+    /// Update names, tooltips and searched text in place so applying inspector edits preserves focus. The current
+    /// query is not applied again: a renamed row stays listed until the query or filter changes.
     void UpdateLabels(const WorldDocument& document);
     /// Reveal an entity requested by viewport picking or diagnostic navigation.
     void RevealEntity(const QString& id);
@@ -173,6 +175,8 @@ protected:
 
 private:
     void refresh();
+    /// Write what each row shows and is searched by. Rebuild and UpdateLabels share it, so they cannot disagree.
+    void describeRows(const WorldDocument& document, const QHash<QString, QTreeWidgetItem*>& rows);
     void deselectCollapsedRows();
     void groupByPrefix();
     void updateEmptyText(foundation::int32 totalCount, foundation::int32 matchCount, const QString& query);

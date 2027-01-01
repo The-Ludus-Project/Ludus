@@ -21,7 +21,20 @@ struct PreparedShadowResources final
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
 };
 class ForwardSceneResources;
-/// One unpublished/active scene generation. Owns material incarnations and cache pins;
+class ForwardSceneGeneration;
+/// What a replacement may take from the published generation instead of preparing it again. Borrowed for the call.
+struct ForwardSceneReuse final
+{
+    /// The published generation, when its casters are unchanged; its finished shadow maps are kept.
+    const ForwardSceneGeneration* MatchingCastersOrNull = nullptr;
+    /// Whether only light values differ from MatchingCastersOrNull.
+    bool CanReuseGeometry = false;
+    /// The published generation, when both scenes have revisions. Materials whose inputs compare equal are shared.
+    const ForwardSceneGeneration* PreviousOrNull = nullptr;
+    /// Whether PreviousOrNull has the same environment.
+    bool CanReuseEnvironment = false;
+};
+/// One unpublished/active scene generation. Owns cache pins and shares materials with the generation it replaces;
 /// all submitted resources remain retained by Renderer/RHI after logical release.
 class ForwardSceneGeneration final
 {
@@ -68,9 +81,11 @@ private:
     foundation::core::UniquePtr<State> mState;
     friend class ForwardSceneResources;
 };
-/// Device/context-local bounded immutable asset cache. Exact copied bytes qualify reuse;
-/// hashes, caller pointers and revision hints never establish identity. One owner thread,
-/// outside acquired frames. Generations must be destroyed before this owner.
+/// Device/context-local bounded asset cache. Exact copied bytes qualify reuse; hashes and caller
+/// pointers never establish identity. Only a mesh whose owner gives it an identity
+/// (RenderGraphMeshContent) is matched by its revision. The cache keeps a spare copy of such a mesh and
+/// changes a copy only while no generation pins it and no frame reads it. One owner thread, outside
+/// acquired frames. Generations must be destroyed before this owner.
 class ForwardSceneResources final
 {
 public:
@@ -87,17 +102,24 @@ public:
                                                MaterialProgram probeProgram = {},
                                                bool canRefinePointShadowFaces = false) noexcept;
     /// Consume every input before returning. Failure preserves a null generation.
+    /// @param meshBounds Bounds of every vertex of each mesh in scene.Meshes (SceneMemberTable::MeshBounds).
     [[nodiscard]] rhi::RasterStatus Prepare(const RenderGraphSceneDescription& scene,
+                                            foundation::BorrowedView<const foundation::math::Aabb3> meshBounds,
                                             foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
                                             const DirectionalNearFootprint& footprint = {},
-                                            const ForwardSceneGeneration* matchingCastersOrNull = nullptr,
-                                            bool canReuseGeometry = false) noexcept;
+                                            const ForwardSceneReuse& reuse = {}) noexcept;
     /// Release unpinned mesh versions before an explicitly changed geometry revision is prepared.
+    /// Spare copies of the identified meshes that a generation still draws stay.
     void EvictIdleMeshes() noexcept;
     void Reset() noexcept;
     [[nodiscard]] RenderGraphSceneResourceReport GetReport() const noexcept;
 
 private:
+    [[nodiscard]] rhi::RasterStatus prepareOnce(const RenderGraphSceneDescription& scene,
+                                                foundation::BorrowedView<const foundation::math::Aabb3> meshBounds,
+                                                foundation::core::UniquePtr<ForwardSceneGeneration>& outGeneration,
+                                                const DirectionalNearFootprint& footprint,
+                                                const ForwardSceneReuse& reuse) noexcept;
     [[nodiscard]] rhi::RasterStatus prepareIntensityUpdate(ForwardSceneGeneration& inoutGeneration,
                                                            const ForwardSceneGeneration& previous,
                                                            const LightSelection& normalized) noexcept;

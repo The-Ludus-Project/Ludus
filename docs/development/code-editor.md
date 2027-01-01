@@ -25,6 +25,10 @@ A file can be open in two editor groups side by side. Both views share one
 buffer and one undo history, so an edit in one group appears in the other at
 once; each view keeps its own caret, selection, scroll position and wrap.
 
+When two open files share a name, their tabs add the folder that tells them
+apart: `shade.lusl · restir_di` and `shade.lusl · restir_gi`. The prompts about
+unsaved changes use the same names. Hover a tab for its full path.
+
 From a graph, choose **Open Source** to open its selected node's shader
 or its graph JSON in **Code**. The package file picker also opens the shader
 manifest and other files in the same draft. **Shader API** is available for
@@ -52,7 +56,8 @@ the active view.
 
 - **Outline** opens a searchable list of declarations, JSON keys or Markdown
   headings. Type to filter and press Enter to visit the selected entry.
-- The breadcrumb above the text opens the scopes containing the caret. When
+- The breadcrumb above the text opens the scopes containing the caret. In a
+  narrow pane it drops the outer scopes first; hover it for the whole path. When
   the first visible line is inside a scope that began above the viewport, the
   pinned scope header jumps to its start.
 - **Expand Selection** and **Shrink Selection** are available from the source

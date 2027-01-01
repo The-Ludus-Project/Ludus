@@ -96,7 +96,8 @@ bool Fail(QString& error, const QString& text)
     error = text;
     return false;
 }
-/// Distinct texture, tint and roughness combinations an authored World supports; identical surfaces are shared.
+/// Distinct texture, tint, metallic and roughness combinations an authored World supports; identical surfaces are
+/// shared.
 constexpr qsizetype MAX_AUTHORED_PREVIEW_SURFACES = 8;
 
 /// Share an identical authored surface or add one within MAX_AUTHORED_PREVIEW_SURFACES.
@@ -106,8 +107,8 @@ bool AddPreviewSurface(RenderScene& inoutScene, const PreviewSurface& surface, i
     {
         const PreviewSurface& existing = inoutScene.Surfaces[i];
         if (existing.Texture == surface.Texture && existing.Tint == surface.Tint &&
-            existing.FlatTint == surface.FlatTint && existing.Roughness == surface.Roughness &&
-            existing.TerrainControl == surface.TerrainControl)
+            existing.FlatTint == surface.FlatTint && existing.Metallic == surface.Metallic &&
+            existing.Roughness == surface.Roughness && existing.TerrainControl == surface.TerrainControl)
         {
             outIndex = i;
             return true;
@@ -173,15 +174,13 @@ constexpr float64 MAX_PREVIEW_COORDINATE = 1e6;
 constexpr float32 MAX_PREVIEW_COORDINATE_FLOAT = 1e6F;
 /// Orthogonality tolerance for a World object's composed transform.
 constexpr float32 WORLD_TRANSFORM_TOLERANCE = 1e-4F;
-/// Members of a preview mesh document: version, positions, uvs and indices.
-constexpr usize PREVIEW_MESH_FIELD_COUNT = 4;
 /// Most positions one preview mesh may declare.
 constexpr usize MAX_PREVIEW_MESH_POSITIONS = 4096;
 /// Most triangle indices one preview mesh may declare.
 constexpr usize MAX_PREVIEW_MESH_INDICES = 12288;
 /// Indices per triangle in a preview mesh index list.
 constexpr usize TRIANGLE_INDEX_COUNT = 3;
-/// Components of a preview mesh position (X, Y and Z).
+/// Components of a preview mesh position or normal (X, Y and Z).
 constexpr usize POSITION_COMPONENT_COUNT = 3;
 /// Unitless scale on the farthest scene-bound corner distance, so geometry on the bound is not
 /// clipped by rounding at a finite far plane.
@@ -794,12 +793,16 @@ bool Mesh(const QByteArray& bytes, PreviewMesh& mesh, QString& error)
     const auto object = document.Root();
     const auto positions = object.Get("positions"), uvs = object.Get("uvs"), indices = object.Get("indices");
     uint64 version = 0;
-    if (object.Fields({"version", "positions", "uvs", "indices"}) == false ||
-        object.MemberCount() != PREVIEW_MESH_FIELD_COUNT || object.Get("version").Integer(version) == false ||
-        version != 1 || positions.Array() == false || positions.Count() == 0 ||
-        positions.Count() > MAX_PREVIEW_MESH_POSITIONS || uvs.Array() == false || uvs.Count() != positions.Count() ||
-        indices.Array() == false || indices.Count() == 0 || indices.Count() > MAX_PREVIEW_MESH_INDICES ||
-        indices.Count() % TRIANGLE_INDEX_COUNT != 0)
+    // Optional: a mesh without normals is shaded with one normal per triangle.
+    const parsing::JsonValue normals = object.Get("normals");
+    const bool hasNormals = normals.Valid();
+    const bool hasKnownFields = hasNormals == true
+                                    ? object.Fields({"version", "positions", "uvs", "indices", "normals"})
+                                    : object.Fields({"version", "positions", "uvs", "indices"});
+    if (hasKnownFields == false || object.Get("version").Integer(version) == false || version != 1 ||
+        positions.Array() == false || positions.Count() == 0 || positions.Count() > MAX_PREVIEW_MESH_POSITIONS ||
+        uvs.Array() == false || uvs.Count() != positions.Count() || indices.Array() == false || indices.Count() == 0 ||
+        indices.Count() > MAX_PREVIEW_MESH_INDICES || indices.Count() % TRIANGLE_INDEX_COUNT != 0)
     {
         return Fail(error, QStringLiteral("Mesh needs v1, 1–4096 XYZ positions, matching UVs and triangle indices."));
     }
@@ -826,6 +829,26 @@ bool Mesh(const QByteArray& bytes, PreviewMesh& mesh, QString& error)
         }
         mesh.Positions.append(p);
         mesh.Uvs.append(t);
+    }
+    if (hasNormals == true && (normals.Array() == false || normals.Count() != positions.Count()))
+    {
+        return Fail(error,
+                    QStringLiteral("Mesh normals must match the positions, one XYZ direction each. Remove normals to "
+                                   "shade each triangle flat."));
+    }
+    for (usize i = 0; hasNormals == true && i < normals.Count(); ++i)
+    {
+        const parsing::JsonValue source = normals.At(i);
+        math::Vector3 normalMesh;
+        if (source.Array() == false || source.Count() != POSITION_COMPONENT_COUNT ||
+            number(source.At(0), normalMesh.X) == false || number(source.At(1), normalMesh.Y) == false ||
+            number(source.At(2), normalMesh.Z) == false ||
+            math::TryNormalize(normalMesh, normalMesh) != math::MathStatus::Success)
+        {
+            return Fail(error,
+                        QStringLiteral("Mesh normals[%1] must be three finite numbers that are not all zero.").arg(i));
+        }
+        mesh.Normals.append(normalMesh);
     }
     for (usize i = 0; i < indices.Count(); ++i)
     {
@@ -999,22 +1022,63 @@ bool LoadVoxel(const QString& root,
 
 /// Preview descriptor binding of an analytic sphere, plane, half-plane or planar mask.
 const QString ANALYTIC_SURFACE = QStringLiteral("analyticSurface");
+/// Preview descriptor names of a surface's constant metallic and perceptual roughness.
+const QString METALLIC_PROPERTY = QStringLiteral("metallic");
+const QString ROUGHNESS_PROPERTY = QStringLiteral("roughness");
 
+/// Whether a component definition declares a property.
+bool HasProperty(const QJsonObject& component, const QString& property)
+{
+    for (const QJsonValue value : component.value(QStringLiteral("properties")).toArray())
+    {
+        if (value.toObject().value(QStringLiteral("id")).toString() == property)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+/// Drop the bundled descriptor's Metallic and Roughness when the World's schema predates them.
+void RemoveUndeclaredSurfaceResponse(const WorldDocument& world, QJsonObject& inoutDescriptor)
+{
+    const QString role = QStringLiteral("renderable");
+    QJsonObject binding = inoutDescriptor.value(role).toObject();
+    const QJsonObject component = world.Component(binding.value(QStringLiteral("component")).toString());
+    QJsonObject properties = binding.value(QStringLiteral("properties")).toObject();
+    for (const QString& name : {METALLIC_PROPERTY, ROUGHNESS_PROPERTY})
+    {
+        if (HasProperty(component, properties.value(name).toString()) == false)
+        {
+            properties.remove(name);
+        }
+    }
+    binding.insert(QStringLiteral("properties"), properties);
+    inoutDescriptor.insert(role, binding);
+}
+
+/// Read a finite number from 0 to 1. outValue is unspecified on failure.
+bool ReadUnitNumber(const QJsonValue& value, float32& outValue)
+{
+    return Number(value, outValue) == true && outValue >= 0 && outValue <= 1;
+}
+/// Read the constant Metallic and Roughness of a component. outSurface is unspecified on failure.
+template <class Surface>
+bool ReadSurfaceResponse(const QJsonObject& values, Surface& outSurface)
+{
+    // The renderer's admission range for perceptual roughness.
+    constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
+    return ReadUnitNumber(values.value(METALLIC_PROPERTY), outSurface.Metallic) == true &&
+           ReadUnitNumber(values.value(ROUGHNESS_PROPERTY), outSurface.Roughness) == true &&
+           outSurface.Roughness >= MINIMUM_ROUGHNESS;
+}
 /// Read the constant base colour, Metallic and Roughness that a surface without a mesh carries in its component.
 template <class Surface>
 bool ReadConstantMaterial(const QJsonObject& values, Surface& outSurface)
 {
-    // The renderer's admission range for perceptual roughness.
-    constexpr float32 MINIMUM_ROUGHNESS = 0.045F;
-    const auto readUnit = [&values](const QString& key, float32& outValue) {
-        return Number(values.value(key), outValue) == true && outValue >= 0 && outValue <= 1;
-    };
-    return readUnit(QStringLiteral("r"), outSurface.BaseColor.X) == true &&
-           readUnit(QStringLiteral("g"), outSurface.BaseColor.Y) == true &&
-           readUnit(QStringLiteral("b"), outSurface.BaseColor.Z) == true &&
-           readUnit(QStringLiteral("metallic"), outSurface.Metallic) == true &&
-           readUnit(QStringLiteral("roughness"), outSurface.Roughness) == true &&
-           outSurface.Roughness >= MINIMUM_ROUGHNESS;
+    return ReadUnitNumber(values.value(QStringLiteral("r")), outSurface.BaseColor.X) == true &&
+           ReadUnitNumber(values.value(QStringLiteral("g")), outSurface.BaseColor.Y) == true &&
+           ReadUnitNumber(values.value(QStringLiteral("b")), outSurface.BaseColor.Z) == true &&
+           ReadSurfaceResponse(values, outSurface) == true;
 }
 /// Read a distance field's shape, step budget, constant material and placement.
 bool ReadDistanceField(const QJsonObject& values,
@@ -1608,6 +1672,7 @@ bool RenderScene::Load(const QString& root,
     {
         // A project may keep an older copy of the default schema, which has no analytic surfaces to bind.
         descriptor.remove(ANALYTIC_SURFACE);
+        RemoveUndeclaredSurfaceResponse(world, descriptor);
     }
     QJsonObject requiredDescriptor = descriptor;
     requiredDescriptor.remove(QStringLiteral("light"));
@@ -1648,15 +1713,21 @@ bool RenderScene::Load(const QString& root,
                                 number,
                                 number};
     // A project schema opts in to renderable coverage with a coverage-type property the descriptor maps.
-    const bool hasCoverageBinding = descriptor.value(QStringLiteral("renderable"))
-                                        .toObject()
-                                        .value(QStringLiteral("properties"))
-                                        .toObject()
-                                        .contains(GetWorldCoverageKey());
-    if (hasCoverageBinding == true)
+    const QJsonObject renderableProperties =
+        descriptor.value(QStringLiteral("renderable")).toObject().value(QStringLiteral("properties")).toObject();
+    if (renderableProperties.contains(GetWorldCoverageKey()) == true)
     {
         renderableNames.append(GetWorldCoverageKey());
         renderableTypes.append(GetWorldCoveragePropertyType());
+    }
+    // Metallic and Roughness are optional, so a descriptor written before them still binds.
+    for (const QString& name : {METALLIC_PROPERTY, ROUGHNESS_PROPERTY})
+    {
+        if (renderableProperties.contains(name) == true)
+        {
+            renderableNames.append(name);
+            renderableTypes.append(number);
+        }
     }
     if (Binding(world,
                 descriptor,
@@ -2462,6 +2533,22 @@ bool RenderScene::Load(const QString& root,
                 {
                     return Fail(outError, name + QStringLiteral(": choose mapped mesh/texture, RGB in [0,1]."));
                 }
+                // An unmapped property, or one a World saved before it existed omits, keeps the default response.
+                QJsonObject response{{METALLIC_PROPERTY, static_cast<float64>(object.Metallic)},
+                                     {ROUGHNESS_PROPERTY, static_cast<float64>(object.Roughness)}};
+                for (const QString& responseName : {METALLIC_PROPERTY, ROUGHNESS_PROPERTY})
+                {
+                    if (hasRenderable == true && values.contains(responseName) == true)
+                    {
+                        response.insert(responseName, values.value(responseName));
+                        object.HasAuthoredResponse = true;
+                    }
+                }
+                if (ReadSurfaceResponse(response, object) == false)
+                {
+                    return Fail(outError,
+                                name + QStringLiteral(": set Metallic from 0 to 1 and Roughness from 0.045 to 1."));
+                }
                 const QString parent = world.GetHierarchyParent(entity);
                 if (parent.isEmpty() == false)
                 {
@@ -2493,7 +2580,9 @@ bool RenderScene::Load(const QString& root,
                     for (int32 i = 0; i < candidate.Surfaces.size(); ++i)
                     {
                         if (candidate.Surfaces[i].Texture == object.Texture &&
-                            candidate.Surfaces[i].Tint == object.Tint)
+                            candidate.Surfaces[i].Tint == object.Tint &&
+                            candidate.Surfaces[i].Metallic == object.Metallic &&
+                            candidate.Surfaces[i].Roughness == object.Roughness)
                         {
                             object.Surface = i;
                             break;
@@ -2504,12 +2593,17 @@ bool RenderScene::Load(const QString& root,
                         if (candidate.Surfaces.size() == MAX_AUTHORED_PREVIEW_SURFACES)
                         {
                             return Fail(outError,
-                                        QStringLiteral("Preview supports eight distinct texture/tint combinations; "
-                                                       "identical surfaces are shared."));
+                                        QStringLiteral("Preview supports eight distinct combinations of texture, tint, "
+                                                       "Metallic and Roughness; identical surfaces are shared."));
                         }
                         object.Surface = static_cast<int32>(candidate.Surfaces.size());
-                        candidate.Surfaces.append(
-                            { .Texture = object.Texture, .Tint = object.Tint, .FlatTint = object.Tint });
+                        PreviewSurface surface;
+                        surface.Texture = object.Texture;
+                        surface.Tint = object.Tint;
+                        surface.FlatTint = object.Tint;
+                        surface.Metallic = object.Metallic;
+                        surface.Roughness = object.Roughness;
+                        candidate.Surfaces.append(surface);
                     }
                 }
                 float32 topWorld = -MAX_PREVIEW_COORDINATE_FLOAT;
@@ -3211,6 +3305,7 @@ void RenderScene::ApplyEnvironment(const PreviewEnvironment& environment)
     if (environment.HasWeather == true)
     {
         Rain = environment.Rain;
+        FoliageWind = environment.FoliageWind;
     }
     if (environment.HasWeather == true && Atmosphere.IsEnabled == true && Atmosphere.Clouds.Weather.IsEnabled == true)
     {
@@ -3617,7 +3712,7 @@ bool RenderScene::View(const PreviewViewOptions& options, rr::ViewDescription& o
     view.EnableLod = isReference == false;
     view.LodWidth = width;
     view.LodHeight = height;
-    outView = view;
+    outView = foundation::Move(view);
     outError.clear();
     return true;
 }
@@ -3939,13 +4034,11 @@ bool ComposeWorldScene(const RenderScene& authored,
         static_cast<uint32>(imported.Textures.GetSize()) + static_cast<uint32>(authored.Objects.size());
     for (int32 i = 0; i < authored.Objects.size(); ++i)
     {
-        // Authored surfaces keep their roughness, such as generated terrain and water; others use the default.
+        // A surface holds the response of textured and generated objects; a tint-only object holds its own.
         const PreviewObject& object = authored.Objects[i];
         const bool hasSurface = object.Surface >= 0 && object.Surface < authored.Surfaces.size();
-        const float32 roughness = hasSurface == true ? authored.Surfaces[object.Surface].Roughness : float32{.5F};
-        const float32 metallic = hasSurface == true && object.HasGeneratedSurface() == true
-                                     ? authored.Surfaces[object.Surface].Metallic
-                                     : float32{0};
+        const float32 roughness = hasSurface == true ? authored.Surfaces[object.Surface].Roughness : object.Roughness;
+        const float32 metallic = hasSurface == true ? authored.Surfaces[object.Surface].Metallic : object.Metallic;
         const math::Vector3 emission = hasSurface == true && object.HasGeneratedSurface() == true
                                            ? authored.Surfaces[object.Surface].Emission
                                            : math::Vector3{};

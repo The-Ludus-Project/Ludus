@@ -60,8 +60,9 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
     extraction.View = view;
     extraction.View.Atmosphere = scene.GetAtmosphereForView();
     extraction.View.Rain = scene.Rain;
+    extraction.View.FoliageWind = scene.FoliageWind;
     extraction.Revision = revision;
-    // Authored mesh documents carry no normals, and the forward renderer rejects a mesh without them
+    // Authored mesh documents may omit normals, and the forward renderer rejects a mesh without them
     // (issue 3005). Derive them before any geometry is borrowed; the extraction's scene copy owns them.
     if (definitionOrNull == nullptr)
     {
@@ -210,6 +211,7 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
             item.FoliageOrNull = &object.FoliageOrNull;
             item.FoliageLodMesh = object.FoliageLodMesh;
             item.FoliageLodPixels = object.FoliageLodPixels;
+            item.FoliageWind = object.FoliageWind;
         }
         item.Material.Color = color;
         // An authored masked renderable asks for DefaultStaticMasked techniques whatever its tint.
@@ -220,6 +222,16 @@ bool MakeRenderGraphExtraction(const RenderScene& scene,
                                                       : renderer::RenderGraphMaterial::Opaque;
         item.SurfaceTint = object.Tint;
         uint32 resolvedMaterial = object.Surface < 0 ? untexturedMaterial : static_cast<uint32>(object.Surface);
+        if (object.Surface < 0 && object.HasAuthoredResponse == true &&
+            materialSource == RenderGraphMaterialSource::World)
+        {
+            // Objects without an authored response keep sharing the neutral material.
+            renderer::SceneShaderMaterial response = extraction.Materials[untexturedMaterial];
+            response.Metallic = object.Metallic;
+            response.Roughness = object.Roughness;
+            resolvedMaterial = static_cast<uint32>(extraction.Materials.size());
+            extraction.Materials.append(response);
+        }
         if (extraction.Scene.Lit == false && materialSource == RenderGraphMaterialSource::Preview)
         {
             // The lit default displays the unlit tint as emission over a black base.
@@ -462,6 +474,7 @@ bool ExcludeFoliageItems(QVector<renderer::RenderGraphItem>& inoutItems)
             item.FoliageOrNull = nullptr;
             item.FoliageLodMesh = 0;
             item.FoliageLodPixels = 0;
+            item.FoliageWind = {};
             item.IsIntentionallyExcluded = true;
             hasFoliage = true;
         }

@@ -856,15 +856,7 @@ QString RenderGraphQuickAdd::getUnavailableMessage(const RenderGraphTemplate& en
             return QStringLiteral("No input accepts this connection. Show all to insert an unconnected graph.");
         }
     }
-    for (const QString& requirement : entry.Requirements)
-    {
-        const QString message = mUnavailableRequirements.value(requirement);
-        if (message.isEmpty() == false)
-        {
-            return message;
-        }
-    }
-    return {};
+    return GetTemplateRequirementWarning(entry, mUnavailableRequirements);
 }
 
 QString RenderGraphQuickAdd::describePorts(const RenderGraphTemplate& entry) const

@@ -312,6 +312,62 @@ RasterStatus CreateInitialBuffer(const LifetimeUploadTarget& target,
     }
     return status;
 }
+RasterStatus WriteInitialBuffer(const LifetimeUploadTarget& target, BorrowedView<const BufferWrite> writes) noexcept
+{
+    PollInitialBuffers();
+    // CreateInitialBuffer made the slot. One from RequestUpload can be past the table.
+    if (target.Buffer >= GetTransferD3D12().InitialBuffers.GetSize())
+    {
+        return RasterStatus::Unsupported;
+    }
+    Transfer& transfer = GetTransferD3D12().InitialBuffers[target.Buffer];
+    if (transfer.Fence != 0)
+    {
+        return RasterStatus::NotReady;
+    }
+    usize size = 0;
+    for (const BufferWrite& write : writes)
+    {
+        size += write.Bytes.GetSize();
+    }
+    Array<uint8> packed;
+    if (packed.TryEnsureCapacity(size) == false)
+    {
+        return RasterStatus::OutOfMemory;
+    }
+    for (const BufferWrite& write : writes)
+    {
+        if (packed.TryAddRange(write.Bytes) == false)
+        {
+            return RasterStatus::OutOfMemory;
+        }
+    }
+    RasterStatus status = PrepareTransfer(transfer, false, packed.AsView(), size);
+    if (status != RasterStatus::Ready)
+    {
+        return status;
+    }
+    // The buffer is idle, so it is in the common state and the copy promotes it.
+    RetainResource(GetBuffer(target.Buffer), transfer.Destination);
+    usize source = 0;
+    for (const BufferWrite& write : writes)
+    {
+        transfer.Commands->CopyBufferRegion(transfer.Destination.Get(),
+                                            write.Offset,
+                                            transfer.Staging.Get(),
+                                            source,
+                                            write.Bytes.GetSize());
+        source += write.Bytes.GetSize();
+    }
+    status = SubmitTransfer(transfer);
+    if (status == RasterStatus::Ready)
+    {
+        // Like CreateInitialBuffer: later commands on the ordered queue may read the buffer now.
+        transfer.Request = target.Request;
+        RasterExpect(target.Request, RasterCallbacks::One);
+    }
+    return status;
+}
 } // namespace d3d12
 
 UploadRingBackingScope GetUploadRingBacking(uint64& outBytes) noexcept

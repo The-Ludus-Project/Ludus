@@ -2,6 +2,7 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
 #include <ludus/ui/context.h>
 #include <ludus/ui/document.hpp>
+#include <ludus/ui/virtual_list.hpp>
 
 int ExerciseInstalledUi() noexcept
 {
@@ -11,6 +12,12 @@ int ExerciseInstalledUi() noexcept
     constexpr WidgetId RESET = 102;
     constexpr ludus::foundation::StaticArray<WidgetId, 2> ACTIONS{{HIGH, RESET}};
     constexpr Viewport VIEW{{0, 0, 320, 480}};
+    constexpr ScrollTransition HEADER{50, 250};
+    constexpr float32 MIDPOINT = 150;
+    if (HEADER.ComputeProgress(MIDPOINT) != 0.5f)
+    {
+        return FAILURE;
+    }
     Context context;
     if (context.TryInitialize(MAX_DOCUMENT_NODES) != Status::Ok)
     {

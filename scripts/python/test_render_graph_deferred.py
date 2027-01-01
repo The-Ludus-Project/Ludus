@@ -118,6 +118,38 @@ class DeferredTests(unittest.TestCase):
         finally:
             fixture.tearDown()
 
+    def test_timing_uses_authored_lighting_for_color_and_excludes_it_from_depth(self):
+        root = fixtures.ROOT / 'modules/graphics/renderer/render_graphs/default'
+        plan = graph.compile_graph(root / 'main.lurender.json', configuration='ZPrepass')
+        manifest = json.loads((root / 'main.lushader.json.in').read_text().replace(
+            '@LUDUS_DEFAULT_RENDER_GRAPH_PROFILES@', '["metal"]'))
+        programs = {}
+        hashes = {}
+        for authored in manifest['programs']:
+            path = authored['source']
+            hashes[path] = build.digest((root / path).read_bytes())
+            lowered = dict(authored, language_source=path, source=path + build.language.GENERATED_SUFFIX)
+            programs[authored['id']] = build._program_source_map(dict(lowered, function='rgEntry'), lowered)
+        artifacts = {('ForwardLit', 'vertex', 'metal'): {'program_id': 'Geometry'},
+                     ('ForwardLit', 'fragment', 'metal'): {'program_id': 'Color'},
+                     ('DepthOnly', 'fragment', 'metal'): {'program_id': 'Depth'},
+                     ('ForwardDepth', 'fragment', 'metal'): {'program_id': 'Depth'},
+                     ('DeferredLighting', 'fragment', 'metal'): {'program_id': 'DeferredLighting'}}
+        contents = {'package': {'source_map': {'programs': programs}, 'provenance': hashes},
+                    'plan': plan, 'passes': [{'Program': 'DepthOnly'}, {'Program': 'ColorAndDepth'}],
+                    'artifacts': artifacts}
+        contexts = execution._timing_context(contents)['contexts']
+        depth = contexts['Main/raster/prepass']['stages']
+        self.assertEqual(sorted(item['program'] for item in depth), ['Depth', 'Geometry'])
+        color = {item['program']: item for item in contexts['Main/raster/draw']['stages']}
+        self.assertEqual(set(color), {'Geometry', 'Color', 'DeferredLighting'})
+        self.assertEqual(color['DeferredLighting']['path'], 'main_shaders/lighting.lusl')
+        self.assertEqual(color['DeferredLighting']['function'], 'LightingMain')
+        self.assertEqual(color['DeferredLighting']['sha256'], hashes['main_shaders/lighting.lusl'])
+        del artifacts['DeferredLighting', 'fragment', 'metal']
+        stages = execution._timing_context(contents)['contexts']['Main/raster/draw']['stages']
+        self.assertNotIn('DeferredLighting', [item['program'] for item in stages])
+
     def test_deferred_roles_append_after_clustered_depth_without_renumbering(self):
         first = execution.FORWARD_DEPTH_STAGE_ROLE + 1
         # Version 31 appends the opaque G-buffer role after the original four.
@@ -129,6 +161,12 @@ class DeferredTests(unittest.TestCase):
         self.assertEqual(execution.FORWARD_DEPTH_STAGE_ROLE, execution.role('ForwardDepth', 'fragment'))
         self.assertEqual('DeferredLightingFragment', execution.program_member('DeferredLighting', 'fragment'))
         self.assertEqual('DeferredOpaqueGBufferFragment', execution.program_member('DeferredOpaqueGBuffer', 'fragment'))
+
+    def test_atmosphere_fragment_follows_all_per_program_compute_roles(self):
+        last = execution.role(execution.RAY_PROGRAM_COMPUTES[-1], 'compute')
+        self.assertEqual(last + 1, execution.role('DeferredAtmosphereLighting', 'fragment'))
+        self.assertEqual('DeferredAtmosphereLightingFragment',
+                         execution.program_member('DeferredAtmosphereLighting', 'fragment'))
 
     def test_baked_lighting_appends_the_chart_g_buffer_role_after_the_probe_role(self):
         # Version 37 appends the chart G-buffer after version 36's probe G-buffer without renumbering either.
@@ -174,6 +212,13 @@ class DeferredTests(unittest.TestCase):
             # (LUDUS_GRAPH_SURFACE_CHART=1 for the chart fragment) instead of defining the macro.
             def recipe_include(program):
                 return program['forward_wrapper'].split('\n')[0]
+            lighting = result['DeferredLighting']
+            atmosphere = result['DeferredAtmosphereLightingFragment']
+            self.assertNotEqual(recipe_include(lighting), recipe_include(atmosphere))
+            for variant in (lighting, atmosphere):
+                self.assertEqual(lighting['source'], variant['source'])
+                self.assertIn('return LightingMain(value);', variant['forward_wrapper'])
+                self.assertTrue(variant['fragment_storage'])
             self.assertRegex(recipe_include(chart),
                              r'^#include "_ludus_forward/renderer_deferred_material\.lusl\.[0-9a-f]+\.slang"$')
             self.assertNotEqual(recipe_include(chart), recipe_include(result['DeferredGBufferFragment']))

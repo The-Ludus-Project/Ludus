@@ -1,6 +1,7 @@
 #include "internal/inspector_section.h"
 
 #include "design_tokens.h"
+#include "internal/disclosure_button.h"
 #include "internal/inspector_fields.h"
 #include "internal/theme_fonts.h"
 
@@ -176,10 +177,11 @@ InspectorLabel& AddInspectorRow(QFormLayout& inoutForm, const QString& title, QW
 }
 
 InspectorSection::InspectorSection(const QString& title, const QString& stateKey, QWidget* parentOrNull)
-    : QWidget(parentOrNull), mStateKey(stateKey), mHeader(new QWidget(this)), mDisclosure(new QToolButton(mHeader)),
-      mIcon(new QLabel(mHeader)), mTitle(new QLabel(title, mHeader)), mRequired(new QLabel(mHeader)),
-      mMenuButton(new QToolButton(mHeader)), mMenu(new QMenu(mMenuButton)), mHelp(new InspectorLabel(QString(), this)),
-      mMore(new QToolButton(this)), mFields(new QWidget(this))
+    : QWidget(parentOrNull), mStateKey(stateKey), mHeader(new QWidget(this)),
+      mDisclosure(new DisclosureButton(QString(), mHeader)), mIcon(new QLabel(mHeader)),
+      mTitle(new QLabel(title, mHeader)), mRequired(new QLabel(mHeader)), mMenuButton(new QToolButton(mHeader)),
+      mMenu(new QMenu(mMenuButton)), mHelp(new InspectorLabel(QString(), this)), mMore(new QToolButton(this)),
+      mFields(new QWidget(this))
 {
     setObjectName(QStringLiteral("inspectorSection"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);

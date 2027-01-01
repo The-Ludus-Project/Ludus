@@ -1410,7 +1410,7 @@ TEST_CASE("PBRT import warns that an area light's image is not imported", "[scen
         REQUIRE(pbrt::ReadSceneFromMemory({AsBytes(text), {}, "lamp.pbrt"}, scene, log) == ludus::content::Status::Ok);
         CHECK(log.HasErrors() == false);
         REQUIRE(scene.Lights.Area == 1);
-        CHECK(log.CountOccurrences(codes::EMISSION_APPROXIMATED) == (hasImage == true ? 1 : 0));
+        CHECK(log.CountOccurrences(codes::EMISSION_APPROXIMATED) == (hasImage == true ? 1U : 0U));
     }
 }
 

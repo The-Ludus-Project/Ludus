@@ -56,6 +56,13 @@ math::Vector3 MakeSunDirection(float32 elevationSine, float32 azimuthRadians = 0
     return {horizontal * std::cos(azimuthRadians), elevationSine, horizontal * std::sin(azimuthRadians)};
 }
 
+enum class LightingPackage : uint8
+{
+    Original,
+    Legacy,
+    Edited,
+};
+
 // An Atmosphere-lit perspective view over the default graph's lit triangle.
 struct EnvironmentScene final
 {
@@ -72,12 +79,19 @@ struct EnvironmentScene final
     renderer::SceneShaderInputs Inputs;
     uint64 Revision = 0;
 
-    explicit EnvironmentScene(bool shouldEnableGpuTiming = false)
+    explicit EnvironmentScene(bool shouldEnableGpuTiming = false, LightingPackage lighting = LightingPackage::Original)
         : Fixture({}, { .Width = WIDTH, .Height = HEIGHT }, shouldEnableGpuTiming)
     {
-        Package = LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
-        const renderer::RenderGraphPrograms programs =
+        Package = lighting == LightingPackage::Edited
+                      ? LoadPackage({LUDUS_RG3_EDITED_LIGHTING_DIRECTORY, "rg2_edited_lighting.lurgrt"})
+                      : LoadPackage({LUDUS_RG3_CLUSTERED_DEFAULT_DIRECTORY, "rg2_clustered_Default.lurgrt"});
+        renderer::RenderGraphPrograms programs =
             Package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+        if (lighting == LightingPackage::Legacy)
+        {
+            // Programs from older packages only have the ordinary lighting fragment.
+            programs.DeferredAtmosphereLightingFragment = {};
+        }
         REQUIRE(PollAtmosphereGraph(
                     Fixture,
                     Fixture.Graph.Initialize(Fixture.Device, Package->GetPlan(), programs, nullptr, WIDTH, HEIGHT)) ==
@@ -97,6 +111,18 @@ struct EnvironmentScene final
                                               ENVIRONMENT_SKY_ILLUMINANCE,
                                               ENVIRONMENT_SKY_ILLUMINANCE};
         camera.Atmosphere.DirectionToSunWorld = MakeSunDirection(ENVIRONMENT_NOON_SINE);
+    }
+    [[nodiscard]] uint32 GetColorResource() const noexcept
+    {
+        namespace format = ludus::content::render_graph_format;
+        for (const format::Pass& pass : Package->GetPlan().Passes)
+        {
+            if (pass.Program == format::Technique::ColorAndDepth)
+            {
+                return pass.Color;
+            }
+        }
+        return format::ABSENT;
     }
     [[nodiscard]] renderer::ViewDescription& GetCamera() noexcept
     {
@@ -313,6 +339,61 @@ TEST_CASE("Atmosphere environment keys hold every evaluated input and ignore the
     CHECK(preserved == clear);
 }
 
+TEST_CASE("Project lighting edits reach surfaces with and without Atmosphere", "[render-graph][atmosphere][gpu]")
+{
+    using renderer::DeferredLightingSource;
+    using Frame = StaticArray<uint8, PIXEL_BYTES>;
+    struct Frames final
+    {
+        Frame Ordinary{};
+        Frame Atmospheric{};
+    };
+    const auto draw = [](LightingPackage lighting) {
+        EnvironmentScene scene(false, lighting);
+        const uint32 color = scene.GetColorResource();
+        REQUIRE(color != ludus::content::render_graph_format::ABSENT);
+        Frames frames;
+        scene.GetCamera().Atmosphere.IsEnabled = false;
+        REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+        CHECK(scene.Fixture.Graph.GetDrawableLightingSource(color) == DeferredLightingSource::Package);
+        ReadAtmosphereFrame(scene.Fixture);
+        frames.Ordinary = scene.Fixture.Pixels;
+        scene.GetCamera().Atmosphere.IsEnabled = true;
+        REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+        CHECK(scene.Fixture.Graph.GetDrawableLightingSource(color) == (lighting == LightingPackage::Legacy
+                                                                           ? DeferredLightingSource::Atmosphere
+                                                                           : DeferredLightingSource::Package));
+        ReadAtmosphereFrame(scene.Fixture);
+        frames.Atmospheric = scene.Fixture.Pixels;
+        return frames;
+    };
+    const Frames original = draw(LightingPackage::Original);
+    const Frames legacy = draw(LightingPackage::Legacy);
+    const Frames edited = draw(LightingPackage::Edited);
+    // Allow one quantization step between the built-in and project wrappers.
+    for (usize i = 0; i < PIXEL_BYTES; ++i)
+    {
+        if (std::abs(int{original.Atmospheric[i]} - int{legacy.Atmospheric[i]}) > 1)
+        {
+            CAPTURE(i, original.Atmospheric[i], legacy.Atmospheric[i]);
+            FAIL("Unedited Atmosphere lighting changed");
+        }
+    }
+    const auto checkTint = [](const Frame& before, const Frame& after) {
+        constexpr usize CENTER = ((HEIGHT / 2) * WIDTH + WIDTH / 2) * 4;
+        // The edited callback compresses the linear signal into three disjoint channel ranges.
+        CHECK(after[CENTER] >= 31);
+        CHECK(after[CENTER] <= 65);
+        CHECK(after[CENTER + 1] >= 126);
+        CHECK(after[CENTER + 1] <= 161);
+        CHECK(after[CENTER + 2] >= 190);
+        CHECK(after[CENTER + 2] <= 225);
+        CHECK(std::abs(int{after[CENTER + 2]} - int{before[CENTER + 2]}) > 10);
+    };
+    checkTint(original.Ordinary, edited.Ordinary);
+    checkTint(original.Atmospheric, edited.Atmospheric);
+}
+
 TEST_CASE("Atmosphere-lit views share one environment generation per evaluated input set",
           "[render-graph][atmosphere][gpu]")
 {
@@ -320,8 +401,16 @@ TEST_CASE("Atmosphere-lit views share one environment generation per evaluated i
     renderer::ViewDescription& camera = scene.GetCamera();
     CHECK(scene.GetReport().LiveGenerations == 0);
 
+    namespace format = ludus::content::render_graph_format;
+    const uint32 color = scene.GetColorResource();
+    REQUIRE(color != format::ABSENT);
+    const renderer::RenderGraph& graph = scene.Fixture.Graph;
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::None);
+
     // First use builds and draws one generation; later frames read it without drawing.
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::Package);
+    CHECK(graph.GetDrawableLightingSource(format::ABSENT) == renderer::DeferredLightingSource::None);
     renderer::RenderGraphAtmosphereEnvironmentReport report = scene.GetReport();
     CHECK(report.Builds == 1);
     CHECK(report.LiveGenerations == 1);
@@ -440,6 +529,7 @@ TEST_CASE("Atmosphere-lit views share one environment generation per evaluated i
     camera.Atmosphere.ShouldLightScene = false;
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
     CHECK(scene.GetReport().LiveGenerations == 0);
+    CHECK(graph.GetDrawableLightingSource(color) == renderer::DeferredLightingSource::Package);
     camera.Atmosphere.IsEnabled = false;
     const uint64 builds = scene.GetReport().Builds;
     REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
@@ -630,4 +720,51 @@ TEST_CASE("Atmosphere environment GPU cost for steady and changing skies", "[.be
          << " hits, " << steady.Builds << " builds; changing median " << median << " ns per rebuild over "
          << RECIPE_AB_FRAMES << " frames, " << changed.Builds << " builds, " << changed.Retirements
          << " retirements, peak " << changed.PeakGenerations << " generations (" << changed.PeakBytes << " bytes)");
+}
+
+TEST_CASE("An upscaled output reports the lighting source of the image it resamples", "[render-graph][atmosphere][gpu]")
+{
+    namespace format = ludus::content::render_graph_format;
+    EnvironmentScene scene;
+    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    renderer::RenderGraphPlan plan = scene.Package->GetPlan();
+    Array<format::Resource> resources;
+    Array<format::Pass> passes;
+    REQUIRE(resources.TryAddRange(plan.Resources) == true);
+    REQUIRE(passes.TryAddRange(plan.Passes) == true);
+    const uint32 source = passes[passes.GetSize() - 1].Color;
+    const uint32 copy = static_cast<uint32>(resources.GetSize());
+    const renderer::DeferredLightingSource original = scene.Fixture.Graph.GetDrawableLightingSource(source);
+    REQUIRE(original != renderer::DeferredLightingSource::None);
+    format::Resource destination = resources[source];
+    destination.Backing = copy;
+    destination.IsExported = 1;
+    format::Pass upscale{format::Technique::BilinearUpscale,
+                         passes[passes.GetSize() - 1].Camera,
+                         copy,
+                         format::ABSENT,
+                         format::Load::Clear,
+                         format::Store::Store,
+                         format::Load::Discard,
+                         format::Store::Discard,
+                         0};
+    upscale.SceneData = 0;
+    upscale.SourceColor = source;
+    REQUIRE(resources.TryAdd(destination) == true);
+    REQUIRE(passes.TryAdd(upscale) == true);
+    plan.Description.ResourceCount = static_cast<uint32>(resources.GetSize());
+    plan.Description.PassCount = static_cast<uint32>(passes.GetSize());
+    plan.Resources = {resources.GetData(), resources.GetSize()};
+    plan.Passes = {passes.GetData(), passes.GetSize()};
+    plan.PassNames = {};
+    const renderer::RenderGraphPrograms programs =
+        scene.Package->GetPrograms(shaders::renderer_composite::Vertex(), shaders::renderer_composite::Fragment());
+    scene.Fixture.Graph.Reset();
+    REQUIRE(PollAtmosphereGraph(
+                scene.Fixture,
+                scene.Fixture.Graph.Initialize(scene.Fixture.Device, plan, programs, nullptr, WIDTH, HEIGHT)) ==
+            rhi::RasterStatus::Ready);
+    REQUIRE(scene.Update() == rhi::RasterStatus::Ready);
+    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(source) == original);
+    CHECK(scene.Fixture.Graph.GetDrawableLightingSource(copy) == original);
 }

@@ -1,7 +1,12 @@
 #include "internal/renderer_workspace.h"
 
+#include "internal/disclosure_button.h"
+#include "internal/graph_properties_layout.h"
+
 #include "internal/render_graph_light_transport.h"
 #include "internal/render_graph_light_transport_editor.h"
+
+#include <ludus/foundation/base/core.h>
 
 #include <QAction>
 #include <QDialog>
@@ -139,23 +144,20 @@ void RendererWorkspace::populateLightTransport(QFormLayout& outFields, QWidget& 
             [this, editor](const RenderGraphLightTransport& transport) {
                 static_cast<void>(setLightTransport(transport, editor));
             });
-    QToolButton* section = new QToolButton(&inoutParent);
-    section->setObjectName(QStringLiteral("renderGraphToggleRenderModes"));
-    section->setText(QStringLiteral("Render modes"));
-    section->setToolTip(QStringLiteral("Choose the configurations the World viewport's Render mode menu builds "
-                                       "for RGB and Wave."));
-    section->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    section->setCheckable(true);
-    section->setChecked(mIsRenderModesSectionExpanded);
-    section->setArrowType(mIsRenderModesSectionExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-    editor->setVisible(mIsRenderModesSectionExpanded);
-    connect(section, &QToolButton::toggled, this, [this, editor, section](bool isExpanded) {
+    DisclosureButton& section = AddGraphDisclosureSection(outFields,
+                                                          inoutParent,
+                                                          QStringLiteral("Render modes"),
+                                                          *editor,
+                                                          mIsRenderModesSectionExpanded);
+    section.setObjectName(QStringLiteral("renderGraphToggleRenderModes"));
+    section.setToolTip(QStringLiteral("Choose the configurations the World viewport's Render mode menu builds "
+                                      "for RGB and Wave."));
+    connect(&section, &QToolButton::toggled, this, [this](bool isExpanded) {
         mIsRenderModesSectionExpanded = isExpanded;
-        section->setArrowType(isExpanded == true ? Qt::DownArrow : Qt::RightArrow);
-        editor->setVisible(isExpanded);
     });
-    outFields.addRow(section);
-    outFields.addRow(editor);
+    QFormLayout* modesFormOrNull = qobject_cast<QFormLayout*>(editor->layout());
+    LUDUS_REQUIRE(modesFormOrNull != nullptr);
+    AddGraphPropertiesGrid(*modesFormOrNull, inoutParent);
 }
 
 void RendererWorkspace::addLightTransportActions(QMenu& inoutMenu)
@@ -223,7 +225,11 @@ void RendererWorkspace::editLightTransportOnCanvas(RenderGraphLightTransportMode
             [this, editor](const RenderGraphLightTransport& transport) {
                 static_cast<void>(setLightTransport(transport, editor));
             });
+    fields->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
     fields->addRow(editor);
+    QFormLayout* dialogEditorFormOrNull = qobject_cast<QFormLayout*>(editor->layout());
+    LUDUS_REQUIRE(dialogEditorFormOrNull != nullptr);
+    AddGraphPropertiesGrid(*dialogEditorFormOrNull, dialog);
     QDialogButtonBox* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     fields->addRow(buttons);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);

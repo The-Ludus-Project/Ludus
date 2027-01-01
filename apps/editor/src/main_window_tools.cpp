@@ -21,6 +21,7 @@
 #include "internal/options_dialog.h"
 #include "internal/project_explorer.h"
 #include "internal/render_graph_canvas.h"
+#include "internal/render_graph_defaults.h"
 #include "internal/render_graph_diagnostics.h"
 #include "internal/render_graph_job.h"
 #include "internal/renderer_workspace.h"
@@ -527,8 +528,7 @@ void MainWindow::updateContextStrip()
 
 void MainWindow::renderDocumentTitles()
 {
-    // Tabs show the document's file, and a dot in place of the close cross while it has unsaved changes, like VS
-    // Code; the title itself stays the file name so it does not shift as edits come and go.
+    // The unsaved dot is independent of the title so tabs do not shift as edits come and go.
     const auto title = [](const QString& name, const QString& path) {
         const QString file = QFileInfo(path).fileName();
         return file.isEmpty() == true ? name : file;
@@ -539,9 +539,12 @@ void MainWindow::renderDocumentTitles()
     };
     const RenderGraphDocument& graph = Renderer_->GetDocument();
     render(World_, title(QStringLiteral("World"), World_->Path()), World_->Dirty());
-    render(Renderer_,
-           title(QStringLiteral("Render Graph"), graph.IsLoaded() == true ? graph.GetRootGraph() : QString()),
-           Renderer_->IsDirty());
+    const QString graphPath = Renderer_->GetProjectRootGraphPath();
+    const QString graphTitle = graphPath.isEmpty() == false
+                                   ? GetProjectGraphLabel(graphPath)
+                                   : title(QStringLiteral("Render Graph"), graph.GetRootGraph());
+    mDocuments->SetDocumentTitle(Renderer_, graphTitle, graphPath);
+    mDocuments->SetDocumentModified(Renderer_, Renderer_->IsDirty());
     render(Scripts_, QStringLiteral("Scripts"), Scripts_->Dirty());
     render(ProjectSettings_,
            QStringLiteral("Project Settings"),

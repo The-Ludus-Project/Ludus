@@ -1,0 +1,8 @@
+// Generated from foliage_wind_layout.h by generate_lusl_layouts.py. Edit the owner.
+#pragma once
+
+#define LUDUS_FOLIAGE_WIND_BINDING 11
+#define LUDUS_FOLIAGE_WIND_WORDS 3
+#define LUDUS_FOLIAGE_WIND_BEND_WORD 0
+#define LUDUS_FOLIAGE_WIND_DETAIL_WORD 1
+#define LUDUS_FOLIAGE_WIND_WAVE_WORD 2

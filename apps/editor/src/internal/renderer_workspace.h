@@ -102,6 +102,7 @@ class RenderGraphCaptureProfile;
 class RenderGraphLibraryCapture;
 class RenderGraphPreview;
 struct RenderGraphUniformRepair;
+struct DeviceDemoGraphState;
 struct RenderScene;
 class RenderGraphWorker;
 class RenderPreview;
@@ -579,6 +580,8 @@ public:
     /// The open graph's project-relative main.lurender.json when it is a project package root; empty for the
     /// built-in graph, a library file or a graph outside the project.
     [[nodiscard]] QString GetProjectRootGraphPath() const;
+    /// Active graph state, manifest, configuration, preview currency and settings for Play on Device.
+    [[nodiscard]] DeviceDemoGraphState GetDeviceDemoGraphState() const;
     /// Current source, activation, build or extraction diagnostic, even while another graph keeps rendering.
     [[nodiscard]] QString GetRenderProblem() const;
     /// Whether GetRenderProblem is the activation failure the shell's Error List shows, so the workspace's own status
@@ -752,6 +755,15 @@ public:
         appendShaderToolArguments(inoutArguments);
         return mTooling;
     }
+    /// Session-only controls shared by the World inspector and Reference capture.
+    [[nodiscard]] LUDUS_INLINE const QJsonObject& GetCaptureExecution() const noexcept
+    {
+        return mCaptureExecution;
+    }
+    LUDUS_INLINE void SetCaptureExecution(const QJsonObject& request)
+    {
+        mCaptureExecution = request;
+    }
     /// Shared World graph controls in native GPU builds.
     [[nodiscard]] LUDUS_INLINE ViewportDebugPanel* GetDebugPanelOrNull() const noexcept
     {
@@ -831,8 +843,10 @@ Q_SIGNALS:
     void LivePreviewChanged(bool isEnabled);
     /// A source/setup/extraction/activation diagnostic changed independently of a compiler job.
     void RenderProblemChanged();
+    void CapturePlanReady(const QJsonObject& report);
 
 private:
+    QJsonObject mCaptureExecution;
     /// Why renaming or deleting configuration of the root graph would leave ludus.rendering.json naming a
     /// configuration that no longer exists, with the repair; empty when no binding starts with it.
     [[nodiscard]] QString getConfigurationBindingBlock(const QString& configuration) const;
@@ -842,7 +856,17 @@ private:
                                 bool shouldPreview = false,
                                 RenderGraphSource source = RenderGraphSource::Draft);
     [[nodiscard]] bool startBuild(bool shouldPreview, RenderGraphSource source = RenderGraphSource::Draft);
-    [[nodiscard]] bool buildAndPreview(RenderGraphSource source);
+    enum class PreviewTrigger : foundation::uint8
+    {
+        /// The user asked for a preview: always load it.
+        Explicit,
+        /// Live Preview asks after an open, a save or an edit: keep a generation that already shows this input.
+        Automatic,
+    };
+    [[nodiscard]] bool buildAndPreview(RenderGraphSource source, PreviewTrigger trigger);
+    /// Adopt the engine default generation that already loads or draws as the preview of source. False when it must be
+    /// loaded; nothing changes then.
+    [[nodiscard]] bool keepDefaultPreview(RenderGraphSource source);
     [[nodiscard]] bool isUneditedBuiltIn() const;
     /// Clear focus from a Properties or pipeline field: those fields enter the draft on focus loss.
     void commitFocusedField();

@@ -16,21 +16,24 @@ namespace ludus::editor
 /// renderer manifest (modules/graphics/renderer/shaders/recipes.json); see GetPreviewShaderRecipeName.
 enum class PreviewShaderProgram : foundation::uint8
 {
-    Flat,                         ///< renderer_flat: renderer initialization.
-    Composite,                    ///< renderer_composite: view composition.
-    Material,                     ///< renderer_material: Solid and Albedo materials.
-    Output,                       ///< renderer_output: lighting output.
-    Shadow,                       ///< renderer_shadow: shadow atlas casters.
-    Lit,                          ///< renderer_lit: Lit materials.
-    LitShadow,                    ///< renderer_lit_shadow: Lit shadow casters.
-    LitDebug,                     ///< renderer_lit_debug: debug views of unlit Worlds.
-    LitDebugShadow,               ///< renderer_lit_debug_shadow: their shadow casters.
-    ClusteredAuthored,            ///< renderer_clustered_authored: Lit cooked scenes.
-    ClusteredAuthoredShadow,      ///< renderer_clustered_authored_shadow: their shadow casters.
-    ClusteredAuthoredDebug,       ///< renderer_clustered_authored_debug: debug views of cooked scenes.
-    ClusteredAuthoredDebugShadow, ///< renderer_clustered_authored_debug_shadow: their shadow casters.
-    ClusteredClearCoatTrial,      ///< Opt-in authored clear-coat shading.
-    Grid,                         ///< renderer_grid: analytic world grid.
+    Flat,                               ///< renderer_flat: renderer initialization.
+    Composite,                          ///< renderer_composite: view composition.
+    Material,                           ///< renderer_material: Solid and Albedo materials.
+    MaterialFoliageWind,                ///< renderer_material_foliage_wind: Unlit foliage stands with wind deformation.
+    Output,                             ///< renderer_output: lighting output.
+    Shadow,                             ///< renderer_shadow: shadow atlas casters.
+    Lit,                                ///< renderer_lit: Lit materials.
+    LitShadow,                          ///< renderer_lit_shadow: Lit shadow casters.
+    LitDebug,                           ///< renderer_lit_debug: debug views of unlit Worlds.
+    LitDebugShadow,                     ///< renderer_lit_debug_shadow: their shadow casters.
+    ClusteredAuthored,                  ///< renderer_clustered_authored: Lit cooked scenes.
+    ClusteredAuthoredShadow,            ///< renderer_clustered_authored_shadow: their shadow casters.
+    ClusteredAuthoredFoliageWind,       ///< renderer_clustered_authored_foliage_wind: Lit foliage stands with wind.
+    ClusteredAuthoredFoliageWindShadow, ///< renderer_clustered_authored_foliage_wind_shadow: their shadow casters.
+    ClusteredAuthoredDebug,             ///< renderer_clustered_authored_debug: debug views of cooked scenes.
+    ClusteredAuthoredDebugShadow,       ///< renderer_clustered_authored_debug_shadow: their shadow casters.
+    ClusteredClearCoatTrial,            ///< Opt-in authored clear-coat shading.
+    Grid,                               ///< renderer_grid: analytic world grid.
 };
 /// Number of PreviewShaderProgram values.
 inline constexpr foundation::usize PREVIEW_SHADER_PROGRAM_COUNT =

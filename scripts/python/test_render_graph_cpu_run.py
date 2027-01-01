@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from ludus_tools.errors import ToolingError
+from ludus_tools import render_graph_controls as controls
 from ludus_tools import render_graph_executors as executors
 from ludus_tools.render_graph_cpu_run import (_configure_command, _resource, prepare_editor_frame, run_graph,
                                               select_frame)
@@ -38,6 +39,31 @@ class SelectedFrameTests(unittest.TestCase):
         lines = list(executors._topology(description, {}))
         self.assertIn('true, false, true, GRAPH_ABSENT', next(line for line in lines if '"history"' in line))
         self.assertIn('true, true, false, GRAPH_ABSENT', next(line for line in lines if '"scene"' in line))
+
+    def test_capture_controls_reject_implicit_fallback_and_freeze_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'execution.json'
+            policy = {'allowed': ['cpu', 'gpu:0'], 'placement': 'automatic', 'schedule': 'concurrent',
+                      'pins': [{'pass': 'Main/output', 'executor': 'gpu:0'}]}
+
+            def read(**changes):
+                path.write_text(json.dumps({**policy, **changes}), encoding='utf-8')
+                return controls.read_controls(path)
+
+            self.assertEqual(read()['adapters'], [0])
+            self.assertEqual(read()['pins'], [{'name': 'Main/output', 'group': False, 'owner': 1}])
+            for changes in ({'allowed': ['cpu']}, {'allowed': ['gpu:0']}, {'allowed': ['cpu', 'gpu:1', 'gpu:1']},
+                            {'schedule': 'any'}, {'placement': 'single'}, {'placement': 'fastest'},
+                            {'digest': [0] * 32}, {'pins': [{'executor': 'cpu'}]}, {'allow': []}):
+                with self.subTest(**changes), self.assertRaises(ToolingError):
+                    read(**changes)
+            replay = read(digest=[1] * 32, passes=[{'pass': 'Main/output', 'owner': 1}])
+            self.assertEqual(replay['placement'], 'explicit')
+            self.assertEqual(replay['expected'], [1] * 32)
+            self.assertEqual(replay['pins'], read()['pins'])
+            path.write_text('{"allowed":["cpu"],"allowed":["cpu"]}', encoding='utf-8')
+            with self.assertRaisesRegex(ToolingError, 'duplicate'):
+                controls.read_controls(path)
 
     def test_no_implicit_executor_or_native_trust(self):
         for executor, trusted in [('auto', True), ('cpu', False)]:
@@ -157,6 +183,7 @@ set_target_properties(consumer PROPERTIES CXX_EXTENSIONS OFF COMPILE_WARNING_AS_
 target_link_libraries(consumer PRIVATE Ludus::GraphicsRenderer)
 """, encoding='utf-8')
             (root / 'main.cpp').write_text("""#include "selected_graph.hpp"
+#include <ludus/graphics/renderer/graph_execution.hpp>
 
 int main()
 {
@@ -171,11 +198,27 @@ int main()
     const GraphOwnerLimits owner{.Generation = 1, .Bytes = 1024 * 1024 * 1024};
     const GraphScheduleRequest request{.Frame = {1, 1, 1, true}, .DefaultOwner = 0, .Owners = {&owner, 1}};
     GraphSchedule schedule;
-    GraphPlanFailure failure;
-    if (PlanGraphSchedule(selected_graph::TOPOLOGY, result, request, schedule, failure) == false ||
+    GraphPlacementReport report;
+    GraphExecutionRequest controls;
+    controls.Allowed.IsCpuAllowed = true;
+    controls.Schedule = request;
+    if (PlanGraphExecution(selected_graph::PLAN, selected_graph::TOPOLOGY, controls, schedule, report) == false ||
         schedule.Peak.Staging != 0 || schedule.Order.GetSize() != result.PassCount)
     {
         return 2;
+    }
+    constexpr ludus::foundation::usize REPORT_CAPACITY = 65536;
+    ludus::foundation::StaticArray<ludus::foundation::uint8, REPORT_CAPACITY> bytes{};
+    ludus::foundation::usize length = 0;
+    if (WriteGraphExecution(selected_graph::TOPOLOGY, controls, schedule, report, bytes, length) == false || length == 0)
+    {
+        return 4;
+    }
+    controls.Placement = GraphPlacement::Explicit;
+    controls.Expected = schedule.Digest;
+    if (PlanGraphExecution(selected_graph::PLAN, selected_graph::TOPOLOGY, controls, schedule, report) == false)
+    {
+        return 5;
     }
     for (ludus::foundation::usize index = 0; index < result.PassCount; ++index)
     {
@@ -234,6 +277,30 @@ int main()
 
             # The unmodified starter visualizes the geometric normal of a triangle facing +Z.
             capture('raw', bytes([128, 128, 255, 255]))
+            policy = root / 'controls.json'
+            policy.write_text(json.dumps({'allowed': ['cpu'], 'placement': 'automatic', 'schedule': 'concurrent',
+                                          'pins': [{'pass': 'Main/output', 'executor': 'cpu'}]}), encoding='utf-8')
+            selected = [*options[2:], '--trust-source', '--execution']
+            command('run', manifest, 'inspection', *selected, policy, '--validate-only')
+            report = root / 'inspection/execution.json'
+            self.assertEqual(list(report.parent.iterdir()), [report])
+            assignment = json.loads(report.read_bytes())
+            self.assertEqual(assignment['schedule'], 'concurrent')
+            self.assertEqual(assignment['allowed'], ['cpu'])
+            self.assertEqual(assignment['staging_bytes'], 0)
+            self.assertTrue(assignment['targets'][0]['cpu'])
+            self.assertTrue(assignment['automatic']['trials'])
+            self.assertTrue(any(item['waits'] for item in assignment['passes']))
+            self.assertTrue(all(item['route'] == 'local' for item in assignment['copies']))
+            command('run', manifest, 'replay', *selected, report)
+            replay = json.loads((root / 'replay/execution.json').read_bytes())
+            self.assertEqual(replay['digest'], assignment['digest'])
+            for raw in (root / 'raw').glob('*/*.raw'):
+                self.assertEqual(raw.read_bytes(), (root / 'replay' / raw.relative_to(root / 'raw')).read_bytes())
+            policy.write_text(json.dumps({'allowed': ['cpu', 'gpu:999'], 'placement': 'explicit',
+                                          'pins': [{'pass': 'Main/output', 'executor': 'gpu:999'}]}), encoding='utf-8')
+            command('run', manifest, 'unavailable', *selected, policy, success=False)
+            self.assertFalse((root / 'unavailable').exists())
             asset = root / 'starter/main.lurender.json'
             document = json.loads(asset.read_text(encoding='utf-8'))
             configuration = document['configurations'][0]

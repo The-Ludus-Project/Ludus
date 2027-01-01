@@ -293,6 +293,8 @@ struct MaterialScattering final
     /// index from this spectrum (ComputeConductorSpectrumIndex); RGB transport reads Eta and K, which the cooker fills
     /// from the spectrum when a material names one without authoring them (SetConductorSpectrumRgbIndex).
     ConductorSpectrum IndexSpectrum = ConductorSpectrum::None;
+    /// Compares every parameter.
+    [[nodiscard]] constexpr bool operator==(const MaterialScattering&) const noexcept = default;
 };
 /// Report whether the model consumes an oriented tangent frame for unequal GGX widths.
 [[nodiscard]] constexpr bool UsesDirectionalGgx(const MaterialScattering& scattering) noexcept

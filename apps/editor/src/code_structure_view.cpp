@@ -1,5 +1,6 @@
 #include "internal/code_structure_view.h"
 
+#include "internal/breadcrumb_text.h"
 #include "internal/code_edit_set.h"
 #include "internal/code_keymap.h"
 #include "internal/code_navigation.h"
@@ -33,6 +34,8 @@ namespace
 using namespace foundation;
 constexpr int32 MAXIMUM_OUTLINE_ROWS = 4096;
 constexpr int32 MAXIMUM_STORED_FOLDS = 12000;
+/// Between two scopes in the breadcrumb above the code.
+constexpr QStringView SCOPE_SEPARATOR = u"  ›  ";
 
 QString HashFoldHeader(const QTextBlock& block)
 {
@@ -809,12 +812,12 @@ void CodeStructureView::UpdateHeader()
         {
             labels.append(resultOrNull->GetLabel(resultOrNull->Nodes.at(index)));
         }
-        const QString breadcrumb = labels.join(QStringLiteral("  ›  "));
-        if (mBreadcrumbs->text() != breadcrumb)
+        const QString breadcrumb = labels.join(SCOPE_SEPARATOR);
+        if (mBreadcrumbs->toolTip() != breadcrumb)
         {
-            mBreadcrumbs->setText(mEditor->fontMetrics().elidedText(breadcrumb, Qt::ElideLeft, mEditor->width() / 2));
             mBreadcrumbs->setToolTip(breadcrumb);
         }
+        fitBreadcrumbs();
         mBreadcrumbs->setVisible(labels.isEmpty() == false);
         mStickyPosition = -1;
         const QTextBlock first = mEditor->firstVisibleBlock();
@@ -884,6 +887,34 @@ void CodeStructureView::LayoutHeader(const QRect& rectangle, int32 gutterWidth)
                          rectangle.top(),
                          qMax(0, rectangle.width() - gutterWidth),
                          GetHeaderHeight());
+    fitBreadcrumbs();
+}
+
+void CodeStructureView::fitBreadcrumbs()
+{
+    const QString path = mBreadcrumbs->toolTip();
+    if (path.isEmpty() == true)
+    {
+        return;
+    }
+    if (mBreadcrumbs->text().isEmpty() == true)
+    {
+        mBreadcrumbs->setText(path);
+    }
+    const QFontMetrics metrics = mBreadcrumbs->fontMetrics();
+    const int32 padding = mBreadcrumbs->sizeHint().width() - metrics.horizontalAdvance(mBreadcrumbs->text());
+    const int32 outlineWidth = mOutline->isHidden() == true ? 0 : mOutline->sizeHint().width();
+    const int32 statusWidth = mFoldStatus->isHidden() == true ? 0 : mFoldStatus->sizeHint().width();
+    const int32 available = qMax(0, mHeader->width() - outlineWidth - statusWidth - padding);
+    // The outer scopes give way first, so the scope that holds the caret stays readable. Thanks to Ceara Crawshaw and
+    // Benoît Meunier, "Breadcrumbs UX Navigation – The Ultimate Design Guide", Pencil & Paper (August 23, 2023),
+    // "Shortening values requires careful consideration": shorten where the meaning survives, not always at one end.
+    // https://www.pencilandpaper.io/articles/breadcrumbs-ux
+    const QString shown = ElideBreadcrumb(metrics, path, SCOPE_SEPARATOR.toString(), QString(), available);
+    if (mBreadcrumbs->text() != shown)
+    {
+        mBreadcrumbs->setText(shown);
+    }
 }
 
 void CodeStructureView::goToPosition(int32 position)

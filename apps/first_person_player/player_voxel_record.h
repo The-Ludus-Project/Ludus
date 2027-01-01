@@ -20,6 +20,9 @@ public:
                              PlayerVoxels& inoutVoxels,
                              gameplay::traversal::WalkingController& inoutWalk,
                              cooked_scene::CookedSceneInputs& inoutScene) noexcept;
+    /// Keep how long the renderer took to accept the scene that has every edit so far.
+    /// @param seconds Added to each successful edit that no earlier call covered.
+    void RecordUpdate(foundation::float64 seconds) noexcept;
     /// Whether the plan has asked for no voxel change yet.
     [[nodiscard]] bool IsEmpty() const noexcept;
     /// Write the changes, their timings and the final box poses as one JSON object.
@@ -35,5 +38,6 @@ private:
     };
     foundation::Array<PlayerVoxelEdit> mEdits;
     foundation::Array<Drop> mDrops;
+    foundation::usize mDrawnEdits = 0; ///< Edits that RecordUpdate has covered.
 };
 } // namespace ludus::first_person

@@ -569,6 +569,10 @@ RasterStatus RasterCreateBuffer(usize slot,
 {
     return CreateInitialBuffer({slot, request}, description, {bytes.GetDataOrNull(), bytes.GetSize()});
 }
+RasterStatus RasterWriteBuffer(usize slot, BorrowedView<const BufferWrite> writes, uint32 request) noexcept
+{
+    return WriteInitialBuffer({slot, request}, writes);
+}
 RasterStatus RasterCreateTexture(usize slot,
                                  const TextureDescription& description,
                                  const TextureUpload& upload,

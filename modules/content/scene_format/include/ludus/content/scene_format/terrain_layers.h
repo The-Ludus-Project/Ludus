@@ -51,6 +51,8 @@ struct TerrainLayerDimensions final
     foundation::uint32 MacroWidth = 0;
     /// Macro tint rows.
     foundation::uint32 MacroHeight = 0;
+    /// Compares every dimension.
+    [[nodiscard]] constexpr bool operator==(const TerrainLayerDimensions&) const noexcept = default;
 };
 
 /// @brief Whether the dimensions are nonzero, bounded and tiled exactly by their patches.

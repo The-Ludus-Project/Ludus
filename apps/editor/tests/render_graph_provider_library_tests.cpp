@@ -7,6 +7,7 @@
 #include "internal/render_graph_provider_inventory.h"
 #include "internal/render_graph_provider_library_window.h"
 #include "internal/renderer_workspace.h"
+#include "render_graph_proposal_fixture.h"
 
 #include <ludus/foundation/base/types.h>
 
@@ -24,6 +25,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -188,11 +190,13 @@ void WaitForInventory(const RenderGraphProviderLibraryWindow& library)
 struct Fixture final
 {
     QTemporaryDir Project;
-    QString Package = MakePackage(Project);
+    QString Package;
     RendererWorkspace Workspace{
         ToolingPaths{QString::fromUtf8(LUDUS_TEST_PYTHON), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)}};
 
-    Fixture()
+    explicit Fixture(bool shouldUseProposals = false)
+        : Package(shouldUseProposals == true ? ludus::editor::testing::MakeProposalProject(Project)
+                                             : MakePackage(Project))
     {
         Workspace.SetProject(Project.path(), 1);
         REQUIRE(Workspace.OpenGraph(QDir(Package).filePath(ROOT_GRAPH)) == true);
@@ -672,4 +676,149 @@ TEST_CASE("The library refuses edits to a list the draft has outgrown", "[editor
     WaitForInventory(library);
     CHECK(library.CopyCurrentId() == true);
     workspace.SetProviderLibraryWindow(nullptr);
+}
+
+TEST_CASE("Sampling choices repair a nested call from canvas and modal Details with Properties hidden",
+          "[editor][render-graph][provider-library][operation-library]")
+{
+    Fixture fixture(true);
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphDocument& document = workspace.GetDocument();
+    const QString graph = QStringLiteral("transport.lurender.json");
+    const QString configuration = QStringLiteral("Uniform");
+    const QString node = QStringLiteral("trace");
+    const QString implementation = QStringLiteral("ProposalStudy.Bounce.Cosine");
+    const QString binding = QStringLiteral("EstimateUniform / Bounce / receiver / Analytic");
+    const QMap<QString, QByteArray> original = GetDrafts(document);
+    REQUIRE(workspace.SelectNode(graph, configuration, node) == true);
+
+    const auto choose = [&](QWidget& inoutChooser, bool isRepair) {
+        RenderGraphProviderLibraryWindow& library =
+            Find<RenderGraphProviderLibraryWindow>(inoutChooser, QStringLiteral("renderGraphProviderLibrary"));
+        WaitForInventory(library);
+        const QLabel& summary = Find<QLabel>(library, QStringLiteral("renderGraphProviderSummary"));
+        INFO(summary.text().toStdString());
+        if (isRepair == true)
+        {
+            CHECK(summary.text().contains(QStringLiteral("Gone")) == true);
+            CHECK(summary.text().contains(QStringLiteral("Select one of")) == true);
+            REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Project.Delegate"),
+                                           QStringLiteral("EstimateUniform / Project / receiver / Analytic")) == true);
+            CHECK(library.BindCurrent() == false);
+            CHECK(library.GetStatus().contains(QStringLiteral("Gone")) == true);
+        }
+        else
+        {
+            REQUIRE(library.SelectProvider(QStringLiteral("ProposalStudy.Bounce.Uniform"), binding) == true);
+            OnNextModal(library, [](QWidget& inoutConfirmation) {
+                const QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(&inoutConfirmation);
+                REQUIRE(boxOrNull != nullptr);
+                CHECK(boxOrNull->informativeText().contains(QStringLiteral("EstimateUniform")) == true);
+                CHECK(boxOrNull->informativeText().contains(QStringLiteral("EstimateCosine")) == true);
+                QTest::keyClick(&inoutConfirmation, Qt::Key_Return);
+            });
+            CHECK(library.OpenCurrentSource() == false);
+        }
+        QLineEdit& filter = Find<QLineEdit>(library, QStringLiteral("renderGraphProviderFilter"));
+        filter.setFocus();
+        QInputMethodEvent commit;
+        commit.setCommitString(QStringLiteral("Bounce.Cosine"));
+        QCoreApplication::sendEvent(&filter, &commit);
+        CHECK(filter.text() == QStringLiteral("Bounce.Cosine"));
+        REQUIRE(library.SelectProvider(implementation, binding) == true);
+        const QString details =
+            Find<QPlainTextEdit>(library, QStringLiteral("renderGraphProviderDetails")).toPlainText();
+        CHECK(details.contains(QStringLiteral("EstimateUniform")) == true);
+        CHECK(details.contains(QStringLiteral("ProposalStudy.Project.Delegate -> ProposalStudy.Bounce.Cosine")) ==
+              true);
+        CHECK(details.contains(QStringLiteral("ProposalStudy/trace/trace")) == true);
+        CHECK(details.contains(QStringLiteral("SolidAngle")) == true);
+        CHECK(details.contains(QStringLiteral("main_shaders/cosine.luslh")) == true);
+        const QMap<QString, QByteArray> before = GetDrafts(document);
+        OnNextModal(library, [](QWidget& inoutConfirmation) {
+            const QMessageBox* boxOrNull = qobject_cast<QMessageBox*>(&inoutConfirmation);
+            REQUIRE(boxOrNull != nullptr);
+            CHECK(boxOrNull->text().contains(QStringLiteral("EstimateUniform")) == true);
+            CHECK(boxOrNull->informativeText().contains(QStringLiteral("ProposalStudy/trace/trace")) == true);
+            QTest::keyClick(&inoutConfirmation, Qt::Key_Return);
+        });
+        CHECK(library.BindCurrent() == false);
+        CHECK(GetDrafts(document) == before);
+        OnNextModal(library, [](QWidget& inoutConfirmation) {
+            Find<QPushButton>(inoutConfirmation, QStringLiteral("renderGraphProviderBindConfirmationApply")).click();
+        });
+        QTreeWidget& tree = Find<QTreeWidget>(library, QStringLiteral("renderGraphProviderTree"));
+        tree.setFocus();
+        QTest::keyClick(&tree, Qt::Key_Return);
+        INFO(library.GetStatus().toStdString());
+        REQUIRE(GetDrafts(document) != before);
+        library.Refresh();
+        WaitForInventory(library);
+        CHECK(summary.isHidden() == true);
+        inoutChooser.close();
+    };
+    QTimer::singleShot(0, &workspace, [&]() {
+        OnNextModal(workspace, [&](QWidget& inoutChooser) { choose(inoutChooser, false); });
+    });
+    fixture.TriggerMenuAction(QStringLiteral("renderGraphChooseProviderAction"));
+    const QMap<QString, QByteArray> bound = GetDrafts(document);
+    CHECK(bound.value(graph) == original.value(graph));
+    workspace.Undo();
+    CHECK(GetDrafts(document) == original);
+    workspace.Redo();
+    CHECK(GetDrafts(document) == bound);
+
+    QJsonObject manifest = QJsonDocument::fromJson(document.GetDraft(MANIFEST)).object();
+    QJsonArray programs = manifest.value(QStringLiteral("programs")).toArray();
+    QJsonObject program = programs.at(0).toObject();
+    QJsonObject operation = program.value(QStringLiteral("operation")).toObject();
+    QJsonArray selections = operation.value(QStringLiteral("selections")).toArray();
+    REQUIRE(selections.size() == 1);
+    QJsonObject selection = selections.at(0).toObject();
+    CHECK(selection.value(QStringLiteral("class")).toString() == QStringLiteral("Analytic"));
+    CHECK(selection.value(QStringLiteral("provider")).toString() == QStringLiteral("Cosine"));
+    selection.insert(QStringLiteral("provider"), QStringLiteral("Gone"));
+    selections.replace(0, selection);
+    operation.insert(QStringLiteral("selections"), selections);
+    program.insert(QStringLiteral("operation"), operation);
+    programs.replace(0, program);
+    manifest.insert(QStringLiteral("programs"), programs);
+    REQUIRE(document.SetText(MANIFEST, QJsonDocument(manifest).toJson()) == RenderGraphDocumentStatus::Ok);
+    REQUIRE(workspace.SelectNode(graph, configuration, node) == true);
+    QTimer::singleShot(0, &workspace, [&]() {
+        OnNextModal(workspace, [&](QWidget& inoutDetails) {
+            OnNextModal(inoutDetails, [&](QWidget& inoutChooser) { choose(inoutChooser, true); });
+            Find<QPushButton>(inoutDetails, QStringLiteral("renderGraphChooseProvider")).click();
+            inoutDetails.close();
+        });
+    });
+    fixture.TriggerMenuAction(QStringLiteral("renderGraphEditNodeAction"));
+    CHECK(GetDrafts(document) == bound);
+    REQUIRE(workspace.Save() == true);
+    RenderGraphDocument reopened;
+    REQUIRE(reopened.Load(fixture.Package, ROOT_GRAPH) == RenderGraphDocumentStatus::Ok);
+    CHECK(GetDrafts(reopened) == bound);
+}
+
+TEST_CASE("Published query collections list their reducer and exact members separately from draft choices",
+          "[editor][render-graph][provider-library][operation-library]")
+{
+    const QJsonObject inventory = QJsonDocument::fromJson(R"({
+        "package":"Study","published_generation":"generation1",
+        "query_collections":{"operations":{"blocker":{"id":"Visibility","reducer":"AnyBlocker",
+            "providers":["Analytic","Field"],"empty":"Miss"}},
+            "members":{"Analytic":{"implementation":"Ludus.SceneQuery.Analytic"},
+                       "Field":{"implementation":"Ludus.SceneQuery.Field"}},
+            "callers":[{"program":"Trace","configuration":"Main","caller":"Main/trace","kernels":{"metal":["key1"]}}]}})")
+                                      .object();
+    const QList<QueryProviderRow> rows = ListQueryProviderRows(inventory, nullptr);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows.first().IsCollection == true);
+    const QString details = DescribeQueryProvider(rows.first());
+    CHECK(details.contains(QStringLiteral("AnyBlocker")) == true);
+    CHECK(details.contains(QStringLiteral("Ludus.SceneQuery.Analytic")) == true);
+    CHECK(details.contains(QStringLiteral("Ludus.SceneQuery.Field")) == true);
+    CHECK(details.contains(QStringLiteral("generation1")) == true);
+    CHECK(details.contains(QStringLiteral("Main/trace")) == true);
+    CHECK(details.contains(QStringLiteral("metal: key1")) == true);
 }

@@ -59,6 +59,10 @@ encoded normal `128 128 255 255`. Frame 3 starts a new history. The output direc
 must be new. The CLI publishes it only after all frames and byte counts succeed.
 It accepts up to 4096 frames and 4 GiB of exports. Allow space for temporary copies.
 
+For validation without a frame, add `--validate-only`. To allow selected GPU
+exports, inspect placement or replay a frozen assignment, see
+[Control and inspect execution](../../architecture/render-graph-authoring.md#control-and-inspect-execution).
+
 ### Use the SDK with your own World
 
 Link `Ludus::GraphicsRenderer` and include `<ludus/graphics/renderer/cpu_graph.hpp>`.
@@ -272,10 +276,13 @@ buffer. Its profile rejects the unchanged starter, UTD and history graphs, so Wi
 their host checks only ([#3242](https://github.com/The-Ludus-Project/Ludus/issues/3242)).
 The bounds below were chosen from the arithmetic before the comparison.
 
-On Linux, CTest runs the binary64 comparison with `LP_NATIVE_VECTOR_WIDTH=128`. Without it,
-Mesa 25.2.8's software driver (llvmpipe) returns 0 for `x - float64(int32(x))` with this
-graph's 116 million wavelengths on a processor without AVX-512. Set the variable when you run
-your own binary64 graph on that driver. Hardware drivers ignore it.
+On Linux, CTest runs the binary64 comparison with `LP_NATIVE_VECTOR_WIDTH=128` and
+`MESA_SHADER_CACHE_DISABLE=true`. Without the first, Mesa 25.2.8's software driver (llvmpipe)
+returns 0 for `x - float64(int32(x))` with this graph's 116 million wavelengths on a processor
+without AVX-512. The second is needed because the driver's shader cache does not record the
+width: a program that loads shaders cached at the other width can crash or return wrong values.
+Set both when you run your own binary64 graph on that driver. Hardware drivers ignore the width,
+and compile their shaders again in each run without the cache.
 
 ### Bounds and edge rules
 

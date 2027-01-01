@@ -14,6 +14,27 @@
 /// meshes after an edit".
 namespace ludus::content::voxel
 {
+/// @brief One run of elements of a VoxelMaterialMesh that an update changed.
+struct VoxelMeshRange final
+{
+    uint32 First = 0;    ///< First changed corner or index.
+    uint32 Count = 0;    ///< Changed elements from First. A later update can have removed the end of the run.
+    uint64 Revision = 0; ///< Revision of the mesh that first had the change.
+};
+
+/// @brief Recent changes of one VoxelMaterialMesh, for a consumer that keeps a copy of it.
+///
+/// A copy of revision R, with BaseRevision <= R, becomes the current mesh by copying the runs whose Revision is greater
+/// than R. An older copy must be replaced whole.
+struct VoxelMaterialMeshChanges final
+{
+    uint64 Revision = 0;                       ///< Grows by one with each update that changes the mesh. Never zero.
+    uint64 BaseRevision = 0;                   ///< Oldest revision that the runs lead from.
+    foundation::Array<VoxelMeshRange> Corners; ///< Runs in PositionGrid, NormalGrid and Uv, oldest first.
+    /// Runs in Indices, oldest first. They hold every triangle that uses a changed corner.
+    foundation::Array<VoxelMeshRange> Indices;
+};
+
 /// @brief One mesh per palette material of a grid, updated in place for the chunks that an edit rebuilt.
 ///
 /// TryBuildVoxelMaterialMeshes gathers every chunk. This cache holds the same meshes and remembers which corners and
@@ -25,9 +46,15 @@ namespace ludus::content::voxel
 /// After an update the order of a mesh's triangles and corners differs from a fresh gather, but its faces are the
 /// same. A removed face leaves no gap in Indices. Its corners stay in the vertex arrays without a triangle until a
 /// later face reuses them, so those arrays hold the most corners the material ever needed at once.
+///
+/// GetChanges tells what the last CHANGE_HISTORY updates of each mesh changed, so that a consumer can follow the edited
+/// faces as well.
 class VoxelMaterialMeshCache final
 {
 public:
+    /// Updates of a mesh whose changes GetChanges still lists.
+    static constexpr uint64 CHANGE_HISTORY = 8;
+
     /// @brief Gather every chunk of a grid. A staged update is discarded.
     /// @param cache Chunk meshes of the grid.
     /// @return False without memory; the previous meshes are then unchanged.
@@ -54,6 +81,9 @@ public:
     [[nodiscard]] foundation::BorrowedView<const VoxelMaterialMesh> GetMeshes() const noexcept;
     /// @brief Mesh of one palette index with at least one face, or null. Expires like GetMeshes.
     [[nodiscard]] const VoxelMaterialMesh* FindMeshOrNull(uint16 material) const noexcept;
+    /// @brief Recent changes of each mesh, in the order of GetMeshes. TryBuild starts every mesh at revision 1 without
+    /// changes. Expires like GetMeshes.
+    [[nodiscard]] foundation::BorrowedView<const VoxelMaterialMeshChanges> GetChanges() const noexcept;
 
 private:
     /// @cond INTERNAL
@@ -75,6 +105,7 @@ private:
     {
         foundation::Array<uint32> FreeVertices; ///< Corners without a triangle, reused last in, first out.
         foundation::Array<FaceOwner> Owners;    ///< Owner of each face.
+        bool IsChanging = false;                ///< Scratch of PublishUpdate; false between calls.
     };
     /// Geometry of one section before it has a place in its mesh. Indices refer to Vertices.
     struct SectionSource final
@@ -105,12 +136,15 @@ private:
     [[nodiscard]] bool isSameGeometry(const ChunkSection& section, const SectionSource& source) const noexcept;
     [[nodiscard]] static bool isKept(const StagedChunk& staged, usize section) noexcept;
     [[nodiscard]] bool reserveStaged() noexcept;
+    /// Forget runs older than the history and reserve the most that an update of `demand` can add.
+    [[nodiscard]] static bool reserveChanges(const MeshDemand& demand, VoxelMaterialMeshChanges& inoutChanges) noexcept;
     void removeSection(const ChunkSection& section) noexcept;
     void addSection(uint32 chunk, uint32 sectionIndex, const SectionSource& source) noexcept;
 
     VoxelChunkCoordinate mChunkCounts{};
     foundation::Array<VoxelMaterialMesh> mMeshes;
     foundation::Array<MeshSlots> mSlots;                        ///< Parallel to mMeshes.
+    foundation::Array<VoxelMaterialMeshChanges> mChanges;       ///< Parallel to mMeshes.
     foundation::Array<foundation::Array<ChunkSection>> mChunks; ///< Sections of each chunk, by linear chunk index.
     foundation::Array<StagedChunk> mStaged;
     foundation::Array<uint32> mRemap; ///< Scratch of stageChunk; NO_VERTEX in every entry between calls.

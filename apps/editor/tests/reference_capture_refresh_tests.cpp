@@ -7,6 +7,7 @@
 #include "internal/reference_display_pass.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
+#include "internal/saved_graph_comparison_view.h"
 #include "internal/viewport_graph_capture.h"
 #include "internal/viewport_reference_capture.h"
 #include "viewport_fixture.h"
@@ -25,6 +26,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSize>
@@ -179,6 +181,31 @@ int32 CountSlices(const AdvancePass& advancePass)
     }
     return slices;
 }
+
+void CheckReopenedComparison(const QString& path, const ReferenceComparison& comparison)
+{
+    QWidget parent;
+    QString error;
+    SavedGraphComparisonView* viewOrNull = CreateSavedGraphComparisonView(
+        ReferenceCaptureWindow::GetComparisonPath(path, QStringLiteral("comparison.json")),
+        &parent,
+        error);
+    INFO(error.toStdString());
+    REQUIRE(viewOrNull != nullptr);
+    constexpr int32 IMAGE_COUNT = 3;
+    CHECK(viewOrNull->findChildren<QLabel*>(QStringLiteral("savedComparisonThumbnail")).size() == IMAGE_COUNT);
+    constexpr int32 METRIC_PRECISION = 6;
+    const QString expected = QString::number(comparison.RootMeanSquareError, 'g', METRIC_PRECISION);
+    bool hasMetric = false;
+    for (const QLabel* label : viewOrNull->findChildren<QLabel*>())
+    {
+        if (label->text().contains(QStringLiteral("RMSE")) == true && label->text().contains(expected) == true)
+        {
+            hasMetric = true;
+        }
+    }
+    CHECK(hasMetric == true);
+}
 } // namespace
 
 TEST_CASE("The Render graph source shows and saves the whole-image conversion of its final pixels",
@@ -260,6 +287,8 @@ TEST_CASE("A comparison in the Reference window equals the whole-image compariso
     CHECK(QJsonDocument::fromJson(report.readAll()).object().value(QStringLiteral("metrics")).toObject() ==
           QJsonDocument::fromJson(QJsonDocument(MakeReferenceComparisonJson(whole)).toJson()).object());
 
+    CheckReopenedComparison(path, whole);
+
     // The same pixels in slices.
     ReferenceComparisonPass pass;
     REQUIRE(pass.Begin(window.GetCapture(), capture, window.GetDisplayTransform()) == true);
@@ -322,4 +351,8 @@ TEST_CASE("A comparison with one raster frame equals the whole-image comparison 
                                        error) == true);
     CheckEqualComparisons(window.GetComparison(), whole);
     CHECK(window.GetDifferenceImage() == difference);
+    QTemporaryDir directory;
+    const QString path = QDir(directory.path()).filePath(QStringLiteral("edited.light.luhdr"));
+    REQUIRE(window.SaveCapture(path, error) == true);
+    CheckReopenedComparison(path, whole);
 }

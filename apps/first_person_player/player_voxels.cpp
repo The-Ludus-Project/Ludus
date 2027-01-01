@@ -155,6 +155,21 @@ uint64 FindFreeSourceId(const Array<rr::RenderGraphItem>& items) noexcept
     return candidate;
 }
 
+/// Copy the changed runs of a voxel mesh for the renderer. False without memory.
+bool TryCopyRuns(const Array<voxel::VoxelMeshRange>& source, Array<rr::RenderGraphMeshRange>& outRuns) noexcept
+{
+    outRuns.Clear();
+    if (outRuns.TryEnsureCapacity(source.GetSize()) == false)
+    {
+        return false;
+    }
+    for (const voxel::VoxelMeshRange& run : source)
+    {
+        outRuns.Add({ .First = run.First, .Count = run.Count, .Revision = run.Revision });
+    }
+    return true;
+}
+
 float64 ToSeconds(uint64 ticks) noexcept
 {
     return static_cast<float64>(ticks) / static_cast<float64>(time::NANOSECONDS_PER_SECOND);
@@ -325,6 +340,10 @@ bool PlayerVoxels::addPaletteItems(const PlayerVoxelGrid& source,
         }
         inoutScene.Items[item.Item].MeshToWorld = inoutGrid.CellToWorld;
     }
+    for (PaletteItem& item : inoutGrid.Items)
+    {
+        item.Identity = rr::MakeRenderGraphMeshIdentity();
+    }
     return true;
 }
 
@@ -389,21 +408,35 @@ bool PlayerVoxels::AdvanceTick() noexcept
     return true;
 }
 
-void PlayerVoxels::bindMeshes(const Grid& grid, cooked_scene::CookedSceneInputs& inoutScene) noexcept
+void PlayerVoxels::bindMeshes(Grid& inoutGrid, cooked_scene::CookedSceneInputs& inoutScene) noexcept
 {
-    for (const PaletteItem& item : grid.Items)
+    const BorrowedView<const voxel::VoxelMaterialMesh> meshes = inoutGrid.Meshes.GetMeshes();
+    const BorrowedView<const voxel::VoxelMaterialMeshChanges> changes = inoutGrid.Meshes.GetChanges();
+    for (PaletteItem& item : inoutGrid.Items)
     {
         rr::RenderGraphMesh record;
         record.Geometry = GetCubeGeometry();
-        const voxel::VoxelMaterialMesh* meshOrNull = grid.Meshes.FindMeshOrNull(item.Material);
-        if (meshOrNull != nullptr)
+        for (usize index = 0; index < meshes.GetSize(); ++index)
         {
-            record.Geometry.Positions = meshOrNull->PositionGrid.GetData();
-            record.Geometry.VertexCount = meshOrNull->PositionGrid.GetSize();
-            record.Geometry.Normals = meshOrNull->NormalGrid.GetData();
-            record.Geometry.Texcoords = meshOrNull->Uv.GetData();
-            record.Geometry.Indices = meshOrNull->Indices.GetData();
-            record.Geometry.IndexCount = meshOrNull->Indices.GetSize();
+            const voxel::VoxelMaterialMesh& mesh = meshes[index];
+            if (mesh.Material != item.Material || mesh.Indices.IsEmpty() == true)
+            {
+                continue;
+            }
+            record.Geometry.Positions = mesh.PositionGrid.GetData();
+            record.Geometry.VertexCount = mesh.PositionGrid.GetSize();
+            record.Geometry.Normals = mesh.NormalGrid.GetData();
+            record.Geometry.Texcoords = mesh.Uv.GetData();
+            record.Geometry.Indices = mesh.Indices.GetData();
+            record.Geometry.IndexCount = mesh.Indices.GetSize();
+            // Without memory for the runs, the renderer replaces the mesh whole.
+            const bool hasRuns = TryCopyRuns(changes[index].Corners, item.Corners) == true &&
+                                 TryCopyRuns(changes[index].Indices, item.Indices) == true;
+            record.Content.Identity = item.Identity;
+            record.Content.Revision = changes[index].Revision;
+            record.Content.BaseRevision = hasRuns == true ? changes[index].BaseRevision : changes[index].Revision;
+            record.Content.Vertices = item.Corners.AsView();
+            record.Content.Indices = item.Indices.AsView();
         }
         inoutScene.Meshes[item.Mesh] = record;
     }

@@ -195,6 +195,12 @@ TEST_CASE("Ctrl+K and F3 open the palette; F3 lists only what can run", "[editor
     // the ranked entries rather than the rows shown.
     const QList<PaletteEntry> entries = CollectWindowPaletteEntries(window);
     CHECK(RankPaletteEntries(entries, QString(), true).size() < RankPaletteEntries(entries, QString(), false).size());
+    const PaletteIndexList guides = RankPaletteEntries(entries, QStringLiteral("Ludus Guides"), true);
+    REQUIRE(guides.isEmpty() == false);
+    const PaletteEntry& guide = entries.at(guides.first());
+    CHECK(guide.Group == QStringLiteral("Help"));
+    REQUIRE(guide.Action != nullptr);
+    CHECK(guide.Action->objectName() == QStringLiteral("help.ludusGuides"));
     CHECK(availableCount <= allCount);
     available->close();
 }

@@ -7,7 +7,9 @@
 #include "internal/viewport_graph_binding.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QMessageBox>
 #include <QPushButton>
 
@@ -22,6 +24,7 @@ struct Selection final
     RenderGraphDocument Saved;
     const RenderGraphDocument* DocumentOrNull = nullptr;
     QString Configuration;
+    QString ProjectGraphPath;
     QString Output;
     QByteArray Identity;
 
@@ -46,6 +49,11 @@ struct Selection final
             }
             DocumentOrNull = &Saved;
             Configuration = bindingOrNull->GetConfiguration();
+            ProjectGraphPath = bindingOrNull->GetProjectRootGraphPath();
+        }
+        else
+        {
+            ProjectGraphPath = inoutWorkspace.GetProjectRootGraphPath();
         }
         if (DocumentOrNull->IsLoaded() == false || Configuration.isEmpty() == true)
         {
@@ -136,7 +144,8 @@ bool CpuGraphRun::isCurrent() const
            mWorkspace->GetPreviewOrNull()->IsPaused() == true && mSource->GetWorldRevision() == mOrigin.WorldRevision &&
            mSource->GetCameraRevision() == mCamera && mSource->GetSequencePreviewRevision() == mSequence &&
            mSource->GetDrawableSize() == mSize && selected.Resolve(*mWorkspace) == true &&
-           selected.Identity == mOrigin.InputIdentity && selected.Output == mOrigin.Output;
+           mWorkspace->GetCaptureExecution() == mExecution && selected.Identity == mOrigin.InputIdentity &&
+           selected.Output == mOrigin.Output;
 }
 
 bool CpuGraphRun::Start(QWidget& inoutOwner,
@@ -144,7 +153,8 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
                         RenderPreview& inoutSource,
                         QSize size,
                         bool isStep,
-                        QString& outError)
+                        QString& outError,
+                        bool shouldValidateOnly)
 {
     Selection selected;
     if (mIsBusy == true || size.isEmpty() == true || selected.Resolve(inoutWorkspace) == false)
@@ -152,8 +162,8 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
         outError = QStringLiteral("Open a World and select a project graph configuration with an offscreen Export.");
         return false;
     }
-    if (isStep == true && mIsStep == true && mSessionOrNull != nullptr && mSource.data() == &inoutSource &&
-        mWorkspace.data() == &inoutWorkspace && isCurrent() == true)
+    if (shouldValidateOnly == false && isStep == true && mIsStep == true && mSessionOrNull != nullptr &&
+        mSource.data() == &inoutSource && mWorkspace.data() == &inoutWorkspace && isCurrent() == true)
     {
         mIsBusy = true;
         mCancellation.Reset();
@@ -162,6 +172,8 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
     }
     retire();
     mIsStep = isStep;
+    mShouldValidateOnly = shouldValidateOnly;
+    mExecution = inoutWorkspace.GetCaptureExecution();
     mWorkspace = &inoutWorkspace;
     mSource = &inoutSource;
     mSize = size;
@@ -174,6 +186,7 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
     mOrigin.Configuration = selected.Configuration;
     mOrigin.Output = selected.Output;
     mOrigin.Graph = document.GetRootGraph();
+    mOrigin.ProjectGraphPath = selected.ProjectGraphPath;
     mOrigin.InputIdentity = selected.Identity;
     mOrigin.TargetChoice = QStringLiteral("CPU");
     graphics::renderer::ViewDescription view;
@@ -209,6 +222,17 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
                          QStringLiteral("--height"),
                          QString::number(size.height()),
                          QStringLiteral("--trust-source")};
+    if (mExecution.isEmpty() == false)
+    {
+        QFile file(mDirectory->filePath(QStringLiteral("execution.json")));
+        const QByteArray data = QJsonDocument(mExecution).toJson(QJsonDocument::Compact);
+        if (file.open(QIODevice::WriteOnly) == false || file.write(data) != data.size() || file.flush() == false)
+        {
+            outError = QStringLiteral("Cannot stage execution settings. Check the temporary directory.");
+            return false;
+        }
+        request.Arguments << QStringLiteral("--execution") << file.fileName();
+    }
     const ToolingPaths tools = inoutWorkspace.GetCpuBuildTools(request.Arguments);
     QMessageBox trust(
         QMessageBox::Warning,
@@ -218,6 +242,16 @@ bool CpuGraphRun::Start(QWidget& inoutOwner,
             .arg(QDir(document.GetPackageRoot()).filePath(document.GetRootGraph()), selected.Configuration),
         QMessageBox::Cancel,
         &inoutOwner);
+    if (mExecution.isEmpty() == false)
+    {
+        trust.setInformativeText(
+            QStringLiteral("%1 · %2 · %3")
+                .arg(
+                    shouldValidateOnly == true ? QStringLiteral("Validate only")
+                                               : QStringLiteral("Host shaders and exports"),
+                    mExecution.value(QStringLiteral("schedule")).toString(),
+                    mExecution.value(QStringLiteral("allowed")).toVariant().toStringList().join(QStringLiteral(", "))));
+    }
     trust.setTextFormat(Qt::PlainText);
     QPushButton* run = trust.addButton(QStringLiteral("Run on CPU"), QMessageBox::AcceptRole);
     trust.setDefaultButton(QMessageBox::Cancel);
@@ -246,12 +280,20 @@ void CpuGraphRun::execute(const QJsonObject& frame)
         mSessionOrNull,
         [this, frame]() {
             QString error;
-            if (frame.isEmpty() == false)
+            QJsonObject report;
+            if (frame.isEmpty() == false && mExecution.isEmpty() == false)
+            {
+                const QJsonObject request = frame.value(QStringLiteral("execution")).toObject();
+                error = request.isEmpty() == true
+                            ? QStringLiteral("Execution request missing. Update the project tools.")
+                            : mSessionOrNull->Plan(request, report);
+            }
+            if (frame.isEmpty() == false && error.isEmpty() == true && mShouldValidateOnly == false)
             {
                 error = mSessionOrNull->Prepare(frame, mExtraction, mOrigin.Output);
             }
             CpuGraphImage image;
-            if (error.isEmpty() == true && mCancellation.IsCancelled() == false)
+            if (mShouldValidateOnly == false && error.isEmpty() == true && mCancellation.IsCancelled() == false)
             {
                 graphics::renderer::CpuGraphFrame request;
                 request.Cancellation.ContextOrNull = &mCancellation;
@@ -268,7 +310,17 @@ void CpuGraphRun::execute(const QJsonObject& frame)
                 };
                 error = mSessionOrNull->Execute(request, mCancellation, image);
             }
-            QMetaObject::invokeMethod(this, [this, image, error]() { finish(image, error); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(
+                this,
+                [this, image, error, report]() {
+                    if (report.isEmpty() == false && error.isEmpty() == true && mCancellation.IsCancelled() == false &&
+                        isCurrent() == true)
+                    {
+                        Q_EMIT mWorkspace->CapturePlanReady(report);
+                    }
+                    finish(image, error);
+                },
+                Qt::QueuedConnection);
         },
         Qt::QueuedConnection);
 }
@@ -284,7 +336,7 @@ void CpuGraphRun::finish(const CpuGraphImage& image, const QString& error)
     {
         message = QStringLiteral("World, camera, size or graph changed. Step again to render the current inputs.");
     }
-    if (mIsStep == false || message.isEmpty() == false)
+    if (mShouldValidateOnly == true || mIsStep == false || message.isEmpty() == false)
     {
         retire();
     }

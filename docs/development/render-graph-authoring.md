@@ -1,25 +1,40 @@
 # Save, validate and build render graphs
 
-RG0 implements the offline graph contract in the installable `ludus` host tools.
-It saves reusable graph assets, validates explicit configurations and camera
-output routes, and prints a deterministic serial plan. The same Python backend
-is available to future editor jobs; no Qt or engine checkout is required after
-installation. See [host tools](host-tools.md) for installation and the
-[architecture](../architecture/render-graph-authoring.md) for ownership and later
-stages. RG1 adds explicit offline shader/schema builds and immutable packages,
-using the same CLI/backend. RG2 adds bounded static opaque Renderer admission and
-execution through cooked headers. RG3a adds the editor's Render Graph document, mapped
-diagnostics, runtime generations and atomic activation; the node canvas and live
-in-editor preview are RG3b. RG4a adds measured exact-descriptor pooling of
-transient attachments with a serial control. To begin in the editor, see
-[Start customizing the renderer](#start-customizing-the-renderer).
+A render graph lists the passes that turn a World into an image. Every project can
+use the engine's default graph, so you can start from a picture that already works
+and change one shader.
 
-**RG0 plans are contract diagnostics, not executable renderer packages.** They
-do not compile shaders, evaluate scene draw-item coverage, negotiate device
-capabilities or render pixels. Those checks are reported as pending. RG1 builds shader packages; RG2 owns
-Renderer/RHI integration. `DefaultOpaque`, `DefaultMasked` and `RendererStatic`
-identify the qualified static profile described below; arbitrary mesh/material
-compatibility is never inferred from those labels.
+This page is long. Find your task here, then follow its link.
+
+| You want to | Start with |
+| --- | --- |
+| Change a shader and see it in the World | [Edit a graph and shader beside World](#edit-a-graph-and-shader-beside-world) |
+| Change how the World is lit | [Change how the World is lit](#change-how-the-world-is-lit) |
+| Check whether your version is closer to a reference | [Compare an edited graph with the original](editor-workspace.md#compare-an-edited-graph-with-the-original) |
+| Make a graph for your project and choose where it is used | [Start customizing the renderer](#start-customizing-the-renderer) |
+| Know what the default graph draws | [Default clustered deferred lighting](#default-clustered-deferred-lighting) |
+| Add, connect or arrange nodes | [Author pipeline nodes](#author-pipeline-nodes) and [Edit on the canvas](#edit-on-the-canvas) |
+| Write a ray tracing or compute pass | [Execute a triangle ray pipeline](#execute-a-triangle-ray-pipeline) and [Author scene-aware ray shaders](#author-scene-aware-ray-shaders) |
+| Start from a ready-made technique | [Built-in templates](#built-in-templates) |
+| Control rendering from a script or C++ | [Author render scripts](#author-render-scripts-in-the-rendering-workspace) and [Write a render callback in C++](#write-a-render-callback-in-c) |
+| Render diffraction and other wave effects | [Trace scene optical connections](#trace-scene-optical-connections) |
+| Find out why a graph fails | [Mapped diagnostics](#mapped-diagnostics) and [Explain failed pixels](#explain-failed-pixels) |
+| Work without the Editor | [Create a saved graph and import it](#create-a-saved-graph-and-import-it) and [Build explicit shader packages](#build-explicit-shader-packages-rg1) |
+
+Section names with RG0 to RG4 refer to [implementation stages](#implementation-stages-rg0-to-rg4).
+You don't need them to edit a graph.
+
+### Built-in templates
+
+| Technique | Section |
+| --- | --- |
+| Compute path tracing | [Compute ray-tracing template](#use-the-compute-ray-tracing-template) |
+| Many lights | [ReSTIR DI](#use-the-built-in-restir-di-template) and [projected solid angle sampling](#resample-many-area-lights-with-projected-solid-angle-sampling) |
+| Indirect light | [ReSTIR GI](#use-the-built-in-restir-gi-template) and [Guided ReSTIR FG+](#use-the-built-in-guided-restir-fg-template) |
+| Light and material sampling | [Compare light and BSDF sampling with MIS](#compare-light-and-bsdf-sampling-with-mis) |
+| Forward lighting | [Forward-lit template](#use-the-forward-lit-template) |
+
+More templates are described under [Execute a triangle ray pipeline](#execute-a-triangle-ray-pipeline).
 
 ## Edit a graph and shader beside World
 
@@ -83,14 +98,11 @@ unchanged. To keep the original for comparison, make the edit in a second graph
 from **File → New Render Graph...**, then
 [compare the two](editor-workspace.md#compare-an-edited-graph-with-the-original).
 
-**When the picture does not change:** the renderer uses its built-in lighting
-shader in place of yours when an **Atmosphere** lights the World. It does the
-same for clear glass, for skin diffusion and in the viewport's lighting views.
-The build still succeeds and the status lines do not mention it
-([#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766)). To see your
-shader, use a World without those features. For a sample such as
-[Light Court](../examples/light-court.md), delete the Atmosphere entity in a copy
-of the World.
+If the picture stays the same, check **Last frame** and the caption beside
+the viewport. In a [bound project](#choose-a-bound-viewport-graph), select the
+edited graph and **Default** in the viewport before **Build & Preview**.
+Choose **Final** and check [which features can replace the lighting shader](#lighting-views).
+The caption names the feature responsible for the frame on screen.
 
 ## Follow, pin and return to a shader stage
 
@@ -1494,7 +1506,7 @@ Each diagnostic names the graph file, configuration, node path and field
 
 #### Use the Algorithm Library
 
-The **Algorithm Library** lists the query providers a ray pass can bind, from
+The **Algorithm Library** lists the query providers and direction proposals a scene pass can bind, from
 the open package and the selected SDK. Open it in one of these ways:
 
 - Right-click a scene ray pass on the canvas (or press the Menu key) and choose
@@ -1569,9 +1581,54 @@ same command as the CLI, so both bind the same implementations;
 `build-report.json` records each binding's implementation ID, owning package and
 source revision under `query_bindings`.
 
-Limits: the library covers `SceneTraversal` query slots of scene ray passes. It
-lists the open package and the selected SDK, not other projects. Pasting a pass
-into another package does not copy its query slot; bind it again there.
+The library lists the open package and the selected SDK. Pasting a pass
+into another package does not copy its query slot. Bind it again there.
+
+#### Inspect and repair a direction proposal
+
+For a manifest v2 [direction proposal](#bind-a-direction-proposal), start
+with **Show Render Participation** on a World object. Note the role and
+class of the drawing extraction. Open its pass, then choose **Choose Query
+Provider...** on the canvas or **Choose from Library…** in modal Details.
+These paths also work with Properties hidden.
+
+1. Filter by the full program ID, class, implementation or package-relative
+   source path. Read **Draft binding** and **Dependency path**. For example,
+   a receiver can reach `ProposalStudy.Bounce.Cosine` through
+   `ProposalStudy.Project.Delegate`. Selecting the entry exposes the stage,
+   measure, units, capabilities and target profiles. **Open Source** goes to
+   the project header. SDK traversal headers open read-only.
+2. Check the manifest program ID and affected root configurations and call
+   paths. A node ID belongs to a graph. A program ID belongs to the package
+   manifest. All calls to that program share the selection for the given
+   role and class. Assign a distinct program to a caller that should differ.
+3. Choose an available implementation and press Return in the list. Review
+   the calls and choose **Cancel** or **Bind all**. One edit changes sampling
+   and density evaluation together. Other classes keep their previous
+   choices. Undo and Redo apply to the complete manifest change.
+4. If the dependency is missing, inspect **Not compatible** and the cause
+   above the list. Select a provider covering the named class and all target
+   profiles. Restore a missing declaration in the manifest or fix a broken
+   header if no single choice resolves the chain. Refresh and build the
+   draft. The preview names its drawing generation separately and retains
+   the last drawable view on failure. Save and reopen the project.
+
+Compare the result with `ludus --json render-graph providers` using the
+same manifest, helper and build directory. Each `operation_choices` row
+includes the accepted or rejected choice and the program it would edit.
+`key` identifies a scoped specialization in the build report. Published
+target keys describe a matching wrapper in the selected build directory.
+A successful source check alone does not establish a compiled target or
+a measurement. A build may be newer than the frame on screen.
+
+When the selected build report supplies `query_collections`, inspect each
+published reducer, member list, empty and failure behavior and caller in
+the same window. This read-only view covers the last published package.
+Edit the collection in the manifest and rebuild to refresh it. Creating
+project copies and changing slot defaults apply to traversal slots only.
+The library edits declared exclusive scene compute proposals, including
+[nested role-specific choices](#resolve-proposals-by-scene-role). It
+does not synthesize new operation declarations or edit wave adapters.
 
 #### Query provider limits
 
@@ -9746,14 +9803,65 @@ is not drawing yet.
 
 #### Empty work
 
-A raster pass with nothing to draw is skipped only when skipping cannot be seen:
-each attachment either keeps its loaded contents or is discarded afterwards. A
-pass that clears still runs, so exports, history and readback never show an
-earlier frame. Objects outside the camera's view still count, so moving the
-camera never skips a pass. Adding the first object reuses the prepared
-generation without compiling. Hosts read the outcome of each pass from
-`RenderGraph::GetSceneParticipationReport` and one object's records from
-`GetSceneParticipation`.
+Direct, ordered and merged execution can omit an empty flat color-and-depth
+raster pass. The renderer decides once per extraction, before camera culling.
+It checks the cooked receiver service (or the legacy raster technique), the
+members of that class and the draw list. A loaded attachment that the pass
+would store unchanged keeps its previous contents. This is the empty result
+for a compositing pass. A clear still runs, including when the last object
+disappears. An off-camera member still participates.
+
+Read `RenderGraph::GetSceneParticipationReport(SceneExtraction::Drawing)`.
+`Passes[i].Decision` explains the latest activity. `SkippedPasses` counts
+omitted logical operations. In merged execution this can save a logical
+operation without saving a physical render pass. Use `GetExecutionReport()`
+to check the physical count and planned traffic. A skipped operation has
+no ordered or physical pass index. The first and last use of each backing
+refer to the surviving cooked operations.
+
+| Decision | What the renderer does |
+| --- | --- |
+| `Empty`, `Excluded` | Skip an identity pass with no members of its class or only explicitly excluded members. |
+| `Loading`, `Missing`, `Unproved` | Keep the pass. Pending content, missing support and unknown effects cannot establish emptiness. A rejected update keeps the previous drawing extraction. |
+| `Participating` | Keep members even when a camera cannot see them. |
+| `ObservableEffect` | Keep clears, discards, storage and image work, history, visibility producers, lighting and transport. |
+| `Disabled`, `NotEvaluated` | The host requested the control, or this extraction has no recorded decision. |
+
+Call `RenderGraph::SetEmptyPassPruning(false)` between frames to run the
+unpruned control and pass `true` to restore the default. The switch drops
+a prepared, unsubmitted ordered graph. It leaves the generation, prepared
+pipelines, export handles and retirement rules intact. An identity pass
+preserves the same color for every later read, including preview and
+readback. No extra attachment aliasing is enabled. Query work still uses
+the existing empty results (miss for closest and clear for visibility)
+and keeps off-camera blockers.
+
+The installed `ludus_sdk_render_graph_runtime_consumer` repeats each of
+seven World edits with pruning off and on in all three execution modes.
+It checks every exported byte against the direct control, the generation
+and pipeline counts, and the last writer after pane removal and reinsertion.
+Its timings include recording, submission, completion, export readback and
+the checks, with one World update shared by the six captures per step.
+The [final-reader control](https://github.com/The-Ludus-Project/Ludus/issues/3859)
+also removes and restores a nested reader's export in the logical plan.
+
+At `f44358b5c`, an Apple M5 ran nine repetitions of the seven edits.
+All 378 frames matched the direct control byte for byte at 96 × 64.
+Each pruned run omitted four pane operations. The separate merge checks
+compared exports, a sampled read between writers, delayed consumers and
+resized generations with outstanding frames. An incompatible replacement
+left the active generation drawable in all three modes.
+
+| Recording mode | Control, ms | Pruned, ms |
+| --- | ---: | ---: |
+| Direct | 34.326 | 61.334 |
+| Ordered | 59.693 | 66.015 |
+| Merged ordered | 35.078 | 16.711 |
+
+These are median wall-clock totals for seven captures per mode. Each
+control preceded its pruned capture, and the host was running other
+builds. The measurements establish the work omitted and show substantial
+timing variability. They do not establish a speedup.
 
 #### Limits
 
@@ -9763,8 +9871,8 @@ generation without compiling. Hosts read the outcome of each pass from
   shader calls a query.
 - Boundary is Unknown for ray passes: no budget declares edge queries. Distance
   fields are the exception. They are Unsupported or Intentionally excluded there.
-- Empty passes are skipped in direct execution. Ordered and merged execution keep
-  them.
+- Empty-pass pruning requires a flat receiver pass that loads and stores both
+  attachments. All other operations stay in the plan.
 - No World source streams content yet. Hosts report such objects through
   `SceneShaderInputs::PendingMembers`.
 - Built-in templates declare no domains.
@@ -11973,6 +12081,98 @@ The same steps run inside the Editor window with
 timeouts, late replies, retention and the window itself. No GPU work is
 involved.
 
+### Compare PEC aperture and sensor power
+
+Use this installed-project example to answer two questions. Does slice sampling reproduce
+the exhaustive calculation on this grid? How much of the calculated opening power reaches
+the finite sensor? Even a precise answer to the first question leaves the second open.
+
+From a tooling checkout with a Linux x64 Development SDK, Clang 23 (`clang++-23`),
+Ninja, CMake 3.29.6, Python 3.12, Wayland development files, Vulkan and the pinned
+Slang compiler, run the following in a Python virtual environment. Choose a new output
+directory. The headless check creates a disposable project and explicitly saves its
+reference. It never updates an existing project.
+
+```bash
+python -m pip install numpy==2.6.0 wgpu==0.33.0
+python -O tests/sdk_consumer/utd_power/verify.py \
+  --sdk "$PWD/out/install/linux-clang-development" \
+  --slang "$PWD/out/shader-tools/slang/bin/slangc" --output out/pec-check
+```
+
+The driver takes the centered rectangle, point source and detector from
+`tests/sdk_consumer/world_boundaries/aperture.world.json`. It uses a 128 × 128
+midpoint grid on each plane, independent of the viewport and the detector's display
+resolution. `project/src/oracle.cpp` calls the SDK's binary64 soft-PEC edge operator.
+The driver lowers `project/graphs/main/measure.lusl` with the installed `luslc` and
+dispatches the matching compute kernels via wgpu-native. This diagnostic runs on demand
+outside the viewport graph. The reduction reads back one record after successive
+64-lane sums. The audit also keeps the raw signed current in W/m² and frozen probes
+in `opening.npz` and `sensor.npz`. In each file the first two columns of `cpu` and
+`gpu` hold exhaustive and sampled values, in row-major order. `report.json` records
+the adapter, grids, seed, area per point, power in W, controls and comparison.
+
+**Inspect the project.** Open `project/ludus.project.json` and choose
+`aperture.world.json`, graph `main`, configuration `Default` in **View > Logic**.
+Inspect the Target inputs `aperturePower`, `slitWidth` and `measuredWidth` and
+the Render input `tiles`. The latter holds 16 area-weighted partial sums from the
+frozen sensor. Select the C++ callback `power`, use **Build & Apply** and **Run**.
+The callback adds the partials once and reports both residuals in percent, seed,
+samples per replica, sensor watts and the unresolved balance. **Compare with Player**
+checks the same callback without Luau. Set `slitWidth` to a different value to
+exercise its rejection. Restore the measured value to replay the snapshot.
+
+The check saves `sensorPower` with `isSampled` off as
+`project/render-baselines/pec-exhaustive.json`. It reopens the file with
+`isSampled` on and allows the method change. The fixed World includes the aperture,
+source and detector. The camera is independent. A slit edit rejects the comparison,
+and a result returned after its revision changed is marked **Previous**. The
+check uses the same comparator as [Compare with Baseline](#save-and-compare-a-baseline).
+Logic previews consume frozen inputs. Editing the World does not launch a measurement
+or replace the accepted reference. Recompute both planes for a new physical setup.
+
+**Reproduce the integral.** The fixture has a 0.10 × 0.06 m hole in a thin ideal
+conductor, a 1 W isotropic point source 0.5 m upstream and a 0.8 m square absorbing
+sensor 1 m downstream. The scalar soft (Dirichlet) polarization uses
+`exp(-ikr)/r` with wavelength 0.005 m. This fixes the normalization independently
+of the light's RGB intensity. Sum the visible direct field and the four finite
+first-order UTD edges coherently. Both edge legs are clear in this single-plane
+fixture. Integrate `-Im(conj(u) ∂u/∂n) / (4πk)` toward the sensor with
+`k = 2π/λ`, central offsets of λ/64 and one area weight per point. Evaluate the
+opening independently over its own footprint λ/32 downstream to keep both offsets
+on the transmitted side. The unobstructed solid angle checks only the direct term.
+
+A draw chooses the vertical or horizontal edge pair with equal probability and doubles
+that pair's contribution. The signed mean of the draws is the difference of the two
+counts divided by their sum. Two independent binomial counts per point give means
+`A` and `B` (NumPy seed 3895, two spawned streams). Each replica keeps its draw
+across the derivative stencil. Pair each field with the other replica's derivative
+and average both orders. The resulting current is
+`J₀ + (A+B)L/2 + ABQ`, where `J₀` uses the full field and the other terms use
+one or two factors of the difference between pairs. Its variance for N draws
+per replica is `L²/(2N) + Q²/N²`. Add independent point variances with squared
+area weights. Reusing a single stream adds `Q/N` in expectation.
+
+**Recorded run.** Revision `9289ebcbc`, SDK `8c76e8cfb`, Debian 13,
+SwiftShader Vulkan from Chromium 156.0.8078.79. The CPU measured 1.882306 mW
+at the opening, 1.937409 mW exhaustive and 1.938170 mW sampled at the sensor.
+The largest binary32 versus binary64 differences across all four raw columns
+were 0.000092 and 0.0000078 W/m² against limits of 0.0002 and 0.00003 W/m²
+respectively. Each integrated difference must stay below 0.0000002 W.
+
+![Signed normal flux from the software Vulkan run. Both estimators resolve the same two bright lobes. The right panel shows signed sampling error on its own scale.](../assets/renderer/utd-sensor-power.png)
+
+| Check | Result |
+| --- | --- |
+| Sampling, (sampled − exhaustive) / exhaustive | +0.0392%. Adding two standard errors (2 × 1.616 µW) keeps the absolute residual below 1%. |
+| Independent runs | Across 32 seeds, measured standard deviations fell from 32.32 to 6.55 to 1.60 µW for 1, 16 and 256 draws. Reusing one stream at one draw added 0.808 mW on average. |
+| Sensor footprint | At widths of 0.2, 0.8 and 1.6 m the exhaustive totals were 1.225, 1.937 and 1.972 mW. The clipped result fails comparison. |
+| Refinement | Doubling each grid dimension from 128 to 256 changed each integral by less than 1%. Halving the derivative step changed each by less than 0.5%. |
+| Balance, (exhaustive − opening) / opening | +2.9274%, **inconclusive** against 2%. Neither the omitted flux nor the first-order near-rim model error is bounded. |
+
+See the [measurement contract](../architecture/render-graph-authoring.md#measure-diffraction-without-a-special-editor-panel)
+and [GPU evidence](gpu-coverage-ledger.md#ledger) for scope and hardware gaps.
+
 ### Stage script writes and optional GPU work
 
 RS4 supplies the native pieces that turn committed script values into graph
@@ -12747,9 +12947,27 @@ changed scene/light inputs prepare immutable replacement materials and lists.
 This first integration uses the existing per-material list texture/upload path,
 not GPU light assignment, projection-shaped clusters or depth occupancy pruning.
 
-Edit `main_shaders/color.slang::MaterialMain` to return the sampled `SurfaceSample`,
-and `main_shaders/lighting.slang::LightingMain` to customize the fullscreen lighting
-callback. Geometry and optional coverage remain separately editable. The fixed
+Edit `MaterialMain` in `main_shaders/color.lusl` to return the sampled `SurfaceSample`.
+Edit `LightingMain` in `main_shaders/lighting.lusl` to change the fullscreen surface
+lighting. Keep the call to `ResolveDeferredLighting(value)` to start from the
+renderer’s result. The graph builds the same callback twice. **Final** uses the
+ordinary variant or, when Atmosphere lights the scene, the variant with the
+sky, transmittance and multiple-scattering tables. Background sky and clouds
+have their own passes. Rebuild older runtime packages to add the Atmosphere
+variant. Until then, an Atmosphere-lit view uses the built-in resolve.
+
+| Feature | Where lighting edits appear |
+| --- | --- |
+| Clear glass | **Final** uses the project callback for the opaque background. The glass pass samples that image and applies refraction and reflection separately. |
+| Skin diffusion | The diffusion pass needs separate diffuse and remaining radiance targets for the whole view. The single-colour callback cannot supply both. Disable diffusion to preview the edit. |
+| Live diffuse bounce (screen space or dynamic probes) | When active, the renderer writes direct radiance for the bounce calculation and composites indirect light in a separate pass. Turn off diffuse bounce to preview the edit. |
+| [Lighting views](#lighting-views) | Each diagnostic isolates a renderer term before the final callback. Select **Final** to see lighting edits. |
+
+When a pass bypasses the project callback, the viewport names the feature
+responsible for the displayed frame. A successful build alone does not mean
+that frame ran the edited callback.
+
+Geometry and optional coverage remain separately editable. The fixed
 G-buffer is renderer-owned; its physical targets are not generic canvas MRT nodes.
 The profile requires three RGBA16F attachments, attachment views, sampled private
 depth and sixteen binding slots. Unsupported devices fail explicitly. The initial
@@ -12877,6 +13095,16 @@ normalized light depth. The resolve blends the four visibility results by
 their distance from the receiver in the map. This reduces false self-shadowing
 on surfaces that the light reaches at a grazing angle. Opaque and alpha-masked
 scene geometry cast shadows.
+
+A caster's plane holds only on its own facet. Extended past a convex edge, it
+passes in front of the next facet and darkens it, which drew specks near the
+terminator of a sphere. When the four comparisons disagree, the resolve looks
+for a texel whose plane the receiver lies on, within the same tolerance. It
+extends that plane to the other texels and counts a texel as lit when its
+stored caster is not in front of the plane. The bias stays at 0.001, so shadows
+still start where objects touch. Slight unevenness can remain in the last dim
+band beside the terminator, where no sampled texel stores the receiver's facet.
+
 The resolve rebuilds each receiver from the depth buffer, so the receiver's
 position is uncertain along the view ray by the depth buffer's precision. The
 resolve derives that distance at each pixel from four units in the last place of
@@ -12903,10 +13131,16 @@ centre in multiples of 32 texels (3 metres). The padded footprint contains all
 four perspective corners at 12 metres of forward depth, including the maximum
 snap displacement. The light-space depth interval intersects the extruded
 receiver column with the complete scene bounds so an offscreen ridge or roof
-can cast into the view. The near map uses two packed depth codes of bias plus
-the usual receiver uncertainty and slope adjustment. From 10 to 12 metres of
-forward depth the resolve smoothly blends the two visibility values. Beyond
-12 metres it samples the whole-scene map.
+can cast into the view. The near map allows two packed depth codes for
+quantization and up to four more for the difference between rasterized caster
+depth and reconstructed receiver depth. This difference can persist at a
+texel centre, where the slope rounding allowance vanishes. The extra bias
+along the light ray is capped at one eighth of a near texel (about 12 mm)
+to keep long depth intervals from pulling shadows away from their casters.
+The usual receiver uncertainty and slope adjustment still apply.
+
+From 10 to 12 metres of forward depth the resolve smoothly blends the two
+visibility values. Beyond 12 metres it samples the whole-scene map.
 
 The two near slots use free tiles in the 2048 × 2048 atlas. Mesh-light faces
 retain their assigned space. When two directional maps and both sky levels
@@ -13509,6 +13743,14 @@ such as one an Editor recording submitted; see
 
 ### Lighting views
 
+When a lighting edit builds but the World looks unchanged, read the caption
+beside the viewport in the Rendering Workspace. It identifies which feature
+replaced the graph's lighting shader in the displayed frame. The caption stays
+with that image while a replacement builds or if the build fails.
+
+Choose **Final** to preview a [project lighting edit](#default-clustered-deferred-lighting).
+If Atmosphere still replaces the shader, rebuild the graph to add its Atmosphere variant.
+
 `ViewDescription::LightingView` makes the clustered deferred resolve draw one term
 of its lighting instead of the final colour, to see where the light at a pixel
 comes from. In the editor, choose them from the World viewport's output menu
@@ -13523,6 +13765,7 @@ comes from. In the editor, choose them from the World viewport's output menu
 | `AreaLights` | Shadowed light from emissive meshes |
 | `AerialPerspective` | Light the Atmosphere scatters between the camera and the surface |
 | `DominantLight` | Each pixel in the hue of its largest contributor, brighter where the final colour is (from 35% so dim pixels stay readable); black where nothing lights it |
+| `IndirectDiffuse` | Only the diffuse bounce contribution, black when unavailable |
 | `SkyVisibility` | The cosine-weighted sky visibility as grey; magenta without sky visibility maps |
 
 Radiance views keep the pass's ToneMap exposure and curve, so they compare
@@ -13538,8 +13781,10 @@ asks for one, so the first selection can take several updates to appear. The
 resolve that draws the final colour contains no view code. On an Intel UHD Graphics
 620 with Vulkan at 1280 × 720, that lowered its GPU p95 from about 32–35 ms to about
 10–11 ms with identical pixels. A renderer built without offline shader tools has no
-lighting-view shader and reports `Unsupported` for these views. `IndirectDiffuse`
-uses the ordinary resolve.
+lighting-view shader and reports `Unsupported` for these views. The diagnostic stages
+isolate the listed terms independently of project lighting edits.
+`IndirectDiffuse` displays the bounce pass directly or clears the image when
+bounce is unavailable.
 
 ### Mesh-light shadows
 
@@ -13892,12 +14137,39 @@ and most of its receivers find blockers. Per-pixel tap rotation costs no more th
 fixed pattern there: the extra time is the taps themselves, about a third in the search
 and two thirds in the filter.
 
+## Implementation stages (RG0 to RG4)
+
+RG0 implements the offline graph contract in the installable `ludus` host tools.
+It saves reusable graph assets, validates explicit configurations and camera
+output routes, and prints a deterministic serial plan. The same Python backend
+is available to future editor jobs; no Qt or engine checkout is required after
+installation. See [host tools](host-tools.md) for installation and the
+[architecture](../architecture/render-graph-authoring.md) for ownership and later
+stages. RG1 adds explicit offline shader/schema builds and immutable packages,
+using the same CLI/backend. RG2 adds bounded static opaque Renderer admission and
+execution through cooked headers. RG3a adds the editor's Render Graph document, mapped
+diagnostics, runtime generations and atomic activation; the node canvas and live
+in-editor preview are RG3b. RG4a adds measured exact-descriptor pooling of
+transient attachments with a serial control.
+
+**RG0 plans are contract diagnostics, not executable renderer packages.** They
+do not compile shaders, evaluate scene draw-item coverage, negotiate device
+capabilities or render pixels. Those checks are reported as pending. RG1 builds shader packages; RG2 owns
+Renderer/RHI integration. `DefaultOpaque`, `DefaultMasked` and `RendererStatic`
+identify the qualified static profile described below; arbitrary mesh/material
+compatibility is never inferred from those labels.
+
 ## Create a saved graph and import it
 
 In the native editor, open your game project and choose **File → New Render Graph...**.
 (Without any graph, the Render Graph document already shows the
-[engine default](#start-customizing-the-renderer).) Enter a graph name and
-choose **Create**. The editor creates `graphs/<name>/` inside the selected game
+[engine default](#start-customizing-the-renderer).) Choose a **Template**.
+Below its description, **Needs** lists any special preview requirements.
+If the current device lacks a requirement, the dialog explains where you can
+preview the graph. You can still choose **Create** to work on it for another
+device.
+
+Enter a graph name and choose **Create**. The editor creates `graphs/<name>/` inside the selected game
 project, including `main.lurender.json`, the reusable `rasterize.lurender.json`,
 `main.lushader.json` and editable `main_shaders/*.slang` functions, then opens the
 graph on the canvas. The Raster starter copies the same canonical package used by
@@ -14806,6 +15078,58 @@ values are copied before Update returns. Camera input order and required target
 indices are emitted into the plan. Each active camera must reach its designated
 surface color or exported image, independently of another camera’s route.
 View matrices must use the authored conventional [0,1] depth convention.
+
+#### Change part of a mesh
+
+By default, a raster graph compares every byte of each static mesh with the meshes it
+holds and uploads a changed one whole. For a mesh that changes often in small parts, fill
+in `RenderGraphMesh::Content`:
+
+1. Take an `Identity` from `MakeRenderGraphMeshIdentity()` once for each mesh.
+2. Increase `Revision` with every change of the geometry. Vertices can be added but not
+   removed. Leave an unused vertex in place without a triangle.
+3. List the changed runs of vertices and indices with the revision that changed them, and
+   set `BaseRevision` to the oldest revision that the list leads from. Keep a few
+   revisions of history, because a copy that is updated may be several behind. If you do
+   not know the changes, set `BaseRevision` to `Revision`; the graph then uploads the
+   mesh whole.
+
+The graph compares revisions, keeps the bounds of each 64-vertex block, and writes the
+runs into a GPU copy that no frame and no drawable scene uses. The scene with the changed
+copy becomes drawable like any other candidate, so frames in flight keep their data and a
+failed update leaves the last drawable scene. If no copy is free, or a write fails, the
+graph uploads the mesh whole.
+
+This costs memory: an identified mesh has two GPU copies from the start and three when
+changes come faster than frames finish. Each has room for an eighth more elements, and at
+least 1,536. The graph releases spare copies when the scene would otherwise exceed a
+resource limit. `GetReport().Resources` counts reused, updated and created meshes.
+
+The graph trusts the revisions. If the geometry changes under the same revision, or a run
+is missing, the picture is wrong. Meshes with `MaterialSlots` or a baked surface chart
+are still compared by their bytes. Do not give a height-field terrain an identity,
+because an identified mesh gets no terrain levels.
+
+The GPU test `Meshes updated in place draw the same pixels as meshes uploaded whole`
+checks both paths pixel by pixel after each of eight edits.
+
+#### What a changed scene keeps
+
+When you pass nonzero `RenderGraphSceneRevisions`, a new scene also keeps parts of the
+drawable scene that it replaces:
+
+- **Materials.** A draw keeps its material when all of the material's inputs are equal:
+  its values and textures, the lights, the light cluster bounds and the packed shadow
+  regions. The graph compares the values, so a new `Materials` revision alone creates
+  nothing. In a clustered graph, a geometry change that moves the scene bounds creates
+  every material again.
+- **The environment map**, while the `Environment` revision stays the same.
+- **The deferred G-buffer** and the images allocated with it, while the `Instances` and
+  `Materials` revisions and the output stay the same.
+
+A failed update changes none of them for the drawable scene. Without revisions, every
+changed scene prepares all of them again. `GetReport().Resources` counts created and reused
+materials, and `GetAllocationReport().ReusedDeferredTargets` counts kept G-buffers.
 
 `RejectIncomplete` is the shipping policy. `DiagnosticColor` can admit an editor
 marker route for unsupported material/layout inputs. Known static positions use
@@ -18246,7 +18570,9 @@ builds/cooks an immutable draft and previews a
 successful result only if its project/request and semantic source/configuration
 identity still match. Native World rendering enables **Live Preview** automatically for
 background builds after graph/shader saves and paused shader typing;
-layout-only moves do not schedule a build. Saving is independent. **Cancel Render
+layout-only moves do not schedule a build. When the unedited engine default is already
+loading or drawing, Live Preview keeps it; **Preview** and **Build & Preview** load it
+again. Saving is independent. **Cancel Render
 Graph Job** disables live building; failures retain the last drawable preview. The existing preview's
 static-material/profile restrictions still apply.
 

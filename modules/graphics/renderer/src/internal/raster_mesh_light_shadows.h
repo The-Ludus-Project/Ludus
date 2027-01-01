@@ -86,6 +86,7 @@ struct MeshLightShadowPacket final
     /// A skinned caster draws alone with its material's shadow pipeline and these material-and-pose bindings.
     bool IsSkinned = false;
     rhi::BindingSetHandle SkinBindings{};
+    foundation::usize SkinPoseSlot = ~foundation::usize{0};
 };
 /// One face slot's raster pass: its atlas rectangle and its packets.
 struct MeshLightShadowFaceDraw final

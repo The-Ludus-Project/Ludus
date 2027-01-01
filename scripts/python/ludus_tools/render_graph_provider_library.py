@@ -84,6 +84,9 @@ class _Inventory:
         self.package = ''
         self.graph_label = ''
         self.value = {}
+        self.plans = []
+        self.checked_proposals = set()
+        self.published = {}
 
     # Reading ------------------------------------------------------------------------------------
 
@@ -152,6 +155,7 @@ class _Inventory:
             if isinstance(error, ToolingError) and _diagnostic(error) not in self.diagnostics:
                 self.diagnostics.append(_diagnostic(error))
             return
+        self.plans.append(plan)
         for operation in plan['passes']:
             if operation['kind'] != 'RayTracing' or 'pipeline' not in operation:
                 continue
@@ -394,6 +398,7 @@ class _Inventory:
                                     'build-report.json')
             if report.get('generation') != current.get('generation'):
                 return []
+            self.published = report
             return [{'generation': report['generation'], 'profiles': record['profiles'], **item}
                     for record in report.get('query_bindings', []) if 'revision' in record
                     for item in record['bindings']]
@@ -424,8 +429,12 @@ class _Inventory:
                                 'instance': instance['instance'], 'slot': bound['slot'], 'provider': bound['provider']}
                                for caller in callers for instance in caller['instances']
                                for bound in instance.get('binding', []) if bound['implementation'] == item['id']]
+        from . import render_graph_operation_choices
+        choices = render_graph_operation_choices.describe(self, self.published) if self.value.get('operations') else []
         return {'version': VERSION, 'package': self.package, 'manifest': manifest_label, 'graph': self.graph_label,
-                'profiles': self.value['profiles'],
+                'profiles': self.value['profiles'], 'operation_choices': choices,
+                'query_collections': self.published.get('query_collections', {}),
+                'published_generation': self.published.get('generation', ''),
                 'sdk': {'is_available': bool(self.engine), 'message': self.engine_message},
                 'diagnostics': self.diagnostics, 'slots': slots,
                 'implementations': [self.implementations[identity] for identity in sorted(self.implementations)],
@@ -475,4 +484,12 @@ def format_inventory(inventory):
         for caller in item['callers']:
             lines.append(f"  used by {caller['root_configuration']} {caller['instance']} through "
                          f"{caller['slot']}.{caller['provider']}")
+    for row in inventory.get('operation_choices', []):
+        state = 'bound' if row['is_bound'] else 'available' if row['is_compatible'] else 'rejected'
+        lines.append(f"{row['program']} {row['role']} {row['class']} {row['id']} [{state}] {row['source']}")
+        lines.append(f"  {row['stage']} {row['measure']} {row['path']} {row.get('message', '')}".rstrip())
+        for target in row['compiled']:
+            lines.append(f"  compiled for {', '.join(target['profiles'])} in generation {target['generation']}")
+    for role, group in inventory.get('query_collections', {}).get('operations', {}).items():
+        lines.append(f"Published {role} {group['reducer']}: {', '.join(group['providers'])}")
     return '\n'.join(lines)

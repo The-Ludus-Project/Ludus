@@ -307,15 +307,9 @@ bool TryMeasureHair(const HairCards& cards,
 {
     outFits = {};
     outFits.Count = subject.Poses.GetSize();
-    Array<FaceNeighbors> neighbors;
     if (cards.Cards.IsEmpty() == true)
     {
         return true;
-    }
-    const SkinTopology topology{subject.Triangles, subject.Groups};
-    if (TryFindNeighbors(topology, neighbors) == false)
-    {
-        return false;
     }
     for (uint32 poseIndex = 0; poseIndex < subject.Poses.GetSize(); ++poseIndex)
     {
@@ -323,7 +317,7 @@ bool TryMeasureHair(const HairCards& cards,
         Array<SkinFace> faces;
         HumanHairMesh posed;
         const HumanHairMesh* meshOrNull = poseIndex == 0 ? fittedOrNull : nullptr;
-        if (TryPrepareSkin(topology, neighbors, pose.Skin, faces) == false)
+        if (TryPrepareSkin(subject.Triangles, pose.Skin, faces) == false)
         {
             return false;
         }

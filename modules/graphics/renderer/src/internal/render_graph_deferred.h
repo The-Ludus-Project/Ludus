@@ -73,7 +73,8 @@ public:
     [[nodiscard]] rhi::RasterStatus Initialize(rhi::DeviceHandle device,
                                                const rhi::RasterShaderDescription& vertex,
                                                const rhi::RasterShaderDescription& lighting,
-                                               const rhi::RasterShaderDescription& depth) noexcept;
+                                               const rhi::RasterShaderDescription& depth,
+                                               const rhi::RasterShaderDescription* surfaceOrNull) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
     /// Create the skin diffusion shaders, kernel and pipelines on first use, then poll them. Unsupported, and stays
     /// so, in builds without the renderer's built-in shaders; a view with skin then shades it as metallic/roughness.
@@ -178,6 +179,10 @@ public:
                                                foundation::uint32 width,
                                                foundation::uint32 height) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    /// Whether a new scene may draw into these targets: they are Ready, belong to this output and extent, and no
+    /// attachment allocated on first use has failed, since a failed one is never allocated again.
+    [[nodiscard]] bool
+    CanServe(rhi::TextureHandle output, foundation::uint32 width, foundation::uint32 height) const noexcept;
     /// Allocate the skin diffusion targets on first use, then poll them: the resolve's radiance without skin diffuse,
     /// the skin diffuse and its horizontal blur, each RGBA16F with private depth at the G-buffer's extent.
     [[nodiscard]] rhi::RasterStatus PrepareSkin() noexcept;
@@ -274,6 +279,7 @@ public:
                                                const content::render_graph_format::Pass& operation,
                                                const DeferredResolveLights& lights) noexcept;
     [[nodiscard]] rhi::RasterStatus Poll() noexcept;
+    [[nodiscard]] DeferredLightingSource GetLightingSource() const noexcept;
     [[nodiscard]] bool ShouldDrawScreenSpaceGi() const noexcept;
     [[nodiscard]] bool ShouldDrawDynamicGi() const noexcept;
     [[nodiscard]] rhi::RasterStatus

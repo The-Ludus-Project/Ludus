@@ -15,6 +15,13 @@ namespace ludus::graphics::renderer::internal
 {
 using namespace foundation;
 using Status = rhi::RasterStatus;
+namespace
+{
+bool IsAccepted(Status status) noexcept
+{
+    return status == Status::Ready || status == Status::Pending;
+}
+} // namespace
 #if defined(LUDUS_RENDERER_ANTIALIASING_SHADERS)
 namespace shader = ludus::shaders::renderer_antialiasing;
 namespace format = content::render_graph_format;
@@ -39,11 +46,6 @@ constexpr uint64 ANTIALIASING_SCOPE = format::MAX_PASSES + ANTIALIASING_SCOPE_OF
 constexpr usize RESOURCE_COUNT = 5;
 constexpr usize DEPENDENT_COUNT = 3;
 constexpr usize BINDING_COUNT = 3;
-
-bool IsAccepted(Status status) noexcept
-{
-    return status == Status::Ready || status == Status::Pending;
-}
 } // namespace
 
 Status RenderGraphAntialiasing::create(const AntialiasingDescription& description) noexcept
@@ -229,6 +231,10 @@ Status RenderGraphAntialiasing::Draw([[maybe_unused]] const rhi::RasterVertexSli
 #else
     return Status::Unsupported;
 #endif
+}
+bool RenderGraphAntialiasing::HasFailed() const noexcept
+{
+    return IsAccepted(mStatus) == false && mStatus != Status::NotReady && mStatus != Status::Unsupported;
 }
 uint64 RenderGraphAntialiasing::GetAttachmentBytes() const noexcept
 {

@@ -52,6 +52,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QRect>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -341,8 +342,13 @@ TEST_CASE("New Graph builds and cooks with the project's SDK without manual shad
 #if !defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     REQUIRE(workspace.BuildAndPreview() == true);
 #endif
-    // Native World rendering builds the newly created graph and starts its own worker.
-    REQUIRE(finished.wait(JOB_TIMEOUT_MILLISECONDS) == true);
+    // Native World rendering builds the newly created graph and starts its own worker. This cold build compiles every
+    // stage of the graph. The whole case took up to 38 s on macOS sanitizer runners, and this build over 60 s on a
+    // slower one.
+    constexpr int32 COLD_BUILD_TIMEOUT_MILLISECONDS = 180000;
+    const bool hasBuilt = finished.wait(COLD_BUILD_TIMEOUT_MILLISECONDS);
+    INFO(workspace.GetStatusText().toStdString());
+    REQUIRE(hasBuilt == true);
     const RenderGraphJobResult result = workspace.GetLastResult();
     INFO(result.Code.toStdString() + ": " + result.Message.toStdString());
     REQUIRE(result.IsSuccessful == true);
@@ -1174,7 +1180,7 @@ TEST_CASE("Tree and canvas node menus navigate subgraphs and authored shaders", 
     REQUIRE(workspace.SelectNode(ROOT_GRAPH, QStringLiteral("Default"), QStringLiteral("scene")) == true);
     // SelectNode rebuilds the tree, so resolve the item again by identity.
     const QList<QTreeWidgetItem*> matches =
-        treeOrNull->findItems(QStringLiteral("draw : Raster"), Qt::MatchExactly | Qt::MatchRecursive);
+        treeOrNull->findItems(QStringLiteral("draw"), Qt::MatchExactly | Qt::MatchRecursive);
     REQUIRE(matches.isEmpty() == false);
     QTimer::singleShot(0, &workspace, []() {
         QMenu* menuOrNull = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -2192,4 +2198,111 @@ TEST_CASE("A focused field that rounds its authored value keeps it until someone
     CHECK(workspace.ConfirmDiscard() == false);
     CHECK(prompt.GetCount() == 1);
     CHECK(workspace.IsDirty() == true);
+}
+
+TEST_CASE("The render graph outline and views keep one position and size across views",
+          "[editor][render-graph][layout]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({FindPython(), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.resize(CREATION_WORKSPACE_WIDTH, CREATION_WORKSPACE_HEIGHT);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    workspace.show();
+    QCoreApplication::processEvents();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    QTreeWidget* treeOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("renderGraphTree"));
+    REQUIRE(viewsOrNull != nullptr);
+    REQUIRE(treeOrNull != nullptr);
+
+    const auto showView = [viewsOrNull](const QString& name) {
+        for (int32 index = 0; index < viewsOrNull->count(); ++index)
+        {
+            if (viewsOrNull->tabText(index) == name)
+            {
+                viewsOrNull->setCurrentIndex(index);
+            }
+        }
+        QCoreApplication::processEvents();
+    };
+    const auto outlineRect = [&workspace, treeOrNull]() {
+        return QRect(treeOrNull->mapTo(&workspace, QPoint(0, 0)), treeOrNull->size());
+    };
+    const auto viewsRect = [&workspace, viewsOrNull]() {
+        return QRect(viewsOrNull->mapTo(&workspace, QPoint(0, 0)), viewsOrNull->size());
+    };
+
+    // The first view shown is the baseline: switching views must not move the outline or the content.
+    REQUIRE(viewsOrNull->tabText(viewsOrNull->currentIndex()) == QStringLiteral("Canvas"));
+    const QRect outline = outlineRect();
+    const QRect views = viewsRect();
+    REQUIRE(outline.height() > 0);
+    for (const QString& name :
+         {QStringLiteral("Canvas"), QStringLiteral("Scripts"), QStringLiteral("Variables"), QStringLiteral("Plan")})
+    {
+        showView(name);
+        INFO(name.toStdString());
+        CHECK(viewsOrNull->tabText(viewsOrNull->currentIndex()) == name);
+        CHECK(outlineRect() == outline);
+        CHECK(viewsRect() == views);
+    }
+}
+
+TEST_CASE("Empty render graph views show one centred empty state", "[editor][render-graph][layout]")
+{
+    QTemporaryDir project;
+    const QString package = MakePackage(project);
+    RendererWorkspace workspace({FindPython(), {}, QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT)});
+    workspace.resize(CREATION_WORKSPACE_WIDTH, CREATION_WORKSPACE_HEIGHT);
+    workspace.SetProject(project.path(), 1);
+    REQUIRE(workspace.OpenGraph(QDir(package).filePath(ROOT_GRAPH)) == true);
+    workspace.SetLivePreview(false);
+    workspace.show();
+    QCoreApplication::processEvents();
+    QTabWidget* viewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphViews"));
+    REQUIRE(viewsOrNull != nullptr);
+    const auto showView = [viewsOrNull](const QString& name) {
+        for (int32 index = 0; index < viewsOrNull->count(); ++index)
+        {
+            if (viewsOrNull->tabText(index) == name)
+            {
+                viewsOrNull->setCurrentIndex(index);
+            }
+        }
+        QCoreApplication::processEvents();
+    };
+
+    showView(QStringLiteral("Scripts"));
+    QLabel* scriptsEmptyOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderScriptsEmptyState"));
+    QWidget* scriptCodeOrNull = workspace.findChild<QWidget*>(QStringLiteral("renderScriptCodePane"));
+    QTreeWidget* scriptListOrNull = workspace.findChild<QTreeWidget*>(QStringLiteral("renderScriptsList"));
+    REQUIRE(scriptsEmptyOrNull != nullptr);
+    REQUIRE(scriptCodeOrNull != nullptr);
+    REQUIRE(scriptListOrNull != nullptr);
+    CHECK(scriptsEmptyOrNull->isVisible() == true);
+    CHECK(scriptsEmptyOrNull->alignment().testFlag(Qt::AlignHCenter) == true);
+    CHECK(scriptCodeOrNull->isVisible() == false);
+    CHECK(scriptListOrNull->isVisible() == false);
+    QPushButton* addScriptOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderScriptsAdd"));
+    REQUIRE(addScriptOrNull != nullptr);
+    CHECK(addScriptOrNull->isVisible() == true);
+
+    showView(QStringLiteral("Variables"));
+    QLabel* variablesEmptyOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderVariablesEmptyState"));
+    REQUIRE(variablesEmptyOrNull != nullptr);
+    CHECK(variablesEmptyOrNull->isVisible() == true);
+    CHECK(variablesEmptyOrNull->alignment().testFlag(Qt::AlignHCenter) == true);
+
+    showView(QStringLiteral("Plan"));
+    QLabel* planEmptyOrNull = workspace.findChild<QLabel*>(QStringLiteral("renderGraphPlanEmpty"));
+    QTabWidget* planViewsOrNull = workspace.findChild<QTabWidget*>(QStringLiteral("renderGraphPlanViews"));
+    REQUIRE(planEmptyOrNull != nullptr);
+    REQUIRE(planViewsOrNull != nullptr);
+    CHECK(planEmptyOrNull->isVisible() == true);
+    CHECK(planViewsOrNull->isVisible() == false);
+    QPushButton* revealOrNull = workspace.findChild<QPushButton*>(QStringLiteral("renderGraphRevealPlanOperation"));
+    REQUIRE(revealOrNull != nullptr);
+    CHECK(revealOrNull->isVisible() == false);
 }

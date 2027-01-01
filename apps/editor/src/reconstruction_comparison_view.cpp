@@ -570,6 +570,7 @@ ReconstructionComparisonView::ReconstructionComparisonView(RenderPreview* previe
     mRouteAResidualView->setAccessibleName(QStringLiteral("Route A residual image"));
     mCrossDifferenceView->setObjectName(QStringLiteral("reconstructionCrossDifferenceImage"));
     mCrossDifferenceView->setAccessibleName(QStringLiteral("Route B minus Route A difference image"));
+    mCrossDifferenceView->setToolTip(QStringLiteral("Orange: Route B is brighter. Blue: Route B is darker."));
     mRouteBImageView->setObjectName(QStringLiteral("reconstructionRouteBImage"));
     mRouteBImageView->setAccessibleName(QStringLiteral("Route B reconstructed image"));
     mRouteBResidualView->setObjectName(QStringLiteral("reconstructionRouteBResidualImage"));
