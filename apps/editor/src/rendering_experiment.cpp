@@ -8,6 +8,7 @@
 
 #include "internal/editor_camera_controller.h"
 #include "internal/reference_capture_window.h"
+#include "internal/render_graph_targets.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -1329,12 +1330,14 @@ QJsonArray CompareExperimentProvenance(const QJsonObject& originalManifest,
     if (repeatedRowId.isEmpty() == false)
     {
         QString previousPackageSha;
+        QJsonObject previousBindings;
         for (const QJsonValueConstRef value : originalManifest.value(QStringLiteral("results")).toArray())
         {
             const QJsonObject row = value.toObject();
             if (row.value(QStringLiteral("rowId")).toString() == repeatedRowId)
             {
                 previousPackageSha = row.value(QStringLiteral("cookedPackageSha256")).toString();
+                previousBindings = row.value(QStringLiteral("bindings")).toObject();
                 break;
             }
         }
@@ -1346,6 +1349,16 @@ QJsonArray CompareExperimentProvenance(const QJsonObject& originalManifest,
                                    QStringLiteral("cookedPackageSha256"),
                                    previousPackageSha,
                                    currentPackageSha);
+            // Results saved before providers were recorded compare as "(none)" only when this package has some.
+            RecordProvenanceChange(
+                changes,
+                QStringLiteral("input"),
+                QStringLiteral("queryProviders"),
+                DescribeQueryProviders(previousBindings.value(QStringLiteral("queryProviders")).toObject()),
+                DescribeQueryProviders(currentProvenance.value(QStringLiteral("bindings"))
+                                           .toObject()
+                                           .value(QStringLiteral("queryProviders"))
+                                           .toObject()));
         }
     }
 

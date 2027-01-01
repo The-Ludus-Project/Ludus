@@ -156,7 +156,8 @@ public:
     {
         return mPackageIdentityHex;
     }
-    /// Compiled pass and ray-traversal bindings extracted from the decoded package plan; empty before Load.
+    /// Compiled pass and ray-traversal bindings extracted from the decoded package plan, and the query providers its
+    /// cook resolved; empty before Load.
     [[nodiscard]] QJsonObject GetActiveBindings() const;
 
 private:
@@ -168,6 +169,7 @@ private:
     foundation::core::UniquePtr<RenderGraphExtraction> mExtractionOrNull;
     QByteArray mExpectedSceneIdentity;
     QString mPackageIdentityHex;
+    QJsonObject mQueryProviders; ///< ReadQueryProviders of the decoded package.
     QString mError;
     bool mIsCaptureProfile = false;
 };

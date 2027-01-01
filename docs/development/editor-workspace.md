@@ -6972,7 +6972,9 @@ sets.
    mutate the frozen trial. Each result folder writes `recipe.luexperiment.json`,
    per-row `.png`, `.lurgcap`/`.luhdr`, `.difference.png`, and `comparison.json`
    (schema version 2) containing input revisions, cooked package SHA-256,
-   compiled pass/traversal bindings, device/driver/tool versions, sample and
+   compiled pass/traversal bindings, the query providers that each
+   [collection](render-graph-authoring.md#reduce-mixed-scene-queries) resolved
+   to, device/driver/tool versions, sample and
    warm-up counts, raw linear pixel observations, prepare/render/total timings,
    tolerance verdicts and repeat summaries. **Stop** cancels the active row
    (preserving any partial readback), marks every unstarted row `skipped` and
@@ -6984,8 +6986,11 @@ sets.
    cancelled, skipped or failed row to rerun just that row into a new immutable
    results folder. The original results folder stays untouched, the new manifest
    links back to its parent and explicitly lists every changed World, scene,
-   graph, package, device or tool revision, and unavailable devices are flagged
-   explicitly.
+   graph, package, query provider, device or tool revision, and unavailable
+   devices are flagged explicitly. The viewer shows the resolved **Query
+   providers** of the selected result.
+
+![The saved comparison viewer with one result. Under its package identity it lists the blocker and surface collections and the query providers of each.](images/saved-experiment-providers.png)
 
 #### Replay one raw input through two reconstruction routes
 

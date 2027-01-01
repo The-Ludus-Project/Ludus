@@ -301,6 +301,7 @@ bool ViewportGraphCapture::Load(graphics::rhi::DeviceHandle device,
     const renderer::RenderGraphCaptureInfo info = mCapture.GetInfo();
     mExpectedSceneIdentity = sceneIdentity;
     mPackageIdentityHex = QString::fromLatin1(identity.toHex());
+    mQueryProviders = ReadQueryProviders(path, mPackageIdentityHex);
     outExtent = QSize(static_cast<int32>(info.Width), static_cast<int32>(info.Height));
     return true;
 }
@@ -387,6 +388,7 @@ void ViewportGraphCapture::Release() noexcept
     mCapture.Release();
     mExpectedSceneIdentity.clear();
     mPackageIdentityHex.clear();
+    mQueryProviders = {};
     mExtractionOrNull.Reset();
     mProgramsOrNull.Reset();
     mPackage.Reset();
@@ -424,7 +426,7 @@ QJsonObject ViewportGraphCapture::GetActiveBindings() const
             {QStringLiteral("denoisingQuality"), static_cast<qint64>(pass.DenoisingQuality)},
         });
     }
-    return QJsonObject{
+    QJsonObject bindings{
         {QStringLiteral("cookedPackageSha256"), mPackageIdentityHex},
         {QStringLiteral("isCaptureProfile"), mIsCaptureProfile},
         {QStringLiteral("rayTraversal"),
@@ -435,6 +437,11 @@ QJsonObject ViewportGraphCapture::GetActiveBindings() const
         {QStringLiteral("outputResource"), static_cast<qint64>(info.Output)},
         {QStringLiteral("passes"), passes},
     };
+    if (mQueryProviders.isEmpty() == false)
+    {
+        bindings.insert(QStringLiteral("queryProviders"), mQueryProviders);
+    }
+    return bindings;
 }
 
 bool ViewportGraphCapture::ReadGenerationIdentity(const ViewportRasterSource& source,

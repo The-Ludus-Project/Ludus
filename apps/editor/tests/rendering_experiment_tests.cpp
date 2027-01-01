@@ -5,6 +5,7 @@
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_library_capture.h"
 #include "internal/render_graph_preview.h"
+#include "internal/render_graph_targets.h"
 #include "internal/render_preview.h"
 #include "internal/render_scene.h"
 #include "internal/renderer_workspace.h"
@@ -465,6 +466,104 @@ TEST_CASE(
     CHECK(changeBytes.contains("worldFileSha256") == true);
     CHECK(changeBytes.contains("sceneIdentity") == true);
     CHECK(changeBytes.contains("deviceAvailability") == true);
+}
+
+TEST_CASE("A rendering experiment records the query providers of the package it drew", "[editor][rendering-experiment]")
+{
+    const auto makeProviders = [](const QJsonArray& surface) {
+        return QJsonObject{
+            {QStringLiteral("operations"),
+             QJsonObject{{QStringLiteral("surface"),
+                          QJsonObject{{QStringLiteral("id"), QStringLiteral("Closest")},
+                                      {QStringLiteral("providers"), surface}}},
+                         {QStringLiteral("blocker"),
+                          QJsonObject{{QStringLiteral("id"), QStringLiteral("Visibility")},
+                                      {QStringLiteral("providers"), QJsonArray{QStringLiteral("TriangleBvh")}}}}}}};
+    };
+    const QJsonObject tree =
+        makeProviders(QJsonArray{QStringLiteral("TriangleBvh"), QStringLiteral("Analytic"), QStringLiteral("Field")});
+    const QJsonObject scan = makeProviders(QJsonArray{QStringLiteral("TriangleScan"), QStringLiteral("Analytic")});
+    const QString treeText = QStringLiteral("blocker Visibility (TriangleBvh) · surface Closest (TriangleBvh, "
+                                            "Analytic, Field)");
+    CHECK(DescribeQueryProviders(tree) == treeText);
+    CHECK(DescribeQueryProviders({}).isEmpty() == true);
+
+    // The cook writes them beside the package for exactly its bytes.
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QDir folder(directory.path());
+    const QString identity = QStringLiteral("aaaa");
+    const QString package = folder.filePath(QStringLiteral("main.lurgraph"));
+    CHECK(ReadQueryProviders(package, identity).isEmpty() == true);
+    WriteTextFile(folder,
+                  QFileInfo(GetTargetNamesPath(package)).fileName(),
+                  QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
+                                            {QStringLiteral("runtime_sha256"), identity},
+                                            {QStringLiteral("query_collections"), tree}})
+                      .toJson());
+    CHECK(ReadQueryProviders(package, identity) == tree);
+    CHECK(ReadQueryProviders(package, QStringLiteral("bbbb")).isEmpty() == true);
+    CHECK(ReadQueryProviders(package, {}).isEmpty() == true);
+
+    // Repeating a row with another package names its providers; the same ones are no change.
+    const QString row = QStringLiteral("row-1");
+    const auto findProviderChange = [&](const QJsonObject& savedBindings, const QJsonObject& currentProviders) {
+        const QJsonObject saved{
+            {QStringLiteral("results"),
+             QJsonArray{QJsonObject{{QStringLiteral("rowId"), row},
+                                    {QStringLiteral("cookedPackageSha256"), identity},
+                                    {QStringLiteral("bindings"), savedBindings}}}},
+        };
+        const QJsonObject current{
+            {QStringLiteral("cookedPackageSha256"), QStringLiteral("bbbb")},
+            {QStringLiteral("bindings"), QJsonObject{{QStringLiteral("queryProviders"), currentProviders}}},
+        };
+        for (const QJsonValueConstRef value : CompareExperimentProvenance(saved, current, row))
+        {
+            if (value.toObject().value(QStringLiteral("field")).toString() == QStringLiteral("queryProviders"))
+            {
+                return value.toObject();
+            }
+        }
+        return QJsonObject{};
+    };
+    const QJsonObject treeBindings{{QStringLiteral("queryProviders"), tree}};
+    CHECK(findProviderChange(treeBindings, tree).isEmpty() == true);
+    const QByteArray change = QJsonDocument(findProviderChange(treeBindings, scan)).toJson();
+    INFO(change.toStdString());
+    CHECK(change.contains("TriangleBvh, Analytic, Field") == true);
+    CHECK(change.contains("TriangleScan, Analytic") == true);
+
+    // Reopening shows them with the other bindings of the result.
+    const QString manifest =
+        WriteTextFile(folder,
+                      QStringLiteral("comparison.json"),
+                      QJsonDocument(QJsonObject{
+                                        {QStringLiteral("schemaVersion"), EXPERIMENT_RESULT_SCHEMA_VERSION},
+                                        {QStringLiteral("state"), QStringLiteral("finished")},
+                                        {QStringLiteral("width"), TEST_EXTENT},
+                                        {QStringLiteral("height"), TEST_EXTENT},
+                                        {QStringLiteral("baseline"),
+                                         QJsonObject{{QStringLiteral("kind"), QStringLiteral("none")},
+                                                     {QStringLiteral("state"), QStringLiteral("complete")}}},
+                                        {QStringLiteral("candidates"),
+                                         QJsonArray{QJsonObject{{QStringLiteral("label"), QStringLiteral("Mixed")}}}},
+                                        {QStringLiteral("results"),
+                                         QJsonArray{QJsonObject{{QStringLiteral("rowId"), row},
+                                                                {QStringLiteral("label"), QStringLiteral("Mixed")},
+                                                                {QStringLiteral("state"), QStringLiteral("complete")},
+                                                                {QStringLiteral("cookedPackageSha256"), identity},
+                                                                {QStringLiteral("bindings"), treeBindings}}}},
+                                    })
+                          .toJson());
+    QWidget parent;
+    QString error;
+    const QWidget* viewOrNull = CreateSavedGraphComparisonView(manifest, &parent, error, true);
+    INFO(error.toStdString());
+    REQUIRE(viewOrNull != nullptr);
+    const QLabel* labelOrNull = viewOrNull->findChild<QLabel*>(QStringLiteral("savedComparisonProviders"));
+    REQUIRE(labelOrNull != nullptr);
+    CHECK(labelOrNull->text() == QStringLiteral("Query providers: ") + treeText);
 }
 
 TEST_CASE(
