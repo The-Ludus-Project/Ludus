@@ -616,6 +616,7 @@ which blocks USB debugging. Install the pinned Android tools with
 build the player with the pinned Gradle and JDK:
 
 ```sh
+./scripts/shader-probe bootstrap
 ./scripts/bootstrap-luslc
 ./scripts/bootstrap-vulkan-headers
 cmake --preset android-device-player-development
