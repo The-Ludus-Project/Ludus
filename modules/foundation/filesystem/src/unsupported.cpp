@@ -1,4 +1,5 @@
 #include <ludus/foundation/filesystem/filesystem.hpp>
+#include <ludus/foundation/filesystem/persistence.hpp>
 
 namespace ludus::foundation::filesystem
 {
@@ -73,6 +74,10 @@ Result Directory::Close() noexcept
     return {};
 }
 Result Directory::Observe(std::string_view /*relativePath*/, FileStamp& /*output*/) const noexcept
+{
+    return {Status::Unsupported};
+}
+Result CreateDirectories(std::string_view /*nativeRoot*/, std::string_view /*relativePath*/) noexcept
 {
     return {Status::Unsupported};
 }

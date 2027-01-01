@@ -246,7 +246,7 @@ links and whitespace; they do not claim the implementation commands above ran.
 
 ## MIDI delivery
 
-The [MIDI architecture](midi.md) includes the [M1 reader](../development/audio-content-evidence.md#midi-reader-m1) and [M2 host renderer](../development/audio-content-evidence.md#midi-renderer-m2). Follow the remaining delivery plan in
+The [MIDI architecture](midi.md) includes the [M1 reader](../development/audio-content-evidence.md#midi-reader-m1), [M2 host renderer](../development/audio-content-evidence.md#midi-renderer-m2) and [M3 import command](../development/audio-content-evidence.md#midi-import-m3). Follow the remaining delivery plan in
 [#4529](https://github.com/The-Ludus-Project/Ludus/issues/4529). Keep the
 C0–C8 acceptance record separate. M1–M4 deliver the first desktop journey.
 M5 and M6 can proceed independently once their own inputs exist.

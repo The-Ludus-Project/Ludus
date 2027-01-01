@@ -189,6 +189,75 @@ no device, plug-in or system bank and made no network call. The resulting
 WAV matched the build-tree output, SHA-256
 `df005b8fd9c911ed9a0185ee4b1c12880da34f6e9830c6c67e9bffb6b8eebbe5`.
 
+## MIDI import M3
+
+[`ludus-midi import`](../architecture/midi.md#import-a-cue-into-content) was
+exercised on Linux x86-64 (Ubuntu 24.04 container on 4 Xeon cores at 2.1 GHz,
+Clang 23.1.8, Development, warnings as errors). The unit suites and the command journey also
+passed under ASan/UBSan. The journey passed again with the tool, library and
+sample from an installed SDK moved to a new prefix. Windows and macOS are
+unmeasured.
+
+- **Journey.** From an empty directory with the Arc and Pulse fixtures and a
+  project bank, `import_midi.py` runs a dry run, an import, a rebuild after
+  deleting the score and bank and moving the project, and a reimport. It
+  recomputes every digest and the revision key in Python and checks the WAV
+  header and frame count. The rebuild reproduces the audio, key and catalog.
+- **Saved loop.** Pulse cannot replace Arc under a Music loop ending at frame
+  42,000. The command names the Music ID and both frame counts and exits 1. It
+  succeeds once the loop is edited. The Music document is never rewritten. A
+  lease taken before the reimport keeps playing Arc while a new lease plays the
+  replacement.
+- **Stale inputs.** Editing the score, bank or sample after the render returns a
+  conflict and leaves the catalog and source directory alone.
+- **Interrupted writes.** The test starts from every partial set of revision
+  files. It also sends SIGKILL to 24 imports at evenly spread moments (23 were
+  still running). Each active catalog stayed valid and each retry published the
+  complete revision, after deleting a leftover `catalog.json.ludus-save` when
+  the command named one.
+- **Package.** The release package for `sound/impact` and `music/theme` holds
+  `mix.wav` and no score, recipe or bank. Its WAV bytes match the staged file.
+  With the source project deleted, Music v1 played 78,000 frames from both. The
+  two captures are identical, and match the published PCM across two loop
+  repeats apart from the mixer's 240-frame start ramp.
+
+| Measurement | Result |
+| --- | --- |
+| Longest admitted cue, `starter-v1` | 8,388,597 frames, 33,554,432-byte WAV, 0.26 s, 36,924 KiB peak RSS |
+| First rejected cue | 8,388,598 frames (33,554,436 bytes), exit 1 |
+| Longest cue with 16 samples filling the 32 MiB bank limit | 0.79 s, 105,004 KiB peak RSS |
+| Rebuild of that revision by ID | 1.01 s, 135,736 KiB peak RSS |
+
+These are single runs including disk writes. Under `strace` with an empty
+environment, an import made no network call and opened only system libraries,
+the time zone file, the score and the content directory.
+
+**Native output.** The sample built from the relocated SDK played the package
+in `--native` mode through PulseAudio to a null sink for ten seconds without
+starvation. In a recording of that sink, a 64-frame passage inside the loop
+recurred every 18,000 frames, 22 times. This exercises the device path. Nobody
+has listened on a physical speaker.
+
+**Browser output.** The unchanged [browser audio package](#a6-packaged-browser-audio)
+streamed the same content package in Chromium 159.0.8154.112 at 48 kHz. A
+32,768-frame capture of the live AudioWorklet, spanning the loop seam, matched
+the packaged PCM exactly with no gaps or starvation. Chromium's output recorded
+from the same sink repeated at 18,000 frames. The existing Chromium acceptance
+suite passed in the same build. Firefox was not run.
+
+To repeat the command journey, build the engine and run
+`ctest -R '^ludus_midi_(tests|import)$'`. For the installed SDK, configure
+`tests/sdk_consumer/audio` against a relocated prefix with
+`-DLUDUS_AUDIO_CONTENT_VALIDATOR` set to the source build's
+`ludus_content_validate`, build it and run `ctest -R '^installed_midi'`. The
+packaging tools are not part of the SDK. For the browser, build the browser
+package and pass it with a content package holding `music/theme`:
+
+```sh
+node tests/browser_audio/midi_cue.mjs \
+  out/build/web-emscripten-audio-development/apps/browser_audio/package out/release/REVISION
+```
+
 ## A6 packaged browser audio
 
 The dedicated preset builds the common Audio mixer and miniaudio WAV/FLAC decoder

@@ -230,6 +230,13 @@ void FinishTemporary(NativeHandle& inoutTemporary, PublicationResult& inoutResul
 }
 } // namespace
 
+Result CreateDirectories(std::string_view nativeRoot, std::string_view relativePath) noexcept
+{
+    NativeHandle root;
+    const Result result = windows::OpenRoot(nativeRoot, root);
+    return result.Succeeded() == true ? windows::MakeDirectories(root.Get(), relativePath) : result;
+}
+
 struct WriteDirectory::Impl final
 {
     NativeHandle Root;

@@ -48,6 +48,17 @@ if(LUDUS_BUILD_TESTS AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
         "${_layering_content}" "${_layering_evidence}")
     set_tests_properties(ludus_audio_shared_clock_layering PROPERTIES FIXTURES_REQUIRED music_layering LABELS "audio;content;concurrency")
 
+    # Publish original MIDI cues, interrupt and repair the import, then package and play the result.
+    set(_midi_consumer "${PROJECT_SOURCE_DIR}/tests/sdk_consumer/audio")
+    add_executable(ludus_midi_publish "${_midi_consumer}/midi_publish.cpp")
+    target_link_libraries(ludus_midi_publish PRIVATE Ludus::Midi Ludus::AudioContent Ludus::FoundationThreading
+        Ludus::FoundationTime Ludus::FoundationMath)
+    ludus_apply_project_defaults(ludus_midi_publish)
+    add_test(NAME ludus_midi_import COMMAND Python3::Interpreter -O "${_midi_consumer}/import_midi.py"
+        "$<TARGET_FILE:ludus-midi>" "$<TARGET_FILE:ludus_midi_publish>"
+        "$<TARGET_FILE:ludus_content_validate>" "$<TARGET_FILE:ludus_audio_content_demo>")
+    set_tests_properties(ludus_midi_import PROPERTIES LABELS "audio;content;midi;packaging" TIMEOUT 120)
+
     # Optional TVCG 29(8) phrase-identity check (intentionally outside the main C6 validation gate).
     option(LUDUS_BUILD_AUDIO_PHRASE_IDENTITY "Build the optional C6 phrase-identity check" OFF)
     if(LUDUS_BUILD_AUDIO_PHRASE_IDENTITY)

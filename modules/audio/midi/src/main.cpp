@@ -1,3 +1,5 @@
+#include "internal/import_command.h"
+
 #include <ludus/foundation/base/parse_number.hpp>
 #include <ludus/foundation/containers/array.hpp>
 #include <ludus/foundation/containers/span_compatibility.hpp>
@@ -44,9 +46,15 @@ int Report(const Diagnostic& error) noexcept
 
 int Run(int count, char** arguments) noexcept
 {
+    constexpr int VERB_COUNT = 2;
+    if (count >= VERB_COUNT && std::string_view(arguments[1]) == "import")
+    {
+        return internal::RunImport(count - VERB_COUNT, arguments + VERB_COUNT);
+    }
     if (count <= OUTPUT || count > GAIN + 1 || std::string_view(arguments[1]) != "render")
     {
         LUDUS_LOG_ERROR(MIDI, "Usage: ludus-midi render score.mid new.wav [starter-v1|bank.json] [gain 0-1000]");
+        LUDUS_LOG_ERROR(MIDI, "Or: ludus-midi import score.mid --id source/name [options]");
         return 1;
     }
     RenderOptions options;

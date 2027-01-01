@@ -161,3 +161,25 @@ TEST_CASE("Metadata observations preserve outputs reject unsafe leaves and ident
     REQUIRE(root.Close().Succeeded());
     REQUIRE(root.Observe("nested/data", stamp).Code == Status::InvalidArgument);
 }
+TEST_CASE("Directory creation is repeatable and never follows links below the root")
+{
+    Fixture fixture;
+    REQUIRE(CreateDirectories(fixture.Root, "sources/midi/revision/bank").Succeeded() == true);
+    REQUIRE(CreateDirectories(fixture.Root, "sources/midi/revision/bank").Succeeded() == true);
+    WriteDirectory writer;
+    REQUIRE(writer.Open(fixture.Root).Succeeded() == true);
+    REQUIRE(Publish(writer, "sources/midi/revision/bank/data", "kept").Published == true);
+    REQUIRE(CreateDirectories(fixture.Root, "sources/other").Succeeded() == true);
+    REQUIRE(fixture.Read("sources/midi/revision/bank/data") == "kept");
+
+    fixture.Write("blocked", "file");
+    REQUIRE(CreateDirectories(fixture.Root, "blocked/child").Code == Status::InvalidArgument);
+    REQUIRE(fixture.Read("blocked") == "file");
+    REQUIRE(::symlink(fixture.Path("sources").c_str(), fixture.Path("alias").c_str()) == 0);
+    REQUIRE(CreateDirectories(fixture.Root, "alias/escaped").Succeeded() == false);
+    REQUIRE(std::filesystem::exists(fixture.Path("sources/escaped")) == false);
+    REQUIRE(CreateDirectories(fixture.Root, "../escaped").Code == Status::InvalidArgument);
+    REQUIRE(CreateDirectories(fixture.Root, "").Code == Status::InvalidArgument);
+    REQUIRE(CreateDirectories("", "child").Code == Status::InvalidArgument);
+    REQUIRE(CreateDirectories(fixture.Path("missing").c_str(), "child").Code == Status::NotFound);
+}
