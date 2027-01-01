@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "world_sha256": "5a1c2cb8a3d3386e821677b721afe4c91a2138f4c6db4df3b3ef195099bee00e",
+  "world_sha256": "06d3bf1c9ba620a2f069d6561a15efa43d532030907a800d76e3fd5e92eed21f",
   "limits": {
     "distance": 0.0005,
     "absolute": 0.005,
@@ -400,12 +400,12 @@
   "results": {
     "scan": {
       "device": "Apple M5",
-      "stage_ns": 1054387792,
+      "stage_ns": 4933115042,
       "states": {
         "clear": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 6443625,
+          "elapsed_ns": 21434291,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -441,8 +441,8 @@
               0
             ]
           },
-          "prepare_ns": 1729042,
-          "draw_to_completion_ns": 3446291,
+          "prepare_ns": 2691167,
+          "draw_to_completion_ns": 16580083,
           "rgb": [
             0.24870454571282608,
             0.2963931155609316,
@@ -459,7 +459,7 @@
         "moved": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 3272625,
+          "elapsed_ns": 8388916,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -495,8 +495,8 @@
               0
             ]
           },
-          "prepare_ns": 1206959,
-          "draw_to_completion_ns": 918583,
+          "prepare_ns": 1377958,
+          "draw_to_completion_ns": 6396167,
           "rgb": [
             0.24135714135081798,
             0.2815683737535437,
@@ -513,7 +513,7 @@
         "removed": {
           "members": 2,
           "outside": 0,
-          "elapsed_ns": 3138000,
+          "elapsed_ns": 3418542,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -549,8 +549,8 @@
               0
             ]
           },
-          "prepare_ns": 1081083,
-          "draw_to_completion_ns": 844292,
+          "prepare_ns": 1012834,
+          "draw_to_completion_ns": 996791,
           "rgb": [
             0.24868202444304188,
             0.2965059794514673,
@@ -567,7 +567,7 @@
         "restored": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 4972334,
+          "elapsed_ns": 3262875,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -603,8 +603,8 @@
               0
             ]
           },
-          "prepare_ns": 1051083,
-          "draw_to_completion_ns": 1055458,
+          "prepare_ns": 1213459,
+          "draw_to_completion_ns": 905791,
           "rgb": [
             0.24158483716928458,
             0.2821897121721122,
@@ -621,7 +621,7 @@
         "pan": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 3627375,
+          "elapsed_ns": 6268166,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -657,8 +657,8 @@
               0
             ]
           },
-          "prepare_ns": 876208,
-          "draw_to_completion_ns": 1581125,
+          "prepare_ns": 1315375,
+          "draw_to_completion_ns": 4208583,
           "rgb": [
             0.1788023139579309,
             0.22754671248185332,
@@ -675,7 +675,7 @@
         "incident": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 2767208,
+          "elapsed_ns": 2926375,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -711,8 +711,8 @@
               0
             ]
           },
-          "prepare_ns": 855084,
-          "draw_to_completion_ns": 799791,
+          "prepare_ns": 1162041,
+          "draw_to_completion_ns": 753167,
           "rgb": [
             0.24504790078026417,
             0.2888594575852039,
@@ -729,7 +729,7 @@
         "outgoing": {
           "members": 3,
           "outside": 0,
-          "elapsed_ns": 2539500,
+          "elapsed_ns": 3555625,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -765,8 +765,8 @@
               0
             ]
           },
-          "prepare_ns": 983250,
-          "draw_to_completion_ns": 828375,
+          "prepare_ns": 963791,
+          "draw_to_completion_ns": 710875,
           "rgb": [
             0.24931576609742478,
             0.29671931919801864,
@@ -787,12 +787,12 @@
     },
     "ray_only": {
       "device": "Apple M5",
-      "stage_ns": 4013304166,
+      "stage_ns": 4768504000,
       "states": {
         "clear": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 6689167,
+          "elapsed_ns": 37620000,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -828,8 +828,8 @@
               0
             ]
           },
-          "prepare_ns": 1583708,
-          "draw_to_completion_ns": 3737625,
+          "prepare_ns": 6348500,
+          "draw_to_completion_ns": 23407750,
           "rgb": [
             0.24870454571282608,
             0.2963931155609316,
@@ -846,7 +846,7 @@
         "moved": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 3152708,
+          "elapsed_ns": 6194000,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -882,8 +882,8 @@
               0
             ]
           },
-          "prepare_ns": 1451416,
-          "draw_to_completion_ns": 866584,
+          "prepare_ns": 1794833,
+          "draw_to_completion_ns": 2792167,
           "rgb": [
             0.24135714135081798,
             0.2815683737535437,
@@ -900,7 +900,7 @@
         "removed": {
           "members": 2,
           "outside": 0,
-          "elapsed_ns": 3126458,
+          "elapsed_ns": 5841166,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -936,8 +936,8 @@
               0
             ]
           },
-          "prepare_ns": 1023167,
-          "draw_to_completion_ns": 930667,
+          "prepare_ns": 1603750,
+          "draw_to_completion_ns": 3091500,
           "rgb": [
             0.24868202444304188,
             0.2965059794514673,
@@ -954,7 +954,7 @@
         "restored": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 2893750,
+          "elapsed_ns": 5667875,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -990,8 +990,8 @@
               0
             ]
           },
-          "prepare_ns": 971000,
-          "draw_to_completion_ns": 842292,
+          "prepare_ns": 1368917,
+          "draw_to_completion_ns": 3054625,
           "rgb": [
             0.24158483716928458,
             0.2821897121721122,
@@ -1008,7 +1008,7 @@
         "pan": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 2898542,
+          "elapsed_ns": 4329083,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1044,8 +1044,8 @@
               0
             ]
           },
-          "prepare_ns": 990458,
-          "draw_to_completion_ns": 843375,
+          "prepare_ns": 2516916,
+          "draw_to_completion_ns": 957292,
           "rgb": [
             0.1788023139579309,
             0.22754671248185332,
@@ -1062,7 +1062,7 @@
         "incident": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 5910750,
+          "elapsed_ns": 5365459,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1098,8 +1098,8 @@
               0
             ]
           },
-          "prepare_ns": 848667,
-          "draw_to_completion_ns": 2378208,
+          "prepare_ns": 1523375,
+          "draw_to_completion_ns": 2778167,
           "rgb": [
             0.24504790078026417,
             0.2888594575852039,
@@ -1116,7 +1116,7 @@
         "outgoing": {
           "members": 3,
           "outside": 0,
-          "elapsed_ns": 2353541,
+          "elapsed_ns": 9551500,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1152,8 +1152,8 @@
               0
             ]
           },
-          "prepare_ns": 893083,
-          "draw_to_completion_ns": 732958,
+          "prepare_ns": 1551625,
+          "draw_to_completion_ns": 6549334,
           "rgb": [
             0.24931576609742478,
             0.29671931919801864,
@@ -1173,12 +1173,12 @@
     },
     "hybrid": {
       "device": "Apple M5",
-      "stage_ns": 8280700625,
+      "stage_ns": 5545146375,
       "states": {
         "clear": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 54816750,
+          "elapsed_ns": 32673041,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1214,8 +1214,8 @@
               0
             ]
           },
-          "prepare_ns": 2335583,
-          "draw_to_completion_ns": 50583709,
+          "prepare_ns": 1725750,
+          "draw_to_completion_ns": 29074958,
           "rgb": [
             0.24870454410847742,
             0.29639311265418655,
@@ -1232,7 +1232,7 @@
         "moved": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 10288167,
+          "elapsed_ns": 4159042,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1268,8 +1268,8 @@
               0
             ]
           },
-          "prepare_ns": 2740084,
-          "draw_to_completion_ns": 5093375,
+          "prepare_ns": 1640792,
+          "draw_to_completion_ns": 1088625,
           "rgb": [
             0.2413571399229113,
             0.28156837118876865,
@@ -1286,7 +1286,7 @@
         "removed": {
           "members": 2,
           "outside": 0,
-          "elapsed_ns": 6732125,
+          "elapsed_ns": 3047542,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1322,8 +1322,8 @@
               0
             ]
           },
-          "prepare_ns": 2184542,
-          "draw_to_completion_ns": 2283041,
+          "prepare_ns": 1122417,
+          "draw_to_completion_ns": 1001625,
           "rgb": [
             0.2486820228441502,
             0.296505976577464,
@@ -1340,7 +1340,7 @@
         "restored": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 9058125,
+          "elapsed_ns": 5284083,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1376,8 +1376,8 @@
               0
             ]
           },
-          "prepare_ns": 2351000,
-          "draw_to_completion_ns": 3264083,
+          "prepare_ns": 1651083,
+          "draw_to_completion_ns": 1056125,
           "rgb": [
             0.2415848357404684,
             0.2821897095964232,
@@ -1394,7 +1394,7 @@
         "pan": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 6109875,
+          "elapsed_ns": 4549625,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1430,8 +1430,8 @@
               0
             ]
           },
-          "prepare_ns": 2290375,
-          "draw_to_completion_ns": 1914042,
+          "prepare_ns": 1468333,
+          "draw_to_completion_ns": 1115584,
           "rgb": [
             0.17880231206072494,
             0.22754670930225984,
@@ -1448,7 +1448,7 @@
         "incident": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 7754292,
+          "elapsed_ns": 6676292,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1484,8 +1484,8 @@
               0
             ]
           },
-          "prepare_ns": 1691250,
-          "draw_to_completion_ns": 4251583,
+          "prepare_ns": 1082000,
+          "draw_to_completion_ns": 1423750,
           "rgb": [
             0.24504789930324478,
             0.28885945488946163,
@@ -1502,7 +1502,7 @@
         "outgoing": {
           "members": 3,
           "outside": 0,
-          "elapsed_ns": 4245833,
+          "elapsed_ns": 3100375,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1538,8 +1538,8 @@
               0
             ]
           },
-          "prepare_ns": 1884458,
-          "draw_to_completion_ns": 1197583,
+          "prepare_ns": 1129208,
+          "draw_to_completion_ns": 959792,
           "rgb": [
             0.2493157645003521,
             0.2967193163058255,
@@ -1559,12 +1559,12 @@
     },
     "wave": {
       "device": "Apple M5",
-      "stage_ns": 4776256166,
+      "stage_ns": 3361282625,
       "states": {
         "clear": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 109805625,
+          "elapsed_ns": 100873333,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1600,13 +1600,13 @@
               0
             ]
           },
-          "prepare_ns": 12599000,
-          "draw_to_completion_ns": 19250083
+          "prepare_ns": 2032792,
+          "draw_to_completion_ns": 18514916
         },
         "moved": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 95662250,
+          "elapsed_ns": 85623333,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1642,13 +1642,13 @@
               0
             ]
           },
-          "prepare_ns": 2351667,
-          "draw_to_completion_ns": 12235125
+          "prepare_ns": 2146500,
+          "draw_to_completion_ns": 6205792
         },
         "removed": {
           "members": 2,
           "outside": 1,
-          "elapsed_ns": 63374083,
+          "elapsed_ns": 61145583,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1684,13 +1684,13 @@
               0
             ]
           },
-          "prepare_ns": 1539625,
-          "draw_to_completion_ns": 7870875
+          "prepare_ns": 1638458,
+          "draw_to_completion_ns": 7191792
         },
         "restored": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 91088167,
+          "elapsed_ns": 95766667,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1726,13 +1726,13 @@
               0
             ]
           },
-          "prepare_ns": 2098292,
-          "draw_to_completion_ns": 12528292
+          "prepare_ns": 2114583,
+          "draw_to_completion_ns": 7745000
         },
         "pan": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 95052500,
+          "elapsed_ns": 98057542,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1768,13 +1768,13 @@
               0
             ]
           },
-          "prepare_ns": 1541916,
-          "draw_to_completion_ns": 16416417
+          "prepare_ns": 2523458,
+          "draw_to_completion_ns": 11263083
         },
         "incident": {
           "members": 3,
           "outside": 1,
-          "elapsed_ns": 94321959,
+          "elapsed_ns": 116865875,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1810,13 +1810,13 @@
               0
             ]
           },
-          "prepare_ns": 2414250,
-          "draw_to_completion_ns": 15180709
+          "prepare_ns": 1990958,
+          "draw_to_completion_ns": 14125334
         },
         "outgoing": {
           "members": 3,
           "outside": 2,
-          "elapsed_ns": 88556042,
+          "elapsed_ns": 106758958,
           "submission_ns": 0,
           "roles": {
             "receiver": [
@@ -1852,8 +1852,8 @@
               0
             ]
           },
-          "prepare_ns": 2229208,
-          "draw_to_completion_ns": 7666334
+          "prepare_ns": 1636084,
+          "draw_to_completion_ns": 8961750
         }
       },
       "methods": {

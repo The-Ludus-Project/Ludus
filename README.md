@@ -1,6 +1,6 @@
 # Mixed World qualification
 
-Tested [20730b646](https://github.com/The-Ludus-Project/Ludus/tree/20730b646a678658ad5f57fd27f29088819984f9/tests/sdk_consumer/diffraction_worlds) on physical Apple M5 Metal, macOS 26.6 (25G72), 2027-01-01. This evidence accompanies [#4715](https://github.com/The-Ludus-Project/Ludus/issues/4715) in [#4707](https://github.com/The-Ludus-Project/Ludus/issues/4707).
+Tested [90118b32c](https://github.com/The-Ludus-Project/Ludus/tree/90118b32c410eee59bccb98cdc10178cde97785f/tests/sdk_consumer/diffraction_worlds) on physical Apple M5 Metal, macOS 26.6 (25G72), 2027-01-01. This evidence accompanies [#4715](https://github.com/The-Ludus-Project/Ludus/issues/4715) in [#4707](https://github.com/The-Ludus-Project/Ludus/issues/4707).
 
 ![Hybrid primary hit output viewed with the same transfer function](paths.png)
 
@@ -11,6 +11,14 @@ Left to right, the saved World, the Field moved into the light path behind the e
 | ![Missing Field boundary](missing.png) | ![Inspector repair](repaired.png) |
 
 The Editor test toggles **Exclude from diffraction**. **Enabled** remains checked and the Field blocks a ray in both cases. The test checks optical admission on the extracted World, then undo, redo, saving and reopening.
+
+## Installed packages on the reopened Editor World
+
+| Scan | Ray-only BVH | Hybrid BVH | Detector output |
+| --- | --- | --- | --- |
+| ![Scan](mixed_scan.png) | ![Ray-only](mixed_ray_only.png) | ![Hybrid](mixed_hybrid.png) | ![Detector](optical_slice.png) |
+
+The Editor presented each exported package with authored World materials at the same revision and camera. The three RGB images matched pixel for pixel. These are unmodified Editor captures, separate from the sRGB visualization of raw data above. The one-cell detector is judged by its raw records.
 
 ## Raw measurements
 
