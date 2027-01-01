@@ -1,0 +1,2334 @@
+{
+  "version": 1,
+  "world_sha256": "5a1c2cb8a3d3386e821677b721afe4c91a2138f4c6db4df3b3ef195099bee00e",
+  "limits": {
+    "distance": 0.0005,
+    "absolute": 0.005,
+    "relative": 0.01,
+    "field": 0.0015,
+    "power": 0.004,
+    "quadrature": 0.005,
+    "standard_errors": 5
+  },
+  "inputs": {
+    "scan": {
+      "package_sha256": "922f90b8a0daec27c30d65728e22875506d1055355cba8683f53114497512664",
+      "generation": "463272ba19f2d6c340bc44c49e760976a3ec1a8f38bf1feb3bb601d22ad3fd76",
+      "bindings": {
+        "callers": [
+          {
+            "caller": "Main/trace",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "cf004c9e33bb6bb8c7f3dd62fadaa22dd32a3958acefcd27fcb8ae54ef3fba76"
+              ]
+            },
+            "program": "TraceRayOnly",
+            "source": "main.lurender.json"
+          }
+        ],
+        "capabilities": [
+          "compute-storage"
+        ],
+        "members": {
+          "Analytic": {
+            "implementation": "Ludus.SceneQuery.Analytic",
+            "resources": [
+              "AnalyticSurfaces"
+            ]
+          },
+          "Field": {
+            "implementation": "Ludus.SceneQuery.Field",
+            "resources": [
+              "BoundedFields"
+            ]
+          },
+          "TriangleScan": {
+            "implementation": "Ludus.SceneQuery.TriangleScan",
+            "resources": [
+              "Triangles",
+              "MaskCoverage"
+            ]
+          }
+        },
+        "operations": {
+          "blocker": {
+            "cardinality": "Collection",
+            "empty": "Clear",
+            "failure": "FailUnlessBlocked",
+            "id": "Visibility",
+            "interval": "ClosedWorld",
+            "order": "Any",
+            "providers": [
+              "TriangleScan",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "AnyBlocker",
+            "role": "blocker",
+            "version": 2
+          },
+          "surface": {
+            "cardinality": "Collection",
+            "empty": "Miss",
+            "failure": "FailIfNearestUndecided",
+            "id": "Closest",
+            "interval": "ClosedWorld",
+            "order": "SourceInstanceFeature",
+            "providers": [
+              "TriangleScan",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "NearestSurface",
+            "role": "surface",
+            "version": 2
+          }
+        },
+        "specialization_count": 3,
+        "stage": "compute"
+      },
+      "counts": {
+        "artifacts": 4,
+        "configurations": 3,
+        "graph_configurations": 1,
+        "pipelines": 3,
+        "programs": 4,
+        "root_configurations": 1,
+        "unique_pipeline_recipes": 3,
+        "unique_stage_programs": 6
+      },
+      "bytes": 564576
+    },
+    "ray_only": {
+      "package_sha256": "9112b15304248a498442f770824daf12d6b95b94a1e2ce165ae038fa03f6533e",
+      "generation": "7727fe56ca12cdb804df8e1842507516eb029235da30f7f076a4145b255caaee",
+      "bindings": {
+        "callers": [
+          {
+            "caller": "Main/trace",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "300b32e8ce3e841d3b1b8a6536a3624e6859c0a5ae00b71480dd81b15204c4f6"
+              ]
+            },
+            "program": "TraceRayOnly",
+            "source": "main.lurender.json"
+          }
+        ],
+        "capabilities": [
+          "compute-storage"
+        ],
+        "members": {
+          "Analytic": {
+            "implementation": "Ludus.SceneQuery.Analytic",
+            "resources": [
+              "AnalyticSurfaces"
+            ]
+          },
+          "Field": {
+            "implementation": "Ludus.SceneQuery.Field",
+            "resources": [
+              "BoundedFields"
+            ]
+          },
+          "TriangleBvh": {
+            "implementation": "Ludus.SceneQuery.TriangleBvh",
+            "resources": [
+              "Triangles",
+              "BvhNodes",
+              "MaskCoverage"
+            ]
+          }
+        },
+        "operations": {
+          "blocker": {
+            "cardinality": "Collection",
+            "empty": "Clear",
+            "failure": "FailUnlessBlocked",
+            "id": "Visibility",
+            "interval": "ClosedWorld",
+            "order": "Any",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "AnyBlocker",
+            "role": "blocker",
+            "version": 2
+          },
+          "surface": {
+            "cardinality": "Collection",
+            "empty": "Miss",
+            "failure": "FailIfNearestUndecided",
+            "id": "Closest",
+            "interval": "ClosedWorld",
+            "order": "SourceInstanceFeature",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "NearestSurface",
+            "role": "surface",
+            "version": 2
+          }
+        },
+        "specialization_count": 3,
+        "stage": "compute"
+      },
+      "counts": {
+        "artifacts": 4,
+        "configurations": 3,
+        "graph_configurations": 1,
+        "pipelines": 3,
+        "programs": 4,
+        "root_configurations": 1,
+        "unique_pipeline_recipes": 3,
+        "unique_stage_programs": 6
+      },
+      "bytes": 573068
+    },
+    "hybrid": {
+      "package_sha256": "ae102f27c6d5145938c01ec71081164f89dc3045c2fca0d83f58113e501a7a0a",
+      "generation": "0a57ceefd76f0c1e94d427cb0df3870ccedab2cf22dd71a585ac9bb86b4cf98f",
+      "bindings": {
+        "callers": [
+          {
+            "caller": "Main/trace",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "fc1b3ed4b9242ab23ae330248ba0d16ba3b09f65464607897b8ceeb8d7703b36"
+              ]
+            },
+            "program": "TraceHybrid",
+            "source": "main.lurender.json"
+          }
+        ],
+        "capabilities": [
+          "compute-storage"
+        ],
+        "members": {
+          "Analytic": {
+            "implementation": "Ludus.SceneQuery.Analytic",
+            "resources": [
+              "AnalyticSurfaces"
+            ]
+          },
+          "Field": {
+            "implementation": "Ludus.SceneQuery.Field",
+            "resources": [
+              "BoundedFields"
+            ]
+          },
+          "TriangleBvh": {
+            "implementation": "Ludus.SceneQuery.TriangleBvh",
+            "resources": [
+              "Triangles",
+              "BvhNodes",
+              "MaskCoverage"
+            ]
+          }
+        },
+        "operations": {
+          "blocker": {
+            "cardinality": "Collection",
+            "empty": "Clear",
+            "failure": "FailUnlessBlocked",
+            "id": "Visibility",
+            "interval": "ClosedWorld",
+            "order": "Any",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "AnyBlocker",
+            "role": "blocker",
+            "version": 2
+          },
+          "surface": {
+            "cardinality": "Collection",
+            "empty": "Miss",
+            "failure": "FailIfNearestUndecided",
+            "id": "Closest",
+            "interval": "ClosedWorld",
+            "order": "SourceInstanceFeature",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "NearestSurface",
+            "role": "surface",
+            "version": 2
+          }
+        },
+        "specialization_count": 3,
+        "stage": "compute"
+      },
+      "counts": {
+        "artifacts": 6,
+        "configurations": 5,
+        "graph_configurations": 1,
+        "pipelines": 5,
+        "programs": 6,
+        "root_configurations": 1,
+        "unique_pipeline_recipes": 5,
+        "unique_stage_programs": 8
+      },
+      "bytes": 948848
+    },
+    "wave": {
+      "package_sha256": "d8612bf95703cf1f1e8043888c47c281642b0a634e610ea6d32aa9ebccb4af2a",
+      "generation": "27f245ff7b61fbb383c87b3a04c06a8978f4a86635e86df9b1dab882bdcec5e0",
+      "bindings": {
+        "callers": [
+          {
+            "caller": "VirtualDetector/transport/measure",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "a46cb6cc7b13225d86e4b7db40bc01f126435afca4785e8ac242f5fdf6080eae"
+              ]
+            },
+            "program": "Measure",
+            "source": "library.lurender.json"
+          },
+          {
+            "caller": "VirtualDetector/transport/resolve",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "a46cb6cc7b13225d86e4b7db40bc01f126435afca4785e8ac242f5fdf6080eae"
+              ]
+            },
+            "program": "Resolve",
+            "source": "library.lurender.json"
+          },
+          {
+            "caller": "VirtualDetector/transport/display",
+            "configuration": "Default",
+            "kernels": {
+              "metal": [
+                "a46cb6cc7b13225d86e4b7db40bc01f126435afca4785e8ac242f5fdf6080eae"
+              ]
+            },
+            "program": "Display",
+            "source": "library.lurender.json"
+          }
+        ],
+        "capabilities": [
+          "compute-storage"
+        ],
+        "members": {
+          "Analytic": {
+            "implementation": "Ludus.SceneQuery.Analytic",
+            "resources": [
+              "AnalyticSurfaces"
+            ]
+          },
+          "Field": {
+            "implementation": "Ludus.SceneQuery.Field",
+            "resources": [
+              "BoundedFields"
+            ]
+          },
+          "TriangleBvh": {
+            "implementation": "Ludus.SceneQuery.TriangleBvh",
+            "resources": [
+              "Triangles",
+              "BvhNodes",
+              "MaskCoverage"
+            ]
+          }
+        },
+        "operations": {
+          "blocker": {
+            "cardinality": "Collection",
+            "empty": "Clear",
+            "failure": "FailUnlessBlocked",
+            "id": "Visibility",
+            "interval": "ClosedWorld",
+            "order": "Any",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "AnyBlocker",
+            "role": "blocker",
+            "version": 2
+          },
+          "surface": {
+            "cardinality": "Collection",
+            "empty": "Miss",
+            "failure": "FailIfNearestUndecided",
+            "id": "Closest",
+            "interval": "ClosedWorld",
+            "order": "SourceInstanceFeature",
+            "providers": [
+              "TriangleBvh",
+              "Analytic",
+              "Field"
+            ],
+            "reducer": "NearestSurface",
+            "role": "surface",
+            "version": 2
+          }
+        },
+        "specialization_count": 3,
+        "stage": "compute"
+      },
+      "counts": {
+        "artifacts": 6,
+        "configurations": 3,
+        "graph_configurations": 2,
+        "pipelines": 3,
+        "programs": 6,
+        "root_configurations": 1,
+        "unique_pipeline_recipes": 3,
+        "unique_stage_programs": 6
+      },
+      "bytes": 800312
+    }
+  },
+  "results": {
+    "scan": {
+      "device": "Apple M5",
+      "stage_ns": 8136673625,
+      "states": {
+        "clear": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 24790291,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 3573750,
+          "draw_to_completion_ns": 13973208,
+          "rgb": [
+            0.24870454571282608,
+            0.2963931155609316,
+            0.3523991681286134
+          ],
+          "direct": 3328,
+          "continued": 173,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "moved": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 23872000,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 2149834,
+          "draw_to_completion_ns": 10350750,
+          "rgb": [
+            0.24135714135081798,
+            0.2815683737535437,
+            0.3285597065478214
+          ],
+          "direct": 3089,
+          "continued": 187,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "removed": {
+          "members": 2,
+          "outside": 0,
+          "elapsed_ns": 6985292,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 4123041,
+          "draw_to_completion_ns": 1107125,
+          "rgb": [
+            0.24868202444304188,
+            0.2965059794514673,
+            0.3527327558331308
+          ],
+          "direct": 3328,
+          "continued": 159,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "restored": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 13388417,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1339750,
+          "draw_to_completion_ns": 10397250,
+          "rgb": [
+            0.24158483716928458,
+            0.2821897121721122,
+            0.33009673120250227
+          ],
+          "direct": 3094,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "pan": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 13422833,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1614667,
+          "draw_to_completion_ns": 4353291,
+          "rgb": [
+            0.1788023139579309,
+            0.22754671248185332,
+            0.28487930601113476
+          ],
+          "direct": 2833,
+          "continued": 180,
+          "primary_hits": {
+            "Knife": 1088,
+            "Receiver": 1984,
+            "Off-camera blocker": 0
+          }
+        },
+        "incident": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 7358292,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1709291,
+          "draw_to_completion_ns": 2717917,
+          "rgb": [
+            0.24504790078026417,
+            0.2888594575852039,
+            0.34024662226147484
+          ],
+          "direct": 3200,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "outgoing": {
+          "members": 3,
+          "outside": 0,
+          "elapsed_ns": 4886792,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 2346250,
+          "draw_to_completion_ns": 1443750,
+          "rgb": [
+            0.24931576609742478,
+            0.29671931919801864,
+            0.35276993737170415
+          ],
+          "direct": 3348,
+          "continued": 192,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 20
+          }
+        }
+      },
+      "paths_sha256": "fb1ea54462abb609f7295c47b7d21b58c755117ea119e33993a1648f22122faf",
+      "peak_error": 0,
+      "lost_light_samples": 239
+    },
+    "ray_only": {
+      "device": "Apple M5",
+      "stage_ns": 9422485541,
+      "states": {
+        "clear": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 6934084,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1841000,
+          "draw_to_completion_ns": 3608750,
+          "rgb": [
+            0.24870454571282608,
+            0.2963931155609316,
+            0.3523991681286134
+          ],
+          "direct": 3328,
+          "continued": 173,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "moved": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 5031250,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1246125,
+          "draw_to_completion_ns": 2902000,
+          "rgb": [
+            0.24135714135081798,
+            0.2815683737535437,
+            0.3285597065478214
+          ],
+          "direct": 3089,
+          "continued": 187,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "removed": {
+          "members": 2,
+          "outside": 0,
+          "elapsed_ns": 2971875,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1155542,
+          "draw_to_completion_ns": 897333,
+          "rgb": [
+            0.24868202444304188,
+            0.2965059794514673,
+            0.3527327558331308
+          ],
+          "direct": 3328,
+          "continued": 159,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "restored": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 2894583,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1063292,
+          "draw_to_completion_ns": 831750,
+          "rgb": [
+            0.24158483716928458,
+            0.2821897121721122,
+            0.33009673120250227
+          ],
+          "direct": 3094,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "pan": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 2874417,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 972708,
+          "draw_to_completion_ns": 838083,
+          "rgb": [
+            0.1788023139579309,
+            0.22754671248185332,
+            0.28487930601113476
+          ],
+          "direct": 2833,
+          "continued": 180,
+          "primary_hits": {
+            "Knife": 1088,
+            "Receiver": 1984,
+            "Off-camera blocker": 0
+          }
+        },
+        "incident": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 3351625,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1183666,
+          "draw_to_completion_ns": 935125,
+          "rgb": [
+            0.24504790078026417,
+            0.2888594575852039,
+            0.34024662226147484
+          ],
+          "direct": 3200,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "outgoing": {
+          "members": 3,
+          "outside": 0,
+          "elapsed_ns": 7052709,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1178833,
+          "draw_to_completion_ns": 2647792,
+          "rgb": [
+            0.24931576609742478,
+            0.29671931919801864,
+            0.35276993737170415
+          ],
+          "direct": 3348,
+          "continued": 192,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 20
+          }
+        }
+      },
+      "paths_sha256": "fb1ea54462abb609f7295c47b7d21b58c755117ea119e33993a1648f22122faf",
+      "peak_error": 0
+    },
+    "hybrid": {
+      "device": "Apple M5",
+      "stage_ns": 6226092750,
+      "states": {
+        "clear": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 11034333,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1727584,
+          "draw_to_completion_ns": 8218041,
+          "rgb": [
+            0.24870454410847742,
+            0.29639311265418655,
+            0.3523991635738639
+          ],
+          "direct": 3328,
+          "continued": 173,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "moved": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 5162459,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1739666,
+          "draw_to_completion_ns": 2260750,
+          "rgb": [
+            0.2413571399229113,
+            0.28156837118876865,
+            0.32855970248783706
+          ],
+          "direct": 3089,
+          "continued": 187,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "removed": {
+          "members": 2,
+          "outside": 0,
+          "elapsed_ns": 3264250,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1112917,
+          "draw_to_completion_ns": 1032583,
+          "rgb": [
+            0.2486820228441502,
+            0.296505976577464,
+            0.35273275132931303
+          ],
+          "direct": 3328,
+          "continued": 159,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "restored": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 3420208,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1085375,
+          "draw_to_completion_ns": 1156875,
+          "rgb": [
+            0.2415848357404684,
+            0.2821897095964232,
+            0.3300967271134141
+          ],
+          "direct": 3094,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "pan": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 2765708,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1043541,
+          "draw_to_completion_ns": 1001250,
+          "rgb": [
+            0.17880231206072494,
+            0.22754670930225984,
+            0.2848793001685408
+          ],
+          "direct": 2833,
+          "continued": 180,
+          "primary_hits": {
+            "Knife": 1088,
+            "Receiver": 1984,
+            "Off-camera blocker": 0
+          }
+        },
+        "incident": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 3391042,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1064750,
+          "draw_to_completion_ns": 1156166,
+          "rgb": [
+            0.24504789930324478,
+            0.28885945488946163,
+            0.3402466180123156
+          ],
+          "direct": 3200,
+          "continued": 181,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 0
+          }
+        },
+        "outgoing": {
+          "members": 3,
+          "outside": 0,
+          "elapsed_ns": 3162542,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              1,
+              0,
+              2,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1175208,
+          "draw_to_completion_ns": 1073833,
+          "rgb": [
+            0.2493157645003521,
+            0.2967193163058255,
+            0.3527699327951268
+          ],
+          "direct": 3348,
+          "continued": 192,
+          "primary_hits": {
+            "Knife": 1664,
+            "Receiver": 1664,
+            "Off-camera blocker": 20
+          }
+        }
+      },
+      "paths_sha256": "de8322bec3141ae2d034603ef2291f945f4c8b4607857c27248cf008ba9a604b",
+      "peak_error": 2.384185791015625e-07
+    },
+    "wave": {
+      "device": "Apple M5",
+      "stage_ns": 2829804292,
+      "states": {
+        "clear": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 76783541,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1949333,
+          "draw_to_completion_ns": 15939917
+        },
+        "moved": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 67664750,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1843750,
+          "draw_to_completion_ns": 8261500
+        },
+        "removed": {
+          "members": 2,
+          "outside": 1,
+          "elapsed_ns": 48241417,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              0,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1235333,
+          "draw_to_completion_ns": 8335875
+        },
+        "restored": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 68172542,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1220375,
+          "draw_to_completion_ns": 9302334
+        },
+        "pan": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 69874083,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1258333,
+          "draw_to_completion_ns": 10066292
+        },
+        "incident": {
+          "members": 3,
+          "outside": 1,
+          "elapsed_ns": 73838875,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1519625,
+          "draw_to_completion_ns": 12770875
+        },
+        "outgoing": {
+          "members": 3,
+          "outside": 2,
+          "elapsed_ns": 80864792,
+          "submission_ns": 0,
+          "roles": {
+            "receiver": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "blocker": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "surface": [
+              3,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "boundary": [
+              0,
+              1,
+              0,
+              0,
+              2,
+              0
+            ]
+          },
+          "prepare_ns": 1253542,
+          "draw_to_completion_ns": 19292250
+        }
+      },
+      "methods": {
+        "clear": {
+          "slice": {
+            "cpu": [
+              0.4884752022927097,
+              0.7510130922073646,
+              0.5808143768085329,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48847436904907227,
+              0.751011312007904,
+              0.5808162093162537,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.005592551512588173
+          },
+          "uniform": {
+            "cpu": [
+              0.4844370397477674,
+              0.4733078137692578,
+              0.5848657475637897,
+              1.0875172972710117,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48443734645843506,
+              0.4733063876628876,
+              0.5848674178123474,
+              1.087517261505127,
+              0.1896524876356125
+            ],
+            "standard_error": 0.0038164932813023306
+          },
+          "midpoint": {
+            "cpu": [
+              0.4870344078038094,
+              0.47576692022166167,
+              0.5863884797622441,
+              1.1141909172618139,
+              -0.09907434773589373,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48703762888908386,
+              0.47576332092285156,
+              0.5863891243934631,
+              1.114190936088562,
+              -0.09907443076372147
+            ]
+          }
+        },
+        "moved": {
+          "slice": {
+            "cpu": [
+              0.24676297383602905,
+              0.23386758610435704,
+              0.38634352882820044,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.24676378071308136,
+              0.23386789858341217,
+              0.3863427937030792,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.003249344313800938
+          },
+          "uniform": {
+            "cpu": [
+              0.2516211496062436,
+              0.15886787560070312,
+              0.3991750722908673,
+              0.08751729727101165,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2515600025653839,
+              0.15879879891872406,
+              0.39911460876464844,
+              0.08751723170280457,
+              0.1896524876356125
+            ],
+            "standard_error": 0.002415067362942035
+          },
+          "midpoint": {
+            "cpu": [
+              0.25821763151125626,
+              0.16507717066862185,
+              0.4049872087065134,
+              1.1141909172618139,
+              -0.09907434773589373,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2582181990146637,
+              0.16507858037948608,
+              0.4049912691116333,
+              1.114190936088562,
+              -0.09907443076372147
+            ]
+          }
+        },
+        "removed": {
+          "slice": {
+            "cpu": [
+              0.4884752022927097,
+              0.7510130922073646,
+              0.5808143768085329,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48847436904907227,
+              0.751011312007904,
+              0.5808162093162537,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.005592551512588173
+          },
+          "uniform": {
+            "cpu": [
+              0.4844370397477674,
+              0.4733078137692578,
+              0.5848657475637897,
+              1.0875172972710117,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48443734645843506,
+              0.4733063876628876,
+              0.5848674178123474,
+              1.087517261505127,
+              0.1896524876356125
+            ],
+            "standard_error": 0.0038164932813023306
+          },
+          "midpoint": {
+            "cpu": [
+              0.4870344078038094,
+              0.47576692022166167,
+              0.5863884797622441,
+              1.1141909172618139,
+              -0.09907434773589373,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.48703762888908386,
+              0.47576332092285156,
+              0.5863891243934631,
+              1.114190936088562,
+              -0.09907443076372147
+            ]
+          }
+        },
+        "restored": {
+          "slice": {
+            "cpu": [
+              0.24676297383602905,
+              0.23386758610435704,
+              0.38634352882820044,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.24676378071308136,
+              0.23386789858341217,
+              0.3863427937030792,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.003249344313800938
+          },
+          "uniform": {
+            "cpu": [
+              0.2516211496062436,
+              0.15886787560070312,
+              0.3991750722908673,
+              0.08751729727101165,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2515600025653839,
+              0.15879879891872406,
+              0.39911460876464844,
+              0.08751723170280457,
+              0.1896524876356125
+            ],
+            "standard_error": 0.002415067362942035
+          },
+          "midpoint": {
+            "cpu": [
+              0.25821763151125626,
+              0.16507717066862185,
+              0.4049872087065134,
+              1.1141909172618139,
+              -0.09907434773589373,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2582181990146637,
+              0.16507858037948608,
+              0.4049912691116333,
+              1.114190936088562,
+              -0.09907443076372147
+            ]
+          }
+        },
+        "pan": {
+          "slice": {
+            "cpu": [
+              0.24676297383602905,
+              0.23386758610435704,
+              0.38634352882820044,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.24676378071308136,
+              0.23386789858341217,
+              0.3863427937030792,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.003249344313800938
+          },
+          "uniform": {
+            "cpu": [
+              0.2516211496062436,
+              0.15886787560070312,
+              0.3991750722908673,
+              0.08751729727101165,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2515600025653839,
+              0.15879879891872406,
+              0.39911460876464844,
+              0.08751723170280457,
+              0.1896524876356125
+            ],
+            "standard_error": 0.002415067362942035
+          },
+          "midpoint": {
+            "cpu": [
+              0.25821763151125626,
+              0.16507717066862185,
+              0.4049872087065134,
+              1.1141909172618139,
+              -0.09907434773589373,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.2582181990146637,
+              0.16507858037948608,
+              0.4049912691116333,
+              1.114190936088562,
+              -0.09907443076372147
+            ]
+          }
+        },
+        "incident": {
+          "slice": {
+            "cpu": [
+              0.43833828363502336,
+              0.6432635717827186,
+              0.5411021688644041,
+              0.5043934513322503,
+              0.004393063991475849,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.43827366828918457,
+              0.643244206905365,
+              0.541016697883606,
+              0.5043953061103821,
+              0.004394873045384884
+            ],
+            "standard_error": 0.005247480427617029
+          },
+          "uniform": {
+            "cpu": [
+              0.4340975686968969,
+              0.4042757422918145,
+              0.5453885350968555,
+              1.0875172972710117,
+              0.18965264648072022,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.4341183006763458,
+              0.4043208360671997,
+              0.5453900098800659,
+              1.087517261505127,
+              0.1896524876356125
+            ],
+            "standard_error": 0.0036296459441307353
+          },
+          "midpoint": {
+            "cpu": [
+              0.43668132794417835,
+              0.4071939281682129,
+              0.5465808765507537,
+              1.0,
+              0.0,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.436683714389801,
+              0.4071917235851288,
+              0.546585202217102,
+              1.0,
+              0.0
+            ]
+          }
+        },
+        "outgoing": {
+          "slice": {
+            "cpu": [
+              0.45020292103160103,
+              0.6421591103325452,
+              0.45020292103160103,
+              0.0,
+              0.0,
+              4114.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.4502030909061432,
+              0.6421598792076111,
+              0.4502030909061432,
+              0.0,
+              0.0
+            ],
+            "standard_error": 0.005179300191600126
+          },
+          "uniform": {
+            "cpu": [
+              0.44647216796875,
+              0.44647216796875,
+              0.44647216796875,
+              1.0,
+              0.0,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.44647216796875,
+              0.44647216796875,
+              0.44647216796875,
+              1.0,
+              0.0
+            ],
+            "standard_error": 0.003883919422418667
+          },
+          "midpoint": {
+            "cpu": [
+              0.453125,
+              0.453125,
+              0.453125,
+              1.0,
+              0.0,
+              0.0,
+              16384.0,
+              3690.0
+            ],
+            "gpu": [
+              0.453125,
+              0.453125,
+              0.453125,
+              1.0,
+              0.0
+            ]
+          }
+        }
+      },
+      "channels": [
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.4884752022927097
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.24676297383602905
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.4884752022927097
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.24676297383602905
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.24676297383602905
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.43833828363502336
+        ],
+        [
+          3.5,
+          3.5,
+          7.0,
+          0.45020292103160103
+        ]
+      ]
+    }
+  }
+}

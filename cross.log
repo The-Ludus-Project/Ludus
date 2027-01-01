@@ -1,0 +1,5 @@
+RenderGraphBuildOperation: operations.Closest: overlapping triangle traversal ownership. Choose TriangleBvh or TriangleScan consistently across both collections
+scan Apple M5 stage ns 4230812917 5735517333
+ray_only Apple M5 stage ns 3725542792 980130458
+hybrid Apple M5 stage ns 9364931541 5473511584
+wave Apple M5 stage ns 4356934959 3869791792
