@@ -29,12 +29,14 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QPoint>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
 #include <QTest>
 #include <QToolButton>
+#include <QWindow>
 #include <catch2/catch_test_macros.hpp>
 
 namespace ludus::editor
@@ -205,7 +207,7 @@ struct ShapeJourney final
     }
     [[nodiscard]] bool IsChoosing()
     {
-        return Find<QWidget>(GetPanel(), "humanMemberPending").isVisible();
+        return Find<QPushButton>(GetPanel(), "humanCancelMember").isVisible();
     }
     template <typename Predicate>
     void WaitFor(Predicate predicate, int32 milliseconds = COOK_WAIT_MILLISECONDS)
@@ -242,6 +244,38 @@ struct ShapeJourney final
     }
     HumanJourney Journey;
 };
+/// A press on a button of the panel that the mouse still holds. The window receives it as it does from the mouse, which
+/// also moves the focus.
+struct HeldClick final
+{
+    HeldClick(ShapeJourney& inoutUse, const char* name) : Button(&Find<QToolButton>(inoutUse.GetPanel(), name))
+    {
+        for (QWidget* parentOrNull = Button->parentWidget(); parentOrNull != nullptr;
+             parentOrNull = parentOrNull->parentWidget())
+        {
+            if (QScrollArea* areaOrNull = qobject_cast<QScrollArea*>(parentOrNull); areaOrNull != nullptr)
+            {
+                areaOrNull->ensureWidgetVisible(Button);
+            }
+        }
+        QApplication::processEvents();
+        const QWidget& native = Button->internalWinId() != 0 ? *Button : *Button->nativeParentWidget();
+        WindowOrNull = native.windowHandle();
+        Position = Button->mapTo(&native, Button->rect().center());
+        QTest::mousePress(WindowOrNull, Qt::LeftButton, Qt::NoModifier, Position);
+        REQUIRE(QApplication::mouseButtons() == Qt::LeftButton);
+    }
+    /// The button must still be the one that was pressed.
+    void Release() const
+    {
+        REQUIRE(Button.isNull() == false);
+        QTest::mouseRelease(WindowOrNull, Qt::LeftButton, Qt::NoModifier, Position);
+    }
+    QPointer<QToolButton> Button;
+    QWindow* WindowOrNull = nullptr;
+    QPoint Position;
+};
+
 } // namespace
 
 TEST_CASE("Body, face, lock and roster choices survive undo, redo, save and reopen", "[editor][world][human][shape]")
@@ -541,6 +575,16 @@ TEST_CASE("A roster that cannot be used says what to change", "[editor][world][h
         {"\"name\": \"Bram\", \"body\": 2", "\"name\": \"Bram\", \"body\": 9", u"person “Bram” has the body 9"_s},
         {"\"id\": \"22\"", "\"id\": \"11\"", u"person “Bram” has the id of “Ana”"_s},
         {"\"stage\": \"later\"", "\"stage\": \"young\"", u"person “Dana” has the stage “young”"_s},
+        {"\"stage\": \"later\"", "\"stage\": 2", u"person “Dana” needs “stage” as text"_s},
+        {"\"weight\": 2,",
+         "\"weight\": 2, \"minimumStature\": \"1.9\",",
+         u"style “Marked skin” needs “minimumStature” as a number of metres"_s},
+        {"\"weight\": 2,",
+         "\"weight\": 2, \"maximumStature\": null,",
+         u"style “Marked skin” needs “maximumStature” as a number of metres"_s},
+        {"\"weight\": 2,",
+         "\"weight\": 2, \"minimumStature\": -1,",
+         u"style “Marked skin” needs “minimumStature” as a number of metres"_s},
     };
     for (const Case& entry : malformed)
     {
@@ -676,26 +720,11 @@ TEST_CASE("A click that ends a typed value still does what was clicked", "[edito
     field.selectAll();
     QTest::keyClicks(&field, u"0.5"_s);
 
-    const QPointer<QToolButton> lock = &Find<QToolButton>(use.GetPanel(), "humanLockFace");
-    for (QWidget* parentOrNull = lock->parentWidget(); parentOrNull != nullptr;
-         parentOrNull = parentOrNull->parentWidget())
-    {
-        if (QScrollArea* areaOrNull = qobject_cast<QScrollArea*>(parentOrNull); areaOrNull != nullptr)
-        {
-            areaOrNull->ensureWidgetVisible(lock);
-        }
-    }
-    QApplication::processEvents();
-    // The window receives the press as it does from the mouse, which also moves the focus.
-    const QWidget& native = lock->internalWinId() != 0 ? *lock : *lock->nativeParentWidget();
-    const QPoint position = lock->mapTo(&native, lock->rect().center());
-    QTest::mousePress(native.windowHandle(), Qt::LeftButton, Qt::NoModifier, position);
-    REQUIRE(QApplication::mouseButtons() == Qt::LeftButton);
+    const HeldClick click(use, "humanLockFace");
     CHECK(field.hasFocus() == false);
     constexpr int32 HELD_MILLISECONDS = 100;
     QTest::qWait(HELD_MILLISECONDS);
-    REQUIRE(lock.isNull() == false);
-    QTest::mouseRelease(native.windowHandle(), Qt::LeftButton, Qt::NoModifier, position);
+    click.Release();
     use.WaitFor([&]() { return use.Journey.GetStored().IsFaceLocked; });
     CHECK(use.Journey.GetStored().BuildChanges.value(u"height"_s) == 0.5);
     use.Journey.Workspace.Undo();
@@ -719,6 +748,61 @@ TEST_CASE("A question outlives the typed value that was entered with it", "[edit
     CHECK(question.contains(u"Muscularity and soft tissue"_s) == true);
     use.WaitFor([&]() { return use.Journey.GetStored().BuildChanges.value(u"muscularity"_s) == 1; });
     CHECK(use.Journey.GetStored().BuildChanges.contains(u"soft-tissue"_s) == false);
+}
+
+TEST_CASE("A roster member that arrives during a change gives way or joins it", "[editor][world][human][shape][roster]")
+{
+    const HumanProject project;
+    ShapeJourney use(project, MakeRecipe(project));
+    const HumanRecipe first = use.Journey.GetStored();
+    const auto typeHeight = [&use]() {
+        QLineEdit& field = use.GetField("height");
+        field.setFocus();
+        field.selectAll();
+        QTest::keyClicks(&field, u"0.5"_s);
+    };
+    const auto waitForRoster = [&use]() {
+        REQUIRE(QTest::qWaitFor([&use]() { return use.IsChoosing() == false; }, ROSTER_WAIT_MILLISECONDS) == true);
+    };
+
+    // A number that a held click has entered is newer than the person, although the World does not have it yet.
+    use.ChoosePerson(u"22"_s);
+    REQUIRE(use.IsChoosing() == true);
+    typeHeight();
+    const HeldClick changing(use, "humanLockFace");
+    CHECK(use.IsChoosing() == false);
+    CHECK(use.Journey.GetStored().BuildChanges.isEmpty() == true);
+    changing.Release();
+    use.WaitFor([&]() { return use.Journey.GetStored().IsFaceLocked; });
+    CHECK(use.Journey.GetStored().BuildChanges.value(u"height"_s) == 0.5);
+    CHECK(use.Journey.GetStored().RosterPerson.isEmpty() == true);
+    use.Journey.Workspace.Undo();
+    use.Journey.WaitIdle();
+
+    // So is a number that is still being typed.
+    use.ChoosePerson(u"22"_s);
+    typeHeight();
+    waitForRoster();
+    use.Journey.WaitIdle();
+    CHECK(MakeHumanComponent(use.Journey.GetStored()) == MakeHumanComponent(first));
+    CHECK(use.GetField("height").text() == u"0.5"_s);
+    QTest::keyClick(&use.GetField("height"), Qt::Key_Return);
+    use.WaitFor([&]() { return use.Journey.GetStored().BuildChanges.value(u"height"_s) == 0.5; });
+    use.Journey.Workspace.Undo();
+    use.Journey.WaitIdle();
+
+    // A click that changes nothing before its release keeps both.
+    use.ChoosePerson(u"22"_s);
+    const HeldClick joining(use, "humanLockFace");
+    waitForRoster();
+    constexpr int32 HELD_MILLISECONDS = 100;
+    QTest::qWait(HELD_MILLISECONDS);
+    joining.Release();
+    use.WaitFor([&]() { return use.Journey.GetStored().IsFaceLocked; });
+    CHECK(use.Journey.GetStored().RosterPerson == u"22"_s);
+    use.Journey.Workspace.Undo();
+    use.Journey.WaitIdle();
+    CHECK(MakeHumanComponent(use.Journey.GetStored()) == MakeHumanComponent(first));
 }
 
 TEST_CASE("A face that fails to cook keeps the last view and repairs from Properties", "[editor][world][human][shape]")

@@ -1419,7 +1419,8 @@ A roster is a JSON file in the folder's `rosters`. It gives the inputs of
 The quotas hold for the whole roster, so choosing one person resolves all of
 them with `TryCookHumanPopulation`. This runs on a background worker and can be
 cancelled. The result applies only if the human is still selected and has not
-changed since. Otherwise it is discarded and the Editor says so.
+changed since. A number that is still being typed and an open question count as
+changes. Otherwise it is discarded and the Editor says so.
 
 The person's body, face and appearance files replace those of the human in one
 undo step. The hair stays, because a roster does not describe it. The component
@@ -1428,7 +1429,7 @@ by. A later change to the roster does not redraw a human that is already placed.
 Choose the person again to take it over. **None** forgets the person and keeps
 the shape.
 
-An unknown field, a repeated ID or a missing reference is reported with the name
+An unknown field, a value of the wrong type, a repeated ID or a missing reference is reported with the name
 of the entry. If the quotas cannot be met, the message names the style and the
 numbers to change.
 

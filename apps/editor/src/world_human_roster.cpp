@@ -124,6 +124,10 @@ public:
             roster.Revision = readIdentity(root, "revision"_L1, QStringLiteral("the roster"), 1);
             roster.Bodies = readFiles(root.value("bodies"_L1), QStringLiteral("bodies"));
             roster.Faces = readFiles(root.value("faces"_L1), QStringLiteral("faces"));
+            if (root.contains("stages"_L1) == true && root.value("stages"_L1).isArray() == false)
+            {
+                fail(QStringLiteral("“stages” needs a list"));
+            }
             readStages(root.value("stages"_L1).toArray(), roster);
             readStyles(root.value("styles"_L1).toArray(), roster);
             readPeople(root.value("people"_L1).toArray(), roster);
@@ -198,6 +202,29 @@ private:
         return static_cast<uint32>(value);
     }
 
+    /// An optional height in metres; 0 for no bound.
+    float64 readStature(const QJsonObject& record, QLatin1StringView field, const QString& where)
+    {
+        const float64 value = record.contains(field) == true ? record.value(field).toDouble(-1) : 0;
+        if (value < 0)
+        {
+            fail(QStringLiteral("%1 needs “%2” as a number of metres, without quotes and not below 0")
+                     .arg(where, field));
+        }
+        return value;
+    }
+
+    /// An optional text.
+    QString readText(const QJsonObject& record, QLatin1StringView field, const QString& where, const QString& fallback)
+    {
+        const QJsonValue value = record.value(field);
+        if (record.contains(field) == true && value.isString() == false)
+        {
+            fail(QStringLiteral("%1 needs “%2” as text in quotes").arg(where, field));
+        }
+        return value.toString(fallback);
+    }
+
     template <typename Record>
     uint32 readId(const QJsonObject& record, const QString& list, const QVector<Record>& previous)
     {
@@ -270,7 +297,8 @@ private:
             const QJsonObject record = entry.toObject();
             RosterStyle style;
             style.Id = readId(record, QStringLiteral("styles"), inoutRoster.Styles);
-            style.Name = record.value("name"_L1).toString(QStringLiteral("Style %1").arg(style.Id));
+            const QString fallbackName = QStringLiteral("Style %1").arg(style.Id);
+            style.Name = readText(record, "name"_L1, fallbackName, fallbackName);
             const QString where = QStringLiteral("style “%1”").arg(style.Name);
             checkFields(record,
                         where,
@@ -285,10 +313,9 @@ private:
                 static_cast<uint16>(readNumber(record, "weight"_L1, where, 1, std::numeric_limits<uint16>::max()));
             style.HasQuota = record.contains("quota"_L1);
             style.Quota = readNumber(record, "quota"_L1, where, 0);
-            style.MinimumStature = record.value("minimumStature"_L1).toDouble();
-            style.MaximumStature = record.value("maximumStature"_L1).toDouble();
-            if (style.Weight == 0 || style.MinimumStature < 0 ||
-                (style.MaximumStature != 0 && style.MaximumStature < style.MinimumStature))
+            style.MinimumStature = readStature(record, "minimumStature"_L1, where);
+            style.MaximumStature = readStature(record, "maximumStature"_L1, where);
+            if (style.Weight == 0 || (style.MaximumStature != 0 && style.MaximumStature < style.MinimumStature))
             {
                 fail(QStringLiteral("%1 needs a “weight” above 0 and a “maximumStature” above its “minimumStature”")
                          .arg(where));
@@ -319,7 +346,7 @@ private:
             person.Face = readNumber(record, "face"_L1, where, 0);
             person.Style = readNumber(record, "style"_L1, where, 0);
             person.Reroll = readNumber(record, "reroll"_L1, where, 0);
-            person.Stage = record.value("stage"_L1).toString();
+            person.Stage = readText(record, "stage"_L1, where, QString());
             checkPerson(person, where, inoutRoster);
             inoutRoster.People.append(person);
         }

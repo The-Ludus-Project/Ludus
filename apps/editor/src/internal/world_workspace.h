@@ -771,6 +771,8 @@ private:
     void chooseHumanMember(const QString& id, const HumanRosterMember& member);
     void finishHumanMember(const HumanRosterResult& result);
     void cancelHumanMember(const QString& reason);
+    /// Cancel a person whose human is about to become another one than the one that asked.
+    void dropHumanMember(const QString& id, const QJsonObject& human);
     QPointer<WorldHumanPanel> mHumanPanelOrNull;
     /// Look for changes that make the shown human cook.
     void findHumanRepairs(const QString& problem);

@@ -41,8 +41,11 @@ public:
     WorldHumanPanel(QWidget& inoutParent, const QString& projectRoot, const QString& person, const QJsonObject& human);
     /// The component the panel shows.
     [[nodiscard]] QJsonObject GetHuman() const;
-    /// Build the next request on this component again, after one was refused.
-    void RestoreHuman(const QJsonObject& human);
+    /// Build the next request on this component: the stored one after a refusal, or one that is about to be committed.
+    void SetHuman(const QJsonObject& human);
+    /// Whether the person is in the middle of a change that no request holds yet: a number that is typed but not
+    /// entered, a slider that the keyboard moves, or an open question.
+    [[nodiscard]] bool HasDraft() const;
     /// Fill the human from a folder inside the project, or say why the folder cannot be used.
     void ChooseFolder(const QString& folderPath);
     /// Show why the last choice was not applied.

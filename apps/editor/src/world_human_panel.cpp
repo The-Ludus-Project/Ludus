@@ -8,6 +8,7 @@
 
 #include <ludus/foundation/containers/static_array.hpp>
 
+#include <QApplication>
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
@@ -40,6 +41,9 @@ constexpr int32 CHOICE_CHARACTERS = 4;
 constexpr int32 SLIDER_SETTLE_MILLISECONDS = 300;
 /// Smallest change of a control by its slider; the field takes finer numbers.
 constexpr float64 CONTROL_STEP = 0.01;
+/// Object names by which HasDraft finds an open question and the timer that collects keyboard steps.
+constexpr QLatin1StringView CONFLICT_NAME("humanConflict");
+constexpr QLatin1StringView SETTLE_NAME("humanSettle");
 
 QLabel* MakeMessage(QWidget& inoutParent, const QString& name)
 {
@@ -98,7 +102,7 @@ QMessageBox& AskHumanConflict(QWidget& inoutParent,
     // A controller moves between the buttons, which the system's own alert does not show.
     confirm->setOption(QMessageBox::Option::DontUseNativeDialog);
 #endif
-    confirm->setObjectName(QStringLiteral("humanConflict"));
+    confirm->setObjectName(CONFLICT_NAME);
     confirm->setAttribute(Qt::WA_DeleteOnClose);
     confirm->setDefaultButton(QMessageBox::Cancel);
     for (qsizetype i = 0; i < proposal.Repairs.size(); ++i)
@@ -200,9 +204,23 @@ void WorldHumanPanel::ChooseFolder(const QString& folderPath)
     request(recipe);
 }
 
-void WorldHumanPanel::RestoreHuman(const QJsonObject& human)
+void WorldHumanPanel::SetHuman(const QJsonObject& human)
 {
     mRecipe = ReadHumanRecipe(human);
+}
+
+bool WorldHumanPanel::HasDraft() const
+{
+    bool hasDraft = findChild<QMessageBox*>(CONFLICT_NAME) != nullptr;
+    for (const QLineEdit* field : findChildren<QLineEdit*>())
+    {
+        hasDraft = hasDraft == true || (field->hasFocus() == true && field->isModified() == true);
+    }
+    for (const QTimer* settle : findChildren<QTimer*>(SETTLE_NAME))
+    {
+        hasDraft = hasDraft == true || settle->isActive() == true;
+    }
+    return hasDraft;
 }
 
 void WorldHumanPanel::ShowError(const QString& message)
@@ -235,7 +253,17 @@ void WorldHumanPanel::ShowCookRepairs(const HumanProposal& failed)
 void WorldHumanPanel::ShowMemberPending(const QString& name)
 {
     mPendingMessage->setText(tr("Choosing %1…").arg(name));
-    mPending->setVisible(name.isEmpty() == false);
+    // Rows that moved up under a held click would take its button from it, so the row stays as a gap until the commit
+    // after the click. A form layout drops the space of a hidden row, whatever its size policy says.
+    const bool isPending = name.isEmpty() == false;
+    const bool isGap =
+        isPending == false && mPending->isVisible() == true && QApplication::mouseButtons() != Qt::NoButton;
+    mPending->setMinimumHeight(isGap == true ? mPending->height() : 0);
+    for (QWidget* content : mPending->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    {
+        content->setVisible(isPending);
+    }
+    mPending->setVisible(isPending == true || isGap == true);
 }
 
 void WorldHumanPanel::addFolderRow(QFormLayout& inoutRows)
@@ -439,6 +467,7 @@ void WorldHumanPanel::addShapeControls(QFormLayout& inoutRows, HumanShapePart pa
         BoundedSlider* slider = row->findChild<BoundedSlider*>();
         slider->setObjectName(QStringLiteral("humanSlider-") + id);
         QTimer* settle = new QTimer(slider);
+        settle->setObjectName(SETTLE_NAME);
         settle->setSingleShot(true);
         settle->setInterval(SLIDER_SETTLE_MILLISECONDS);
         connect(settle, &QTimer::timeout, this, [this, part, control, field, shown]() {

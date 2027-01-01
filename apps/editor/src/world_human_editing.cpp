@@ -170,20 +170,24 @@ void WorldWorkspace::cancelHumanMember(const QString& reason)
     Changed(reason);
 }
 
+void WorldWorkspace::dropHumanMember(const QString& id, const QJsonObject& human)
+{
+    if (mHumanRosterOrNull != nullptr && mHumanMemberRequestOrNull->Entity == id &&
+        mHumanMemberRequestOrNull->Human != human)
+    {
+        cancelHumanMember(tr("The human changed, so %1 was not applied.").arg(mHumanMemberRequestOrNull->Member.Name));
+    }
+}
+
 void WorldWorkspace::finishHumanMember(const HumanRosterResult& result)
 {
     const HumanMemberRequest request = *mHumanMemberRequestOrNull;
-    const QJsonObject stored = Document_.Entity(request.Entity)
-                                   .value(QStringLiteral("components"))
-                                   .toObject()
-                                   .value(GetGeneratedHumanComponentId())
-                                   .toObject();
     if (mHumanPanelOrNull != nullptr)
     {
         mHumanPanelOrNull->ShowMemberPending({});
     }
     if (mHumanPanelOrNull == nullptr || mSelectedEntities.size() != 1 || Selected_ != request.Entity ||
-        MakeHumanComponent(ReadHumanRecipe(stored)) != request.Human)
+        mHumanPanelOrNull->HasDraft() == true || mHumanPanelOrNull->GetHuman() != request.Human)
     {
         Changed(tr("%1 was not applied, because the human changed or is no longer selected. Choose %1 again.")
                     .arg(request.Member.Name));
@@ -194,21 +198,28 @@ void WorldWorkspace::finishHumanMember(const HumanRosterResult& result)
         showHumanError(result.Problem);
         return;
     }
+    // Queued like a choice in the panel, which the next one then builds on: a click may be under way.
+    const auto apply = [this, entity = request.Entity](const HumanRecipe& recipe) {
+        const QJsonObject human = MakeHumanComponent(recipe);
+        if (mHumanPanelOrNull != nullptr && Selected_ == entity)
+        {
+            mHumanPanelOrNull->SetHuman(human);
+        }
+        queueHuman(entity, human);
+    };
     for (const HumanRosterChoice& choice : result.People)
     {
         if (choice.Member.Person != request.Member.Person)
         {
             continue;
         }
-        const HumanProposal proposal = ProposeHumanMember(ReadHumanRecipe(stored), choice);
+        const HumanProposal proposal = ProposeHumanMember(ReadHumanRecipe(request.Human), choice);
         if (proposal.Problem.isEmpty() == true)
         {
-            commitHuman(request.Entity, MakeHumanComponent(proposal.Recipe));
+            apply(proposal.Recipe);
             return;
         }
-        static_cast<void>(AskHumanConflict(*mHumanPanelOrNull, proposal, [this, request](const HumanRecipe& recipe) {
-            commitHuman(request.Entity, MakeHumanComponent(recipe));
-        }));
+        static_cast<void>(AskHumanConflict(*mHumanPanelOrNull, proposal, apply));
         return;
     }
     showHumanError(tr("%1 is no longer in %2. Choose another person.").arg(request.Member.Name, request.Member.Roster));
@@ -220,6 +231,7 @@ void WorldWorkspace::queueHuman(const QString& id, const QJsonObject& human)
     {
         commitHuman(mQueuedHumanEntity, mQueuedHuman);
     }
+    dropHumanMember(id, human);
     mQueuedHumanEntity = id;
     mQueuedHuman = human;
     if (mHumanCommitOrNull == nullptr)
@@ -260,7 +272,7 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
     {
         if (mHumanPanelOrNull != nullptr && Selected_ == id)
         {
-            mHumanPanelOrNull->RestoreHuman(components.value(component).toObject());
+            mHumanPanelOrNull->SetHuman(components.value(component).toObject());
         }
         const QString error = tr("Apply or reset pending Properties, stop Play and wait for scene preparation, then "
                                  "choose again.");
@@ -268,11 +280,7 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
         Changed(error);
         return;
     }
-    if (mHumanRosterOrNull != nullptr && mHumanMemberRequestOrNull->Entity == id &&
-        mHumanMemberRequestOrNull->Human != human)
-    {
-        cancelHumanMember(tr("The human changed, so %1 was not applied.").arg(mHumanMemberRequestOrNull->Member.Name));
-    }
+    dropHumanMember(id, human);
     components.insert(component, human);
     QString error;
     if (Document_.Edit(id,
@@ -284,7 +292,7 @@ void WorldWorkspace::commitHuman(const QString& id, const QJsonObject& human)
     {
         if (mHumanPanelOrNull != nullptr && Selected_ == id)
         {
-            mHumanPanelOrNull->RestoreHuman(
+            mHumanPanelOrNull->SetHuman(
                 entity.value(QStringLiteral("components")).toObject().value(component).toObject());
         }
         showHumanError(error);
