@@ -114,7 +114,8 @@ private:
     }
     void load(bool shouldReplace) noexcept
     {
-        mProblem = {};
+        mProblem.Status = PackageStatus::Ok;
+        mProblem.Message.Clear();
         foundation::String directory;
         if (mCopier.Copy(shouldReplace, directory) == false)
         {
