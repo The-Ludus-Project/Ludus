@@ -3,10 +3,11 @@
 // solution, then run the installed Virtual detector graph and compare its raw cells with the CPU reference.
 //
 // The World reader accepts what those experiments hold: half-planes turned about Z only or one unturned planar mask,
-// one point light and one detector without rotation or scale. It reports anything else instead of measuring another
-// scene.
-#include "../../../modules/graphics/renderer/tests/wave_screens_reference.h"
+// one point light and one detector without rotation or scale. The mixed experiment also has a built-in plane
+// turned 90 degrees about X, and a translated Field. See mixed.cpp for the shared estimator control.
+#include "experiment.h"
 #include "renderer_composite.h"
+#include <ludus/foundation/hash/sha256.hpp>
 
 #include <ludus/content/render_graph_format/runtime_package.h>
 #include <ludus/foundation/base/pointer.hpp>
@@ -36,24 +37,12 @@
 #include <new>
 #include <string_view>
 
-namespace
+namespace diffraction
 {
-using namespace ludus::foundation;
-namespace renderer = ludus::graphics::renderer;
-namespace rhi = ludus::graphics::rhi;
 namespace composite = ludus::shaders::renderer_composite;
-using parsing::JsonValue;
-using renderer::VirtualDetectorCell;
-using renderer::VirtualDetectorRecord;
-using renderer::VirtualDetectorStatus;
-using Cells = Array<VirtualDetectorCell>;
-using Status = rhi::RasterStatus;
-constexpr logging::LogCategory LOG_DIFFRACTION{"Diffraction"};
 constexpr int SKIPPED = 77;
-constexpr uint32 EXTENT = 64;
 constexpr uint64 TIMEOUT = 120 * time::NANOSECONDS_PER_SECOND;
 constexpr usize MAX_WORLD_BYTES = usize{64} * 1024;
-constexpr usize SCENE_BYTES = usize{16} * 1024 * 1024;
 constexpr usize CELL_BUFFER_BYTES = usize{LUDUS_DETECTOR_MAX_CELLS} * LUDUS_DETECTOR_CELL_BYTES;
 /// The default device's transfer ring holds this much per copy.
 constexpr usize READBACK_BYTES = usize{192} * 1024;
@@ -80,38 +69,9 @@ constexpr float64 MINIMUM_INTERFERENCE = 0.1;
 constexpr float64 BOUNDARY_TOLERANCE_WORLD = 1e-7;
 
 // A quad on the illuminated side of the saved knife-edge World blocks only some source connections.
-constexpr usize QUAD_VERTICES = 4;
-constexpr usize QUAD_INDICES = 6;
 constexpr StaticArray<math::Vector3, QUAD_VERTICES> BLOCKER_WORLD{
     {{0.025F, -0.025F, 0.25F}, {0.045F, -0.025F, 0.25F}, {0.045F, 0.025F, 0.25F}, {0.025F, 0.025F, 0.25F}}};
-constexpr StaticArray<uint32, QUAD_INDICES> INDICES{{0, 1, 2, 0, 2, 3}};
 constexpr uint64 BLOCKER_ID = 100;
-using Powers = StaticArray<renderer::OpticalPower, LUDUS_SLICE_METHOD_COUNT>;
-
-/// Identity that one screen edge must have in the renderer.
-struct Boundary final
-{
-    uint64 SourceId = 0;
-    uint32 BoundaryId = 0;
-};
-struct Experiment final
-{
-    StaticArray<renderer::AnalyticSurface, wave_test::MAX_SCREENS> Surfaces;
-    usize SurfaceCount = 0;
-    /// One for each of Reference.Screens.
-    StaticArray<Boundary, wave_test::MAX_SCREENS> Boundaries{};
-    renderer::DirectLight Light;
-    renderer::VirtualDetector Detector;
-    wave_test::ScreenBench Reference;
-    renderer::RenderGraphMesh Blocker;
-    renderer::RenderGraphItem Item;
-    usize MeshCount = 0;
-    renderer::BoundedField Field;
-    bool HasField = false;
-    bool HasLight = false;
-    bool HasDetector = false;
-};
-
 bool Refuse(std::string_view reason) noexcept
 {
     LUDUS_LOG_ERROR(LOG_DIFFRACTION, "{}", reason);
@@ -131,13 +91,8 @@ bool ReadCount(JsonValue values, std::string_view key, uint32& outCount) noexcep
     outCount = static_cast<uint32>(count);
     return true;
 }
-struct Placement final
-{
-    math::Vector3d PositionWorld{};
-    float64 TurnDegrees = 0;
-};
-/// Read a Transform that only moves and turns about Z.
-bool ReadPlacement(JsonValue transform, Placement& outPlacement) noexcept
+/// Only the built-in plane turns about X.
+bool ReadPlacement(JsonValue transform, bool isPlane, Placement& outPlacement) noexcept
 {
     Placement placement;
     if (ReadNumber(transform, "x", placement.PositionWorld.X) == false ||
@@ -150,9 +105,11 @@ bool ReadPlacement(JsonValue transform, Placement& outPlacement) noexcept
     for (const std::string_view key : {"rx", "ry"})
     {
         float64 angle = 0;
-        if (ReadNumber(transform, key, angle) == false || angle != 0)
+        constexpr float64 QUARTER_TURN = 90;
+        const float64 expected = key == "rx" && isPlane == true ? QUARTER_TURN : 0;
+        if (ReadNumber(transform, key, angle) == false || angle != expected)
         {
-            return Refuse("Turn the experiment's entities about Z only.");
+            return Refuse("Set rx to 90 for the receiver plane and keep other X and Y angles at zero.");
         }
     }
     for (const std::string_view key : {"sx", "sy", "sz"})
@@ -358,17 +315,29 @@ bool LoadExperiment(std::string_view directory, std::string_view filename, Exper
     for (usize index = 0; index < entities.Count(); ++index)
     {
         const JsonValue components = entities.At(index).Get("components");
-        const uint64 sourceId = index + 1;
+        std::string_view id;
+        if (entities.At(index).Get("id").String(id) == false)
+        {
+            return Refuse("Give each World entity an id.");
+        }
+        // Match the Editor's source identity even when entities change order.
+        const Sha256Digest digest = ComputeSha256({reinterpret_cast<const uint8*>(id.data()), id.size()});
+        uint64 sourceId = 0;
+        for (usize i = 0; i < sizeof(sourceId); ++i)
+        {
+            sourceId |= static_cast<uint64>(digest.Bytes[i]) << (i * 8);
+        }
+        sourceId = sourceId == 0 ? 1 : sourceId;
         const JsonValue surface = components.Get("analyticSurface");
         const JsonValue light = components.Get("light");
         const JsonValue detector = components.Get("virtualDetector");
         Placement placement;
-        // An entity holds its Transform and one of the three.
-        if (components.MemberCount() != 2 || ReadPlacement(components.Get("transform"), placement) == false ||
+        if (components.MemberCount() != 2 ||
+            ReadPlacement(components.Get("transform"), components.Get("renderable").Valid(), placement) == false ||
             (surface.Valid() == true && ReadScreen(surface, placement, sourceId, outExperiment) == false) ||
             (light.Valid() == true && ReadLight(light, placement, sourceId, outExperiment) == false) ||
             (detector.Valid() == true && ReadDetector(detector, placement, sourceId, outExperiment) == false) ||
-            (surface.Valid() == false && light.Valid() == false && detector.Valid() == false))
+            ReadMember(components, placement, sourceId, outExperiment) == false)
         {
             return Refuse("The World holds an entity that is not part of a diffraction experiment.");
         }
@@ -381,6 +350,10 @@ renderer::SceneShaderInputs MakeInputs(const Experiment& experiment) noexcept
     renderer::SceneShaderInputs inputs;
     inputs.Lights = {&experiment.Light, 1};
     inputs.AnalyticSurfaces = {experiment.Surfaces.GetData(), experiment.SurfaceCount};
+    if (experiment.MeshCount != 0)
+    {
+        inputs.Materials = {experiment.Materials.GetData(), experiment.Materials.GetSize()};
+    }
     inputs.DetectorOrNull = &experiment.Detector;
     if (experiment.HasField == true)
     {
@@ -508,8 +481,11 @@ bool WaitUntilReady(std::string_view operation, Status status, Poll poll) noexce
     }
     return status == Status::Ready;
 }
-/// The graph's only persistent buffer that holds one record for each possible cell.
-bool FindCellBuffer(const renderer::RenderGraph& graph, usize resourceCount, rhi::BufferHandle& outBuffer) noexcept
+/// Match the persistent output buffer by its declared byte capacity.
+bool FindRecordBuffer(const renderer::RenderGraph& graph,
+                      usize resourceCount,
+                      usize capacity,
+                      rhi::BufferHandle& outBuffer) noexcept
 {
     usize matches = 0;
     for (usize resource = 0; resource < resourceCount; ++resource)
@@ -517,7 +493,7 @@ bool FindCellBuffer(const renderer::RenderGraph& graph, usize resourceCount, rhi
         rhi::BufferHandle buffer;
         usize byteCount = 0;
         if (graph.GetPersistentBuffer(static_cast<uint32>(resource), buffer, byteCount) == Status::Ready &&
-            byteCount == CELL_BUFFER_BYTES)
+            byteCount == capacity)
         {
             outBuffer = buffer;
             ++matches;
@@ -546,22 +522,27 @@ bool ReadBuffer(rhi::DeviceHandle device, rhi::BufferHandle buffer, Array<uint8>
     }
     return true;
 }
-struct GraphRun final
+bool RenderAccepted(GraphRun& inoutRun) noexcept
 {
-    rhi::DeviceHandle Device;
-    rhi::SurfaceHandle Surface;
-    renderer::RenderGraphActivation Activation;
-    usize ResourceCount = 0;
-    uint64 Revision = 0;
-};
-/// Draw the experiment from one camera and copy its cell records.
-bool DrawCells(GraphRun& inoutRun,
-               const Experiment& experiment,
-               const renderer::ViewDescription& camera,
-               Array<uint8>& outBytes) noexcept
+    renderer::RenderGraph* graphOrNull = inoutRun.Activation.GetActiveOrNull();
+    rhi::SubmissionToken completion;
+    return graphOrNull != nullptr &&
+           graphOrNull->Render(inoutRun.Surface, EXTENT, EXTENT, completion) == Status::Ready &&
+           WaitUntilReady("drawing", Status::Pending, [&] { return rhi::GetStatus(inoutRun.Device, completion); }) ==
+               true;
+}
+
+/// Draw the experiment from one camera and copy its raw records.
+bool DrawRecords(GraphRun& inoutRun,
+                 const Experiment& experiment,
+                 const renderer::ViewDescription& camera,
+                 usize capacity,
+                 usize bytes,
+                 Array<uint8>& outBytes) noexcept
 {
     const renderer::SceneShaderInputs inputs = MakeInputs(experiment);
     renderer::RenderGraphReport report;
+    const uint64 start = time::NowTicks();
     const Status updated = inoutRun.Activation.Update({&experiment.Blocker, experiment.MeshCount},
                                                       {&experiment.Item, experiment.MeshCount},
                                                       {&camera, 1},
@@ -576,19 +557,27 @@ bool DrawCells(GraphRun& inoutRun,
     {
         return false;
     }
+    const uint64 ready = time::NowTicks();
+    if (RenderAccepted(inoutRun) == false)
+    {
+        return false;
+    }
+    const uint64 rendered = time::NowTicks();
+    LUDUS_LOG_INFO(LOG_DIFFRACTION, "timing,{},{},{}", inoutRun.Revision, ready - start, rendered - ready);
     renderer::RenderGraph* graphOrNull = inoutRun.Activation.GetActiveOrNull();
-    rhi::SubmissionToken completion;
     rhi::BufferHandle buffer;
+    return graphOrNull != nullptr && FindRecordBuffer(*graphOrNull, inoutRun.ResourceCount, capacity, buffer) == true &&
+           outBytes.TryResize(bytes) == true && ReadBuffer(inoutRun.Device, buffer, outBytes) == true;
+}
+bool DrawCells(GraphRun& inoutRun,
+               const Experiment& experiment,
+               const renderer::ViewDescription& camera,
+               Array<uint8>& outBytes) noexcept
+{
     const usize records = experiment.MeshCount == 0 && experiment.HasField == false
                               ? usize{experiment.Detector.Columns} * experiment.Detector.Rows
                               : LUDUS_SLICE_METHOD_COUNT;
-    return graphOrNull != nullptr &&
-           graphOrNull->Render(inoutRun.Surface, EXTENT, EXTENT, completion) == Status::Ready &&
-           WaitUntilReady("drawing", Status::Pending, [&] { return rhi::GetStatus(inoutRun.Device, completion); }) ==
-               true &&
-           FindCellBuffer(*graphOrNull, inoutRun.ResourceCount, buffer) == true &&
-           outBytes.TryResize(records * LUDUS_DETECTOR_CELL_BYTES) == true &&
-           ReadBuffer(inoutRun.Device, buffer, outBytes) == true;
+    return DrawRecords(inoutRun, experiment, camera, CELL_BUFFER_BYTES, records * LUDUS_DETECTOR_CELL_BYTES, outBytes);
 }
 bool DecodeCell(const Array<uint8>& bytes, usize index, VirtualDetectorRecord& outRecord) noexcept
 {
@@ -662,6 +651,7 @@ bool StageGraph(std::string_view directory, std::string_view filename, GraphRun&
     {
         return Refuse("Could not decode the graph package.");
     }
+    outRun.UniformCount = package->GetPlan().Description.UniformValueCount;
     outRun.ResourceCount = package->GetPlan().Resources.GetSize();
     return outRun.Activation.Initialize(outRun.Device,
                                         package->GetInterfaceIdentity(),
@@ -723,6 +713,23 @@ bool CheckMeasurement(const renderer::OpticalConnection& selected, const rendere
     {
         return Refuse("Check the paired routes, channel calibration and independent detector output.");
     }
+    const renderer::MeasurementEvent continued{selected.Receiver, selected.Emitter, 1, 1};
+    const StaticArray<renderer::MeasurementAssignment, 2> owners{{replacement, {continued}}};
+    constexpr usize CONTRIBUTIONS = 3;
+    StaticArray<renderer::MeasurementContribution, CONTRIBUTIONS> contributions{{calibrated, routes[0], routes[1]}};
+    contributions[1].Event = continued;
+    contributions[2].Event = continued;
+    float64 combined = 0;
+    if (ComposeMeasurement(CAMERA, owners, contributions, combined) != Result::Ready || combined != camera + sensor)
+    {
+        return Refuse("Expected the calibrated replacement plus the continued vertex's paired routes.");
+    }
+    contributions[1].Event = event;
+    if (ComposeMeasurement(CAMERA, owners, contributions, combined) != Result::Overlap || combined != camera + sensor)
+    {
+        return Refuse("An overlapping direct route must leave the accepted channel intact.");
+    }
+    LUDUS_LOG_INFO(LOG_DIFFRACTION, "channels,{},{},{},{}", camera, sensor, combined, detector);
     LUDUS_LOG_INFO(LOG_DIFFRACTION,
                    "Linear camera {} calibrated sensor {} separate relative power {}",
                    camera,
@@ -808,6 +815,15 @@ bool CheckSlice(GraphRun& inoutRun, const Experiment& experiment, const Powers& 
             return Refuse("Unresolved or stale optical power record.");
         }
         const renderer::OpticalPower& power = powers[index];
+        LUDUS_LOG_INFO(LOG_DIFFRACTION,
+                       "gpu,{},{},{},{},{},{},{}",
+                       inoutRun.Revision,
+                       index,
+                       record.Cell.RelativePower,
+                       record.Cell.DiffractedField.Real,
+                       record.Cell.DiffractedField.Imaginary,
+                       record.Cell.Field.Real,
+                       record.Cell.Field.Imaginary);
         const float64 probeError = wave_test::ComputeDistance(record.Cell.Field, power.Probe);
         const float64 meanError = math::Abs(record.Cell.RelativePower - power.Mean);
         const float64 momentError = math::Abs(record.Cell.DiffractedField.Real - power.SecondMoment);
@@ -959,6 +975,8 @@ bool WriteProfile(GraphRun& inoutRun, const Experiment& saved) noexcept
 /// What a run measures and reports.
 enum class RunMode : uint8
 {
+    MixedRgb,
+    MixedWave,
     Compare, ///< Check every experiment.
     Profile, ///< Also write a fine row through the window's middle.
     Slice,   ///< Qualify the extended source instead.
@@ -971,6 +989,7 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
     {
         return 1;
     }
+    const bool isMixed = mode == RunMode::MixedRgb || mode == RunMode::MixedWave;
     Experiment finite = saved;
     finite.Detector.Columns = FOOTPRINT_CELLS;
     finite.Detector.Rows = FOOTPRINT_CELLS;
@@ -990,7 +1009,7 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
     StaticArray<Experiment, EXPERIMENT_COUNT> experiments{{saved, finite, offAxis, uniform, linear, moved}};
     StaticArray<Cells, EXPERIMENT_COUNT> references{};
     Powers powers{};
-    for (usize index = 0; index < experiments.GetSize(); ++index)
+    for (usize index = 0; isMixed == false && index < experiments.GetSize(); ++index)
     {
         Experiment& experiment = experiments[index];
         if (isSlice == true)
@@ -1020,6 +1039,7 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
         LUDUS_LOG_INFO(LOG_DIFFRACTION, "[capability-unavailable:compute-storage] No GPU adapter");
         return failure.Error == rhi::StartupError::AdapterUnavailable ? SKIPPED : 1;
     }
+    const uint64 stageStart = time::NowTicks();
     rhi::DeviceInfo info;
     if (rhi::GetDeviceInfo(run.Device, info) != rhi::DeviceStatus::Ready ||
         StageGraph(package.Directory, package.Name, run) == false)
@@ -1027,6 +1047,11 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
         return 1;
     }
     LUDUS_LOG_INFO(LOG_DIFFRACTION, "{} on adapter {}", world.Name, info.Adapter.Name.GetData());
+    if (isMixed == true)
+    {
+        LUDUS_LOG_INFO(LOG_DIFFRACTION, "device,{},{}", time::NowTicks() - stageStart, info.Adapter.Name.GetData());
+        return RunMixed(run, saved, mode == RunMode::MixedWave) == true ? 0 : 1;
+    }
     if (isSlice == true)
     {
         return CheckSlice(run, experiments[0], powers) == true && CheckAdapters(run, experiments[0]) == true ? 0 : 1;
@@ -1041,16 +1066,24 @@ int Run(const InputFile& package, const InputFile& world, RunMode mode) noexcept
     }
     return mode != RunMode::Profile || WriteProfile(run, experiments[0]) == true ? 0 : 1;
 }
-} // namespace
+} // namespace diffraction
 
 int main(int argumentCount, char** arguments)
 {
+    using namespace diffraction;
     constexpr int ARGUMENT_COUNT = 5;
     RunMode mode = RunMode::Compare;
     if (argumentCount == ARGUMENT_COUNT + 1)
     {
         const std::string_view option{arguments[ARGUMENT_COUNT]};
-        mode = option == "--slice" ? RunMode::Slice : (option == "--profile" ? RunMode::Profile : RunMode::Compare);
+        if (option == "--mixed-rgb" || option == "--mixed-wave")
+        {
+            mode = option == "--mixed-rgb" ? RunMode::MixedRgb : RunMode::MixedWave;
+        }
+        else
+        {
+            mode = option == "--slice" ? RunMode::Slice : (option == "--profile" ? RunMode::Profile : RunMode::Compare);
+        }
     }
     if (argumentCount != ARGUMENT_COUNT && mode == RunMode::Compare)
     {

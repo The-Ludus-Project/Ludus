@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
+#include <ludus/graphics/renderer/optical_slice.hpp>
 
 #include <QDir>
 #include <QFile>
@@ -184,6 +185,98 @@ void ShowScene(RenderPreview& inoutPreview, RenderScene scene)
     inoutPreview.Navigate(0, {0, 0}, 1, false);
 }
 } // namespace
+
+TEST_CASE("Repair the saved mixed World's Field boundary without dropping visibility",
+          "[editor][world][mixed-experiment]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    const QString file = QDir(root).filePath(QStringLiteral("mixed.world.json"));
+    REQUIRE(
+        QFile::copy(QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT "/tests/sdk_consumer/diffraction_worlds/mixed.world.json"),
+                    file) == true);
+    ToolingPaths tools;
+    tools.ToolingRoot = QStringLiteral(LUDUS_EDITOR_PROJECT_ROOT);
+    WorldWorkspace workspace(tools, nullptr);
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Open(file) == true);
+    const QString id = QStringLiteral("88522538-5a62-4587-ba4f-b81675f31c77");
+    const auto getControl = [&]() {
+        REQUIRE(workspace.SelectEntity(id) == true);
+        QCheckBox* fieldOrNull =
+            workspace.findChild<QCheckBox*>(QStringLiteral("worldField:distanceField/excludeDiffraction"));
+        REQUIRE(fieldOrNull != nullptr);
+        return fieldOrNull;
+    };
+    const auto checkBoundary = [&](bool isExcluded) {
+        REQUIRE(QTest::qWaitFor([&] { return workspace.CanSave(); }) == true);
+        const RenderScene scene = LoadScene(workspace.Document());
+        QString error;
+        RenderGraphExtraction extraction;
+        REQUIRE(MakeRenderGraphExtraction(scene, {}, 1, extraction, error) == true);
+        REQUIRE(extraction.Items.size() == 1);
+        REQUIRE(extraction.AnalyticSurfaces.size() == 1);
+        REQUIRE(extraction.Fields.size() == 1);
+        REQUIRE(extraction.Detectors.size() == 1);
+        REQUIRE(extraction.Lights.size() == 1);
+        const renderer::BoundedField& field = extraction.Fields.constFirst();
+        REQUIRE(field.SourceId == ComputeRenderSceneSourceId(id));
+        CHECK(field.IsBoundaryExcluded == isExcluded);
+        renderer::RenderGraphSceneDescription description;
+        description.SourceGeneration = 1;
+        description.Inputs = extraction.ShaderInputs;
+        description.HasMaterialInterface = true;
+        description.Meshes = {extraction.Meshes.constData(), static_cast<usize>(extraction.Meshes.size())};
+        description.Items = {extraction.Items.constData(), static_cast<usize>(extraction.Items.size())};
+        const renderer::OpticalBoundary boundary{{extraction.AnalyticSurfaces.constFirst().SourceId, 1},
+                                                 renderer::OpticalBoundaryModel::AnalyticLine};
+        const renderer::OpticalBoundaryStatus result = renderer::ValidateOpticalBoundary(description, boundary);
+        INFO(renderer::DescribeOpticalBoundary(result));
+        CHECK(result == (isExcluded == true ? renderer::OpticalBoundaryStatus::Ready
+                                            : renderer::OpticalBoundaryStatus::MissingFieldBoundary));
+        const renderer::BoundedFieldRay ray{{0.25, 0, 0}, {0, 0, 1}, 0, 1};
+        CHECK(renderer::TestBoundedFieldVisibility(description.Inputs.Fields, ray) ==
+              renderer::BoundedFieldStatus::Hit);
+    };
+    const auto capture = [&](const QString& name) {
+        const QString path = qEnvironmentVariable("LUDUS_MIXED_CAPTURE");
+        if (path.isEmpty() == true)
+        {
+            return;
+        }
+        REQUIRE(QDir().mkpath(path) == true);
+        workspace.resize(1520, 1000);
+        workspace.show();
+        QCoreApplication::processEvents();
+        QWidget* sectionOrNull = getControl();
+        while (sectionOrNull != nullptr &&
+               sectionOrNull->objectName() != QStringLiteral("worldComponent:distanceField"))
+        {
+            sectionOrNull = sectionOrNull->parentWidget();
+        }
+        REQUIRE(sectionOrNull != nullptr);
+        QCoreApplication::processEvents();
+        REQUIRE(sectionOrNull->grab().save(QDir(path).filePath(name)) == true);
+    };
+    checkBoundary(true);
+    REQUIRE(getControl()->isChecked() == true);
+    getControl()->click();
+    REQUIRE(workspace.Apply() == true);
+    checkBoundary(false);
+    capture(QStringLiteral("missing.png"));
+    getControl()->click();
+    REQUIRE(workspace.Apply() == true);
+    checkBoundary(true);
+    capture(QStringLiteral("repaired.png"));
+    workspace.Undo();
+    checkBoundary(false);
+    workspace.Redo();
+    checkBoundary(true);
+    REQUIRE(workspace.Save() == true);
+    REQUIRE(workspace.Open(file) == true);
+    checkBoundary(true);
+}
 
 TEST_CASE("Analytic presets create an exact sphere and an upward unbounded plane that extraction carries",
           "[editor][world][analytic-surface]")
