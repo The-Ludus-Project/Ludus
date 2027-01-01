@@ -31,9 +31,9 @@ SceneScreenEdge GetSliceBoundary(in SceneContext scene)
     }
     UtdEdge segment;
     if (triangle.IsValid == true && firstWorld.x == 0 && secondWorld.x == 0 &&
-        TryMakeUtdEdge(beginWorld = min(firstWorld, secondWorld), endWorld = max(firstWorld, secondWorld),
+        TryMakeUtdEdge(beginWorld         = min(firstWorld, secondWorld), endWorld = max(firstWorld, secondWorld),
                        firstOppositeWorld = oppositeWorld, secondOppositeWorld = oppositeWorld,
-                       faceCount = 1, outEdge => segment) == true)
+                       faceCount          = 1, outEdge => segment) == true)
     {
         boundary.PointWorld = segment.BeginWorld;
         boundary.LengthWorld = segment.EndWorld.y - segment.BeginWorld.y;
@@ -93,8 +93,8 @@ float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inou
         if (weight > 0.0)
         {
             detector.LightWorld += float32x3(offset.x * LUDUS_SLICE_HALF_WIDTH_WORLD, offset.y * LUDUS_SLICE_HEIGHT_WORLD, 0.0);
-            SceneDetectorSample sample = MeasureSceneBoundaryPoint(scene = scene, queries <=> queries, detector = detector,
-                                                                    boundary = GetSliceBoundary(scene));
+            SceneDetectorSample sample = MeasureSceneBoundaryPoint(scene    = scene, queries <=> queries, detector = detector,
+                                                                   boundary = GetSliceBoundary(scene));
             record.Header = sample.Header;
             record.Fields.yz = asuint(sample.Fields.xy);
             float32 direct = sample.Fields.x - sample.Fields.z;

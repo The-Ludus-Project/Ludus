@@ -551,12 +551,12 @@ SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
                                                  uint32 edgeMask)
 {
     SceneScreenEdge unused = 0;
-    return MeasureDetectorEdges(scene = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld,
+    return MeasureDetectorEdges(scene    = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld,
                                 edgeMask = edgeMask, hasBoundary = false, boundary = unused);
 }
 /// Single-edge slice contract. Only the host-validated block-only estimator admits fields.
 SceneDetectorSample MeasureSceneBoundaryPoint(SceneContext scene, inout RayQueryContext queries,
-                                               SceneDetector detector, SceneScreenEdge boundary)
+                                              SceneDetector detector, SceneScreenEdge boundary)
 {
     if (boundary.IsValid == false || boundary.LengthWorld < 0 || detector.IsBlockOnly == false ||
         detector.IsPlaneWave == true)
@@ -567,7 +567,7 @@ SceneDetectorSample MeasureSceneBoundaryPoint(SceneContext scene, inout RayQuery
     {
         detector.Status = SceneDetectorStatus::Measured;
     }
-    return MeasureDetectorEdges(scene = scene, queries <=> queries, detector = detector, receiverWorld = detector.CenterWorld,
+    return MeasureDetectorEdges(scene    = scene, queries <=> queries, detector = detector, receiverWorld = detector.CenterWorld,
                                 edgeMask = 1, hasBoundary = true, boundary = boundary);
 }
 SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene,
