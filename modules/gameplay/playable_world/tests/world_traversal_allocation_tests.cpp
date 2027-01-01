@@ -105,7 +105,10 @@ namespace
 using Result = TraversalStatus;
 using Bounds = content::world_cells::WorldCellBounds;
 constexpr Bounds LANDING{16, 0, 17, 1};
+constexpr Bounds WEST{-2, 0, -1, 1};
 constexpr usize LANDING_PAGE = 3;
+constexpr usize WEST_PAGE = 0;
+constexpr resources::Config TABLES{};
 // Upper bound on the allocations of one step. Each loop stops at the first success.
 constexpr int64 MAX_INJECTED_FAILURES = 256;
 
@@ -183,13 +186,72 @@ TEST_CASE("A traversal reports exhausted storage as Allocation and recovers on r
             return stream.TrySupplyFoliage({ .Generation = next, .Ordinal = 0 }, assets.Plants[LANDING_PAGE].AsView());
         },
         preserved);
-    RequireEveryFailureRecovers([&]() { return stream.TryCommit(next); }, preserved);
+    RequireEveryFailureRecovers([&]() { return stream.TryCommit(next); },
+                                [&]() {
+                                    terrain::TerrainPageRequest none;
+                                    CHECK(stream.GetNext(none) == Result::Success);
+                                    preserved();
+                                });
 
     TraversalReader reader;
     REQUIRE(stream.TryRead(reader) == true);
     CHECK(reader.GetView().Generation == next);
     CHECK(next != accepted);
     CHECK(stream.GetTrace().Cancelled == 0);
+}
+
+TEST_CASE("A traversal reports full resource tables as Budget and recovers once they drain", "[world][resources]")
+{
+    Products assets;
+    REQUIRE(assets.TryCook() == true);
+    assets.IsReady = true;
+    resources::Manager& manager = assets.Manager;
+    content::ResourceId id;
+    REQUIRE(id.Set("level/bridge") == true);
+    resources::AssetHandle bridge;
+    REQUIRE(manager.Resolve(id, assets.Binding.Type, bridge) == resources::Status::Ok);
+    WorldTraversal stream;
+    REQUIRE(stream.TryInitialize(assets.Source, LIMITS) == Result::Success);
+    uint64 generation = 0;
+
+    SECTION("Requests")
+    {
+        StaticArray<resources::RequestHandle, TABLES.Requests> requests{};
+        for (resources::RequestHandle& request : requests)
+        {
+            REQUIRE(manager.BeginAcquire(assets.Source.Scope, bridge, request) == resources::Status::Ok);
+        }
+        CHECK(stream.TryBegin(WEST, {}, generation) == Result::Budget);
+        CHECK(generation == 0);
+        for (const resources::RequestHandle request : requests)
+        {
+            REQUIRE(manager.EndRequest(request) == resources::Status::Ok);
+        }
+        CHECK(stream.TryBegin(WEST, {}, generation) == Result::Success);
+    }
+    SECTION("Leases")
+    {
+        StaticArray<resources::Lease, TABLES.Leases> leases;
+        for (resources::Lease& lease : leases)
+        {
+            resources::RequestHandle request;
+            REQUIRE(manager.BeginAcquire(assets.Source.Scope, bridge, request) == resources::Status::Ok);
+            manager.Service(TABLES.Operations + TABLES.Versions + TABLES.Transactions);
+            REQUIRE(manager.TakeLease(request, lease) == resources::Status::Ok);
+        }
+        REQUIRE(stream.TryBegin(WEST, {}, generation) == Result::Success);
+        REQUIRE(SupplyTerrain(stream, assets) == Result::Success);
+        REQUIRE(stream.TrySupplyFoliage(
+                    {
+                        .Generation = generation,
+                        .Ordinal = 0,
+                    },
+                    assets.Plants[WEST_PAGE].AsView()) == Result::Success);
+        manager.Service(TABLES.Operations + TABLES.Versions + TABLES.Transactions);
+        CHECK(stream.TryCommit(generation) == Result::Budget);
+        REQUIRE(manager.Release(leases[0].Token()) == resources::Status::Ok);
+        CHECK(stream.TryCommit(generation) == Result::Success);
+    }
 }
 
 TEST_CASE("A traversal still reports a damaged terrain range as Terrain", "[world][terrain]")

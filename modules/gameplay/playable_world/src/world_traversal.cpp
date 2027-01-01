@@ -35,6 +35,25 @@ bool Intersects(const Bounds& left, const Bounds& right) noexcept
            right.MinimumZ < left.MaximumZ;
 }
 
+// Full manager tables drain as requests finish and readers release leases. They do not invalidate a binding.
+Result MapResourceStatus(resources::Status status) noexcept
+{
+    switch (status)
+    {
+        case resources::Status::Ok:
+            return Result::Success;
+        case resources::Status::Pending:
+            return Result::Pending;
+        case resources::Status::QueueFull:
+        case resources::Status::BudgetExceeded:
+            return Result::Budget;
+        case resources::Status::OutOfMemory:
+            return Result::Allocation;
+        default:
+            return Result::Resource;
+    }
+}
+
 // Storage and budget failures are transient. Report Terrain only when the range or its collision needs repair.
 Result MapStreamStatus(StreamStatus status) noexcept
 {
@@ -269,10 +288,14 @@ struct TraversalReader::Cut final
             content::ResourceId id;
             resources::AssetHandle asset;
             if (id.Set(source.Cells.GetString(dependency.Id)) == false ||
-                ManagerOrNull->Resolve(id, hold.Type, asset) != resources::Status::Ok ||
-                ManagerOrNull->BeginAcquire(source.Scope, asset, hold.Request) != resources::Status::Ok)
+                ManagerOrNull->Resolve(id, hold.Type, asset) != resources::Status::Ok)
             {
                 return Result::Resource;
+            }
+            const Result acquired = MapResourceStatus(ManagerOrNull->BeginAcquire(source.Scope, asset, hold.Request));
+            if (acquired != Result::Success)
+            {
+                return acquired;
             }
         }
         return Tokens.TryResize(Holds.GetSize()) == true ? Result::Success : Result::Allocation;
@@ -285,10 +308,10 @@ struct TraversalReader::Cut final
             ResourceHold& hold = Holds[i];
             if (hold.Request.Owner != 0)
             {
-                const resources::Status status = ManagerOrNull->TakeLease(hold.Request, hold.Lease);
-                if (status != resources::Status::Ok)
+                const Result leased = MapResourceStatus(ManagerOrNull->TakeLease(hold.Request, hold.Lease));
+                if (leased != Result::Success)
                 {
-                    return status == resources::Status::Pending ? Result::Pending : Result::Resource;
+                    return leased;
                 }
                 hold.Request = {};
                 Tokens[i] = hold.Lease.Token();
@@ -533,6 +556,11 @@ Result WorldTraversal::GetNext(terrain::TerrainPageRequest& outRequest) const no
     if (mState.Get() == nullptr || mState->Candidate.Get() == nullptr)
     {
         return Result::Stale;
+    }
+    if (mState->Candidate->Stream.GetRevision() != 0)
+    {
+        // The stream already committed this cut, and only its collision pin awaits a retry.
+        return Result::Success;
     }
     const StreamStatus status = mState->Candidate->Stream.GetNext(outRequest);
     return status == StreamStatus::Pending ? Result::Pending

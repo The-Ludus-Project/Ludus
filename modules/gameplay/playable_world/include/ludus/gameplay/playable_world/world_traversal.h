@@ -19,7 +19,7 @@ enum class TraversalStatus : foundation::uint8
     Pending,    ///< Supply missing ranges or service the resource manager and poll again.
     Invalid,    ///< Invalid footprint, session, output or page.
     Stale,      ///< Superseded ticket, duplicate completion or inactive object.
-    Budget,     ///< Reduce demand or release previous readers.
+    Budget,     ///< A limit or a resource manager table is full. Reduce demand or release previous readers.
     Allocation, ///< Storage unavailable. The current generation remains usable.
     Resource,   ///< Resolve the required catalog binding or repair its adapter.
     Terrain,    ///< Repair the terrain range or collision cook.
@@ -145,8 +145,9 @@ public:
     [[nodiscard]] TraversalStatus TrySupplyFoliage(TraversalFoliageRequest request,
                                                    foundation::BorrowedView<const foundation::uint8> bytes) noexcept;
     /// Poll bound resources and publish only a fully pinned cut. Service the manager separately.
-    /// Allocation keeps the pending generation, so poll again once storage is free. On permanent failure cancel and
-    /// begin again. A held retiring generation can apply backpressure.
+    /// Every failure keeps the pending generation. After Allocation or Budget, free storage or release readers and
+    /// poll again. If the result repeats or names an input to repair, cancel and begin again. A held retiring
+    /// generation can apply backpressure.
     [[nodiscard]] TraversalStatus TryCommit(foundation::uint64 generation) noexcept;
     /// Discard only this pending generation.
     void Cancel(foundation::uint64 generation) noexcept;
