@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import unittest
@@ -129,6 +130,51 @@ class SceneDomainTests(unittest.TestCase):
                     'remove the Voxel scene query provider')
         self.reject({'receiver': ['Opaque', 'Analytic', 'Voxel']}, 'conflicting receiver coverage', 'Field',
                     'remove the Field scene query provider')
+
+    def test_collections_add_procedural_receivers_to_a_raster_primary_hit(self):
+        """A hybrid kernel resolves the raster first hit together with its collection's procedural classes."""
+        environment = ray_tests.stand_in_luslc(self.root)
+        if environment is None:
+            self.skipTest('set LUDUS_LUSLC to lower the LUSL recipes')
+        fixtures = ray_tests.ROOT / 'tests/sdk_consumer/rg2/shared_primary'
+        sources, helper = self.root / 'hybrid', self.root / 'helpers'
+        shutil.copytree(fixtures / 'main_shaders', sources / 'main_shaders')
+        ray_tests.stage_helper(helper)
+        graph_value = json.loads((fixtures / 'hybrid.lurender.json').read_text())
+        scene = next(node for node in graph_value['configurations'][0]['nodes'] if node['id'] == 'scene')
+        traced = ['Opaque', 'Analytic', 'Field']
+        scene['domains'] = {'receiver': ['Opaque', 'Masked', 'Analytic', 'Field'], 'blocker': traced, 'surface': traced}
+        manifest_value = json.loads((fixtures / 'hybrid.lushader.json.in').read_text().replace(
+            '@RG2_TEST_PROFILES@', '["metal"]'))
+        providers = manifest_value['techniques'][-1]['scene_interface'].pop('scene_query_providers')
+        manifest_value['techniques'][-1]['scene_interface']['query_collections'] = {
+            'surface': 'Closest', 'blocker': 'Visibility'}
+        manifest_value.update(version=2, operations=[
+            {'id': name, 'version': 2, 'cardinality': 'Collection', 'role': role, 'reducer': reducer,
+             'providers': list(providers)}
+            for name, role, reducer in (('Closest', 'surface', 'NearestSurface'),
+                                        ('Visibility', 'blocker', 'AnyBlocker'))])
+        manifest = sources / 'main.lushader.json'
+
+        def prepare():
+            (sources / 'main.lurender.json').write_text(json.dumps(graph_value))
+            manifest.write_text(json.dumps(manifest_value))
+            with patch.dict(os.environ, environment):
+                return build.prepare_sources(manifest, helper)[7][0]
+
+        plan = prepare()
+        self.assertEqual(['Opaque', 'Masked', 'Analytic', 'Field'], plan['scene_domains']['domains']['receiver'])
+        services = [operation['scene_service'] for operation in plan['passes'] if 'scene_service' in operation]
+        self.assertEqual([['Opaque'], ['Masked']], [service['receiver']['classes'] for service in services[:2]])
+        # No field of the manifest says whether the kernel merges them, so the runtime reports them unknown.
+        self.assertEqual({'classes': [], 'quality': 'Unproved'}, services[-1]['receiver'])
+
+        # The collection must still hold every procedural class that the Scene sends to the camera.
+        for operation in manifest_value['operations']:
+            operation['providers'] = ['TriangleBvh', 'Analytic']
+        scene['domains']['blocker'] = scene['domains']['surface'] = ['Opaque', 'Analytic']
+        with self.assertRaisesRegex(ToolingError, 'missing receiver coverage for Field'):
+            prepare()
 
     def test_diffraction_from_fields_is_rejected_without_losing_their_other_roles(self):
         self.create('mixed-geometry', profiles=('metal',))
