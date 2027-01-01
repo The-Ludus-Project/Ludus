@@ -1,6 +1,7 @@
 #include "two_room_fixture.h"
 
 #include "../shaders/probe_volume_layout.h"
+#include "compute_buffer_probe.h"
 #include "renderer_composite.h"
 #include "renderer_flat.h"
 #include "renderer_lit.h"
@@ -14,8 +15,6 @@
 #include <ludus/content/scene_format/material.h>
 #include <ludus/foundation/math/scalar.hpp>
 #include <ludus/foundation/threading/jobs.hpp>
-#include <ludus/foundation/threading/thread.hpp>
-#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/renderer/reference.hpp>
 #include <ludus/graphics/renderer/static_lighting.hpp>
 #include <ludus/runtime/resources/scene.h>
@@ -33,7 +32,6 @@ using Status = rhi::RasterStatus;
 
 constexpr usize QUAD_CORNERS = 4;
 constexpr usize AXIS_COUNT = 3;
-constexpr uint64 TIMEOUT_NANOSECONDS = LUDUS_RENDERER_TEST_COLD_GPU_TIMEOUT_SECONDS * time::NANOSECONDS_PER_SECOND;
 constexpr uint64 LIGHT_SOURCE_ID = 1;
 constexpr uint64 ROOM_SOURCE_ID = 2;
 constexpr math::Vector3 LIGHT_POSITION_WORLD{-2.4F, 1.9F, -1.1F};
@@ -104,11 +102,9 @@ void AddBox(math::Vector3 lowerWorld, math::Vector3 upperWorld, bool isRoom, Two
 template <typename Handle>
 void WaitUntilReady(rr::Renderer& inoutRenderer, Handle handle, Status status)
 {
-    const uint64 startedTicks = time::NowTicks();
-    while (status == Status::Pending && time::NowTicks() - startedTicks < TIMEOUT_NANOSECONDS)
+    if (status == Status::Pending)
     {
-        threading::SleepFor(time::Milliseconds(1));
-        status = inoutRenderer.GetStatus(handle);
+        status = WaitForGpu([&] { return inoutRenderer.GetStatus(handle); }, Status::Pending);
     }
     REQUIRE(status == Status::Ready);
 }
@@ -181,15 +177,10 @@ void TraceReference(rr::Renderer& inoutRenderer,
 {
     rr::Snapshot snapshot = CreateRoomSnapshot(inoutRenderer, program, geometry);
     rr::ReferenceCapture capture;
-    Status status = inoutRenderer.BeginReferenceCapture(snapshot, description, capture);
+    const Status status = inoutRenderer.BeginReferenceCapture(snapshot, description, capture);
     REQUIRE((status == Status::Ready || status == Status::Pending));
-    status = Status::Pending;
-    const uint64 startedTicks = time::NowTicks();
-    while (status == Status::Pending && time::NowTicks() - startedTicks < TIMEOUT_NANOSECONDS)
-    {
-        status = inoutRenderer.AdvanceReferenceCapture(capture, surface);
-    }
-    REQUIRE(status == Status::Ready);
+    REQUIRE(WaitForGpu([&] { return inoutRenderer.AdvanceReferenceCapture(capture, surface); }, Status::Pending) ==
+            Status::Ready);
     rr::ReferenceCaptureInfo info;
     REQUIRE(inoutRenderer.GetReferenceCaptureInfo(capture, info) == Status::Ready);
     REQUIRE(info.InvalidContributions == 0);

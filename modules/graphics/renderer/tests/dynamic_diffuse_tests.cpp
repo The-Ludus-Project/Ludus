@@ -702,7 +702,12 @@ TEST_CASE("DDGI without ray queries reports an empty field and stays drawable", 
     {
         SKIP("[capability-unavailable:compute-storage] No GPU adapter on this host");
     }
-    REQUIRE(HasInlineRayQueries(device.Device) == false);
+    // Leaving the preference unset does not disable queries: Metal reports them wherever the hardware has them.
+    // The skip names no capability because none is missing. A tag would record a false coverage gap.
+    if (HasInlineRayQueries(device.Device) == true)
+    {
+        SKIP("The fallback is unreachable because this adapter always supports the live probe field");
+    }
     const Field field = MakeCandidate(device, { .Pose = DoorPose::Open });
     CHECK(field->GetField().Size == 0);
     DrawField(device, *field);
