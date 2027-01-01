@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QLatin1String>
+#include <QMap>
 #include <QString>
 
 namespace ludus::editor
@@ -20,6 +21,9 @@ inline constexpr QLatin1String PROJECT_RENDER_GRAPH_DIRECTORY("graphs/Main");
 /// Existing project execution root: Main first, then other named packages in name order.
 /// Returns empty when none exists; does not load, repair or write sources.
 [[nodiscard]] QString ResolveProjectRenderGraph(const QString& projectRoot);
+
+/// Map each direct project graph folder to its last built runtime. Omit linked and incomplete packages.
+[[nodiscard]] QMap<QString, QString> ListBuiltGraphPackages(const QString& projectRoot);
 
 /// Name a project graph by its package folder. Keep the parent for packages outside graphs/.
 [[nodiscard]] QString GetProjectGraphLabel(const QString& projectGraphPath);

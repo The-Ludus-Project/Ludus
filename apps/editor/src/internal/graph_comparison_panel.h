@@ -7,6 +7,7 @@
 #include "internal/rendering_experiment.h"
 #include "internal/rendering_experiment_run.h"
 
+#include <QMap>
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
@@ -134,7 +135,10 @@ private:
 
     QPointer<RenderPreview> mPreview;
     QString mWorldPath;
+    QString mFolderPrefix;
     QVector<RenderGraphCaptureTarget> mTargets;
+    /// Chooser index to local runtime path. Experiment recipes only address one generation.
+    QMap<foundation::int32, QString> mBuiltPackages;
     QVector<CandidateControls> mCandidates;
     QVector<ExperimentCameraPose> mPoses;
     foundation::UniquePtr<QTemporaryDir> mResultsDirectory;

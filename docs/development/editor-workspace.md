@@ -6866,7 +6866,12 @@ for every additional output. Use the viewport output, saved root configurations
 and their colour exports, or saved library configuration outputs. Build and preview
 the saved graph first so its published generation contains those variants.
 The viewport row uses its current output and renderer choice at the start of
-the run. **Automatic** chooses the capture mode for the viewport output.
+the run. **Automatic** chooses a display frame for raster outputs, including
+added rows, and accumulation for ray outputs that support it.
+
+To measure two builds in one run, see
+[Compare an edited graph with the original](#compare-an-edited-graph-with-the-original).
+
 Open **Graph settings** to choose **Display frame** for a raster output that
 supports it or **Accumulate** for a ray output. **Accumulate** records the
 linear mean and exact counts. Set graph defaults and use a row override where
@@ -7042,32 +7047,29 @@ re-tracing the scene or changing random samples.
 
 #### Compare an edited graph with the original
 
-**Add graph output** lists outputs of the open graph only
-([#4767](https://github.com/The-Ludus-Project/Ludus/issues/4767)). To measure two
-separate graphs, such as `graphs/Main` and an edited `graphs/MyLighting`, capture
-each one against the same reference:
+1. Keep each graph in its own project folder, for example `graphs/Main` and
+   `graphs/MyLighting`. Open the World and set the camera. In a
+   [bound project](render-graph-authoring.md#choose-a-bound-viewport-graph),
+   select the graph and configuration in the viewport too. Save and choose
+   **Build & Preview** for each graph. Check **Showing** and
+   [the lighting caption](render-graph-authoring.md#lighting-views).
+2. In **Reference… → Compare with…**, select **Main/main.lurender.json#Last build**
+   in the first row. Choose **Add graph output** and select
+   **MyLighting/main.lurender.json#Last build** in the second. Each row uses
+   the last built package on disk, including any drafts in that build.
+   Rebuild after edits. Remove these rows to use an experiment recipe.
+3. Keep **RT1 reference** as the baseline. Keep exposure and tone mapping
+   fixed. **Capture** freezes one World, camera and extent for both images.
+   Check both rows are complete and use the same measurement space. Lower
+   RMSE means closer agreement across the whole image. Inspect **Difference**
+   on the shadowed walls to see where the lighting changed.
+4. **Save…** the results and [reopen the comparison](#reopen-a-saved-graph-comparison)
+   to check the folder names, images and numbers. If the values are close,
+   repeat the capture to check how much they vary.
 
-1. Open the World and set the camera. In Project Explorer, open the first
-   graph's `main` graph. In a [bound project](render-graph-authoring.md#choose-a-bound-viewport-graph),
-   select that graph and configuration in the World viewport too. Choose
-   **Build & Preview**. Check that **Showing** names the intended graph and
-   check [the lighting caption](render-graph-authoring.md#lighting-views)
-   before measuring a shader edit.
-2. In the viewport toolbar, choose **Reference… → Compare with…**. Keep **RT1
-   reference** as the baseline and **Viewport output** as the only output.
-   Choose **Capture**, then **Save…**. Give the capture a name that identifies
-   its graph, such as `Main`.
-3. Repeat for the edited graph, using a different capture name. Keep the
-   World, camera, capture settings, exposure, tone mapping and viewport size
-   fixed. Opening or closing **Error List** can change the framing.
-4. [Reopen both reports](#reopen-a-saved-graph-comparison). Check that the
-   reference images have the same framing, the dimensions and measurement
-   space match, and both captures are complete. If needed, check
-   `raster.package` in each report to confirm which graph ran. Compare the
-   RMSE values. Lower means closer to the reference across the whole image.
-   Inspect **Difference** to see where the lighting changed.
-
-If the values are close, repeat a capture to check how much they vary.
+For ray accumulation, **Last build** uses the selected package’s saved
+generation and configuration to build its capture profile. If the build
+files are missing or out of date, rebuild that graph and reopen the comparison.
 
 #### Reopen a saved graph comparison
 

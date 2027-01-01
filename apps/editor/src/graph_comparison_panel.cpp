@@ -2,6 +2,7 @@
 
 #include "design_tokens.h"
 #include "internal/captured_image_view.h"
+#include "internal/render_graph_defaults.h"
 #include "internal/render_graph_document.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
@@ -476,7 +477,7 @@ GraphComparisonPanel::GraphComparisonPanel(QWidget& inoutParent)
     connect(mAdd, &QPushButton::clicked, this, [this]() {
         for (int32 index = 0; index <= mTargets.size(); ++index)
         {
-            bool isUsed = false;
+            bool isUsed = IsExperimentMode() == true && mBuiltPackages.contains(index) == true;
             for (const CandidateControls& candidate : mCandidates)
             {
                 isUsed = isUsed == true || candidate.Target->currentIndex() == index;
@@ -603,6 +604,10 @@ void GraphComparisonPanel::Expand(RendererWorkspace& inoutWorkspace,
     {
         return;
     }
+    const QString root = inoutWorkspace.GetDocument().GetPackageRoot();
+    mFolderPrefix = root.isEmpty() == true || root.startsWith(QLatin1Char(':')) == true
+                        ? QString{}
+                        : QFileInfo(root).fileName() + QLatin1Char('/');
     mTargets = GetComparisonTargets(inoutWorkspace);
     int32 targetIndex = 0;
     if (initialTargetOrNull != nullptr)
@@ -614,6 +619,14 @@ void GraphComparisonPanel::Expand(RendererWorkspace& inoutWorkspace,
             mTargets.append(*initialTargetOrNull);
         }
         targetIndex = static_cast<int32>(index + 1);
+    }
+    mBuiltPackages.clear();
+    const QMap<QString, QString> packages = inoutWorkspace.GetBuiltGraphPackages();
+    for (QMap<QString, QString>::const_iterator package = packages.cbegin(); package != packages.cend(); ++package)
+    {
+        mTargets.append(
+            {package.key() + QLatin1Char('/') + DEFAULT_RENDER_GRAPH_ROOT, QStringLiteral("Last build"), {}, true});
+        mBuiltPackages.insert(static_cast<int32>(mTargets.size()), package.value());
     }
     addCandidate(targetIndex);
 }
@@ -977,7 +990,8 @@ void GraphComparisonPanel::addCandidate(int32 targetIndex)
     target->addItem(QStringLiteral("Viewport output"));
     for (const RenderGraphCaptureTarget& output : mTargets)
     {
-        target->addItem(output.GetLabel());
+        const QString prefix = mBuiltPackages.contains(target->count()) == true ? QString{} : mFolderPrefix;
+        target->addItem(prefix + output.GetLabel());
     }
     target->setCurrentIndex(targetIndex);
     actions->addWidget(target, 1);
@@ -1235,6 +1249,25 @@ void GraphComparisonPanel::updateConfiguration()
             mBaselineRowOrNull = nullptr;
         }
     }
+    bool hasBuiltPackage = false;
+    for (const CandidateControls& row : mCandidates)
+    {
+        hasBuiltPackage = hasBuiltPackage == true || mBuiltPackages.contains(row.Target->currentIndex()) == true;
+        QStandardItemModel* modelOrNull = qobject_cast<QStandardItemModel*>(row.Target->model());
+        if (modelOrNull != nullptr)
+        {
+            for (QMap<int32, QString>::const_iterator package = mBuiltPackages.cbegin();
+                 package != mBuiltPackages.cend();
+                 ++package)
+            {
+                modelOrNull->item(package.key())->setEnabled(IsExperimentMode() == false);
+            }
+        }
+    }
+    mExperimentToggle->setEnabled(hasBuiltPackage == false);
+    mExperimentToggle->setToolTip(
+        hasBuiltPackage == true ? QStringLiteral("Remove Last build rows to use a single-graph experiment recipe.")
+                                : QString{});
     setVisible(isConfigured);
     updateBaselineChoices();
     QString caption;
@@ -1310,6 +1343,12 @@ QVector<GraphComparisonCandidate> GraphComparisonPanel::readCandidates(const Ren
         if (candidate.HasSavedTarget == true)
         {
             candidate.Target = mTargets.at(index - 1);
+            candidate.BuiltPackage = mBuiltPackages.value(index);
+            if (candidate.BuiltPackage.isEmpty() == true)
+            {
+                candidate.LabelPrefix = mFolderPrefix;
+            }
+            candidate.IsAutomatic = mode == AUTOMATIC_MODE_INDEX;
         }
         candidate.IsDisplayFrame =
             mode == DISPLAY_FRAME_INDEX || (mode == AUTOMATIC_MODE_INDEX && index == 0 && graphOrNull != nullptr &&

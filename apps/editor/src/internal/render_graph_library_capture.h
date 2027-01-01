@@ -27,6 +27,8 @@ struct RenderGraphCaptureTarget final
     QString Output;
     /// Root configuration uses its existing exported output. Empty Output selects the first colour export.
     bool IsRootConfiguration = false;
+    /// Project graph folder for a Last build request. Empty uses the viewport's generation tree.
+    QString BuiltFolder{};
 
     [[nodiscard]] bool operator==(const RenderGraphCaptureTarget& other) const = default;
     /// "Library#Configuration.output", as the capture window lists and reports it.

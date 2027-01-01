@@ -536,6 +536,8 @@ public:
     /// Canonical `<project>/out/render-graph/<package>/<graph>.lurgrt` path that Build and
     /// Cook Runtime write. Empty when nothing is open or the package lies outside the project.
     [[nodiscard]] QString GetRuntimePackagePath() const;
+    /// Project graph folders and their last local Build & Preview packages, excluding linked files.
+    [[nodiscard]] QMap<QString, QString> GetBuiltGraphPackages() const;
     /// Generation Preview Runtime loads: the editor's prebuilt engine default while the
     /// unedited default is shown (when this build has one), otherwise GetRuntimePackagePath().
     [[nodiscard]] QString GetPreviewPackagePath() const;

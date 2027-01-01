@@ -3713,7 +3713,29 @@ void RendererWorkspace::startLibraryCaptureBuild(const QByteArray& generationIde
 {
 #if defined(LUDUS_EDITOR_NATIVE_PREVIEW)
     const QString hexIdentity = QString::fromLatin1(generationIdentity.toHex());
-    const QString build = captureBuildDirectory();
+    QString build;
+    if (target.BuiltFolder.isEmpty() == true)
+    {
+        build = captureBuildDirectory();
+    }
+    else
+    {
+        // Only use the canonical package discovered inside this project. Never use the bound viewport here.
+        const QString runtime = GetBuiltGraphPackages().value(target.BuiltFolder);
+        build = QFileInfo(runtime).absoluteDir().filePath(QStringLiteral("build"));
+        const QString saved = QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
+        if (runtime.isEmpty() == true || target.IsRootConfiguration == false ||
+            QFileInfo(saved).canonicalFilePath() != saved || QFileInfo(saved).isDir() == false)
+        {
+            mLibraryCaptureOrNull->RejectBuild(
+                generationIdentity,
+                target,
+                QStringLiteral(
+                    "The saved generation for %1 is missing. Build & Preview it again, then reopen Compare with…")
+                    .arg(target.BuiltFolder));
+            return;
+        }
+    }
     const QString generation =
         build.isEmpty() == true ? QString{} : QDir(build).filePath(QStringLiteral("generations/") + hexIdentity);
     // A library capture is compiled from the drawing generation's own saved sources, never newer edits.
@@ -3735,7 +3757,8 @@ void RendererWorkspace::startLibraryCaptureBuild(const QByteArray& generationIde
     const QString name = hexIdentity + QLatin1Char('-') + QString::fromLatin1(key);
     const QString destination = QDir(captures).filePath(name + QStringLiteral(".lurgrt"));
     const QString profile = QDir(captures).filePath(name + QStringLiteral(".lurgcp"));
-    if (QFileInfo(destination).isFile() == true)
+    // A runtime alone cannot tell us whether a Last build profile was removed. Recheck the saved budget.
+    if (target.BuiltFolder.isEmpty() == true && QFileInfo(destination).isFile() == true)
     {
         mLibraryCaptureOrNull->AcceptBuild(generationIdentity,
                                            target,
@@ -6978,6 +7001,11 @@ QString RendererWorkspace::GetRuntimePackagePath() const
     QString name = mDocument.GetRootGraph();
     name.chop(static_cast<qsizetype>(QStringLiteral(".lurender.json").size()));
     return QDir::cleanPath(QDir(build).filePath(QStringLiteral("../") + name + QStringLiteral(".lurgrt")));
+}
+
+QMap<QString, QString> RendererWorkspace::GetBuiltGraphPackages() const
+{
+    return ListBuiltGraphPackages(mProjectRoot);
 }
 
 QString RendererWorkspace::GetPreviewPackagePath() const
