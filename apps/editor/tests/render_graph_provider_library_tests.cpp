@@ -678,6 +678,41 @@ TEST_CASE("The library refuses edits to a list the draft has outgrown", "[editor
     workspace.SetProviderLibraryWindow(nullptr);
 }
 
+TEST_CASE("An unmatched provider search explains itself beside the library summary",
+          "[editor][render-graph][provider-library][empty-search]")
+{
+    Fixture fixture;
+    RendererWorkspace& workspace = fixture.Workspace;
+    RenderGraphProviderLibraryWindow library;
+    workspace.SetProviderLibraryWindow(&library);
+    library.show();
+    WaitForInventory(library);
+    QLineEdit& filter = Find<QLineEdit>(library, QStringLiteral("renderGraphProviderFilter"));
+    const QLabel& summary = Find<QLabel>(library, QStringLiteral("renderGraphProviderSummary"));
+    const QLabel& noMatches = Find<QLabel>(library, QStringLiteral("renderGraphProviderNoMatches"));
+    const QString summaryText = summary.text();
+    const bool isSummaryVisible = summary.isVisible();
+    CHECK(noMatches.isVisible() == false);
+
+    filter.setText(QStringLiteral(" <b>absent</b> "));
+    CHECK(library.SelectProvider(TRIANGLE_LOOP) == false);
+    CHECK(noMatches.isVisible() == true);
+    CHECK(noMatches.textFormat() == Qt::PlainText);
+    CHECK(noMatches.text() ==
+          QStringLiteral("No providers match “<b>absent</b>”. Clear the search to show every provider."));
+    CHECK(summary.text() == summaryText);
+    CHECK(summary.isVisible() == isSummaryVisible);
+
+    filter.setText(TRIANGLE_LOOP);
+    CHECK(library.SelectProvider(TRIANGLE_LOOP) == true);
+    CHECK(noMatches.isVisible() == false);
+    filter.setText(QStringLiteral("absent"));
+    CHECK(noMatches.isVisible() == true);
+    filter.clear();
+    CHECK(noMatches.isVisible() == false);
+    workspace.SetProviderLibraryWindow(nullptr);
+}
+
 TEST_CASE("Sampling choices repair a nested call from canvas and modal Details with Properties hidden",
           "[editor][render-graph][provider-library][operation-library]")
 {

@@ -2,6 +2,7 @@
 
 #include "internal/code_editor.h"
 #include "internal/code_language_registry.h"
+#include "internal/empty_search_notice.h"
 #include "internal/mouse_history_buttons.h"
 
 #include <QAction>
@@ -42,12 +43,15 @@ int32 ClampOffset(const QString& text, int32 offset)
 
 CodeNavigation::CodeNavigation(CodeEditor& inoutEditor)
     : QObject(&inoutEditor), mEditor(inoutEditor), mPopup(new QFrame(&inoutEditor, Qt::Popup)),
-      mFilter(new QLineEdit(mPopup)), mResults(new QListWidget(mPopup)), mMessage(new QLabel(mPopup))
+      mFilter(new QLineEdit(mPopup)),
+      mNoMatches(new EmptySearchNotice(QStringLiteral("results"), QStringLiteral("result"), mPopup)),
+      mResults(new QListWidget(mPopup)), mMessage(new QLabel(mPopup))
 {
     mPopup->setObjectName(QStringLiteral("codeNavigationPicker"));
     mFilter->setObjectName(QStringLiteral("codeNavigationFilter"));
     mFilter->setPlaceholderText(QStringLiteral("Type to filter; Enter to jump; Escape to cancel"));
     mFilter->setAccessibleName(QStringLiteral("Filter source navigation results"));
+    mNoMatches->setObjectName(QStringLiteral("codeNavigationNoMatches"));
     mResults->setObjectName(QStringLiteral("codeNavigationResults"));
     mResults->setAccessibleName(QStringLiteral("Source navigation results"));
     mMessage->setObjectName(QStringLiteral("codeNavigationMessage"));
@@ -55,6 +59,7 @@ CodeNavigation::CodeNavigation(CodeEditor& inoutEditor)
     mMessage->setWordWrap(true);
     QVBoxLayout* layout = new QVBoxLayout(mPopup);
     layout->addWidget(mFilter);
+    layout->addWidget(mNoMatches);
     layout->addWidget(mResults, 1);
     layout->addWidget(mMessage);
     mPopup->installEventFilter(this);
@@ -475,7 +480,8 @@ void CodeNavigation::showPicker()
 void CodeNavigation::filterResults()
 {
     mResults->clear();
-    const QStringList words = mFilter->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const QString search = mFilter->text().simplified();
+    const QStringList words = search.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     for (qsizetype index = 0; index < mTargets.size(); ++index)
     {
         const QString& label = mTargets.at(index).Label;
@@ -495,6 +501,8 @@ void CodeNavigation::filterResults()
     {
         mResults->setCurrentRow(0);
     }
+    // Without targets there is nothing to search, and the message below the list says why.
+    mNoMatches->SetResult(search, mTargets.isEmpty() == true || mResults->count() > 0);
 }
 
 void CodeNavigation::acceptResult()

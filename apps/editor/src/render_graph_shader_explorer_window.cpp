@@ -1,6 +1,7 @@
 #include "internal/render_graph_shader_explorer_window.h"
 
 #include "design_tokens.h"
+#include "internal/empty_search_notice.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -65,8 +66,9 @@ void SetMarks(QTreeWidgetItem& inoutItem, foundation::uint8 marks, const QString
 } // namespace
 
 RenderGraphShaderExplorerWindow::RenderGraphShaderExplorerWindow(QWidget* parentOrNull)
-    : QWidget(parentOrNull), mFilter(new QLineEdit(this)), mSummary(new QLabel(this)), mStatus(new QLabel(this)),
-      mOpen(new QPushButton(QStringLiteral("Open"), this)),
+    : QWidget(parentOrNull), mFilter(new QLineEdit(this)), mSummary(new QLabel(this)),
+      mNoMatches(new EmptySearchNotice(QStringLiteral("passes, stages or sources"), QStringLiteral("row"), this)),
+      mStatus(new QLabel(this)), mOpen(new QPushButton(QStringLiteral("Open"), this)),
       mShowNode(new QPushButton(QStringLiteral("Show Node"), this)),
       mCopyProgram(new QPushButton(QStringLiteral("Copy Program ID"), this)), mTree(new QTreeWidget(this))
 {
@@ -86,6 +88,8 @@ RenderGraphShaderExplorerWindow::RenderGraphShaderExplorerWindow(QWidget* parent
     mSummary->setWordWrap(true);
     mSummary->setTextFormat(Qt::PlainText);
     layout->addWidget(mSummary);
+    mNoMatches->setObjectName(QStringLiteral("renderGraphShaderExplorerNoMatches"));
+    layout->addWidget(mNoMatches);
     mTree->setObjectName(QStringLiteral("renderGraphShaderExplorerTree"));
     mTree->setColumnCount(COLUMN_COUNT);
     mTree->setHeaderLabels(
@@ -159,6 +163,7 @@ void RenderGraphShaderExplorerWindow::populate()
     if (mExplorer.Message.isEmpty() == false)
     {
         mSummary->setText(mExplorer.Message);
+        SetFilter(mFilter->text());
         updateActions();
         return;
     }
@@ -267,6 +272,8 @@ void RenderGraphShaderExplorerWindow::SetFilter(const QString& filter)
         const QSignalBlocker blocker(mFilter);
         mFilter->setText(filter);
     }
+    const QString search = filter.trimmed();
+    bool hasMatch = false;
     // Children before parents: a parent stays when any descendant matches.
     QList<QTreeWidgetItem*> items;
     for (QTreeWidgetItemIterator item(mTree); *item != nullptr; ++item)
@@ -276,21 +283,24 @@ void RenderGraphShaderExplorerWindow::SetFilter(const QString& filter)
     for (qsizetype index = items.size() - 1; index >= 0; --index)
     {
         QTreeWidgetItem* item = items.at(index);
-        bool isShown = filter.isEmpty() == true;
+        bool isShown = search.isEmpty() == true;
         for (foundation::int32 column = 0; column < COLUMN_COUNT && isShown == false; ++column)
         {
-            isShown = item->text(column).contains(filter, Qt::CaseInsensitive);
+            isShown = item->text(column).contains(search, Qt::CaseInsensitive);
         }
         for (foundation::int32 child = 0; child < item->childCount() && isShown == false; ++child)
         {
             isShown = item->child(child)->isHidden() == false;
         }
         item->setHidden(isShown == false);
-        if (filter.isEmpty() == false && isShown == true && item->childCount() > 0)
+        hasMatch = hasMatch == true || isShown == true;
+        if (search.isEmpty() == false && isShown == true && item->childCount() > 0)
         {
             item->setExpanded(true);
         }
     }
+    // Without a package there is nothing to search, and the summary says why.
+    mNoMatches->SetResult(search, items.isEmpty() == true || hasMatch == true);
 }
 
 const RenderGraphShaderExplorerStage* RenderGraphShaderExplorerWindow::currentStageOrNull() const

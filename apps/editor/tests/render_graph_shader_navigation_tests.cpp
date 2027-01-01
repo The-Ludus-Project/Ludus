@@ -211,6 +211,16 @@ void SetCaret(CodeDocumentTab& inoutTab, int32 line, int32 column)
     editor.setTextCursor(cursor);
 }
 
+int32 CountShownRows(QTreeWidget& inoutTree)
+{
+    int32 count = 0;
+    for (QTreeWidgetItemIterator item(&inoutTree); *item != nullptr; ++item)
+    {
+        count += (*item)->isHidden() == false ? 1 : 0;
+    }
+    return count;
+}
+
 struct Fixture final
 {
     QTemporaryDir Project;
@@ -654,6 +664,47 @@ TEST_CASE("RW2 Shader Explorer opens stages and sources with the canvas hidden",
     }
     CHECK(hasVisibleStage == true);
     workspace.SetShaderExplorerWindow(nullptr);
+}
+
+TEST_CASE("An unmatched Shader Explorer search explains itself beside the package summary",
+          "[editor][render-graph][rw2][empty-search]")
+{
+    RenderGraphShaderExplorerWindow explorer;
+    explorer.show();
+    QLineEdit* filterOrNull = explorer.findChild<QLineEdit*>(QStringLiteral("renderGraphShaderExplorerFilter"));
+    const QLabel* summaryOrNull = explorer.findChild<QLabel*>(QStringLiteral("renderGraphShaderExplorerSummary"));
+    const QLabel* noMatchesOrNull = explorer.findChild<QLabel*>(QStringLiteral("renderGraphShaderExplorerNoMatches"));
+    REQUIRE(filterOrNull != nullptr);
+    REQUIRE(summaryOrNull != nullptr);
+    REQUIRE(noMatchesOrNull != nullptr);
+    // Without a package there is nothing to search: the summary already explains the empty tree.
+    explorer.Refresh();
+    filterOrNull->setText(QStringLiteral("absent"));
+    CHECK(noMatchesOrNull->isVisible() == false);
+    CHECK(summaryOrNull->text().contains(QStringLiteral("Open a render graph")) == true);
+
+    Fixture fixture;
+    fixture.Workspace.SetShaderExplorerWindow(&explorer);
+    REQUIRE(explorer.GetExplorer().Stages.isEmpty() == false);
+    const QString summary = summaryOrNull->text();
+    // The filter outlives a rebuild, and so does its explanation.
+    CHECK(noMatchesOrNull->isVisible() == true);
+    filterOrNull->setText(QStringLiteral("<b>absent</b>"));
+    CHECK(CountShownRows(explorer.GetTree()) == 0);
+    CHECK(noMatchesOrNull->isVisible() == true);
+    CHECK(noMatchesOrNull->textFormat() == Qt::PlainText);
+    CHECK(noMatchesOrNull->text() == QStringLiteral("No passes, stages or sources match “<b>absent</b>”. Clear the "
+                                                    "search to show every row."));
+    CHECK(summaryOrNull->isVisible() == true);
+    CHECK(summaryOrNull->text() == summary);
+    filterOrNull->setText(QStringLiteral("ShadeClosest"));
+    CHECK(CountShownRows(explorer.GetTree()) > 0);
+    CHECK(noMatchesOrNull->isVisible() == false);
+    filterOrNull->setText(QStringLiteral("absent"));
+    CHECK(noMatchesOrNull->isVisible() == true);
+    filterOrNull->clear();
+    CHECK(noMatchesOrNull->isVisible() == false);
+    fixture.Workspace.SetShaderExplorerWindow(nullptr);
 }
 
 TEST_CASE("RW2 shader visits are bounded and skip unchanged locations", "[editor][render-graph][rw2]")

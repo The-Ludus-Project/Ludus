@@ -23,6 +23,7 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class CodeEditor;
+class EmptySearchNotice;
 
 /// Semantic navigation intents; interpreted by the current language provider.
 enum class CodeNavigationKind : foundation::uint8
@@ -197,6 +198,7 @@ private:
     QPointer<CodeNavigation> mHistoryOwner;
     QFrame* mPopup;
     QLineEdit* mFilter;
+    EmptySearchNotice* mNoMatches;
     QListWidget* mResults;
     QLabel* mMessage;
     QList<QAction*> mActions;

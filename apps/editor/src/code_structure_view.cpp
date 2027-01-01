@@ -6,6 +6,7 @@
 #include "internal/code_navigation.h"
 #include "internal/code_text.h"
 #include "internal/code_whitespace_map.h"
+#include "internal/empty_search_notice.h"
 
 #include <ludus/foundation/base/core.h>
 
@@ -973,7 +974,10 @@ void CodeStructureView::showOutline()
     filter->setAccessibleName(tr("Filter symbols"));
     QListWidget* symbols = new QListWidget(dialog);
     symbols->setAccessibleName(tr("Document symbols"));
+    EmptySearchNotice* noMatches = new EmptySearchNotice(tr("symbols"), tr("symbol"), dialog);
+    noMatches->setObjectName(QStringLiteral("codeOutlineNoMatches"));
     layout->addWidget(filter);
+    layout->addWidget(noMatches);
     layout->addWidget(symbols);
     const qsizetype count = qMin(resultOrNull->Outline.size(), static_cast<qsizetype>(MAXIMUM_OUTLINE_ROWS));
     for (qsizetype row = 0; row < count; ++row)
@@ -990,12 +994,13 @@ void CodeStructureView::showOutline()
             item->setData(Qt::UserRole, mEditor->document()->findBlockByNumber(fold.FirstLine).position());
         }
     }
-    connect(filter, &QLineEdit::textChanged, dialog, [symbols](const QString& text) {
+    connect(filter, &QLineEdit::textChanged, dialog, [symbols, noMatches](const QString& text) {
+        const QString search = text.trimmed();
         QListWidgetItem* firstOrNull = nullptr;
         for (int32 row = 0; row < symbols->count(); ++row)
         {
             QListWidgetItem* item = symbols->item(row);
-            const bool isMatch = item->text().contains(text, Qt::CaseInsensitive);
+            const bool isMatch = item->text().contains(search, Qt::CaseInsensitive);
             item->setHidden(isMatch == false);
             if (isMatch == true && firstOrNull == nullptr)
             {
@@ -1003,8 +1008,15 @@ void CodeStructureView::showOutline()
             }
         }
         symbols->setCurrentItem(firstOrNull);
+        noMatches->SetResult(search, firstOrNull != nullptr);
     });
-    connect(filter, &QLineEdit::returnPressed, dialog, &QDialog::accept);
+    connect(filter, &QLineEdit::returnPressed, dialog, [dialog, symbols]() {
+        // An unmatched search has nowhere to go: keep the dialog open so the search can be corrected.
+        if (symbols->currentItem() != nullptr)
+        {
+            dialog->accept();
+        }
+    });
     connect(symbols, &QListWidget::itemActivated, dialog, &QDialog::accept);
     symbols->setCurrentRow(0);
     filter->setFocus();

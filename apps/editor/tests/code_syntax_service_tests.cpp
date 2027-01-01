@@ -12,6 +12,7 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QFontMetrics>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPalette>
 #include <QRandomGenerator>
@@ -579,6 +580,45 @@ TEST_CASE("outline and sticky navigation jump to the current declaration", "[edi
     filterOrNull->setText(QStringLiteral("Second"));
     QTest::keyClick(filterOrNull, Qt::Key_Return);
     CHECK(editor.textCursor().blockNumber() == editor.blockCount() - 2);
+}
+
+TEST_CASE("an unmatched outline search explains itself and Return keeps the outline open",
+          "[editor][code-editor][syntax][empty-search]")
+{
+    CodeEditor editor;
+    editor.SetLanguage(CodeLanguage::Cpp);
+    editor.setPlainText(QStringLiteral("int First() {}\nint Second() {}\nint last;\n"));
+    editor.show();
+    static_cast<void>(WaitForResult(editor));
+    editor.GoToLine(3);
+    const QTextCursor before = editor.textCursor();
+    TriggerCommand(editor, QStringLiteral("Outline"));
+    QDialog* outlineOrNull = editor.findChild<QDialog*>();
+    REQUIRE(outlineOrNull != nullptr);
+    QLineEdit* filterOrNull = outlineOrNull->findChild<QLineEdit*>();
+    const QLabel* noMatchesOrNull = outlineOrNull->findChild<QLabel*>(QStringLiteral("codeOutlineNoMatches"));
+    REQUIRE(filterOrNull != nullptr);
+    REQUIRE(noMatchesOrNull != nullptr);
+    CHECK(noMatchesOrNull->isVisible() == false);
+
+    QTest::keyClicks(filterOrNull, QStringLiteral("<i>Third"));
+    CHECK(noMatchesOrNull->isVisible() == true);
+    CHECK(noMatchesOrNull->textFormat() == Qt::PlainText);
+    CHECK(noMatchesOrNull->text() ==
+          QStringLiteral("No symbols match “<i>Third”. Clear the search to show every symbol."));
+    QTest::keyClick(filterOrNull, Qt::Key_Return);
+    CHECK(outlineOrNull->isVisible() == true);
+    CHECK(outlineOrNull->focusWidget() == filterOrNull);
+    CHECK(editor.textCursor() == before);
+
+    filterOrNull->clear();
+    CHECK(noMatchesOrNull->isVisible() == false);
+    filterOrNull->setText(QStringLiteral("absent"));
+    CHECK(noMatchesOrNull->isVisible() == true);
+    filterOrNull->setText(QStringLiteral(" Second "));
+    CHECK(noMatchesOrNull->isVisible() == false);
+    QTest::keyClick(filterOrNull, Qt::Key_Return);
+    CHECK(editor.textCursor().blockNumber() == 1);
 }
 
 TEST_CASE("the scope header shows a pinned scope once and still shows a different pinned scope",
