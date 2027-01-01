@@ -638,6 +638,10 @@ void MainWindow::BuildMenus()
     projectMenu->addAction(mProjectSettingsAction);
     QMenu* components = projectMenu->addMenu(QStringLiteral("Components"));
     components->addAction(QStringLiteral("New Tag Component…"), this, [this]() { World_->ShowNewProjectTag(); });
+    QAction* projectTags =
+        components->addAction(QStringLiteral("Project Tags…"), this, [this]() { World_->ShowProjectTags(); });
+    projectTags->setObjectName(QStringLiteral("projectTagsAction"));
+    World_->SetUnsavedTextSource([this]() { return mCodeArea->GetUnsavedPaths(); });
     components->addAction(QStringLiteral("World Query…"), this, [this]() { World_->ShowWorldQuery(); });
     connect(mProjectSettingsAction, &QAction::triggered, this, [this]() {
         static_cast<void>(mDocuments->OpenDocument(ProjectSettings_));

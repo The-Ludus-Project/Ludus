@@ -210,13 +210,15 @@ private:
                 mTag.addItem(id, id);
             }
         }
-        if (previous.isEmpty() == false)
+        if (previousTag.isEmpty() == false)
         {
-            mComponent.setCurrentIndex(mComponent.findData(previous));
-            if (previousTag.isEmpty() == false)
-            {
-                mTag.setCurrentIndex(mTag.findData(previousTag));
-            }
+            // A renamed or deleted tag leaves the list, so it stops filtering.
+            mTag.setCurrentIndex(qMax(0, mTag.findData(previousTag)));
+        }
+        const foundation::int32 previousIndex = mComponent.findData(previous);
+        if (previous.isEmpty() == false && previousIndex >= 0)
+        {
+            mComponent.setCurrentIndex(previousIndex);
             return;
         }
         if (world.GetProjectTags().isEmpty() == false)

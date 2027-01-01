@@ -78,6 +78,8 @@ public:
     using History = DocumentHistory<QJsonObject, HISTORY_CAPACITY, Change>;
     /// Largest world schema accepted from a project or the built-in adapter.
     static constexpr foundation::int64 MAX_SCHEMA_BYTES = 65536;
+    /// Components of the effective schema, project tags included.
+    static constexpr qsizetype MAX_SCHEMA_COMPONENTS = 32;
     [[nodiscard]] bool LoadSchema(const QByteArray& bytes, QString& outError, const QString& projectRoot = {});
     /// Extend only the effective schema. Does not replace the current World or its history.
     [[nodiscard]] bool AddProjectTag(const QString& id, QString& outError);

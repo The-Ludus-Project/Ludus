@@ -35,9 +35,11 @@
 #include "internal/world_planar_mask.h"
 #include "internal/world_planar_screen.h"
 #include "internal/world_probe_volume.h"
+#include "internal/world_project_tags.h"
 #include "internal/world_property_editor.h"
 #include "internal/world_renderable.h"
 #include "internal/world_strip_panel.h"
+#include "internal/world_tag_changes.h"
 #include "internal/world_voxel_panel.h"
 #include <ludus/content/voxel_format/limits.h>
 #include <ludus/content/voxel_format/luvox.h>
@@ -1013,6 +1015,10 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     QHBoxLayout* problemActions = new QHBoxLayout;
     mRetryOpen = new QPushButton(GetEditorIcon(EditorIcon::Error), QStringLiteral("Retry open"), openProblem);
     mRetryOpen->setObjectName(QStringLiteral("worldRetryOpen"));
+    mRestoreTag = new QPushButton(QStringLiteral("Restore tag"), openProblem);
+    mRestoreTag->setObjectName(QStringLiteral("worldRestoreTag"));
+    mRestoreTag->hide();
+    problemActions->addWidget(mRestoreTag);
     problemActions->addWidget(mRetryOpen);
     QPushButton* chooseAnother = new QPushButton(QStringLiteral("Choose another World…"), openProblem);
     chooseAnother->setObjectName(QStringLiteral("worldChooseAnother"));
@@ -1021,6 +1027,7 @@ WorldWorkspace::WorldWorkspace(const ToolingPaths& tooling, QWidget* parent)
     problemLayout->addLayout(problemActions);
     layout->addWidget(openProblem);
     openProblem->hide();
+    connect(mRestoreTag, &QPushButton::clicked, this, &WorldWorkspace::restoreMissingTags);
     connect(mRetryOpen, &QPushButton::clicked, this, [this]() {
         const QString path = mFailedOpenPath;
         if (path.isEmpty() == false)
@@ -2236,6 +2243,9 @@ bool WorldWorkspace::loadProjectSchema(WorldDocument& inoutCandidate,
 bool WorldWorkspace::reportOpenFailure(const QString& path, const WorldOpenFailure& failure)
 {
     mFailedOpenPath = path;
+    mMissingTags = failure.MissingTags;
+    mRestoreTag->setVisible(mMissingTags.isEmpty() == false);
+    mRestoreTag->setText(mMissingTags.size() > 1 ? QStringLiteral("Restore tags") : QStringLiteral("Restore tag"));
     const QString repair = failure.NextStep.isEmpty() == true
                                ? QStringLiteral("Open a working backup from this project, or restore a known-good "
                                                 "copy from version control and retry.")
@@ -2255,6 +2265,8 @@ void WorldWorkspace::clearOpenFailure()
         return;
     }
     mFailedOpenPath.clear();
+    mMissingTags.clear();
+    mRestoreTag->hide();
     mOpenProblemText->clear();
     mOpenProblem->hide();
     Q_EMIT OpenProblemChanged({}, {});
@@ -2264,7 +2276,8 @@ void WorldWorkspace::FocusOpenProblem()
 {
     if (mOpenProblem->isHidden() == false)
     {
-        mRetryOpen->setFocus();
+        QPushButton* repair = mMissingTags.isEmpty() == true ? mRetryOpen : mRestoreTag;
+        repair->setFocus();
     }
 }
 
@@ -2349,6 +2362,12 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
         Changed(settledNote);
         return false;
     }
+    QString tagNote;
+    QString tagProblem;
+    // An unfinished tag change can leave this World and the definitions apart. When it cannot be repaired yet, the
+    // World may still open; the note keeps the reason.
+    static_cast<void>(SettleInterruptedWorldTags(Root_, *mSaveWriter, tagNote, tagProblem));
+    settledNote = QStringList{settledNote, tagNote, tagProblem}.join(QLatin1Char(' ')).simplified();
     WorldDocument candidate;
     QByteArray schema;
     QByteArray bytes;
@@ -2410,7 +2429,7 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     if ((isLegacy == true ? demoSupportOrNull->ImportLegacy(candidate, mEntropy, bytes, error)
                           : candidate.Load(bytes, error)) == false)
     {
-        return reportOpenFailure(path, { .Reason = error });
+        return reportOpenFailure(path, describeLoadFailure(candidate, bytes, error));
     }
     if (HasWorldDemoSchema(candidate) == true && demoSupportOrNull == nullptr)
     {
@@ -2445,7 +2464,7 @@ bool WorldWorkspace::openWorld(const QString& path, bool hasConfirmedDiscard)
     if ((isLegacy == true ? demoSupportOrNull->ImportLegacy(candidate, mEntropy, bytes, error)
                           : candidate.Load(bytes, error)) == false)
     {
-        return reportOpenFailure(path, { .Reason = error });
+        return reportOpenFailure(path, describeLoadFailure(candidate, bytes, error));
     }
     if (decision == WorldCloseDecision::Discard)
     {
@@ -8088,8 +8107,7 @@ void WorldWorkspace::inspectParentConflict(const QString& description)
 }
 QByteArray WorldWorkspace::RecoveryHeader() const
 {
-    return QByteArrayLiteral("LUDUS-WORLD-RECOVERY-1\n") +
-           QCryptographicHash::hash(SchemaDisk_ + '\n' + Disk_, QCryptographicHash::Sha256).toHex() + '\n';
+    return MakeWorldRecoveryHeader(SchemaDisk_, Disk_);
 }
 void WorldWorkspace::Snapshot()
 {

@@ -135,7 +135,6 @@ constexpr foundation::int64 BYTES_PER_KIBIBYTE = 1024;
 /// Longest UTF-8 schema, component, property, asset, enum choice, entity or scene label.
 constexpr foundation::int64 MAX_LABEL_BYTES = 128;
 /// Component definitions one schema may have, including those the default schema gains when it loads.
-constexpr qsizetype MAX_SCHEMA_COMPONENTS = 32;
 /// Asset declarations one schema may have.
 constexpr qsizetype MAX_SCHEMA_ASSETS = 4096;
 /// Longest UTF-8 component or property help text.
