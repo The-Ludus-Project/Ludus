@@ -1,6 +1,6 @@
 # Virtual Camera
 
-**VC0 replay and VC1 Mac tracking** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
+**VC0 replay, VC1 Mac tracking and VC5 shot controls** · [Design issue #4548](https://github.com/The-Ludus-Project/Ludus/issues/4548)
 · [Delivery roadmap](#delivery-roadmap)
 
 An operator crouches behind a wall in the open World, rises to frame a
@@ -98,6 +98,122 @@ uses the same `MakeTrackingReplaySample` source as the Editor.
   absolute quaternion dot-product error for calibrated motion. The synthetic
   trace must match exactly at shared timestamps at 25 and 100 Hz, including
   the return to the start.
+
+## Operate the shot
+
+The monitor window holds the shot's controls, for the replay and for a
+paired iPad. They work with a mouse, a touch screen on the computer and the keyboard. Drive them from
+the computer. The iPad app has no shot controls yet.
+
+| Control | What it does | Key |
+| --- | --- | --- |
+| **Hold to clutch** | Freezes the framing while you walk back. Release to continue from it. | Hold C |
+| **Recenter** | Makes the current framing the starting view that locks are measured from. The image does not move. | R |
+| **Cut to World view** | Jumps to the view in the World viewport and starts a new cut. | T |
+| **Movement** 1×, 2×, 5×, 10× | Multiplies your steps. Turning is never multiplied. | Tab, then Space |
+| **Lock** Right, Up, Forward, Pan, Tilt, Roll | Ignores that movement. The locked value stays where it was. | Tab, then Space |
+| **Smoothing** | Reduces hand shake. The readout shows how far the shot trails you. | Arrow keys |
+
+C, R and T act when no number field has the focus. Changing the scale,
+a lock, the smoothing or the clutch never moves the image. Only a cut does.
+
+### Work a large World from a small room
+
+1. Frame the starting shot in the World viewport and open the monitor. With
+   an iPad, calibrate as usual.
+2. Choose **Movement 10×**. Half a metre in the room moves the shot five
+   World units.
+3. At the edge of the room hold the clutch, walk back and release. Turn while
+   you walk if you need to. Later steps follow the direction of the shot.
+4. For a straight dolly, lock **Right** and **Up**. The line follows the
+   starting view, even after you pan or clutch. Choose **Recenter** to lay a
+   new line along the current view.
+
+If tracking stops while you hold the clutch, letting go does not release the
+shot. It stays on the held framing until you choose **Resume here**. If you
+are still holding at that point, it stays held until you let go.
+
+A lock on pan, tilt or roll measures those angles from the starting view.
+Within about half a degree of straight up or down pan and roll cannot be told
+apart, so the shot keeps its last direction there.
+
+### Change the lens
+
+The fields use the [physical camera model](camera-systems.md#physical-camera-model).
+The lens starts at the focal length of the World view, so opening the monitor does not
+change the framing. Press Return or leave a field to apply it. An empty
+exposure field meters automatically.
+
+The preview draws focal length only. It shows no defocus, exposure or motion
+blur. Aperture, focus and exposure stay with the shot for a consumer that
+draws them, and the panel lists the distances that would be sharp. Lens fields
+need a perspective view.
+
+A value outside the accepted range stays in its field with the reason below.
+The shot keeps its last lens.
+
+| Held framing at 22 mm | Same framing at 60 mm, with 0 mm refused |
+| --- | --- |
+| ![The held replay framing shows the whole board and the shot controls](../assets/editor/virtual-camera-shot-before.png) | ![The board is magnified and a message gives the accepted focal length range](../assets/editor/virtual-camera-shot-after.png) |
+
+Compare the red square. It grows with the focal length while the clutch
+holds the camera still. In the second image the field shows the refused 0
+and the message names the accepted range, while the 60 mm shot remains. These
+captures come from the replay on Linux with Mesa's software Vulkan driver.
+They do not show a physical GPU or a tracked iPad.
+
+### Choose stabilization
+
+Smoothing follows your movement with an exponential response. Its half-life
+is the time in which half of a remaining error disappears. We measured the trade on
+four seconds of a recorded handheld camera at 1×, sampled at 100 Hz.
+
+| Half-life | Remaining shake, position | Remaining shake, angle | Added lag |
+| --- | --- | --- | --- |
+| Raw | 0.230 mm | 0.160° | 0 ms |
+| 25 ms | 0.088 mm (38%) | 0.064° (40%) | 36 ms |
+| 50 ms | 0.064 mm (28%) | 0.036° (22%) | 72 ms |
+| 100 ms | 0.051 mm (22%) | 0.019° (12%) | 141 ms |
+| 200 ms | 0.039 mm (17%) | 0.010° (6%) | 262 ms |
+
+Shake is the root mean square distance from a quadratic fitted to the
+surrounding 0.2 seconds. That counts movement faster than about 4 Hz as shake.
+Lag is the delay that best aligns the smoothed path with the raw one. At 10×
+the position shake grows tenfold in World units and the angle stays the same.
+
+Start at 25 to 50 ms. The larger settings remove little more position shake and make the
+shot hard to aim. The result depends on elapsed time rather than frame rate.
+At 25 and 100 frames per second the smoothed recording differs by less than
+0.5 mm and 0.12°. Recenter and scale changes keep the smoothing history, so a moving
+shot does not stutter. A cut, a clutch release and a resume start without history.
+
+The recording comes from one person and one mount. It does not predict how an iPad shakes in
+another operator's hands.
+
+### Use shot controls in a game
+
+Include `<ludus/gameplay/camera/tracked_shot.hpp>` and give each output one
+`TrackedShot`. In the [presentation phase](frame-update.md#presentation-and-rendering),
+pass the sample from `TrackedCamera::Present` to `TrackedShot::Evaluate` with the
+same monotonic time. Draw the returned sample. The Editor monitor calls it
+before each view extraction. The [installed consumer](https://github.com/The-Ludus-Project/Ludus/blob/develop/tests/sdk_consumer/tracking.cpp)
+shows the sequence without Qt or a graphics device.
+
+- When `DiscontinuityRevision` changes, draw that frame without a previous
+  camera. Other changes are continuous.
+- Call `LoseTracking` when the tracked camera stops and `Resume` after it
+  rebases. `ReleaseClutch` returns `NoValidPose` in between.
+- Positions stay in float64 World units. The shot holds no render origin, so
+  moving that origin needs no call.
+- For collision set `ShotMotion::IsCollisionEnabled` and pass
+  `CameraCollisionQueries`, such as the adapter in
+  `Ludus::GameplayCameraPhysics`. The shot sweeps its [guard sphere](camera-systems.md#physical-collision-and-target-visibility),
+  slides along walls and returns to its mark when you do. A camera that
+  starts inside a blocker can turn but not travel. A missing
+  answer holds the shot and returns `QueryUnavailable`.
+
+The Editor monitor has no collision control. The Editor does not build a
+collision scene for the open World.
 
 ## Drive the Mac view from an iPad
 
@@ -361,9 +477,10 @@ Use the following VC1 acceptance targets for a physical run.
   checks whether someone unfamiliar with the UI can identify the recipient
   and stop sharing unaided.
 
-## Operate a shot
+## Plan a live session
 
 The following workflow extends the iPad prototype into the planned live-device phases.
+Step 4 works today from [the monitor's controls](#operate-the-shot).
 
 1. Open a World and frame the starting shot. Choose **Virtual Camera**, create
    a session camera from the current view or bind an existing camera, and
@@ -383,7 +500,7 @@ The following workflow extends the iPad prototype into the planned live-device p
    either add it to a sequence or discard it. Ending the session releases
    control and leaves the original camera and viewport intact.
 
-These controls are planned. Today's [Play on Device](playable-world-workflow.md#play-on-device)
+The other steps are planned. Today's [Play on Device](playable-world-workflow.md#play-on-device)
 player renders a packaged revision, and [Sequencer](sequencer-cinematics.md)
 can already sample authored tracks. Neither operation establishes live tracking.
 
@@ -469,7 +586,7 @@ before changing scale or releasing the clutch.
 
 Apply optional axis locks in the calibrated frame, then stabilization, then
 an optional [collision constraint](camera-systems.md#physical-collision-and-target-visibility)
-before publication. Raw mode bypasses these adjustments. Calibrate and
+before publication. The default settings bypass these adjustments. Calibrate and
 rebase from the final constrained pose. Reset filter and renderer history
 on cuts. A continuous rebase preserves framing. Bind focal length, aperture,
 focus distance and exposure to the [physical camera model](camera-systems.md#physical-camera-model).
@@ -619,3 +736,11 @@ Ludus separates device roles and supports a pinned local World.
 Thanks to Apple for [ARWorldTrackingConfiguration](https://developer.apple.com/documentation/arkit/arworldtrackingconfiguration)
 and Google for [Fundamental concepts, Motion tracking](https://developers.google.com/ar/develop/fundamentals).
 The adapters use the tracked pose while Ludus owns calibration and projection.
+
+Thanks to J. Sturm, N. Engelhard, F. Endres, W. Burgard and D. Cremers for the
+handheld recording in [A Benchmark for the Evaluation of RGB-D SLAM Systems](https://cvg.cit.tum.de/data/datasets/rgbd-dataset),
+IROS 2012, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The stabilization test stores the first 400 poses of `freiburg1_xyz` as integers.
+Thanks to A. Savitzky and M. J. E. Golay for the local fit in
+[Smoothing and Differentiation of Data by Simplified Least Squares Procedures](https://doi.org/10.1021/ac60214a047),
+*Analytical Chemistry* 36(8), 1964, pp. 1627-1639. Ludus uses it to measure shake and not to smooth the shot.

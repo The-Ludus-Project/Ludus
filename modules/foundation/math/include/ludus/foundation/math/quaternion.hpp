@@ -103,6 +103,18 @@ struct Quaternion
 [[nodiscard]] Quaternion NlerpShortest(Quaternion a, Quaternion b, float32 t) noexcept;
 [[nodiscard]] Quaternion SlerpShortest(Quaternion a, Quaternion b, float32 t) noexcept;
 
+/// @brief Rotation vector of a UNIT quaternion: its axis scaled by the angle in radians, in [0, Pi].
+///
+/// q and -q give the same shortest rotation. Small rotations keep their relative precision. At exactly Pi the axis
+/// sign follows q. Trusted: q is a caller obligation (asserted in development). No allocation.
+[[nodiscard]] Vector3 ToRotationVector(Quaternion q) noexcept;
+
+/// @brief Unit quaternion that turns by |rotation| radians about the direction of rotation; zero gives the identity.
+///
+/// Inverts ToRotationVector for angles up to Pi. Trusted: a finite vector is a caller obligation (asserted in
+/// development). No allocation.
+[[nodiscard]] Quaternion FromRotationVector(Vector3 rotation) noexcept;
+
 /// @brief SameRotation: do unit a and b represent the same rotation within an angular tolerance in [0, Pi]?
 /// Compares the clamped |dot(a,b)| against cos(tol/2) in double.
 ///

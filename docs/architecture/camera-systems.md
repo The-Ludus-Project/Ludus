@@ -754,7 +754,8 @@ The [VC0 replay](virtual-camera.md#replay-a-tracked-shot) runs in the native
 World viewport's separate monitor. During presentation it samples the GUI
 session's monotonic clock in microseconds before each raster extraction.
 The installed GameplayCamera evaluator accepts the same trace in a runtime
-without Qt or a graphics device.
+without Qt or a graphics device. [Shot controls](virtual-camera.md#operate-the-shot)
+add movement scale, clutching, axis locks, stabilization and collision to that pose.
 
 The [Virtual Camera roadmap](virtual-camera.md#delivery-roadmap) covers
 handheld tracking for a single World view, independent monitors and recorded

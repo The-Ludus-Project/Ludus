@@ -31,24 +31,17 @@ bool VirtualCameraReplay::Start(const camera::CameraSample& primary, uint64 worl
     return true;
 }
 
-bool VirtualCameraReplay::Prepare(const RenderScene& scene,
-                                  const QSize& extent,
-                                  uint64 elapsedUs,
-                                  graphics::renderer::ViewDescription& outView,
-                                  QString& outError,
-                                  const foundation::math::Aabb3* boundsWorldOrNull)
+bool VirtualCameraReplay::Present(uint64 elapsedUs, camera::CameraSample& outTracked) noexcept
 {
-    camera::CameraSample shot;
-    if (extent.isEmpty() == true || elapsedUs < mLastUs ||
+    if (elapsedUs < mLastUs ||
         (elapsedUs != mLastUs &&
          mCamera.Submit(camera::MakeTrackingReplaySample({}, elapsedUs)) != camera::CameraStatus::Success) ||
-        mCamera.Present({mWorldId, elapsedUs}, shot) != camera::CameraStatus::Success)
+        mCamera.Present({mWorldId, elapsedUs}, outTracked) != camera::CameraStatus::Success)
     {
-        outError = QStringLiteral("Tracking replay stopped. Reopen Virtual Camera from a valid World view.");
         return false;
     }
     mLastUs = elapsedUs;
-    return PrepareCameraView(scene, extent, shot, outView, outError, boundsWorldOrNull);
+    return true;
 }
 
 bool PrepareCameraView(const RenderScene& scene,
@@ -58,6 +51,11 @@ bool PrepareCameraView(const RenderScene& scene,
                        QString& outError,
                        const foundation::math::Aabb3* boundsWorldOrNull)
 {
+    if (extent.isEmpty() == true)
+    {
+        outError = QStringLiteral("The camera view has no size. Enlarge its window.");
+        return false;
+    }
     const PreviewViewOptions options
     {
         .Width = static_cast<uint32>(extent.width()),

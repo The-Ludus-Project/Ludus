@@ -558,6 +558,7 @@ TEST_CASE("Virtual Camera presents the next replay pose through the same private
     primary.Lens.NearPlane = 0.1F;
     VirtualCameraReplay replay;
     REQUIRE(replay.Start(primary, 1) == true);
+    ludus::gameplay::camera::CameraSample shot;
     renderer::ViewDescription view;
     const auto waitForImage = [&raster, extent]() {
         QElapsedTimer timer;
@@ -570,11 +571,13 @@ TEST_CASE("Virtual Camera presents the next replay pose through the same private
         REQUIRE(raster.GetPhase() == ViewportRasterPhase::Complete);
         REQUIRE(raster.GetImage().size() == extent);
     };
-    REQUIRE(replay.Prepare(scene, extent, 0, view, error) == true);
+    REQUIRE(replay.Present(0, shot) == true);
+    REQUIRE(PrepareCameraView(scene, extent, shot, view, error) == true);
     REQUIRE(raster.Begin(scene, view, error) == true);
     waitForImage();
     const QImage first = raster.GetImage();
-    REQUIRE(replay.Prepare(scene, extent, 2000000, view, error) == true);
+    REQUIRE(replay.Present(2000000, shot) == true);
+    REQUIRE(PrepareCameraView(scene, extent, shot, view, error) == true);
     REQUIRE(raster.AdvanceCamera(view) == true);
     CHECK(raster.GetImage() == first);
     waitForImage();

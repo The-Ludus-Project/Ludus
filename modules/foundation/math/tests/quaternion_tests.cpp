@@ -136,3 +136,22 @@ TEST_CASE("Nlerp/Slerp endpoints and hemisphere correction", "[math][quaternion]
     CHECK(std::fabs(mt::QuatLen(sphericalMidpoint) - 1.0) < UNIT_LENGTH_TOLERANCE);
     CHECK(std::fabs(mt::QuatLen(normalizedMidpoint) - 1.0) < UNIT_LENGTH_TOLERANCE);
 }
+
+TEST_CASE("Rotation vectors round trip every angle up to a half turn", "[math][quaternion]")
+{
+    constexpr float32 RELATIVE_TOLERANCE = 1e-5f;
+    const Vector3 axis{0.48f, -0.6f, 0.64f};
+    CHECK(ToRotationVector(QuaternionIdentity()) == Vector3{});
+    CHECK(FromRotationVector({}) == QuaternionIdentity());
+    for (const float32 angle : {1e-20f, 1e-7f, 1e-3f, 0.5f, 3.0f, 3.1415f})
+    {
+        const Quaternion rotation = FromRotationVector(axis * angle);
+        CHECK(std::fabs(mt::QuatLen(rotation) - 1.0) < 2e-6);
+        CHECK(CloseVec(ToRotationVector(rotation), axis * angle, RELATIVE_TOLERANCE * angle) == true);
+        // The other sign of the same rotation takes the same short way round.
+        const Quaternion negated{-rotation.X, -rotation.Y, -rotation.Z, -rotation.W};
+        CHECK(CloseVec(ToRotationVector(negated), axis * angle, RELATIVE_TOLERANCE * angle) == true);
+    }
+    // Past a half turn the shortest rotation goes the other way.
+    CHECK(CloseVec(ToRotationVector(FromRotationVector({0, 0, 1.5f * kPiF})), {0, 0, -0.5f * kPiF}) == true);
+}

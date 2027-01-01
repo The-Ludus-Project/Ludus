@@ -5,6 +5,7 @@
 #include "internal/preview_viewport.h"
 #include "internal/render_graph_preview.h"
 #include "internal/render_preview.h"
+#include "internal/shot_controls.h"
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
 #    include "internal/tracker_controls.h"
 #endif
@@ -16,6 +17,7 @@
 
 #include <QDialog>
 #include <QElapsedTimer>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPixmap>
 #include <QPointer>
@@ -33,6 +35,8 @@ using foundation::uint64;
 constexpr int32 SERVICE_INTERVAL_MS = 16;
 constexpr int32 MONITOR_WIDTH = 640;
 constexpr int32 MONITOR_HEIGHT = 360;
+constexpr foundation::float32 MONITOR_ASPECT =
+    static_cast<foundation::float32>(MONITOR_WIDTH) / static_cast<foundation::float32>(MONITOR_HEIGHT);
 constexpr uint64 NANOSECONDS_PER_MICROSECOND = 1000;
 
 class VirtualCameraWindow final : public QDialog
@@ -58,6 +62,14 @@ public:
         mStatus->setWordWrap(true);
         mStatus->setTextFormat(Qt::PlainText);
         layout->addWidget(mStatus);
+        mControls = new ShotControls(this);
+        layout->addWidget(mControls);
+        connect(mControls, &ShotControls::TeleportRequested, this, [this]() {
+            if (mPreview.isNull() == false)
+            {
+                mControls->Teleport(mPreview->GetVisibleCameraSample().Pose);
+            }
+        });
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
         mTracker = new TrackerControls(*this, inoutPreview, static_cast<uint64>(qHash(mPath)) | 1U);
         layout->addWidget(mTracker);
@@ -67,12 +79,29 @@ public:
                 service(true);
             }
         });
+        connect(mTracker, &TrackerControls::Calibrated, this, [this](bool isResumed) {
+            // Retire the old mapping even when no frame was drawn during the loss.
+            mControls->LoseTracking();
+            mHasLiveShot = mHasLiveShot == true && isResumed == true;
+            if (isResumed == true)
+            {
+                mControls->Resume();
+            }
+        });
+        connect(mControls, &ShotControls::StartingViewChanged, this, [this]() {
+            mTracker->ResetOffset(mControls->GetShot().GetShot().Pose);
+        });
         QPushButton* restart = new QPushButton(QStringLiteral("Switch to replay from current view"), this);
 #else
         QPushButton* restart = new QPushButton(QStringLiteral("Restart from current view"), this);
 #endif
         layout->addWidget(restart, 0, Qt::AlignLeft);
-        resize(MONITOR_WIDTH, MONITOR_HEIGHT + restart->sizeHint().height() + layout->spacing() * 2);
+        // Return completes a number field. It must not also press the dialog's first button.
+        for (QPushButton* button : findChildren<QPushButton*>())
+        {
+            button->setAutoDefault(false);
+        }
+        resize(sizeHint().expandedTo(QSize(MONITOR_WIDTH, sizeHint().height() + MONITOR_HEIGHT)));
         connect(restart, &QPushButton::clicked, this, &VirtualCameraWindow::start);
         connect(&mTimer, &QTimer::timeout, this, [this]() { service(false); });
         connect(this, &QDialog::finished, this, [this]() { stop(); });
@@ -91,6 +120,22 @@ public:
     }
 
 protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (mControls->HandleKey(*event) == false)
+        {
+            QDialog::keyPressEvent(event);
+        }
+    }
+
+    void keyReleaseEvent(QKeyEvent* event) override
+    {
+        if (mControls->HandleKey(*event) == false)
+        {
+            QDialog::keyReleaseEvent(event);
+        }
+    }
+
     void resizeEvent(QResizeEvent* event) override
     {
         QDialog::resizeEvent(event);
@@ -151,10 +196,13 @@ private:
         mImage->show();
         mStatus->show();
         setWindowTitle(QStringLiteral("Virtual Camera · Replay"));
+        mHasLiveShot = false;
 #endif
         releaseCapture();
+        gameplay::camera::CameraSample tracked;
         if (mPreview.isNull() == true || mPreview->HasDevice() == false ||
-            mReplay.Start(mPreview->GetVisibleCameraSample(), static_cast<uint64>(qHash(mPath)) | 1U) == false)
+            mReplay.Start(mPreview->GetVisibleCameraSample(), static_cast<uint64>(qHash(mPath)) | 1U) == false ||
+            mReplay.Present(0, tracked) == false || mControls->Start(tracked, 0, MONITOR_ASPECT) == false)
         {
             fail(QStringLiteral("A running World preview is required."));
             return;
@@ -166,30 +214,52 @@ private:
         service(false);
     }
 
+    bool evaluateShot(gameplay::camera::CameraSample& outShot, QString& outError)
+    {
+        const uint64 elapsedUs =
+            mClock.isValid() == true ? static_cast<uint64>(mClock.nsecsElapsed()) / NANOSECONDS_PER_MICROSECOND : 0;
+        gameplay::camera::CameraSample tracked;
+#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
+        if (mTracker->IsSelected() == true)
+        {
+            tracked = mTracker->Sample();
+            if (mHasLiveShot == false)
+            {
+                mHasLiveShot = mControls->Start(tracked, elapsedUs, MONITOR_ASPECT);
+            }
+            if (mHasLiveShot == false)
+            {
+                outError = QStringLiteral("The World view has no usable camera.");
+                return false;
+            }
+            if (mTracker->IsTracking() == false)
+            {
+                mControls->LoseTracking();
+            }
+            outShot = mControls->Evaluate(tracked, elapsedUs);
+            return true;
+        }
+#endif
+        if (mReplay.Present(elapsedUs, tracked) == false)
+        {
+            outError = QStringLiteral("Tracking replay stopped. Reopen Virtual Camera from a valid World view.");
+            return false;
+        }
+        outShot = mControls->Evaluate(tracked, elapsedUs);
+        return true;
+    }
+
     bool prepareView(graphics::renderer::ViewDescription& outView, QString& outError)
     {
         foundation::math::Aabb3 boundsWorld;
         const bool hasBounds = mPreview->TryGetSceneBounds(boundsWorld);
-#if LUDUS_TARGET_OS == LUDUS_OS_MACOS
-        if (mTracker->IsSelected() == true)
-        {
-            mPendingShot = mTracker->Sample();
-            return PrepareCameraView(mPreview->Scene(),
-                                     mExtent,
-                                     mPendingShot,
-                                     outView,
-                                     outError,
-                                     hasBounds == true ? &boundsWorld : nullptr);
-        }
-#endif
-        const uint64 elapsedUs =
-            mClock.isValid() == true ? static_cast<uint64>(mClock.nsecsElapsed()) / NANOSECONDS_PER_MICROSECOND : 0;
-        return mReplay.Prepare(mPreview->Scene(),
-                               mExtent,
-                               elapsedUs,
-                               outView,
-                               outError,
-                               hasBounds == true ? &boundsWorld : nullptr);
+        return evaluateShot(mPendingShot, outError) == true &&
+               PrepareCameraView(mPreview->Scene(),
+                                 mExtent,
+                                 mPendingShot,
+                                 outView,
+                                 outError,
+                                 hasBounds == true ? &boundsWorld : nullptr);
     }
 
     void advanceCapture(bool hasOpenFrame)
@@ -306,6 +376,7 @@ private:
             mRevision = revision;
         }
         graphics::renderer::ViewDescription view;
+        const uint64 previousCut = mPendingShot.DiscontinuityRevision;
         if (prepareView(view, error) == false)
         {
             fail(error);
@@ -322,7 +393,8 @@ private:
         }
         else
         {
-            view.HasPreviousCamera = true;
+            // The graph resets accumulation for every new camera. Motion reprojection also needs to know about a cut.
+            view.HasPreviousCamera = mPendingShot.DiscontinuityRevision == previousCut;
             view.PreviousWorldToClip = mPendingView.WorldToClip;
             if (mCapture.AdvanceCamera(view) == false)
             {
@@ -350,11 +422,13 @@ private:
     QPixmap mPresented;
     QElapsedTimer mClock;
     QTimer mTimer;
+    ShotControls* mControls;
 #if LUDUS_TARGET_OS == LUDUS_OS_MACOS
     TrackerControls* mTracker;
-    gameplay::camera::CameraSample mPendingShot;
     uint64 mPendingEpoch = 0;
+    bool mHasLiveShot = false;
 #endif
+    gameplay::camera::CameraSample mPendingShot;
     VirtualCameraReplay mReplay;
     ViewportRasterCapture mCapture;
     graphics::renderer::ViewDescription mPendingView;

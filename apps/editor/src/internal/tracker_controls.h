@@ -30,6 +30,8 @@ public:
     void Refresh(bool isExtraction = false);
     [[nodiscard]] gameplay::camera::CameraSample Sample();
     void Published(const gameplay::camera::CameraSample& shot);
+    /// Measure the displacement readout from a new starting view.
+    void ResetOffset(const gameplay::camera::CameraPose& poseWorld) noexcept;
     [[nodiscard]] LUDUS_INLINE bool IsSelected() const noexcept
     {
         return mIsSelected;
@@ -45,6 +47,8 @@ public:
 
 Q_SIGNALS:
     void PoseReady();
+    /// The next tracked sample starts at the World view, or continues from the held shot when isResumed is true.
+    void Calibrated(bool isResumed);
 
 private:
     void armNotification();

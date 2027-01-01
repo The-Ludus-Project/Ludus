@@ -1,5 +1,6 @@
 #include <ludus/foundation/base/types.h>
 #include <ludus/gameplay/camera/camera.hpp>
+#include <ludus/gameplay/camera/tracked_shot.hpp>
 #include <ludus/gameplay/camera/tracking.hpp>
 
 bool ExerciseInstalledTracking() noexcept
@@ -14,16 +15,25 @@ bool ExerciseInstalledTracking() noexcept
     {
         return false;
     }
+    TrackedShot shot;
+    if (shot.Start(session.GetView(), 0) != CameraStatus::Success ||
+        shot.SetMotion({ .Scale = 10, .Locks = { .IsPanLocked = true } }) != CameraStatus::Success)
+    {
+        return false;
+    }
     CameraSample view;
+    CameraSample framed;
     for (ludus::foundation::uint64 timeUs = STEP_US; timeUs <= LOOP_US; timeUs += STEP_US)
     {
         if (session.Submit(MakeTrackingReplaySample({}, timeUs)) != CameraStatus::Success ||
             session.Present({binding.WorldId, timeUs}, view) != CameraStatus::Success ||
             view.OutputId != binding.OutputId || view.Lens != binding.Start.Lens ||
-            (timeUs == QUARTER_US && view.Pose.Position.X != 1.5))
+            shot.Evaluate(view, { .TimeUs = timeUs }, framed) != CameraStatus::Success ||
+            (timeUs == QUARTER_US && (view.Pose.Position.X != 1.5 || framed.Pose.Position.X != 15 ||
+                                      framed.Pose.Orientation != binding.Start.Pose.Orientation)))
         {
             return false;
         }
     }
-    return view.Pose == binding.Start.Pose;
+    return view.Pose == binding.Start.Pose && framed.Pose == binding.Start.Pose;
 }

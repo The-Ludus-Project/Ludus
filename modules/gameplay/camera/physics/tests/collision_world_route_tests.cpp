@@ -32,6 +32,7 @@
 #include <ludus/gameplay/camera/director.hpp>
 #include <ludus/gameplay/camera/evaluation.hpp>
 #include <ludus/gameplay/camera/physics/collision_world_queries.hpp>
+#include <ludus/gameplay/camera/tracked_shot.hpp>
 #include <ludus/physics/collision/collision_world.h>
 #include <ludus/physics/collision/convex_shape.h>
 #include <ludus/physics/collision/geometry_store.h>
@@ -151,6 +152,20 @@ public:
         frame.CollisionQueriesOrNull = &queries;
         frame.ViewportAspect = ASPECT;
         const CameraStatus status = inoutDirector.TryUpdate(frame, outSample, &outTrace);
+        view.Release();
+        return status;
+    }
+
+    /// Evaluate one tracked shot against this snapshot through the physics adapter.
+    CameraStatus Evaluate(TrackedShot& inoutShot, const CameraSample& tracked, uint64 timeUs, CameraSample& outSample)
+    {
+        collision::CollisionReadView view;
+        REQUIRE(mWorld.TryAcquireReadView(view) == collision::Status::Success);
+        const CollisionWorldCameraQueries queries(view, {}, 1);
+        const CameraStatus status =
+            inoutShot.Evaluate(tracked,
+                               { .TimeUs = timeUs, .ViewportAspect = ASPECT, .CollisionOrNull = &queries },
+                               outSample);
         view.Release();
         return status;
     }
@@ -1168,4 +1183,44 @@ TEST_CASE("Weighted probes recover a body that a center ray reports visible", "[
     CHECK(held.BelowTicks > regions.BelowTicks);
     CHECK(limited.ExhaustedTicks > 0);
     CHECK(limited.PeakCasts <= BASE_CASTS);
+}
+
+TEST_CASE("A tracked shot at ten times the motion never crosses a wall, far from or near the World origin")
+{
+    for (const float64 origin : {0.0, 5.0e4})
+    {
+        CAPTURE(origin);
+        // A 10 x 10 room with a pillar, crossed by an operator who keeps to a 2 m square.
+        Scene scene;
+        scene.Add({origin + 5.5, 0, 0}, {0.5, 3, 6}, 1);
+        scene.Add({origin - 5.5, 0, 0}, {0.5, 3, 6}, 2);
+        scene.Add({origin, 0, 5.5}, {6, 3, 0.5}, 3);
+        scene.Add({origin, 0, -5.5}, {6, 3, 0.5}, 4);
+        scene.Add({origin + 2, 0, -2}, {0.5, 3, 0.5}, 5);
+
+        CameraSample tracked{ .Pose = { .Position = {origin, 0, 0} }, .Lens = MakeLens() };
+        TrackedShot shot;
+        REQUIRE(shot.Start(tracked, 0) == CameraStatus::Success);
+        REQUIRE(shot.SetMotion({ .Scale = 10, .IsCollisionEnabled = true }) == CameraStatus::Success);
+        float64 radius = 0;
+        REQUIRE(TryComputeCameraGuardRadius(tracked.Lens, ASPECT, {}, radius) == CameraStatus::Success);
+
+        constexpr uint32 TICKS = 1200;
+        constexpr uint64 TICK_US = 16667;
+        math::Vector3d previous = tracked.Pose.Position;
+        uint32 blockedTicks = 0;
+        for (uint32 tick = 1; tick <= TICKS; ++tick)
+        {
+            const float64 time = static_cast<float64>(tick) * TICK_SECONDS;
+            tracked.Pose.Position = {origin + math::Sin(1.3 * time), 0, math::Sin(1.9 * time)};
+            CameraSample view;
+            REQUIRE(scene.Evaluate(shot, tracked, tick * TICK_US, view) == CameraStatus::Success);
+            CAPTURE(tick, view.Pose.Position.X - origin, view.Pose.Position.Z);
+            REQUIRE(scene.GetSegmentClearance(previous, view.Pose.Position) >= radius - CLEARANCE_TOLERANCE);
+            blockedTicks += shot.GetContact() == ShotContact::Blocked ? 1U : 0U;
+            previous = view.Pose.Position;
+        }
+        CHECK(blockedTicks > TICKS / 10);
+        CHECK(blockedTicks < TICKS);
+    }
 }
