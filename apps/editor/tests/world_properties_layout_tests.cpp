@@ -54,6 +54,8 @@ constexpr int32 SETTLE_TIMEOUT_MILLISECONDS = 10000;
 constexpr int32 TEXTURE_SIZE = 4;
 /// Tall enough that every section is laid out on screen, so the screenshots show the whole inspector.
 constexpr int32 DOCK_HEIGHT = 2000;
+/// A docked Properties panel at the editor's usual window size, where a component added after Transform must show.
+constexpr int32 DOCKED_PANEL_HEIGHT = 508;
 /// Dock widths from the narrowest the editor allows to a roomy one.
 constexpr int32 NARROW_DOCK_WIDTH = 260;
 constexpr int32 MEDIUM_DOCK_WIDTH = 320;
@@ -1950,6 +1952,66 @@ TEST_CASE("Properties shows Transform as one grid, identifiers in Metadata, and 
             REQUIRE(scrollOrNull->widget()->grab().save(
                 QDir(captures).filePath(QStringLiteral("grid-cube-%1.png").arg(width))));
         }
+    }
+    workspace.StopPreview();
+}
+
+TEST_CASE("A component added after Transform starts right below the Transform fields",
+          "[editor][world][inspector][layout]")
+{
+    QTemporaryDir directory;
+    REQUIRE(directory.isValid() == true);
+    const QString root = QFileInfo(directory.path()).canonicalFilePath();
+    WorldWorkspace workspace;
+    workspace.SetProject(root, 1);
+    REQUIRE(workspace.Create(QDir(root).filePath(QStringLiteral("added.world.json"))) == true);
+    QWidget dock;
+    QVBoxLayout* dockLayout = new QVBoxLayout(&dock);
+    dockLayout->setContentsMargins(0, 0, 0, 0);
+    QWidget* panelOrNull = workspace.TakePropertiesPanel(&dock);
+    REQUIRE(panelOrNull != nullptr);
+    dockLayout->addWidget(panelOrNull);
+    ApplyWorkspaceStyle(&dock);
+    dock.resize(WIDE_DOCK_WIDTH, DOCKED_PANEL_HEIGHT);
+    dock.show();
+    const QScrollArea* scrollOrNull = dock.findChild<QScrollArea*>(QStringLiteral("worldInspectorScroll"));
+    REQUIRE(scrollOrNull != nullptr);
+    QAction* addOrNull = workspace.findChild<QAction*>(QStringLiteral("worldAdd"));
+    REQUIRE(addOrNull != nullptr);
+    addOrNull->trigger();
+    AttachComponent(dock, QStringLiteral("transform"));
+    AttachComponent(dock, QStringLiteral("analyticSurface"));
+
+    // Without scrolling, the added component shows its title and its first field.
+    const QWidget* shapeOrNull = dock.findChild<QWidget*>(QStringLiteral("worldField:analyticSurface/shape"));
+    REQUIRE(shapeOrNull != nullptr);
+    const QWidget& viewport = *scrollOrNull->viewport();
+    CHECK(QTest::qWaitFor(
+              [shapeOrNull, &viewport]() {
+                  return shapeOrNull->isVisible() == true &&
+                         viewport.rect().contains(GetRectangleIn(viewport, *shapeOrNull)) == true;
+              },
+              SETTLE_TIMEOUT_MILLISECONDS) == true);
+
+    // The section follows the grid's arrangement as the dock narrows and widens again, leaving no room behind.
+    const InspectorSection* transformOrNull =
+        dock.findChild<InspectorSection*>(QStringLiteral("worldComponent:transform"));
+    REQUIRE(transformOrNull != nullptr);
+    const TransformGrid* gridOrNull = FindTransformGrid(dock, QStringLiteral("transform/x"));
+    REQUIRE(gridOrNull != nullptr);
+    for (const int32 width : {WIDE_DOCK_WIDTH, NARROW_DOCK_WIDTH, WORLD_PROPERTIES_MINIMUM_WIDTH, WIDE_DOCK_WIDTH})
+    {
+        WaitForDockWidth(dock, *panelOrNull, *scrollOrNull, width);
+        const QWidget* fieldsOrNull = gridOrNull->parentWidget();
+        REQUIRE(fieldsOrNull != nullptr);
+        static_cast<void>(QTest::qWaitFor(
+            [fieldsOrNull, gridOrNull]() {
+                return fieldsOrNull->height() == gridOrNull->heightForWidth(gridOrNull->width());
+            },
+            SETTLE_TIMEOUT_MILLISECONDS));
+        INFO("Dock width " << width << ", arrangement " << static_cast<int>(gridOrNull->GetArrangement()));
+        CHECK(transformOrNull->isAncestorOf(fieldsOrNull) == true);
+        CHECK(fieldsOrNull->height() == gridOrNull->heightForWidth(gridOrNull->width()));
     }
     workspace.StopPreview();
 }

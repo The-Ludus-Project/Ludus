@@ -771,6 +771,16 @@ void FitInspectorGroupHeight(QWidget& inoutGroup, const QFormLayout& rows)
     const foundation::int32 height = rows.totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH);
     inoutGroup.setMinimumHeight(height >= 0 ? height : rows.totalSizeHint().height());
 }
+/// Keep a component's group tall enough for its visible rows, unless it holds a transform grid. The grid keeps the
+/// height of its current arrangement as its own minimum and changes it with the dock's width. Before its first layout
+/// that is the stacked arrangement's height, which would stay below the fields as empty space if it were held here.
+void FitComponentGroupHeight(QWidget& inoutGroup, const QFormLayout& rows, const TransformGrid* gridOrNull)
+{
+    if (gridOrNull == nullptr)
+    {
+        inoutGroup.setMinimumHeight(rows.totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
+    }
+}
 /// Show which Earth date and place drive the Atmosphere's night sky, and hide the Sun disk size while the
 /// linked Sun's Earth preset supplies its own. The cloud layer's fields show only while the layer is ticked.
 void ConfigureAtmosphereFields(QWidget& inoutGroup,
@@ -6317,7 +6327,7 @@ void WorldWorkspace::RenderInspector()
         }
         else
         {
-            group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
+            FitComponentGroupHeight(*group, *rows, transformGridOrNull);
         }
         if (Document_.HasBuiltInSchema() == true && cid == QStringLiteral("onInteract"))
         {
@@ -6353,8 +6363,8 @@ void WorldWorkspace::RenderInspector()
                 Q_EMIT BehaviorResultRequested(entityId);
             });
         }
-        ConfigureConditionalFields(*rows, component, Fields_, [group, rows]() {
-            group->setMinimumHeight(rows->totalHeightForWidth(WORLD_PROPERTY_LAYOUT_WIDTH));
+        ConfigureConditionalFields(*rows, component, Fields_, [group, rows, transformGridOrNull]() {
+            FitComponentGroupHeight(*group, *rows, transformGridOrNull);
         });
         Inspector_->addWidget(section);
     }
