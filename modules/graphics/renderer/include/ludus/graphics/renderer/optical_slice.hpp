@@ -3,7 +3,9 @@
 #include <ludus/foundation/base/types.h>
 
 #include <ludus/foundation/math/vector.hpp>
-#include <ludus/graphics/renderer/virtual_detector.hpp>
+#include <ludus/graphics/renderer/world_optics.hpp>
+
+#include <string_view>
 
 /// @file
 /// Qualification of a rectangular incoherent source at the centre of a knife-edge detector.
@@ -62,6 +64,8 @@ struct OpticalPower final
     foundation::float64 SecondMoment = 0;        ///< Mean square of individual weighted powers.
     foundation::float64 WithoutInterference = 0; ///< Negative control with the direct-edge cross term removed.
     foundation::uint32 Nulls = 0;                ///< Number of draws with no connection.
+    /// Coherent field of draw zero alone, or zero for a null draw. Never an average over incoherent points.
+    WaveField Probe{};
 };
 /// Freeze the borrowed scene once and measure its centre with LUDUS_SLICE_DRAWS points. The point light marks the
 /// rectangle centre. The wavelength and mesh blocking policy come from the detector. Blocks for the call.
@@ -74,6 +78,46 @@ struct OpticalPower final
                                                     foundation::usize byteBudget,
                                                     OpticalIntegration method,
                                                     OpticalPower& outPower) noexcept;
+
+/// The representation owns both edge enumeration and the support of the folded crossing map.
+enum class OpticalBoundaryModel : foundation::uint8
+{
+    AnalyticLine, ///< Whole straight edge of a rigid half-plane.
+    MeshSegment,  ///< Strict interior of the aligned exterior edge of a single opaque triangle.
+    FiniteTip,    ///< Requested corner diffraction. Neither straight-edge coefficient supplies this.
+};
+/// Explicit selection in one immutable publication. No fallback between models.
+struct OpticalBoundary final
+{
+    OpticalIdentity Owner{}; ///< World instance and publication generation, independent of vertex order.
+    OpticalBoundaryModel Model = OpticalBoundaryModel::AnalyticLine; ///< Boundary and its area proposal.
+};
+/// Result of checking the complete source rectangle before taking any samples.
+enum class OpticalBoundaryStatus : foundation::uint8
+{
+    Ready,                ///< Both roots and the uniform control use the same area measure.
+    InvalidScene,         ///< Invalid views, source, detector or blocking geometry.
+    MissingOwner,         ///< Zero, stale, missing or ambiguous identity.
+    MissingMapping,       ///< No supported crossing map for this geometry.
+    MissingFieldBoundary, ///< A blocker also requires an unavailable diffraction model.
+    OutsideSegment,       ///< Source support would extend past a segment end or beyond its face.
+    UnsupportedTip,       ///< A stationary point can touch an endpoint or finite-tip physics was requested.
+};
+/// Validate a single aligned edge, both proposal branches and all Field boundary obligations. Borrows the
+/// scene for the call. No sampling, fallback to another representation or change to blocking membership.
+[[nodiscard]] OpticalBoundaryStatus ValidateOpticalBoundary(const RenderGraphSceneDescription& scene,
+                                                            OpticalBoundary boundary) noexcept;
+/// Stable diagnostic with repair guidance for a rejected boundary selection. Returns empty text on success.
+[[nodiscard]] std::string_view DescribeOpticalBoundary(OpticalBoundaryStatus status) noexcept;
+/// Measure an explicitly bound edge at the detector centre. The random key selects an independent replay stream.
+/// Uses the same area density, draw count and byte budget as MeasureOpticalPower. Borrows the scene until return.
+/// Returns InvalidDescription on failed admission or unresolved paths and replaces outPower only on Ready.
+[[nodiscard]] rhi::RasterStatus MeasureBoundaryPower(const RenderGraphSceneDescription& scene,
+                                                     foundation::usize byteBudget,
+                                                     OpticalBoundary boundary,
+                                                     OpticalIntegration method,
+                                                     foundation::uint32 key,
+                                                     OpticalPower& outPower) noexcept;
 
 /// One direct connection includes the coherent edge correction. Other bounces stay with the camera.
 struct OpticalConnection final

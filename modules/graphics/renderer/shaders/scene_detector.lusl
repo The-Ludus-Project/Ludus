@@ -403,15 +403,8 @@ bool TrySelectDetectorKnife(SceneContext scene, float32x3 originWorld, float32x3
     return true;
 }
 
-/// The field at receiverWorld of the scene's one coherent source: the straight path, one when no screen crosses it, plus
-/// the field that each unbounded edge of a half-plane or planar mask diffracts once. The same boundaries decide the
-/// straight path and both legs of every edge path. Spends at most LUDUS_DETECTOR_VISIBILITY_QUERIES visibility queries. A
-/// sample that the model does not cover returns its reason and no field.
-SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
-                                                 inout RayQueryContext queries,
-                                                 SceneDetector detector,
-                                                 float32x3 receiverWorld,
-                                                 uint32 edgeMask)
+SceneDetectorSample MeasureDetectorEdges(SceneContext scene, inout RayQueryContext queries, SceneDetector detector,
+                                         float32x3 receiverWorld, uint32 edgeMask, bool hasBoundary, SceneScreenEdge boundary)
 {
     if (detector.Status != SceneDetectorStatus::Measured)
     {
@@ -423,15 +416,24 @@ SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
     bool isDirectVisible = true;
     uint32 flags = 0;
     uint32 remaining = edgeMask;
-    uint32 count = GetAnalyticSurfaceCount(scene);
+    uint32 count = hasBoundary == true ? 1 : GetAnalyticSurfaceCount(scene);
     for (uint32 index = 0; index < count; ++index)
     {
-        SceneAnalyticSurface surface = GetAnalyticSurface(scene, index);
+        SceneAnalyticSurface surface = 0;
+        if (hasBoundary == false)
+        {
+            surface = GetAnalyticSurface(scene, index);
+        }
+        uint32 boundaryCount = hasBoundary == true ? 1 : surface.Mask.BoundaryCount;
         // Whether the straight path passes the opaque side of the edge below the strip that an edge ends.
         bool isPastLowerEdge = true;
-        for (uint32 edgeIndex = 0; edgeIndex < surface.Mask.BoundaryCount; ++edgeIndex)
+        for (uint32 edgeIndex = 0; edgeIndex < boundaryCount; ++edgeIndex)
         {
-            SceneScreenEdge screenEdge = MakeSceneScreenEdge(surface, index, edgeIndex);
+            SceneScreenEdge screenEdge = boundary;
+            if (hasBoundary == false)
+            {
+                screenEdge = MakeSceneScreenEdge(surface, index, edgeIndex);
+            }
             UtdUnboundedEdgeField edge = EvaluateUtdUnboundedEdgeField(MakeSceneUtdEdge(screenEdge),
                                                                        detector.LightWorld,
                                                                        detector.LightWorld,
@@ -442,10 +444,20 @@ SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
             {
                 return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::EdgePlane);
             }
+            // A thin segment has the same local coefficient as the line only at interior stationary points.
+            // Never clamp to a tip or count a clipped connection as a null proposal.
+            if (hasBoundary == true && screenEdge.LengthWorld > 0)
+            {
+                float32 alongWorld = dot(edge.PointWorld - screenEdge.PointWorld, screenEdge.TangentWorld);
+                if (alongWorld <= 0 || alongWorld >= screenEdge.LengthWorld)
+                {
+                    return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::UnmodelledGeometry);
+                }
+            }
             // An opaque strip blocks the straight path when both of its edges have the path on their opaque side. An
             // opening's upper end begins a strip, which a lower end ends; the outer strips have one edge.
             bool isStripBegin = (screenEdge.BoundaryId & 1) != 0;
-            bool isStripComplete = isStripBegin == false || edgeIndex + 1 == surface.Mask.BoundaryCount;
+            bool isStripComplete = isStripBegin == false || edgeIndex + 1 == boundaryCount;
             if (isStripComplete == true && edge.IsDirectVisible == false &&
                 (isStripBegin == true || isPastLowerEdge == true))
             {
@@ -527,6 +539,36 @@ SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
     result.Fields = float32x4(diffracted + float32x2(isDirectVisible == true ? 1 : 0, 0), diffracted);
     result.Header.x = PackSceneDetectorHeader(SceneDetectorStatus::Measured, flags);
     return result;
+}
+/// The field at receiverWorld of the scene's one coherent source: the straight path, one when no screen crosses it, plus
+/// the field that each unbounded edge of a half-plane or planar mask diffracts once. The same boundaries decide the
+/// straight path and both legs of every edge path. Spends at most LUDUS_DETECTOR_VISIBILITY_QUERIES visibility queries. A
+/// sample that the model does not cover returns its reason and no field.
+SceneDetectorSample MeasureSelectedDetectorPoint(SceneContext scene,
+                                                 inout RayQueryContext queries,
+                                                 SceneDetector detector,
+                                                 float32x3 receiverWorld,
+                                                 uint32 edgeMask)
+{
+    SceneScreenEdge unused = 0;
+    return MeasureDetectorEdges(scene    = scene, queries <=> queries, detector = detector, receiverWorld = receiverWorld,
+                                edgeMask = edgeMask, hasBoundary = false, boundary = unused);
+}
+/// Single-edge slice contract. Only the host-validated block-only estimator admits fields.
+SceneDetectorSample MeasureSceneBoundaryPoint(SceneContext scene, inout RayQueryContext queries,
+                                              SceneDetector detector, SceneScreenEdge boundary)
+{
+    if (boundary.IsValid == false || boundary.LengthWorld < 0 || detector.IsBlockOnly == false ||
+        detector.IsPlaneWave == true)
+    {
+        return MakeUnresolvedSceneDetectorSample(SceneDetectorStatus::UnmodelledGeometry);
+    }
+    if (detector.Status == SceneDetectorStatus::FieldGeometry)
+    {
+        detector.Status = SceneDetectorStatus::Measured;
+    }
+    return MeasureDetectorEdges(scene    = scene, queries <=> queries, detector = detector, receiverWorld = detector.CenterWorld,
+                                edgeMask = 1, hasBoundary = true, boundary = boundary);
 }
 SceneDetectorSample MeasureSceneDetectorPoint(SceneContext scene,
                                               inout RayQueryContext queries,

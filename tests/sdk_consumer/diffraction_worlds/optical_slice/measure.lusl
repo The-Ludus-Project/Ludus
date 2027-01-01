@@ -2,7 +2,49 @@
 #include "scene_shader.luslh"
 #include "virtual_detector_layout.luslh"
 
-// Host admission: ValidateOpticalSlice. One work item per source point, including no-root seeds.
+// ValidateOpticalBoundary admits one analytic line or one opaque triangle with a unique edge on the Y axis.
+// Keep this edge selection separate from the full visibility collection on each segment.
+SceneScreenEdge GetSliceBoundary(in SceneContext scene)
+{
+    if (GetAnalyticSurfaceCount(scene) == 1)
+    {
+        return GetSceneScreenEdge(scene, 0, 0);
+    }
+    SceneScreenEdge boundary = 0;
+    if (GetSceneInfo(scene).TriangleCount != 1)
+    {
+        return boundary;
+    }
+    TriangleData triangle = GetTriangle(scene, 0);
+    float32x3 firstWorld = triangle.Position0World;
+    float32x3 secondWorld = triangle.Position1World;
+    float32x3 oppositeWorld = triangle.Position2World;
+    if (firstWorld.x != 0)
+    {
+        oppositeWorld = firstWorld;
+        firstWorld = triangle.Position2World;
+    }
+    else if (secondWorld.x != 0)
+    {
+        oppositeWorld = secondWorld;
+        secondWorld = triangle.Position2World;
+    }
+    UtdEdge segment;
+    if (triangle.IsValid == true && firstWorld.x == 0 && secondWorld.x == 0 &&
+        TryMakeUtdEdge(beginWorld         = min(firstWorld, secondWorld), endWorld = max(firstWorld, secondWorld),
+                       firstOppositeWorld = oppositeWorld, secondOppositeWorld = oppositeWorld,
+                       faceCount          = 1, outEdge => segment) == true)
+    {
+        boundary.PointWorld = segment.BeginWorld;
+        boundary.LengthWorld = segment.EndWorld.y - segment.BeginWorld.y;
+        boundary.TangentWorld = float32x3(0, 1, 0);
+        boundary.OpaqueSideWorld = segment.FaceDirectionsWorld[0];
+        boundary.IsValid = boundary.LengthWorld > 0;
+    }
+    return boundary;
+}
+
+// Host admission: ValidateOpticalSlice or ValidateOpticalBoundary. One work item per source point, including no-root seeds.
 // Both signs of the screen crossing have the same Jacobian (optical_slice.cpp). Invert analytically here.
 float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inout RayQueryContext queries,
                                 in MeasureDetectorSampleResources resources)
@@ -51,9 +93,12 @@ float32x3 MeasureDetectorSample(in SceneContext scene, in RayLaunch launch, inou
         if (weight > 0.0)
         {
             detector.LightWorld += float32x3(offset.x * LUDUS_SLICE_HALF_WIDTH_WORLD, offset.y * LUDUS_SLICE_HEIGHT_WORLD, 0.0);
-            SceneDetectorSample sample = MeasureSceneDetectorPoint(scene         = scene, queries <=> queries, detector = detector,
-                                                                   receiverWorld = detector.CenterWorld);
+            SceneDetectorSample sample = MeasureSceneBoundaryPoint(scene    = scene, queries <=> queries, detector = detector,
+                                                                   boundary = GetSliceBoundary(scene));
             record.Header = sample.Header;
+            record.Fields.yz = asuint(sample.Fields.xy);
+            float32 direct = sample.Fields.x - sample.Fields.z;
+            record.Fields.w = asuint((direct * direct + dot(sample.Fields.zw, sample.Fields.zw)) * weight);
             record.Fields.x = asuint(dot(sample.Fields.xy, sample.Fields.xy) * weight);
         }
         else
