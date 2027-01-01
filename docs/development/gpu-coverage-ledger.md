@@ -888,6 +888,10 @@ unproven for this comparison. The fixture used whole-submission GPU times
 | D3D12 | `compute-storage` | Gap | physical | HDR environment importance sampling needs a Windows build of the ray-graph tests and a physical adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
 | WebGPU | `compute-storage` | Gap | physical | HDR environment importance sampling needs a browser ray-graph recipe and a physical adapter | — | — | manual | `77625b39e` | 2026-12-29 | [Sample the environment](render-graph-authoring.md#sample-the-environment) | [#4524](https://github.com/The-Ludus-Project/Ludus/issues/4524) |
 | Vulkan | `portable-raster` | Passed | software | lavapipe, project lighting with and without Atmosphere | Mesa 25.0.7-2+deb13u1, GALLIVM_PERF=nopt | Debian 13 | manual | `02ba72fbe` | 2026-12-30 | [Surface readbacks](#project-lighting-with-atmosphere) · [#4799](https://github.com/The-Ludus-Project/Ludus/pull/4799) | — |
+| Vulkan | `portable-raster` | Passed | software | lavapipe, project lighting behind clear glass and skin diffusion with and without Atmosphere | Mesa 25.2.8-0ubuntu0.24.04.5 | Ubuntu 24.04.5 LTS | manual | `965b31150` | 2027-01-01 | [Glass and skin readbacks](#project-lighting-with-clear-glass-and-skin-diffusion) | — |
+| Vulkan | `portable-raster` | Gap | physical | Project lighting behind clear glass and skin diffusion needs a physical Vulkan adapter | — | — | manual | `965b31150` | 2027-01-01 | [Glass and skin readbacks](#project-lighting-with-clear-glass-and-skin-diffusion) | [#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766) |
+| Metal | `portable-raster` | Gap | physical | Project lighting behind clear glass and skin diffusion needs a physical Apple adapter | — | — | manual | `965b31150` | 2027-01-01 | [Glass and skin readbacks](#project-lighting-with-clear-glass-and-skin-diffusion) | [#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766) |
+| D3D12 | `portable-raster` | Gap | physical | Project lighting with skin diffusion needs a physical adapter; clear glass does not run on D3D12 | — | — | manual | `965b31150` | 2027-01-01 | [Glass and skin readbacks](#project-lighting-with-clear-glass-and-skin-diffusion) | [#4766](https://github.com/The-Ludus-Project/Ludus/issues/4766) |
 | Metal | `portable-raster` | Passed | physical | Apple M5, Light Court lighting edit with its Atmosphere, Editor viewport and RT1 comparison | Metal 25G72 | macOS 26.6 | manual | `f19043bc1` | 2026-12-30 | [Images and measurements](https://github.com/The-Ludus-Project/Ludus/issues/4743#issuecomment-8240469391) | — |
 | Metal | `portable-raster` | Passed | physical | Apple M5, sphere, cube and thin tile under one directional shadow against triangle intersections, LUSL and Slang | Metal 25G72 | macOS 26.6 | manual | `4940374ce` | 2026-12-30 | [Cause and measurements](https://github.com/The-Ludus-Project/Ludus/issues/4868) | — |
 | Metal | `timestamp-queries` | Gap | physical | RW7 merged World recording and capture handoff need a physical adapter | — | macOS | manual | `0f7af57a8` + #3755 branch | 2026-12-30 | [Recorded GPU costs](editor-workspace.md#find-the-authored-operation-for-a-gpu-timing-sample) | [#1815](https://github.com/The-Ludus-Project/Ludus/issues/1815) |
@@ -948,6 +952,37 @@ The caption below the cube explains why the graph lighting is hidden. Selecting
 **Final output** restored **Presented** and cleared the warning.
 
 ![Direct lights selected in the viewport with the graph lighting warning below the cube](../assets/renderer/project-lighting-view.png)
+
+### Project lighting with clear glass and skin diffusion
+
+These cases apply the [same tint](#project-lighting-with-atmosphere) to
+`LightingMain` at 96 × 64. The images contain linear RGBA8 readbacks with tone
+mapping off. Run both with the Atmosphere case through the CTest entry
+`ludus_renderer_project_lighting_pixels`.
+
+**Clear glass** · `Project lighting edits tint the background that clear glass transmits`
+looks through a 0.45 m pane at a dark and a bright emitting plate. The frame reports
+the project's shader as its lighting source. Over the bright plate, RGB changed from
+(10, 177, 0) to (39, 140, 177). Each channel equals the tinted plate times the pane's
+transmittance plus its unchanged reflection, within four code values.
+
+![Before, two green plates behind clear glass](../assets/renderer/project-lighting-glass-original.png)
+![After, tinted plates behind clear glass](../assets/renderer/project-lighting-glass-edited.png)
+
+**Skin diffusion** · `Skin diffusion reports that it bypasses a project lighting edit until its distance is zero`
+draws two skin quads from the unedited and the edited graph, with and without
+Atmosphere. While light diffuses, every frame reports skin as its lighting source and
+the two graphs match byte for byte. At zero scattering distance the edited graph
+reports the project's shader and shows the tint. The images show the edited graph
+with Atmosphere on: RGB on the left quad changed from (18, 18, 18) to (34, 130, 194).
+
+![Edited graph with skin diffusion on, without the tint](../assets/renderer/project-lighting-skin-diffused.png)
+![Edited graph at zero scattering distance, with the tint](../assets/renderer/project-lighting-skin-undiffused.png)
+
+Replacing the edited package with the unedited one makes both cases fail.
+`ludus_editor_rendering_workspace` checks that the viewport caption names skin
+diffusion, diffuse bounce, a lighting view or Atmosphere when that feature replaces
+the callback.
 
 ### Detached GPU replay
 
