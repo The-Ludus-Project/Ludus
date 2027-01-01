@@ -9783,6 +9783,22 @@ the class, the pass when there is one, and both repairs:
    graph. **Back** in the canvas returns to where you were.
 4. Choose **Show in World** to return to the object.
 
+To start from a camera decision, choose **Inspect camera culling** in
+**Scene participation**. The panel switches to the drawing World. It picks
+the first incorrect rejection if a selector failed, otherwise an off-camera
+receiver, then a retained receiver. Read its source ID, World bounds in
+metres and pass totals in the **Receiver** row. Choose **Show in World** to
+locate it. The source number belongs to this extraction. Use the World
+object identity across edits.
+
+![Scene participation for a culled receiver with a separate shadow pass](images/camera-candidates.png)
+
+In this panel fixture, source 17 lies outside the camera. Two of nine
+receivers remain in the color pass. The house can still cast a shadow.
+An overflow or unsafe rejection reports the full scan that replaced the
+candidate list. See [camera preparation](../architecture/rendering-algorithms.md#raster-camera-preparation)
+for the host interface and measurement limits.
+
 | Status | Meaning |
 | --- | --- |
 | Covered | A pass serves the object. *Approximate* marks shadow maps. *Culled, off camera* means only the direct view skips it; blockers and reflected surfaces still take part |
@@ -9836,8 +9852,9 @@ readback. No extra attachment aliasing is enabled. Query work still uses
 the existing empty results (miss for closest and clear for visibility)
 and keeps off-camera blockers.
 
-The installed `ludus_sdk_render_graph_runtime_consumer` repeats each of
-seven World edits with pruning off and on in all three execution modes.
+The installed `ludus_sdk_render_graph_runtime_consumer` runs nine World
+edits for each of three camera traversals. Each edit runs with pruning off
+and on in all three execution modes, for 162 captures in total.
 It checks every exported byte against the direct control, the generation
 and pipeline counts, and the last writer after pane removal and reinsertion.
 Its timings include recording, submission, completion, export readback and
@@ -15846,12 +15863,11 @@ What each fixture establishes:
   each activation it reads the exported color back through the RHI and compares
   every byte with the compiled-header frame. The masked graph must also keep its
   covered half and leave the discarded half at the cleared background.
-- The native consumer also edits a World in one activated `scene_domains` graph:
-  empty, one plate, off camera, back in view, a transparent pane, both removed and
-  the plate inserted again. After each edit it compares the pass report, the
-  plate's roles and the pixels with the table in
-  `tests/sdk_consumer/scene_lifecycle.h`, and checks that no pipeline was
-  prepared. An Editor preview test runs the same table.
+- The native consumer and Editor preview use the same nine edits in
+  `tests/sdk_consumer/scene_lifecycle.h` for each camera traversal. They
+  check counts, role coverage, every pixel and generation reuse in
+  `scene_domains`. The consumer also checks the prepared pipeline count.
+  See the [comparison](../architecture/rendering-algorithms.md#raster-camera-preparation).
 - Editor `[render-graph]` tests cover canonical JSON bytes, draft/save separation,
   undo coalescing, save conflicts, snapshots and diagnostic navigation. They run
   the real CLI to check that the editor and CLI produce the same plan and the same

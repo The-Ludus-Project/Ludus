@@ -10,6 +10,7 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/graphics/renderer/atmosphere.hpp>
+#include <ludus/graphics/renderer/camera_candidates.hpp>
 #include <ludus/graphics/renderer/deferred_layout.h>
 #include <ludus/graphics/renderer/foliage.hpp>
 #include <ludus/graphics/renderer/foliage_wind.hpp>
@@ -517,6 +518,12 @@ struct ViewDescription final
     /// Maximum geometric deviation in world metres from the uploaded terrain triangles.
     /// Finite and nonnegative. Zero retains full resolution. Does not include source cooking error.
     ludus::foundation::float64 MaximumTerrainErrorMetres = DEFAULT_TERRAIN_ERROR_METRES;
+    /// Host preparation before raster packet construction. Reference and light views ignore the selection.
+    content::render_graph_format::CameraPreparationPlan Preparation{};
+    /// Optional Compact program. Null uses the built-in conservative frustum selector.
+    CameraSelector SelectCameraGeometryOrNull = nullptr;
+    /// Record CPU intervals in camera and graph reports. Off avoids clock reads in normal preparation.
+    bool ShouldMeasurePreparation = false;
 };
 /// Packet counts and a diagnostic prefix, copied to caller storage; IDs follow draw/instance order.
 struct ViewReport final
@@ -568,6 +575,7 @@ struct ViewReport final
     foundation::float64 TerrainErrorMetres = 0;
     /// Largest projected terrain displacement bound over the selected objects, in physical pixels.
     foundation::float64 TerrainErrorPixels = 0;
+    CameraPreparationReport Preparation{}; ///< Receiver selection for this view.
 };
 /// Initialization-time renderer capacities. All counts are positive and below UINT32_MAX.
 /// Metadata and per-view/snapshot workspaces are reserved once; no runtime pool growth.

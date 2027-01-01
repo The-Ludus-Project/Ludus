@@ -21,6 +21,7 @@
 #include <ludus/foundation/math/transform.hpp>
 #include <ludus/foundation/math/vector.hpp>
 #include <ludus/foundation/profiling/profiling.hpp>
+#include <ludus/foundation/time/time.hpp>
 #include <ludus/graphics/rhi/device.h>
 #include <ludus/graphics/rhi/gpu_scope.h>
 #include <ludus/graphics/rhi/lifetime.h>
@@ -67,6 +68,7 @@ namespace ludus::graphics::renderer
 using namespace foundation;
 namespace math = foundation::math;
 using Status = rhi::RasterStatus;
+using content::render_graph_format::CameraTraversal;
 namespace internal
 {
 struct Access final
@@ -813,6 +815,12 @@ struct Renderer::State final
         Array<Item> Items;
         Array<math::Aabb3> Groups;
         Array<bool> HasGroup;
+        uint32 ReceiverCount = 0;
+        /// Produce a transient ordered index stream in the sort workspace. No packet consumes a partial prefix.
+        [[nodiscard]] Status PrepareCandidates(const ViewDescription& description,
+                                               const math::Frustum& frustum,
+                                               BorrowedView<Candidate> outScratch,
+                                               CameraPreparationReport& inoutReport) const noexcept;
         usize Count = 0;
         uint32 References = 0;
     };
@@ -1492,10 +1500,78 @@ struct Renderer::State final
         Retire(view);
     }
 };
+Status Renderer::State::SnapshotRecord::PrepareCandidates(const ViewDescription& description,
+                                                          const math::Frustum& frustum,
+                                                          BorrowedView<Candidate> outScratch,
+                                                          CameraPreparationReport& inoutReport) const noexcept
+{
+    LUDUS_PROFILE_SCOPE(RendererPrepareCameraCandidates);
+    inoutReport.Capacity =
+        static_cast<uint32>(math::Min<usize>(description.Preparation.Capacity, outScratch.GetSize()));
+    constexpr usize CAPACITY = content::render_graph_format::CameraPreparationPlan::BATCH_CAPACITY;
+    StaticArray<CameraGeometry, CAPACITY> receivers{};
+    StaticArray<usize, CAPACITY> indices{};
+    usize cursor = 0;
+    while (cursor < Count)
+    {
+        usize live = 0;
+        while (cursor < Count && live < CAPACITY)
+        {
+            const usize index = cursor++;
+            const Item& item = Items[index];
+            if (item.Input.Pass == Layer::Opaque && item.Input.FoliageOrNull.Get() == nullptr)
+            {
+                indices[live] = index;
+                receivers[live++] = {item.Input.SourceId, item.Bounds};
+            }
+        }
+        StaticArray<bool, CAPACITY> retained{};
+        if (live > 0 && description.SelectCameraGeometryOrNull != nullptr)
+        {
+            description.SelectCameraGeometryOrNull({receivers.GetData(), live},
+                                                   frustum,
+                                                   description.CullMargin,
+                                                   {retained.GetData(), live});
+        }
+        for (usize index = 0; index < live; ++index)
+        {
+            // Qualify even a program's rejections. An unsafe proposal cannot silently remove a receiver.
+            const CameraGeometry& geometry = receivers[index];
+            math::FrustumRelation relation;
+            ++inoutReport.BoundsTests;
+            if (math::TryClassifyAabb(frustum, geometry.BoundsWorld, description.CullMargin, relation) !=
+                math::MathStatus::Success)
+            {
+                return Status::InvalidDescription;
+            }
+            if (relation == math::FrustumRelation::Outside)
+            {
+                continue;
+            }
+            const bool isMissed = description.SelectCameraGeometryOrNull != nullptr && retained[index] == false;
+            if (isMissed == true || inoutReport.Retained == inoutReport.Capacity)
+            {
+                if (isMissed == true)
+                {
+                    inoutReport.FirstFalseNegative = geometry;
+                }
+                else
+                {
+                    inoutReport.HasOverflow = true;
+                }
+                inoutReport.Retained = 0;
+                return Status::Ready;
+            }
+            outScratch[inoutReport.Retained++].Item = indices[index];
+        }
+    }
+    return Status::Ready;
+}
 Status Renderer::State::ReserveStorage(const Limits& limits) noexcept
 {
     usize bytes = sizeof(State);
-    const usize groups = usize(limits.Objects) / 16 + (limits.Objects % 16 != 0 ? 1U : 0U);
+    const usize groups =
+        usize(limits.Objects) / CULL_GROUP_ITEM_COUNT + (limits.Objects % CULL_GROUP_ITEM_COUNT != 0 ? 1U : 0U);
     const auto charge = [&bytes](usize count, usize width) noexcept {
         usize requested = 0;
         return TryMultiply(count, width, requested) && TryAdd(bytes, requested, bytes);
@@ -5188,6 +5264,7 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
             return status;
         }
     }
+    snapshot.ReceiverCount = 0;
     for (auto& used : snapshot.HasGroup)
     {
         used = false;
@@ -5198,7 +5275,8 @@ Status Renderer::CreateSnapshot(const SceneItem* items, usize count, Snapshot& o
         const State::Item& item = snapshot.Items[i];
         if (item.Input.Pass == Layer::Opaque && item.Input.FoliageOrNull.Get() == nullptr)
         {
-            const auto group = i / 16;
+            ++snapshot.ReceiverCount;
+            const usize group = i / CULL_GROUP_ITEM_COUNT;
             auto& b = snapshot.Groups[group];
             if (snapshot.HasGroup[group] == false)
             {
@@ -5839,9 +5917,34 @@ Status Renderer::PrepareView(Snapshot handle,
     usize count = 0, opaqueCount = 0;
     uint32 boundsTests = 0, culledGroups = 0;
     auto& groups = mState->GroupRelations;
-    if (description.Reference == false)
+    const uint64 start = description.ShouldMeasurePreparation == true ? time::NowTicks() : 0;
+    CameraPreparationReport preparation;
+    const bool isCamera = description.Reference == false && description.ShadowCasters == false;
+    const CameraTraversal traversal =
+        isCamera == true ? description.Preparation.Traversal : CameraTraversal::SharedGroups;
+    if (traversal != CameraTraversal::SharedGroups && traversal != CameraTraversal::FullScan &&
+        traversal != CameraTraversal::Compact)
     {
-        for (usize i = 0; i < (snapshot->Count + 15) / 16; ++i)
+        return Status::InvalidDescription;
+    }
+    preparation.Traversal = traversal;
+    preparation.InputCount = isCamera == true ? snapshot->ReceiverCount : 0;
+    bool hasCompactList = false;
+    if (traversal == CameraTraversal::Compact)
+    {
+        status = snapshot->PrepareCandidates(description, frustum, scratch.AsView(), preparation);
+        if (status != Status::Ready)
+        {
+            return status;
+        }
+        hasCompactList = preparation.HasOverflow == false && preparation.FirstFalseNegative.SourceId == 0;
+        boundsTests = preparation.BoundsTests;
+    }
+    const bool shouldUseGroups = description.Reference == false && traversal == CameraTraversal::SharedGroups;
+    if (shouldUseGroups == true)
+    {
+        const usize groupCount = (snapshot->Count + CULL_GROUP_ITEM_COUNT - 1) / CULL_GROUP_ITEM_COUNT;
+        for (usize i = 0; i < groupCount; ++i)
         {
             if (snapshot->HasGroup[i] == false)
             {
@@ -5856,11 +5959,15 @@ Status Renderer::PrepareView(Snapshot handle,
         }
     }
     const Layer passes[]{Layer::Opaque, Layer::Overlay};
-    for (const auto pass : passes)
+    for (const Layer pass : passes)
     {
-        for (usize i = 0; i < snapshot->Count; ++i)
+        // Only the receiver loop reads the prefix. Sorting can overwrite it once this loop finishes.
+        const bool shouldReadList = hasCompactList == true && pass == Layer::Opaque;
+        const usize end = shouldReadList == true ? preparation.Retained : snapshot->Count;
+        for (usize cursor = 0; cursor < end; ++cursor)
         {
-            const auto& item = snapshot->Items[i];
+            const usize i = shouldReadList == true ? scratch[cursor].Item : cursor;
+            const State::Item& item = snapshot->Items[i];
             const bool isWaterCaster =
                 item.MaterialSlot != NO_MATERIAL && mState->Materials[item.MaterialSlot].IsRasterWater == true;
             if (item.Input.FoliageOrNull.Get() != nullptr || item.Input.Pass != pass ||
@@ -5869,13 +5976,14 @@ Status Renderer::PrepareView(Snapshot handle,
                 continue;
             }
             math::FrustumRelation relation;
-            if (description.Reference == false && pass == Layer::Opaque &&
+            if (shouldUseGroups == true && pass == Layer::Opaque &&
                 groups[i / CULL_GROUP_ITEM_COUNT] == math::FrustumRelation::Outside)
             {
                 continue;
             }
-            if (description.Reference == false &&
-                (pass != Layer::Opaque || groups[i / CULL_GROUP_ITEM_COUNT] != math::FrustumRelation::Inside))
+            if (description.Reference == false && shouldReadList == false &&
+                (pass != Layer::Opaque || shouldUseGroups == false ||
+                 groups[i / CULL_GROUP_ITEM_COUNT] != math::FrustumRelation::Inside))
             {
                 ++boundsTests;
                 if (math::TryClassifyAabb(pass == Layer::Opaque ? frustum : overlay,
@@ -5971,6 +6079,15 @@ Status Renderer::PrepareView(Snapshot handle,
         if (pass == Layer::Opaque)
         {
             opaqueCount = count;
+            if (isCamera == true)
+            {
+                if (description.ShouldMeasurePreparation == true)
+                {
+                    preparation.TraversalNanoseconds = time::NowTicks() - start;
+                }
+                preparation.BoundsTests = boundsTests;
+                preparation.Retained = static_cast<uint32>(count);
+            }
         }
     }
     // Representation/context separation follows Donald Revie, "Designing a Data-Driven Renderer",
@@ -6043,6 +6160,7 @@ Status Renderer::PrepareView(Snapshot handle,
     result.SourceIdOutput = report.SourceIdOutput;
     result.SelectedLodOutput = report.SelectedLodOutput;
     result.DetailCapacity = report.DetailCapacity;
+    result.Preparation = preparation;
     result.BoundsTests = boundsTests;
     result.CulledGroups = culledGroups;
     result.Visible = static_cast<uint32>(count);

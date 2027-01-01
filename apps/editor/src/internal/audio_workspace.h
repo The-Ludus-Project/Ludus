@@ -20,6 +20,7 @@ QT_END_NAMESPACE
 namespace ludus::editor
 {
 class StateView;
+class ScoreEditor;
 /// Narrower than this, in average characters of the font, the Audio tab puts its list above the form instead of beside
 /// it.
 inline constexpr foundation::int32 AUDIO_SIDE_BY_SIDE_MINIMUM_CHARACTERS = 90;
@@ -62,7 +63,7 @@ private:
     void Reload();
     void Open();
     void Import();
-    void Create(bool music);
+    void createDefinition(bool isMusic, bool isScore = false);
     void Render();
     void Edit();
     void Play();
@@ -82,6 +83,8 @@ private:
     audio::content::Sound Sound_;
     audio::content::Music Music_;
     AudioPreview* Preview_ = nullptr;
+    bool mIsScore = false;
+    ScoreEditor* mScore;
     QSplitter* mSplitter;
     QStackedWidget* mDetail;
     StateView* mEmptyState;

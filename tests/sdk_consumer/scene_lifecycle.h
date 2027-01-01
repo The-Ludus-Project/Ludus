@@ -6,6 +6,11 @@
 #include <ludus/foundation/containers/static_array.hpp>
 #include <ludus/graphics/renderer/render_graph.hpp>
 #include <ludus/graphics/renderer/scene_participation.hpp>
+#include <ludus/graphics/rhi/lifetime.h>
+#include <ludus/graphics/rhi/measurement.h>
+
+#include <cinttypes>
+#include <cstdio>
 
 /// One World's edits over a prepared graph, with the members, pass work and pixels that every host must reproduce.
 /// The installed runtime consumer and the Editor's preview test both run this table over rg2/scene_domains and the
@@ -42,34 +47,109 @@ struct Step final
     renderer::ScenePassActivity Pane = renderer::ScenePassActivity::SkippedEmpty;
     bool HasTriangle = false; ///< Otherwise only the background.
     Color Center{};           ///< With HasTriangle.
+    bool IsPaneOutside = false;
+    bool IsMirrored = false;
+    format::CameraTraversal Traversal = format::CameraTraversal::SharedGroups;
 };
-inline constexpr foundation::usize STEP_COUNT = 7;
-inline constexpr foundation::StaticArray<Step, STEP_COUNT> STEPS{{
+inline constexpr foundation::usize EDIT_COUNT = 9;
+inline constexpr foundation::StaticArray<Step, EDIT_COUNT> EDITS{{
     {"empty", 0, false, renderer::ScenePassActivity::SkippedEmpty, false, {}},
     {"add", 1, false, renderer::ScenePassActivity::SkippedEmpty, true, PLATE_COLOR},
     {"add pane", 2, false, renderer::ScenePassActivity::Encoded, true, BLENDED_COLOR},
+    {"move pane out", 2, false, renderer::ScenePassActivity::Encoded, true, PLATE_COLOR, true},
+    {"mirror and return", 2, false, renderer::ScenePassActivity::Encoded, true, BLENDED_COLOR, false, true},
     {"off camera", 2, true, renderer::ScenePassActivity::Encoded, false, {}},
     {"remove pane", 1, false, renderer::ScenePassActivity::SkippedEmpty, true, PLATE_COLOR},
     {"reinsert pane", 2, false, renderer::ScenePassActivity::Encoded, true, BLENDED_COLOR},
     {"remove all", 0, false, renderer::ScenePassActivity::SkippedEmpty, false, {}},
 }};
 
+inline constexpr foundation::usize METHOD_COUNT = 3;
+inline constexpr foundation::usize STEP_COUNT = METHOD_COUNT * EDIT_COUNT;
+inline constexpr foundation::StaticArray<format::CameraTraversal, METHOD_COUNT> METHODS{
+    format::CameraTraversal::FullScan,
+    format::CameraTraversal::SharedGroups,
+    format::CameraTraversal::Compact};
+/// Every method sees identical edits in the same order.
+inline constexpr foundation::StaticArray<Step, STEP_COUNT> STEPS = []() {
+    foundation::StaticArray<Step, STEP_COUNT> steps{};
+    foundation::usize index = 0;
+    for (const format::CameraTraversal method : METHODS)
+    {
+        for (Step step : EDITS)
+        {
+            step.Traversal = method;
+            steps[index++] = step;
+        }
+    }
+    return steps;
+}();
+
+/// Pose the same moving pane in the Editor and the installed app.
+[[nodiscard]] inline foundation::math::Affine3 MakePaneTransform(const Step& step) noexcept
+{
+    constexpr foundation::float32 OUTSIDE_X = 4;
+    foundation::math::Affine3 transform;
+    transform.Translation.Z = PANE_DEPTH_OFFSET;
+    transform.Translation.X = step.IsPaneOutside == true ? OUTSIDE_X : 0;
+    transform.Columns[0].X = step.IsMirrored == true ? -1 : 1;
+    return transform;
+}
+
 /// Identity camera, or one shifted far enough in clip space that no member stays in view.
 [[nodiscard]] inline renderer::ViewDescription MakeCamera(const Step& step) noexcept
 {
     constexpr foundation::float32 AWAY_CLIP_OFFSET = 4;
     renderer::ViewDescription view;
+    view.Preparation.Traversal = step.Traversal;
+    view.ShouldMeasurePreparation = true;
     view.WorldToClip.Columns[3].X = step.IsAway == true ? AWAY_CLIP_OFFSET : 0;
     return view;
 }
 /// Whether a drawing extraction has the step's members and pass work.
 [[nodiscard]] inline bool MatchesReport(const Step& step, const renderer::SceneParticipationReport& report) noexcept
 {
-    return report.Members == step.Members && report.PendingMembers == 0 && report.PassCount == PASS_COUNT &&
-           report.MembersOutsideView == (step.IsAway == true ? step.Members : 0) &&
+    const foundation::uint32 outside = step.IsAway == true ? step.Members : (step.IsPaneOutside == true ? 1U : 0U);
+    const renderer::CameraPreparationReport& plate = report.Passes[OPAQUE_PASS].Preparation;
+    const renderer::CameraPreparationReport& pane = report.Passes[PANE_PASS].Preparation;
+    return plate.Traversal == step.Traversal && pane.Traversal == step.Traversal &&
+           plate.InputCount == (step.Members == 0 ? 0U : 1U) && pane.InputCount == (step.Members == 2 ? 1U : 0U) &&
+           plate.Retained == (step.HasTriangle == true ? 1U : 0U) &&
+           pane.Retained == (step.HasTriangle == true && step.Members == 2 && step.IsPaneOutside == false ? 1U : 0U) &&
+           plate.HasOverflow == false && pane.HasOverflow == false && report.Members == step.Members &&
+           report.PendingMembers == 0 && report.PassCount == PASS_COUNT && report.MembersOutsideView == outside &&
            report.Passes[OPAQUE_PASS].Activity == renderer::ScenePassActivity::Encoded &&
            report.Passes[PANE_PASS].Activity == step.Pane;
 }
+/// Print one completed frame outside the timed intervals. Negative GPU time means there was no device sample.
+inline void ReportFrame(graphics::rhi::DeviceHandle device,
+                        const Step& step,
+                        const renderer::SceneParticipationReport& report,
+                        bool isArmed) noexcept
+{
+    namespace rhi = graphics::rhi;
+    rhi::GpuTiming timing;
+    rhi::StorageUsage memory;
+    const bool hasTiming = isArmed == true && rhi::GetGpuTiming(device, timing) == rhi::RasterStatus::Ready &&
+                           timing.State == rhi::GpuTimingState::Available;
+    const bool hasMemory = rhi::GetStorageUsage(device, memory) == rhi::RasterStatus::Ready;
+    const renderer::CameraPreparationReport& plate = report.Passes[OPAQUE_PASS].Preparation;
+    const renderer::CameraPreparationReport& pane = report.Passes[PANE_PASS].Preparation;
+    std::fprintf(stderr,
+                 "camera,%u,%s,%u,%u,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%.0f,%" PRIu64 ",%zu,%u\n",
+                 static_cast<foundation::uint32>(step.Traversal),
+                 step.Name,
+                 plate.InputCount + pane.InputCount,
+                 plate.Retained + pane.Retained,
+                 plate.SnapshotNanoseconds + pane.SnapshotNanoseconds,
+                 plate.TraversalNanoseconds + pane.TraversalNanoseconds,
+                 report.SubmissionNanoseconds,
+                 hasTiming == true ? timing.DurationNanoseconds : -1,
+                 hasMemory == true ? memory.PeakResourceBytes : 0,
+                 hasMemory == true ? memory.PeakHostBytes : 0,
+                 plate.BoundsTests + pane.BoundsTests);
+}
+
 /// Whether the plate's record of one role follows the Scene's declaration: opaque and transparent receivers, no
 /// blockers and no reflected surfaces. Boundary is undeclared and stays unknown.
 [[nodiscard]] inline bool MatchesPlate(const Step& step, const renderer::SceneParticipationRecord& record) noexcept

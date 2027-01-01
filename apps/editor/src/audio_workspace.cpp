@@ -3,11 +3,13 @@
 #include "internal/editor_files.h"
 #include "internal/flow_layout.h"
 #include "internal/item_selection.h"
+#include "internal/score_editor.h"
 #include "internal/settings_page.h"
 #include "internal/state_view.h"
 
 #include <ludus/audio/audio_types.h>
 #include <ludus/audio/content/definitions.h>
+#include <ludus/audio/content/music_score.h>
 
 #include <QCheckBox>
 #include <QDir>
@@ -59,6 +61,8 @@ constexpr int32 STACKED_DETAIL_SHARE = 3;
 /// The pages of the detail stack.
 constexpr int32 EMPTY_PAGE = 0;
 constexpr int32 FORM_PAGE = 1;
+constexpr int32 SCORE_PAGE = 2;
+constexpr int32 MAX_LOOP_INPUT = 2147483647;
 /// A gain field that drops trailing zeros beyond GAIN_DISPLAYED_DECIMALS from what it shows. Only the text changes: the
 /// value keeps GAIN_DECIMALS places, and typing any of them is still accepted.
 class GainSpinBox final : public QDoubleSpinBox
@@ -157,6 +161,149 @@ QString Name(std::string_view value)
 {
     return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
 }
+bool InspectScoreSource(std::string_view root,
+                        const content::Catalog& catalog,
+                        const content::ResourceId& id,
+                        audio::SourceInfo& outInfo,
+                        QString& outReason)
+{
+    const content::Resource* sourceOrNull = catalog.Find(id.View());
+    if (sourceOrNull == nullptr ||
+        audio::content::InspectSourceFile(root, *sourceOrNull, outInfo) != content::Status::Ok)
+    {
+        outReason =
+            QStringLiteral("Restore %1 as a readable WAV or FLAC source or change the reference.").arg(Name(id.View()));
+        return false;
+    }
+    return true;
+}
+bool ValidateStinger(std::string_view root,
+                     const content::Catalog& catalog,
+                     const content::ResourceId& id,
+                     QString& outReason)
+{
+    const content::Resource* resourceOrNull = catalog.Find(id.View());
+    content::Bytes bytes;
+    content::Diagnostic diagnostic;
+    audio::content::Sound sound;
+    audio::app::EventDescriptor descriptor;
+    if (resourceOrNull == nullptr || resourceOrNull->Type != content::Kind::Sound ||
+        content::ReadFile(root, resourceOrNull->Path.View(), content::MAX_DOCUMENT_BYTES, bytes) !=
+            content::Status::Ok ||
+        audio::content::ReadSound(bytes.String(), sound, diagnostic) != content::Status::Ok ||
+        sound.Id.View() != id.View())
+    {
+        outReason =
+            QStringLiteral("Restore the sound definition for %1 or select another stinger.").arg(Name(id.View()));
+        return false;
+    }
+    if (audio::content::Resolve(sound, catalog, PREVIEW_ROUTING, descriptor, diagnostic) != content::Status::Ok)
+    {
+        outReason = QStringLiteral("Repair %1 in %2 or select another stinger.")
+                        .arg(QString::fromUtf8(diagnostic.Field), Name(id.View()));
+        return false;
+    }
+    if (descriptor.Looping == true)
+    {
+        outReason = QStringLiteral("Disable looping on %1 or choose a one-shot stinger.").arg(Name(id.View()));
+        return false;
+    }
+    for (usize i = 0; i < sound.VariationCount; ++i)
+    {
+        audio::SourceInfo info;
+        if (InspectScoreSource(root, catalog, sound.Variations[i], info, outReason) == false)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+bool PrepareScore(std::string_view root,
+                  const QByteArray& json,
+                  std::string_view existingPath,
+                  content::Bytes& outBytes,
+                  QString& outReason)
+{
+    audio::content::MusicScore score;
+    content::Diagnostic diagnostic;
+    if (audio::content::ReadMusicScore(View(json), score, diagnostic) != content::Status::Ok)
+    {
+        outReason = QStringLiteral("Repair %1 before saving.").arg(QString::fromUtf8(diagnostic.Field));
+        return false;
+    }
+    if (std::ranges::find(PREVIEW_BUSES, score.Bus.View()) == std::end(PREVIEW_BUSES))
+    {
+        outReason = QStringLiteral("Replace bus %1 with master, sfx or music.").arg(Name(score.Bus.View()));
+        return false;
+    }
+    content::Catalog catalog;
+    content::Bytes bytes;
+    if (content::ReadFile(root, "catalog.json", content::MAX_DOCUMENT_BYTES, bytes) != content::Status::Ok ||
+        catalog.Read(bytes.String(), diagnostic) != content::Status::Ok)
+    {
+        outReason = QStringLiteral("Restore catalog.json before saving the score.");
+        return false;
+    }
+    const content::Resource* entryOrNull = catalog.Find(score.Id.View());
+    if (existingPath.empty() == true ? entryOrNull != nullptr
+                                     : (entryOrNull == nullptr || entryOrNull->Type != content::Kind::Music ||
+                                        entryOrNull->Path.View() != existingPath))
+    {
+        outReason =
+            QStringLiteral("Check the catalog entry for %1 and refresh the project.").arg(Name(score.Id.View()));
+        return false;
+    }
+    for (usize i = 0; i < score.SectionCount; ++i)
+    {
+        const audio::content::MusicSection& section = score.Sections[i];
+        audio::SourceInfo first;
+        for (usize j = 0; j < section.LayerCount; ++j)
+        {
+            const content::ResourceId& source = section.Layers[j].Source;
+            audio::SourceInfo info;
+            if (InspectScoreSource(root, catalog, source, info, outReason) == false)
+            {
+                return false;
+            }
+            if (section.LoopEnd > info.Frames)
+            {
+                outReason = QStringLiteral("Set the loop end in %1 to at most %2 frames or extend %3.")
+                                .arg(Name(section.Id.View()))
+                                .arg(info.Frames)
+                                .arg(Name(source.View()));
+                return false;
+            }
+            if (j != 0 && audio::content::AreMusicLayersAligned(first, info) == false)
+            {
+                outReason =
+                    QStringLiteral("Match %1 to %2 in %3. Export %4 frames at %5 Hz with %6 channels.")
+                        .arg(Name(source.View()), Name(section.Layers[0].Source.View()), Name(section.Id.View()))
+                        .arg(first.Frames)
+                        .arg(first.SampleRate)
+                        .arg(first.Channels);
+                return false;
+            }
+            first = info;
+        }
+    }
+    for (usize i = 0; i < score.StingerCount; ++i)
+    {
+        if (ValidateStinger(root, catalog, score.Stingers[i].Sound, outReason) == false)
+        {
+            return false;
+        }
+    }
+    if (outBytes.Resize(static_cast<usize>(json.size())) == false)
+    {
+        outReason = QStringLiteral("Free memory and retry saving the score.");
+        return false;
+    }
+    for (usize i = 0; i < outBytes.Data().size(); ++i)
+    {
+        outBytes.Data()[i] = static_cast<uint8>(json.constData()[i]);
+    }
+    return true;
+}
 } // namespace
 AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
 {
@@ -232,8 +379,9 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
         connect(b, &QPushButton::clicked, this, action);
     };
     button(QStringLiteral("Import audio"), [this]() { Import(); });
-    button(QStringLiteral("New sound"), [this]() { Create(false); });
-    button(QStringLiteral("New music"), [this]() { Create(true); });
+    button(QStringLiteral("New sound"), [this]() { createDefinition(false); });
+    button(QStringLiteral("New music"), [this]() { createDefinition(true); });
+    button(QStringLiteral("New score"), [this]() { createDefinition(true, true); });
     button(QStringLiteral("Save audio"), [this]() { Save(); });
     button(QStringLiteral("Reload"), [this]() {
         if (ConfirmDiscard())
@@ -309,9 +457,23 @@ AudioWorkspace::AudioWorkspace(QWidget* parent) : QWidget(parent)
     playback->addStretch();
     columnLayout->addStretch();
     Message_ = new QLabel(QStringLiteral("Open a project to browse its content/catalog.json."), this);
+    Message_->setObjectName(QStringLiteral("audio-message"));
     Message_->setWordWrap(true);
     layout->addWidget(Message_);
     Preview_ = new AudioPreview(this);
+    QScrollArea* scoreScroll = new QScrollArea(mDetail);
+    scoreScroll->setWidgetResizable(true);
+    scoreScroll->setFrameShape(QFrame::NoFrame);
+    mScore = new ScoreEditor(Preview_, scoreScroll);
+    scoreScroll->setWidget(mScore);
+    mDetail->insertWidget(SCORE_PAGE, scoreScroll);
+    connect(mScore, &ScoreEditor::Changed, this, [this](bool isDirty) {
+        if (mIsScore == true)
+        {
+            Dirty_ = isDirty;
+            Q_EMIT DocumentChanged();
+        }
+    });
     connect(Preview_, &AudioPreview::Message, Message_, &QLabel::setText, Qt::QueuedConnection);
     connect(
         Preview_,
@@ -378,6 +540,7 @@ void AudioWorkspace::SetRoot(const QString& root)
     Sound_ = {};
     Music_ = {};
     HasDocument_ = false;
+    mIsScore = false;
     Dirty_ = false;
     Reload();
     Render();
@@ -467,6 +630,10 @@ bool AudioWorkspace::ConfirmDiscard()
     if (result == QMessageBox::Discard)
     {
         Dirty_ = false;
+        if (mIsScore == true)
+        {
+            mScore->Discard();
+        }
         Render();
         return true;
     }
@@ -502,8 +669,19 @@ void AudioWorkspace::Open()
     audio::content::Sound sound;
     audio::content::Music music;
     const bool isMusic = entry->Type == ludus::content::Kind::Music;
-    const auto status = isMusic ? audio::content::ReadMusic(bytes.String(), music, diagnostic)
-                                : audio::content::ReadSound(bytes.String(), sound, diagnostic);
+    const bool isScore = isMusic == true && audio::content::IsDynamicMusicDocument(bytes.String()) == true;
+    content::Status status = content::Status::Invalid;
+    if (isScore == true)
+    {
+        audio::content::MusicScore score;
+        status = audio::content::ReadMusicScore(bytes.String(), score, diagnostic);
+        music.Id = score.Id;
+    }
+    else
+    {
+        status = isMusic == true ? audio::content::ReadMusic(bytes.String(), music, diagnostic)
+                                 : audio::content::ReadSound(bytes.String(), sound, diagnostic);
+    }
     if (status != ludus::content::Status::Ok || (isMusic ? music.Id.View() : sound.Id.View()) != entry->Id.View())
     {
         Message_->setText(QStringLiteral("Invalid definition: ") + QString::fromUtf8(diagnostic.Field));
@@ -513,10 +691,16 @@ void AudioWorkspace::Open()
     Sound_ = sound;
     Music_ = music;
     IsMusic_ = isMusic;
+    mIsScore = isScore;
     Path_ = Name(entry->Path.View());
     Digest_ = ludus::content::Hash(bytes.Data());
     Dirty_ = false;
     HasDocument_ = true;
+    if (mIsScore == true)
+    {
+        mScore->Open(Root_, QByteArray(bytes.String().data(), static_cast<qsizetype>(bytes.String().size())));
+        Message_->setText(QStringLiteral("Dynamic score. Save audio writes the authored revision."));
+    }
     Render();
 }
 void AudioWorkspace::Render()
@@ -571,7 +755,7 @@ void AudioWorkspace::Render()
 void AudioWorkspace::refreshDetail()
 {
     const bool hasForm = HasDocument_ == true;
-    mDetail->setCurrentIndex(hasForm == true ? FORM_PAGE : EMPTY_PAGE);
+    mDetail->setCurrentIndex(hasForm == false ? EMPTY_PAGE : (mIsScore == true ? SCORE_PAGE : FORM_PAGE));
     // The open resource reads bold in the list, so it is told apart from a row that is only selected or has focus.
     const QString openId = hasForm == true ? Name(IsMusic_ ? Music_.Id.View() : Sound_.Id.View()) : QString();
     for (int row = 0; row < List_->count(); ++row)
@@ -728,13 +912,11 @@ bool AudioWorkspace::ReadDraft(audio::content::Sound& sound, audio::content::Mus
         Message_->setText(QStringLiteral("Draft failed validation."));
         return false;
     }
-    const std::string_view buses[] = {"master", "sfx", "music"}, groups[] = {"default", "impacts"};
-    const audio::content::Routing routing{buses, groups};
     ludus::content::Diagnostic diagnostic;
     uint32 musicBus = 0;
     audio::app::EventDescriptor descriptor;
-    status = IsMusic_ ? audio::content::ValidateMusic(music, Catalog_, routing, musicBus, diagnostic)
-                      : audio::content::Resolve(sound, Catalog_, routing, descriptor, diagnostic);
+    status = IsMusic_ ? audio::content::ValidateMusic(music, Catalog_, PREVIEW_ROUTING, musicBus, diagnostic)
+                      : audio::content::Resolve(sound, Catalog_, PREVIEW_ROUTING, descriptor, diagnostic);
     if (status != ludus::content::Status::Ok)
     {
         Message_->setText(QStringLiteral("Invalid dependency or preview routing: ") +
@@ -745,6 +927,32 @@ bool AudioWorkspace::ReadDraft(audio::content::Sound& sound, audio::content::Mus
 }
 void AudioWorkspace::Save()
 {
+    if (mIsScore == true)
+    {
+        const QByteArray json = mScore->Document();
+        const QByteArray root = Root_.toUtf8();
+        const QByteArray path = Path_.toUtf8();
+        content::Bytes bytes;
+        QString reason;
+        if (PrepareScore(View(root), json, View(path), bytes, reason) == false)
+        {
+            Message_->setText(reason);
+            return;
+        }
+        if (content::SaveFile(View(root), View(path), bytes.Data(), &Digest_) != content::Status::Ok)
+        {
+            Message_->setText(
+                QStringLiteral("Save failed. Check permissions and external changes before retrying. Draft retained."));
+            return;
+        }
+        Digest_ = content::Hash(bytes.Data());
+        mScore->MarkSaved();
+        Message_->setText(QStringLiteral("Score saved. Playback and audition alternatives stay local."));
+#if defined(Q_OS_WASM)
+        MarkBrowserEdited();
+#endif
+        return;
+    }
     audio::content::Sound sound;
     audio::content::Music music;
     if (ReadDraft(sound, music) == false)
@@ -793,6 +1001,11 @@ void AudioWorkspace::Play()
 }
 void AudioWorkspace::StopPreview()
 {
+    if (mIsScore == true)
+    {
+        mScore->Stop();
+        return;
+    }
     Preview_->Stop();
 }
 void AudioWorkspace::ShutdownPreview()
@@ -811,20 +1024,21 @@ void ludus::editor::AudioWorkspace::Import()
         Q_EMIT ImportRequested();
     }
 }
-void ludus::editor::AudioWorkspace::Create(bool music)
+void ludus::editor::AudioWorkspace::createDefinition(bool isMusic, bool isScore)
 {
     if (Root_.isEmpty() || ConfirmDiscard() == false)
     {
         return;
     }
     bool ok = false;
-    const auto id = QInputDialog::getText(this,
-                                          QStringLiteral("Audio ID"),
-                                          QStringLiteral("New logical resource ID"),
-                                          QLineEdit::Normal,
-                                          music ? QStringLiteral("music/theme") : QStringLiteral("sound/impact"),
-                                          &ok)
-                        .toUtf8();
+    const QByteArray id =
+        QInputDialog::getText(this,
+                              QStringLiteral("Audio ID"),
+                              QStringLiteral("New logical resource ID"),
+                              QLineEdit::Normal,
+                              isMusic == true ? QStringLiteral("music/theme") : QStringLiteral("sound/impact"),
+                              &ok)
+            .toUtf8();
     if (ok == false)
     {
         return;
@@ -860,13 +1074,41 @@ void ludus::editor::AudioWorkspace::Create(bool music)
     (void)definition.Bus.Set("music");
     definition.Source = source;
     ludus::content::Bytes bytes;
-    auto status = music ? audio::content::WriteMusic(definition, bytes) : audio::content::WriteSound(sound, bytes);
+    content::Status status = content::Status::Invalid;
+    if (isScore == true)
+    {
+        const int32 end = QInputDialog::getInt(this,
+                                               QStringLiteral("New score"),
+                                               QStringLiteral("Loop end in source frames"),
+                                               audio::DEFAULT_SAMPLE_RATE,
+                                               1,
+                                               MAX_LOOP_INPUT,
+                                               1,
+                                               &ok);
+        if (ok == false)
+        {
+            return;
+        }
+        const QByteArray json = ScoreEditor::MakeScore(id, Name(source.View()), end);
+        QString reason;
+        if (PrepareScore(View(Root_.toUtf8()), json, {}, bytes, reason) == false)
+        {
+            Message_->setText(reason);
+            return;
+        }
+        status = content::Status::Ok;
+    }
+    else
+    {
+        status =
+            isMusic == true ? audio::content::WriteMusic(definition, bytes) : audio::content::WriteSound(sound, bytes);
+    }
     const auto path = QStringLiteral("definitions/") + QString::fromUtf8(id) + QStringLiteral(".json");
     const auto pathBytes = path.toUtf8(), rootBytes = Root_.toUtf8();
     ludus::content::Resource resource;
     (void)resource.Id.Set(View(id));
     (void)resource.Path.Set(View(pathBytes));
-    resource.Type = music ? ludus::content::Kind::Music : ludus::content::Kind::Sound;
+    resource.Type = isMusic == true ? ludus::content::Kind::Music : ludus::content::Kind::Sound;
     ludus::content::Bytes oldCatalog;
     ludus::content::Catalog candidate;
     ludus::content::Diagnostic diagnostic;
@@ -897,7 +1139,9 @@ void ludus::editor::AudioWorkspace::Create(bool music)
     Catalog_ = ludus::foundation::Move(candidate);
     Sound_ = sound;
     Music_ = definition;
-    IsMusic_ = music;
+    StopPreview();
+    IsMusic_ = isMusic;
+    mIsScore = false;
     HasDocument_ = true;
     Dirty_ = false;
     Path_ = path;
@@ -918,5 +1162,5 @@ void ludus::editor::AudioWorkspace::ResetPreview()
 
 void ludus::editor::AudioWorkspace::PromptCreateDefinition(bool isMusic)
 {
-    Create(isMusic);
+    createDefinition(isMusic);
 }

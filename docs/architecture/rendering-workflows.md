@@ -261,8 +261,12 @@ The independent shadow and coherent-sum checks run with
 [Invocation → Ray traversal](../development/render-graph-authoring.md#reuse-ray-callbacks-in-compute-pipelines)
 to compare TriangleLoop and ComputeBvh. Record [CPU and GPU profiling](../development/editor-workspace.md#recording-cpu-and-gpu-profiling).
 
-**Proposed.** Replace only the camera candidate selection in the preparation
-subgraph. Color the viewport by retained candidates or traversal visits.
+For a raster pass, [inspect camera culling](../development/render-graph-authoring.md#see-how-one-object-takes-part)
+and use **Show in World** to locate the receiver. The
+[host preparation program](rendering-algorithms.md#raster-camera-preparation)
+can replace receiver selection without changing the shadow or ray domain.
+
+**Proposed.** Color the viewport by retained candidates or traversal visits.
 Pick a discrepant pixel to see the rejected instance, bounds, view and
 decision. Move the blocker behind the camera. Its primary work can disappear
 while its shadow remains. Hand the integrator owner the full-scan comparison,

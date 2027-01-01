@@ -91,6 +91,9 @@ struct MusicScore final
     usize StingerCount = 0;                                                    ///< Valid prefix of Stingers.
 };
 
+/// Whether two inspected stems have matching frame counts, sample rates and channel layouts for one section.
+[[nodiscard]] bool AreMusicLayersAligned(const SourceInfo& first, const SourceInfo& second) noexcept;
+
 /// Inspect only the JSON version tag for dispatch after v1 parsing fails. Full validation uses ReadMusicScore.
 [[nodiscard]] bool IsDynamicMusicDocument(std::string_view json) noexcept;
 

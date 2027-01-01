@@ -1417,6 +1417,7 @@ QJsonObject SerializeExperimentRecipe(const ExperimentRecipe& recipe)
         outputsArray.append(QJsonObject{
             {QStringLiteral("hasSavedTarget"), output.HasSavedTarget},
             {QStringLiteral("library"), output.Target.Library},
+            {QStringLiteral("projectFolder"), output.Target.ProjectFolder},
             {QStringLiteral("configuration"), output.Target.Configuration},
             {QStringLiteral("output"), output.Target.Output},
             {QStringLiteral("isRootConfiguration"), output.Target.IsRootConfiguration},
@@ -1667,6 +1668,7 @@ bool ParseExperimentRecipe(const QJsonObject& object, ExperimentRecipe& outRecip
         const QJsonObject outputObject = value.toObject();
         ExperimentOutputSpec output;
         output.HasSavedTarget = outputObject.value(QStringLiteral("hasSavedTarget")).toBool(false);
+        output.Target.ProjectFolder = outputObject.value(QStringLiteral("projectFolder")).toString();
         output.Target.Library = outputObject.value(QStringLiteral("library")).toString();
         output.Target.Configuration = outputObject.value(QStringLiteral("configuration")).toString();
         output.Target.Output = outputObject.value(QStringLiteral("output")).toString();

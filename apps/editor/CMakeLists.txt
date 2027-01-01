@@ -37,7 +37,7 @@ if(EMSCRIPTEN)
 else()
     set(editor_process_sources src/tool_process.cpp src/play_process.cpp src/source_watch.cpp)
     # The startup sound needs a device that may start without a user gesture: native only.
-    set(editor_audio_source src/audio_preview.cpp src/startup_sound_player.cpp)
+    set(editor_audio_source src/audio_preview.cpp src/score_audition.cpp src/startup_sound_player.cpp)
 endif()
 
 # --- Qt discovery (local to the enabled editor only) -------------------------
@@ -1374,6 +1374,8 @@ ludus_editor_add_objects(ludus_editor_application
     src/configuration_workspace_project.cpp
     src/project_configuration.cpp
     src/audio_workspace.cpp
+    src/score_editor.cpp
+    src/internal/score_editor.h
     ${editor_audio_source}
     src/document_commands.cpp
     src/internal/editor_guides.h src/editor_guides.cpp
@@ -2390,6 +2392,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
         tests/browser_import_tests.cpp
         tests/configuration_workspace_tests.cpp
         tests/audio_content_tests.cpp
+        tests/score_editor_tests.cpp
         tests/startup_sound_tests.cpp
         tests/workspace_tests.cpp
         tests/project_store_tests.cpp
@@ -3324,7 +3327,7 @@ if(LUDUS_BUILD_TESTS AND NOT EMSCRIPTEN)
     # https://cmake.org/cmake/help/v3.29/manual/cmake-generator-expressions.7.html#genex:COMPILE_ONLY
     target_link_libraries(ludus_render_graph_configuration_tests PRIVATE
         ludus_editor_render_graph_model ludus_editor_render_graph_canvas ludus_editor_render_graph_authoring
-        ludus_editor_world_data
+        ludus_editor_world_data ludus_editor_project_explorer
         ludus_editor_presentation ludus_editor_render_graph_resources ludus_editor_shader_api_resources
         ludus_editor_icon_resources Ludus::RenderGraphFormat ludus_editor_core ludus_editor_code
         Qt6::Widgets Qt6::Test Ludus::FoundationContainers Ludus::FoundationMath Ludus::FoundationProfiling
