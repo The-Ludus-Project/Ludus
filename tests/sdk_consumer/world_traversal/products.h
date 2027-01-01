@@ -29,6 +29,6 @@ struct Products final
 
     ~Products() noexcept;
     bool TryCook() noexcept;
-    bool HasLeases(uint32 count) const noexcept;
+    [[nodiscard]] bool HasLeases(uint32 count) const noexcept;
 };
 } // namespace ludus::gameplay::world::testing
