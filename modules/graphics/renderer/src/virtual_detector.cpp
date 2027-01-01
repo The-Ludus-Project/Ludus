@@ -722,6 +722,7 @@ Status MeasureCells(const RenderGraphSceneDescription& scene,
         .Detector = *scene.Inputs.DetectorOrNull,
         .Source = ResolveVirtualDetectorSource(scene.Inputs),
         .EdgeMask = edgeMask,
+        .Fields = {},
     };
     for (usize index = 0; index < outCells.GetSize(); ++index)
     {
