@@ -60,12 +60,20 @@ struct HumanShapeFiles final
                                         bool isBodyWanted,
                                         HumanShapeFiles& outFiles,
                                         QString& outError);
-/// Read the person's face and body recipes and put the component's changes in them. A body recipe is made only when
-/// inoutFiles has a body.
-[[nodiscard]] bool ReadHumanShapeRecipes(const QString& projectRoot,
-                                         const HumanRecipe& recipe,
-                                         HumanShapeFiles& inoutFiles,
-                                         QString& outError);
+/// Read the person's body recipe and put the component's changes in it. It stays empty unless inoutFiles has a body.
+[[nodiscard]] bool ReadHumanBodyRecipe(const QString& projectRoot,
+                                       const HumanRecipe& recipe,
+                                       HumanShapeFiles& inoutFiles,
+                                       QString& outError);
+/// Read the person's face recipe and put the component's changes in it.
+[[nodiscard]] bool ReadHumanFaceRecipe(const QString& projectRoot,
+                                       const HumanRecipe& recipe,
+                                       HumanShapeFiles& inoutFiles,
+                                       QString& outError);
+/// Put changes in the face recipe that inoutFiles already has.
+void MergeHumanFaceChanges(const HumanControlValues& changes, HumanShapeFiles& inoutFiles);
+/// The numbers a body or face recipe sets, as written: unknown controls and values outside their range included.
+[[nodiscard]] HumanControlValues ReadHumanRecipeControls(const QByteArray& recipe);
 
 /// The documents a skin and eye cook reads beside the shape.
 struct HumanSurfaceFiles final

@@ -1360,6 +1360,12 @@ can check a change before it applies.
 | A shape that only the cook can reject, such as crossed eyelids | The view keeps the last human that cooked. Properties names the cause and then offers [repairs that cook](#repair-a-shape-that-does-not-cook). |
 | Another recipe file | The changes to the previous one are removed. Undo restores both. |
 
+A shape that is already rejected, for example after its recipe file changed, still
+shows its stored values, and a body problem does not hide the values of the face.
+A change that leaves such a problem as it is, or lessens it, applies. A change
+that adds a problem of its own opens the dialog, even though the older problem is
+still there.
+
 The face lock works as a hair lock does. Choosing a roster member does not
 replace a locked face, and a repair that would change it says that it unlocks
 it. The person can still change a locked face directly.

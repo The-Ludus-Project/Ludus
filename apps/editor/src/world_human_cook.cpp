@@ -100,7 +100,8 @@ bool ReadHumanCookFiles(const QString& projectRoot,
     Array<content::ResourcePath> hairNames;
     HumanHairReport report;
     if (ReadHumanFamilyFiles(projectRoot, recipe.Folder, HasBody(recipe), files.Shape, outError) == false ||
-        ReadHumanShapeRecipes(projectRoot, recipe, files.Shape, outError) == false ||
+        ReadHumanFaceRecipe(projectRoot, recipe, files.Shape, outError) == false ||
+        ReadHumanBodyRecipe(projectRoot, recipe, files.Shape, outError) == false ||
         ReadHumanSurfaceFiles(projectRoot, recipe.Folder, files.Surface, outError) == false ||
         ReadProjectAsset(projectRoot,
                          GetHumanFilePath(recipe.Folder, recipe.Appearance),

@@ -497,6 +497,105 @@ TEST_CASE("A shape its folder does not support offers every repair", "[editor][w
     CHECK(ProposeHumanControl(library, recipe, HumanShapePart::Face, u"jaw-width"_s, 0.5).Problem.isEmpty() == true);
 }
 
+TEST_CASE("A stored shape problem hides no new one", "[editor][world][human][shape]")
+{
+    const HumanProject project;
+    const HumanShapeLibrary library = LoadShape(project);
+    HumanRecipe recipe = MakeRecipe(project);
+    const auto findProblem = [&](HumanShapePart part, const QString& control, float64 value) {
+        return ProposeHumanControl(library, recipe, part, control, value).Problem;
+    };
+    // The body is reported before the face.
+    recipe.BuildChanges = {{u"muscularity"_s, 0.9}, {u"soft-tissue"_s, 0.8}};
+    const HumanProposal wide = ProposeHumanControl(library, recipe, HumanShapePart::Face, u"jaw-width"_s, 1.5);
+    CHECK(wide.Problem == u"Jaw width is 1.5, and this face supports -1 to 1."_s);
+    REQUIRE(GetActions(wide) == QStringList({u"Set Jaw width to 1"_s}));
+    CHECK(wide.Repairs.first().Recipe.BuildChanges == recipe.BuildChanges);
+    // Part of the way out of a pair is allowed; further in is not.
+    CHECK(findProblem(HumanShapePart::Body, u"soft-tissue"_s, 0.7).isEmpty() == true);
+    CHECK(findProblem(HumanShapePart::Body, u"soft-tissue"_s, 0.9).contains(u"at most 1.5"_s) == true);
+    CHECK(findProblem(HumanShapePart::Body, u"height"_s, 0.5).isEmpty() == true);
+    CHECK(findProblem(HumanShapePart::Body, u"height"_s, 2).contains(u"Height is 2"_s) == true);
+
+    // One control of the same part hides both a range and a pair.
+    recipe.BuildChanges = {{u"height"_s, 3}, {u"muscularity"_s, 0.9}};
+    CHECK(findProblem(HumanShapePart::Body, u"arm-length"_s, 2).contains(u"Arm length is 2"_s) == true);
+    CHECK(findProblem(HumanShapePart::Body, u"soft-tissue"_s, 0.8).contains(u"at most 1.5"_s) == true);
+    CHECK(findProblem(HumanShapePart::Body, u"soft-tissue"_s, 0.5).isEmpty() == true);
+    CHECK(findProblem(HumanShapePart::Body, u"height"_s, 1).isEmpty() == true);
+
+    // So does a recipe file that no change repairs, or that is gone.
+    WriteFile(project.GetPath(u"builds/broken.json"_s),
+              R"({"schema":1,"controls":{"wings":1,"muscularity":0.9},"measurements":{}})");
+    recipe.BuildChanges.clear();
+    for (const QString& file : {u"builds/broken.json"_s, u"builds/gone.json"_s})
+    {
+        recipe.Build = file;
+        CHECK(findProblem(HumanShapePart::Body, u"arm-length"_s, 2).contains(u"Arm length is 2"_s) == true);
+        CHECK(findProblem(HumanShapePart::Body, u"arm-length"_s, 1).isEmpty() == true);
+    }
+
+    // A measurement that the other controls put out of reach belongs to the change that did it.
+    const auto writeStature = [&project](float64 metres) {
+        WriteFile(project.GetPath(u"builds/measured.json"_s),
+                  QByteArray(R"({"schema":1,"controls":{},"measurements":{"stature":)") +
+                      QByteArray::number(metres, 'g', 17) + "}}");
+    };
+    recipe.Build = u"builds/measured.json"_s;
+    writeStature(9);
+    CHECK(findProblem(HumanShapePart::Body, u"leg-length"_s, 0.5).isEmpty() == true);
+    HumanShapeControlList controls;
+    content::procedural::HumanFaceReport report;
+    REQUIRE(library.ResolvePart(recipe, HumanShapePart::Body, controls, report) == false);
+    writeStature(report.Body.SupportedMaximum - 0.001);
+    REQUIRE(library.ResolvePart(recipe, HumanShapePart::Body, controls, report) == true);
+    CHECK(findProblem(HumanShapePart::Body, u"leg-length"_s, -1).contains(u"asks for a stature"_s) == true);
+    recipe.BuildChanges = {{u"muscularity"_s, 2}};
+    CHECK(findProblem(HumanShapePart::Body, u"leg-length"_s, -1).contains(u"asks for a stature"_s) == true);
+    CHECK(findProblem(HumanShapePart::Body, u"leg-length"_s, 0).isEmpty() == true);
+}
+
+TEST_CASE("A rejected part shows its own values and leaves the other's alone", "[editor][world][human][shape]")
+{
+    const HumanProject project;
+    const HumanShapeLibrary library = LoadShape(project);
+    HumanRecipe recipe = MakeRecipe(project);
+    const auto getValue = [&](HumanShapePart part, const char* id) {
+        float64 value = -9;
+        for (const content::procedural::HumanShapeControl& control : library.ListControls(recipe, part))
+        {
+            value = control.Id.View() == id ? control.Value : value;
+        }
+        return value;
+    };
+    recipe.Build = u"builds/tall.json"_s;
+    recipe.FaceChanges = {{u"jaw-width"_s, 4}, {u"nose-length"_s, 0.25}};
+    CHECK(getValue(HumanShapePart::Body, "height") == 1);
+    CHECK(getValue(HumanShapePart::Face, "jaw-width") == 4);
+    CHECK(getValue(HumanShapePart::Face, "nose-length") == 0.25);
+    // A change returns to the recipe's value although the other part is rejected.
+    recipe.BuildChanges = {{u"height"_s, 0.5}};
+    CHECK(ProposeHumanControl(library, recipe, HumanShapePart::Body, u"height"_s, 1).Recipe.BuildChanges.isEmpty() ==
+          true);
+
+    // The rest of a rejected part comes from its file, a rejected file included.
+    recipe.BuildChanges = {{u"muscularity"_s, 3}};
+    CHECK(getValue(HumanShapePart::Body, "height") == 1);
+    CHECK(getValue(HumanShapePart::Body, "muscularity") == 3);
+    WriteFile(project.GetPath(u"builds/broken.json"_s),
+              R"({"schema":1,"controls":{"height":0.5,"muscularity":0.9,"soft-tissue":0.8},"measurements":{}})");
+    recipe.Build = u"builds/broken.json"_s;
+    recipe.BuildChanges.clear();
+    CHECK(getValue(HumanShapePart::Body, "height") == 0.5);
+    CHECK(getValue(HumanShapePart::Body, "soft-tissue") == 0.8);
+
+    // Properties shows the same.
+    recipe.Build = u"builds/tall.json"_s;
+    ShapeJourney use(project, recipe);
+    CHECK(use.GetField("height").text() == u"1"_s);
+    CHECK(use.GetField("jaw-width").text() == u"4"_s);
+}
+
 TEST_CASE("A face that only the cook rejects names its repair and the lock in its way", "[editor][world][human][shape]")
 {
     const HumanProject project;

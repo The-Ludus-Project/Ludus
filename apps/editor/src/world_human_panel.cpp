@@ -427,11 +427,7 @@ void WorldHumanPanel::addShapeControls(QFormLayout& inoutRows, HumanShapePart pa
 {
     const bool isBody = part == HumanShapePart::Body;
     // A rejected shape still shows what is stored, so that it can be changed back.
-    content::procedural::HumanShapeControls resolved;
-    HumanProposal problem;
-    const bool isResolved = mShape.Resolve(mRecipe, resolved, problem);
-    const content::procedural::HumanShapeControls& listed = isResolved == true ? resolved : mShape.GetNeutral();
-    const HumanControlValues& changes = isBody == true ? mRecipe.BuildChanges : mRecipe.FaceChanges;
+    const HumanShapeControlList controls = mShape.ListControls(mRecipe, part);
     InspectorSection* section = new InspectorSection(isBody == true ? tr("Body Shape") : tr("Face Shape"),
                                                      isBody == true ? QStringLiteral("generatedHuman/body")
                                                                     : QStringLiteral("generatedHuman/face"),
@@ -440,12 +436,11 @@ void WorldHumanPanel::addShapeControls(QFormLayout& inoutRows, HumanShapePart pa
     QFormLayout* rows = new QFormLayout(&section->GetFields());
     rows->setContentsMargins(0, 0, 0, 0);
     rows->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-    for (const content::procedural::HumanShapeControl& control : isBody == true ? listed.Body : listed.Face)
+    for (const content::procedural::HumanShapeControl& control : controls)
     {
         const QString id = ToQString(control.Id.View());
         const QString name = GetHumanChoiceName(id);
-        const float64 value = changes.value(id, control.Value);
-        const QString shown = FormatCompactInspectorNumber(value);
+        const QString shown = FormatCompactInspectorNumber(control.Value);
         QLineEdit* field = new QLineEdit(shown, this);
         field->setObjectName(QStringLiteral("humanControl-") + id);
         field->setAccessibleName(name);

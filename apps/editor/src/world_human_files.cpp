@@ -158,31 +158,60 @@ bool ReadHumanFamilyFiles(const QString& projectRoot,
     return true;
 }
 
-bool ReadHumanShapeRecipes(const QString& projectRoot,
-                           const HumanRecipe& recipe,
-                           HumanShapeFiles& inoutFiles,
-                           QString& outError)
+bool ReadHumanBodyRecipe(const QString& projectRoot,
+                         const HumanRecipe& recipe,
+                         HumanShapeFiles& inoutFiles,
+                         QString& outError)
 {
     FolderReader reader(projectRoot, recipe.Folder, outError);
-    QByteArray face;
     QByteArray body = NEUTRAL_BODY_RECIPE.toByteArray();
-    if (reader.Read(recipe.Face, MAX_HUMAN_FACE_RECIPE_BYTES, face) == false)
+    inoutFiles.BodyRecipe.clear();
+    if (inoutFiles.Body.isEmpty() == true)
+    {
+        return true;
+    }
+    if (recipe.Build.isEmpty() == false && reader.Read(recipe.Build, MAX_HUMAN_RECIPE_BYTES, body) == false)
     {
         return false;
     }
-    inoutFiles.BodyRecipe.clear();
-    if (inoutFiles.Body.isEmpty() == false)
-    {
-        if (recipe.Build.isEmpty() == false && reader.Read(recipe.Build, MAX_HUMAN_RECIPE_BYTES, body) == false)
-        {
-            return false;
-        }
-        const QJsonObject calibration =
-            QJsonDocument::fromJson(inoutFiles.Body).object().value(QStringLiteral("calibration")).toObject();
-        inoutFiles.BodyRecipe = Merge(body, recipe.BuildChanges, calibration);
-    }
-    inoutFiles.FaceRecipe = Merge(face, recipe.FaceChanges, {});
+    const QJsonObject calibration =
+        QJsonDocument::fromJson(inoutFiles.Body).object().value(QStringLiteral("calibration")).toObject();
+    inoutFiles.BodyRecipe = Merge(body, recipe.BuildChanges, calibration);
     return true;
+}
+
+bool ReadHumanFaceRecipe(const QString& projectRoot,
+                         const HumanRecipe& recipe,
+                         HumanShapeFiles& inoutFiles,
+                         QString& outError)
+{
+    FolderReader reader(projectRoot, recipe.Folder, outError);
+    if (reader.Read(recipe.Face, MAX_HUMAN_FACE_RECIPE_BYTES, inoutFiles.FaceRecipe) == false)
+    {
+        return false;
+    }
+    MergeHumanFaceChanges(recipe.FaceChanges, inoutFiles);
+    return true;
+}
+
+void MergeHumanFaceChanges(const HumanControlValues& changes, HumanShapeFiles& inoutFiles)
+{
+    inoutFiles.FaceRecipe = Merge(inoutFiles.FaceRecipe, changes, {});
+}
+
+HumanControlValues ReadHumanRecipeControls(const QByteArray& recipe)
+{
+    HumanControlValues values;
+    const QJsonObject controls = QJsonDocument::fromJson(recipe).object().value(CONTROLS).toObject();
+    for (const QString& control : controls.keys())
+    {
+        const QJsonValue value = controls.value(control);
+        if (value.isDouble() == true)
+        {
+            values.insert(control, value.toDouble());
+        }
+    }
+    return values;
 }
 
 bool ReadHumanSurfaceFiles(const QString& projectRoot,

@@ -5,6 +5,7 @@
 
 #include <ludus/foundation/base/compiler.h>
 #include <ludus/foundation/base/types.h>
+#include <ludus/foundation/containers/array.hpp>
 
 #include <ludus/content/procedural/character/human_appearance.h>
 #include <ludus/content/procedural/character/human_face.h>
@@ -24,6 +25,8 @@ enum class HumanShapePart : foundation::uint8
     Body,
     Face,
 };
+
+using HumanShapeControlList = foundation::Array<content::procedural::HumanShapeControl>;
 
 /// Explain a rejected face or body in one or two sentences.
 [[nodiscard]] QString DescribeHumanFaceReport(const content::procedural::HumanFaceReport& report);
@@ -54,6 +57,20 @@ public:
     [[nodiscard]] bool Resolve(const HumanRecipe& recipe,
                                content::procedural::HumanShapeControls& outControls,
                                HumanProposal& outProblem) const;
+    /// The values one part resolves to, whatever the other part has. No rule of this stage joins the two. A part whose
+    /// recipe file is empty starts from the neutral one.
+    /// @param outControls Unchanged on failure.
+    /// @param outReport The first problem of this part. A recipe file that cannot be read is an invalid document.
+    [[nodiscard]] bool ResolvePart(const HumanRecipe& recipe,
+                                   HumanShapePart part,
+                                   HumanShapeControlList& outControls,
+                                   content::procedural::HumanFaceReport& outReport) const;
+    /// The controls of one part with the values to show. Where the rules reject the part, they are the stored changes
+    /// over the values of its recipe file.
+    [[nodiscard]] HumanShapeControlList ListControls(const HumanRecipe& recipe, HumanShapePart part) const;
+    /// What a report asks a person to change in a recipe, and the ways to do so where the rules have any.
+    [[nodiscard]] HumanProposal Explain(const HumanRecipe& recipe,
+                                        const content::procedural::HumanFaceReport& report) const;
 
 private:
     QString mProjectRoot;
@@ -67,7 +84,8 @@ private:
                                            HumanShapePart part,
                                            const QString& control,
                                            foundation::float64 value);
-/// Ask for a control value. A body and face that the current recipe already leaves invalid do not block the change.
+/// Ask for a control value. A problem that the current recipe already has does not block the change, and does not hide
+/// one that the change adds.
 /// Whether the cooked surface keeps its shape is known only after the cook (FindHumanRepairs).
 [[nodiscard]] HumanProposal ProposeHumanControl(const HumanShapeLibrary& library,
                                                 const HumanRecipe& current,
