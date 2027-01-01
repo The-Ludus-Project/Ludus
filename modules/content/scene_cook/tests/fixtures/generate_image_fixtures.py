@@ -41,6 +41,24 @@ def write_jpegs() -> None:
         HERE / "gradient-progressive.jpg", quality=95, subsampling=0, progressive=True
     )
 
+    # Baseline and progressive files of one image hold the same coefficients, so one
+    # decoder must return equal pixels for both. Partial blocks, subsampled chroma and
+    # restart markers leave scans that end inside their last bytes.
+    variants = [
+        ("pattern", (7, 9), {"quality": 75}),
+        ("pattern-restart", (33, 19), {"quality": 85, "restart_marker_blocks": 3}),
+    ]
+    for name, size, options in variants:
+        pattern = Image.new("RGB", size)
+        for y in range(size[1]):
+            for x in range(size[0]):
+                pixel = (x * 37 + y * 11, x * y * 5 + 40, x * 3 + y * 29 + 90)
+                pattern.putpixel((x, y), tuple(channel % 256 for channel in pixel))
+        pattern.save(HERE / f"{name}-baseline.jpg", subsampling=2, **options)
+        pattern.save(
+            HERE / f"{name}-progressive.jpg", subsampling=2, progressive=True, **options
+        )
+
 
 def write_exrs() -> None:
     rgb = numpy.zeros((HEIGHT, WIDTH, 3), dtype=numpy.float32)

@@ -371,7 +371,7 @@ DecodeRadiance(std::span<const uint8> data, DecodedLightingImage& outImage, std:
         {
             return ImageResult::OutOfMemory;
         }
-        outMessage = "Radiance HDR decoding failed";
+        outMessage = "Radiance HDR decoding failed: the file is damaged or incomplete; export it again";
         return ImageResult::Invalid;
     }
     float* samples = samplesOrNull;
@@ -553,11 +553,17 @@ ImageResult DecodeImage(std::string_view fileName,
     }
     if (isPng == true)
     {
-        return DecodeWithStb(data, "PNG decoding failed", outImage, outMessage);
+        return DecodeWithStb(data,
+                             "PNG decoding failed: the file is damaged or incomplete; export it again",
+                             outImage,
+                             outMessage);
     }
     if (HasJpegSignature(data) == true)
     {
-        return DecodeWithStb(data, "JPEG decoding failed", outImage, outMessage);
+        return DecodeWithStb(data,
+                             "JPEG decoding failed: the file is damaged or incomplete; export it again",
+                             outImage,
+                             outMessage);
     }
     if (HasExrMagic(data) == true || HasRadianceSignature(data) == true)
     {

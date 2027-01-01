@@ -84,3 +84,8 @@ void ludus_stbi_free(void* pointer)
     ludus_stbi_live_bytes -= header->Size;
     free(header);
 }
+
+size_t ludus_stbi_get_live_bytes(void)
+{
+    return ludus_stbi_live_bytes;
+}

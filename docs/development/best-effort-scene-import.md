@@ -810,7 +810,7 @@ cover the least area take the closest kept material (`MATERIALS_MERGED`).
 | Format | Decoder | Notes |
 | --- | --- | --- |
 | PNG | vendored stb_image | 8-bit; 16-bit samples are reduced by stb |
-| JPEG | vendored stb_image | baseline and progressive; EXIF orientation and ICC profiles ignored |
+| JPEG | vendored stb_image | baseline and progressive; EXIF orientation and ICC profiles ignored; [damaged files are rejected](#stb_image-revision) |
 | Radiance RGBE (`.hdr`) | vendored stb_image | linear float; colour textures clamp and sRGB-encode |
 | OpenEXR | private subset reader | single-part scanline or tiled (level 0), HALF/FLOAT/UINT channels, NONE/RLE/ZIPS/ZIP; R/G/B or Y. PIZ, PXR24, B44(A), DWAA/DWAB, deep and multi-part files are `Unsupported` |
 | TGA, PFM | private readers | unchanged |
@@ -831,6 +831,44 @@ its quantization interval, including a channel with a zero mantissa. Earlier
 imports used the lower edge. Existing cooked assets keep their previous values
 until the next import. This applies before environment reduction or texture
 clamping and sRGB conversion.
+
+### stb_image revision
+
+Ludus compiles stb_image unchanged at upstream commit
+[593e3c23](https://github.com/nothings/stb/commit/593e3c23f6853a141e304628fa5f71e13a781013)
+(2026-12-07), which follows the tagged 2.34. Do not pin the tagged 2.34: its
+[progressive end-of-data test](https://github.com/nothings/stb/commit/3f9200aa)
+ignores bits that are still buffered, so it rejects or corrupts valid progressive
+JPEGs. Upstream [fixed that](https://github.com/nothings/stb/commit/f6021840) before
+the pinned commit. Thanks to Sean Barrett, Fabian Giesen and the stb contributors.
+
+Compared with the earlier 2.30 pin:
+
+- **Valid images keep their pixels.** 2.34 adopted the
+  [RGBE midpoint rule](https://github.com/nothings/stb/commit/ade8b911) that Ludus
+  used to patch in, so the linear values are unchanged and the patch is gone.
+- **Damaged JPEGs are rejected.** 2.30 filled the missing part of a truncated
+  JPEG and accepted invalid markers and tables between scans. Now these files
+  fail to decode, including a file that lacks only its end-of-image marker. A
+  material texture then imports as a flat color with a `TEXTURE_UNREADABLE` warning.
+  Open the image in an editor, check it, and export it again.
+- **Invalid PNGs are rejected** when they combine a color type with a bit depth
+  that PNG does not define, such as 4-bit RGB.
+- **Radiance files that mix RLE and flat scanlines decode correctly.** 2.30 wrote
+  the flat scanlines over the first rows.
+- **Progressive JPEGs with many empty scans decode faster.** Each scan still
+  visits the whole image, so decode time grows with the number of scans.
+
+To roll back, restore the `previous` entry of
+[`third_party/stb/SOURCE-LOCK.json`](../../third_party/stb/SOURCE-LOCK.json) in the
+header, the CMake hash and the SDK identity. Also restore the generated
+`stb_image_radiance.h` step in `third_party/stb/CMakeLists.txt`; without it, 2.30
+decodes RGBE at the lower edge of each interval. Revert the decoder tests that
+describe the changes above.
+
+When you update the pin, run `ludus_scene_import_tests`. Its progressive cases
+compare every pixel with a baseline encoding of the same image, and its
+Radiance cases check the midpoint rule for flat and RLE data.
 
 ### Parallel texture decoding
 
@@ -1528,7 +1566,7 @@ can reject the resulting bundle.
 
 | Dependency | Use | Pin and licence |
 | --- | --- | --- |
-| [stb_image](https://github.com/nothings/stb) 2.30 (Sean Barrett) | PNG, JPEG, Radiance decoding and the zlib inflater used by the EXR reader | `third_party/stb`, SHA-256 checked, MIT/public domain |
+| [stb_image](https://github.com/nothings/stb) 2.34 at [593e3c23](https://github.com/nothings/stb/commit/593e3c23f6853a141e304628fa5f71e13a781013) (Sean Barrett) | PNG, JPEG, Radiance decoding and the zlib inflater used by the EXR reader | `third_party/stb`, SHA-256 checked, MIT/public domain |
 | [MikkTSpace](https://github.com/mmikk/MikkTSpace) (Morten S. Mikkelsen) | tangent generation | `third_party/mikktspace`, SHA-256 checked, zlib |
 
 Both are C, exception-free and private to `Ludus::SceneCook`. OpenEXR is read by
