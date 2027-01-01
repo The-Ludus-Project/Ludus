@@ -1,10 +1,14 @@
 """DIAGNOSTIC PROBE ONLY: run the near directional doorway on both WARPs with several shadow comparisons."""
 import shutil
 import subprocess
+import sys
 import time
+
+VARIANTS = ("mid", "old")
 
 
 def probe(root, preset, environment):
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     build = root / "out/build" / preset
     shaders = root / "modules/graphics/renderer/shaders"
     environment = dict(environment, PYTHONUTF8="1")
@@ -27,7 +31,7 @@ def probe(root, preset, environment):
         return code
 
     target = "ludus_render_graph_dxil_system_warp_tests"
-    for variant in ("old", "mid", "new", "before"):
+    for variant in VARIANTS:
         for name in ("renderer_lit.luslh", "renderer_lit.slang"):
             shutil.copyfile(root / "tests/build_contract/warp_probe" / variant / name, shaders / name)
             (shaders / name).touch()
@@ -39,7 +43,8 @@ def probe(root, preset, environment):
         print("PROBE", variant, "packages", [path.stat().st_size for path in packages], flush=True)
         staged = tests.parent / "WARP"
         shutil.rmtree(staged, ignore_errors=True)
-        execute(f"{variant} system WARP, whole suite", tests)
+        if variant != "old":  # Its 430 failures are already reproduced (run 53156279561).
+            execute(f"{variant} system WARP, whole suite", tests)
         shutil.copytree(suite.parent / "WARP", staged)
         execute(f"{variant} packaged WARP, doorway", tests, "[directional-near-replay]")
         shutil.rmtree(staged, ignore_errors=True)
